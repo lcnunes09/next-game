@@ -1,0 +1,60 @@
+from fastapi import FastAPI, Depends, HTTPException, status, Security
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from contextlib import asynccontextmanager
+
+from database import engine
+from models import Base
+from config import get_settings
+from api import steam, igdb, hltb, library, recommendations, users, llm_router, stats
+
+settings = get_settings()
+
+security = HTTPBearer(auto_error=False)
+
+
+def verify_api_key(credentials: HTTPAuthorizationCredentials = Security(security)):
+    if not credentials or credentials.credentials != settings.api_secret_key:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing API key",
+        )
+    return credentials.credentials
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    yield
+
+
+app = FastAPI(
+    title="NextGame API",
+    version="1.0.0",
+    description="Personal gaming companion — Steam library enrichment & recommendations",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000", "http://frontend:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(users.router, prefix="/api/users", tags=["users"], dependencies=[Depends(verify_api_key)])
+app.include_router(library.router, prefix="/api/library", tags=["library"], dependencies=[Depends(verify_api_key)])
+app.include_router(recommendations.router, prefix="/api/recommendations", tags=["recommendations"], dependencies=[Depends(verify_api_key)])
+app.include_router(llm_router.router, prefix="/api/llm", tags=["llm"], dependencies=[Depends(verify_api_key)])
+app.include_router(stats.router, prefix="/api/stats", tags=["stats"], dependencies=[Depends(verify_api_key)])
+
+# Internal enrichment endpoints (called by Celery tasks — same secret)
+app.include_router(steam.router, prefix="/internal/steam", tags=["internal"], dependencies=[Depends(verify_api_key)])
+app.include_router(igdb.router, prefix="/internal/igdb", tags=["internal"], dependencies=[Depends(verify_api_key)])
+app.include_router(hltb.router, prefix="/internal/hltb", tags=["internal"], dependencies=[Depends(verify_api_key)])
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}

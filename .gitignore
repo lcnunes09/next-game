@@ -1,0 +1,66 @@
+# ─────────────────────────────────────────────────────────────
+# SECRETS — never commit these
+# ─────────────────────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+
+# ─────────────────────────────────────────────────────────────
+# Frontend — Next.js
+# ─────────────────────────────────────────────────────────────
+frontend/node_modules/
+frontend/.next/
+frontend/.next-build/
+frontend/out/
+frontend/.vercel/
+frontend/tsconfig.tsbuildinfo
+frontend/.DS_Store
+
+# ─────────────────────────────────────────────────────────────
+# Backend — Python
+# ─────────────────────────────────────────────────────────────
+backend/__pycache__/
+backend/**/__pycache__/
+backend/**/*.pyc
+backend/**/*.pyo
+backend/**/*.pyd
+backend/.venv/
+backend/venv/
+backend/.env
+backend/models/*.joblib
+backend/models/*.pkl
+backend/models/*.bin
+
+# ─────────────────────────────────────────────────────────────
+# LLM training artifacts
+# ─────────────────────────────────────────────────────────────
+llm-training/dataset/
+llm-training/gaming-lora-adapter/
+llm-training/gaming-model-gguf/
+llm-training/__pycache__/
+llm-training/*.pyc
+llm-training/.venv/
+
+# ─────────────────────────────────────────────────────────────
+# Docker / data volumes (local dev only)
+# ─────────────────────────────────────────────────────────────
+docker-volumes/
+postgres-data/
+redis-data/
+
+# ─────────────────────────────────────────────────────────────
+# OS / editor
+# ─────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/settings.json
+*.log
+
+# ─────────────────────────────────────────────────────────────
+# Misc
+# ─────────────────────────────────────────────────────────────
+*.tar.gz
+*.zip

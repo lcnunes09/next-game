@@ -1,0 +1,39 @@
+# Web framework
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+
+# Database
+sqlalchemy>=2.0.0
+alembic>=1.13.0
+psycopg2-binary>=2.9.0
+
+# Validation & settings
+pydantic>=2.9.0
+pydantic-settings>=2.5.0
+
+# Cache & task queue
+redis>=5.0.0
+celery[redis]>=5.4.0
+
+# HTTP client
+httpx>=0.27.0
+
+# HowLongToBeat scraper
+howlongtobeatpy>=1.0.0
+
+# ML / Recommendations
+implicit>=0.7.2
+lightfm>=1.17
+scikit-learn>=1.5.0
+numpy>=1.26.0
+scipy>=1.13.0
+joblib>=1.4.0
+
+# LLM
+ollama>=0.3.0
+
+# Auth / JWT
+python-jose[cryptography]>=3.3.0
+
+# Utils
+python-dotenv>=1.0.0

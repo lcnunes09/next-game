@@ -1,0 +1,202 @@
+"""
+IGDB API client (Twitch Developer).
+Enriches games with genres, modes, developer, rating, themes.
+"""
+import httpx
+import json
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+from datetime import datetime
+from typing import Optional
+
+from database import get_db
+from models import Game
+from config import get_settings
+
+router = APIRouter()
+settings = get_settings()
+
+IGDB_TOKEN_URL = "https://id.twitch.tv/oauth2/token"
+IGDB_API_BASE = "https://api.igdb.com/v4"
+
+_token_cache: dict = {"token": None, "expires_at": 0}
+
+
+async def get_igdb_token() -> str:
+    import time
+    if _token_cache["token"] and time.time() < _token_cache["expires_at"]:
+        return _token_cache["token"]
+
+    async with httpx.AsyncClient(timeout=10) as client:
+        resp = await client.post(
+            IGDB_TOKEN_URL,
+            params={
+                "client_id": settings.igdb_client_id,
+                "client_secret": settings.igdb_client_secret,
+                "grant_type": "client_credentials",
+            },
+        )
+        resp.raise_for_status()
+        data = resp.json()
+
+    import time
+    _token_cache["token"] = data["access_token"]
+    _token_cache["expires_at"] = time.time() + data["expires_in"] - 60
+    return _token_cache["token"]
+
+
+async def igdb_query(endpoint: str, query: str) -> list[dict]:
+    token = await get_igdb_token()
+    headers = {
+        "Client-ID": settings.igdb_client_id,
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "text/plain",
+    }
+    async with httpx.AsyncClient(timeout=15) as client:
+        resp = await client.post(
+            f"{IGDB_API_BASE}/{endpoint}",
+            headers=headers,
+            content=query,
+        )
+        if resp.status_code == 200:
+            return resp.json()
+        return []
+
+
+async def find_igdb_id_by_steam(steam_appid: int) -> Optional[int]:
+    """Look up IGDB game ID via Steam external_games mapping."""
+    results = await igdb_query(
+        "external_games",
+        f"fields game,uid,category; where uid = \"{steam_appid}\" & category = 1; limit 1;",
+    )
+    if results:
+        return results[0].get("game")
+    return None
+
+
+async def fetch_igdb_game(igdb_id: int) -> Optional[dict]:
+    results = await igdb_query(
+        "games",
+        f"""
+        fields
+          id, name, summary,
+          genres.name,
+          themes.name,
+          game_modes.name,
+          player_perspectives.name,
+          involved_companies.company.name,
+          involved_companies.developer,
+          involved_companies.publisher,
+          rating,
+          rating_count,
+          aggregated_rating,
+          first_release_date;
+        where id = {igdb_id};
+        limit 1;
+        """,
+    )
+    return results[0] if results else None
+
+
+async def search_igdb_by_name(name: str) -> Optional[dict]:
+    escaped = name.replace('"', '\\"')
+    results = await igdb_query(
+        "games",
+        f"""
+        search "{escaped}";
+        fields
+          id, name, summary,
+          genres.name,
+          themes.name,
+          game_modes.name,
+          player_perspectives.name,
+          involved_companies.company.name,
+          involved_companies.developer,
+          involved_companies.publisher,
+          rating,
+          rating_count,
+          aggregated_rating,
+          first_release_date;
+        limit 1;
+        """,
+    )
+    return results[0] if results else None
+
+
+def parse_igdb_data(igdb_data: dict) -> dict:
+    genres = [g["name"] for g in igdb_data.get("genres") or []]
+    themes = [t["name"] for t in igdb_data.get("themes") or []]
+    game_modes = [m["name"] for m in igdb_data.get("game_modes") or []]
+    perspectives = [p["name"] for p in igdb_data.get("player_perspectives") or []]
+
+    developer = None
+    publisher = None
+    for company in igdb_data.get("involved_companies") or []:
+        if company.get("developer") and not developer:
+            developer = company.get("company", {}).get("name")
+        if company.get("publisher") and not publisher:
+            publisher = company.get("company", {}).get("name")
+
+    release_ts = igdb_data.get("first_release_date")
+    release_year = None
+    if release_ts:
+        from datetime import datetime
+        release_year = datetime.utcfromtimestamp(release_ts).year
+
+    return {
+        "igdb_id": igdb_data.get("id"),
+        "description": igdb_data.get("summary"),
+        "genres": genres,
+        "themes": themes,
+        "game_modes": game_modes,
+        "player_perspectives": perspectives,
+        "developer": developer,
+        "publisher": publisher,
+        "release_year": release_year,
+        "igdb_rating": igdb_data.get("rating"),
+        "igdb_rating_count": igdb_data.get("rating_count"),
+        "igdb_aggregated_rating": igdb_data.get("aggregated_rating"),
+    }
+
+
+async def enrich_game(game: Game, db: Session) -> bool:
+    """Fetch IGDB data for a game and save to DB. Returns True on success."""
+    igdb_id = await find_igdb_id_by_steam(game.steam_appid)
+
+    if igdb_id:
+        igdb_data = await fetch_igdb_game(igdb_id)
+    else:
+        igdb_data = await search_igdb_by_name(game.name)
+
+    if not igdb_data:
+        game.igdb_enriched_at = datetime.utcnow()
+        db.commit()
+        return False
+
+    parsed = parse_igdb_data(igdb_data)
+    for key, value in parsed.items():
+        setattr(game, key, value)
+    game.igdb_enriched_at = datetime.utcnow()
+    db.commit()
+    return True
+
+
+@router.post("/enrich/{steam_appid}")
+async def enrich_game_endpoint(steam_appid: int, db: Session = Depends(get_db)):
+    game = db.query(Game).filter(Game.steam_appid == steam_appid).first()
+    if not game:
+        raise HTTPException(status_code=404, detail="Game not found")
+
+    success = await enrich_game(game, db)
+    return {"success": success, "game_id": game.id, "steam_appid": steam_appid}
+
+
+@router.post("/enrich-all")
+async def enrich_all_games(db: Session = Depends(get_db)):
+    """Enrich all un-enriched games. Called by Celery task."""
+    games = db.query(Game).filter(Game.igdb_enriched_at.is_(None)).limit(50).all()
+    results = []
+    for game in games:
+        success = await enrich_game(game, db)
+        results.append({"appid": game.steam_appid, "success": success})
+    return {"enriched": len(results), "results": results}

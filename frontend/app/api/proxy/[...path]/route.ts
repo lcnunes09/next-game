@@ -1,0 +1,59 @@
+/**
+ * Server-side proxy to FastAPI backend.
+ * Runs exclusively on the Next.js server — API_SECRET_KEY never reaches the browser.
+ * All client components call /api/proxy/... instead of FastAPI directly.
+ */
+import { NextRequest, NextResponse } from "next/server"
+import { getSession } from "@/lib/auth"
+
+// BACKEND_URL is server-only (no NEXT_PUBLIC_ prefix — never sent to browser)
+const BACKEND = process.env.BACKEND_URL ?? "http://localhost:8000"
+const API_SECRET = process.env.API_SECRET_KEY ?? ""
+
+async function proxy(request: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
+  // Require a valid session for all proxied requests
+  const session = await getSession()
+  if (!session) {
+    return NextResponse.json({ detail: "Unauthorized" }, { status: 401 })
+  }
+
+  const { path } = await params
+  const pathname = path.join("/")
+  const search = request.nextUrl.search
+  const upstreamUrl = `${BACKEND}/api/${pathname}${search}`
+
+  const headers = new Headers()
+  headers.set("Authorization", `Bearer ${API_SECRET}`)
+  headers.set("Content-Type", "application/json")
+
+  const body =
+    request.method !== "GET" && request.method !== "HEAD"
+      ? await request.text()
+      : undefined
+
+  try {
+    const upstream = await fetch(upstreamUrl, {
+      method: request.method,
+      headers,
+      body,
+      cache: "no-store",
+    })
+
+    const data = await upstream.text()
+    return new NextResponse(data, {
+      status: upstream.status,
+      headers: { "Content-Type": "application/json" },
+    })
+  } catch (err) {
+    return NextResponse.json(
+      { detail: "Backend unreachable" },
+      { status: 503 }
+    )
+  }
+}
+
+export const GET = proxy
+export const POST = proxy
+export const PATCH = proxy
+export const PUT = proxy
+export const DELETE = proxy
