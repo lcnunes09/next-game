@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { jwtVerify } from "jose"
+import { getAuthSecret } from "@/lib/secret"
 
 const PUBLIC_PATHS = ["/login", "/api/auth"]
 
@@ -15,10 +16,7 @@ export async function middleware(request: NextRequest) {
   }
 
   try {
-    const secret = new TextEncoder().encode(
-      process.env.AUTH_SECRET || "fallback-dev-secret-change-in-prod"
-    )
-    await jwtVerify(token, secret)
+    await jwtVerify(token, getAuthSecret())
     return NextResponse.next()
   } catch {
     const response = NextResponse.redirect(new URL("/login", request.url))

@@ -7,6 +7,7 @@ Celery tasks for background processing:
 - Recommendation refresh
 """
 import asyncio
+import time
 from tasks.celery_app import celery_app
 from config import get_settings
 
@@ -32,7 +33,7 @@ def sync_library_task(self, steam_id: str = None):
         fetch_owned_games, fetch_player_summary, fetch_achievements,
         upsert_user, upsert_game, upsert_user_game,
     )
-    from datetime import datetime
+    from datetime import datetime, timezone
 
     target_steam_id = steam_id or settings.steam_user_id
     if not target_steam_id:
@@ -47,16 +48,24 @@ def sync_library_task(self, steam_id: str = None):
         user = upsert_user(db, target_steam_id, profile)
         games_raw = run_async(fetch_owned_games(target_steam_id))
 
-        synced = []
-        for sg in games_raw:
+        played = [g for g in games_raw if g.get("playtime_forever", 0) > 0]
+        unplayed = [g for g in games_raw if g.get("playtime_forever", 0) == 0]
+        empty_ach = {"total": 0, "unlocked": 0, "score": 0.0}
+
+        for i, sg in enumerate(played):
             game = upsert_game(db, sg)
+            if i > 0 and i % 10 == 0:
+                time.sleep(0.15)
             ach = run_async(fetch_achievements(target_steam_id, sg["appid"]))
             upsert_user_game(db, user, game, sg, ach)
-            synced.append(sg["appid"])
 
-        user.last_sync_at = datetime.utcnow()
+        for sg in unplayed:
+            game = upsert_game(db, sg)
+            upsert_user_game(db, user, game, sg, empty_ach)
+
+        user.last_sync_at = datetime.now(timezone.utc)
         db.commit()
-        result = {"synced": len(synced), "steam_id": target_steam_id}
+        result = {"synced": len(games_raw), "steam_id": target_steam_id}
         return result
     except Exception as exc:
         raise self.retry(exc=exc, countdown=60)

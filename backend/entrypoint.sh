@@ -1,0 +1,32 @@
+#!/bin/sh
+set -e
+
+# Ensure Alembic version table is in sync with whatever SQLAlchemy's create_all
+# may have already created, then run any pending migrations.
+python - <<'EOF'
+import os, subprocess
+from sqlalchemy import create_engine, text
+
+db_url = os.environ.get("DATABASE_URL", "")
+if not db_url:
+    raise SystemExit("DATABASE_URL is not set")
+
+engine = create_engine(db_url)
+with engine.connect() as conn:
+    # Check if alembic_version table exists
+    av_exists = conn.execute(text("SELECT to_regclass('alembic_version')")).scalar()
+
+    if av_exists is None:
+        print("No alembic_version table — stamping at 0001 (create_all already ran)")
+        subprocess.run(["alembic", "stamp", "0001"], check=True)
+    else:
+        # Read current revision
+        row = conn.execute(text("SELECT version_num FROM alembic_version")).fetchone()
+        current = row[0] if row else None
+        print(f"Current Alembic revision: {current}")
+EOF
+
+# Run all pending migrations (idempotent — skips already-applied ones)
+alembic upgrade head
+
+exec uvicorn main:app --host 0.0.0.0 --port 8000 --reload

@@ -1,16 +1,11 @@
 import { cookies } from "next/headers"
 import { jwtVerify, SignJWT } from "jose"
+import { getAuthSecret } from "@/lib/secret"
 
 export interface Session {
   steamId: string
   name: string
   avatar: string
-}
-
-function getSecret(): Uint8Array {
-  return new TextEncoder().encode(
-    process.env.AUTH_SECRET || "fallback-dev-secret-change-in-prod"
-  )
 }
 
 export async function getSession(): Promise<Session | null> {
@@ -19,7 +14,7 @@ export async function getSession(): Promise<Session | null> {
   if (!token) return null
 
   try {
-    const { payload } = await jwtVerify(token, getSecret())
+    const { payload } = await jwtVerify(token, getAuthSecret())
     return payload as unknown as Session
   } catch {
     return null
@@ -31,7 +26,7 @@ export async function createSessionToken(session: Session): Promise<string> {
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime("7d")
-    .sign(getSecret())
+    .sign(getAuthSecret())
 }
 
 export function sessionCookieOptions() {
