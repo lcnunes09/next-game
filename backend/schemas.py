@@ -47,10 +47,14 @@ class GameRead(GameBase):
 
 # ── UserGame ──────────────────────────────────────────────────
 
+VALID_STATUSES = {"backlog", "playing", "played", "paused", "abandoned"}
+
 class UserGameUpdate(BaseModel):
     status: Optional[str] = None
     personal_rating: Optional[int] = None
     notes: Optional[str] = None
+    hidden: Optional[bool] = None
+    is_favorite: Optional[bool] = None
 
 class UserGameRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -61,6 +65,9 @@ class UserGameRead(BaseModel):
     achievement_unlocked: int = 0
     achievement_score: float = 0.0
     status: str = "backlog"
+    status_locked: bool = False
+    hidden: bool = False
+    is_favorite: bool = False
     personal_rating: Optional[int] = None
     notes: Optional[str] = None
     last_played: Optional[datetime] = None
@@ -85,14 +92,42 @@ class RecommendationRead(BaseModel):
 
 # ── Stats ──────────────────────────────────────────────────────
 
+class PlayedGameEntry(BaseModel):
+    name: str
+    steam_appid: int
+    playtime_minutes: int
+    header_image: Optional[str] = None
+
 class LibraryStats(BaseModel):
+    # Library
     total_games: int
     total_playtime_hours: float
+    avg_playtime_hours: float
+    library_since_year: Optional[int] = None   # year of oldest played game
+    recently_active_count: int
+
+    # Status breakdown
     played_count: int
-    backlog_count: int
     playing_count: int
+    backlog_count: int
+    paused_count: int
+    abandoned_count: int
+
+    # Achievements
+    total_achievements_unlocked: int
+    total_achievements_possible: int
+    perfect_games: int
+    perfect_games_achievement_count: int
+    games_with_achievements: int
+    games_no_achievement_system: int   # played games Steam confirms have no achievements
+    avg_achievement_completion: float  # simple unlocked/total % — matches Steam
+    avg_rarity_score: float            # weighted rarity score (our metric)
+
+    # Playtime
+    top_played: List[PlayedGameEntry]            # top 5 all-time
+    top_played_this_year: List[PlayedGameEntry]  # top 5 played in current year
+
     top_genres: List[dict]
-    avg_achievement_completion: float
 
 
 # ── LLM ───────────────────────────────────────────────────────

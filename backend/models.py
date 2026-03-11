@@ -1,9 +1,9 @@
 from sqlalchemy import (
     Column, Integer, String, Float, Text, DateTime, Boolean,
-    ForeignKey, UniqueConstraint, Index, ARRAY
+    ForeignKey, UniqueConstraint, Index, ARRAY, LargeBinary
 )
 from sqlalchemy.orm import DeclarativeBase, relationship
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 class Base(DeclarativeBase):
@@ -18,11 +18,12 @@ class User(Base):
     display_name = Column(String(100))
     avatar_url = Column(String(500))
     profile_url = Column(String(500))
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     last_sync_at = Column(DateTime, nullable=True)
 
     user_games = relationship("UserGame", back_populates="user", cascade="all, delete-orphan")
     recommendations = relationship("Recommendation", back_populates="user", cascade="all, delete-orphan")
+    chat_sessions = relationship("ChatSession", back_populates="user", cascade="all, delete-orphan")
 
 
 class Game(Base):
@@ -80,13 +81,62 @@ class UserGame(Base):
     # Weighted rarity score (higher = rarer achievements unlocked)
     achievement_score = Column(Float, default=0.0)
 
-    status = Column(String(20), default="backlog")  # backlog | playing | played
+    # backlog | playing | played (auto-assigned by sync)
+    # paused | abandoned (manually set by user — sync will not override)
+    status = Column(String(20), default="backlog")
+    status_locked = Column(Boolean, default=False)  # True when user manually set status
+    hidden = Column(Boolean, default=False)          # excluded from library view
+    is_favorite = Column(Boolean, default=False)
     personal_rating = Column(Integer, nullable=True)  # 1-10
     notes = Column(Text, nullable=True)
     last_played = Column(DateTime, nullable=True)
 
     user = relationship("User", back_populates="user_games")
     game = relationship("Game", back_populates="user_games")
+
+
+class ChatSession(Base):
+    __tablename__ = "chat_sessions"
+
+    id = Column(String(64), primary_key=True)          # client-generated UUID
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    title = Column(String(200), default="New chat")
+    messages = Column(Text, default="[]")              # JSON array of {role, content}
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    user = relationship("User", back_populates="chat_sessions")
+
+
+class GameReview(Base):
+    """
+    Stores Steam community reviews used to build the LLM training dataset.
+    Source can be 'library' (user's own games) or 'expanded' (popular games).
+    """
+    __tablename__ = "game_reviews"
+    __table_args__ = (
+        Index("ix_game_reviews_steam_appid", "steam_appid"),
+        Index("ix_game_reviews_source", "source"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    steam_appid = Column(Integer, nullable=False)
+    game_name = Column(String(200), nullable=False)
+    review_id = Column(String(50), unique=True, nullable=False)
+    review_text = Column(Text, nullable=False)
+    voted_up = Column(Boolean, default=True)      # positive or negative review
+    votes_helpful = Column(Integer, default=0)
+    author_playtime_hours = Column(Float, default=0.0)
+    language = Column(String(20), default="english")
+    source = Column(String(20), default="library") # "library" | "expanded"
+    fetched_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    # Training pair fields (generated from review text + game metadata)
+    training_input = Column(Text, nullable=True)   # prompt fed to the model
+    training_output = Column(Text, nullable=True)  # ideal model response
+
+    # Semantic embedding (serialised float32 numpy array, 384-dim all-MiniLM-L6-v2)
+    embedding = Column(LargeBinary, nullable=True)
 
 
 class Recommendation(Base):
@@ -103,7 +153,7 @@ class Recommendation(Base):
     als_score = Column(Float, default=0.0)
     content_score = Column(Float, default=0.0)
     explanation_text = Column(Text, nullable=True)
-    generated_at = Column(DateTime, default=datetime.utcnow)
+    generated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     user = relationship("User", back_populates="recommendations")
     game = relationship("Game", back_populates="recommendations")

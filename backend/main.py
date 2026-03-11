@@ -1,12 +1,13 @@
 from fastapi import FastAPI, Depends, HTTPException, status, Security
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from contextlib import asynccontextmanager
 
 from database import engine
 from models import Base
 from config import get_settings
-from api import steam, igdb, hltb, library, recommendations, users, llm_router, stats
+from api import igdb, hltb, library, recommendations, users, llm_router, stats, chat_sessions, dataset
 
 settings = get_settings()
 
@@ -35,6 +36,8 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(GZipMiddleware, minimum_size=1000)  # compress responses ≥ 1 KB
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "http://frontend:3000"],
@@ -48,9 +51,10 @@ app.include_router(library.router, prefix="/api/library", tags=["library"], depe
 app.include_router(recommendations.router, prefix="/api/recommendations", tags=["recommendations"], dependencies=[Depends(verify_api_key)])
 app.include_router(llm_router.router, prefix="/api/llm", tags=["llm"], dependencies=[Depends(verify_api_key)])
 app.include_router(stats.router, prefix="/api/stats", tags=["stats"], dependencies=[Depends(verify_api_key)])
+app.include_router(chat_sessions.router, prefix="/api/chats", tags=["chats"], dependencies=[Depends(verify_api_key)])
+app.include_router(dataset.router, prefix="/api/dataset", tags=["dataset"], dependencies=[Depends(verify_api_key)])
 
 # Internal enrichment endpoints (called by Celery tasks — same secret)
-app.include_router(steam.router, prefix="/internal/steam", tags=["internal"], dependencies=[Depends(verify_api_key)])
 app.include_router(igdb.router, prefix="/internal/igdb", tags=["internal"], dependencies=[Depends(verify_api_key)])
 app.include_router(hltb.router, prefix="/internal/hltb", tags=["internal"], dependencies=[Depends(verify_api_key)])
 

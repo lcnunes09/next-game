@@ -4,7 +4,7 @@ Uses howlongtobeatpy scraper library — cache aggressively, no official API.
 """
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from datetime import datetime
+from datetime import datetime, timezone
 
 from database import get_db
 from models import Game
@@ -37,7 +37,7 @@ async def enrich_game_hltb(game: Game, db: Session) -> bool:
         game.hltb_main = times.get("hltb_main")
         game.hltb_extra = times.get("hltb_extra")
         game.hltb_completionist = times.get("hltb_completionist")
-    game.hltb_enriched_at = datetime.utcnow()
+    game.hltb_enriched_at = datetime.now(timezone.utc)
     db.commit()
     return bool(times)
 

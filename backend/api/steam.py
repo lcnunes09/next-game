@@ -1,18 +1,23 @@
 """
-Steam Web API client and router.
-Handles library sync, achievements, and player summaries.
+Steam Web API client.
+Pure-Python helpers for fetching Steam data and upserting it into the DB.
+
+Steam API rate limits are not publicly documented but community experience
+puts the practical limit at ~200 requests / 5 minutes per API key.
+We mitigate this by:
+  - Only fetching achievements for games with recorded playtime.
+  - Inserting a 150 ms pause every 10 achievement calls.
+  - Gracefully returning empty achievement data on 429 / errors.
 """
+import asyncio
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from datetime import datetime
 from typing import Optional
 
-from database import get_db
 from models import User, Game, UserGame
 from config import get_settings
 
-router = APIRouter()
 settings = get_settings()
 
 STEAM_API_BASE = "https://api.steampowered.com"
@@ -49,8 +54,15 @@ async def fetch_player_summary(steam_id: str) -> Optional[dict]:
     return players[0] if players else None
 
 
+_EMPTY_ACH = {"total": 0, "unlocked": 0, "score": 0.0}
+
+
 async def fetch_achievements(steam_id: str, appid: int) -> dict:
-    """Returns {total: int, unlocked: int, score: float} achievement stats."""
+    """
+    Returns {total, unlocked, score} achievement stats.
+    Returns empty dict on rate-limit (429) or any error so the
+    caller can continue without crashing the sync.
+    """
     url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
     params = {
         "key": settings.steam_api_key,
@@ -61,34 +73,23 @@ async def fetch_achievements(steam_id: str, appid: int) -> dict:
     async with httpx.AsyncClient(timeout=15) as client:
         try:
             resp = await client.get(url, params=params)
+            if resp.status_code == 429:
+                # Rate limited — wait briefly then return empty so sync continues
+                await asyncio.sleep(1.0)
+                return _EMPTY_ACH
             data = resp.json()
         except Exception:
-            return {"total": 0, "unlocked": 0, "score": 0.0}
+            return _EMPTY_ACH
 
     ach_data = data.get("playerstats", {})
     if not ach_data.get("success") or "achievements" not in ach_data:
-        return {"total": 0, "unlocked": 0, "score": 0.0}
+        return _EMPTY_ACH
 
     achievements = ach_data["achievements"]
     total = len(achievements)
     unlocked = sum(1 for a in achievements if a.get("achieved") == 1)
     score = (unlocked / total * 100) if total > 0 else 0.0
     return {"total": total, "unlocked": unlocked, "score": round(score, 2)}
-
-
-async def fetch_recently_played(steam_id: str) -> list[dict]:
-    url = f"{STEAM_API_BASE}/IPlayerService/GetRecentlyPlayedGames/v0001/"
-    params = {
-        "key": settings.steam_api_key,
-        "steamid": steam_id,
-        "count": 20,
-        "format": "json",
-    }
-    async with httpx.AsyncClient(timeout=15) as client:
-        resp = await client.get(url, params=params)
-        resp.raise_for_status()
-        data = resp.json()
-    return data.get("response", {}).get("games", [])
 
 
 def upsert_user(db: Session, steam_id: str, profile: dict) -> User:
@@ -140,8 +141,18 @@ def upsert_user_game(db: Session, user: User, game: Game, steam_game: dict, achi
     ug.achievement_unlocked = achievements["unlocked"]
     ug.achievement_score = achievements["score"]
 
-    if ug.playtime_minutes > 0 and ug.status == "backlog":
-        ug.status = "played"
+    # Auto-assign status from Steam data unless the user has manually overridden it.
+    # paused/abandoned are never auto-assigned — they can only be set by the user.
+    if not ug.status_locked:
+        minutes = ug.playtime_minutes
+        ach_total = achievements["total"]
+        ach_score = achievements["score"]
+        if minutes == 0:
+            ug.status = "backlog"
+        elif ach_total > 0 and ach_score == 100.0:
+            ug.status = "played"
+        else:
+            ug.status = "playing"
 
     rtime = steam_game.get("rtime_last_played")
     if rtime:
@@ -151,25 +162,3 @@ def upsert_user_game(db: Session, user: User, game: Game, steam_game: dict, achi
     db.refresh(ug)
     return ug
 
-
-@router.post("/sync/{steam_id}")
-async def sync_library(steam_id: str, db: Session = Depends(get_db)):
-    """Sync a user's Steam library. Called by Celery task or directly."""
-    profile = await fetch_player_summary(steam_id)
-    if not profile:
-        raise HTTPException(status_code=404, detail="Steam profile not found or private")
-
-    user = upsert_user(db, steam_id, profile)
-    games_raw = await fetch_owned_games(steam_id)
-
-    synced = []
-    for sg in games_raw:
-        game = upsert_game(db, sg)
-        ach = await fetch_achievements(steam_id, sg["appid"])
-        upsert_user_game(db, user, game, sg, ach)
-        synced.append(sg["appid"])
-
-    user.last_sync_at = datetime.utcnow()
-    db.commit()
-
-    return {"synced": len(synced), "steam_id": steam_id}

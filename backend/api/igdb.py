@@ -2,11 +2,12 @@
 IGDB API client (Twitch Developer).
 Enriches games with genres, modes, developer, rating, themes.
 """
+import time
 import httpx
 import json
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from database import get_db
@@ -23,7 +24,6 @@ _token_cache: dict = {"token": None, "expires_at": 0}
 
 
 async def get_igdb_token() -> str:
-    import time
     if _token_cache["token"] and time.time() < _token_cache["expires_at"]:
         return _token_cache["token"]
 
@@ -39,7 +39,6 @@ async def get_igdb_token() -> str:
         resp.raise_for_status()
         data = resp.json()
 
-    import time
     _token_cache["token"] = data["access_token"]
     _token_cache["expires_at"] = time.time() + data["expires_in"] - 60
     return _token_cache["token"]
@@ -169,14 +168,14 @@ async def enrich_game(game: Game, db: Session) -> bool:
         igdb_data = await search_igdb_by_name(game.name)
 
     if not igdb_data:
-        game.igdb_enriched_at = datetime.utcnow()
+        game.igdb_enriched_at = datetime.now(timezone.utc)
         db.commit()
         return False
 
     parsed = parse_igdb_data(igdb_data)
     for key, value in parsed.items():
         setattr(game, key, value)
-    game.igdb_enriched_at = datetime.utcnow()
+    game.igdb_enriched_at = datetime.now(timezone.utc)
     db.commit()
     return True
 
