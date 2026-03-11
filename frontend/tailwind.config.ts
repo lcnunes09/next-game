@@ -76,6 +76,7 @@ const config: Config = {
         "pulse-purple": "pulse-purple 2s cubic-bezier(0.4, 0, 0.6, 1) infinite",
         "glow-pulse": "glow-pulse 3s ease-in-out infinite",
         "slide-up": "slide-up 0.3s ease-out",
+        "dialog-in": "dialog-in 0.25s ease-out",
         "fade-in": "fade-in 0.4s ease-out",
         "shimmer": "shimmer 1.5s infinite",
       },
@@ -91,6 +92,10 @@ const config: Config = {
         "slide-up": {
           from: { transform: "translateY(8px)", opacity: "0" },
           to: { transform: "translateY(0)", opacity: "1" },
+        },
+        "dialog-in": {
+          from: { transform: "translate(-50%, calc(-50% + 10px))", opacity: "0" },
+          to:   { transform: "translate(-50%, -50%)",              opacity: "1" },
         },
         "fade-in": {
           from: { opacity: "0" },

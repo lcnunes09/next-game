@@ -1,7 +1,8 @@
 "use client"
 
-import { useState, useCallback, useEffect } from "react"
-import { RefreshCw } from "lucide-react"
+import { useState, useEffect, useRef, useMemo, useCallback } from "react"
+import { useWindowVirtualizer } from "@tanstack/react-virtual"
+import { RefreshCw, Loader2, AlertCircle, Gamepad2, RotateCcw } from "lucide-react"
 import { NavBar } from "@/components/NavBar"
 import { FilterBar, type FilterState } from "@/components/FilterBar"
 import { GameCard } from "@/components/GameCard"
@@ -9,136 +10,301 @@ import { GameDetailModal } from "@/components/GameDetailModal"
 import { StatsOverview } from "@/components/StatsOverview"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import type { UserGame, LibraryStats } from "@/types"
-import { getLibrary, getStats, triggerSync } from "@/lib/api"
-
-// We need steamId from session — read from a data attribute set by the layout
-declare global {
-  interface Window {
-    __STEAM_ID__: string
-  }
-}
+import type { UserGame, LibraryStats, GameStatus } from "@/types"
+import { getLibrary, getStats, triggerSync, getSyncStatus, recalculateStatuses, ApiError } from "@/lib/api"
+import { getSession } from "@/lib/session"
+import { loadVisibleStatuses } from "@/lib/statuses"
 
 const DEFAULT_FILTERS: FilterState = {
   search: "",
   status: "",
-  sort_by: "playtime",
+  sort_by: "last_played",
+  favorites_only: false,
 }
+
+type PageState = "loading" | "syncing" | "ready" | "error"
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+function matchesSearch(ug: UserGame, query: string): boolean {
+  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
+  if (terms.length === 0) return true
+  const haystack = [ug.game.name, ug.game.developer ?? ""].join(" ").toLowerCase()
+  return terms.every((t) => haystack.includes(t))
+}
+
+function sortGames(games: UserGame[], sortBy: FilterState["sort_by"]): UserGame[] {
+  const copy = [...games]
+  switch (sortBy) {
+    case "playtime":
+      return copy.sort((a, b) => b.playtime_minutes - a.playtime_minutes)
+    case "name":
+      return copy.sort((a, b) => a.game.name.localeCompare(b.game.name))
+    case "rating":
+      return copy.sort((a, b) => (b.personal_rating ?? -1) - (a.personal_rating ?? -1))
+    case "last_played":
+      return copy.sort((a, b) => {
+        const at = a.last_played ? new Date(a.last_played).getTime() : 0
+        const bt = b.last_played ? new Date(b.last_played).getTime() : 0
+        return bt - at
+      })
+  }
+}
+
+function useColumnCount(): number {
+  const [cols, setCols] = useState(5)
+  useEffect(() => {
+    const update = () => {
+      const w = window.innerWidth
+      if (w >= 1280) setCols(5)
+      else if (w >= 1024) setCols(4)
+      else if (w >= 640) setCols(3)
+      else setCols(2)
+    }
+    update()
+    window.addEventListener("resize", update, { passive: true })
+    return () => window.removeEventListener("resize", update)
+  }, [])
+  return cols
+}
+
+function formatLocalDate(iso: string): string {
+  // The backend returns naive UTC strings (no tz suffix). Appending "Z" tells
+  // JavaScript to treat the value as UTC so toLocale* converts to local time correctly.
+  const utc = iso.endsWith("Z") || /[+-]\d{2}:\d{2}$/.test(iso) ? iso : iso + "Z"
+  const d = new Date(utc)
+  return (
+    d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) +
+    " · " +
+    d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+  )
+}
+
+// ── Component ─────────────────────────────────────────────────────────────────
 
 export default function LibraryPage() {
   const [steamId, setSteamId] = useState("")
   const [session, setSession] = useState<{ steamId: string; name: string; avatar: string } | null>(null)
-  const [games, setGames] = useState<UserGame[]>([])
+  const [allGames, setAllGames] = useState<UserGame[]>([])
   const [stats, setStats] = useState<LibraryStats | null>(null)
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS)
-  const [loading, setLoading] = useState(true)
-  const [syncing, setSyncing] = useState(false)
+  const [pageState, setPageState] = useState<PageState>("loading")
+  const [syncMessage, setSyncMessage] = useState("Importing your Steam library…")
+  const [manualSyncing, setManualSyncing] = useState(false)
+  const [recalculating, setRecalculating] = useState(false)
   const [selectedGame, setSelectedGame] = useState<UserGame | null>(null)
   const [modalOpen, setModalOpen] = useState(false)
+  const [visibleStatuses, setVisibleStatuses] = useState<GameStatus[]>([])
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>(null)
 
+  // ── Tab-switch fade ──────────────────────────────────────────────────────
+  const [gridFading, setGridFading] = useState(false)
+  const fadeRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const handleFilterChange = useCallback((newFilters: FilterState) => {
+    if (newFilters.status !== filters.status) {
+      setGridFading(true)
+      if (fadeRef.current) clearTimeout(fadeRef.current)
+      fadeRef.current = setTimeout(() => setGridFading(false), 80)
+    }
+    setFilters(newFilters)
+  }, [filters.status])
+
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const gridRef = useRef<HTMLDivElement>(null)
+  const columns = useColumnCount()
+
+  // ── Client-side filter + search + sort ────────────────────────────────────
+  const visibleGames = useMemo(() => {
+    const afterFavorites = filters.favorites_only
+      ? allGames.filter((g) => g.is_favorite)
+      : allGames
+    const afterStatus = filters.status
+      ? afterFavorites.filter((g) => g.status === filters.status)
+      : afterFavorites
+    const afterSearch = filters.search.trim()
+      ? afterStatus.filter((g) => matchesSearch(g, filters.search))
+      : afterStatus
+    return sortGames(afterSearch, filters.sort_by)
+  }, [allGames, filters])
+
+  const rows = useMemo<UserGame[][]>(() => {
+    const result: UserGame[][] = []
+    for (let i = 0; i < visibleGames.length; i += columns) {
+      result.push(visibleGames.slice(i, i + columns))
+    }
+    return result
+  }, [visibleGames, columns])
+
+  // ── Virtual scrolling ─────────────────────────────────────────────────────
+  const [scrollMargin, setScrollMargin] = useState(0)
   useEffect(() => {
-    fetch("/api/session")
-      .then((r) => r.json())
-      .then((s) => {
-        if (s?.steamId) {
-          setSession(s)
-          setSteamId(s.steamId)
-        }
-      })
-      .catch(() => {})
+    if (gridRef.current) setScrollMargin(gridRef.current.offsetTop)
+  }, [pageState])
+
+  const rowVirtualizer = useWindowVirtualizer({
+    count: rows.length,
+    estimateSize: () => 268,
+    overscan: 2,
+    scrollMargin,
+  })
+
+  // ── Session + prefs ───────────────────────────────────────────────────────
+  useEffect(() => {
+    getSession().then((s) => { if (s) { setSession(s); setSteamId(s.steamId) } })
+    setVisibleStatuses(loadVisibleStatuses())
   }, [])
 
-  const loadLibrary = useCallback(
-    async (currentFilters: FilterState) => {
-      if (!steamId) return
-      setLoading(true)
-      try {
-        const [gamesData, statsData] = await Promise.all([
-          getLibrary(steamId, {
-            ...currentFilters,
-            limit: 500,
-          }),
-          getStats(steamId).catch(() => null),
-        ])
-        setGames(gamesData)
-        setStats(statsData)
-      } catch {
-        setGames([])
-      } finally {
-        setLoading(false)
-      }
-    },
-    [steamId]
-  )
-
   useEffect(() => {
-    if (steamId) loadLibrary(filters)
-  }, [steamId, loadLibrary])
+    if (!steamId) return
+    loadLibrary()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [steamId])
 
-  function handleFilterChange(newFilters: FilterState) {
-    setFilters(newFilters)
-    loadLibrary(newFilters)
+  useEffect(() => () => {
+    stopPolling()
+    if (fadeRef.current) clearTimeout(fadeRef.current)
+  }, [])
+
+  // ── Sync helpers ──────────────────────────────────────────────────────────
+  function stopPolling() {
+    if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null }
   }
 
-  async function handleSync() {
+  function startPolling() {
+    stopPolling()
+    pollRef.current = setInterval(async () => {
+      try {
+        const s = await getSyncStatus(steamId)
+        if (s.status === "complete" || s.status === "recently_synced") {
+          stopPolling()
+          if (s.last_sync_at) setLastSyncAt(s.last_sync_at)
+          await loadLibrary()
+        } else if (s.status === "syncing") {
+          setSyncMessage(
+            s.game_count
+              ? `Syncing… ${s.game_count} games imported so far`
+              : "Syncing your Steam library — this can take a few minutes for large libraries"
+          )
+        }
+      } catch { /* ignore transient errors */ }
+    }, 5000)
+  }
+
+  async function loadLibrary() {
     if (!steamId) return
-    setSyncing(true)
+    setPageState("loading")
     try {
-      await triggerSync(steamId)
-      setTimeout(() => loadLibrary(filters), 3000)
-    } finally {
-      setSyncing(false)
+      const [gamesData, statsData, syncStatus] = await Promise.all([
+        getLibrary(steamId, { limit: 500 }),
+        getStats(steamId).catch(() => null),
+        getSyncStatus(steamId).catch(() => null),
+      ])
+      setAllGames(gamesData)
+      setStats(statsData)
+      if (syncStatus?.last_sync_at) setLastSyncAt(syncStatus.last_sync_at)
+      setPageState("ready")
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setPageState("syncing")
+        setSyncMessage("Starting your first Steam library sync…")
+        try { await triggerSync(steamId) } catch { /* already syncing */ }
+        startPolling()
+      } else {
+        setPageState("error")
+      }
     }
   }
 
-  function handleGameClick(ug: UserGame) {
-    setSelectedGame(ug)
-    setModalOpen(true)
+  async function handleManualSync() {
+    if (!steamId) return
+    setManualSyncing(true)
+    try {
+      await triggerSync(steamId)
+      setPageState("syncing")
+      setSyncMessage("Re-syncing your library with Steam…")
+      startPolling()
+    } finally {
+      setManualSyncing(false)
+    }
+  }
+
+  async function handleRecalculate() {
+    if (!steamId) return
+    setRecalculating(true)
+    try {
+      const result = await recalculateStatuses(steamId)
+      // Reload library to reflect updated statuses
+      await loadLibrary()
+    } finally {
+      setRecalculating(false)
+    }
   }
 
   function handleGameUpdate(updated: UserGame) {
-    setGames((prev) => prev.map((g) => (g.id === updated.id ? updated : g)))
+    setAllGames((prev) =>
+      updated.hidden
+        ? prev.filter((g) => g.id !== updated.id)
+        : prev.map((g) => (g.id === updated.id ? updated : g))
+    )
   }
 
+  // ── Render ────────────────────────────────────────────────────────────────
   return (
     <>
       {session && <NavBar session={session} />}
 
       <main className="mx-auto max-w-7xl px-4 md:px-6 py-6 space-y-6">
         {/* Header */}
-        <div className="flex items-center justify-between">
+        <div className="flex items-start justify-between gap-4">
           <div>
             <h1 className="font-orbitron text-2xl font-bold text-text-primary">
               My <span className="gaming-gradient">Library</span>
             </h1>
-            <p className="text-sm text-text-muted mt-0.5">
-              {stats ? `${stats.total_games} games · ${stats.total_playtime_hours.toLocaleString()} hours played` : ""}
-            </p>
+            {stats && (
+              <p className="text-sm text-text-muted mt-0.5">
+                {stats.total_games} games · {stats.total_playtime_hours.toLocaleString()} hours played
+              </p>
+            )}
           </div>
-          <Button
-            onClick={handleSync}
-            disabled={syncing}
-            variant="secondary"
-            size="sm"
-            className="gap-2"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-            {syncing ? "Syncing…" : "Sync Steam"}
-          </Button>
+
+          {/* Sync controls */}
+          <div className="flex flex-col items-end gap-1.5 shrink-0">
+            <div className="flex items-center gap-2">
+              <Button
+                onClick={handleRecalculate}
+                disabled={recalculating || pageState !== "ready"}
+                variant="ghost"
+                size="sm"
+                className="gap-1.5 text-text-muted hover:text-text-secondary h-8 px-2.5"
+                title="Re-apply status logic to existing data without re-fetching from Steam"
+              >
+                <RotateCcw className={`h-3.5 w-3.5 ${recalculating ? "animate-spin" : ""}`} />
+                {recalculating ? "Updating…" : "Update statuses"}
+              </Button>
+              <Button
+                onClick={handleManualSync}
+                disabled={manualSyncing || pageState === "syncing"}
+                variant="secondary"
+                size="sm"
+                className="gap-2"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${manualSyncing || pageState === "syncing" ? "animate-spin" : ""}`} />
+                {manualSyncing || pageState === "syncing" ? "Syncing…" : "Sync Steam"}
+              </Button>
+            </div>
+            {lastSyncAt && (
+              <span className="text-xs text-text-muted">
+                Last sync: {formatLocalDate(lastSyncAt)}
+              </span>
+            )}
+          </div>
         </div>
 
-        {/* Stats */}
         {stats && <StatsOverview stats={stats} />}
 
-        {/* Filters */}
-        <FilterBar
-          filters={filters}
-          onChange={handleFilterChange}
-          totalCount={games.length}
-        />
-
-        {/* Grid */}
-        {loading ? (
+        {/* ── Loading skeleton ── */}
+        {pageState === "loading" && (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
             {[...Array(20)].map((_, i) => (
               <div key={i} className="rounded-xl overflow-hidden">
@@ -150,27 +316,105 @@ export default function LibraryPage() {
               </div>
             ))}
           </div>
-        ) : games.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 text-center">
-            <div className="text-5xl mb-4">🎮</div>
-            <h3 className="font-orbitron text-lg text-text-primary mb-2">No games found</h3>
-            <p className="text-text-muted text-sm max-w-sm">
-              {filters.search || filters.status
-                ? "Try adjusting your filters."
-                : "Click Sync Steam to import your library."}
-            </p>
+        )}
+
+        {/* ── Syncing state ── */}
+        {pageState === "syncing" && (
+          <div className="flex flex-col items-center justify-center py-24 text-center space-y-6">
+            <div className="relative">
+              <Gamepad2 className="h-16 w-16 text-purple-500 opacity-20" />
+              <Loader2 className="h-8 w-8 text-purple-500 animate-spin absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" />
+            </div>
+            <div className="space-y-2">
+              <h3 className="font-orbitron text-xl font-bold text-text-primary">Syncing your Steam library</h3>
+              <p className="text-text-muted text-sm max-w-md">{syncMessage}</p>
+            </div>
+            <div className="flex items-start gap-2 bg-bg-card border border-bg-border rounded-lg px-4 py-3 max-w-md text-left">
+              <AlertCircle className="h-4 w-4 text-yellow-400 shrink-0 mt-0.5" />
+              <p className="text-xs text-text-muted">
+                <span className="text-text-secondary font-medium">Steam rate limits:</span> Achievement
+                data is fetched at a controlled pace. A library of 500 played games can take up to 2 minutes.
+              </p>
+            </div>
           </div>
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-            {games.map((ug, i) => (
-              <GameCard
-                key={ug.id}
-                userGame={ug}
-                index={i}
-                onClick={() => handleGameClick(ug)}
-              />
-            ))}
+        )}
+
+        {/* ── Error state ── */}
+        {pageState === "error" && (
+          <div className="flex flex-col items-center justify-center py-20 text-center space-y-4">
+            <AlertCircle className="h-12 w-12 text-red-500 opacity-60" />
+            <h3 className="font-orbitron text-lg text-text-primary">Something went wrong</h3>
+            <p className="text-text-muted text-sm">Something went wrong loading your library. Try syncing again — if the problem persists, the service may be restarting.</p>
+            <Button onClick={loadLibrary} variant="secondary" size="sm">Retry</Button>
           </div>
+        )}
+
+        {/* ── Ready: filters + virtual grid ── */}
+        {pageState === "ready" && (
+          <>
+            <FilterBar
+              filters={filters}
+              onChange={handleFilterChange}
+              totalCount={visibleGames.length}
+              visibleStatuses={visibleStatuses.length > 0 ? visibleStatuses : undefined}
+            />
+
+            {/* Grid wrapper — fades smoothly on status-tab change */}
+            <div
+              style={{
+                opacity: gridFading ? 0 : 1,
+                transition: "opacity 160ms ease-in-out",
+                minHeight: "200px",
+              }}
+            >
+              {visibleGames.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-20 text-center">
+                  <div className="text-5xl mb-4">🎮</div>
+                  <h3 className="font-orbitron text-lg text-text-primary mb-2">No games found</h3>
+                  <p className="text-text-muted text-sm max-w-sm">
+                    {filters.search || filters.status
+                      ? "Try adjusting your filters."
+                      : "Your library is empty. Click Sync Steam to import it."}
+                  </p>
+                </div>
+              ) : (
+                <div
+                  ref={gridRef}
+                  style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: "relative" }}
+                >
+                  {rowVirtualizer.getVirtualItems().map((vRow) => (
+                    <div
+                      key={vRow.key}
+                      data-index={vRow.index}
+                      ref={rowVirtualizer.measureElement}
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        width: "100%",
+                        transform: `translateY(${vRow.start - scrollMargin}px)`,
+                      }}
+                    >
+                      <div
+                        className="grid gap-4 pb-4"
+                        style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+                      >
+                        {rows[vRow.index].map((ug) => (
+                          <GameCard
+                            key={ug.id}
+                            userGame={ug}
+                            steamId={steamId}
+                            onClick={() => { setSelectedGame(ug); setModalOpen(true) }}
+                            onFavoriteToggle={(updated) => handleGameUpdate(updated)}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
         )}
       </main>
 

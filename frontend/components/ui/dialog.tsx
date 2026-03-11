@@ -37,7 +37,7 @@ const DialogContent = React.forwardRef<
         "fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2",
         "w-full max-w-2xl max-h-[90vh] overflow-y-auto",
         "rounded-xl border border-bg-border bg-bg-card shadow-card-hover",
-        "data-[state=open]:animate-slide-up",
+        "data-[state=open]:animate-dialog-in",
         className
       )}
       {...props}

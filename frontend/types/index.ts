@@ -21,6 +21,9 @@ export interface Game {
   hltb_completionist: number | null
 }
 
+export type GameStatus = "backlog" | "playing" | "played" | "paused" | "abandoned"
+export type SortBy = "playtime" | "name" | "rating" | "last_played"
+
 export interface UserGame {
   id: number
   playtime_minutes: number
@@ -28,7 +31,10 @@ export interface UserGame {
   achievement_count: number
   achievement_unlocked: number
   achievement_score: number
-  status: "backlog" | "playing" | "played"
+  status: GameStatus
+  status_locked: boolean
+  is_favorite: boolean
+  hidden: boolean
   personal_rating: number | null
   notes: string | null
   last_played: string | null
@@ -48,15 +54,41 @@ export interface Recommendation {
   game: Game | null
 }
 
-export interface LibraryStats {
-  total_games: number
-  total_playtime_hours: number
-  played_count: number
-  backlog_count: number
-  playing_count: number
-  top_genres: Array<{ genre: string; count: number }>
-  avg_achievement_completion: number
+export interface PlayedGameEntry {
+  name: string
+  steam_appid: number
+  playtime_minutes: number
+  header_image: string | null
 }
 
-export type GameStatus = "backlog" | "playing" | "played"
-export type SortBy = "playtime" | "name" | "rating" | "last_played"
+export interface LibraryStats {
+  // Library
+  total_games: number
+  total_playtime_hours: number
+  avg_playtime_hours: number
+  library_since_year: number | null
+  recently_active_count: number
+
+  // Status breakdown
+  played_count: number
+  playing_count: number
+  backlog_count: number
+  paused_count: number
+  abandoned_count: number
+
+  // Achievements
+  total_achievements_unlocked: number
+  total_achievements_possible: number
+  perfect_games: number
+  perfect_games_achievement_count: number
+  games_with_achievements: number
+  games_no_achievement_system: number
+  avg_achievement_completion: number
+  avg_rarity_score: number
+
+  // Playtime lists
+  top_played: PlayedGameEntry[]
+  top_played_this_year: PlayedGameEntry[]
+
+  top_genres: Array<{ genre: string; count: number }>
+}

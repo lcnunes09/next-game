@@ -1,13 +1,15 @@
-import type { Game, UserGame, Recommendation, LibraryStats } from "@/types"
+import type { UserGame, Recommendation, LibraryStats } from "@/types"
 
-/**
- * All requests go through /api/proxy — a Next.js server route that injects
- * API_SECRET_KEY server-side so it never reaches the browser bundle.
- */
 const PROXY_BASE = "/api/proxy"
 
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message)
+    this.name = "ApiError"
+  }
+}
+
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  // Strip leading /api/ since the proxy already prefixes it
   const strippedPath = path.startsWith("/api/") ? path.slice(5) : path.replace(/^\//, "")
   const res = await fetch(`${PROXY_BASE}/${strippedPath}`, {
     ...init,
@@ -17,30 +19,25 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const text = await res.text().catch(() => res.statusText)
-    throw new Error(`API error ${res.status}: ${text}`)
+    throw new ApiError(res.status, `API error ${res.status}: ${text}`)
   }
 
+  if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
 }
 
 // ── Library ───────────────────────────────────────────────────────────────────
 
-export interface LibraryFilters {
-  status?: string
-  genre?: string
-  game_mode?: string
-  search?: string
-  sort_by?: "playtime" | "name" | "rating" | "last_played"
-  limit?: number
-  offset?: number
+export function getLibrary(steamId: string, opts: { includeHidden?: boolean; limit?: number } = {}): Promise<UserGame[]> {
+  const params = new URLSearchParams()
+  if (opts.includeHidden) params.set("include_hidden", "true")
+  if (opts.limit) params.set("limit", String(opts.limit))
+  const qs = params.toString()
+  return apiFetch<UserGame[]>(`/api/library/${steamId}${qs ? `?${qs}` : ""}`)
 }
 
-export function getLibrary(steamId: string, filters: LibraryFilters = {}): Promise<UserGame[]> {
-  const params = new URLSearchParams()
-  Object.entries(filters).forEach(([k, v]) => {
-    if (v !== undefined && v !== "") params.set(k, String(v))
-  })
-  return apiFetch<UserGame[]>(`/api/library/${steamId}?${params}`)
+export function getHiddenGames(steamId: string): Promise<UserGame[]> {
+  return apiFetch<UserGame[]>(`/api/library/${steamId}/hidden`)
 }
 
 export function getUserGame(steamId: string, appId: number): Promise<UserGame> {
@@ -50,7 +47,7 @@ export function getUserGame(steamId: string, appId: number): Promise<UserGame> {
 export function updateUserGame(
   steamId: string,
   appId: number,
-  data: { status?: string; personal_rating?: number; notes?: string }
+  data: { status?: string; personal_rating?: number; notes?: string; hidden?: boolean; is_favorite?: boolean }
 ): Promise<UserGame> {
   return apiFetch<UserGame>(`/api/library/${steamId}/game/${appId}`, {
     method: "PATCH",
@@ -62,10 +59,33 @@ export function triggerSync(steamId: string): Promise<{ status: string }> {
   return apiFetch<{ status: string }>(`/api/library/${steamId}/sync`, { method: "POST" })
 }
 
+export interface SyncStatus {
+  status: "not_started" | "syncing" | "complete" | "recently_synced"
+  last_sync_at?: string
+  game_count?: number
+}
+
+export function getSyncStatus(steamId: string): Promise<SyncStatus> {
+  return apiFetch<SyncStatus>(`/api/library/${steamId}/sync-status`)
+}
+
+export function recalculateStatuses(steamId: string): Promise<{ updated: number; total: number }> {
+  return apiFetch<{ updated: number; total: number }>(
+    `/api/library/${steamId}/recalculate-statuses`,
+    { method: "POST" }
+  )
+}
+
 // ── Stats ─────────────────────────────────────────────────────────────────────
 
 export function getStats(steamId: string): Promise<LibraryStats> {
   return apiFetch<LibraryStats>(`/api/stats/${steamId}`)
+}
+
+// ── Users ─────────────────────────────────────────────────────────────────────
+
+export function deleteAccount(steamId: string): Promise<void> {
+  return apiFetch<void>(`/api/users/${steamId}`, { method: "DELETE" })
 }
 
 // ── Recommendations ───────────────────────────────────────────────────────────
@@ -78,11 +98,17 @@ export function refreshRecommendations(steamId: string): Promise<{ status: strin
   return apiFetch<{ status: string }>(`/api/recommendations/${steamId}/refresh`, { method: "POST" })
 }
 
+export function getRefreshStatus(steamId: string): Promise<{ running: boolean; igdb_enriched: number; igdb_total: number }> {
+  return apiFetch<{ running: boolean; igdb_enriched: number; igdb_total: number }>(`/api/recommendations/${steamId}/refresh-status`)
+}
+
 export function getExplanation(
   steamId: string,
-  appId: number
+  appId: number,
+  forceRefresh = false
 ): Promise<{ explanation: string; steam_appid: number }> {
-  return apiFetch(`/api/recommendations/${steamId}/${appId}/explanation`)
+  const url = `/api/recommendations/${steamId}/${appId}/explanation${forceRefresh ? "?refresh=1" : ""}`
+  return apiFetch(url)
 }
 
 // ── LLM ───────────────────────────────────────────────────────────────────────
@@ -98,12 +124,128 @@ export function sendChat(
   })
 }
 
-export function moodSearch(
-  steamId: string,
-  query: string
-): Promise<{ response: string }> {
+export function moodSearch(steamId: string, query: string): Promise<{ response: string }> {
   return apiFetch(`/api/llm/${steamId}/mood`, {
     method: "POST",
     body: JSON.stringify({ message: query }),
   })
 }
+
+// ── Chat sessions (DB-persisted) ──────────────────────────────────────────────
+
+export interface RemoteChatSession {
+  id: string
+  title: string
+  messages: Array<{ role: "user" | "assistant"; content: string }>
+  created_at: string
+  updated_at: string
+}
+
+export function loadChatSessions(steamId: string): Promise<RemoteChatSession[]> {
+  return apiFetch<RemoteChatSession[]>(`/api/chats/${steamId}`)
+}
+
+export function saveChatSession(
+  steamId: string,
+  session: { id: string; title: string; messages: Array<{ role: string; content: string }> }
+): Promise<RemoteChatSession> {
+  return apiFetch<RemoteChatSession>(`/api/chats/${steamId}/${session.id}`, {
+    method: "PUT",
+    body: JSON.stringify(session),
+  })
+}
+
+export function deleteChatSession(steamId: string, sessionId: string): Promise<void> {
+  return apiFetch<void>(`/api/chats/${steamId}/${sessionId}`, { method: "DELETE" })
+}
+
+// ── Dataset ───────────────────────────────────────────────────────────────────
+
+export interface DatasetStats {
+  total_reviews: number
+  library_reviews: number
+  expanded_reviews: number
+  games_covered: number
+  library_games: number
+  library_covered: number
+  training_pairs: number
+  positive_reviews: number
+  negative_reviews: number
+}
+
+export interface PullLogEntry {
+  appid: number
+  name: string
+  status: "ok" | "no_reviews" | "already_saved" | "error"
+  count: number
+  reason?: string
+}
+
+export interface DatasetPullStatus {
+  status: "idle" | "running" | "done" | "error" | "already_running" | "nothing_new" | "cancelled"
+  total: number
+  done: number
+  errors: number
+  skipped?: number
+  message?: string
+  log?: PullLogEntry[]
+  no_reviews?: { appid: number; name: string; reason: string }[]
+}
+
+export interface ModelStatus {
+  configured: string
+  active: string
+  downloaded: boolean
+  size_gb?: number
+  status: "ready" | "downloading" | "unreachable"
+  note?: string
+  error?: string
+}
+
+export interface GameSearchResult {
+  steam_appid: number
+  game_name: string
+  source: string
+  review_count: number
+  avg_playtime_hours: number
+}
+
+export const getDatasetStats = (): Promise<DatasetStats> =>
+  apiFetch("/api/dataset/stats")
+
+export const getModelStatus = (): Promise<ModelStatus> =>
+  apiFetch("/api/dataset/model-status")
+
+export const pullLibraryReviews = (steamId: string, force = false): Promise<DatasetPullStatus> =>
+  apiFetch(`/api/dataset/${steamId}/pull-library?force=${force}`, { method: "POST" })
+
+export const cancelPullLibrary = (steamId: string): Promise<{ status: string }> =>
+  apiFetch(`/api/dataset/${steamId}/cancel-pull`, { method: "POST" })
+
+export const getPullStatus = (steamId: string): Promise<DatasetPullStatus> =>
+  apiFetch(`/api/dataset/${steamId}/pull-status`)
+
+export const expandDataset = (limit = 100): Promise<{ status: string }> =>
+  apiFetch(`/api/dataset/expand?limit=${limit}`, { method: "POST" })
+
+export const getExpandStatus = (): Promise<DatasetPullStatus> =>
+  apiFetch("/api/dataset/expand-status")
+
+export const searchDataset = (q: string): Promise<GameSearchResult[]> =>
+  apiFetch(`/api/dataset/search?q=${encodeURIComponent(q)}`)
+
+export const getDatasetExportUrl = (format: "alpaca" | "sharegpt" = "alpaca") =>
+  `/api/proxy/dataset/export?format=${format}`
+
+export interface EmbedStatus {
+  status: "idle" | "running" | "done" | "error" | "nothing_new" | "already_running"
+  total: number
+  done: number
+  errors: number
+}
+
+export const triggerEmbed = (): Promise<EmbedStatus> =>
+  apiFetch("/api/dataset/embed", { method: "POST" })
+
+export const getEmbedStatus = (): Promise<EmbedStatus> =>
+  apiFetch("/api/dataset/embed-status")

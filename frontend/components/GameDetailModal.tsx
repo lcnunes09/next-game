@@ -1,25 +1,14 @@
 "use client"
 
 import Image from "next/image"
-import { useState } from "react"
-import { Clock, Trophy, Star, Monitor, Users, Gamepad2, Building2, Calendar } from "lucide-react"
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { useState, useEffect } from "react"
+import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, Info, X } from "lucide-react"
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
-import {
-  cn,
-  formatPlaytime,
-  formatHltb,
-  formatRating,
-  getStatusLabel,
-  genreColors,
-} from "@/lib/utils"
+import { cn, formatPlaytime, formatHltb, formatRating, genreColors } from "@/lib/utils"
+import { STATUS_CONFIG, getStatusConfig } from "@/lib/statuses"
 import type { UserGame, GameStatus } from "@/types"
 import { updateUserGame } from "@/lib/api"
 
@@ -31,22 +20,26 @@ interface GameDetailModalProps {
   onUpdate?: (updated: UserGame) => void
 }
 
-const STATUS_OPTIONS: { value: GameStatus; label: string }[] = [
-  { value: "backlog", label: "Backlog" },
-  { value: "playing", label: "Playing" },
-  { value: "played", label: "Played" },
-]
-
-export function GameDetailModal({
-  userGame,
-  steamId,
-  open,
-  onOpenChange,
-  onUpdate,
-}: GameDetailModalProps) {
+export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdate }: GameDetailModalProps) {
   const [saving, setSaving] = useState(false)
-  const [localStatus, setLocalStatus] = useState(userGame?.status ?? "backlog")
+  const [localStatus, setLocalStatus] = useState<GameStatus>(userGame?.status ?? "backlog")
+  const [statusLocked, setStatusLocked] = useState(userGame?.status_locked ?? false)
   const [localRating, setLocalRating] = useState(userGame?.personal_rating ?? 0)
+  const [localFavorite, setLocalFavorite] = useState(userGame?.is_favorite ?? false)
+  const [hoverRating, setHoverRating] = useState(0)
+  const [showRarityInfo, setShowRarityInfo] = useState(false)
+
+  // Re-sync all local state whenever a different game is opened or the modal re-opens
+  useEffect(() => {
+    if (userGame && open) {
+      setLocalStatus(userGame.status)
+      setStatusLocked(userGame.status_locked)
+      setLocalRating(userGame.personal_rating ?? 0)
+      setLocalFavorite(userGame.is_favorite)
+      setHoverRating(0)
+      setShowRarityInfo(false)
+    }
+  }, [userGame?.id, open])
 
   if (!userGame) return null
   const { game } = userGame
@@ -56,6 +49,22 @@ export function GameDetailModal({
       ? Math.round((userGame.achievement_unlocked / userGame.achievement_count) * 100)
       : 0
 
+  function handleStatusClick(value: GameStatus) {
+    setLocalStatus(value)
+    setStatusLocked(true)
+  }
+
+  function handleResetStatus() {
+    if (!userGame) return
+    setStatusLocked(false)
+    const mins = userGame.playtime_minutes
+    const total = userGame.achievement_count
+    const score = userGame.achievement_score
+    if (mins === 0) setLocalStatus("backlog")
+    else if (total > 0 && score === 100) setLocalStatus("played")
+    else setLocalStatus("playing")
+  }
+
   async function handleSave() {
     if (!userGame) return
     setSaving(true)
@@ -63,6 +72,7 @@ export function GameDetailModal({
       const updated = await updateUserGame(steamId, game.steam_appid, {
         status: localStatus,
         personal_rating: localRating || undefined,
+        is_favorite: localFavorite,
       })
       onUpdate?.(updated)
       onOpenChange(false)
@@ -71,21 +81,33 @@ export function GameDetailModal({
     }
   }
 
+  async function toggleHidden() {
+    if (!userGame) return
+    setSaving(true)
+    try {
+      const updated = await updateUserGame(steamId, game.steam_appid, {
+        hidden: !userGame.hidden,
+      })
+      onUpdate?.(updated)
+      onOpenChange(false)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const cfg = getStatusConfig(localStatus)
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl">
-        {/* Hero image */}
+        {/* Hero */}
         <div className="relative h-44 w-full overflow-hidden rounded-t-xl">
           {game.header_image ? (
-            <Image
-              src={game.header_image}
-              alt={game.name}
-              fill
-              className="object-cover"
-              unoptimized
-            />
+            <Image src={game.header_image} alt={game.name} fill className="object-cover" unoptimized />
           ) : (
-            <div className="absolute inset-0 bg-gradient-radial from-purple-900/30 to-bg-card" />
+            <div className="absolute inset-0 bg-gradient-to-br from-purple-900/30 via-bg-card to-bg-card flex items-center justify-center">
+              <span className="text-5xl opacity-20">🎮</span>
+            </div>
           )}
           <div className="absolute inset-0 bg-gradient-to-t from-bg-card via-bg-card/60 to-transparent" />
         </div>
@@ -105,13 +127,21 @@ export function GameDetailModal({
             </div>
           </DialogHeader>
 
-          {/* Stats grid */}
+          {/* Stats */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
             <StatBox icon={Clock} label="Played" value={formatPlaytime(userGame.playtime_minutes)} />
-            <StatBox icon={Gamepad2} label="Main Story" value={formatHltb(game.hltb_main)} color="green" />
-            <StatBox icon={Gamepad2} label="100%" value={formatHltb(game.hltb_completionist)} />
-            <StatBox icon={Star} label="IGDB" value={formatRating(game.igdb_rating)} color="yellow" />
+            <StatBox icon={Gamepad2} label="Main Story" value={game.hltb_main ? formatHltb(game.hltb_main) : "—"} color="green" />
+            <StatBox icon={Gamepad2} label="100%" value={game.hltb_completionist ? formatHltb(game.hltb_completionist) : "—"} />
+            <StatBox icon={Star} label="IGDB" value={game.igdb_rating ? formatRating(game.igdb_rating) : "—"} color="yellow" />
           </div>
+
+          {/* HLTB / IGDB data missing hint */}
+          {(!game.hltb_main && !game.igdb_rating) && (
+            <div className="mb-4 flex items-center gap-2 rounded-lg bg-bg-elevated px-3 py-2 text-xs text-text-muted">
+              <Info className="h-3.5 w-3.5 shrink-0" />
+              Game metadata (HLTB, IGDB rating) loads in the background after your first sync. Check back shortly.
+            </div>
+          )}
 
           {/* Achievements */}
           {userGame.achievement_count > 0 && (
@@ -146,60 +176,104 @@ export function GameDetailModal({
             )}
           </div>
 
-          {/* Description */}
           {game.description && (
             <p className="mb-4 text-sm text-text-secondary line-clamp-3 leading-relaxed">
               {game.description}
             </p>
           )}
 
-          {/* Status editor */}
-          <div className="flex items-center gap-2 border-t border-bg-border pt-4">
-            <div className="flex rounded-md border border-bg-border overflow-hidden">
-              {STATUS_OPTIONS.map(({ value, label }) => (
+          {/* Status selector */}
+          <div className="mb-4">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs text-text-muted font-medium uppercase tracking-wide">Status</span>
+              {statusLocked && (
+                <button
+                  onClick={handleResetStatus}
+                  className="flex items-center gap-1 text-xs text-text-muted hover:text-text-secondary transition-colors"
+                  title="Reset to auto-detected"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Reset to auto
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {STATUS_CONFIG.map(({ value, label, modalClass }) => (
                 <button
                   key={value}
-                  onClick={() => setLocalStatus(value)}
+                  onClick={() => handleStatusClick(value)}
                   className={cn(
-                    "px-3 py-1.5 text-xs transition-colors",
+                    "rounded-lg px-3 py-1.5 text-sm font-medium transition-all duration-150 border",
                     localStatus === value
-                      ? value === "played"
-                        ? "bg-green-500/20 text-green-400"
-                        : value === "playing"
-                        ? "bg-purple-600/20 text-purple-300"
-                        : "bg-bg-elevated text-text-primary"
-                      : "text-text-muted hover:text-text-secondary"
+                      ? cn(modalClass, "border-transparent ring-2 ring-offset-1 ring-offset-bg-card ring-current/30")
+                      : "text-text-muted border-bg-border hover:text-text-secondary hover:border-bg-elevated bg-bg-elevated/50"
                   )}
                 >
                   {label}
                 </button>
               ))}
             </div>
+            {!statusLocked && (
+              <p className="mt-1.5 text-xs text-text-muted">
+                Auto-detected from Steam. Click a status to override.
+              </p>
+            )}
+          </div>
 
-            {/* Rating */}
-            <div className="flex items-center gap-1 ml-2">
+          {/* Rating + actions */}
+          <div className="flex items-center gap-2 border-t border-bg-border pt-4">
+            {/* Star rating — highlights full sequence up to hovered/selected position */}
+            <div
+              className="flex items-center gap-0.5"
+              onMouseLeave={() => setHoverRating(0)}
+            >
               {[...Array(10)].map((_, i) => (
                 <button
                   key={i}
                   onClick={() => setLocalRating(i + 1 === localRating ? 0 : i + 1)}
+                  onMouseEnter={() => setHoverRating(i + 1)}
                   className={cn(
-                    "h-5 w-5 text-xs transition-colors",
-                    i < localRating ? "text-yellow-400" : "text-text-muted hover:text-yellow-600"
+                    "h-5 w-5 text-sm transition-colors",
+                    i < (hoverRating || localRating) ? "text-yellow-400" : "text-text-muted hover:text-yellow-600"
                   )}
                 >
                   ★
                 </button>
               ))}
+              {localRating > 0 && (
+                <span className="ml-1 text-xs text-text-muted">{localRating}/10</span>
+              )}
             </div>
 
-            <Button
-              onClick={handleSave}
-              disabled={saving}
-              size="sm"
-              className="ml-auto"
-            >
-              {saving ? "Saving…" : "Save"}
-            </Button>
+            <div className="ml-auto flex items-center gap-2">
+              {/* Favorite toggle */}
+              <button
+                onClick={() => setLocalFavorite(!localFavorite)}
+                className={cn(
+                  "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs transition-colors border",
+                  localFavorite
+                    ? "text-yellow-400 border-yellow-500/30 bg-yellow-500/10 hover:bg-yellow-500/20"
+                    : "text-text-muted border-bg-border hover:text-yellow-400 hover:border-yellow-500/30 hover:bg-yellow-500/10"
+                )}
+                title={localFavorite ? "Remove from favorites" : "Mark as favorite"}
+              >
+                <Star className={cn("h-3.5 w-3.5", localFavorite && "fill-yellow-400")} />
+                {localFavorite ? "Favorited" : "Favorite"}
+              </button>
+
+              <button
+                onClick={toggleHidden}
+                disabled={saving}
+                className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:text-text-secondary hover:bg-bg-elevated transition-colors border border-bg-border"
+                title={userGame.hidden ? "Show in library" : "Hide from library"}
+              >
+                {userGame.hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                {userGame.hidden ? "Unhide" : "Hide"}
+              </button>
+              <Button onClick={handleSave} disabled={saving} size="sm">
+                {saving ? "Saving…" : "Save"}
+              </Button>
+            </div>
           </div>
         </div>
       </DialogContent>
@@ -208,10 +282,7 @@ export function GameDetailModal({
 }
 
 function StatBox({
-  icon: Icon,
-  label,
-  value,
-  color,
+  icon: Icon, label, value, color,
 }: {
   icon: React.ElementType
   label: string
@@ -224,12 +295,10 @@ function StatBox({
         <Icon className="h-3 w-3" />
         {label}
       </div>
-      <span
-        className={cn(
-          "text-sm font-semibold",
-          color === "green" ? "text-green-400" : color === "yellow" ? "text-yellow-400" : "text-text-primary"
-        )}
-      >
+      <span className={cn(
+        "text-sm font-semibold",
+        color === "green" ? "text-green-400" : color === "yellow" ? "text-yellow-400" : "text-text-primary"
+      )}>
         {value}
       </span>
     </div>

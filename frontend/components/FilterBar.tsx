@@ -1,44 +1,51 @@
 "use client"
 
-import { Search, SlidersHorizontal, X } from "lucide-react"
+import { Search, SlidersHorizontal, X, Star } from "lucide-react"
 import { Input } from "@/components/ui/input"
-import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { STATUS_CONFIG } from "@/lib/statuses"
+import type { GameStatus, SortBy } from "@/types"
 
 export interface FilterState {
   search: string
-  status: string
-  sort_by: "playtime" | "name" | "rating" | "last_played"
+  status: GameStatus | ""
+  sort_by: SortBy
+  favorites_only: boolean
 }
 
 interface FilterBarProps {
   filters: FilterState
   onChange: (filters: FilterState) => void
   totalCount: number
+  /** Which status tabs to show; defaults to all if omitted */
+  visibleStatuses?: GameStatus[]
 }
 
-const STATUS_TABS = [
-  { value: "", label: "All" },
-  { value: "played", label: "Played" },
-  { value: "playing", label: "Playing" },
-  { value: "backlog", label: "Backlog" },
-]
-
-const SORT_OPTIONS: { value: FilterState["sort_by"]; label: string }[] = [
-  { value: "playtime", label: "Playtime" },
-  { value: "name", label: "Name" },
-  { value: "rating", label: "Rating" },
+const SORT_OPTIONS: { value: SortBy; label: string }[] = [
   { value: "last_played", label: "Last Played" },
+  { value: "playtime",    label: "Playtime" },
+  { value: "name",        label: "Name" },
+  { value: "rating",      label: "Rating" },
 ]
 
-export function FilterBar({ filters, onChange, totalCount }: FilterBarProps) {
+export function FilterBar({ filters, onChange, totalCount, visibleStatuses }: FilterBarProps) {
   function set<K extends keyof FilterState>(key: K, value: FilterState[K]) {
     onChange({ ...filters, [key]: value })
   }
 
+  function toggleFavorites() {
+    onChange({ ...filters, favorites_only: !filters.favorites_only, status: "" })
+  }
+
+  const tabs = [
+    { value: "" as const, label: "All", activeClass: "bg-bg-elevated text-text-primary border border-bg-border" },
+    ...STATUS_CONFIG.filter((s) =>
+      !visibleStatuses || visibleStatuses.includes(s.value)
+    ).map((s) => ({ value: s.value as GameStatus | "", label: s.label, activeClass: s.activeClass })),
+  ]
+
   return (
     <div className="space-y-3">
-      {/* Search + sort */}
       <div className="flex gap-2">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-text-muted" />
@@ -59,10 +66,10 @@ export function FilterBar({ filters, onChange, totalCount }: FilterBarProps) {
         </div>
 
         <div className="flex items-center gap-1 rounded-md border border-bg-border bg-bg-elevated p-1">
-          <SlidersHorizontal className="h-3.5 w-3.5 text-text-muted ml-1" />
+          <SlidersHorizontal className="h-3.5 w-3.5 text-text-muted ml-1 shrink-0" />
           <select
             value={filters.sort_by}
-            onChange={(e) => set("sort_by", e.target.value as FilterState["sort_by"])}
+            onChange={(e) => set("sort_by", e.target.value as SortBy)}
             className="bg-transparent text-sm text-text-secondary border-none outline-none cursor-pointer pr-1"
           >
             {SORT_OPTIONS.map(({ value, label }) => (
@@ -74,21 +81,31 @@ export function FilterBar({ filters, onChange, totalCount }: FilterBarProps) {
         </div>
       </div>
 
-      {/* Status tabs + count */}
-      <div className="flex items-center justify-between">
-        <div className="flex gap-1">
-          {STATUS_TABS.map(({ value, label }) => (
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1">
+          {/* Favorites toggle */}
+          <button
+            onClick={toggleFavorites}
+            className={cn(
+              "flex items-center gap-1 rounded-md px-3 py-1 text-sm transition-all duration-200",
+              filters.favorites_only
+                ? "bg-yellow-500/15 text-yellow-300 border border-yellow-500/25"
+                : "text-text-muted hover:text-text-secondary"
+            )}
+          >
+            <Star className={cn("h-3 w-3", filters.favorites_only && "fill-yellow-300")} />
+            Favorites
+          </button>
+
+          {/* Status tabs — hidden when favorites_only is active */}
+          {!filters.favorites_only && tabs.map(({ value, label, activeClass }) => (
             <button
               key={value}
               onClick={() => set("status", value)}
               className={cn(
                 "rounded-md px-3 py-1 text-sm transition-all duration-200",
                 filters.status === value
-                  ? value === "played"
-                    ? "bg-green-500/15 text-green-400 border border-green-500/25"
-                    : value === "playing"
-                    ? "bg-purple-600/15 text-purple-300 border border-purple-600/25"
-                    : "bg-bg-elevated text-text-primary border border-bg-border"
+                  ? activeClass
                   : "text-text-muted hover:text-text-secondary"
               )}
             >
@@ -96,7 +113,7 @@ export function FilterBar({ filters, onChange, totalCount }: FilterBarProps) {
             </button>
           ))}
         </div>
-        <span className="text-xs text-text-muted">{totalCount} games</span>
+        <span className="text-xs text-text-muted shrink-0">{totalCount} games</span>
       </div>
     </div>
   )

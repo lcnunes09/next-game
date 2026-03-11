@@ -1,8 +1,7 @@
 "use client"
 
 import Image from "next/image"
-import { motion } from "framer-motion"
-import { Clock, Trophy, Star, ChevronRight } from "lucide-react"
+import { Clock, Trophy, Star } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { cn, formatPlaytime, formatHltb, getStatusLabel } from "@/lib/utils"
 import type { UserGame } from "@/types"
@@ -10,21 +9,31 @@ import type { UserGame } from "@/types"
 interface GameCardProps {
   userGame: UserGame
   onClick?: () => void
-  index?: number
+  steamId?: string
+  onFavoriteToggle?: (updated: UserGame) => void
 }
 
-export function GameCard({ userGame, onClick, index = 0 }: GameCardProps) {
-  const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating } = userGame
+export function GameCard({ userGame, onClick, steamId, onFavoriteToggle }: GameCardProps) {
+  const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite } = userGame
 
   const achievementPct = achievement_count > 0
     ? Math.round((achievement_unlocked / achievement_count) * 100)
     : 0
 
+  async function handleFavorite(e: React.MouseEvent) {
+    e.stopPropagation()
+    if (!steamId || !onFavoriteToggle) return
+    try {
+      const { updateUserGame } = await import("@/lib/api")
+      const updated = await updateUserGame(steamId, game.steam_appid, { is_favorite: !is_favorite })
+      onFavoriteToggle(updated)
+    } catch {
+      // silent — not critical
+    }
+  }
+
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: index * 0.03, duration: 0.25 }}
+    <div
       onClick={onClick}
       className={cn(
         "group relative flex flex-col overflow-hidden rounded-xl border border-bg-border bg-bg-card",
@@ -40,27 +49,26 @@ export function GameCard({ userGame, onClick, index = 0 }: GameCardProps) {
             src={game.header_image}
             alt={game.name}
             fill
-            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+            sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
             className="object-cover transition-transform duration-500 group-hover:scale-105"
+            loading="lazy"
             unoptimized
           />
         ) : (
-          <div className="absolute inset-0 bg-gradient-radial from-purple-900/20 to-bg-elevated flex items-center justify-center">
-            <span className="text-3xl">🎮</span>
+          <div className="absolute inset-0 bg-gradient-to-br from-purple-900/30 via-bg-elevated to-bg-elevated flex flex-col items-center justify-center gap-1">
+            <span className="text-3xl opacity-40">🎮</span>
+            <span className="text-[10px] text-text-muted opacity-60 px-2 text-center line-clamp-2">{game.name}</span>
           </div>
         )}
 
-        {/* Status indicator */}
+        {/* Status badge — top-left */}
         <div className="absolute top-2 left-2">
-          <Badge
-            variant={status as "played" | "playing" | "backlog"}
-            className="text-xs"
-          >
+          <Badge variant={status as "played" | "playing" | "backlog"} className="text-xs">
             {getStatusLabel(status)}
           </Badge>
         </div>
 
-        {/* Personal rating */}
+        {/* Personal rating — top-right */}
         {personal_rating && (
           <div className="absolute top-2 right-2 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-xs text-yellow-400 backdrop-blur-sm">
             <Star className="h-3 w-3 fill-yellow-400" />
@@ -68,7 +76,23 @@ export function GameCard({ userGame, onClick, index = 0 }: GameCardProps) {
           </div>
         )}
 
-        {/* Playing indicator */}
+        {/* Favorite button — bottom-left, visible on hover or when active */}
+        {(steamId && onFavoriteToggle) && (
+          <button
+            onClick={handleFavorite}
+            title={is_favorite ? "Remove from favorites" : "Add to favorites"}
+            className={cn(
+              "absolute bottom-2 left-2 flex items-center justify-center rounded-full p-1.5 backdrop-blur-sm transition-all duration-200",
+              is_favorite
+                ? "bg-yellow-500/20 border border-yellow-500/40 opacity-100"
+                : "bg-black/50 border border-white/10 opacity-0 group-hover:opacity-100"
+            )}
+          >
+            <Star className={cn("h-3.5 w-3.5", is_favorite ? "fill-yellow-400 text-yellow-400" : "text-white/70")} />
+          </button>
+        )}
+
+        {/* Playing glow border */}
         {status === "playing" && (
           <div className="absolute inset-0 border-2 border-purple-500/40 rounded-xl pointer-events-none" />
         )}
@@ -84,10 +108,7 @@ export function GameCard({ userGame, onClick, index = 0 }: GameCardProps) {
         {game.genres && game.genres.length > 0 && (
           <div className="flex flex-wrap gap-1">
             {game.genres.slice(0, 2).map((g) => (
-              <span
-                key={g}
-                className="rounded-full bg-bg-elevated px-2 py-0.5 text-xs text-text-muted"
-              >
+              <span key={g} className="rounded-full bg-bg-elevated px-2 py-0.5 text-xs text-text-muted">
                 {g}
               </span>
             ))}
@@ -100,20 +121,29 @@ export function GameCard({ userGame, onClick, index = 0 }: GameCardProps) {
             <Clock className="h-3 w-3" />
             {formatPlaytime(playtime_minutes)}
           </span>
+
           {game.hltb_main && (
             <span className="flex items-center gap-1 text-green-500/70">
               HLTB {formatHltb(game.hltb_main)}
             </span>
           )}
-          {achievement_count > 0 && (
+
+          {achievement_count > 0 ? (
             <span className="flex items-center gap-1 ml-auto">
               <Trophy className="h-3 w-3 text-yellow-500/60" />
               {achievementPct}%
             </span>
+          ) : (
+            <span
+              className="flex items-center gap-1 ml-auto opacity-25"
+              title="No Steam achievements"
+            >
+              <Trophy className="h-3 w-3" />—
+            </span>
           )}
         </div>
 
-        {/* Achievement bar */}
+        {/* Achievement bar — only for games that have achievements */}
         {achievement_count > 0 && (
           <div className="h-0.5 w-full rounded-full bg-bg-elevated overflow-hidden">
             <div
@@ -123,9 +153,6 @@ export function GameCard({ userGame, onClick, index = 0 }: GameCardProps) {
           </div>
         )}
       </div>
-
-      {/* Hover arrow */}
-      <ChevronRight className="absolute right-2 bottom-2 h-4 w-4 text-text-muted opacity-0 group-hover:opacity-100 transition-opacity" />
-    </motion.div>
+    </div>
   )
 }

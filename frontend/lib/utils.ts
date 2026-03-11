@@ -1,5 +1,6 @@
 import { type ClassValue, clsx } from "clsx"
 import { twMerge } from "tailwind-merge"
+import type { GameStatus } from "@/types"
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -24,30 +25,15 @@ export function formatRating(rating: number | null | undefined): string {
   return `${Math.round(rating)}/100`
 }
 
-export function getStatusColor(status: string): string {
-  switch (status) {
-    case "played":
-      return "text-green-400"
-    case "playing":
-      return "text-purple-400"
-    case "backlog":
-      return "text-text-secondary"
-    default:
-      return "text-text-muted"
+export function getStatusLabel(status: GameStatus | string): string {
+  const labels: Record<string, string> = {
+    played: "Played",
+    playing: "Playing",
+    backlog: "Backlog",
+    paused: "Paused",
+    abandoned: "Abandoned",
   }
-}
-
-export function getStatusLabel(status: string): string {
-  switch (status) {
-    case "played":
-      return "Played"
-    case "playing":
-      return "Playing"
-    case "backlog":
-      return "Backlog"
-    default:
-      return status
-  }
+  return labels[status] ?? status
 }
 
 export function scoreToPercent(score: number): number {

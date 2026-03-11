@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { cn, formatPlaytime, formatHltb, formatRating, genreColors, getStatusLabel } from "@/lib/utils"
 import type { UserGame } from "@/types"
 import { getUserGame } from "@/lib/api"
+import { getSession } from "@/lib/session"
 
 export default function GameDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
@@ -20,9 +21,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ id: strin
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    fetch("/api/session")
-      .then((r) => r.json())
-      .then((s) => { if (s?.steamId) { setSession(s); setSteamId(s.steamId) } })
+    getSession().then((s) => { if (s) { setSession(s); setSteamId(s.steamId) } })
   }, [])
 
   useEffect(() => {
