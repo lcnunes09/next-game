@@ -35,13 +35,47 @@ def gaming_chat(steam_id: str, body: ChatMessage, db: Session = Depends(get_db))
 @router.post("/{steam_id}/mood", response_model=ChatResponse)
 def mood_game_search(steam_id: str, body: ChatMessage, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.steam_id == steam_id).first()
-    library_games = None
+    player_profile = None
+
     if user:
-        library_games = (
-            db.query(Game)
-            .join(UserGame)
-            .filter(UserGame.user_id == user.id)
+        # Top played (name, hours)
+        played_rows = (
+            db.query(Game, UserGame.playtime_minutes)
+            .join(UserGame, UserGame.game_id == Game.id)
+            .filter(UserGame.user_id == user.id, UserGame.playtime_minutes > 0)
+            .order_by(UserGame.playtime_minutes.desc())
+            .limit(15)
             .all()
         )
-    response = mood_search(body.message, library_games)
+        played = [(g.name, round(mins / 60)) for g, mins in played_rows]
+
+        # Favorites
+        fav_rows = (
+            db.query(Game)
+            .join(UserGame, UserGame.game_id == Game.id)
+            .filter(UserGame.user_id == user.id, UserGame.is_favorite.is_(True))
+            .all()
+        )
+        favorites = [g.name for g in fav_rows]
+
+        # Backlog (unplayed, not hidden) with genres
+        backlog_rows = (
+            db.query(Game, UserGame)
+            .join(UserGame, UserGame.game_id == Game.id)
+            .filter(
+                UserGame.user_id == user.id,
+                UserGame.playtime_minutes == 0,
+                UserGame.hidden.is_(False),
+            )
+            .order_by(Game.igdb_rating.desc().nullslast())
+            .all()
+        )
+        backlog = [
+            (g.name, ", ".join((g.genres or [])[:2]))
+            for g, _ in backlog_rows
+        ]
+
+        player_profile = {"played": played, "favorites": favorites, "backlog": backlog}
+
+    response = mood_search(body.message, player_profile)
     return ChatResponse(response=response)

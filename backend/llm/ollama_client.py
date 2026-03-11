@@ -10,12 +10,37 @@ from config import get_settings
 
 settings = get_settings()
 
-SYSTEM_PROMPT = """You are NextGame AI — a world-class gaming expert and recommendation engine.
-You deeply understand video games across all genres, studios, and eras.
-You give concise, enthusiastic, and insightful answers about games.
-When recommending games, you explain the *specific* reasons why someone would enjoy them based on their taste.
-Keep responses focused and under 3 paragraphs unless asked for more detail.
-Do NOT include disclaimers or generic introductions."""
+FALLBACK_MODEL = "mistral:7b"
+
+
+def _resolve_model() -> str:
+    """Return the configured model if available, else the fallback."""
+    try:
+        client = _get_client()
+        available = {m["model"].split(":")[0] for m in client.list().get("models", [])}
+        target = settings.ollama_model.split(":")[0]
+        if target in available:
+            return settings.ollama_model
+        fallback_base = FALLBACK_MODEL.split(":")[0]
+        if fallback_base in available:
+            import logging
+            logging.getLogger(__name__).warning(
+                "Model %s not yet downloaded — using %s", settings.ollama_model, FALLBACK_MODEL
+            )
+            return FALLBACK_MODEL
+        # Return configured anyway; Ollama will error if truly missing
+        return settings.ollama_model
+    except Exception:
+        return settings.ollama_model
+
+
+SYSTEM_PROMPT = """You are NextGame AI — a precise and knowledgeable gaming expert.
+You give concise, grounded answers about games based strictly on provided player data.
+Critical rules:
+- NEVER invent reasons, emotions, or player preferences beyond what is explicitly stated
+- NEVER assume why a player abandoned a game (difficulty, boredom, etc.) unless stated
+- ONLY mention games that appear in the provided player profile
+- Keep responses under 3 paragraphs; no filler openers or disclaimers"""
 
 
 def _get_client():
@@ -24,45 +49,99 @@ def _get_client():
 
 def generate_explanation(
     recommended_game,
-    top_played_games: list,
+    top_played: list,           # list of (game, playtime_minutes) tuples
+    favorites: list,            # list of game objects
+    abandoned: list,            # list of (game, personal_rating|None) tuples or game objects
+    game_reviews: list = None,  # list of GameReview objects for the recommended game
 ) -> str:
-    """Generate a personalized 'why you'd like this' explanation."""
-    top_names = [g.name for g in top_played_games if g] if top_played_games else []
+    """Generate a deeply personalized 'why you'd like this' explanation."""
+    game_name = recommended_game.name if recommended_game else "this game"
 
+    # Build rich player profile string
+    profile_lines = []
+
+    if top_played:
+        top_str = ", ".join(
+            f"{g.name} ({round(mins / 60)}h)"
+            for g, mins in top_played[:6]
+            if g
+        )
+        profile_lines.append(f"Most played: {top_str}")
+
+    if favorites:
+        fav_str = ", ".join(g.name for g in favorites[:5] if g)
+        profile_lines.append(f"Favorites: {fav_str}")
+
+    if abandoned:
+        ab_parts = []
+        for item in abandoned[:4]:
+            # item may be (game, rating) tuple or bare game object
+            if isinstance(item, tuple):
+                g, rating = item
+            else:
+                g, rating = item, None
+            if not g:
+                continue
+            label = g.name
+            if rating:
+                label += f" (rated {rating}/10)"
+            ab_parts.append(label)
+        if ab_parts:
+            profile_lines.append(f"Set aside: {', '.join(ab_parts)}")
+
+    profile = "\n".join(profile_lines) if profile_lines else "Various games across multiple genres"
+
+    # Build recommended game metadata
     game_info = []
     if recommended_game:
         if recommended_game.genres:
-            game_info.append(f"Genres: {', '.join(recommended_game.genres[:5])}")
+            game_info.append(f"Genres: {', '.join(recommended_game.genres[:4])}")
         if recommended_game.themes:
-            game_info.append(f"Themes: {', '.join(recommended_game.themes[:4])}")
+            game_info.append(f"Themes: {', '.join(recommended_game.themes[:3])}")
         if recommended_game.game_modes:
-            game_info.append(f"Game modes: {', '.join(recommended_game.game_modes[:3])}")
+            game_info.append(f"Modes: {', '.join(recommended_game.game_modes[:2])}")
         if recommended_game.developer:
-            game_info.append(f"Developer: {recommended_game.developer}")
+            game_info.append(f"By: {recommended_game.developer}")
 
-    game_name = recommended_game.name if recommended_game else "this game"
+    # Include semantically retrieved player reviews as grounding context
+    review_block = ""
+    if game_reviews:
+        try:
+            from services.rag import format_reviews_for_prompt
+            block = format_reviews_for_prompt(game_reviews, game_name)
+            if block:
+                review_block = "\n" + block
+        except Exception:
+            pass
 
-    prompt = f"""Based on a player who loves these games: {', '.join(top_names) if top_names else 'various games'}
+    prompt = f"""Player profile (ONLY use these facts — do NOT invent reasons, emotions, or assumptions):
+{profile}
 
-Recommended game: {game_name}
-{chr(10).join(game_info)}
+Game to explain: {game_name}
+{chr(10).join(game_info)}{review_block}
 
-Write a compelling 2-3 sentence explanation of why this player would enjoy {game_name}. 
-Be specific about the connection to their taste. Start with the game name."""
+Task: Write 2-3 sentences explaining why this game is a good fit for this specific player.
+Rules:
+- Ground your explanation in the player's actual playtime data, favorites, and what players say above
+- ONLY reference games listed in the player profile — do not invent or mention any other titles
+- If review quotes support the match, reference what actual players experienced (not what you assume)
+- Do NOT assume WHY they set aside a game — just note the rating if given
+- Be direct and specific — no filler phrases like "you might find" or "I think you'll enjoy"
+- Vary the opener (don't start with the game name)"""
 
     try:
         client = _get_client()
         response = client.chat(
-            model=settings.ollama_model,
+            model=_resolve_model(),
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},
             ],
-            options={"temperature": 0.7, "num_predict": 200},
+            options={"temperature": 0.7, "num_predict": 280},
         )
         return response["message"]["content"].strip()
-    except Exception as e:
-        return f"You might enjoy {game_name} based on your gaming taste."
+    except Exception:
+        return f"Based on your playtime patterns and favorites, {game_name} looks like a strong match for your taste."
 
 
 def chat(message: str, context_games: Optional[list] = None) -> str:
@@ -75,7 +154,7 @@ def chat(message: str, context_games: Optional[list] = None) -> str:
     try:
         client = _get_client()
         response = client.chat(
-            model=settings.ollama_model,
+            model=_resolve_model(),
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT + context_str},
                 {"role": "user", "content": message},
@@ -87,31 +166,64 @@ def chat(message: str, context_games: Optional[list] = None) -> str:
         return f"Sorry, I couldn't process that request. Is Ollama running at {settings.ollama_base_url}?"
 
 
-def mood_search(query: str, library_games: Optional[list] = None) -> str:
-    """Parse a natural language query and suggest games."""
-    library_context = ""
-    if library_games:
-        names = [g.name for g in library_games[:20] if g]
-        library_context = f"\nThe player owns these games (don't re-suggest them): {', '.join(names)}"
+def mood_search(
+    query: str,
+    player_profile: Optional[dict] = None,
+) -> str:
+    """Mood-based game search that prioritises the player's own backlog.
 
-    prompt = f"""Gaming request: "{query}"{library_context}
+    player_profile keys:
+      backlog: list of (name, genres_str) — unplayed games the player owns
+      played:  list of (name, hours)     — already played (exclude from suggestions)
+      favorites: list of names
+    """
+    profile_lines = []
+    played_names: set[str] = set()
 
-Suggest 3-5 specific games that match this request. For each game, give:
-- Game name
-- One sentence on why it fits the request
+    if player_profile:
+        if player_profile.get("played"):
+            played_str = ", ".join(
+                f"{name} ({hours}h)" for name, hours in player_profile["played"][:8]
+            )
+            profile_lines.append(f"Already played: {played_str}")
+            played_names = {n for n, _ in player_profile["played"]}
 
-Format as a simple numbered list."""
+        if player_profile.get("favorites"):
+            profile_lines.append(f"Favorites: {', '.join(player_profile['favorites'][:5])}")
+
+        if player_profile.get("backlog"):
+            backlog_items = [
+                f"{name} [{genres}]" if genres else name
+                for name, genres in player_profile["backlog"][:30]
+            ]
+            profile_lines.append(
+                "Unplayed games they already own (backlog):\n" + "\n".join(f"  • {x}" for x in backlog_items)
+            )
+
+    profile_block = "\n".join(profile_lines)
+
+    prompt = f"""Player profile:
+{profile_block if profile_block else "No library data available."}
+
+Mood request: "{query}"
+
+Instructions:
+1. Check the backlog list first. If any backlog games match the mood, list them with "(in your backlog ✓)" so the player knows they already own it.
+2. If fewer than 3 backlog games match, suggest additional games they could purchase to fill the gap — do NOT re-suggest anything from "Already played".
+3. Return 3–5 results total, backlog matches first.
+4. For each entry: **Game Name** — one sentence on why it fits the mood.
+5. Use a simple numbered list. No headers, no markdown sections."""
 
     try:
         client = _get_client()
         response = client.chat(
-            model=settings.ollama_model,
+            model=_resolve_model(),
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},
             ],
-            options={"temperature": 0.9, "num_predict": 400},
+            options={"temperature": 0.85, "num_predict": 500},
         )
         return response["message"]["content"].strip()
-    except Exception as e:
-        return "Sorry, I couldn't process that request."
+    except Exception:
+        return "Our AI assistant is taking a break right now. Please try again in a moment."
