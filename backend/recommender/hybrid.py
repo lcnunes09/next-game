@@ -1,73 +1,133 @@
 """
-Hybrid recommender combining ALS (collaborative) and content-based scores.
-ALS weight = 0.7, content weight = 0.3 (adjustable).
-Falls back to pure content-based when ALS has < 5 data points.
+Hybrid recommender — recommends games from the user's own backlog/unplayed
+library based on similarity to their most-played (enjoyed) games.
+
+This is the right approach for a single-user personal library app:
+  - Seed  = top played games (high playtime → likely enjoyed)
+  - Pool  = unplayed backlog games
+  - Score = content similarity (genre/theme/mode via TF-IDF)
+  - Fallback = IGDB rating when the content model is unavailable
 """
+import logging
 from sqlalchemy.orm import Session
-from typing import Optional
+from datetime import datetime, timezone
 
 from models import User, UserGame, Game, Recommendation
-from recommender.als_model import recommend_als, train_als, save_als_model
 from recommender.content_model import recommend_content, train_content_model, save_content_model
-from datetime import datetime
+from recommender.als_model import train_als, save_als_model
 
-ALS_WEIGHT = 0.7
-CONTENT_WEIGHT = 0.3
+logger = logging.getLogger(__name__)
+
+MIN_PLAYTIME_SEED = 30        # minutes — games with at least this much are seeds
+HIGH_RATING_THRESHOLD = 6     # personal_rating >= this means "liked it" even if not finished
 
 
-def get_top_played_games(user: User, db: Session, min_playtime: int = 30) -> list[int]:
-    """Return internal game IDs for games with meaningful playtime."""
-    user_games = (
+def get_seed_game_ids(user: User, db: Session) -> list[int]:
+    """
+    Games that express the user's taste profile.
+    Includes:
+      - Games with meaningful playtime (played and presumably enjoyed)
+      - Games rated ≥ HIGH_RATING_THRESHOLD, even if paused/abandoned
+        (e.g. "SCUM: abandoned but rated 7 ★" → still a taste signal)
+    """
+    played_rows = (
         db.query(UserGame)
-        .filter(UserGame.user_id == user.id, UserGame.playtime_minutes >= min_playtime)
+        .filter(UserGame.user_id == user.id, UserGame.playtime_minutes >= MIN_PLAYTIME_SEED)
         .order_by(UserGame.playtime_minutes.desc())
-        .limit(50)
+        .limit(30)
         .all()
     )
-    return [ug.game_id for ug in user_games]
+    seed_ids = {ug.game_id for ug in played_rows}
+
+    # Also pull in any highly-rated games not yet in the seed set
+    rated_rows = (
+        db.query(UserGame)
+        .filter(
+            UserGame.user_id == user.id,
+            UserGame.personal_rating >= HIGH_RATING_THRESHOLD,
+        )
+        .all()
+    )
+    for ug in rated_rows:
+        seed_ids.add(ug.game_id)
+
+    if not seed_ids:
+        # Last resort: any touched game
+        rows = db.query(UserGame).filter(
+            UserGame.user_id == user.id, UserGame.playtime_minutes > 0
+        ).all()
+        seed_ids = {ug.game_id for ug in rows}
+
+    return list(seed_ids)
+
+
+def get_candidate_game_ids(user: User, db: Session, seed_ids: set[int]) -> set[int]:
+    """
+    Games to consider recommending — unplayed backlog + paused/abandoned,
+    EXCEPT games already used as seeds (they're taste signals, not suggestions).
+    """
+    rows = (
+        db.query(UserGame)
+        .filter(
+            UserGame.user_id == user.id,
+            UserGame.playtime_minutes == 0,
+            UserGame.hidden.is_(False),
+        )
+        .all()
+    )
+    candidate_ids = {ug.game_id for ug in rows}
+
+    # Paused/abandoned games CAN be re-surfaced as candidates,
+    # but only if they're NOT already in the seed set
+    paused = (
+        db.query(UserGame)
+        .filter(UserGame.user_id == user.id, UserGame.status.in_(["paused", "abandoned"]))
+        .all()
+    )
+    for ug in paused:
+        if ug.game_id not in seed_ids:
+            candidate_ids.add(ug.game_id)
+
+    return candidate_ids
 
 
 def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]:
-    """Generate hybrid recommendations for a user."""
-    owned_ids = {ug.game_id for ug in db.query(UserGame).filter(UserGame.user_id == user.id).all()}
-    top_played_ids = get_top_played_games(user, db)
+    """
+    Returns up to n recommendations from the user's own backlog,
+    ranked by content similarity to their most-played games.
+    """
+    seed_ids_list = get_seed_game_ids(user, db)
+    if not seed_ids_list:
+        logger.info("No played games for user %s — cannot generate recommendations", user.steam_id)
+        return []
+    seed_ids = set(seed_ids_list)
 
-    use_als = len(top_played_ids) >= 5
+    candidate_ids = get_candidate_game_ids(user, db, seed_ids)
+    if not candidate_ids:
+        logger.info("No backlog games for user %s — nothing to recommend", user.steam_id)
+        return []
 
-    als_scores: dict[int, float] = {}
-    content_scores: dict[int, float] = {}
+    # Content-based similarity (requires trained model + IGDB data)
+    content_results = recommend_content(
+        seed_ids_list,
+        n=n,
+        include_only_ids=candidate_ids,
+    )
 
-    if use_als:
-        als_results = recommend_als(user.id, n=n * 2, filter_already_owned_ids=owned_ids)
-        als_scores = {gid: score for gid, score in als_results}
-
-    if top_played_ids:
-        content_results = recommend_content(top_played_ids, n=n * 2, exclude_ids=owned_ids)
-        content_scores = {gid: score for gid, score in content_results}
-
-    # Normalize scores to [0, 1]
-    def normalize(scores: dict) -> dict:
-        if not scores:
-            return {}
-        max_s = max(scores.values()) or 1.0
-        return {k: v / max_s for k, v in scores.items()}
-
-    als_norm = normalize(als_scores)
-    content_norm = normalize(content_scores)
-
-    all_game_ids = set(als_norm) | set(content_norm)
-
-    hybrid: list[tuple[int, float, float, float]] = []
-    for gid in all_game_ids:
-        a = als_norm.get(gid, 0.0)
-        c = content_norm.get(gid, 0.0)
-        combined = (ALS_WEIGHT * a + CONTENT_WEIGHT * c) if use_als else c
-        hybrid.append((gid, combined, a, c))
-
-    hybrid.sort(key=lambda x: x[1], reverse=True)
+    # Fallback: IGDB rating order when content model isn't ready
+    if not content_results:
+        logger.info("Content model unavailable for %s — falling back to IGDB rating", user.steam_id)
+        fallback_games = (
+            db.query(Game)
+            .filter(Game.id.in_(candidate_ids))
+            .order_by(Game.igdb_rating.desc().nullslast())
+            .limit(n)
+            .all()
+        )
+        content_results = [(g.id, round((g.igdb_rating or 50) / 100, 4)) for g in fallback_games]
 
     results = []
-    for gid, score, als_score, content_score in hybrid[:n]:
+    for gid, score in content_results[:n]:
         game = db.query(Game).filter(Game.id == gid).first()
         if game:
             results.append({
@@ -76,10 +136,14 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
                 "name": game.name,
                 "header_image": game.header_image,
                 "score": round(score, 4),
-                "als_score": round(als_score, 4),
-                "content_score": round(content_score, 4),
+                "als_score": 0.0,
+                "content_score": round(score, 4),
             })
 
+    logger.info(
+        "Generated %d recommendations for %s (seeds: %d, candidates: %d)",
+        len(results), user.steam_id, len(seed_ids_list), len(candidate_ids),
+    )
     return results
 
 
@@ -97,30 +161,17 @@ def save_recommendations(user: User, db: Session, recs: list[dict]):
             score=rec["score"],
             als_score=rec["als_score"],
             content_score=rec["content_score"],
-            generated_at=datetime.utcnow(),
+            generated_at=datetime.now(timezone.utc),
         )
         db.add(r)
     db.commit()
 
 
 def retrain_models(db: Session):
-    """Retrain both ALS and content models from current DB state."""
-    # Build training data for ALS
+    """Retrain content model (and ALS if enough data) from current DB state."""
     from sqlalchemy import select
-    rows = db.execute(
-        select(UserGame.user_id, UserGame.game_id, UserGame.playtime_minutes)
-        .where(UserGame.playtime_minutes > 0)
-    ).fetchall()
 
-    if rows:
-        user_games_data = [
-            {"user_internal_id": r.user_id, "game_internal_id": r.game_id, "playtime_minutes": r.playtime_minutes}
-            for r in rows
-        ]
-        als_model, als_meta = train_als(user_games_data)
-        save_als_model(als_model, als_meta)
-
-    # Build training data for content model
+    # Content model — uses IGDB-enriched games
     games = db.query(Game).filter(Game.igdb_enriched_at.isnot(None)).all()
     if games:
         games_data = [
@@ -136,3 +187,24 @@ def retrain_models(db: Session):
         ]
         vectorizer, tfidf_matrix, meta = train_content_model(games_data)
         save_content_model(vectorizer, tfidf_matrix, meta)
+        logger.info("Content model trained on %d games", len(games))
+    else:
+        logger.warning("No IGDB-enriched games — content model not trained")
+
+    # ALS model — only useful when there are multiple users or rich data
+    rows = db.execute(
+        select(UserGame.user_id, UserGame.game_id, UserGame.playtime_minutes)
+        .where(UserGame.playtime_minutes > 0)
+    ).fetchall()
+
+    if len(rows) >= 5:
+        try:
+            user_games_data = [
+                {"user_internal_id": r.user_id, "game_internal_id": r.game_id, "playtime_minutes": r.playtime_minutes}
+                for r in rows
+            ]
+            als_model, als_meta, als_matrix = train_als(user_games_data)
+            save_als_model(als_model, als_meta, als_matrix)
+            logger.info("ALS model trained on %d interactions", len(rows))
+        except Exception:
+            logger.warning("ALS training failed (non-fatal — content model is primary)")

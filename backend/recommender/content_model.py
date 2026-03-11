@@ -77,6 +77,7 @@ def recommend_content(
     liked_game_internal_ids: list[int],
     n: int = 20,
     exclude_ids: Optional[set] = None,
+    include_only_ids: Optional[set] = None,
 ) -> list[tuple[int, float]]:
     """
     Returns list of (game_internal_id, score) based on similarity to liked games.
@@ -94,9 +95,9 @@ def recommend_content(
     # Average the liked game vectors to get a taste profile
     liked_vectors = tfidf_matrix[valid_indices]
     if sp.issparse(liked_vectors):
-        taste_profile = liked_vectors.mean(axis=0)
+        taste_profile = np.asarray(liked_vectors.mean(axis=0))
     else:
-        taste_profile = np.mean(liked_vectors, axis=0)
+        taste_profile = np.mean(liked_vectors, axis=0, keepdims=True)
 
     sims = cosine_similarity(taste_profile, tfidf_matrix).flatten()
 
@@ -110,6 +111,8 @@ def recommend_content(
         if gid is None:
             continue
         if exclude_ids and gid in exclude_ids:
+            continue
+        if include_only_ids is not None and gid not in include_only_ids:
             continue
         if gid in liked_game_internal_ids:
             continue

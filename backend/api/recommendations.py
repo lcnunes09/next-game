@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.orm import Session, joinedload
 
 from database import get_db
@@ -6,6 +8,10 @@ from models import User, Recommendation
 from schemas import RecommendationRead
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+
+# Simple in-memory flag to avoid queuing the same job twice concurrently
+_refreshing: set[str] = set()
 
 
 @router.get("/{steam_id}", response_model=list[RecommendationRead])
@@ -14,7 +20,7 @@ def get_recommendations(steam_id: str, limit: int = 20, db: Session = Depends(ge
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    recs = (
+    return (
         db.query(Recommendation)
         .options(joinedload(Recommendation.game))
         .filter(Recommendation.user_id == user.id)
@@ -22,24 +28,108 @@ def get_recommendations(steam_id: str, limit: int = 20, db: Session = Depends(ge
         .limit(limit)
         .all()
     )
-    return recs
 
 
 @router.post("/{steam_id}/refresh")
-def refresh_recommendations(steam_id: str, db: Session = Depends(get_db)):
-    """Trigger async recommendation refresh via Celery."""
+def refresh_recommendations(
+    steam_id: str,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     user = db.query(User).filter(User.steam_id == steam_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    from tasks.sync_tasks import refresh_recommendations_task
-    refresh_recommendations_task.delay(steam_id)
+    if steam_id in _refreshing:
+        return {"status": "already_running", "steam_id": steam_id}
+
+    background_tasks.add_task(_refresh_bg, steam_id)
     return {"status": "queued", "steam_id": steam_id}
 
 
+@router.get("/{steam_id}/refresh-status")
+def refresh_status(steam_id: str, db: Session = Depends(get_db)):
+    from models import Game
+    igdb_enriched = db.query(Game).filter(Game.igdb_enriched_at.isnot(None)).count()
+    igdb_total    = db.query(Game).count()
+    return {
+        "running": steam_id in _refreshing,
+        "igdb_enriched": igdb_enriched,
+        "igdb_total": igdb_total,
+    }
+
+
+def _refresh_bg(steam_id: str) -> None:
+    import asyncio
+    from database import SessionLocal
+    from models import User, Game
+
+    _refreshing.add(steam_id)
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(User.steam_id == steam_id).first()
+        if not user:
+            return
+
+        # Step 1: Enrich unenriched games with IGDB before training the content model
+        unenriched = db.query(Game).filter(Game.igdb_enriched_at.is_(None)).limit(60).all()
+        if unenriched:
+            logger.info("Enriching %d games with IGDB before recommendations for %s", len(unenriched), steam_id)
+            try:
+                from api.igdb import enrich_game
+                for game in unenriched:
+                    try:
+                        asyncio.run(enrich_game(game, db))
+                    except Exception:
+                        pass
+            except Exception:
+                logger.warning("IGDB enrichment step failed (non-fatal)")
+
+        # Step 2: Retrain models with fresh data
+        from recommender.hybrid import retrain_models, generate_recommendations, save_recommendations
+        try:
+            retrain_models(db)
+        except Exception:
+            logger.warning("Model retraining failed for %s — using existing models", steam_id)
+
+        # Step 3: Generate & save
+        recs = generate_recommendations(user, db)
+        if recs:
+            save_recommendations(user, db, recs)
+            logger.info("Recommendations refreshed for %s — %d recs", steam_id, len(recs))
+
+            # Step 4: HLTB enrichment for generated recommendations (non-fatal)
+            try:
+                from api.hltb import enrich_game_hltb
+                rec_appids = [r["steam_appid"] for r in recs]
+                rec_games = db.query(Game).filter(
+                    Game.steam_appid.in_(rec_appids),
+                    Game.hltb_main.is_(None),
+                ).all()
+                if rec_games:
+                    logger.info("Fetching HLTB data for %d recommended games", len(rec_games))
+                    for g in rec_games[:20]:
+                        try:
+                            asyncio.run(enrich_game_hltb(g, db))
+                        except Exception:
+                            pass
+            except Exception:
+                logger.warning("HLTB enrichment for recs failed (non-fatal)")
+        else:
+            igdb_count = db.query(Game).filter(Game.igdb_enriched_at.isnot(None)).count()
+            logger.info(
+                "No recommendations for %s — %d IGDB-enriched games available",
+                steam_id, igdb_count,
+            )
+    except Exception:
+        logger.exception("Recommendation refresh failed for %s", steam_id)
+    finally:
+        _refreshing.discard(steam_id)
+        db.close()
+
+
 @router.get("/{steam_id}/{steam_appid}/explanation")
-def get_explanation(steam_id: str, steam_appid: int, db: Session = Depends(get_db)):
-    """Get (or generate) an LLM explanation for a recommendation."""
+def get_explanation(steam_id: str, steam_appid: int, refresh: int = 0, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.steam_id == steam_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -53,22 +143,68 @@ def get_explanation(steam_id: str, steam_appid: int, db: Session = Depends(get_d
     if not rec:
         raise HTTPException(status_code=404, detail="Recommendation not found")
 
-    if not rec.explanation_text:
-        from llm.ollama_client import generate_explanation
-        from models import UserGame, Game
-        top_games = (
-            db.query(Game)
-            .join(UserGame)
-            .filter(UserGame.user_id == user.id)
-            .order_by(UserGame.playtime_minutes.desc())
-            .limit(5)
-            .all()
-        )
-        explanation = generate_explanation(
-            recommended_game=rec.game,
-            top_played_games=top_games,
-        )
-        rec.explanation_text = explanation
+    if refresh:
+        rec.explanation_text = None
         db.commit()
+
+    if not rec.explanation_text:
+        try:
+            from llm.ollama_client import generate_explanation
+            from models import UserGame, Game, GameReview
+
+            # Top played with playtime
+            top_rows = (
+                db.query(Game, UserGame.playtime_minutes)
+                .join(UserGame, UserGame.game_id == Game.id)
+                .filter(UserGame.user_id == user.id, UserGame.playtime_minutes > 0)
+                .order_by(UserGame.playtime_minutes.desc())
+                .limit(8)
+                .all()
+            )
+            top_played = [(g, mins) for g, mins in top_rows]
+
+            # Favorites
+            fav_rows = (
+                db.query(Game)
+                .join(UserGame, UserGame.game_id == Game.id)
+                .filter(UserGame.user_id == user.id, UserGame.is_favorite.is_(True))
+                .all()
+            )
+
+            # Abandoned / paused (include personal rating for context)
+            # Explicitly unpack into Python tuples so ollama_client can use isinstance safely
+            abandoned_rows = [
+                (g, r) for g, r in (
+                    db.query(Game, UserGame.personal_rating)
+                    .join(UserGame, UserGame.game_id == Game.id)
+                    .filter(
+                        UserGame.user_id == user.id,
+                        UserGame.status.in_(["paused", "abandoned"]),
+                    )
+                    .all()
+                )
+            ]
+
+            # Retrieve reviews most semantically relevant to this player's taste
+            from services.rag import retrieve_relevant_reviews
+            game_reviews = retrieve_relevant_reviews(
+                db=db,
+                steam_appid=steam_appid,
+                top_played=top_played,
+                favorites=fav_rows,
+            )
+
+            explanation = generate_explanation(
+                recommended_game=rec.game,
+                top_played=top_played,
+                favorites=fav_rows,
+                abandoned=abandoned_rows,
+                game_reviews=game_reviews,
+            )
+            rec.explanation_text = explanation
+            db.commit()
+        except Exception:
+            rec.explanation_text = f"Based on your library, {rec.name} looks like a strong match for your taste."
+            db.commit()
 
     return {"explanation": rec.explanation_text, "steam_appid": steam_appid}

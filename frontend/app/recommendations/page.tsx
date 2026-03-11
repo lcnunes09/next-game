@@ -1,14 +1,18 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import { Sparkles, RefreshCw, MessageSquare } from "lucide-react"
+import { useState, useEffect, useRef } from "react"
+import { Sparkles, RefreshCw, MessageSquare, AlertCircle, CheckCircle2 } from "lucide-react"
 import { NavBar } from "@/components/NavBar"
 import { RecommendationCard } from "@/components/RecommendationCard"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { Recommendation } from "@/types"
-import { getRecommendations, refreshRecommendations, moodSearch } from "@/lib/api"
+import { getRecommendations, refreshRecommendations, getRefreshStatus, moodSearch } from "@/lib/api"
+import { getSession } from "@/lib/session"
+import { SimpleMarkdown } from "@/components/SimpleMarkdown"
+
+type Banner = { type: "info" | "warn" | "success" | "error"; message: string }
 
 export default function RecommendationsPage() {
   const [session, setSession] = useState<{ steamId: string; name: string; avatar: string } | null>(null)
@@ -16,40 +20,105 @@ export default function RecommendationsPage() {
   const [recs, setRecs] = useState<Recommendation[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
+  const [banner, setBanner] = useState<Banner | null>(null)
   const [moodQuery, setMoodQuery] = useState("")
   const [moodResult, setMoodResult] = useState("")
   const [moodLoading, setMoodLoading] = useState(false)
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   useEffect(() => {
-    fetch("/api/session")
-      .then((r) => r.json())
-      .then((s) => {
-        if (s?.steamId) {
-          setSession(s)
-          setSteamId(s.steamId)
+    getSession().then(async (s) => {
+      if (!s) return
+      setSession(s)
+      setSteamId(s.steamId)
+
+      // Load existing recs
+      setLoading(true)
+      try {
+        const existing = await getRecommendations(s.steamId, 20)
+        setRecs(existing)
+      } catch {
+        setRecs([])
+      } finally {
+        setLoading(false)
+      }
+
+      // Check enrichment status on mount and warn if games are unenriched
+      try {
+        const status = await getRefreshStatus(s.steamId)
+        if (!status.running && status.igdb_total > 0 && status.igdb_enriched < status.igdb_total) {
+          const missing = status.igdb_total - status.igdb_enriched
+          setBanner({
+            type: "warn",
+            message: `${missing} game${missing > 1 ? "s" : ""} in your library don't have metadata yet. Click "Generate Recommendations" to fetch it and update your picks.`,
+          })
         }
-      })
+      } catch {
+        // non-critical
+      }
+    })
   }, [])
 
-  useEffect(() => {
-    if (!steamId) return
-    setLoading(true)
-    getRecommendations(steamId, 20)
-      .then(setRecs)
-      .catch(() => setRecs([]))
-      .finally(() => setLoading(false))
-  }, [steamId])
+  useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current) }, [])
+
+  function startPolling(id: string) {
+    if (pollRef.current) clearInterval(pollRef.current)
+
+    pollRef.current = setInterval(async () => {
+      try {
+        const { running, igdb_enriched, igdb_total } = await getRefreshStatus(id)
+
+        if (running) {
+          if (igdb_enriched < igdb_total) {
+            setBanner({ type: "info", message: `Fetching game metadata… ${igdb_enriched} / ${igdb_total} games enriched.` })
+          } else {
+            setBanner({ type: "info", message: "Training recommendation model from your library…" })
+          }
+          return
+        }
+
+        // Job done — fetch fresh recs
+        clearInterval(pollRef.current!)
+        pollRef.current = null
+
+        const fresh = await getRecommendations(id, 20)
+        setRecs(fresh)
+        setRefreshing(false)
+
+        if (fresh.length > 0) {
+          setBanner({ type: "success", message: `${fresh.length} recommendations generated from your backlog.` })
+        } else if (igdb_enriched === 0) {
+          setBanner({
+            type: "error",
+            message: "Game metadata couldn't be fetched — check your IGDB credentials in .env, then try again.",
+          })
+        } else {
+          // All enriched but still no recs → try one more time automatically
+          setBanner({ type: "info", message: "Finalising recommendations…" })
+          try {
+            await refreshRecommendations(id)
+            startPolling(id)
+          } catch {
+            setBanner({ type: "warn", message: "Couldn't generate recommendations. Make sure you have unplayed games in your backlog." })
+            setRefreshing(false)
+          }
+        }
+      } catch {
+        // transient — keep polling
+      }
+    }, 2000)
+  }
 
   async function handleRefresh() {
-    if (!steamId) return
+    if (!steamId || refreshing) return
     setRefreshing(true)
+    setBanner({ type: "info", message: "Starting… fetching metadata and building your recommendations." })
     try {
       await refreshRecommendations(steamId)
-      await new Promise((r) => setTimeout(r, 2000))
-      const fresh = await getRecommendations(steamId, 20)
-      setRecs(fresh)
-    } finally {
+      startPolling(steamId)
+    } catch {
       setRefreshing(false)
+      setBanner({ type: "error", message: "Couldn't start. Please try again." })
     }
   }
 
@@ -61,10 +130,17 @@ export default function RecommendationsPage() {
       const { response } = await moodSearch(steamId, moodQuery)
       setMoodResult(response)
     } catch {
-      setMoodResult("Sorry, couldn't process that request. Is the AI server running?")
+      setMoodResult("The AI assistant is unavailable right now. Try again in a moment.")
     } finally {
       setMoodLoading(false)
     }
+  }
+
+  const bannerColors: Record<string, string> = {
+    info:    "bg-purple-600/10 border-purple-600/20 text-purple-300",
+    warn:    "bg-amber-500/10  border-amber-500/20  text-amber-300",
+    success: "bg-green-500/10  border-green-500/20  text-green-300",
+    error:   "bg-red-600/10   border-red-600/20   text-red-300",
   }
 
   return (
@@ -79,7 +155,7 @@ export default function RecommendationsPage() {
               <span className="gaming-gradient">For You</span>
             </h1>
             <p className="text-sm text-text-muted mt-0.5">
-              Personalised picks based on your playtime & taste
+              Backlog picks tailored to your taste — based on what you&apos;ve played and loved
             </p>
           </div>
           <Button
@@ -87,14 +163,28 @@ export default function RecommendationsPage() {
             disabled={refreshing}
             variant="secondary"
             size="sm"
-            className="gap-2"
+            className="gap-2 shrink-0"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            Refresh
+            {refreshing ? "Generating…" : "Refresh"}
           </Button>
         </div>
 
-        {/* Mood search box */}
+        {/* Banner */}
+        {banner && (
+          <div className={`flex items-start gap-2.5 rounded-lg border px-4 py-3 text-sm ${bannerColors[banner.type]}`}>
+            {banner.type === "success" ? (
+              <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0" />
+            ) : banner.type === "error" || banner.type === "warn" ? (
+              <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+            ) : (
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-purple-400 animate-pulse mt-1.5 shrink-0" />
+            )}
+            <span>{banner.message}</span>
+          </div>
+        )}
+
+        {/* Mood search */}
         <div className="rounded-xl border border-purple-600/25 bg-bg-card p-4">
           <h2 className="mb-3 flex items-center gap-2 text-sm font-medium text-text-primary">
             <MessageSquare className="h-4 w-4 text-purple-400" />
@@ -121,30 +211,29 @@ export default function RecommendationsPage() {
               )}
             </Button>
           </div>
-
           {moodResult && (
-            <div className="mt-3 rounded-lg bg-bg-elevated p-3 text-sm text-text-secondary whitespace-pre-line leading-relaxed">
-              {moodResult}
+            <div className="mt-3 rounded-lg bg-bg-elevated p-3">
+              <SimpleMarkdown text={moodResult} />
             </div>
           )}
         </div>
 
-        {/* Recommendations list */}
+        {/* Recs list */}
         {loading ? (
           <div className="space-y-3">
-            {[...Array(6)].map((_, i) => (
-              <Skeleton key={i} className="h-32 rounded-xl" />
-            ))}
+            {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
           </div>
         ) : recs.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
             <Sparkles className="h-12 w-12 text-purple-500/40 mb-4" />
             <h3 className="font-orbitron text-lg text-text-primary mb-2">No recommendations yet</h3>
             <p className="text-text-muted text-sm max-w-sm mb-4">
-              Sync your Steam library and click Refresh to generate personalised picks.
+              Click the button below to find your best backlog picks based on what you&apos;ve already enjoyed.
+              The first run takes 30–60 seconds to fetch metadata.
             </p>
             <Button onClick={handleRefresh} disabled={refreshing}>
-              Generate Recommendations
+              <Sparkles className="h-3.5 w-3.5 mr-2" />
+              {refreshing ? "Generating…" : "Generate Recommendations"}
             </Button>
           </div>
         ) : (

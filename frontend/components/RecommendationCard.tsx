@@ -1,20 +1,51 @@
 "use client"
 
 import Image from "next/image"
-import { useState } from "react"
+import { useState, useRef, useEffect } from "react"
 import { motion } from "framer-motion"
-import { Sparkles, ChevronDown, Clock, Star, ExternalLink } from "lucide-react"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Sparkles, ChevronDown, Clock, BookOpen, Map, Trophy, Star, ExternalLink, RefreshCw, Info } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
 import { cn, formatHltb, scoreToPercent, genreColors } from "@/lib/utils"
 import type { Recommendation } from "@/types"
 import { getExplanation } from "@/lib/api"
+import { SimpleMarkdown } from "@/components/SimpleMarkdown"
 
 interface RecommendationCardProps {
   rec: Recommendation
   steamId: string
   index?: number
+}
+
+function InfoTooltip({ children }: { children: React.ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function close(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener("mousedown", close)
+    return () => document.removeEventListener("mousedown", close)
+  }, [open])
+
+  return (
+    <div className="relative inline-flex" ref={ref}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="text-text-muted hover:text-purple-400 transition-colors"
+      >
+        <Info className="h-3 w-3" />
+      </button>
+      {open && (
+        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-56 rounded-lg border border-bg-border bg-bg-elevated p-2.5 text-xs text-text-secondary shadow-xl z-[200]">
+          {children}
+          <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-px border-4 border-transparent border-t-bg-border" />
+        </div>
+      )}
+    </div>
+  )
 }
 
 export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCardProps) {
@@ -25,15 +56,16 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
   const game = rec.game
   const matchPct = scoreToPercent(rec.score)
 
-  async function loadExplanation() {
-    if (explanation) {
+  async function loadExplanation(forceRefresh = false) {
+    if (explanation && !forceRefresh) {
       setExpanded((v) => !v)
       return
     }
     setExpanded(true)
     setLoadingExplanation(true)
+    if (forceRefresh) setExplanation("")
     try {
-      const data = await getExplanation(steamId, rec.steam_appid)
+      const data = await getExplanation(steamId, rec.steam_appid, forceRefresh)
       setExplanation(data.explanation)
     } catch {
       setExplanation("Unable to generate explanation right now.")
@@ -48,7 +80,7 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: index * 0.05, duration: 0.3 }}
       className={cn(
-        "rounded-xl border border-bg-border bg-bg-card overflow-hidden",
+        "rounded-xl border border-bg-border bg-bg-card",
         "transition-all duration-300 hover:border-purple-600/30",
         index === 0 && "border-purple-600/40 shadow-purple-glow"
       )}
@@ -107,26 +139,51 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
             </div>
           )}
 
-          {/* Match score */}
-          <div className="flex items-center gap-3 text-xs">
-            <div className="flex items-center gap-1.5 flex-1">
-              <Sparkles className="h-3 w-3 text-purple-400" />
-              <span className="text-text-muted">Match</span>
-              <Progress value={matchPct} color="purple" className="flex-1 max-w-[80px]" />
-              <span className="font-medium text-purple-300">{matchPct}%</span>
-            </div>
-            {game?.hltb_main && (
-              <span className="flex items-center gap-1 text-text-muted">
-                <Clock className="h-3 w-3" />
-                {formatHltb(game.hltb_main)}
+          {/* Match row */}
+          <div className="flex items-center gap-1.5 text-xs">
+            <Sparkles className="h-3 w-3 text-purple-400 shrink-0" />
+            <span className="text-text-muted">Match</span>
+            <InfoTooltip>
+              <p className="font-medium text-text-primary mb-1">How Match is calculated</p>
+              <p>Looks at this game&apos;s genres, themes, and play style, then compares them to your most-played games. Higher % means it plays more like games you&apos;ve already put hours into.</p>
+            </InfoTooltip>
+            <Progress value={matchPct} color="purple" className="flex-1 max-w-[80px]" />
+            <span className="font-medium text-purple-300">{matchPct}%</span>
+          </div>
+
+          {/* HLTB + IGDB row */}
+          <div className="flex items-center gap-3 text-xs flex-wrap">
+            {game?.hltb_main ? (
+              <span className="flex items-center gap-1 text-text-muted" title="Main story (HowLongToBeat)">
+                <BookOpen className="h-3 w-3 text-blue-400/80" />
+                <span className="text-text-muted/70 text-[10px] uppercase tracking-wide">Story</span>
+                <span>{formatHltb(game.hltb_main)}</span>
               </span>
-            )}
-            {game?.igdb_rating && (
-              <span className="flex items-center gap-1 text-text-muted">
-                <Star className="h-3 w-3 text-yellow-500/60" />
-                {Math.round(game.igdb_rating)}
+            ) : null}
+            {game?.hltb_extra ? (
+              <span className="flex items-center gap-1 text-text-muted" title="Main + extras (HowLongToBeat)">
+                <Map className="h-3 w-3 text-teal-400/80" />
+                <span className="text-text-muted/70 text-[10px] uppercase tracking-wide">Extra</span>
+                <span>{formatHltb(game.hltb_extra)}</span>
               </span>
-            )}
+            ) : null}
+            {game?.hltb_completionist ? (
+              <span className="flex items-center gap-1 text-text-muted" title="100% / completionist (HowLongToBeat)">
+                <Trophy className="h-3 w-3 text-amber-400/80" />
+                <span className="text-text-muted/70 text-[10px] uppercase tracking-wide">100%</span>
+                <span>{formatHltb(game.hltb_completionist)}</span>
+              </span>
+            ) : null}
+            {game?.igdb_rating ? (
+              <span className="flex items-center gap-1 text-text-muted ml-auto">
+                <Star className="h-3 w-3 text-yellow-500/70" />
+                <span>{Math.round(game.igdb_rating)}</span>
+                <InfoTooltip>
+                  <p className="font-medium text-text-primary mb-1">IGDB Community Score</p>
+                  <p>Score out of 100 from IGDB (Internet Game Database), based on community ratings. 70+ is generally well-received; 85+ is considered excellent.</p>
+                </InfoTooltip>
+              </span>
+            ) : null}
           </div>
         </div>
       </div>
@@ -134,7 +191,7 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
       {/* Explanation toggle */}
       <div className="border-t border-bg-border">
         <button
-          onClick={loadExplanation}
+          onClick={() => loadExplanation(false)}
           className="flex w-full items-center justify-between px-4 py-2 text-xs text-text-muted hover:text-text-secondary transition-colors"
         >
           <span className="flex items-center gap-1.5">
@@ -145,14 +202,23 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
         </button>
 
         {expanded && (
-          <div className="px-4 pb-4">
+          <div className="px-4 pb-4 space-y-2">
             {loadingExplanation ? (
               <div className="flex items-center gap-2 text-xs text-text-muted">
                 <span className="inline-block h-3 w-3 rounded-full border-2 border-purple-500 border-t-transparent animate-spin" />
-                Generating insight…
+                Generating personalised insight…
               </div>
             ) : (
-              <p className="text-sm text-text-secondary leading-relaxed">{explanation}</p>
+              <>
+                <SimpleMarkdown text={explanation} />
+                <button
+                  onClick={() => loadExplanation(true)}
+                  className="text-xs text-text-muted hover:text-purple-400 transition-colors flex items-center gap-1"
+                >
+                  <RefreshCw className="h-2.5 w-2.5" />
+                  Regenerate
+                </button>
+              </>
             )}
           </div>
         )}
