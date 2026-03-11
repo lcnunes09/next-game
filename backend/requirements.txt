@@ -31,6 +31,9 @@ joblib>=1.4.0
 # LLM
 ollama>=0.3.0
 
+# Semantic embeddings (RAG)
+sentence-transformers>=3.0.0
+
 # Auth / JWT
 python-jose[cryptography]>=3.3.0
 
