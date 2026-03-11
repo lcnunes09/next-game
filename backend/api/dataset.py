@@ -1,0 +1,506 @@
+"""
+Dataset management API — collect Steam reviews, generate training pairs, export.
+
+Endpoints:
+  POST /{steam_id}/pull-library   Pull reviews for all games in user's library
+  POST /expand                    Pull reviews for top Steam/IGDB games (no auth needed)
+  GET  /stats                     Overall dataset statistics
+  GET  /search?q=                 Check if a game is covered
+  GET  /export                    Download training data as JSONL (Alpaca format)
+  GET  /model-status              Ollama model info + download status
+"""
+import json
+import logging
+import asyncio
+from io import StringIO
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, BackgroundTasks, Query
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
+from sqlalchemy import func, distinct
+
+from database import get_db
+from models import User, Game, UserGame, GameReview
+from services.steam_reviews import fetch_reviews, build_training_pair, SteamRateLimitError
+from config import get_settings
+
+router = APIRouter()
+logger = logging.getLogger(__name__)
+settings = get_settings()
+
+# In-memory job tracker
+_pull_jobs: dict[str, dict] = {}  # steam_id → {status, total, done, errors}
+
+
+# ── Pull library reviews ─────────────────────────────────────────────────────
+
+@router.post("/{steam_id}/pull-library")
+def pull_library_reviews(
+    steam_id: str,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    force: bool = False,
+):
+    user = db.query(User).filter(User.steam_id == steam_id).first()
+    if not user:
+        return {"error": "User not found"}
+    if _pull_jobs.get(steam_id, {}).get("status") == "running":
+        return {"status": "already_running", **_pull_jobs[steam_id]}
+
+    all_games = (
+        db.query(Game)
+        .join(UserGame)
+        .filter(UserGame.user_id == user.id)
+        .all()
+    )
+
+    if not force:
+        # Only pull games that have no reviews yet
+        covered = {r.steam_appid for r in db.query(GameReview.steam_appid).distinct().all()}
+        games = [g for g in all_games if g.steam_appid not in covered]
+        skipped = len(all_games) - len(games)
+    else:
+        games = all_games
+        skipped = 0
+
+    if not games:
+        return {
+            "status": "nothing_new",
+            "total": 0,
+            "done": 0,
+            "errors": 0,
+            "skipped": skipped,
+            "message": "All games in your library already have reviews in the dataset.",
+        }
+
+    _pull_jobs[steam_id] = {
+        "status": "running",
+        "total": len(games),
+        "done": 0,
+        "errors": 0,
+        "skipped": skipped,
+        "cancel": False,
+    }
+    background_tasks.add_task(_pull_library_bg, steam_id, [(g.steam_appid, g.name, g) for g in games])
+    return {"status": "started", "total": len(games), "skipped": skipped}
+
+
+@router.post("/{steam_id}/cancel-pull")
+def cancel_pull(steam_id: str):
+    job = _pull_jobs.get(steam_id)
+    if not job or job.get("status") != "running":
+        return {"status": "not_running"}
+    job["cancel"] = True
+    return {"status": "cancelling"}
+
+
+@router.get("/{steam_id}/pull-status")
+def pull_status(steam_id: str):
+    return _pull_jobs.get(steam_id, {"status": "idle"})
+
+
+_INTER_GAME_DELAY = 0.8   # seconds between games to avoid Steam rate-limiting
+_RATE_LIMIT_BACKOFF = 30  # seconds to wait when Steam returns 429
+
+
+def _pull_library_bg(steam_id: str, games: list[tuple[int, str, object]]):
+    from database import SessionLocal
+    db = SessionLocal()
+    job = _pull_jobs[steam_id]
+    job["log"] = []        # per-game results
+    job["no_reviews"] = [] # games with 0 reviews on Steam (not an error)
+    try:
+        for i, (appid, name, game) in enumerate(games):
+            if job.get("cancel"):
+                job["status"] = "cancelled"
+                logger.info("Pull cancelled for %s after %d/%d games", steam_id, job["done"], job["total"])
+                return
+            if i > 0:
+                import time; time.sleep(_INTER_GAME_DELAY)
+            try:
+                reviews = asyncio.run(fetch_reviews(appid, num=25))
+                saved = _save_reviews(db, appid, name, reviews, "library", game)
+                if saved == 0 and not reviews:
+                    job["no_reviews"].append({"appid": appid, "name": name, "reason": "no reviews on Steam"})
+                    job["log"].append({"appid": appid, "name": name, "status": "no_reviews", "count": 0})
+                elif saved == 0:
+                    job["log"].append({"appid": appid, "name": name, "status": "already_saved", "count": 0})
+                else:
+                    job["log"].append({"appid": appid, "name": name, "status": "ok", "count": saved})
+                job["done"] += 1
+            except SteamRateLimitError as exc:
+                short = str(exc)
+                logger.warning("Steam rate-limit hit for %s (%s) — backing off %ds", name, appid, _RATE_LIMIT_BACKOFF)
+                import time; time.sleep(_RATE_LIMIT_BACKOFF)
+                db.rollback()
+                job["log"].append({"appid": appid, "name": name, "status": "error", "count": 0, "reason": "rate-limited by Steam (will retry next pull)"})
+                job["errors"] += 1
+                job["done"] += 1
+            except Exception as exc:
+                short = str(exc).split("\n")[0][:120]
+                logger.warning("Review pull failed for %s (%s): %s", name, appid, exc)
+                db.rollback()  # reset poisoned session so next game can proceed
+                job["log"].append({"appid": appid, "name": name, "status": "error", "count": 0, "reason": short})
+                job["errors"] += 1
+                job["done"] += 1
+        job["status"] = "done"
+        # Auto-trigger embedding generation for any new reviews
+        if job["done"] > 0:
+            import threading
+            threading.Thread(target=_embed_reviews_bg, daemon=True).start()
+    except Exception:
+        logger.exception("Library review pull failed for %s", steam_id)
+        job["status"] = "error"
+    finally:
+        db.close()
+
+
+# ── Expand to popular games ──────────────────────────────────────────────────
+
+_expand_job: dict = {"status": "idle"}
+
+@router.post("/expand")
+def expand_dataset(
+    background_tasks: BackgroundTasks,
+    limit: int = Query(default=100, le=500),
+    db: Session = Depends(get_db),
+):
+    if _expand_job.get("status") == "running":
+        return {"status": "already_running", **_expand_job}
+    _expand_job.update({"status": "running", "total": limit, "done": 0, "errors": 0})
+    background_tasks.add_task(_expand_bg, limit)
+    return {"status": "started", "limit": limit}
+
+
+@router.get("/expand-status")
+def expand_status():
+    return _expand_job
+
+
+def _expand_bg(limit: int):
+    """
+    Pull reviews for top-rated games on IGDB that are NOT already covered.
+    Falls back to a curated Steam top-sellers list if IGDB is unavailable.
+    """
+    from database import SessionLocal
+    db = SessionLocal()
+    try:
+        # Games already in our DB (don't re-pull)
+        existing_appids = {r.steam_appid for r in db.query(GameReview.steam_appid).distinct()}
+
+        # Try to get top games via IGDB
+        candidates = _get_top_games_igdb(db, limit * 2)
+
+        if not candidates:
+            # Fallback: use popular Steam appids (curated list of well-known games)
+            candidates = _POPULAR_STEAM_APPIDS[:limit * 2]
+
+        to_fetch = [(aid, name) for aid, name in candidates if aid not in existing_appids][:limit]
+        _expand_job["total"] = len(to_fetch)
+
+        for appid, name in to_fetch:
+            try:
+                reviews = asyncio.run(fetch_reviews(appid, num=20))
+                if reviews:
+                    game = db.query(Game).filter(Game.steam_appid == appid).first()
+                    _save_reviews(db, appid, name, reviews, "expanded", game)
+                _expand_job["done"] += 1
+            except Exception as exc:
+                logger.warning("Expand pull failed for %s: %s", name, exc)
+                db.rollback()  # reset session after any failure
+                _expand_job["errors"] += 1
+                _expand_job["done"] += 1
+
+        _expand_job["status"] = "done"
+    except Exception:
+        logger.exception("Expand dataset job failed")
+        _expand_job["status"] = "error"
+    finally:
+        db.close()
+
+
+def _get_top_games_igdb(db: Session, limit: int) -> list[tuple[int, str]]:
+    """Return top-rated IGDB-enriched games (steam_appid, name) not yet in library."""
+    rows = (
+        db.query(Game.steam_appid, Game.name)
+        .filter(Game.igdb_rating >= 75, Game.igdb_rating_count >= 50)
+        .order_by(Game.igdb_rating.desc())
+        .limit(limit)
+        .all()
+    )
+    return [(r.steam_appid, r.name) for r in rows]
+
+
+# Curated fallback: well-known Steam game appids worth having reviews for
+_POPULAR_STEAM_APPIDS = [
+    (1245620, "Elden Ring"),
+    (570, "Dota 2"),
+    (730, "Counter-Strike 2"),
+    (1091500, "Cyberpunk 2077"),
+    (271590, "GTA V"),
+    (1172470, "Apex Legends"),
+    (252950, "Rocket League"),
+    (435150, "Divinity: Original Sin 2"),
+    (292030, "The Witcher 3"),
+    (367520, "Hollow Knight"),
+    (814380, "Sekiro"),
+    (1174180, "Red Dead Redemption 2"),
+    (578080, "PUBG"),
+    (1938090, "Baldur's Gate 3"),
+]
+
+
+# ── Helper: save reviews + generate pairs ───────────────────────────────────
+
+def _save_reviews(db, appid: int, name: str, reviews: list[dict], source: str, game=None):
+    # Check globally — Steam review_ids are globally unique across all games.
+    # Checking per-appid would miss cross-game duplicates and trigger the constraint.
+    existing_ids = {r.review_id for r in db.query(GameReview.review_id).all()}
+
+    game_meta = {}
+    if game:
+        game_meta = {
+            "genres": game.genres or [],
+            "themes": game.themes or [],
+            "game_modes": game.game_modes or [],
+            "developer": game.developer or "",
+        }
+
+    new_count = 0
+    for rev in reviews:
+        if rev["review_id"] in existing_ids:
+            continue
+        t_in, t_out = build_training_pair(name, game_meta, rev)
+        db.add(GameReview(
+            steam_appid=appid,
+            game_name=name,
+            review_id=rev["review_id"],
+            review_text=rev["review_text"],
+            voted_up=rev["voted_up"],
+            votes_helpful=rev["votes_helpful"],
+            author_playtime_hours=rev["author_playtime_hours"],
+            source=source,
+            fetched_at=datetime.now(timezone.utc),
+            training_input=t_in,
+            training_output=t_out,
+        ))
+        existing_ids.add(rev["review_id"])  # prevent intra-batch duplicates too
+        new_count += 1
+
+    if new_count:
+        db.commit()
+    return new_count
+
+
+# ── Stats ────────────────────────────────────────────────────────────────────
+
+@router.get("/stats")
+def dataset_stats(db: Session = Depends(get_db)):
+    total_reviews = db.query(func.count(GameReview.id)).scalar() or 0
+    library_reviews = db.query(func.count(GameReview.id)).filter(GameReview.source == "library").scalar() or 0
+    expanded_reviews = db.query(func.count(GameReview.id)).filter(GameReview.source == "expanded").scalar() or 0
+    games_covered = db.query(func.count(distinct(GameReview.steam_appid))).scalar() or 0
+    training_pairs = db.query(func.count(GameReview.id)).filter(GameReview.training_input.isnot(None)).scalar() or 0
+    positive_reviews = db.query(func.count(GameReview.id)).filter(GameReview.voted_up.is_(True)).scalar() or 0
+    # Total games the user owns (via UserGame → Game join)
+    library_games = db.query(func.count(distinct(Game.steam_appid))).join(
+        UserGame, UserGame.game_id == Game.id
+    ).scalar() or 0
+
+    # How many of those owned games already have at least one library review
+    library_covered = db.query(func.count(distinct(GameReview.steam_appid))).filter(
+        GameReview.source == "library"
+    ).scalar() or 0
+
+    return {
+        "total_reviews": total_reviews,
+        "library_reviews": library_reviews,
+        "expanded_reviews": expanded_reviews,
+        "games_covered": games_covered,
+        "library_games": library_games,
+        "library_covered": library_covered,
+        "training_pairs": training_pairs,
+        "positive_reviews": positive_reviews,
+        "negative_reviews": total_reviews - positive_reviews,
+    }
+
+
+# ── Search ───────────────────────────────────────────────────────────────────
+
+@router.get("/search")
+def search_game(q: str = Query(..., min_length=1), db: Session = Depends(get_db)):
+    q_lower = f"%{q.lower()}%"
+    rows = (
+        db.query(
+            GameReview.steam_appid,
+            GameReview.game_name,
+            GameReview.source,
+            func.count(GameReview.id).label("review_count"),
+            func.avg(GameReview.author_playtime_hours).label("avg_playtime"),
+        )
+        .filter(func.lower(GameReview.game_name).like(q_lower))
+        .group_by(GameReview.steam_appid, GameReview.game_name, GameReview.source)
+        .order_by(func.count(GameReview.id).desc())
+        .limit(10)
+        .all()
+    )
+    return [
+        {
+            "steam_appid": r.steam_appid,
+            "game_name": r.game_name,
+            "source": r.source,
+            "review_count": r.review_count,
+            "avg_playtime_hours": round(r.avg_playtime or 0, 1),
+        }
+        for r in rows
+    ]
+
+
+# ── Export ───────────────────────────────────────────────────────────────────
+
+@router.get("/export")
+def export_training_data(
+    format: str = Query(default="alpaca", pattern="^(alpaca|sharegpt)$"),
+    source: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    """
+    Export training pairs as JSONL.
+    alpaca format: {"instruction": ..., "input": ..., "output": ...}
+    sharegpt format: {"conversations": [{"from": "human", "value": ...}, {"from": "gpt", "value": ...}]}
+    """
+    query = db.query(GameReview).filter(
+        GameReview.training_input.isnot(None),
+        GameReview.training_output.isnot(None),
+    )
+    if source:
+        query = query.filter(GameReview.source == source)
+
+    reviews = query.all()
+
+    def generate():
+        for r in reviews:
+            if format == "alpaca":
+                row = {
+                    "instruction": "You are a gaming expert. Write a concise, honest insight about this game based on the provided player data.",
+                    "input": r.training_input,
+                    "output": r.training_output,
+                }
+            else:  # sharegpt
+                row = {
+                    "conversations": [
+                        {"from": "human",  "value": r.training_input},
+                        {"from": "gpt",    "value": r.training_output},
+                    ]
+                }
+            yield json.dumps(row, ensure_ascii=False) + "\n"
+
+    filename = f"nextgame_training_{format}_{datetime.now(timezone.utc).strftime('%Y%m%d')}.jsonl"
+    return StreamingResponse(
+        generate(),
+        media_type="application/x-ndjson",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# ── Semantic embeddings ──────────────────────────────────────────────────────
+
+_embed_job: dict = {"status": "idle", "total": 0, "done": 0, "errors": 0}
+
+
+@router.post("/embed")
+def trigger_embed(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    """Generate embeddings for all reviews that don't have one yet."""
+    if _embed_job.get("status") == "running":
+        return {"status": "already_running", **_embed_job}
+
+    pending = db.query(GameReview).filter(GameReview.embedding.is_(None)).count()
+    if pending == 0:
+        total = db.query(func.count(GameReview.id)).scalar() or 0
+        return {"status": "nothing_new", "total": total, "done": total, "errors": 0}
+
+    _embed_job.update({"status": "running", "total": pending, "done": 0, "errors": 0})
+    background_tasks.add_task(_embed_reviews_bg)
+    return {"status": "started", "total": pending}
+
+
+@router.get("/embed-status")
+def embed_status():
+    return _embed_job
+
+
+def _embed_reviews_bg():
+    """Background task: embed all reviews without an embedding in batches."""
+    from database import SessionLocal
+    from services.embeddings import embed_batch, vec_to_bytes
+
+    db = SessionLocal()
+    BATCH = 64
+    try:
+        reviews = db.query(GameReview).filter(GameReview.embedding.is_(None)).all()
+        _embed_job["total"] = len(reviews)
+
+        for i in range(0, len(reviews), BATCH):
+            batch = reviews[i : i + BATCH]
+            texts = [r.review_text for r in batch]
+            try:
+                vecs = embed_batch(texts)
+                for rev, vec in zip(batch, vecs):
+                    rev.embedding = vec_to_bytes(vec)
+                db.commit()
+                _embed_job["done"] += len(batch)
+            except Exception as exc:
+                logger.warning("Embedding batch %d failed: %s", i, exc)
+                db.rollback()
+                _embed_job["errors"] += len(batch)
+                _embed_job["done"] += len(batch)
+
+        _embed_job["status"] = "done"
+    except Exception:
+        logger.exception("Embedding generation failed")
+        _embed_job["status"] = "error"
+    finally:
+        db.close()
+
+
+# ── Model status ─────────────────────────────────────────────────────────────
+
+@router.get("/model-status")
+def model_status():
+    """Return info about the configured Ollama model and whether it's downloaded."""
+    try:
+        import ollama
+        client = ollama.Client(host=settings.ollama_base_url)
+        models_resp = client.list()
+        available = {m["model"]: m for m in models_resp.get("models", [])}
+
+        configured = settings.ollama_model
+        configured_base = configured.split(":")[0]
+
+        # Find if configured model (or base name match) is available
+        matched_key = next(
+            (k for k in available if k.split(":")[0] == configured_base), None
+        )
+
+        if matched_key:
+            m = available[matched_key]
+            size_gb = round(m.get("size", 0) / 1e9, 1)
+            return {
+                "configured": configured,
+                "active": matched_key,
+                "downloaded": True,
+                "size_gb": size_gb,
+                "status": "ready",
+            }
+        else:
+            return {
+                "configured": configured,
+                "active": "mistral:7b",  # fallback
+                "downloaded": False,
+                "status": "downloading",
+                "note": f"{configured} is still downloading. Using mistral:7b as fallback.",
+            }
+    except Exception as exc:
+        return {"configured": settings.ollama_model, "status": "unreachable", "error": str(exc)}
