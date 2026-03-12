@@ -30,6 +30,10 @@ type AxeResult = {
 }
 
 async function runAxe(page: import("@playwright/test").Page): Promise<AxeResult> {
+  // Let Framer Motion entrance animations and CSS transitions settle so
+  // axe sees final (full-opacity) pixel colours, not mid-animation blends.
+  await page.waitForTimeout(1500)
+
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
     .exclude("#__next-build-watcher")
