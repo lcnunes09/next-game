@@ -264,6 +264,7 @@ jobs:
         working-directory: frontend
 
       - name: Run BrowserStack E2E tests
+        if: ${{ secrets.BROWSERSTACK_USERNAME != '' }}
         run: |
           npx playwright test \
             --project=browserstack-chrome \
@@ -276,8 +277,8 @@ jobs:
           BROWSERSTACK: "1"
           BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
           BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
-          BASE_URL: ${{ secrets.STAGING_URL || 'http://localhost:3000' }}
-          AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+          BASE_URL: ${{ vars.STAGING_URL || 'http://localhost:3000' }}
+          AUTH_SECRET: ${{ secrets.AUTH_SECRET || 'test-auth-secret-must-be-32-chars!!' }}
           CI: "true"
 
       - name: Upload BrowserStack report
