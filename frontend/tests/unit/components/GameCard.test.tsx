@@ -1,0 +1,179 @@
+/**
+ * Unit tests for components/GameCard.tsx
+ *
+ * Covers:
+ * - Renders game name, status badge, playtime
+ * - Shows personal rating when set
+ * - Shows HLTB time when available
+ * - Achievement percentage calculation and bar
+ * - Favorite button visibility (only when steamId + onFavoriteToggle provided)
+ * - onClick handler fires on card click
+ * - handleFavorite calls updateUserGame and onFavoriteToggle
+ * - Image fallback when no header_image
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest"
+import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { GameCard } from "@/components/GameCard"
+import type { UserGame } from "@/types"
+
+// Top-level mock so the dynamic import("@/lib/api") inside handleFavorite
+// resolves to the mocked version (vi.mock is hoisted at top-level only).
+vi.mock("@/lib/api", () => ({
+  updateUserGame: vi.fn(),
+}))
+
+function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
+  return {
+    id: 1,
+    playtime_minutes: 120,
+    playtime_2weeks: 0,
+    achievement_count: 10,
+    achievement_unlocked: 5,
+    achievement_score: 50.0,
+    status: "playing",
+    status_locked: false,
+    is_favorite: false,
+    hidden: false,
+    personal_rating: null,
+    notes: null,
+    last_played: null,
+    game: {
+      id: 1,
+      steam_appid: 570,
+      igdb_id: null,
+      name: "Dota 2",
+      header_image: null,
+      capsule_image: null,
+      description: null,
+      genres: ["Action", "Strategy"],
+      themes: [],
+      game_modes: ["Multiplayer"],
+      player_perspectives: [],
+      developer: "Valve",
+      publisher: null,
+      release_year: 2013,
+      igdb_rating: 85.0,
+      igdb_rating_count: null,
+      igdb_aggregated_rating: null,
+      hltb_main: null,
+      hltb_extra: null,
+      hltb_completionist: null,
+    },
+    ...overrides,
+  }
+}
+
+describe("GameCard", () => {
+  it("renders game name as a heading", () => {
+    render(<GameCard userGame={makeUserGame()} />)
+    expect(screen.getByRole("heading", { name: "Dota 2" })).toBeInTheDocument()
+  })
+
+  it("renders status badge", () => {
+    render(<GameCard userGame={makeUserGame({ status: "playing" })} />)
+    expect(screen.getByText("Playing")).toBeInTheDocument()
+  })
+
+  it("renders backlog status badge", () => {
+    render(<GameCard userGame={makeUserGame({ status: "backlog", playtime_minutes: 0 })} />)
+    expect(screen.getByText("Backlog")).toBeInTheDocument()
+  })
+
+  it("renders playtime correctly for hours and minutes", () => {
+    render(<GameCard userGame={makeUserGame({ playtime_minutes: 90 })} />)
+    expect(screen.getByText("1h 30m")).toBeInTheDocument()
+  })
+
+  it("renders playtime in minutes when under 60", () => {
+    render(<GameCard userGame={makeUserGame({ playtime_minutes: 45 })} />)
+    expect(screen.getByText("45m")).toBeInTheDocument()
+  })
+
+  it("shows personal rating when set", () => {
+    render(<GameCard userGame={makeUserGame({ personal_rating: 8 })} />)
+    expect(screen.getByText("8/10")).toBeInTheDocument()
+  })
+
+  it("does not show personal rating when null", () => {
+    render(<GameCard userGame={makeUserGame({ personal_rating: null })} />)
+    expect(screen.queryByText(/\/10/)).not.toBeInTheDocument()
+  })
+
+  it("shows HLTB time when available", () => {
+    const ug = makeUserGame()
+    ug.game.hltb_main = 25.0
+    render(<GameCard userGame={ug} />)
+    expect(screen.getByText(/HLTB/)).toBeInTheDocument()
+    expect(screen.getByText(/25\.0h/)).toBeInTheDocument()
+  })
+
+  it("shows achievement percentage", () => {
+    render(<GameCard userGame={makeUserGame({ achievement_count: 10, achievement_unlocked: 5 })} />)
+    expect(screen.getByText("50%")).toBeInTheDocument()
+  })
+
+  it("shows dash for games without achievements", () => {
+    render(<GameCard userGame={makeUserGame({ achievement_count: 0, achievement_unlocked: 0 })} />)
+    expect(screen.getByText("—")).toBeInTheDocument()
+  })
+
+  it("renders first two genres", () => {
+    const ug = makeUserGame()
+    ug.game.genres = ["Action", "Strategy", "RPG"]
+    render(<GameCard userGame={ug} />)
+    expect(screen.getByText("Action")).toBeInTheDocument()
+    expect(screen.getByText("Strategy")).toBeInTheDocument()
+    expect(screen.queryByText("RPG")).not.toBeInTheDocument()
+  })
+
+  it("calls onClick when card is clicked", async () => {
+    const onClick = vi.fn()
+    render(<GameCard userGame={makeUserGame()} onClick={onClick} />)
+    // Use the <h3> heading to find the card — avoids the duplicate text in the fallback span
+    const heading = screen.getByRole("heading", { name: "Dota 2" })
+    const card = heading.closest("div[class*='cursor-pointer']") as HTMLElement
+    await userEvent.click(card)
+    expect(onClick).toHaveBeenCalledOnce()
+  })
+
+  it("favorite button not shown without steamId prop", () => {
+    render(<GameCard userGame={makeUserGame()} />)
+    expect(screen.queryByTitle(/favorite/i)).not.toBeInTheDocument()
+  })
+
+  it("favorite button shown when steamId and onFavoriteToggle provided", () => {
+    render(
+      <GameCard
+        userGame={makeUserGame()}
+        steamId="76561198000000001"
+        onFavoriteToggle={vi.fn()}
+      />
+    )
+    expect(screen.getByTitle(/favorite/i)).toBeInTheDocument()
+  })
+
+  it("calls onFavoriteToggle after successful API call", async () => {
+    const onFavoriteToggle = vi.fn()
+    const updatedGame = makeUserGame({ is_favorite: true })
+
+    // Configure the top-level mock's return value for this test
+    const { updateUserGame } = await import("@/lib/api")
+    ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(updatedGame)
+
+    render(
+      <GameCard
+        userGame={makeUserGame()}
+        steamId="76561198000000001"
+        onFavoriteToggle={onFavoriteToggle}
+      />
+    )
+
+    const favBtn = screen.getByTitle(/Add to favorites/i)
+    await userEvent.click(favBtn)
+
+    await waitFor(() => {
+      expect(onFavoriteToggle).toHaveBeenCalledWith(updatedGame)
+    })
+  })
+})

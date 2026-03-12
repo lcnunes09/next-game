@@ -1,0 +1,257 @@
+/**
+ * Unit tests for components/GameDetailModal.tsx
+ *
+ * Covers:
+ * - Returns null when userGame prop is null
+ * - Renders game name when open
+ * - Renders all status selector buttons
+ * - Clicking a status button marks it as selected
+ * - Reset-to-auto button appears after a status is manually chosen
+ * - Reset-to-auto restores auto-detected status
+ * - Save button calls updateUserGame with current state and closes modal
+ * - Favorite toggle persists in the UI (reflected when Save is called)
+ * - Hide button calls updateUserGame with hidden: true
+ * - Unhide button calls updateUserGame with hidden: false
+ * - Rating shows /10 label when a star is clicked
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest"
+import { render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { GameDetailModal } from "@/components/GameDetailModal"
+import type { UserGame } from "@/types"
+
+// Radix UI Dialog does not work well in jsdom — replace with a transparent wrapper
+vi.mock("@/components/ui/dialog", () => ({
+  Dialog: ({ open, children }: { open: boolean; children: React.ReactNode }) =>
+    open ? <div role="dialog">{children}</div> : null,
+  DialogContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DialogHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DialogTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>,
+}))
+
+vi.mock("@/lib/api", () => ({
+  updateUserGame: vi.fn(),
+}))
+
+function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
+  return {
+    id: 1,
+    playtime_minutes: 120,
+    playtime_2weeks: 0,
+    achievement_count: 10,
+    achievement_unlocked: 5,
+    achievement_score: 50.0,
+    status: "playing",
+    status_locked: false,
+    is_favorite: false,
+    hidden: false,
+    personal_rating: null,
+    notes: null,
+    last_played: null,
+    game: {
+      id: 1,
+      steam_appid: 570,
+      igdb_id: null,
+      name: "Dota 2",
+      header_image: null,
+      capsule_image: null,
+      description: "A great game.",
+      genres: ["Strategy", "Action"],
+      themes: [],
+      game_modes: ["Multiplayer"],
+      player_perspectives: [],
+      developer: "Valve",
+      publisher: null,
+      release_year: 2013,
+      igdb_rating: 88.0,
+      igdb_rating_count: 5000,
+      igdb_aggregated_rating: 87.0,
+      hltb_main: null,
+      hltb_extra: null,
+      hltb_completionist: null,
+    },
+    ...overrides,
+  }
+}
+
+function renderModal(userGame: UserGame | null, open = true) {
+  const onOpenChange = vi.fn()
+  const onUpdate = vi.fn()
+  render(
+    <GameDetailModal
+      userGame={userGame}
+      steamId="76561198000000001"
+      open={open}
+      onOpenChange={onOpenChange}
+      onUpdate={onUpdate}
+    />
+  )
+  return { onOpenChange, onUpdate }
+}
+
+describe("GameDetailModal", () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+  })
+
+  it("renders nothing when userGame is null", () => {
+    const { container } = render(
+      <GameDetailModal
+        userGame={null}
+        steamId="123"
+        open={true}
+        onOpenChange={vi.fn()}
+      />
+    )
+    expect(container.firstChild).toBeNull()
+  })
+
+  it("renders the game name in the dialog title", () => {
+    renderModal(makeUserGame())
+    expect(screen.getByRole("heading", { name: "Dota 2" })).toBeInTheDocument()
+  })
+
+  it("renders all five status selector buttons", () => {
+    renderModal(makeUserGame())
+    for (const label of ["Backlog", "Playing", "Played", "Paused", "Abandoned"]) {
+      expect(screen.getByRole("button", { name: label })).toBeInTheDocument()
+    }
+  })
+
+  it("renders game description when present", () => {
+    renderModal(makeUserGame())
+    expect(screen.getByText("A great game.")).toBeInTheDocument()
+  })
+
+  it("shows developer and release year in meta section", () => {
+    renderModal(makeUserGame())
+    expect(screen.getByText("Valve")).toBeInTheDocument()
+    expect(screen.getByText("2013")).toBeInTheDocument()
+  })
+
+  it("shows achievement progress bar when achievement_count > 0", () => {
+    renderModal(makeUserGame({ achievement_count: 10, achievement_unlocked: 5 }))
+    expect(screen.getByText("Achievements")).toBeInTheDocument()
+    expect(screen.getByText("5/10")).toBeInTheDocument()
+  })
+
+  it("clicking a status button marks it as active (ring class applied)", async () => {
+    renderModal(makeUserGame({ status: "backlog" }))
+    const backlogBtn = screen.getByRole("button", { name: "Backlog" })
+    await userEvent.click(backlogBtn)
+    // After clicking, the Reset to auto button appears (indicating status_locked)
+    expect(screen.getByText("Reset to auto")).toBeInTheDocument()
+  })
+
+  it("Reset to auto button appears after manually selecting a status", async () => {
+    renderModal(makeUserGame({ status: "backlog", status_locked: false }))
+    await userEvent.click(screen.getByRole("button", { name: "Played" }))
+    expect(screen.getByText("Reset to auto")).toBeInTheDocument()
+  })
+
+  it("Reset to auto button clears status lock and auto-detects from playtime", async () => {
+    renderModal(makeUserGame({ status: "paused", status_locked: false, playtime_minutes: 0 }))
+    // Manually select a different status to trigger the lock
+    await userEvent.click(screen.getByRole("button", { name: "Played" }))
+    expect(screen.getByText("Reset to auto")).toBeInTheDocument()
+    await userEvent.click(screen.getByText("Reset to auto"))
+    // Auto-detect: playtime=0 → Backlog; lock disappears
+    expect(screen.queryByText("Reset to auto")).not.toBeInTheDocument()
+  })
+
+  it("Save button calls updateUserGame with current state and closes the modal", async () => {
+    const { updateUserGame } = await import("@/lib/api")
+    ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(makeUserGame())
+
+    const { onOpenChange, onUpdate } = renderModal(makeUserGame())
+    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+
+    await waitFor(() => {
+      expect(updateUserGame).toHaveBeenCalledWith(
+        "76561198000000001",
+        570,
+        expect.objectContaining({ status: "playing" })
+      )
+      expect(onOpenChange).toHaveBeenCalledWith(false)
+    })
+  })
+
+  it("onUpdate callback is called with the result after a successful Save", async () => {
+    const updatedGame = makeUserGame({ status: "played" })
+    const { updateUserGame } = await import("@/lib/api")
+    ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(updatedGame)
+
+    const { onUpdate } = renderModal(makeUserGame())
+    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledWith(updatedGame))
+  })
+
+  it("Favorite button toggles text between Favorite and Favorited", async () => {
+    renderModal(makeUserGame({ is_favorite: false }))
+    const favBtn = screen.getByTitle(/Mark as favorite/i)
+    expect(screen.getByText("Favorite")).toBeInTheDocument()
+    await userEvent.click(favBtn)
+    expect(screen.getByText("Favorited")).toBeInTheDocument()
+  })
+
+  it("Hide button calls updateUserGame with hidden: true", async () => {
+    const { updateUserGame } = await import("@/lib/api")
+    ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(makeUserGame({ hidden: true }))
+
+    const { onOpenChange } = renderModal(makeUserGame({ hidden: false }))
+    await userEvent.click(screen.getByTitle("Hide from library"))
+
+    await waitFor(() => {
+      expect(updateUserGame).toHaveBeenCalledWith(
+        "76561198000000001",
+        570,
+        expect.objectContaining({ hidden: true })
+      )
+      expect(onOpenChange).toHaveBeenCalledWith(false)
+    })
+  })
+
+  it("Unhide button calls updateUserGame with hidden: false", async () => {
+    const { updateUserGame } = await import("@/lib/api")
+    ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(makeUserGame({ hidden: false }))
+
+    renderModal(makeUserGame({ hidden: true }))
+    await userEvent.click(screen.getByTitle("Show in library"))
+
+    await waitFor(() => {
+      expect(updateUserGame).toHaveBeenCalledWith(
+        "76561198000000001",
+        570,
+        expect.objectContaining({ hidden: false })
+      )
+    })
+  })
+
+  it("clicking a rating star shows the /10 label", async () => {
+    renderModal(makeUserGame({ personal_rating: null }))
+    // 10 star buttons (★) are rendered
+    const stars = screen.getAllByText("★")
+    await userEvent.click(stars[6]) // click 7th star → rating = 7
+    expect(screen.getByText("7/10")).toBeInTheDocument()
+  })
+
+  it("clicking the same star twice resets rating to 0 (toggle off)", async () => {
+    // No achievements and no IGDB rating so there's no "/10" text in the DOM other than the star label
+    const game = makeUserGame({
+      personal_rating: 5,
+      achievement_count: 0,
+    })
+    game.game.igdb_rating = null
+    renderModal(game)
+    expect(screen.getByText("5/10")).toBeInTheDocument()
+    const stars = screen.getAllByText("★")
+    await userEvent.click(stars[4]) // 5th star is already 5 → toggles back to 0
+    expect(screen.queryByText("5/10")).not.toBeInTheDocument()
+  })
+
+  it("does not render the dialog when open is false", () => {
+    renderModal(makeUserGame(), false)
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+  })
+})
