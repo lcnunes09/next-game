@@ -1,6 +1,19 @@
 import type { NextConfig } from "next"
 
 const nextConfig: NextConfig = {
+  webpack: (config, { isServer }) => {
+    // Only apply to client: avoid loading Next.js polyfill-module (Array.at, Object.fromEntries, etc.)
+    // when targeting modern browsers. Reduces Legacy JavaScript in Lighthouse (~12 KiB).
+    // See: https://github.com/vercel/next.js/discussions/64330
+    if (!isServer) {
+      config.resolve.alias = {
+        ...config.resolve.alias,
+        "../build/polyfills/polyfill-module": false,
+        "next/dist/build/polyfills/polyfill-module": false,
+      }
+    }
+    return config
+  },
   images: {
     remotePatterns: [
       {
