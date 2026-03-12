@@ -30,8 +30,8 @@ class Game(Base):
     __tablename__ = "games"
 
     id = Column(Integer, primary_key=True, index=True)
-    steam_appid = Column(Integer, unique=True, nullable=False, index=True)
-    igdb_id = Column(Integer, nullable=True)
+    steam_appid = Column(Integer, nullable=True, index=True)  # nullable for catalog-only (IGDB) games; unique when not null (see migration)
+    igdb_id = Column(Integer, nullable=True, index=True)  # unique when not null for catalog games (see migration)
     name = Column(String(200), nullable=False)
     header_image = Column(String(500))
     capsule_image = Column(String(500))

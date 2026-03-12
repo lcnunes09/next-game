@@ -6,8 +6,8 @@
     "test": "npm run test --workspace=frontend",
     "test:coverage": "npm run test:coverage --workspace=frontend",
     "test:e2e": "npm run test:e2e --workspace=frontend",
-    "test:backend": "cd backend && python3 -m pytest tests/ -q",
-    "test:backend:coverage": "cd backend && python3 -m pytest tests/ --cov=. --cov-report=term-missing -q",
+    "test:backend": "cd backend && PYTHONPATH=. ../.venv/bin/python -m pytest tests/ -q",
+    "test:backend:coverage": "cd backend && PYTHONPATH=. ../.venv/bin/python -m pytest tests/ --cov=. --cov-report=term-missing -q",
     "test:all": "npm run test:backend && npm run test && npm run test:e2e"
   },
   "devDependencies": {
@@ -19,7 +19,7 @@
       "bash -c 'cd frontend && npx vitest run --changed'"
     ],
     "backend/**/*.py": [
-      "bash -c 'cd backend && python3 -m pytest tests/ -x -q'"
+      "bash -c 'cd backend && PYTHONPATH=. ../.venv/bin/python -m pytest tests/ -x -q'"
     ]
   },
   "workspaces": [

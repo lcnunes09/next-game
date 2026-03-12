@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     igdb_client_id: str = ""
     igdb_client_secret: str = ""
 
+    # Discover catalog (IGDB-sourced games for recommendations outside library)
+    catalog_size: int = 5000  # max number of catalog games to ingest (top by rating)
+
     # Auth
     auth_secret: str = "changeme-in-production"
     api_secret_key: str = "changeme-in-production"

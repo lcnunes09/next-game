@@ -82,7 +82,12 @@ def enrich_igdb_task(self):
 
     db = SessionLocal()
     try:
-        games = db.query(Game).filter(Game.igdb_enriched_at.is_(None)).limit(50).all()
+        games = (
+            db.query(Game)
+            .filter(Game.igdb_enriched_at.is_(None), Game.steam_appid.isnot(None))
+            .limit(50)
+            .all()
+        )
         results = []
         for game in games:
             try:
@@ -127,6 +132,24 @@ def retrain_models_task(self):
     try:
         retrain_models(db)
         return {"status": "retrained"}
+    except Exception as exc:
+        raise self.retry(exc=exc, countdown=300)
+    finally:
+        db.close()
+
+
+@celery_app.task(name="tasks.sync_tasks.ingest_catalog_task", bind=True, max_retries=2)
+def ingest_catalog_task(self, limit: int = None):
+    """Ingest discover catalog from IGDB (top games by rating). Idempotent; triggers model retrain after."""
+    from database import SessionLocal
+    from services.igdb_catalog import ingest_catalog
+    from recommender.hybrid import retrain_models
+
+    db = SessionLocal()
+    try:
+        count = run_async(ingest_catalog(db, limit=limit))
+        retrain_models(db)
+        return {"status": "ok", "ingested": count}
     except Exception as exc:
         raise self.retry(exc=exc, countdown=300)
     finally:
