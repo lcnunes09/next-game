@@ -90,7 +90,6 @@ jobs:
     env:
       AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
       API_SECRET_KEY: ${{ secrets.API_SECRET_KEY }}
-      STEAM_API_KEY: ${{ secrets.STEAM_API_KEY }}
 
     steps:
       - uses: actions/checkout@v4
