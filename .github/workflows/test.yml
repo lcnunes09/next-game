@@ -73,6 +73,23 @@ jobs:
         env:
           NODE_ENV: test
 
+      - name: Add coverage to job summary
+        if: always()
+        run: |
+          if [ -f coverage/coverage-summary.json ]; then
+            node -e "
+          const s = require('./coverage/coverage-summary.json');
+          const t = s.total || {};
+          const line = (t.lines && t.lines.pct) != null ? t.lines.pct : '-';
+          const stmt = (t.statements && t.statements.pct) != null ? t.statements.pct : '-';
+          const fn = (t.functions && t.functions.pct) != null ? t.functions.pct : '-';
+          const br = (t.branches && t.branches.pct) != null ? t.branches.pct : '-';
+          const out = '## Frontend coverage\n\n| Lines | Statements | Functions | Branches |\n| ' + line + '% | ' + stmt + '% | ' + fn + '% | ' + br + '% |\n';
+          require('fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY || '', out);
+          "
+          fi
+        working-directory: frontend
+
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
         if: always()
@@ -110,6 +127,21 @@ jobs:
           DATABASE_URL: "sqlite:///:memory:"
           REDIS_URL: "redis://localhost:6379/0"
           STEAM_USER_ID: "76561198000000001"
+
+      - name: Add coverage to job summary
+        if: always()
+        run: |
+          python3 -c "
+          import os
+          import xml.etree.ElementTree as E
+          r = E.parse('coverage.xml').getroot()
+          lr = float(r.get('line-rate', 0)) * 100
+          br = float(r.get('branch-rate', 0)) * 100
+          path = os.environ.get('GITHUB_STEP_SUMMARY', '')
+          if path:
+              with open(path, 'a') as f:
+                  f.write('## Backend coverage\n\n| Lines | Branches |\n| {:.1f}% | {:.1f}% |\n'.format(lr, br))
+          "
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
@@ -236,7 +268,9 @@ jobs:
   docker-build:
     name: "Docker — Build Images"
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
+    if: >
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
 
     steps:
       - uses: actions/checkout@v4
@@ -259,6 +293,43 @@ jobs:
           push: false
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
+
+  # ── Dependency & security audit ──────────────────────────────────────────────
+  audit:
+    name: "Audit — npm & pip"
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: npm audit (frontend)
+        run: npm audit --audit-level=high
+        working-directory: frontend
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: pip install -r requirements.txt
+        working-directory: backend
+
+      - name: Install safety
+        run: pip install safety
+
+      - name: safety check (backend)
+        run: safety check --file requirements.txt
+        working-directory: backend
 
   # ── BrowserStack Cross-Browser (weekly + manual dispatch only) ───────────────
   # Requires repo secrets: BROWSERSTACK_USERNAME, BROWSERSTACK_ACCESS_KEY
