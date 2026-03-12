@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 from typing import Optional
 
@@ -23,14 +23,13 @@ class ChatSessionWrite(BaseModel):
 
 
 class ChatSessionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     title: str
     messages: list
     created_at: datetime
     updated_at: datetime
-
-    class Config:
-        from_attributes = True
 
 
 def _get_user(steam_id: str, db: Session) -> User:
