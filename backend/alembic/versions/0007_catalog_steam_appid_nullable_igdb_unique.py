@@ -23,6 +23,21 @@ def upgrade():
     dialect = conn.dialect.name
 
     if dialect == "postgresql":
+        # Deduplicate igdb_id so the unique index can be created (keep one row per igdb_id, clear others)
+        conn.execute(
+            sa.text("""
+                UPDATE games g
+                SET igdb_id = NULL
+                FROM (
+                    SELECT id, igdb_id,
+                           row_number() OVER (PARTITION BY igdb_id ORDER BY id) AS rn
+                    FROM games
+                    WHERE igdb_id IS NOT NULL
+                ) sub
+                WHERE g.id = sub.id AND sub.rn > 1
+            """)
+        )
+
         op.alter_column(
             "games",
             "steam_appid",
