@@ -1,0 +1,266 @@
+name: Test Suite
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["main", "master"]
+  schedule:
+    # Every Sunday at 03:00 UTC — runs the full suite including BrowserStack
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+
+# Cancel previous runs on the same branch
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "20"
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  # ── Frontend Unit + Integration Tests ────────────────────────────────────────
+  frontend-unit:
+    name: "Frontend — Unit & Integration (Vitest)"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit + integration tests with coverage
+        run: npm run test:coverage
+        env:
+          AUTH_SECRET: "test-auth-secret-must-be-32-chars!!"
+          API_SECRET_KEY: "test-secret-key"
+          NODE_ENV: test
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frontend-coverage
+          path: frontend/coverage/
+
+  # ── Backend Unit + Integration Tests ─────────────────────────────────────────
+  backend-unit:
+    name: "Backend — Unit & Integration (pytest)"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install test dependencies
+        run: |
+          pip install pytest pytest-asyncio pytest-cov pytest-bdd factory-boy respx httpx
+          pip install scikit-learn numpy scipy joblib sqlalchemy alembic pydantic pydantic-settings fastapi "python-jose[cryptography]"
+
+      - name: Run tests with coverage
+        run: python3 -m pytest tests/ --cov=. --cov-report=xml --cov-report=term-missing -q
+        env:
+          DATABASE_URL: "sqlite:///:memory:"
+          REDIS_URL: "redis://localhost:6379/0"
+          API_SECRET_KEY: "test-secret-key"
+          AUTH_SECRET: "test-auth-secret-must-be-32-chars!!"
+          STEAM_API_KEY: "fake-steam-key"
+          STEAM_USER_ID: "76561198000000001"
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-coverage
+          path: backend/coverage.xml
+
+  # ── E2E Tests (Playwright — Chromium only on every push) ─────────────────────
+  e2e:
+    name: "E2E — Playwright (Chromium)"
+    runs-on: ubuntu-latest
+    needs: [frontend-unit, backend-unit]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: frontend
+
+      - name: Install Playwright browsers
+        run: npx playwright install chromium --with-deps
+        working-directory: frontend
+
+      - name: Build Next.js app
+        run: npm run build
+        working-directory: frontend
+        env:
+          AUTH_SECRET: "test-auth-secret-must-be-32-chars!!"
+          API_SECRET_KEY: "test-secret-key"
+          NEXTAUTH_URL: "http://localhost:3000"
+          BACKEND_URL: "http://localhost:8000"
+
+      - name: Start Next.js server
+        run: npm run start &
+        working-directory: frontend
+        env:
+          PORT: 3000
+          AUTH_SECRET: "test-auth-secret-must-be-32-chars!!"
+          API_SECRET_KEY: "test-secret-key"
+          NEXTAUTH_URL: "http://localhost:3000"
+          BACKEND_URL: "http://localhost:8000"
+
+      - name: Wait for Next.js to be ready
+        run: npx wait-on http://localhost:3000 --timeout 60000
+        working-directory: frontend
+
+      - name: Run E2E tests (Chromium only)
+        run: npx playwright test --project=chromium
+        working-directory: frontend
+        env:
+          BASE_URL: "http://localhost:3000"
+          AUTH_SECRET: "test-auth-secret-must-be-32-chars!!"
+          CI: "true"
+
+      - name: Upload Playwright report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report
+          path: frontend/playwright-report/
+
+  # ── Accessibility Tests ───────────────────────────────────────────────────────
+  accessibility:
+    name: "Accessibility — axe WCAG 2.1 AA"
+    runs-on: ubuntu-latest
+    needs: [frontend-unit]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: frontend
+
+      - name: Install Playwright browsers
+        run: npx playwright install chromium --with-deps
+        working-directory: frontend
+
+      - name: Build Next.js
+        run: npm run build
+        working-directory: frontend
+        env:
+          AUTH_SECRET: "test-auth-secret-must-be-32-chars!!"
+          API_SECRET_KEY: "test-secret-key"
+          NEXTAUTH_URL: "http://localhost:3000"
+          BACKEND_URL: "http://localhost:8000"
+
+      - name: Start Next.js server
+        run: npm run start &
+        working-directory: frontend
+        env:
+          PORT: 3000
+          AUTH_SECRET: "test-auth-secret-must-be-32-chars!!"
+          API_SECRET_KEY: "test-secret-key"
+
+      - name: Wait for server
+        run: npx wait-on http://localhost:3000 --timeout 60000
+        working-directory: frontend
+
+      - name: Run accessibility tests
+        run: npx playwright test tests/e2e/accessibility.spec.ts --project=chromium
+        working-directory: frontend
+        env:
+          BASE_URL: "http://localhost:3000"
+          AUTH_SECRET: "test-auth-secret-must-be-32-chars!!"
+          CI: "true"
+
+      - name: Upload accessibility report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: accessibility-report
+          path: frontend/playwright-report/
+
+  # ── BrowserStack Cross-Browser (weekly + manual dispatch only) ───────────────
+  browserstack:
+    name: "BrowserStack — Cross-Browser"
+    runs-on: ubuntu-latest
+    # Only run on scheduled weekly trigger or manual workflow dispatch
+    if: >
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch'
+    needs: [e2e]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: frontend
+
+      - name: Run BrowserStack E2E tests
+        run: |
+          npx playwright test \
+            --project=browserstack-chrome \
+            --project=browserstack-safari \
+            --project=browserstack-firefox \
+            --project=browserstack-mobile-safari \
+            --project=browserstack-mobile-chrome
+        working-directory: frontend
+        env:
+          BROWSERSTACK: "1"
+          BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
+          BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
+          BASE_URL: ${{ secrets.STAGING_URL || 'http://localhost:3000' }}
+          AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+          CI: "true"
+
+      - name: Upload BrowserStack report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browserstack-report
+          path: frontend/playwright-report/
