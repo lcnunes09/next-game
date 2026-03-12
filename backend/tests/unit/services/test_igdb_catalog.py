@@ -1,0 +1,216 @@
+"""Unit tests for discover catalog ingestion (services/igdb_catalog.py)."""
+import pytest
+from unittest.mock import AsyncMock, patch
+
+from services.igdb_catalog import (
+    _extract_steam_appid,
+    _parse_catalog_game,
+    _upsert_catalog_game,
+    fetch_catalog_batch,
+    ingest_catalog,
+)
+
+
+class TestExtractSteamAppid:
+    def test_returns_steam_uid_when_category_1(self):
+        assert _extract_steam_appid({"external_games": [{"uid": "12345", "category": 1}]}) == 12345
+
+    def test_returns_none_when_no_steam(self):
+        assert _extract_steam_appid({"external_games": [{"uid": "99", "category": 2}]}) is None
+
+    def test_returns_none_when_empty_external_games(self):
+        assert _extract_steam_appid({"external_games": []}) is None
+        assert _extract_steam_appid({}) is None
+
+    def test_first_steam_wins(self):
+        assert _extract_steam_appid({
+            "external_games": [
+                {"uid": "111", "category": 2},
+                {"uid": "222", "category": 1},
+            ]
+        }) == 222
+
+
+class TestParseCatalogGame:
+    def test_minimal(self):
+        out = _parse_catalog_game({"id": 100, "name": "Foo"})
+        assert out["igdb_id"] == 100
+        assert out["name"] == "Foo"
+        assert out["genres"] == []
+        assert out["steam_appid"] is None
+
+    def test_full_parsing(self):
+        igdb = {
+            "id": 200,
+            "name": "Elden Ring",
+            "summary": "A soulslike.",
+            "genres": [{"name": "RPG"}, {"name": "Action"}],
+            "themes": [{"name": "Dark Fantasy"}],
+            "game_modes": [{"name": "Single player"}],
+            "player_perspectives": [{"name": "Third person"}],
+            "involved_companies": [
+                {"developer": True, "company": {"name": "FromSoftware"}},
+                {"publisher": True, "company": {"name": "Bandai"}},
+            ],
+            "rating": 95.5,
+            "rating_count": 10000,
+            "aggregated_rating": 92.0,
+            "first_release_date": 1645689600,
+            "external_games": [{"uid": "1245620", "category": 1}],
+        }
+        out = _parse_catalog_game(igdb)
+        assert out["igdb_id"] == 200
+        assert out["name"] == "Elden Ring"
+        assert out["genres"] == ["RPG", "Action"]
+        assert out["themes"] == ["Dark Fantasy"]
+        assert out["developer"] == "FromSoftware"
+        assert out["publisher"] == "Bandai"
+        assert out["igdb_rating"] == 95.5
+        assert out["release_year"] == 2022
+        assert out["steam_appid"] == 1245620
+
+
+class TestUpsertCatalogGame:
+    def test_insert_new_by_igdb_id(self, db):
+        parsed = {
+            "igdb_id": 99999,
+            "name": "Catalog Only",
+            "steam_appid": None,
+            "genres": ["Puzzle"],
+            "themes": [],
+            "game_modes": [],
+            "player_perspectives": [],
+            "developer": "Dev",
+            "publisher": None,
+            "release_year": 2020,
+            "igdb_rating": 80.0,
+            "igdb_rating_count": 100,
+            "igdb_aggregated_rating": 78.0,
+        }
+        game = _upsert_catalog_game(db, parsed)
+        assert game.id is not None
+        assert game.igdb_id == 99999
+        assert game.steam_appid is None
+        assert game.name == "Catalog Only"
+        assert game.igdb_enriched_at is not None
+
+    def test_insert_new_with_steam_appid(self, db):
+        parsed = {
+            "igdb_id": 88888,
+            "name": "Steam Game",
+            "steam_appid": 123456,
+            "genres": ["Action"],
+            "themes": [],
+            "game_modes": [],
+            "player_perspectives": [],
+            "developer": None,
+            "publisher": None,
+            "release_year": 2021,
+            "igdb_rating": 70.0,
+            "igdb_rating_count": None,
+            "igdb_aggregated_rating": None,
+        }
+        game = _upsert_catalog_game(db, parsed)
+        assert game.steam_appid == 123456
+        assert game.igdb_id == 88888
+
+    def test_update_existing_by_igdb_id(self, db):
+        from models import Game
+        existing = Game(
+            steam_appid=None,
+            igdb_id=77777,
+            name="Old Name",
+            igdb_enriched_at=None,
+        )
+        db.add(existing)
+        db.commit()
+        db.refresh(existing)
+
+        parsed = {
+            "igdb_id": 77777,
+            "name": "Updated Name",
+            "steam_appid": None,
+            "genres": ["RPG"],
+            "themes": [],
+            "game_modes": [],
+            "player_perspectives": [],
+            "developer": "Dev",
+            "publisher": None,
+            "release_year": 2022,
+            "igdb_rating": 85.0,
+            "igdb_rating_count": None,
+            "igdb_aggregated_rating": None,
+        }
+        game = _upsert_catalog_game(db, parsed)
+        assert game.id == existing.id
+        assert game.name == "Updated Name"
+        assert game.igdb_rating == 85.0
+        assert game.igdb_enriched_at is not None
+
+
+@pytest.mark.asyncio
+class TestFetchCatalogBatch:
+    async def test_calls_igdb_query_with_offset_limit(self):
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = [{"id": 1, "name": "A"}]
+            result = await fetch_catalog_batch(100, 50)
+            assert result == [{"id": 1, "name": "A"}]
+            call_args = mock_query.call_args
+            assert call_args[0][0] == "games"
+            assert "offset 100" in call_args[0][1]
+            assert "limit 50" in call_args[0][1]
+
+    async def test_returns_empty_list_on_non_list_response(self):
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = None
+            result = await fetch_catalog_batch(0, 500)
+            assert result == []
+
+
+@pytest.mark.asyncio
+class TestIngestCatalog:
+    async def test_ingest_processes_batch_and_returns_count(self, db):
+        batch_response = [
+            {
+                "id": 101,
+                "name": "Game One",
+                "genres": [{"name": "Action"}],
+                "themes": [],
+                "game_modes": [],
+                "player_perspectives": [],
+                "involved_companies": [],
+                "rating": 90.0,
+                "rating_count": 100,
+                "aggregated_rating": 88.0,
+                "first_release_date": 1609459200,
+                "external_games": [],
+            },
+            {
+                "id": 102,
+                "name": "Game Two",
+                "genres": [],
+                "themes": [],
+                "game_modes": [],
+                "player_perspectives": [],
+                "involved_companies": [],
+                "rating": 85.0,
+                "rating_count": None,
+                "aggregated_rating": None,
+                "first_release_date": None,
+                "external_games": [],
+            },
+        ]
+        with patch("services.igdb_catalog.fetch_catalog_batch", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.side_effect = [batch_response, []]  # first call returns 2 games, second returns empty
+            count = await ingest_catalog(db, limit=10)
+            assert count == 2
+            from models import Game
+            assert db.query(Game).filter(Game.igdb_id == 101).count() == 1
+            assert db.query(Game).filter(Game.igdb_id == 102).count() == 1
+
+    async def test_ingest_stops_at_empty_batch(self, db):
+        with patch("services.igdb_catalog.fetch_catalog_batch", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.return_value = []
+            count = await ingest_catalog(db, limit=5000)
+            assert count == 0
+            mock_fetch.assert_called_once()
