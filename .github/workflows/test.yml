@@ -324,6 +324,9 @@ jobs:
         run: pip install -r requirements.txt
         working-directory: backend
 
+      - name: Upgrade pip (pip audit requires 22.1+)
+        run: python -m pip install --upgrade pip
+
       - name: pip audit (backend)
         run: pip audit
 
