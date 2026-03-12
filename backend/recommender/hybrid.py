@@ -1,17 +1,14 @@
 """
 Hybrid recommender — recommends games from the user's own backlog/unplayed
 library based on similarity to their most-played (enjoyed) games.
-
-This is the right approach for a single-user personal library app:
-  - Seed  = top played games (high playtime → likely enjoyed)
-  - Pool  = unplayed backlog games
-  - Score = content similarity (genre/theme/mode via TF-IDF)
-  - Fallback = IGDB rating when the content model is unavailable
+Also supports discover: recommend games outside the user's library (catalog pool).
 """
 import logging
 from sqlalchemy.orm import Session
+from sqlalchemy import and_, exists
 from datetime import datetime, timezone
 
+from config import get_settings
 from models import User, UserGame, Game, Recommendation
 from recommender.content_model import recommend_content, train_content_model, save_content_model
 from recommender.als_model import train_als, save_als_model
@@ -89,6 +86,79 @@ def get_candidate_game_ids(user: User, db: Session, seed_ids: set[int]) -> set[i
             candidate_ids.add(ug.game_id)
 
     return candidate_ids
+
+
+def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
+    """
+    Games to consider for discover: not in the user's library, IGDB-enriched,
+    capped to catalog size (top by igdb_rating).
+    """
+    settings = get_settings()
+    sub = (
+        db.query(Game.id)
+        .filter(
+            Game.igdb_enriched_at.isnot(None),
+            ~exists().where(and_(UserGame.user_id == user.id, UserGame.game_id == Game.id)),
+        )
+        .order_by(Game.igdb_rating.desc().nullslast())
+        .limit(settings.catalog_size)
+        .all()
+    )
+    return {row[0] for row in sub}
+
+
+def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> list[dict]:
+    """
+    Returns up to n discover recommendations (games not in the user's library),
+    ranked by content similarity to the user's seeds. Live only — not persisted.
+    """
+    seed_ids_list = get_seed_game_ids(user, db)
+    if not seed_ids_list:
+        logger.info("No played games for user %s — cannot generate discover recommendations", user.steam_id)
+        return []
+    seed_ids = set(seed_ids_list)
+
+    candidate_ids = get_discover_candidate_game_ids(user, db)
+    if not candidate_ids:
+        logger.info("No discover candidates for user %s", user.steam_id)
+        return []
+
+    content_results = recommend_content(
+        seed_ids_list,
+        n=n,
+        include_only_ids=candidate_ids,
+    )
+
+    if not content_results:
+        logger.info("Content model unavailable for %s discover — falling back to IGDB rating", user.steam_id)
+        fallback_games = (
+            db.query(Game)
+            .filter(Game.id.in_(candidate_ids))
+            .order_by(Game.igdb_rating.desc().nullslast())
+            .limit(n)
+            .all()
+        )
+        content_results = [(g.id, round((g.igdb_rating or 50) / 100, 4)) for g in fallback_games]
+
+    results = []
+    for gid, score in content_results[:n]:
+        game = db.query(Game).filter(Game.id == gid).first()
+        if game:
+            results.append({
+                "game_id": gid,
+                "steam_appid": game.steam_appid,
+                "name": game.name,
+                "header_image": game.header_image,
+                "score": round(score, 4),
+                "als_score": 0.0,
+                "content_score": round(score, 4),
+            })
+
+    logger.info(
+        "Generated %d discover recommendations for %s (seeds: %d, candidates: %d)",
+        len(results), user.steam_id, len(seed_ids_list), len(candidate_ids),
+    )
+    return results
 
 
 def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]:
