@@ -19,6 +19,8 @@ from schemas import (
     ChatMessage,
     ExplainRequest,
     RecommendationRead,
+    DiscoverItemRead,
+    WishlistItemRead,
     VALID_STATUSES,
     GameRead,
     UserRead,
@@ -163,6 +165,26 @@ class TestRecommendationRead:
             generated_at=datetime.now(timezone.utc),
         )
         assert rec.explanation_text is None
+
+
+# ── DiscoverItemRead / WishlistItemRead ────────────────────────────────────────
+
+class TestDiscoverItemRead:
+    def test_steam_appid_optional(self):
+        item = DiscoverItemRead(game_id=1, steam_appid=None, name="Catalog Game", score=0.9)
+        assert item.steam_appid is None
+        assert item.game_id == 1
+
+    def test_valid_with_steam_appid(self):
+        item = DiscoverItemRead(game_id=1, steam_appid=570, name="Steam Game", score=0.85)
+        assert item.steam_appid == 570
+
+
+class TestWishlistItemRead:
+    def test_minimal_fields(self):
+        item = WishlistItemRead(game_id=1, steam_appid=100, name="Wishlist Game")
+        assert item.game_id == 1
+        assert item.header_image is None
 
 
 # ── LibraryStats ──────────────────────────────────────────────────────────────
