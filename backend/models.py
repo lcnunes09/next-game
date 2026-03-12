@@ -24,6 +24,7 @@ class User(Base):
     user_games = relationship("UserGame", back_populates="user", cascade="all, delete-orphan")
     recommendations = relationship("Recommendation", back_populates="user", cascade="all, delete-orphan")
     chat_sessions = relationship("ChatSession", back_populates="user", cascade="all, delete-orphan")
+    wishlist = relationship("UserWishlist", back_populates="user", cascade="all, delete-orphan")
 
 
 class Game(Base):
@@ -60,6 +61,7 @@ class Game(Base):
 
     user_games = relationship("UserGame", back_populates="game")
     recommendations = relationship("Recommendation", back_populates="game")
+    wishlist = relationship("UserWishlist", back_populates="game")
 
 
 class UserGame(Base):
@@ -161,3 +163,20 @@ class Recommendation(Base):
     __table_args__ = (
         Index("ix_recommendations_user_id", "user_id"),
     )
+
+
+class UserWishlist(Base):
+    """Discover games the user has pinned/added to wishlist (persisted)."""
+    __tablename__ = "user_wishlist"
+    __table_args__ = (
+        UniqueConstraint("user_id", "game_id", name="uq_user_wishlist"),
+        Index("ix_user_wishlist_user_id", "user_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    game_id = Column(Integer, ForeignKey("games.id"), nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    user = relationship("User", back_populates="wishlist")
+    game = relationship("Game", back_populates="wishlist")
