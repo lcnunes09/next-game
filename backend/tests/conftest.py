@@ -1,0 +1,247 @@
+"""
+Shared pytest fixtures for all backend tests.
+
+Uses an in-memory SQLite database so tests are fully isolated and fast —
+no Docker/PostgreSQL required to run the test suite.
+
+For integration tests that call FastAPI endpoints, the `client` fixture
+provides an httpx.AsyncClient wired to the app with:
+  - A fresh in-memory SQLite DB per test
+  - A pre-injected `API_SECRET_KEY` so auth passes transparently
+
+Also provides `sync_client` (starlette TestClient) for pytest-bdd synchronous step defs.
+"""
+import os
+import sys
+import pytest
+import pytest_asyncio
+import types as _types
+from unittest.mock import MagicMock
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker, Session
+from sqlalchemy.pool import StaticPool
+from httpx import AsyncClient, ASGITransport
+
+# ── Environment variables BEFORE any app import ──────────────────────────────
+os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+os.environ["REDIS_URL"] = "redis://localhost:1/0"  # unreachable — tests must not use the cache
+os.environ["API_SECRET_KEY"] = "test-secret-key"
+os.environ["AUTH_SECRET"] = "test-auth-secret-must-be-32-chars!!"
+os.environ["STEAM_API_KEY"] = "fake-steam-key"
+os.environ["STEAM_USER_ID"] = "76561198000000001"
+os.environ["IGDB_CLIENT_ID"] = "fake-igdb-id"
+os.environ["IGDB_CLIENT_SECRET"] = "fake-igdb-secret"
+
+# ── Patch PostgreSQL-specific ARRAY for SQLite ────────────────────────────────
+from sqlalchemy import JSON as _JSON
+import sqlalchemy as _sa
+_sa.ARRAY = lambda *args, **kwargs: _JSON()  # type: ignore
+
+# ── Stub modules not available in test env ────────────────────────────────────
+
+def _stub(name: str, **attrs):
+    mod = _types.ModuleType(name)
+    for k, v in attrs.items():
+        setattr(mod, k, v)
+    sys.modules[name] = mod
+    return mod
+
+_stub("ollama", chat=MagicMock(return_value={"message": {"content": "Test"}}))
+_stub("sentence_transformers", SentenceTransformer=MagicMock)
+_stub("howlongtobeatpy", HowLongToBeat=MagicMock, HowLongToBeatEntry=MagicMock)
+_impl = _stub("implicit", als=None)
+_impl.als = _stub("implicit.als", AlternatingLeastSquares=MagicMock)
+_stub("celery", Celery=MagicMock)
+
+# ── SQLite in-memory engine — StaticPool so all sessions share one connection ─
+# Without StaticPool, SQLite in-memory creates a new database per connection,
+# meaning data written by the test setup isn't visible to the app code.
+SQLALCHEMY_TEST_URL = "sqlite:///:memory:"
+
+test_engine = create_engine(
+    SQLALCHEMY_TEST_URL,
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+TestSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+
+
+def _get_test_db():
+    """DI override — yields sessions connected to the shared in-memory DB."""
+    session = TestSessionLocal()
+    try:
+        yield session
+    finally:
+        session.rollback()
+        session.close()
+
+
+# ── Inject fake database module BEFORE app imports ────────────────────────────
+_fake_db = _types.ModuleType("database")
+_fake_db.engine = test_engine
+_fake_db.SessionLocal = TestSessionLocal
+_fake_db.get_db = _get_test_db
+sys.modules["database"] = _fake_db
+
+# App imports — safe now, use _fake_db
+from models import Base
+from main import app
+
+# Used by client fixture for DI override
+get_db = _fake_db.get_db
+
+
+# ── Fixtures ──────────────────────────────────────────────────────────────────
+
+@pytest.fixture(scope="session", autouse=True)
+def create_tables():
+    """Create all tables once for the entire test session."""
+    Base.metadata.create_all(bind=test_engine)
+    yield
+    Base.metadata.drop_all(bind=test_engine)
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def clean_db():
+    """Delete all rows and flush the stats Redis cache before each test.
+
+    Two things must be cleared:
+    1. DB rows — so no data from a previous test bleeds through.
+    2. Redis stats cache — the stats endpoint caches results under
+       'stats:v4:<steam_id>'. If a real Redis server is reachable (common in
+       local dev environments) stale cache entries from a previous test are
+       returned instead of fresh DB data, causing spurious failures.
+       REDIS_URL is pointed at an unreachable port so the cache is skipped
+       entirely during tests, but we also flush defensively here."""
+    try:
+        import redis as _redis
+        _rc = _redis.from_url("redis://localhost:6379/0", socket_connect_timeout=1, decode_responses=True)
+        _rc.delete(*(_rc.keys("stats:v4:*") or [""]))
+    except Exception:
+        pass
+    with test_engine.begin() as conn:
+        conn.execute(text("PRAGMA foreign_keys = OFF"))
+        for table in reversed(Base.metadata.sorted_tables):
+            conn.execute(table.delete())
+        conn.execute(text("PRAGMA foreign_keys = ON"))
+    yield
+
+
+@pytest.fixture
+def db() -> Session:
+    """Fresh SQLAlchemy session per test.
+    Cleans all table data at setup so isolation is guaranteed even inside
+    @pytest.mark.asyncio classes, where autouse sync fixtures are treated as
+    class-scoped by pytest-asyncio and may not run between individual methods."""
+    with test_engine.begin() as conn:
+        conn.execute(text("PRAGMA foreign_keys = OFF"))
+        for table in reversed(Base.metadata.sorted_tables):
+            conn.execute(table.delete())
+        conn.execute(text("PRAGMA foreign_keys = ON"))
+    session = TestSessionLocal()
+    try:
+        yield session
+    finally:
+        session.rollback()
+        session.close()
+
+
+@pytest_asyncio.fixture
+async def client() -> AsyncClient:
+    """
+    Async HTTP client for FastAPI — use in @pytest.mark.asyncio tests.
+    Automatically injects the test API_SECRET_KEY.
+    """
+    app.dependency_overrides[get_db] = _get_test_db
+    transport = ASGITransport(app=app)
+    async with AsyncClient(
+        transport=transport,
+        base_url="http://test",
+        headers={"Authorization": "Bearer test-secret-key"},
+    ) as ac:
+        yield ac
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def sync_client():
+    """
+    Synchronous TestClient for FastAPI — use in pytest-bdd step definitions.
+    BDD steps cannot be async; starlette.testclient.TestClient wraps ASGI
+    apps synchronously without needing ASGITransport.
+    """
+    from starlette.testclient import TestClient
+    app.dependency_overrides[get_db] = _get_test_db
+    with TestClient(
+        app,
+        base_url="http://test",
+        headers={"Authorization": "Bearer test-secret-key"},
+    ) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+# ── Data helpers ──────────────────────────────────────────────────────────────
+
+def make_user(db: Session, steam_id: str = "76561198000000001", name: str = "TestUser"):
+    from models import User
+    user = User(steam_id=steam_id, display_name=name, avatar_url="", profile_url="")
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def make_game(
+    db: Session,
+    steam_appid: int = 570,
+    name: str = "Dota 2",
+    genres: list | None = None,
+    themes: list | None = None,
+    game_modes: list | None = None,
+    igdb_rating: float | None = 85.0,
+):
+    from models import Game
+    from datetime import datetime, timezone
+    game = Game(
+        steam_appid=steam_appid,
+        name=name,
+        genres=genres or ["Action", "Strategy"],
+        themes=themes or ["Fantasy"],
+        game_modes=game_modes or ["Multiplayer"],
+        developer="Valve",
+        igdb_rating=igdb_rating,
+        igdb_enriched_at=datetime.now(timezone.utc),
+    )
+    db.add(game)
+    db.commit()
+    db.refresh(game)
+    return game
+
+
+def make_user_game(
+    db: Session,
+    user,
+    game,
+    playtime_minutes: int = 0,
+    status: str = "backlog",
+    personal_rating: int | None = None,
+    is_favorite: bool = False,
+    hidden: bool = False,
+    status_locked: bool = False,
+):
+    from models import UserGame
+    ug = UserGame(
+        user_id=user.id,
+        game_id=game.id,
+        playtime_minutes=playtime_minutes,
+        status=status,
+        personal_rating=personal_rating,
+        is_favorite=is_favorite,
+        hidden=hidden,
+        status_locked=status_locked,
+    )
+    db.add(ug)
+    db.commit()
+    db.refresh(ug)
+    return ug

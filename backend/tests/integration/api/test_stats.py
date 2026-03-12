@@ -1,0 +1,167 @@
+"""
+Integration tests for /api/stats/* endpoints.
+
+Tests cover:
+- GET /{steam_id} — returns correct aggregated stats
+- Redis cache miss path (Redis is not running in test env — graceful fallback)
+- Status count accuracy
+- Playtime calculation
+- Top genres from IGDB data
+"""
+import json
+import pytest
+from unittest.mock import patch, MagicMock
+from httpx import AsyncClient
+
+from tests.conftest import make_user, make_game, make_user_game
+
+
+STEAM_ID = "76561198000000001"
+
+
+async def test_stats_returns_404_for_unknown_user(client: AsyncClient):
+    response = await client.get("/api/stats/99999999")
+    assert response.status_code == 404
+
+
+async def test_stats_returns_stats_for_user_with_library(client: AsyncClient, db):
+    user = make_user(db, steam_id=STEAM_ID)
+    game = make_game(db, steam_appid=570, name="Dota 2")
+    make_user_game(db, user, game, playtime_minutes=600, status="played")
+    response = await client.get(f"/api/stats/{STEAM_ID}")
+    assert response.status_code == 200
+    stats = response.json()
+    assert stats["total_games"] == 1
+
+
+async def test_stats_status_counts_accurate(client: AsyncClient, db):
+    user = make_user(db, steam_id=STEAM_ID)
+    games_data = [
+        (1, "backlog",   0),
+        (2, "playing",   60),
+        (3, "played",    1200),
+        (4, "paused",    30),
+        (5, "abandoned", 15),
+    ]
+    for appid, status, playtime in games_data:
+        game = make_game(db, steam_appid=appid)
+        make_user_game(db, user, game, playtime_minutes=playtime, status=status)
+
+    response = await client.get(f"/api/stats/{STEAM_ID}")
+    assert response.status_code == 200
+    stats = response.json()
+    assert stats["backlog_count"] == 1
+    assert stats["playing_count"] == 1
+    assert stats["played_count"] == 1
+    assert stats["paused_count"] == 1
+    assert stats["abandoned_count"] == 1
+    assert stats["total_games"] == 5
+    assert stats["playing_count"] == 1
+    assert stats["played_count"] == 1
+    assert stats["paused_count"] == 1
+    assert stats["abandoned_count"] == 1
+    assert stats["total_games"] == 5
+
+
+async def test_stats_total_playtime_in_hours(client: AsyncClient, db):
+    user = make_user(db, steam_id=STEAM_ID)
+    game = make_game(db, steam_appid=570)
+    make_user_game(db, user, game, playtime_minutes=120)  # 2 hours
+    response = await client.get(f"/api/stats/{STEAM_ID}")
+    assert response.status_code == 200
+    stats = response.json()
+    assert stats["total_playtime_hours"] == 2.0
+
+
+async def test_stats_returns_top_played_list(client: AsyncClient, db):
+    user = make_user(db, steam_id=STEAM_ID)
+    for i in range(7):
+        game = make_game(db, steam_appid=100 + i, name=f"Game {i}")
+        make_user_game(db, user, game, playtime_minutes=(i + 1) * 60)
+    response = await client.get(f"/api/stats/{STEAM_ID}")
+    assert response.status_code == 200
+    top_played = response.json()["top_played"]
+    assert len(top_played) <= 5
+
+
+async def test_stats_top_genres_populated_from_igdb_data(client: AsyncClient, db):
+    user = make_user(db, steam_id=STEAM_ID)
+    game = make_game(db, steam_appid=570, genres=["Action", "RPG"])
+    make_user_game(db, user, game)
+    response = await client.get(f"/api/stats/{STEAM_ID}")
+    assert response.status_code == 200
+    top_genres = response.json()["top_genres"]
+    genre_names = [g["genre"] for g in top_genres]
+    assert "Action" in genre_names or "RPG" in genre_names
+
+
+async def test_stats_graceful_when_redis_unavailable(client: AsyncClient, db):
+    """Redis is not running in the test env — should not raise, just skip cache."""
+    user = make_user(db, steam_id=STEAM_ID)
+    response = await client.get(f"/api/stats/{STEAM_ID}")
+    assert response.status_code == 200
+
+
+async def test_stats_empty_library_returns_zeros(client: AsyncClient, db):
+    make_user(db, steam_id=STEAM_ID)
+    response = await client.get(f"/api/stats/{STEAM_ID}")
+    assert response.status_code == 200
+    stats = response.json()
+    assert stats["total_games"] == 0
+    assert stats["total_playtime_hours"] == 0.0
+    assert stats["perfect_games"] == 0
+
+
+async def test_stats_served_from_redis_cache_when_available(client: AsyncClient, db):
+    """When Redis has a cached result, the endpoint returns it directly (lines 46-47)."""
+    user = make_user(db, steam_id=STEAM_ID)
+
+    cached_stats = {
+        "total_games": 42,
+        "total_playtime_hours": 100.0,
+        "avg_playtime_hours": 2.4,
+        "library_since_year": None,
+        "recently_active_count": 5,
+        "played_count": 10,
+        "playing_count": 3,
+        "backlog_count": 20,
+        "paused_count": 5,
+        "abandoned_count": 4,
+        "total_achievements_unlocked": 300,
+        "total_achievements_possible": 500,
+        "perfect_games": 2,
+        "perfect_games_achievement_count": 80,
+        "games_with_achievements": 15,
+        "games_no_achievement_system": 10,
+        "avg_achievement_completion": 60.0,
+        "avg_rarity_score": 45.0,
+        "top_played": [],
+        "top_played_this_year": [],
+        "top_genres": [],
+    }
+
+    mock_rc = MagicMock()
+    mock_rc.get.return_value = json.dumps(cached_stats)
+
+    with patch("api.stats._get_redis", return_value=mock_rc):
+        response = await client.get(f"/api/stats/{STEAM_ID}")
+
+    assert response.status_code == 200
+    assert response.json()["total_games"] == 42
+
+
+async def test_stats_get_redis_returns_none_on_import_error():
+    """When the redis package raises on import, _get_redis returns None (lines 26-27)."""
+    import builtins
+    real_import = builtins.__import__
+
+    def broken_import(name, *args, **kwargs):
+        if name == "redis":
+            raise ImportError("redis not installed")
+        return real_import(name, *args, **kwargs)
+
+    with patch("builtins.__import__", side_effect=broken_import):
+        from api.stats import _get_redis
+        result = _get_redis()
+
+    assert result is None

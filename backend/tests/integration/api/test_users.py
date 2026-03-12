@@ -1,0 +1,53 @@
+"""
+Integration tests for /api/users/* endpoints.
+
+Tests cover:
+- GET  /{steam_id} — returns user data, 404 on unknown
+- DELETE /{steam_id} — deletes user and cascades to library, 404 on unknown
+"""
+import pytest
+from httpx import AsyncClient
+
+from tests.conftest import make_user, make_game, make_user_game
+
+
+STEAM_ID = "76561198000000001"
+
+
+@pytest.mark.asyncio
+class TestGetUser:
+    async def test_returns_user_data(self, client: AsyncClient, db):
+        make_user(db, steam_id=STEAM_ID, name="Gamer123")
+        response = await client.get(f"/api/users/{STEAM_ID}")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["steam_id"] == STEAM_ID
+        assert data["display_name"] == "Gamer123"
+
+    async def test_returns_404_for_unknown_user(self, client: AsyncClient):
+        response = await client.get("/api/users/99999999")
+        assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+class TestDeleteAccount:
+    async def test_deletes_user_successfully(self, client: AsyncClient, db):
+        make_user(db, steam_id=STEAM_ID)
+        response = await client.delete(f"/api/users/{STEAM_ID}")
+        assert response.status_code == 204
+
+    async def test_delete_returns_404_for_unknown_user(self, client: AsyncClient):
+        response = await client.delete("/api/users/99999999")
+        assert response.status_code == 404
+
+    async def test_delete_cascades_to_library(self, client: AsyncClient, db):
+        from models import UserGame
+        user = make_user(db, steam_id=STEAM_ID)
+        user_id = user.id
+        game = make_game(db, steam_appid=570)
+        make_user_game(db, user, game)
+
+        await client.delete(f"/api/users/{STEAM_ID}")
+
+        remaining = db.query(UserGame).filter(UserGame.user_id == user_id).count()
+        assert remaining == 0
