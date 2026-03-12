@@ -2,12 +2,17 @@
   "name": "next-game-frontend",
   "version": "0.1.0",
   "private": true,
-  "browserslist": [
-    "last 2 Chrome versions",
-    "last 2 Firefox versions",
-    "last 2 Safari versions",
-    "last 2 Edge versions"
-  ],
+  "browserslist": {
+    "production": [
+      "last 2 Chrome versions",
+      "last 2 Firefox versions",
+      "last 2 Safari versions",
+      "last 2 Edge versions"
+    ],
+    "development": [
+      "last 1 Chrome version"
+    ]
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
