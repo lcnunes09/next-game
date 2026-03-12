@@ -64,7 +64,7 @@ Write or update a spec before touching code when the change:
 - Touches the authentication or proxy layer
 - Requires coordinated changes across frontend and backend
 
-A spec is **not** required for: bug fixes with an obvious cause, style/copy changes, adding a test for existing behaviour, or dependency bumps.
+A spec is **not** required for: bug fixes with an obvious cause, style/copy changes, adding a test for existing behaviour, dependency bumps, or CI/tooling config changes.
 
 ### Spec lifecycle
 
@@ -124,7 +124,14 @@ Each phase in the spec maps to one focused PR. Never mix phases in a single PR.
 
 ### Before writing any code
 
-1. **Check for a spec.** Look in `specs/` for the relevant feature. If the change is non-trivial and no spec exists, create one from `specs/TEMPLATE.md` and set its status to `approved` before proceeding.
+1. **Spec check (mandatory).** Before touching any file, explicitly state whether a spec is needed:
+   - Look in `specs/` for an existing spec that covers this work.
+   - If one exists, reference it and confirm its status.
+   - If none exists, evaluate against the criteria below.
+   - **Say your conclusion out loud** — e.g. "No spec needed: this is a config/dependency change" or "This needs a spec: it adds a new user-facing feature. Creating one now."
+   - A spec is **not** required for: bug fixes with an obvious cause, style/copy changes, adding a test for existing behaviour, dependency bumps, or CI/tooling config changes.
+   - A spec **is** required when the change: introduces a new user-facing feature, modifies the ML/AI pipeline, adds or changes a database table/migration, touches auth or the proxy layer, or requires coordinated changes across frontend and backend.
+   - **If in doubt, write the spec.** The cost of an unnecessary spec is low; the cost of building the wrong thing is high.
 2. Read the relevant existing files — don't guess at conventions.
 3. Run the test suite for the area you're touching to establish a green baseline.
 4. For any non-trivial change, write or update the test first (red → green → refactor).
