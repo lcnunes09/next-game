@@ -14,6 +14,8 @@ const badgeVariants = cva(
         played: "border-green-500/40 bg-green-500/15 text-green-400",
         playing: "border-purple-500/40 bg-purple-500/15 text-purple-300",
         backlog: "border-bg-border bg-bg-elevated text-text-muted",
+        paused: "border-yellow-500/40 bg-yellow-500/15 text-yellow-400",
+        abandoned: "border-red-500/40 bg-red-500/15 text-red-400",
       },
     },
     defaultVariants: { variant: "default" },
