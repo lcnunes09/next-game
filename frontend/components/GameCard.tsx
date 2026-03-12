@@ -61,13 +61,6 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle }: GameC
           </div>
         )}
 
-        {/* Status badge — top-left */}
-        <div className="absolute top-2 left-2">
-          <Badge variant={status as "played" | "playing" | "backlog"} className="text-xs">
-            {getStatusLabel(status)}
-          </Badge>
-        </div>
-
         {/* Personal rating — top-right */}
         {personal_rating && (
           <div className="absolute top-2 right-2 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-xs text-yellow-400 backdrop-blur-sm">
@@ -100,9 +93,20 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle }: GameC
 
       {/* Info */}
       <div className="flex flex-1 flex-col gap-2 p-3">
-        <h3 className="line-clamp-1 text-sm font-medium text-text-primary group-hover:text-purple-300 transition-colors">
-          {game.name}
-        </h3>
+        {/* Title row — status badge lives here on the dark card background, never
+            overlaid on the cover image, so contrast is always guaranteed (WCAG 1.4.3
+            and 1.4.11). The badge can use its full coloured design without a dark scrim. */}
+        <div className="flex items-start justify-between gap-2">
+          <h2 title={game.name} className="line-clamp-1 text-sm font-medium text-text-primary group-hover:text-purple-300 transition-colors">
+            {game.name}
+          </h2>
+          <Badge
+            variant={status as "played" | "playing" | "backlog" | "paused" | "abandoned"}
+            className="text-xs shrink-0"
+          >
+            {getStatusLabel(status)}
+          </Badge>
+        </div>
 
         {/* Genres */}
         {game.genres && game.genres.length > 0 && (
@@ -123,7 +127,7 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle }: GameC
           </span>
 
           {game.hltb_main && (
-            <span className="flex items-center gap-1 text-green-500/70">
+            <span className="flex items-center gap-1 text-green-500">
               HLTB {formatHltb(game.hltb_main)}
             </span>
           )}
