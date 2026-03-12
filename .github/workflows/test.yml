@@ -20,9 +20,9 @@ env:
   PYTHON_VERSION: "3.12"
 
 jobs:
-  # ── Frontend Unit + Integration Tests ────────────────────────────────────────
-  frontend-unit:
-    name: "Frontend — Unit & Integration (Vitest)"
+  # ── Frontend Lint + Type Check ──────────────────────────────────────────────
+  frontend-lint:
+    name: "Frontend — Lint & Type Check (ESLint + TSC)"
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -41,11 +41,36 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Lint and type-check
+        run: npm run lint
+
+  # ── Frontend Unit + Integration Tests ────────────────────────────────────────
+  frontend-unit:
+    name: "Frontend — Unit & Integration (Vitest)"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+      API_SECRET_KEY: ${{ secrets.API_SECRET_KEY }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
       - name: Run unit + integration tests with coverage
         run: npm run test:coverage
         env:
-          AUTH_SECRET: "test-auth-secret-must-be-32-chars!!"
-          API_SECRET_KEY: "test-secret-key"
           NODE_ENV: test
 
       - name: Upload coverage report
@@ -62,6 +87,9 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    env:
+      AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+      API_SECRET_KEY: ${{ secrets.API_SECRET_KEY }}
 
     steps:
       - uses: actions/checkout@v4
@@ -71,21 +99,16 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: "pip"
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: backend/requirements-dev.txt
 
-      - name: Install test dependencies
-        run: |
-          pip install pytest pytest-asyncio pytest-cov pytest-bdd factory-boy respx httpx
-          pip install scikit-learn numpy scipy joblib sqlalchemy alembic pydantic pydantic-settings fastapi "python-jose[cryptography]"
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
 
       - name: Run tests with coverage
         run: python3 -m pytest tests/ --cov=. --cov-report=xml --cov-report=term-missing -q
         env:
           DATABASE_URL: "sqlite:///:memory:"
           REDIS_URL: "redis://localhost:6379/0"
-          API_SECRET_KEY: "test-secret-key"
-          AUTH_SECRET: "test-auth-secret-must-be-32-chars!!"
-          STEAM_API_KEY: "fake-steam-key"
           STEAM_USER_ID: "76561198000000001"
 
       - name: Upload coverage report
@@ -99,7 +122,12 @@ jobs:
   e2e:
     name: "E2E — Playwright (Chromium)"
     runs-on: ubuntu-latest
-    needs: [frontend-unit, backend-unit]
+    needs: [frontend-lint, frontend-unit, backend-unit]
+    env:
+      AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+      API_SECRET_KEY: ${{ secrets.API_SECRET_KEY }}
+      NEXTAUTH_URL: "http://localhost:3000"
+      BACKEND_URL: "http://localhost:8000"
 
     steps:
       - uses: actions/checkout@v4
@@ -122,21 +150,12 @@ jobs:
       - name: Build Next.js app
         run: npm run build
         working-directory: frontend
-        env:
-          AUTH_SECRET: "test-auth-secret-must-be-32-chars!!"
-          API_SECRET_KEY: "test-secret-key"
-          NEXTAUTH_URL: "http://localhost:3000"
-          BACKEND_URL: "http://localhost:8000"
 
       - name: Start Next.js server
         run: npm run start &
         working-directory: frontend
         env:
           PORT: 3000
-          AUTH_SECRET: "test-auth-secret-must-be-32-chars!!"
-          API_SECRET_KEY: "test-secret-key"
-          NEXTAUTH_URL: "http://localhost:3000"
-          BACKEND_URL: "http://localhost:8000"
 
       - name: Wait for Next.js to be ready
         run: npx wait-on http://localhost:3000 --timeout 60000
@@ -147,7 +166,6 @@ jobs:
         working-directory: frontend
         env:
           BASE_URL: "http://localhost:3000"
-          AUTH_SECRET: "test-auth-secret-must-be-32-chars!!"
           CI: "true"
 
       - name: Upload Playwright report
@@ -162,6 +180,11 @@ jobs:
     name: "Accessibility — axe WCAG 2.1 AA"
     runs-on: ubuntu-latest
     needs: [frontend-unit]
+    env:
+      AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+      API_SECRET_KEY: ${{ secrets.API_SECRET_KEY }}
+      NEXTAUTH_URL: "http://localhost:3000"
+      BACKEND_URL: "http://localhost:8000"
 
     steps:
       - uses: actions/checkout@v4
@@ -184,19 +207,12 @@ jobs:
       - name: Build Next.js
         run: npm run build
         working-directory: frontend
-        env:
-          AUTH_SECRET: "test-auth-secret-must-be-32-chars!!"
-          API_SECRET_KEY: "test-secret-key"
-          NEXTAUTH_URL: "http://localhost:3000"
-          BACKEND_URL: "http://localhost:8000"
 
       - name: Start Next.js server
         run: npm run start &
         working-directory: frontend
         env:
           PORT: 3000
-          AUTH_SECRET: "test-auth-secret-must-be-32-chars!!"
-          API_SECRET_KEY: "test-secret-key"
 
       - name: Wait for server
         run: npx wait-on http://localhost:3000 --timeout 60000
@@ -207,7 +223,6 @@ jobs:
         working-directory: frontend
         env:
           BASE_URL: "http://localhost:3000"
-          AUTH_SECRET: "test-auth-secret-must-be-32-chars!!"
           CI: "true"
 
       - name: Upload accessibility report
@@ -218,14 +233,19 @@ jobs:
           path: frontend/playwright-report/
 
   # ── BrowserStack Cross-Browser (weekly + manual dispatch only) ───────────────
+  # Requires repo secrets: BROWSERSTACK_USERNAME, BROWSERSTACK_ACCESS_KEY
+  # To enable: add the secrets in Settings > Secrets and variables > Actions
   browserstack:
     name: "BrowserStack — Cross-Browser"
     runs-on: ubuntu-latest
-    # Only run on scheduled weekly trigger or manual workflow dispatch
     if: >
-      github.event_name == 'schedule' ||
-      github.event_name == 'workflow_dispatch'
+      (github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch')
     needs: [e2e]
+    env:
+      BROWSERSTACK: "1"
+      AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+      CI: "true"
 
     steps:
       - uses: actions/checkout@v4
@@ -251,12 +271,9 @@ jobs:
             --project=browserstack-mobile-chrome
         working-directory: frontend
         env:
-          BROWSERSTACK: "1"
           BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
           BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
-          BASE_URL: ${{ secrets.STAGING_URL || 'http://localhost:3000' }}
-          AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
-          CI: "true"
+          BASE_URL: "http://localhost:3000"
 
       - name: Upload BrowserStack report
         uses: actions/upload-artifact@v4
