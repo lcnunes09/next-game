@@ -268,9 +268,21 @@ On first login, your Steam library syncs automatically in the background. IGDB a
 
 ### Backend
 
+> **Note:** Linux/macOS systems often only have `python3`, not `python`. Creating a virtual environment (as shown below) sets up an isolated `python` command so all subsequent commands work as-is.
+>
+> On Debian/Ubuntu you may first need to install these system packages (one-time):
+> ```bash
+> sudo apt install python3.12-venv python3.12-dev
+> ```
+> `python3.12-venv` is required to create the virtual environment; `python3.12-dev` provides C headers needed to compile packages like `implicit`.
+
 ```bash
 cd backend
-python -m venv .venv && source .venv/bin/activate  # Windows: .venv\Scripts\activate
+
+# Create and activate a virtual environment (one-time setup)
+python3 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+
 pip install -r requirements.txt
 
 # Run database migrations (Postgres must be running)
@@ -406,6 +418,159 @@ next-game/
 | `game_reviews` | Steam community reviews — training_input/output + embedding (BYTEA, 384-dim) |
 
 Migrations live in `backend/alembic/versions/` and run automatically on container startup via `entrypoint.sh`.
+
+---
+
+## Testing
+
+The project follows a **Test-Driven Development** workflow with tests at every layer. The goal is ≥ 80% meaningful coverage — tests verify real behaviour, not just that code runs.
+
+### Test pyramid
+
+```
+E2E + BDD (Playwright + Gherkin)          ~15%  — full user flows, accessibility
+Integration (pytest API · Next.js routes)  ~25%  — HTTP contracts, DB interactions
+Unit (Vitest · React Testing Library · pytest)  ~60%  — pure logic, components, schemas
+```
+
+### Directory layout
+
+```
+frontend/tests/
+├── unit/
+│   ├── components/     # React Testing Library component tests
+│   └── lib/            # api.ts, statuses.ts utility tests
+├── integration/
+│   └── api-routes/     # Next.js proxy, auth callback, session handler
+└── e2e/
+    ├── features/       # Gherkin .feature files (auth, library, recs, chat, a11y)
+    └── *.spec.ts       # Playwright step implementations
+
+backend/tests/
+├── unit/
+│   ├── recommender/    # content_model.py, hybrid.py
+│   ├── services/       # rag.py, embeddings.py, steam_reviews.py
+│   └── test_schemas.py
+├── integration/
+│   ├── api/            # FastAPI route tests (httpx AsyncClient)
+│   ├── test_bdd_library.py
+│   └── test_bdd_recommendations.py
+└── features/           # Gherkin .feature files for backend BDD
+```
+
+### Running tests
+
+#### Frontend
+
+```bash
+cd frontend
+
+npm test                  # unit + integration (single run)
+npm run test:watch        # watch mode — re-runs on save (TDD inner loop)
+npm run test:coverage     # with coverage report (must hit 80% gates)
+npm run test:e2e          # Playwright E2E (requires app running)
+npm run test:e2e:headed   # E2E with browser visible
+npm run test:e2e:ui       # Playwright UI mode (interactive)
+npm run test:a11y         # axe-core WCAG 2.1 AA accessibility scans only
+npm run test:new MyComponent  # scaffold a failing test file (TDD red phase)
+```
+
+> E2E tests expect `http://localhost:3000` to be running. Start the app first with `npm run dev` or `npm run start`.
+
+#### Backend
+
+Make sure the virtual environment is active before running tests (see [Backend setup](#backend) above). If you haven't set it up yet:
+
+```bash
+cd backend
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt   # includes pytest and test plugins
+```
+
+Then run the tests:
+
+```bash
+python -m pytest tests/                          # full suite
+python -m pytest tests/unit/                     # unit tests only
+python -m pytest tests/integration/             # integration tests only
+python -m pytest tests/ --cov=. --cov-report=term-missing  # with coverage
+python -m pytest tests/ -x                      # stop on first failure
+python -m pytest tests/ -k "library"            # filter by name
+```
+
+No running database required — tests use an **in-memory SQLite** database with `StaticPool`, so the full suite runs in seconds without Docker.
+
+### Tools
+
+| Layer | Frontend | Backend |
+|---|---|---|
+| Unit runner | Vitest | pytest |
+| Component tests | @testing-library/react | — |
+| API mocking | msw (Mock Service Worker) | respx |
+| E2E / browser | Playwright | — |
+| BDD / Gherkin | feature files + Playwright | pytest-bdd |
+| Accessibility | @axe-core/playwright | — |
+| Coverage | v8 (via Vitest) | pytest-cov |
+| Cross-browser CI | BrowserStack (weekly, via GitHub Actions) | — |
+
+### BDD feature files
+
+Human-readable scenarios live alongside the tests and describe exactly what is covered:
+
+- `frontend/tests/e2e/features/` — auth, library, recommendations, chat, settings, accessibility
+- `backend/tests/features/` — library API, recommendations API
+
+Example:
+
+```gherkin
+Feature: Game Library
+  Scenario: Library loads with synced games
+    Given I am logged in as a Steam user
+    When I navigate to the Library page
+    Then I should see my synced games in a grid
+```
+
+### Accessibility
+
+Every page is audited with `@axe-core/playwright` for WCAG 2.1 AA compliance as part of the E2E suite:
+
+- All interactive elements have accessible names
+- Status tabs use `role="tablist"` + `aria-selected`
+- Keyboard navigation: Tab → Enter to open modal → Escape to close
+- Color contrast on status badges and match percentage chips
+
+Run accessibility tests in isolation:
+
+```bash
+cd frontend && npm run test:a11y
+```
+
+### CI pipeline
+
+GitHub Actions runs on every push and PR (`.github/workflows/test.yml`):
+
+| Job | Trigger | What runs |
+|---|---|---|
+| `frontend-unit` | every push | Vitest + coverage gate |
+| `backend-unit` | every push | pytest + coverage gate |
+| `e2e` | after unit jobs pass | Playwright Chromium |
+| `accessibility` | after frontend-unit | axe-core scans |
+| `browserstack` | weekly schedule + manual dispatch | Chrome, Safari, Firefox, Edge, iOS, Android |
+
+### TDD workflow
+
+```bash
+# 1. Scaffold a failing test (RED)
+cd frontend && npm run test:new GameDetailModal
+
+# 2. Watch mode — see it fail, implement, see it pass (GREEN)
+npm run test:watch
+
+# 3. Coverage gate — confirm you haven't dropped below 80%
+npm run test:coverage
+```
+
+Pre-commit hooks (Husky + lint-staged) block commits if tests fail on staged files.
 
 ---
 
