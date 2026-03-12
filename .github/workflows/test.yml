@@ -73,6 +73,23 @@ jobs:
         env:
           NODE_ENV: test
 
+      - name: Add coverage to job summary
+        if: always()
+        run: |
+          if [ -f coverage/coverage-summary.json ]; then
+            node -e "
+          const s = require('./coverage/coverage-summary.json');
+          const t = s.total || {};
+          const line = (t.lines && t.lines.pct) != null ? t.lines.pct : '-';
+          const stmt = (t.statements && t.statements.pct) != null ? t.statements.pct : '-';
+          const fn = (t.functions && t.functions.pct) != null ? t.functions.pct : '-';
+          const br = (t.branches && t.branches.pct) != null ? t.branches.pct : '-';
+          const out = '## Frontend coverage\n\n| Lines | Statements | Functions | Branches |\n| ' + line + '% | ' + stmt + '% | ' + fn + '% | ' + br + '% |\n';
+          require('fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY || '', out);
+          "
+          fi
+        working-directory: frontend
+
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
         if: always()
@@ -110,6 +127,21 @@ jobs:
           DATABASE_URL: "sqlite:///:memory:"
           REDIS_URL: "redis://localhost:6379/0"
           STEAM_USER_ID: "76561198000000001"
+
+      - name: Add coverage to job summary
+        if: always()
+        run: |
+          python3 -c "
+          import os
+          import xml.etree.ElementTree as E
+          r = E.parse('coverage.xml').getroot()
+          lr = float(r.get('line-rate', 0)) * 100
+          br = float(r.get('branch-rate', 0)) * 100
+          path = os.environ.get('GITHUB_STEP_SUMMARY', '')
+          if path:
+              with open(path, 'a') as f:
+                  f.write('## Backend coverage\n\n| Lines | Branches |\n| {:.1f}% | {:.1f}% |\n'.format(lr, br))
+          "
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
