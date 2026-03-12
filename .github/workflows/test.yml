@@ -20,6 +20,30 @@ env:
   PYTHON_VERSION: "3.12"
 
 jobs:
+  # ── Frontend Lint + Type Check ──────────────────────────────────────────────
+  frontend-lint:
+    name: "Frontend — Lint & Type Check (ESLint + TSC)"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint and type-check
+        run: npm run lint
+
   # ── Frontend Unit + Integration Tests ────────────────────────────────────────
   frontend-unit:
     name: "Frontend — Unit & Integration (Vitest)"
@@ -71,12 +95,10 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: "pip"
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: backend/requirements-dev.txt
 
-      - name: Install test dependencies
-        run: |
-          pip install pytest pytest-asyncio pytest-cov pytest-bdd factory-boy respx httpx
-          pip install scikit-learn numpy scipy joblib sqlalchemy alembic pydantic pydantic-settings fastapi "python-jose[cryptography]"
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
 
       - name: Run tests with coverage
         run: python3 -m pytest tests/ --cov=. --cov-report=xml --cov-report=term-missing -q
@@ -99,7 +121,7 @@ jobs:
   e2e:
     name: "E2E — Playwright (Chromium)"
     runs-on: ubuntu-latest
-    needs: [frontend-unit, backend-unit]
+    needs: [frontend-lint, frontend-unit, backend-unit]
 
     steps:
       - uses: actions/checkout@v4
