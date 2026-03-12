@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { jwtVerify } from "jose"
 import { getAuthSecret } from "@/lib/secret"
 
-const PUBLIC_PATHS = ["/login", "/api/auth"]
+const PUBLIC_PATHS = ["/login", "/api/auth", "/robots.txt"]
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
