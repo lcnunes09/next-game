@@ -33,6 +33,7 @@ function InfoTooltip({ children }: { children: React.ReactNode }) {
     <div className="relative inline-flex" ref={ref}>
       <button
         type="button"
+        aria-label="More information"
         onClick={() => setOpen((v) => !v)}
         className="text-text-muted hover:text-purple-400 transition-colors"
       >
@@ -121,6 +122,7 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
               href={`https://store.steampowered.com/app/${rec.steam_appid}`}
               target="_blank"
               rel="noopener noreferrer"
+              aria-label={`View ${rec.name ?? "game"} on Steam`}
               className="flex-shrink-0 text-text-muted hover:text-purple-400 transition-colors"
               onClick={(e) => e.stopPropagation()}
             >
@@ -147,7 +149,7 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
               <p className="font-medium text-text-primary mb-1">How Match is calculated</p>
               <p>Looks at this game&apos;s genres, themes, and play style, then compares them to your most-played games. Higher % means it plays more like games you&apos;ve already put hours into.</p>
             </InfoTooltip>
-            <Progress value={matchPct} color="purple" className="flex-1 max-w-[80px]" />
+            <Progress value={matchPct} color="purple" className="flex-1 max-w-[80px]" aria-label={`Match: ${matchPct}%`} />
             <span className="font-medium text-purple-300">{matchPct}%</span>
           </div>
 
@@ -156,21 +158,21 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
             {game?.hltb_main ? (
               <span className="flex items-center gap-1 text-text-muted" title="Main story (HowLongToBeat)">
                 <BookOpen className="h-3 w-3 text-blue-400/80" />
-                <span className="text-text-muted/70 text-[10px] uppercase tracking-wide">Story</span>
+                <span className="text-text-muted text-[10px] uppercase tracking-wide">Story</span>
                 <span>{formatHltb(game.hltb_main)}</span>
               </span>
             ) : null}
             {game?.hltb_extra ? (
               <span className="flex items-center gap-1 text-text-muted" title="Main + extras (HowLongToBeat)">
                 <Map className="h-3 w-3 text-teal-400/80" />
-                <span className="text-text-muted/70 text-[10px] uppercase tracking-wide">Extra</span>
+                <span className="text-text-muted text-[10px] uppercase tracking-wide">Extra</span>
                 <span>{formatHltb(game.hltb_extra)}</span>
               </span>
             ) : null}
             {game?.hltb_completionist ? (
               <span className="flex items-center gap-1 text-text-muted" title="100% / completionist (HowLongToBeat)">
                 <Trophy className="h-3 w-3 text-amber-400/80" />
-                <span className="text-text-muted/70 text-[10px] uppercase tracking-wide">100%</span>
+                <span className="text-text-muted text-[10px] uppercase tracking-wide">100%</span>
                 <span>{formatHltb(game.hltb_completionist)}</span>
               </span>
             ) : null}

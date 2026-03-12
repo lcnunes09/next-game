@@ -220,7 +220,7 @@ export function PerformancePanel({ totalGames = 0 }: { totalGames?: number }) {
           <p className="text-sm text-text-muted">
             Snapshot of browser performance metrics collected at runtime.
             {snap && (
-              <span className="ml-2 text-xs text-text-muted/70">
+              <span className="ml-2 text-xs text-text-muted">
                 Captured at {snap.collectedAt}
               </span>
             )}

@@ -58,6 +58,7 @@ function StatCard({
           <p className="text-xs text-text-muted truncate">{label}</p>
           {infoText && (
             <button
+              aria-label="Show more information"
               onClick={() => setShowInfo(!showInfo)}
               className="text-text-muted hover:text-text-secondary transition-colors shrink-0"
             >
@@ -72,7 +73,7 @@ function StatCard({
         <div className="absolute top-full left-0 right-0 mt-1 z-20 rounded-lg border border-bg-border bg-bg-card shadow-lg p-3">
           <div className="flex items-start justify-between gap-2">
             <p className="text-xs text-text-secondary leading-relaxed">{infoText}</p>
-            <button onClick={() => setShowInfo(false)} className="text-text-muted hover:text-text-secondary shrink-0">
+            <button aria-label="Close" onClick={() => setShowInfo(false)} className="text-text-muted hover:text-text-secondary shrink-0">
               <X className="h-3.5 w-3.5" />
             </button>
           </div>

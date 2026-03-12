@@ -374,7 +374,7 @@ export default function ChatPage() {
               disabled={loading}
               className="flex-1"
             />
-            <Button onClick={() => send(input)} disabled={loading || !input.trim()} size="icon">
+            <Button onClick={() => send(input)} disabled={loading || !input.trim()} size="icon" aria-label="Send message">
               <Send className="h-4 w-4" />
             </Button>
           </div>

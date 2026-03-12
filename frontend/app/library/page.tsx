@@ -326,7 +326,7 @@ export default function LibraryPage() {
               <Loader2 className="h-8 w-8 text-purple-500 animate-spin absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" />
             </div>
             <div className="space-y-2">
-              <h3 className="font-orbitron text-xl font-bold text-text-primary">Syncing your Steam library</h3>
+              <h2 className="font-orbitron text-xl font-bold text-text-primary">Syncing your Steam library</h2>
               <p className="text-text-muted text-sm max-w-md">{syncMessage}</p>
             </div>
             <div className="flex items-start gap-2 bg-bg-card border border-bg-border rounded-lg px-4 py-3 max-w-md text-left">
@@ -343,7 +343,7 @@ export default function LibraryPage() {
         {pageState === "error" && (
           <div className="flex flex-col items-center justify-center py-20 text-center space-y-4">
             <AlertCircle className="h-12 w-12 text-red-500 opacity-60" />
-            <h3 className="font-orbitron text-lg text-text-primary">Something went wrong</h3>
+            <h2 className="font-orbitron text-lg text-text-primary">Something went wrong</h2>
             <p className="text-text-muted text-sm">Something went wrong loading your library. Try syncing again — if the problem persists, the service may be restarting.</p>
             <Button onClick={loadLibrary} variant="secondary" size="sm">Retry</Button>
           </div>
@@ -370,7 +370,7 @@ export default function LibraryPage() {
               {visibleGames.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-20 text-center">
                   <div className="text-5xl mb-4">🎮</div>
-                  <h3 className="font-orbitron text-lg text-text-primary mb-2">No games found</h3>
+                  <h2 className="font-orbitron text-lg text-text-primary mb-2">No games found</h2>
                   <p className="text-text-muted text-sm max-w-sm">
                     {filters.search || filters.status
                       ? "Try adjusting your filters."

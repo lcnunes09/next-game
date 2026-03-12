@@ -156,7 +156,7 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
                   <span className="text-text-muted ml-1">({achievementPct}%)</span>
                 </span>
               </div>
-              <Progress value={achievementPct} color={achievementPct === 100 ? "green" : "purple"} />
+              <Progress value={achievementPct} color={achievementPct === 100 ? "green" : "purple"} aria-label={`Achievement completion: ${achievementPct}%`} />
             </div>
           )}
 

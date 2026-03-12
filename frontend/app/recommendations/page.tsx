@@ -203,6 +203,7 @@ export default function RecommendationsPage() {
               disabled={moodLoading || !moodQuery.trim()}
               variant="outline"
               size="sm"
+              aria-label={moodLoading ? "Searching…" : "Search by mood"}
             >
               {moodLoading ? (
                 <span className="h-3.5 w-3.5 rounded-full border-2 border-purple-400 border-t-transparent animate-spin" />

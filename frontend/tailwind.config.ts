@@ -46,7 +46,9 @@ const config: Config = {
         text: {
           primary: "#e2e8f0",
           secondary: "#94a3b8",
-          muted: "#4b5563",
+          // #9ca3af gives ~5.74:1 contrast against the darkest bg (#09090f),
+          // meeting WCAG AA 4.5:1 for normal text. Previously #4b5563 was ~2.25:1.
+          muted: "#9ca3af",
         },
       },
       fontFamily: {

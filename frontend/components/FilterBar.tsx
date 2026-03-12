@@ -57,6 +57,7 @@ export function FilterBar({ filters, onChange, totalCount, visibleStatuses }: Fi
           />
           {filters.search && (
             <button
+              aria-label="Clear search"
               onClick={() => set("search", "")}
               className="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
             >
@@ -70,6 +71,7 @@ export function FilterBar({ filters, onChange, totalCount, visibleStatuses }: Fi
           <select
             value={filters.sort_by}
             onChange={(e) => set("sort_by", e.target.value as SortBy)}
+            aria-label="Sort games"
             className="bg-transparent text-sm text-text-secondary border-none outline-none cursor-pointer pr-1"
           >
             {SORT_OPTIONS.map(({ value, label }) => (
