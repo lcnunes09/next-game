@@ -324,11 +324,12 @@ jobs:
         run: pip install -r requirements.txt
         working-directory: backend
 
-      - name: Upgrade pip (pip audit requires 22.1+)
-        run: python -m pip install --upgrade pip
+      - name: Install safety
+        run: pip install safety
 
-      - name: pip audit (backend)
-        run: python -m pip audit
+      - name: safety check (backend)
+        run: safety check --file requirements.txt
+        working-directory: backend
 
   # ── BrowserStack Cross-Browser (weekly + manual dispatch only) ───────────────
   # Requires repo secrets: BROWSERSTACK_USERNAME, BROWSERSTACK_ACCESS_KEY
