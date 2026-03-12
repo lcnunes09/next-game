@@ -357,7 +357,7 @@ function StatsContent({ stats }: { stats: LibraryStats }) {
             <TopPlayedList entries={stats.top_played_this_year} />
             {stats.top_played_this_year.length > 0 && (
               <p className="mt-2 text-xs text-text-muted px-1">
-                Based on games last played in {currentYear}. Steam doesn't provide per-year playtime breakdowns.
+                Based on games last played in {currentYear}. Steam doesn&apos;t provide per-year playtime breakdowns.
               </p>
             )}
           </div>

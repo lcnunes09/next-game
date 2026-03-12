@@ -783,7 +783,7 @@ export default function SettingsPage() {
                   <p className="font-medium text-text-primary text-sm">Expand to popular games</p>
                   <p className="text-xs text-text-muted mt-0.5">
                     Adds reviews for top-rated games beyond your library (up to 150 games).
-                    Improves recommendation quality for games you haven't played yet.
+                    Improves recommendation quality for games you haven&apos;t played yet.
                   </p>
                   {expandStatus && expandStatus.status !== "idle" && (
                     <div className="mt-2">
