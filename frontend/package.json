@@ -59,7 +59,8 @@
     "lint-staged": "^16.3.3",
     "msw": "^2.12.10",
     "postcss": "^8.5.1",
-    "tailwindcss": "^3.4.17",
+    "tailwindcss": "^4.2.1",
+    "@tailwindcss/postcss": "^4.2.1",
     "typescript": "^5.7.2",
     "vitest": "^4.0.18"
   }

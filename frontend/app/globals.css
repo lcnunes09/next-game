@@ -1,6 +1,80 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+
+@theme {
+  /* Custom palette from tailwind.config (v4 CSS-first) */
+  --color-bg-base: #09090f;
+  --color-bg-surface: #13131f;
+  --color-bg-card: #1a1a2e;
+  --color-bg-elevated: #1f1f35;
+  --color-bg-border: #2a2a3e;
+  --color-purple-50: #f5f3ff;
+  --color-purple-100: #ede9fe;
+  --color-purple-200: #ddd6fe;
+  --color-purple-300: #c4b5fd;
+  --color-purple-400: #a78bfa;
+  --color-purple-500: #8b5cf6;
+  --color-purple-600: #7c3aed;
+  --color-purple-700: #6d28d9;
+  --color-purple-800: #5b21b6;
+  --color-purple-900: #4c1d95;
+  --color-purple-950: #2e1065;
+  --color-purple-glow: rgba(124, 58, 237, 0.4);
+  --color-green-50: #f0fdf4;
+  --color-green-100: #dcfce7;
+  --color-green-200: #bbf7d0;
+  --color-green-300: #86efac;
+  --color-green-400: #4ade80;
+  --color-green-500: #22c55e;
+  --color-green-600: #16a34a;
+  --color-green-700: #15803d;
+  --color-green-glow: rgba(34, 197, 94, 0.35);
+  --color-text-primary: #e2e8f0;
+  --color-text-secondary: #94a3b8;
+  --color-text-muted: #9ca3af;
+  --font-family-orbitron: var(--font-orbitron), sans-serif;
+  --font-family-inter: var(--font-inter), sans-serif;
+  --shadow-purple-glow: 0 0 20px rgba(124, 58, 237, 0.4);
+  --shadow-purple-glow-lg: 0 0 40px rgba(124, 58, 237, 0.3), 0 0 80px rgba(124, 58, 237, 0.1);
+  --shadow-green-glow: 0 0 20px rgba(34, 197, 94, 0.4);
+  --shadow-green-glow-sm: 0 0 8px rgba(34, 197, 94, 0.5);
+  --shadow-card: 0 4px 24px rgba(0, 0, 0, 0.4);
+  --shadow-card-hover: 0 8px 40px rgba(0, 0, 0, 0.6);
+  --background-image-gradient-radial: radial-gradient(var(--tw-gradient-stops));
+  --background-image-purple-glow-radial: radial-gradient(ellipse at center, rgba(124,58,237,0.15) 0%, transparent 70%);
+  --background-image-hero-grid: linear-gradient(rgba(42,42,62,0.4) 1px, transparent 1px), linear-gradient(90deg, rgba(42,42,62,0.4) 1px, transparent 1px);
+  --background-image-card-shine: linear-gradient(135deg, rgba(255,255,255,0.03) 0%, transparent 50%);
+  --background-size-hero-grid: 60px 60px;
+  --animate-pulse-purple: pulse-purple 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  --animate-glow-pulse: glow-pulse 3s ease-in-out infinite;
+  --animate-slide-up: slide-up 0.3s ease-out;
+  --animate-dialog-in: dialog-in 0.25s ease-out;
+  --animate-fade-in: fade-in 0.4s ease-out;
+  --animate-shimmer: shimmer 1.5s infinite;
+  @keyframes pulse-purple {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.6; }
+  }
+  @keyframes glow-pulse {
+    0%, 100% { box-shadow: 0 0 20px rgba(124, 58, 237, 0.3); }
+    50% { box-shadow: 0 0 40px rgba(124, 58, 237, 0.6), 0 0 60px rgba(124, 58, 237, 0.2); }
+  }
+  @keyframes slide-up {
+    from { transform: translateY(8px); opacity: 0; }
+    to { transform: translateY(0); opacity: 1; }
+  }
+  @keyframes dialog-in {
+    from { transform: translate(-50%, calc(-50% + 10px)); opacity: 0; }
+    to { transform: translate(-50%, -50%); opacity: 1; }
+  }
+  @keyframes fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes shimmer {
+    0% { background-position: -200% 0; }
+    100% { background-position: 200% 0; }
+  }
+}
 
 @layer base {
   :root {
