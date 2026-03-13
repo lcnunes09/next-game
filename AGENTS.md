@@ -220,7 +220,7 @@ The Husky `pre-commit` hook runs **lint-staged**:
 - **Frontend** (when `frontend/**/*.{ts,tsx}` is staged): `npm run lint` then `vitest run --changed`
 - **Backend** (when `backend/**/*.py` is staged): `pytest tests/ -x -q`
 
-Run the quality gate for the layer you changed before committing; the hook will run the above automatically. Do not bypass with `--no-verify`.
+Run the quality gate for the layer you changed before committing; the hook will run the above automatically. **Never use `--no-verify`** on commit or push — fix failing hooks instead.
 
 ### Pre-push gate (full CI parity)
 
@@ -232,7 +232,7 @@ The Husky `pre-push` hook runs the same checks as CI so PRs don't fail after ope
 4. **E2E** — Playwright (Chromium)  
 5. **Accessibility** — axe WCAG 2.1 AA  
 
-**E2E and a11y require the app running.** Start it in one terminal (`cd frontend && npm run dev`), then push from another. If the hook fails on E2E or a11y with a connection error, start the app and push again.
+**E2E and a11y require the app running.** Start it in one terminal (`cd frontend && npm run dev`), then push from another. If the hook fails on E2E or a11y with a connection error, start the app and push again. Never use `--no-verify` to skip the hook.
 
 You can run the full gate manually: `npm run pre-push`.
 
@@ -278,7 +278,9 @@ Each PR must correspond to **one phase** from a spec. Never bundle multiple spec
 
 ### Before opening a PR
 
-1. Push your branch — the **pre-push** hook runs the full gate (lint, unit, backend, E2E, a11y). Ensure the app is running for E2E/a11y, or run `npm run pre-push` yourself first.
+**Everything must pass locally before you submit or update a PR.** Do not push with `--no-verify`; fix any failing hook or test instead.
+
+1. Run the full gate: start the app (`cd frontend && npm run dev`), then push your branch — the **pre-push** hook runs lint, unit, backend, E2E, and a11y. Or run `npm run pre-push` yourself first and fix any failure before pushing.
 2. Check that coverage has not dropped below the 80% gate.
 3. Confirm the spec status is updated (`in-progress` → `done` for the completed phase, or `evolving` if the spec changed during implementation).
 4. Verify the commit history for the branch is clean — no "wip", "fix", or "temp" commits. Squash if needed.
@@ -848,6 +850,7 @@ All variables are documented in `.env.example`. Key ones:
 
 ## What not to do
 
+- **Do not** use `--no-verify` on `git commit` or `git push`. Hooks exist so the full gate (lint, unit, backend, E2E, a11y) passes before code is pushed; bypassing them defeats that. Fix failing hooks or tests, and ensure the app is running for E2E/a11y when pushing.
 - **Do not** call `fetch()` directly in React components — use `apiFetch()` via `lib/api.ts`.
 - **Do not** read `BACKEND_URL` or `API_SECRET_KEY` in client-side code.
 - **Do not** create a new Celery task for something that can be a FastAPI `BackgroundTask` (short, single-shot jobs).
