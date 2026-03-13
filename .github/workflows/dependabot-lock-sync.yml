@@ -39,6 +39,9 @@ jobs:
           npm_config_yes: "true"
 
       - name: Commit and push if lock file changed
+        env:
+          # Skip husky pre-push hook on the runner (no .venv / dev server); workflow jobs run tests
+          HUSKY: "0"
         run: |
           if git diff --quiet package-lock.json; then
             echo "No changes to package-lock.json"
