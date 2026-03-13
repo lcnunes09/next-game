@@ -109,8 +109,8 @@ function collect(totalGames: number): PerfSnapshot {
     .filter((e) => e.name.includes("/api/"))
     .map((e) => {
       const label = e.name.replace(/^.*\/api\/proxy\//, "").replace(/^.*\/api\//, "")
-      // @ts-expect-error responseStatus is non-standard but available in some browsers
-      const status = e.responseStatus ?? 0
+      // responseStatus is non-standard but available in some browsers
+      const status = (e as PerformanceResourceTiming & { responseStatus?: number }).responseStatus ?? 0
       const failed = e.duration === 0 || status >= 400 || (e.duration > 30000 && e.transferSize === 0)
       return {
         label,
