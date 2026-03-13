@@ -1,8 +1,15 @@
 #!/usr/bin/env sh
 # Full gate matching CI: run before push so PRs don't fail on lint/unit/e2e/a11y.
 # E2E and a11y require the app running: cd frontend && npm run dev (then run this from another terminal).
+# When running in CI (e.g. Dependabot lock-sync pushing to a PR branch), skip the gate:
+# the runner has no .venv and no dev server, and the workflow's own jobs run tests.
 
 set -e
+if [ -n "${GITHUB_ACTIONS}" ] || [ "${CI}" = "true" ]; then
+  echo "CI detected — skipping pre-push gate (no .venv / dev server). Workflow jobs will run tests."
+  exit 0
+fi
+
 cd "$(git rev-parse --show-toplevel 2>/dev/null || echo .)"
 
 echo "── Frontend lint ──"
