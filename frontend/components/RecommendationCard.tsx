@@ -3,7 +3,7 @@
 import Image from "next/image"
 import { useState, useRef, useEffect } from "react"
 import { motion } from "framer-motion"
-import { Sparkles, ChevronDown, Clock, BookOpen, Map, Trophy, Star, ExternalLink, RefreshCw, Info } from "lucide-react"
+import { Sparkles, ChevronDown, BookOpen, Map, Trophy, Star, ExternalLink, RefreshCw, Info } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
 import { cn, formatHltb, scoreToPercent, genreColors } from "@/lib/utils"
 import type { Recommendation } from "@/types"

@@ -11,7 +11,7 @@
  * - Clear search button appears/disappears
  */
 import { describe, it, expect, vi } from "vitest"
-import { render, screen, fireEvent } from "@testing-library/react"
+import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { FilterBar, type FilterState } from "@/components/FilterBar"
 

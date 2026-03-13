@@ -12,7 +12,6 @@ import { BrowserContext, Page } from "@playwright/test"
 import { SignJWT } from "jose"
 
 const AUTH_SECRET = process.env.AUTH_SECRET ?? "test-auth-secret-must-be-32-chars!!"
-const BASE_URL = process.env.BASE_URL ?? "http://localhost:3000"
 
 export interface TestSession {
   steamId: string

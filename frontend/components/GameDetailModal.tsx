@@ -2,13 +2,13 @@
 
 import Image from "next/image"
 import { useState, useEffect } from "react"
-import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, Info, X } from "lucide-react"
+import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, Info } from "lucide-react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { cn, formatPlaytime, formatHltb, formatRating, genreColors } from "@/lib/utils"
-import { STATUS_CONFIG, getStatusConfig } from "@/lib/statuses"
+import { STATUS_CONFIG } from "@/lib/statuses"
 import type { UserGame, GameStatus } from "@/types"
 import { updateUserGame } from "@/lib/api"
 
@@ -27,7 +27,7 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
   const [localRating, setLocalRating] = useState(userGame?.personal_rating ?? 0)
   const [localFavorite, setLocalFavorite] = useState(userGame?.is_favorite ?? false)
   const [hoverRating, setHoverRating] = useState(0)
-  const [showRarityInfo, setShowRarityInfo] = useState(false)
+  const [, setShowRarityInfo] = useState(false)
 
   // Re-sync all local state whenever a different game is opened or the modal re-opens
   useEffect(() => {
@@ -39,7 +39,7 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
       setHoverRating(0)
       setShowRarityInfo(false)
     }
-  }, [userGame?.id, open])
+  }, [userGame?.id, open, userGame])
 
   if (!userGame) return null
   const { game } = userGame
@@ -94,8 +94,6 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
       setSaving(false)
     }
   }
-
-  const cfg = getStatusConfig(localStatus)
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

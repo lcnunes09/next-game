@@ -7,8 +7,7 @@
  * - return_to uses NEXTAUTH_URL from env
  * - Falls back to localhost:3000 when NEXTAUTH_URL is not set
  */
-import { describe, it, expect, beforeEach, afterEach } from "vitest"
-import { NextRequest } from "next/server"
+import { describe, it, expect, afterEach } from "vitest"
 
 describe("Steam login route", () => {
   const originalUrl = process.env.NEXTAUTH_URL
@@ -20,7 +19,6 @@ describe("Steam login route", () => {
   async function callLogin() {
     // Dynamic import so env var changes take effect per test
     const { GET } = await import("../../../app/api/auth/steam/login/route")
-    const req = new NextRequest("http://localhost:3000/api/auth/steam/login")
     return GET()
   }
 
