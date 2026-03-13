@@ -1,5 +1,9 @@
 import "@testing-library/jest-dom"
+import React from "react"
 import { vi } from "vitest"
+
+// @vitejs/plugin-react v6: ensure React is available for JSX in tests
+;(globalThis as unknown as { React: typeof React }).React = React
 
 // Mock next/image globally — prevents real image loading in tests
 vi.mock("next/image", () => ({
