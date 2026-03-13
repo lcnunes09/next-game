@@ -133,3 +133,4 @@ The current recommender only suggests games from the user's **own backlog** (gam
 | 2026-03-12 | Resolved open questions: nullable steam_appid + igdb_id (multi-platform); on-demand discover + pin/wishlist persist + warning; catalog top 5000. Promoted catalog refresh + Steam filter to must-have. Phase 3: separate Library vs Discover, E2E required. Phase 4: no longer optional. Added note: LLM training with catalog/reviews out of scope for this spec. |
 | 2026-03-12 | Spec approved; implementation may start with Phase 1. |
 | 2026-03-12 | Phase 1 implemented: migration 0007, config catalog_size, services/igdb_catalog, ingest_catalog_task, unit tests. |
+| 2026-03-12 | Phase 2 implemented: get_discover_candidate_game_ids, generate_discover_recommendations, GET /discover, wishlist model + endpoints, unit + integration tests. |

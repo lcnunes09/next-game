@@ -194,17 +194,19 @@ def make_user(db: Session, steam_id: str = "76561198000000001", name: str = "Tes
 
 def make_game(
     db: Session,
-    steam_appid: int = 570,
+    steam_appid: int | None = 570,
     name: str = "Dota 2",
     genres: list | None = None,
     themes: list | None = None,
     game_modes: list | None = None,
     igdb_rating: float | None = 85.0,
+    igdb_id: int | None = None,
 ):
     from models import Game
     from datetime import datetime, timezone
     game = Game(
         steam_appid=steam_appid,
+        igdb_id=igdb_id,
         name=name,
         genres=genres or ["Action", "Strategy"],
         themes=themes or ["Fantasy"],

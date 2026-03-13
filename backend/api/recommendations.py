@@ -4,8 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.orm import Session, joinedload
 
 from database import get_db
-from models import User, Recommendation
-from schemas import RecommendationRead
+from models import User, Recommendation, UserWishlist, Game
+from schemas import RecommendationRead, DiscoverItemRead, WishlistItemRead
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -28,6 +28,68 @@ def get_recommendations(steam_id: str, limit: int = 20, db: Session = Depends(ge
         .limit(limit)
         .all()
     )
+
+
+@router.get("/{steam_id}/discover", response_model=list[DiscoverItemRead])
+def get_discover_recommendations(steam_id: str, limit: int = 20, db: Session = Depends(get_db)):
+    """Recommendations from the catalog (games not in the user's library). Live only — not persisted."""
+    from recommender.hybrid import generate_discover_recommendations
+
+    user = db.query(User).filter(User.steam_id == steam_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    recs = generate_discover_recommendations(user, db, n=limit)
+    return [DiscoverItemRead(**r) for r in recs]
+
+
+@router.get("/{steam_id}/discover/wishlist", response_model=list[WishlistItemRead])
+def get_wishlist(steam_id: str, db: Session = Depends(get_db)):
+    """List discover games the user has pinned to their wishlist."""
+    user = db.query(User).filter(User.steam_id == steam_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    rows = (
+        db.query(UserWishlist)
+        .options(joinedload(UserWishlist.game))
+        .filter(UserWishlist.user_id == user.id)
+        .all()
+    )
+    return [
+        WishlistItemRead(game_id=w.game_id, steam_appid=w.game.steam_appid, name=w.game.name, header_image=w.game.header_image)
+        for w in rows
+    ]
+
+
+@router.post("/{steam_id}/discover/wishlist/{game_id}")
+def add_to_wishlist(steam_id: str, game_id: int, db: Session = Depends(get_db)):
+    """Pin a discover game to the user's wishlist."""
+    user = db.query(User).filter(User.steam_id == steam_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    game = db.query(Game).filter(Game.id == game_id).first()
+    if not game:
+        raise HTTPException(status_code=404, detail="Game not found")
+    existing = db.query(UserWishlist).filter(UserWishlist.user_id == user.id, UserWishlist.game_id == game_id).first()
+    if existing:
+        return {"status": "already_in_wishlist", "game_id": game_id}
+    w = UserWishlist(user_id=user.id, game_id=game_id)
+    db.add(w)
+    db.commit()
+    return {"status": "added", "game_id": game_id}
+
+
+@router.delete("/{steam_id}/discover/wishlist/{game_id}")
+def remove_from_wishlist(steam_id: str, game_id: int, db: Session = Depends(get_db)):
+    """Remove a game from the user's wishlist."""
+    user = db.query(User).filter(User.steam_id == steam_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    deleted = db.query(UserWishlist).filter(UserWishlist.user_id == user.id, UserWishlist.game_id == game_id).delete()
+    db.commit()
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Not in wishlist")
+    return {"status": "removed", "game_id": game_id}
 
 
 @router.post("/{steam_id}/refresh")

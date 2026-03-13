@@ -15,6 +15,8 @@ from tests.conftest import make_user, make_game, make_user_game
 from recommender.hybrid import (
     get_seed_game_ids,
     get_candidate_game_ids,
+    get_discover_candidate_game_ids,
+    generate_discover_recommendations,
     generate_recommendations,
     save_recommendations,
     retrain_models,
@@ -287,3 +289,43 @@ class TestRetrainModels:
             patch("recommender.hybrid.train_als", side_effect=RuntimeError("ALS failed")),
         ):
             retrain_models(db)
+
+
+class TestGetDiscoverCandidateGameIds:
+    def test_returns_only_games_not_in_user_library(self, db: Session):
+        user = make_user(db)
+        in_library = make_game(db, steam_appid=1, igdb_rating=90.0)
+        make_user_game(db, user, in_library, playtime_minutes=0)
+        catalog_only = make_game(db, steam_appid=None, igdb_id=99999, name="Catalog Game", igdb_rating=85.0)
+        candidates = get_discover_candidate_game_ids(user, db)
+        assert in_library.id not in candidates
+        assert catalog_only.id in candidates
+
+    def test_returns_empty_when_all_games_in_library(self, db: Session):
+        user = make_user(db)
+        g = make_game(db, steam_appid=1)
+        make_user_game(db, user, g, playtime_minutes=0)
+        candidates = get_discover_candidate_game_ids(user, db)
+        assert candidates == set()
+
+
+class TestGenerateDiscoverRecommendations:
+    def test_returns_list_respecting_n(self, db: Session):
+        user = make_user(db)
+        seed_game = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed_game, playtime_minutes=60)
+        catalog_game = make_game(db, steam_appid=None, igdb_id=100, name="Discover Me", genres=["Action"], igdb_rating=80.0)
+        with patch("recommender.hybrid.recommend_content", return_value=[(catalog_game.id, 0.9)]):
+            recs = generate_discover_recommendations(user, db, n=5)
+        assert len(recs) == 1
+        assert recs[0]["game_id"] == catalog_game.id
+        assert recs[0]["name"] == "Discover Me"
+        assert recs[0]["steam_appid"] is None
+        assert recs[0]["score"] == 0.9
+
+    def test_returns_empty_when_no_seeds(self, db: Session):
+        user = make_user(db)
+        make_game(db, steam_appid=1)
+        with patch("recommender.hybrid.get_discover_candidate_game_ids", return_value={1, 2, 3}):
+            recs = generate_discover_recommendations(user, db, n=20)
+        assert recs == []
