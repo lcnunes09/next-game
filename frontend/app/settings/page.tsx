@@ -390,7 +390,7 @@ export default function SettingsPage() {
 
             {/* Danger zone */}
             <section className="rounded-xl border border-red-600/20 bg-bg-surface p-6">
-              <h2 className="text-sm font-medium text-red-400/80 uppercase tracking-wide mb-2">
+              <h2 className="text-sm font-medium text-red-400 uppercase tracking-wide mb-2">
                 Danger Zone
               </h2>
               <p className="text-sm text-text-muted mb-4">
