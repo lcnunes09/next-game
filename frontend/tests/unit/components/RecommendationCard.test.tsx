@@ -140,9 +140,8 @@ describe("RecommendationCard", () => {
 
   it("shows loading indicator during explanation fetch", async () => {
     const { getExplanation } = await import("@/lib/api")
-    let resolve: (v: unknown) => void
     ;(getExplanation as ReturnType<typeof vi.fn>).mockImplementation(
-      () => new Promise((res) => { resolve = res })
+      () => new Promise<void>(() => {})
     )
 
     render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)

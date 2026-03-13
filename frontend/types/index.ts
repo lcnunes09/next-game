@@ -92,3 +92,22 @@ export interface LibraryStats {
 
   top_genres: Array<{ genre: string; count: number }>
 }
+
+/** Discover recommendation (games not in library). steam_appid may be null for catalog-only games. */
+export interface DiscoverItem {
+  game_id: number
+  steam_appid: number | null
+  name: string | null
+  header_image: string | null
+  score: number
+  als_score: number
+  content_score: number
+}
+
+/** Pinned discover game (persisted in wishlist). */
+export interface WishlistItem {
+  game_id: number
+  steam_appid: number | null
+  name: string | null
+  header_image: string | null
+}
