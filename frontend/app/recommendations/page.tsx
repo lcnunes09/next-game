@@ -197,36 +197,41 @@ export default function RecommendationsPage() {
           </Button>
         </div>
 
-        {/* Tabs: From your library | Discover */}
-        <div className="flex gap-1 border-b border-bg-border" role="tablist" aria-label="Recommendations scope">
-          <button
-            type="button"
-            onClick={() => setActiveTab("library")}
-            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${
-              activeTab === "library"
-                ? "border-purple-500 text-purple-400"
-                : "border-transparent text-text-muted hover:text-text-secondary"
-            }`}
-            aria-selected={activeTab === "library"}
-            role="tab"
-          >
-            <BookOpen className="h-4 w-4" />
-            From your library
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("discover")}
-            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${
-              activeTab === "discover"
-                ? "border-purple-500 text-purple-400"
-                : "border-transparent text-text-muted hover:text-text-secondary"
-            }`}
-            aria-selected={activeTab === "discover"}
-            role="tab"
-          >
-            <Compass className="h-4 w-4" />
-            Discover
-          </button>
+        {/* Tabs: From your library | Discover (recommendations outside your library) */}
+        <div className="rounded-lg border border-bg-border bg-bg-elevated/50 p-1">
+          <p className="mb-2 text-xs font-medium uppercase tracking-wider text-text-muted">
+            What to show
+          </p>
+          <div className="flex gap-1" role="tablist" aria-label="Recommendations scope">
+            <button
+              type="button"
+              onClick={() => setActiveTab("library")}
+              className={`flex items-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-colors ${
+                activeTab === "library"
+                  ? "bg-purple-600/20 text-purple-400"
+                  : "text-text-muted hover:bg-bg-border/50 hover:text-text-secondary"
+              }`}
+              aria-selected={activeTab === "library"}
+              role="tab"
+            >
+              <BookOpen className="h-4 w-4" />
+              From your library
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("discover")}
+              className={`flex items-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-colors ${
+                activeTab === "discover"
+                  ? "bg-purple-600/20 text-purple-400"
+                  : "text-text-muted hover:bg-bg-border/50 hover:text-text-secondary"
+              }`}
+              aria-selected={activeTab === "discover"}
+              role="tab"
+            >
+              <Compass className="h-4 w-4" />
+              Discover (outside your library)
+            </button>
+          </div>
         </div>
 
         {/* Banner */}
