@@ -103,11 +103,11 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
           {game.header_image ? (
             <Image src={game.header_image} alt={game.name} fill className="object-cover" unoptimized />
           ) : (
-            <div className="absolute inset-0 bg-gradient-to-br from-purple-900/30 via-bg-card to-bg-card flex items-center justify-center">
+            <div className="absolute inset-0 bg-linear-to-br from-purple-900/30 via-bg-card to-bg-card flex items-center justify-center">
               <span className="text-5xl opacity-20">🎮</span>
             </div>
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-bg-card via-bg-card/60 to-transparent" />
+          <div className="absolute inset-0 bg-linear-to-t from-bg-card via-bg-card/60 to-transparent" />
         </div>
 
         <div className="px-6 pb-6 -mt-12 relative">

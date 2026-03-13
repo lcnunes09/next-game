@@ -5,6 +5,7 @@ import { motion } from "framer-motion"
 import { Sparkles, ExternalLink, Heart } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
 import { Button } from "@/components/ui/button"
+import { addToWishlist, removeFromWishlist } from "@/lib/api"
 import { cn, scoreToPercent } from "@/lib/utils"
 import type { DiscoverItem as DiscoverItemType } from "@/types"
 
@@ -28,7 +29,6 @@ export function DiscoverCard({
 
   async function handleWishlistToggle() {
     if (!onWishlistChange) return
-    const { addToWishlist, removeFromWishlist } = await import("@/lib/api")
     try {
       if (isInWishlist) {
         await removeFromWishlist(steamId, item.game_id)

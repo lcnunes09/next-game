@@ -40,7 +40,7 @@ function InfoTooltip({ children }: { children: React.ReactNode }) {
         <Info className="h-3 w-3" />
       </button>
       {open && (
-        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-56 rounded-lg border border-bg-border bg-bg-elevated p-2.5 text-xs text-text-secondary shadow-xl z-[200]">
+        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-56 rounded-lg border border-bg-border bg-bg-elevated p-2.5 text-xs text-text-secondary shadow-xl z-200">
           {children}
           <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-px border-4 border-transparent border-t-bg-border" />
         </div>
@@ -88,7 +88,7 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
     >
       <div className="flex gap-4 p-4">
         {/* Cover */}
-        <div className="relative h-24 w-40 flex-shrink-0 overflow-hidden rounded-lg bg-bg-elevated">
+        <div className="relative h-24 w-40 shrink-0 overflow-hidden rounded-lg bg-bg-elevated">
           {rec.header_image || game?.header_image ? (
             <Image
               src={(rec.header_image ?? game?.header_image)!}
@@ -123,7 +123,7 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
               target="_blank"
               rel="noopener noreferrer"
               aria-label={`View ${rec.name ?? "game"} on Steam`}
-              className="flex-shrink-0 text-text-muted hover:text-purple-400 transition-colors"
+              className="shrink-0 text-text-muted hover:text-purple-400 transition-colors"
               onClick={(e) => e.stopPropagation()}
             >
               <ExternalLink className="h-4 w-4" />
