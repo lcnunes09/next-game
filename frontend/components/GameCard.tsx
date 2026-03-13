@@ -55,7 +55,7 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle }: GameC
             unoptimized
           />
         ) : (
-          <div className="absolute inset-0 bg-gradient-to-br from-purple-900/30 via-bg-elevated to-bg-elevated flex flex-col items-center justify-center gap-1">
+          <div className="absolute inset-0 bg-linear-to-br from-purple-900/30 via-bg-elevated to-bg-elevated flex flex-col items-center justify-center gap-1">
             <span className="text-3xl opacity-40">🎮</span>
             <span className="text-[10px] text-text-muted opacity-60 px-2 text-center line-clamp-2">{game.name}</span>
           </div>
@@ -151,7 +151,7 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle }: GameC
         {achievement_count > 0 && (
           <div className="h-0.5 w-full rounded-full bg-bg-elevated overflow-hidden">
             <div
-              className="h-full bg-gradient-to-r from-purple-600 to-green-500 rounded-full transition-all duration-700"
+              className="h-full bg-linear-to-r from-purple-600 to-green-500 rounded-full transition-all duration-700"
               style={{ width: `${achievementPct}%` }}
             />
           </div>
