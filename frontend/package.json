@@ -14,7 +14,7 @@
     ]
   },
   "scripts": {
-    "dev": "next dev",
+    "dev": "NODE_ENV=development DOTENV_CONFIG_PATH=../.env node -r dotenv/config ../node_modules/.bin/next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",

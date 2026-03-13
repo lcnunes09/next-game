@@ -37,6 +37,14 @@ celery_app.conf.beat_schedule = {
         "task": "tasks.sync_tasks.enrich_hltb_task",
         "schedule": crontab(minute=30),
     },
+    "enrich-reviews-hourly": {
+        "task": "tasks.sync_tasks.enrich_reviews_task",
+        "schedule": crontab(minute=15),
+    },
+    "ingest-catalog-weekly": {
+        "task": "tasks.sync_tasks.ingest_catalog_task",
+        "schedule": crontab(hour=4, minute=0, day_of_week=0),
+    },
     "retrain-models-weekly": {
         "task": "tasks.sync_tasks.retrain_models_task",
         "schedule": crontab(hour=3, minute=0, day_of_week=0),

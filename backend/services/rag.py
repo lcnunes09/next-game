@@ -20,10 +20,10 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-# How many reviews to retrieve per recommended game
-_TOP_K = 3
+# How many reviews to retrieve per recommended game (more = richer explanation)
+_TOP_K = 5
 # Max chars we include from each review in the prompt
-_MAX_REVIEW_CHARS = 220
+_MAX_REVIEW_CHARS = 280
 
 
 def _build_taste_query(top_played: list, favorites: list) -> str:

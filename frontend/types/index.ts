@@ -1,6 +1,6 @@
 export interface Game {
   id: number
-  steam_appid: number
+  steam_appid: number | null
   igdb_id: number | null
   name: string
   header_image: string | null
@@ -102,6 +102,7 @@ export interface DiscoverItem {
   score: number
   als_score: number
   content_score: number
+  game?: Game | null
 }
 
 /** Pinned discover game (persisted in wishlist). */

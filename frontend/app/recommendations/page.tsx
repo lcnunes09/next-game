@@ -8,10 +8,12 @@ import { DiscoverCard } from "@/components/DiscoverCard"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
+import { cn } from "@/lib/utils"
 import type { Recommendation, DiscoverItem, WishlistItem } from "@/types"
 import {
   getRecommendations,
   refreshRecommendations,
+  refreshDiscover,
   getRefreshStatus,
   moodSearch,
   getDiscoverRecommendations,
@@ -36,6 +38,7 @@ export default function RecommendationsPage() {
   const [discoverItems, setDiscoverItems] = useState<DiscoverItem[]>([])
   const [wishlist, setWishlist] = useState<WishlistItem[]>([])
   const [loadingDiscover, setLoadingDiscover] = useState(false)
+  const [discoverRefreshing, setDiscoverRefreshing] = useState(false)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   useEffect(() => {
@@ -113,7 +116,7 @@ export default function RecommendationsPage() {
         setRefreshing(false)
 
         if (fresh.length > 0) {
-          setBanner({ type: "success", message: `${fresh.length} recommendations generated from your backlog.` })
+          setBanner({ type: "success", message: `${fresh.length} recommendations generated from your backlog. Discover tab is updating in the background.` })
         } else if (igdb_enriched === 0) {
           setBanner({
             type: "error",
@@ -139,13 +142,33 @@ export default function RecommendationsPage() {
   async function handleRefresh() {
     if (!steamId || refreshing) return
     setRefreshing(true)
-    setBanner({ type: "info", message: "Starting… fetching metadata and building your recommendations." })
+    setBanner({ type: "info", message: "Refreshing library and discover recommendations…" })
+    
     try {
       await refreshRecommendations(steamId)
       startPolling(steamId)
+      try {
+        await refreshDiscover(steamId)
+        setDiscoverRefreshing(true)
+      } catch {
+        // Discover refresh is best-effort (e.g. Celery not running)
+        setBanner({ type: "warn", message: "Library refresh started. Discover refresh failed (Celery may not be running)." })
+      }
     } catch {
       setRefreshing(false)
       setBanner({ type: "error", message: "Couldn't start. Please try again." })
+    }
+  }
+
+  async function handleDiscoverRefresh() {
+    if (!steamId || discoverRefreshing) return
+    setDiscoverRefreshing(true)
+    try {
+      await refreshDiscover(steamId)
+      setBanner({ type: "info", message: "Discover catalog is refreshing in the background (1–2 min). Reload the tab to see updates." })
+    } catch {
+      setDiscoverRefreshing(false)
+      setBanner({ type: "error", message: "Couldn't start discover refresh. Check that Celery is running." })
     }
   }
 
@@ -199,9 +222,6 @@ export default function RecommendationsPage() {
 
         {/* Tabs: From your library | Discover (recommendations outside your library) */}
         <div className="rounded-lg border border-bg-border bg-bg-elevated/50 p-1">
-          <p className="mb-2 text-xs font-medium uppercase tracking-wider text-text-muted">
-            What to show
-          </p>
           <div className="flex gap-1" role="tablist" aria-label="Recommendations scope">
             <button
               type="button"
@@ -359,9 +379,21 @@ export default function RecommendationsPage() {
                   </section>
                 )}
                 <section>
-                  <h2 className="font-orbitron text-sm font-medium text-text-secondary mb-3">
-                    Games you might like (not in your library)
-                  </h2>
+                  <div className="flex items-center justify-between mb-3">
+                    <h2 className="font-orbitron text-sm font-medium text-text-secondary">
+                      Games you might like (not in your library)
+                    </h2>
+                    <Button
+                      onClick={handleDiscoverRefresh}
+                      disabled={discoverRefreshing}
+                      variant="outline"
+                      size="sm"
+                      className="text-xs"
+                    >
+                      <RefreshCw className={cn("h-3 w-3 mr-1.5", discoverRefreshing && "animate-spin")} />
+                      {discoverRefreshing ? "Refreshing…" : "Refresh Catalog"}
+                    </Button>
+                  </div>
                   {discoverItems.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-12 text-center rounded-xl border border-bg-border bg-bg-card">
                       <Compass className="h-10 w-10 text-purple-500/40 mb-3" />

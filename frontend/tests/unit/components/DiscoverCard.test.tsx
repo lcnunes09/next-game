@@ -51,9 +51,9 @@ describe("DiscoverCard", () => {
     expect(screen.getByText("85%")).toBeInTheDocument()
   })
 
-  it("shows Not on Steam when steam_appid is null", () => {
+  it("does not show Not on Steam when steam_appid is null (shows platform icons instead)", () => {
     render(<DiscoverCard item={mockItemNoSteam} steamId="76561198000000001" />)
-    expect(screen.getByText("Not on Steam")).toBeInTheDocument()
+    expect(screen.queryByText("Not on Steam")).not.toBeInTheDocument()
   })
 
   it("renders Steam link when steam_appid is set", () => {

@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 # IGDB rate limit: 4 requests/sec — we throttle between batches
 BATCH_SIZE = 500
 STEAM_EXTERNAL_CATEGORY = 1  # IGDB external_games category for Steam
+IGDB_COVER_URL_TEMPLATE = "https://images.igdb.com/igdb/image/upload/t_cover_big/{image_id}.jpg"
 
 
 def _extract_steam_appid(igdb_game: dict) -> Optional[int]:
@@ -32,8 +33,8 @@ def _extract_steam_appid(igdb_game: dict) -> Optional[int]:
     return None
 
 
-def _parse_catalog_game(igdb_game: dict) -> dict:
-    """Parse IGDB game dict into fields for Game upsert. Reuses same shape as api.igdb.parse_igdb_data."""
+def _parse_catalog_game(igdb_game: dict, cover_map: Optional[dict] = None) -> dict:
+    """Parse IGDB game dict into fields for Game upsert. cover_map: cover_id -> image_id (fallback)."""
     genres = [g["name"] for g in igdb_game.get("genres") or []]
     themes = [t["name"] for t in igdb_game.get("themes") or []]
     game_modes = [m["name"] for m in igdb_game.get("game_modes") or []]
@@ -52,6 +53,17 @@ def _parse_catalog_game(igdb_game: dict) -> dict:
     if release_ts:
         release_year = datetime.fromtimestamp(release_ts, tz=timezone.utc).year
 
+    header_image = None
+    cover = igdb_game.get("cover")
+    if isinstance(cover, dict) and cover.get("url"):
+        url = cover["url"] if cover["url"].startswith("http") else f"https:{cover['url']}"
+        # Replace t_thumb with t_cover_big for better quality (264x352 vs 90x128)
+        header_image = url.replace("/t_thumb/", "/t_cover_big/")
+    elif isinstance(cover, int) and cover_map and cover in cover_map:
+        image_id = cover_map.get(cover)
+        if image_id:
+            header_image = IGDB_COVER_URL_TEMPLATE.format(image_id=image_id)
+
     return {
         "igdb_id": igdb_game.get("id"),
         "name": igdb_game.get("name") or "Unknown",
@@ -67,6 +79,7 @@ def _parse_catalog_game(igdb_game: dict) -> dict:
         "igdb_rating_count": igdb_game.get("rating_count"),
         "igdb_aggregated_rating": igdb_game.get("aggregated_rating"),
         "steam_appid": _extract_steam_appid(igdb_game),
+        "header_image": header_image,
     }
 
 
@@ -103,6 +116,7 @@ def _upsert_catalog_game(db: Session, parsed: dict) -> Game:
         igdb_id=igdb_id,
         name=parsed["name"],
         description=parsed.get("description"),
+        header_image=parsed.get("header_image"),
         genres=parsed.get("genres") or [],
         themes=parsed.get("themes") or [],
         game_modes=parsed.get("game_modes") or [],
@@ -121,16 +135,30 @@ def _upsert_catalog_game(db: Session, parsed: dict) -> Game:
     return game
 
 
+async def _fetch_cover_image_ids(cover_ids: list[int]) -> dict[int, str]:
+    """Fetch image_id for each cover id from IGDB covers endpoint. Returns map cover_id -> image_id."""
+    if not cover_ids:
+        return {}
+    from api.igdb import igdb_query
+
+    ids_str = ",".join(str(i) for i in cover_ids[:500])
+    query = f"fields id,image_id; where id = ({ids_str}); limit 500;"
+    results = await igdb_query("covers", query)
+    if not isinstance(results, list):
+        return {}
+    return {c["id"]: c["image_id"] for c in results if c.get("image_id")}
+
+
 async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
     """Fetch one batch of games from IGDB (top by rating). Requires api.igdb.igdb_query."""
     from api.igdb import igdb_query
 
     query = (
-        "fields id,name,summary,genres.name,themes.name,game_modes.name,"
+        "fields id,name,summary,cover.url,genres.name,themes.name,game_modes.name,"
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
         "external_games.uid,external_games.category; "
-        "where rating != null; "
+        "where rating != null & cover != null; "
         "sort rating desc; "
         f"limit {limit}; offset {offset};"
     )
@@ -155,9 +183,18 @@ async def ingest_catalog(db: Session, limit: Optional[int] = None) -> int:
         if not batch:
             break
 
+        cover_ids = []
+        for g in batch:
+            c = g.get("cover")
+            if isinstance(c, int):
+                cover_ids.append(c)
+            elif isinstance(c, dict) and c.get("id") is not None:
+                cover_ids.append(c["id"])
+        cover_map = await _fetch_cover_image_ids(cover_ids) if cover_ids else {}
+
         for igdb_game in batch:
             try:
-                parsed = _parse_catalog_game(igdb_game)
+                parsed = _parse_catalog_game(igdb_game, cover_map)
                 if not parsed.get("igdb_id"):
                     continue
                 _upsert_catalog_game(db, parsed)

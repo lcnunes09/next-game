@@ -7,6 +7,7 @@ Create Date: 2026-03-12
 """
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy import inspect
 
 revision = "0008"
 down_revision = "0007"
@@ -15,6 +16,10 @@ depends_on = None
 
 
 def upgrade():
+    bind = op.get_bind()
+    insp = inspect(bind)
+    if "user_wishlist" in insp.get_table_names():
+        return
     op.create_table(
         "user_wishlist",
         sa.Column("id", sa.Integer(), nullable=False),
@@ -30,5 +35,9 @@ def upgrade():
 
 
 def downgrade():
+    bind = op.get_bind()
+    insp = inspect(bind)
+    if "user_wishlist" not in insp.get_table_names():
+        return
     op.drop_index("ix_user_wishlist_user_id", table_name="user_wishlist")
     op.drop_table("user_wishlist")

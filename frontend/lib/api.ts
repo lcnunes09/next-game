@@ -100,6 +100,13 @@ export function getDiscoverRecommendations(steamId: string, limit = 20): Promise
   return apiFetch<DiscoverItem[]>(`/api/recommendations/${steamId}/discover?limit=${limit}`)
 }
 
+export function refreshDiscover(steamId: string): Promise<{ status: string; message: string }> {
+  return apiFetch<{ status: string; message: string }>(
+    `/api/recommendations/${steamId}/discover/refresh`,
+    { method: "POST" }
+  )
+}
+
 export function getWishlist(steamId: string): Promise<WishlistItem[]> {
   return apiFetch<WishlistItem[]>(`/api/recommendations/${steamId}/discover/wishlist`)
 }
@@ -132,6 +139,15 @@ export function getExplanation(
   forceRefresh = false
 ): Promise<{ explanation: string; steam_appid: number }> {
   const url = `/api/recommendations/${steamId}/${appId}/explanation${forceRefresh ? "?refresh=1" : ""}`
+  return apiFetch(url)
+}
+
+export function getDiscoverExplanation(
+  steamId: string,
+  gameId: number,
+  forceRefresh = false
+): Promise<{ explanation: string; game_id: number }> {
+  const url = `/api/recommendations/${steamId}/discover/explanation/${gameId}${forceRefresh ? "?refresh=1" : ""}`
   return apiFetch(url)
 }
 

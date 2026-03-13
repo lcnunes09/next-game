@@ -22,7 +22,7 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle }: GameC
 
   async function handleFavorite(e: React.MouseEvent) {
     e.stopPropagation()
-    if (!steamId || !onFavoriteToggle) return
+    if (!steamId || !onFavoriteToggle || game.steam_appid == null) return
     try {
       const { updateUserGame } = await import("@/lib/api")
       const updated = await updateUserGame(steamId, game.steam_appid, { is_favorite: !is_favorite })

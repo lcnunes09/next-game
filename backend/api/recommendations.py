@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from database import get_db
 from models import User, Recommendation, UserWishlist, Game
-from schemas import RecommendationRead, DiscoverItemRead, WishlistItemRead
+from schemas import RecommendationRead, DiscoverItemRead, WishlistItemRead, GameRead
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -30,6 +30,22 @@ def get_recommendations(steam_id: str, limit: int = 20, db: Session = Depends(ge
     )
 
 
+@router.post("/{steam_id}/discover/refresh")
+def refresh_discover(steam_id: str, db: Session = Depends(get_db)):
+    """Queue catalog ingest and HLTB enrichment so discover tab gets covers and playtimes. Idempotent."""
+    user = db.query(User).filter(User.steam_id == steam_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    try:
+        from tasks.sync_tasks import ingest_catalog_task, enrich_hltb_task
+        ingest_catalog_task.delay()
+        enrich_hltb_task.delay()
+        return {"status": "queued", "message": "Catalog and HLTB refresh queued. Discover data will update in 1–2 minutes."}
+    except Exception as e:
+        logger.warning("Failed to queue discover refresh: %s", e)
+        raise HTTPException(status_code=503, detail="Could not queue refresh. Is Celery running?")
+
+
 @router.get("/{steam_id}/discover", response_model=list[DiscoverItemRead])
 def get_discover_recommendations(steam_id: str, limit: int = 20, db: Session = Depends(get_db)):
     """Recommendations from the catalog (games not in the user's library). Live only — not persisted."""
@@ -40,7 +56,72 @@ def get_discover_recommendations(steam_id: str, limit: int = 20, db: Session = D
         raise HTTPException(status_code=404, detail="User not found")
 
     recs = generate_discover_recommendations(user, db, n=limit)
-    return [DiscoverItemRead(**r) for r in recs]
+    out = []
+    for r in recs:
+        game = db.query(Game).filter(Game.id == r["game_id"]).first()
+        out.append(DiscoverItemRead(**r, game=GameRead.model_validate(game) if game else None))
+    return out
+
+
+@router.get("/{steam_id}/discover/explanation/{game_id}")
+def get_discover_explanation(steam_id: str, game_id: int, refresh: int = 0, db: Session = Depends(get_db)):
+    """Generate 'Why you'd like this' for a discover game (by game_id). Works for catalog-only games (no Steam)."""
+    user = db.query(User).filter(User.steam_id == steam_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    game = db.query(Game).filter(Game.id == game_id).first()
+    if not game:
+        raise HTTPException(status_code=404, detail="Game not found")
+    try:
+        from llm.ollama_client import generate_explanation
+        from models import UserGame
+        from services.rag import retrieve_relevant_reviews
+
+        top_rows = (
+            db.query(Game, UserGame.playtime_minutes)
+            .join(UserGame, UserGame.game_id == Game.id)
+            .filter(UserGame.user_id == user.id, UserGame.playtime_minutes > 0)
+            .order_by(UserGame.playtime_minutes.desc())
+            .limit(8)
+            .all()
+        )
+        top_played = [(g, mins) for g, mins in top_rows]
+        fav_rows = (
+            db.query(Game)
+            .join(UserGame, UserGame.game_id == Game.id)
+            .filter(UserGame.user_id == user.id, UserGame.is_favorite.is_(True))
+            .all()
+        )
+        abandoned_rows = [
+            (g, r)
+            for g, r in (
+                db.query(Game, UserGame.personal_rating)
+                .join(UserGame, UserGame.game_id == Game.id)
+                .filter(
+                    UserGame.user_id == user.id,
+                    UserGame.status.in_(["paused", "abandoned"]),
+                )
+                .all()
+            )
+        ]
+        game_reviews = []
+        if game.steam_appid is not None:
+            game_reviews = retrieve_relevant_reviews(
+                db=db,
+                steam_appid=game.steam_appid,
+                top_played=top_played,
+                favorites=fav_rows,
+            )
+        explanation = generate_explanation(
+            recommended_game=game,
+            top_played=top_played,
+            favorites=fav_rows,
+            abandoned=abandoned_rows,
+            game_reviews=game_reviews,
+        )
+    except Exception:
+        explanation = f"Based on your library, {game.name} looks like a strong match for your taste."
+    return {"explanation": explanation, "game_id": game_id}
 
 
 @router.get("/{steam_id}/discover/wishlist", response_model=list[WishlistItemRead])

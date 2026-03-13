@@ -66,6 +66,7 @@ def sync_library_task(self, steam_id: str = None):
         user.last_sync_at = datetime.now(timezone.utc)
         db.commit()
         result = {"synced": len(games_raw), "steam_id": target_steam_id}
+        enrich_reviews_task.delay()
         return result
     except Exception as exc:
         raise self.retry(exc=exc, countdown=60)
@@ -100,16 +101,73 @@ def enrich_igdb_task(self):
         db.close()
 
 
+REVIEWS_PER_GAME_TARGET = 25
+REVIEW_ENRICH_BATCH = 12  # games per run to avoid Steam rate limits
+
+
+@celery_app.task(name="tasks.sync_tasks.enrich_reviews_task", bind=True, max_retries=3)
+def enrich_reviews_task(self):
+    """
+    Fetch top 25 Steam reviews for games that have none or fewer than 25.
+    Covers both library and discover (catalog) games. New reviews are saved and
+    queued for embedding so RAG can use them in recommendation explanations.
+    """
+    from database import SessionLocal
+    from models import Game, GameReview
+    from sqlalchemy import func
+    from services.steam_reviews import fetch_reviews, SteamRateLimitError
+    from api.dataset import _save_reviews
+
+    db = SessionLocal()
+    try:
+        subq = (
+            db.query(GameReview.steam_appid, func.count(GameReview.id).label("cnt"))
+            .group_by(GameReview.steam_appid)
+            .subquery()
+        )
+        games = (
+            db.query(Game)
+            .outerjoin(subq, Game.steam_appid == subq.c.steam_appid)
+            .filter(
+                Game.steam_appid.isnot(None),
+                (subq.c.cnt.is_(None)) | (subq.c.cnt < REVIEWS_PER_GAME_TARGET),
+            )
+            .limit(REVIEW_ENRICH_BATCH)
+            .all()
+        )
+        enriched = 0
+        for game in games:
+            try:
+                reviews = run_async(fetch_reviews(game.steam_appid, num=REVIEWS_PER_GAME_TARGET))
+                if reviews:
+                    saved = _save_reviews(db, game.steam_appid, game.name, reviews, "expanded", game)
+                    enriched += saved
+                time.sleep(0.8)
+            except SteamRateLimitError:
+                time.sleep(30)
+            except Exception:
+                db.rollback()
+        if enriched > 0:
+            import threading
+            from api.dataset import _embed_reviews_bg
+            threading.Thread(target=_embed_reviews_bg, daemon=True).start()
+        return {"enriched_games": len(games), "new_reviews": enriched}
+    except Exception as exc:
+        raise self.retry(exc=exc, countdown=120)
+    finally:
+        db.close()
+
+
 @celery_app.task(name="tasks.sync_tasks.enrich_hltb_task", bind=True, max_retries=3)
-def enrich_hltb_task(self):
-    """Enrich unenriched games with HowLongToBeat times."""
+def enrich_hltb_task(self, batch_size: int = 100):
+    """Enrich unenriched games with HowLongToBeat times. Default batch: 100 games."""
     from database import SessionLocal
     from models import Game
     from api.hltb import enrich_game_hltb
 
     db = SessionLocal()
     try:
-        games = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).limit(30).all()
+        games = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).limit(batch_size).all()
         results = []
         for game in games:
             try:
@@ -149,6 +207,8 @@ def ingest_catalog_task(self, limit: int = None):
     try:
         count = run_async(ingest_catalog(db, limit=limit))
         retrain_models(db)
+        enrich_hltb_task.delay()
+        enrich_reviews_task.delay()
         return {"status": "ok", "ingested": count}
     except Exception as exc:
         raise self.retry(exc=exc, countdown=300)

@@ -202,7 +202,7 @@ def _expand_bg(limit: int):
 
         for appid, name in to_fetch:
             try:
-                reviews = asyncio.run(fetch_reviews(appid, num=20))
+                reviews = asyncio.run(fetch_reviews(appid, num=25))
                 if reviews:
                     game = db.query(Game).filter(Game.steam_appid == appid).first()
                     _save_reviews(db, appid, name, reviews, "expanded", game)

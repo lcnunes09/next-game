@@ -66,7 +66,7 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
   }
 
   async function handleSave() {
-    if (!userGame) return
+    if (!userGame || game.steam_appid == null) return
     setSaving(true)
     try {
       const updated = await updateUserGame(steamId, game.steam_appid, {
@@ -82,7 +82,7 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
   }
 
   async function toggleHidden() {
-    if (!userGame) return
+    if (!userGame || game.steam_appid == null) return
     setSaving(true)
     try {
       const updated = await updateUserGame(steamId, game.steam_appid, {
