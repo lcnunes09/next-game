@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats } from "@/types"
+import type { UserGame, Recommendation, LibraryStats, DiscoverItem, WishlistItem } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
 
@@ -92,6 +92,30 @@ export function deleteAccount(steamId: string): Promise<void> {
 
 export function getRecommendations(steamId: string, limit = 20): Promise<Recommendation[]> {
   return apiFetch<Recommendation[]>(`/api/recommendations/${steamId}?limit=${limit}`)
+}
+
+// ── Discover (recommendations outside library) ─────────────────────────────────
+
+export function getDiscoverRecommendations(steamId: string, limit = 20): Promise<DiscoverItem[]> {
+  return apiFetch<DiscoverItem[]>(`/api/recommendations/${steamId}/discover?limit=${limit}`)
+}
+
+export function getWishlist(steamId: string): Promise<WishlistItem[]> {
+  return apiFetch<WishlistItem[]>(`/api/recommendations/${steamId}/discover/wishlist`)
+}
+
+export function addToWishlist(steamId: string, gameId: number): Promise<{ status: string; game_id: number }> {
+  return apiFetch<{ status: string; game_id: number }>(
+    `/api/recommendations/${steamId}/discover/wishlist/${gameId}`,
+    { method: "POST" }
+  )
+}
+
+export function removeFromWishlist(steamId: string, gameId: number): Promise<{ status: string; game_id: number }> {
+  return apiFetch<{ status: string; game_id: number }>(
+    `/api/recommendations/${steamId}/discover/wishlist/${gameId}`,
+    { method: "DELETE" }
+  )
 }
 
 export function refreshRecommendations(steamId: string): Promise<{ status: string }> {

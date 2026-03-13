@@ -14,6 +14,7 @@ import type { FullConfig } from "@playwright/test"
 import { createTestJWT } from "./auth"
 
 export default async function globalSetup(_config: FullConfig): Promise<void> {
+  void _config
   const token = await createTestJWT({
     steamId: "76561198000000001",
     name: "E2E TestPlayer",

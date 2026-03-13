@@ -7,7 +7,7 @@
  * - Invalid JWT redirects to /login and clears cookie
  * - Valid JWT allows request to proceed
  */
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 import { NextRequest } from "next/server"
 
 vi.mock("@/lib/secret", () => ({

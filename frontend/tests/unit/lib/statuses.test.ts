@@ -10,7 +10,7 @@
  * - saveVisibleStatuses persists to localStorage
  * - loadVisibleStatuses returns defaults in SSR environment (no window)
  */
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
+import { describe, it, expect, beforeEach } from "vitest"
 import {
   STATUS_CONFIG,
   getStatusConfig,

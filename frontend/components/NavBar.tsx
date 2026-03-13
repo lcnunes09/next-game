@@ -40,8 +40,11 @@ export function NavBar({ session }: NavBarProps) {
     return () => document.removeEventListener("pointerdown", onPointerDown)
   }, [])
 
-  // Close on route change
-  useEffect(() => { setOpen(false) }, [pathname])
+  // Close on route change (defer setState to satisfy react-hooks/set-state-in-effect)
+  useEffect(() => {
+    const id = setTimeout(() => setOpen(false), 0)
+    return () => clearTimeout(id)
+  }, [pathname])
 
   async function handleSignOut() {
     setOpen(false)

@@ -30,7 +30,7 @@ import {
   deleteChatSession,
   ApiError,
 } from "@/lib/api"
-import type { UserGame, LibraryStats, Recommendation } from "@/types"
+import type { UserGame, LibraryStats } from "@/types"
 
 // ── MSW server setup ──────────────────────────────────────────────────────────
 

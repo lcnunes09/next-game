@@ -45,6 +45,7 @@ async function proxy(request: NextRequest, { params }: { params: Promise<{ path:
       headers: { "Content-Type": "application/json" },
     })
   } catch (err) {
+    void err
     return NextResponse.json(
       { detail: "Backend unreachable" },
       { status: 503 }
