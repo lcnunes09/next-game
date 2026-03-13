@@ -163,7 +163,7 @@ describe("GameDetailModal", () => {
     const { updateUserGame } = await import("@/lib/api")
     ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(makeUserGame())
 
-    const { onOpenChange, onUpdate } = renderModal(makeUserGame())
+    const { onOpenChange } = renderModal(makeUserGame())
     await userEvent.click(screen.getByRole("button", { name: "Save" }))
 
     await waitFor(() => {

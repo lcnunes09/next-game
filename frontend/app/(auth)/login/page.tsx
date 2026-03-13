@@ -1,10 +1,11 @@
 import { Gamepad2, Sparkles, Library, Trophy } from "lucide-react"
 
 export default function LoginPage({
-  searchParams,
+  searchParams: _searchParams,
 }: {
   searchParams: Promise<{ error?: string }>
 }) {
+  void _searchParams
   return (
     <main className="relative min-h-screen overflow-hidden bg-bg-base flex items-center justify-center">
       {/* Background effects */}

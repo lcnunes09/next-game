@@ -233,7 +233,7 @@ export default function LibraryPage() {
     if (!steamId) return
     setRecalculating(true)
     try {
-      const result = await recalculateStatuses(steamId)
+      await recalculateStatuses(steamId)
       // Reload library to reflect updated statuses
       await loadLibrary()
     } finally {

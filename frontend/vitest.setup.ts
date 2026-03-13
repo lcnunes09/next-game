@@ -7,10 +7,8 @@ import { vi } from "vitest"
 
 // Mock next/image globally — prevents real image loading in tests
 vi.mock("next/image", () => ({
-  default: ({ src, alt, ...props }: { src: string; alt: string; [key: string]: unknown }) => {
-    // eslint-disable-next-line @next/next/no-img-element
-    return Object.assign(document.createElement("img"), { src, alt, ...props })
-  },
+  default: ({ src, alt, ...props }: { src: string; alt: string; [key: string]: unknown }) =>
+    Object.assign(document.createElement("img"), { src, alt, ...props }),
 }))
 
 // Mock next/navigation
