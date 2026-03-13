@@ -486,13 +486,15 @@ export default function SettingsPage() {
                       <p className="text-xs text-text-muted">{formatPlaytime(ug.playtime_minutes)} played</p>
                     </div>
 
-                    <button
-                      onClick={() => handleUnhide(ug.game.steam_appid)}
-                      className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:text-green-400 hover:bg-green-600/10 border border-bg-border transition-colors shrink-0"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      Unhide
-                    </button>
+                    {ug.game.steam_appid != null && (
+                      <button
+                        onClick={() => handleUnhide(ug.game.steam_appid!)}
+                        className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:text-green-400 hover:bg-green-600/10 border border-bg-border transition-colors shrink-0"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        Unhide
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -555,7 +557,21 @@ export default function SettingsPage() {
 
         {/* ── Performance ── */}
         {activeTab === "performance" && (
-          <PerformancePanel />
+          <div className="space-y-4">
+            <div className="rounded-lg border border-amber-600/20 bg-amber-600/5 px-4 py-3">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                <div className="text-sm text-amber-200/90">
+                  <p className="font-medium mb-1">Performance metrics are page-specific</p>
+                  <p className="text-xs text-amber-200/70">
+                    To measure library load performance, navigate to the <strong>Library page</strong> first, 
+                    then return here. The metrics will reflect the most recent page navigation.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <PerformancePanel />
+          </div>
         )}
 
         {/* ── AI Dataset ── */}
