@@ -1,5 +1,9 @@
 # Dependabot version updates
 # https://docs.github.com/en/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+#
+# npm: We use a single root package-lock.json (workspace). When Dependabot updates
+# frontend/package.json, workflow .github/workflows/dependabot-lock-sync.yml runs
+# npm install from repo root and pushes the updated root package-lock.json to the PR.
 
 version: 2
 updates:
@@ -8,6 +12,9 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    ignore:
+      # Deprecated: @testing-library/jest-dom ships its own types; do not add this back
+      - dependency-name: "@types/testing-library__jest-dom"
 
   - package-ecosystem: "pip"
     directory: "/backend"
