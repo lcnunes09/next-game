@@ -504,3 +504,66 @@ def model_status():
             }
     except Exception as exc:
         return {"configured": settings.ollama_model, "status": "unreachable", "error": str(exc)}
+
+
+# ── HLTB Enrichment ──────────────────────────────────────────────────────────
+
+@router.post("/enrich-hltb")
+def trigger_hltb_enrichment(background_tasks: BackgroundTasks, batch_size: int = Query(100, le=500)):
+    """
+    Manually trigger HLTB enrichment task. Processes games in batches with rate limiting.
+    Default batch: 100 games (takes ~3-4 minutes with 2s delay between games).
+    """
+    try:
+        from tasks.sync_tasks import enrich_hltb_task
+        enrich_hltb_task.delay(batch_size=batch_size)
+        return {"status": "queued", "message": f"HLTB enrichment queued (batch size: {batch_size})"}
+    except Exception as e:
+        logger.warning("Failed to queue HLTB enrichment: %s", e)
+        raise HTTPException(status_code=503, detail="Could not queue enrichment. Is Celery running?")
+
+
+@router.get("/hltb-enrichment-status")
+def hltb_enrichment_status(db: Session = Depends(get_db)):
+    """
+    Return HLTB enrichment progress: total unenriched, currently processing, and task ID.
+    Uses Redis to track real-time progress from the Celery task.
+    """
+    import redis
+    
+    # Get total unenriched count
+    total_unenriched = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).count()
+    
+    # Check Redis for active task progress
+    try:
+        redis_client = redis.from_url(settings.redis_url)
+        progress_data = redis_client.get("hltb_enrichment_progress")
+        
+        if progress_data:
+            # Format: "done:total:task_id"
+            parts = progress_data.decode().split(":")
+            if len(parts) == 3:
+                done, batch_total, task_id = parts
+                return {
+                    "status": "running",
+                    "done": int(done),
+                    "total": int(batch_total),
+                    "task_id": task_id,
+                    "total_unenriched": total_unenriched,
+                }
+    except Exception:
+        pass
+    
+    # No active task
+    if total_unenriched > 0:
+        return {
+            "status": "idle",
+            "total_unenriched": total_unenriched,
+            "message": f"{total_unenriched} games need HLTB enrichment. Click 'Enrich HLTB' to start."
+        }
+    else:
+        return {
+            "status": "complete",
+            "total_unenriched": 0,
+            "message": "All games have HLTB data."
+        }

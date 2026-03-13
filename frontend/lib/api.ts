@@ -289,3 +289,18 @@ export const triggerEmbed = (): Promise<EmbedStatus> =>
 
 export const getEmbedStatus = (): Promise<EmbedStatus> =>
   apiFetch("/api/dataset/embed-status")
+
+export interface HltbEnrichmentStatus {
+  status: "idle" | "running" | "complete"
+  done?: number
+  total?: number
+  task_id?: string
+  total_unenriched: number
+  message?: string
+}
+
+export const getHltbEnrichmentStatus = (): Promise<HltbEnrichmentStatus> =>
+  apiFetch("/api/dataset/hltb-enrichment-status")
+
+export const triggerHltbEnrichment = (): Promise<{ status: string }> =>
+  apiFetch("/api/dataset/enrich-hltb", { method: "POST" })

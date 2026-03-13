@@ -36,6 +36,87 @@ interface Session {
   avatar: string
 }
 
+// ── HLTB Enrichment section component ────────────────────────────────────────
+function HltbEnrichmentSection() {
+  const [status, setStatus] = useState<import("@/lib/api").HltbEnrichmentStatus | null>(null)
+  const [loading, setLoading] = useState(false)
+
+  // Poll while running
+  useEffect(() => {
+    if (status?.status !== "running") return
+    const id = setInterval(async () => {
+      const s = await import("@/lib/api").then(m => m.getHltbEnrichmentStatus()).catch(() => null)
+      if (s) setStatus(s)
+      if (s?.status !== "running") clearInterval(id)
+    }, 3000)
+    return () => clearInterval(id)
+  }, [status?.status])
+
+  // Load initial status
+  useEffect(() => {
+    import("@/lib/api").then(m => m.getHltbEnrichmentStatus()).then(setStatus).catch(() => {})
+  }, [])
+
+  async function handleEnrich() {
+    setLoading(true)
+    const res = await import("@/lib/api").then(m => m.triggerHltbEnrichment()).catch(() => null)
+    if (res) {
+      // Immediately poll for status
+      const s = await import("@/lib/api").then(m => m.getHltbEnrichmentStatus()).catch(() => null)
+      if (s) setStatus(s)
+    }
+    setLoading(false)
+  }
+
+  const pct = status?.total ? Math.round(((status.done ?? 0) / status.total) * 100) : 0
+
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="flex-1 min-w-0">
+        {status && (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 text-xs text-text-secondary flex-wrap">
+              {status.status === "running" && (
+                <><Loader2 className="h-3 w-3 animate-spin text-blue-400" />
+                Enriching {status.done}/{status.total} games ({pct}%)… {status.total_unenriched} total remaining</>
+              )}
+              {status.status === "complete" && (
+                <><CheckCircle2 className="h-3 w-3 text-green-400" />
+                All games have HLTB data — recommendations now show playtime estimates.</>
+              )}
+              {status.status === "idle" && status.total_unenriched > 0 && (
+                <><AlertTriangle className="h-3 w-3 text-amber-400" />
+                {status.total_unenriched} games need HLTB enrichment. Click <strong>Enrich HLTB</strong> to start (rate-limited, won&apos;t block the app).</>
+              )}
+            </div>
+            {status.status === "running" && (
+              <div className="h-1.5 w-full rounded-full bg-bg-elevated overflow-hidden">
+                <div
+                  className="h-full bg-blue-500 transition-all duration-500"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            )}
+            {status.message && status.status !== "running" && (
+              <p className="text-xs text-text-muted">{status.message}</p>
+            )}
+          </div>
+        )}
+      </div>
+      <Button
+        size="sm"
+        onClick={handleEnrich}
+        disabled={loading || status?.status === "running" || status?.total_unenriched === 0}
+        className="shrink-0"
+      >
+        {status?.status === "running"
+          ? <><Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />Enriching…</>
+          : "Enrich HLTB"}
+      </Button>
+    </div>
+  )
+}
+
 // ── Embed section component ───────────────────────────────────────────────────
 function EmbedSection() {
   const [status, setStatus] = useState<EmbedStatus | null>(null)
@@ -892,6 +973,30 @@ export default function SettingsPage() {
                   ))}
                 </div>
               )}
+            </section>
+
+            {/* HLTB Enrichment */}
+            <section className="rounded-xl border border-bg-border bg-bg-surface p-6 space-y-4">
+              <h2 className="text-sm font-medium text-text-muted uppercase tracking-wide">HLTB Enrichment</h2>
+              <p className="text-xs text-text-muted leading-relaxed">
+                Fetches playtime estimates from HowLongToBeat.com for all games in the catalog.
+                <strong className="text-amber-400"> Rate-limited (1 game every 2 seconds)</strong> to avoid
+                blocking the application. Safe to run in the background while using the app.
+              </p>
+
+              <HltbEnrichmentSection />
+            </section>
+
+            {/* Embeddings */}
+            <section className="rounded-xl border border-bg-border bg-bg-surface p-6 space-y-4">
+              <h2 className="text-sm font-medium text-text-muted uppercase tracking-wide">Generate Embeddings</h2>
+              <p className="text-xs text-text-muted leading-relaxed">
+                Converts every review into a mathematical vector so the AI can find reviews
+                that match <em>your taste</em>, not just the most-upvoted ones. Run this after pulling
+                reviews to make AI insights significantly more personal.
+              </p>
+
+              <EmbedSection />
             </section>
 
             {/* Export */}

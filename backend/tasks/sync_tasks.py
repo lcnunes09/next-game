@@ -160,22 +160,58 @@ def enrich_reviews_task(self):
 
 @celery_app.task(name="tasks.sync_tasks.enrich_hltb_task", bind=True, max_retries=3)
 def enrich_hltb_task(self, batch_size: int = 100):
-    """Enrich unenriched games with HowLongToBeat times. Default batch: 100 games."""
+    """
+    Enrich unenriched games with HowLongToBeat times. Default batch: 100 games.
+    
+    Uses rate limiting (1 game every 2 seconds) to avoid blocking the backend.
+    Updates progress in Redis for real-time UI tracking.
+    """
+    import time
     from database import SessionLocal
     from models import Game
     from api.hltb import enrich_game_hltb
+    from celery import current_app
 
     db = SessionLocal()
+    redis_client = current_app.backend.client
+    progress_key = "hltb_enrichment_progress"
+    
     try:
+        # Get total unenriched count
+        total_unenriched = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).count()
+        
+        # Store initial progress
+        redis_client.setex(
+            progress_key,
+            3600,  # Expire after 1 hour
+            f"{0}:{total_unenriched}:{self.request.id}"
+        )
+        
         games = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).limit(batch_size).all()
         results = []
-        for game in games:
+        
+        for idx, game in enumerate(games, 1):
             try:
                 success = run_async(enrich_game_hltb(game, db))
                 results.append({"appid": game.steam_appid, "success": success})
+                
+                # Update progress
+                redis_client.setex(
+                    progress_key,
+                    3600,
+                    f"{idx}:{total_unenriched}:{self.request.id}"
+                )
+                
+                # Rate limit: 1 game every 2 seconds to avoid blocking backend
+                if idx < len(games):
+                    time.sleep(2)
+                    
             except Exception:
                 results.append({"appid": game.steam_appid, "success": False})
-        return {"enriched": len(results)}
+        
+        # Clear progress on completion
+        redis_client.delete(progress_key)
+        return {"enriched": len(results), "total_remaining": total_unenriched - len(results)}
     finally:
         db.close()
 
