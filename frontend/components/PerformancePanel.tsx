@@ -29,6 +29,8 @@ interface ApiCall {
   /** bytes transferred (0 if served from cache) */
   size: number
   cached: boolean
+  status?: number
+  failed?: boolean
 }
 
 interface MemoryInfo {
@@ -107,11 +109,16 @@ function collect(totalGames: number): PerfSnapshot {
     .filter((e) => e.name.includes("/api/"))
     .map((e) => {
       const label = e.name.replace(/^.*\/api\/proxy\//, "").replace(/^.*\/api\//, "")
+      // @ts-expect-error responseStatus is non-standard but available in some browsers
+      const status = e.responseStatus ?? 0
+      const failed = e.duration === 0 || status >= 400 || (e.duration > 30000 && e.transferSize === 0)
       return {
         label,
         duration: e.duration,
         size: e.transferSize ?? 0,
         cached: e.transferSize === 0 && e.duration < 50,
+        status: status > 0 ? status : undefined,
+        failed,
       }
     })
     .sort((a, b) => b.duration - a.duration)
@@ -328,14 +335,20 @@ export function PerformancePanel({ totalGames = 0 }: { totalGames?: number }) {
                   </thead>
                   <tbody>
                     {snap.apiCalls.map((call, i) => {
-                      const dRating = ratingForMs(call.duration, [200, 800])
+                      const dRating = call.failed ? "bad" : ratingForMs(call.duration, [200, 800])
                       return (
                         <tr
                           key={i}
-                          className="border-b border-bg-border/50 last:border-0 hover:bg-bg-elevated/30"
+                          className={cn(
+                            "border-b border-bg-border/50 last:border-0 hover:bg-bg-elevated/30",
+                            call.failed && "bg-red-600/5"
+                          )}
                         >
                           <td className="px-4 py-2.5 font-mono text-text-secondary truncate max-w-[260px]">
                             {call.label}
+                            {call.failed && (
+                              <span className="ml-2 text-xs text-red-400">(failed)</span>
+                            )}
                           </td>
                           <td className={cn("px-4 py-2.5 text-right font-mono", RATING_VALUE[dRating])}>
                             {ms(call.duration)}
@@ -345,10 +358,23 @@ export function PerformancePanel({ totalGames = 0 }: { totalGames?: number }) {
                               ? "cached"
                               : call.size > 0
                               ? `${(call.size / 1024).toFixed(1)} KB`
+                              : call.failed
+                              ? "timeout"
                               : "—"}
                           </td>
                           <td className="px-4 py-2.5 text-right">
-                            <span className="inline-flex">
+                            <span className="inline-flex items-center gap-1.5">
+                              {call.status && (
+                                <span className={cn(
+                                  "text-xs font-mono",
+                                  call.status >= 500 ? "text-red-400" :
+                                  call.status >= 400 ? "text-amber-400" :
+                                  call.status >= 300 ? "text-blue-400" :
+                                  "text-green-400"
+                                )}>
+                                  {call.status}
+                                </span>
+                              )}
                               {RATING_ICON[dRating]}
                             </span>
                           </td>
@@ -458,13 +484,23 @@ function Recommendations({ snap }: { snap: PerfSnapshot }) {
   if (snap.vitals.ttfb !== null && snap.vitals.ttfb > 800)
     items.push({ type: "warn", text: `TTFB ${ms(snap.vitals.ttfb)} is above 800 ms. The FastAPI backend may be cold-starting or the container network is adding latency.` })
 
+  // Failed API calls
+  const failedCalls = snap.apiCalls.filter((c) => c.failed)
+  if (failedCalls.length > 0)
+    items.push({ type: "bad", text: `${failedCalls.length} API call(s) failed or timed out: ${failedCalls.map((c) => c.label).join(", ")}. Check backend logs and ensure services are running.` })
+
   // Slow API calls
-  const slowCalls = snap.apiCalls.filter((c) => c.duration > 800)
+  const slowCalls = snap.apiCalls.filter((c) => !c.failed && c.duration > 800)
   if (slowCalls.length > 0)
     items.push({ type: "warn", text: `${slowCalls.length} API call(s) exceeded 800 ms: ${slowCalls.map((c) => c.label).join(", ")}. Consider adding DB indexes or Redis caching for those endpoints.` })
 
+  // Very slow calls (possible background tasks)
+  const verySlowCalls = snap.apiCalls.filter((c) => !c.failed && c.duration > 30000)
+  if (verySlowCalls.length > 0)
+    items.push({ type: "bad", text: `${verySlowCalls.length} API call(s) took over 30 seconds: ${verySlowCalls.map((c) => `${c.label} (${ms(c.duration)})`).join(", ")}. Backend may be blocked by long-running tasks (check Celery).` })
+
   // All fast
-  if (snap.apiCalls.length > 0 && slowCalls.length === 0)
+  if (snap.apiCalls.length > 0 && slowCalls.length === 0 && failedCalls.length === 0)
     items.push({ type: "good", text: `All ${snap.apiCalls.length} API calls completed under 800 ms.` })
 
   // DOM nodes
