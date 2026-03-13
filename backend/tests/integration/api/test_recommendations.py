@@ -81,6 +81,57 @@ class TestGetRecommendations:
 
 
 @pytest.mark.asyncio
+class TestDiscoverRecommendations:
+    async def test_discover_returns_404_for_unknown_user(self, client: AsyncClient):
+        response = await client.get("/api/recommendations/99999999/discover")
+        assert response.status_code == 404
+
+    async def test_discover_returns_200_and_list(self, client: AsyncClient, db):
+        user = make_user(db, steam_id=STEAM_ID)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        catalog = make_game(db, steam_appid=None, igdb_id=100, name="Catalog Game", genres=["Action"], igdb_rating=80.0)
+        with patch("recommender.hybrid.generate_discover_recommendations", return_value=[
+            {"game_id": catalog.id, "steam_appid": None, "name": catalog.name, "header_image": None, "score": 0.85, "als_score": 0.0, "content_score": 0.85}
+        ]):
+            response = await client.get(f"/api/recommendations/{STEAM_ID}/discover?limit=10")
+        assert response.status_code == 200
+        data = response.json()
+        assert isinstance(data, list)
+        if data:
+            assert "game_id" in data[0] and "score" in data[0]
+            assert data[0].get("steam_appid") is None
+
+
+@pytest.mark.asyncio
+class TestWishlist:
+    async def test_wishlist_empty_by_default(self, client: AsyncClient, db):
+        make_user(db, steam_id=STEAM_ID)
+        response = await client.get(f"/api/recommendations/{STEAM_ID}/discover/wishlist")
+        assert response.status_code == 200
+        assert response.json() == []
+
+    async def test_add_and_remove_from_wishlist(self, client: AsyncClient, db):
+        user = make_user(db, steam_id=STEAM_ID)
+        game = make_game(db, steam_appid=100, name="Wishlist Game")
+        response_add = await client.post(f"/api/recommendations/{STEAM_ID}/discover/wishlist/{game.id}")
+        assert response_add.status_code == 200
+        assert response_add.json()["status"] in ("added", "already_in_wishlist")
+        response_list = await client.get(f"/api/recommendations/{STEAM_ID}/discover/wishlist")
+        assert response_list.status_code == 200
+        assert len(response_list.json()) == 1
+        assert response_list.json()[0]["game_id"] == game.id
+        response_remove = await client.delete(f"/api/recommendations/{STEAM_ID}/discover/wishlist/{game.id}")
+        assert response_remove.status_code == 200
+        assert (await client.get(f"/api/recommendations/{STEAM_ID}/discover/wishlist")).json() == []
+
+    async def test_add_to_wishlist_404_for_unknown_game(self, client: AsyncClient, db):
+        make_user(db, steam_id=STEAM_ID)
+        response = await client.post(f"/api/recommendations/{STEAM_ID}/discover/wishlist/99999")
+        assert response.status_code == 404
+
+
+@pytest.mark.asyncio
 class TestRefreshRecommendations:
     async def test_refresh_returns_202(self, client: AsyncClient, db):
         make_user(db, steam_id=STEAM_ID)

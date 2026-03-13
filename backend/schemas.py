@@ -90,6 +90,27 @@ class RecommendationRead(BaseModel):
     game: Optional[GameRead] = None
 
 
+class DiscoverItemRead(BaseModel):
+    """One discover recommendation (live, not persisted). steam_appid is optional for catalog-only games."""
+    model_config = ConfigDict(from_attributes=True)
+    game_id: int
+    steam_appid: Optional[int] = None
+    name: Optional[str] = None
+    header_image: Optional[str] = None
+    score: float = 0.0
+    als_score: float = 0.0
+    content_score: float = 0.0
+
+
+class WishlistItemRead(BaseModel):
+    """One pinned/wishlisted discover game."""
+    model_config = ConfigDict(from_attributes=True)
+    game_id: int
+    steam_appid: Optional[int] = None
+    name: Optional[str] = None
+    header_image: Optional[str] = None
+
+
 # ── Stats ──────────────────────────────────────────────────────
 
 class PlayedGameEntry(BaseModel):

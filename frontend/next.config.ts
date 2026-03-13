@@ -1,4 +1,5 @@
 import type { NextConfig } from "next"
+import path from "path"
 
 const nextConfig: NextConfig = {
   webpack: (config, { isServer }) => {
@@ -14,6 +15,8 @@ const nextConfig: NextConfig = {
     }
     return config
   },
+  // Monorepo: single lockfile at repo root; silence "multiple lockfiles" warning
+  outputFileTracingRoot: path.join(__dirname, ".."),
   images: {
     remotePatterns: [
       {
