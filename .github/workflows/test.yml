@@ -1,19 +1,13 @@
-name: Test Suite
+# Fast CI: lint + unit/integration only. Runs on every PR to main.
+# Use "Test Suite (Full)" workflow for E2E, a11y, Docker, audit (manual or weekly).
+name: Test Suite (Fast)
 
 on:
-  push:
-    branches: ["**"]
   pull_request:
-    branches: ["main", "master"]
-  # Run for Dependabot and other PRs that may not trigger pull_request (e.g. approval gates)
+    branches: [main, master]
   pull_request_target:
-    branches: ["main", "master"]
-  schedule:
-    # Every Sunday at 03:00 UTC — runs the full suite including BrowserStack
-    - cron: "0 3 * * 0"
-  workflow_dispatch:
+    branches: [main, master]
 
-# Cancel previous runs on the same branch
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -23,9 +17,8 @@ env:
   PYTHON_VERSION: "3.12"
 
 jobs:
-  # ── Frontend Lint + Type Check ──────────────────────────────────────────────
   frontend-lint:
-    name: "Frontend — Lint & Type Check (ESLint + TSC)"
+    name: "Frontend — Lint & Type Check"
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -50,7 +43,6 @@ jobs:
       - name: Lint and type-check
         run: npm run lint
 
-  # ── Frontend Unit + Integration Tests ────────────────────────────────────────
   frontend-unit:
     name: "Frontend — Unit & Integration (Vitest)"
     runs-on: ubuntu-latest
@@ -99,14 +91,6 @@ jobs:
           fi
         working-directory: frontend
 
-      - name: Upload coverage report
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: frontend-coverage
-          path: frontend/coverage/
-
-  # ── Backend Unit + Integration Tests ─────────────────────────────────────────
   backend-unit:
     name: "Backend — Unit & Integration (pytest)"
     runs-on: ubuntu-latest
@@ -153,252 +137,3 @@ jobs:
               with open(path, 'a') as f:
                   f.write('## Backend coverage\n\n| Lines | Branches |\n| {:.1f}% | {:.1f}% |\n'.format(lr, br))
           "
-
-      - name: Upload coverage report
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: backend-coverage
-          path: backend/coverage.xml
-
-  # ── E2E Tests (Playwright — Chromium only on every push) ─────────────────────
-  e2e:
-    name: "E2E — Playwright (Chromium)"
-    runs-on: ubuntu-latest
-    needs: [frontend-lint, frontend-unit, backend-unit]
-    env:
-      AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
-      API_SECRET_KEY: ${{ secrets.API_SECRET_KEY }}
-      NEXTAUTH_URL: "http://localhost:3000"
-      BACKEND_URL: "http://localhost:8000"
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.sha || github.sha }}
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: "npm"
-          cache-dependency-path: package-lock.json
-
-      - name: Install frontend dependencies
-        run: npm ci
-        working-directory: .
-
-      - name: Install Playwright browsers
-        run: npx playwright install chromium --with-deps
-        working-directory: frontend
-
-      - name: Build Next.js app
-        run: npm run build
-        working-directory: frontend
-
-      - name: Start Next.js server
-        run: npm run start &
-        working-directory: frontend
-        env:
-          PORT: 3000
-
-      - name: Wait for Next.js to be ready
-        run: npx wait-on http://localhost:3000 --timeout 60000
-        working-directory: frontend
-
-      - name: Run E2E tests (Chromium only)
-        run: npx playwright test --project=chromium
-        working-directory: frontend
-        env:
-          BASE_URL: "http://localhost:3000"
-          CI: "true"
-
-      - name: Upload Playwright report
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: playwright-report
-          path: frontend/playwright-report/
-
-  # ── Accessibility Tests ───────────────────────────────────────────────────────
-  accessibility:
-    name: "Accessibility — axe WCAG 2.1 AA"
-    runs-on: ubuntu-latest
-    needs: [frontend-unit]
-    env:
-      AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
-      API_SECRET_KEY: ${{ secrets.API_SECRET_KEY }}
-      NEXTAUTH_URL: "http://localhost:3000"
-      BACKEND_URL: "http://localhost:8000"
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.sha || github.sha }}
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: "npm"
-          cache-dependency-path: package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-        working-directory: .
-
-      - name: Install Playwright browsers
-        run: npx playwright install chromium --with-deps
-        working-directory: frontend
-
-      - name: Build Next.js
-        run: npm run build
-        working-directory: frontend
-
-      - name: Start Next.js server
-        run: npm run start &
-        working-directory: frontend
-        env:
-          PORT: 3000
-
-      - name: Wait for server
-        run: npx wait-on http://localhost:3000 --timeout 60000
-        working-directory: frontend
-
-      - name: Run accessibility tests
-        run: npx playwright test tests/e2e/accessibility.spec.ts --project=chromium
-        working-directory: frontend
-        env:
-          BASE_URL: "http://localhost:3000"
-          CI: "true"
-
-      - name: Upload accessibility report
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: accessibility-report
-          path: frontend/playwright-report/
-
-  # ── Docker Build Validation ──────────────────────────────────────────────────
-  docker-build:
-    name: "Docker — Build Images"
-    runs-on: ubuntu-latest
-    if: >
-      github.event_name == 'pull_request' ||
-      github.event_name == 'pull_request_target' ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.sha || github.sha }}
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build backend image
-        uses: docker/build-push-action@v6
-        with:
-          context: ./backend
-          push: false
-          cache-from: type=gha,scope=backend
-          cache-to: type=gha,mode=max,scope=backend
-
-      - name: Build frontend image
-        uses: docker/build-push-action@v6
-        with:
-          context: ./frontend
-          push: false
-          cache-from: type=gha,scope=frontend
-          cache-to: type=gha,mode=max,scope=frontend
-
-  # ── Dependency & security audit ──────────────────────────────────────────────
-  audit:
-    name: "Audit — npm & pip"
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.sha || github.sha }}
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: "npm"
-          cache-dependency-path: package-lock.json
-
-      - name: npm audit (frontend)
-        run: npm audit --audit-level=high --workspace=frontend
-        working-directory: .
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: "pip"
-          cache-dependency-path: backend/requirements.txt
-
-      - name: Install backend dependencies
-        run: pip install -r requirements.txt
-        working-directory: backend
-
-      - name: Install safety
-        run: pip install safety
-
-      - name: safety check (backend)
-        run: safety check --file requirements.txt
-        working-directory: backend
-
-  # ── BrowserStack Cross-Browser (weekly + manual dispatch only) ───────────────
-  # Requires repo secrets: BROWSERSTACK_USERNAME, BROWSERSTACK_ACCESS_KEY
-  # To enable: add the secrets in Settings > Secrets and variables > Actions
-  browserstack:
-    name: "BrowserStack — Cross-Browser"
-    runs-on: ubuntu-latest
-    if: >
-      (github.event_name == 'schedule' ||
-      github.event_name == 'workflow_dispatch')
-    needs: [e2e]
-    env:
-      BROWSERSTACK: "1"
-      AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
-      CI: "true"
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.sha || github.sha }}
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: "npm"
-          cache-dependency-path: package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-        working-directory: .
-
-      - name: Run BrowserStack E2E tests
-        run: |
-          npx playwright test \
-            --project=browserstack-chrome \
-            --project=browserstack-safari \
-            --project=browserstack-firefox \
-            --project=browserstack-mobile-safari \
-            --project=browserstack-mobile-chrome
-        working-directory: frontend
-        env:
-          BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
-          BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
-          BASE_URL: "http://localhost:3000"
-
-      - name: Upload BrowserStack report
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: browserstack-report
-          path: frontend/playwright-report/

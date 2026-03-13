@@ -236,6 +236,16 @@ The Husky `pre-push` hook runs the same checks as CI so PRs don't fail after ope
 
 You can run the full gate manually: `npm run pre-push`.
 
+### GitHub Actions (CI)
+
+To keep Actions usage low (free-tier friendly), **automatic CI runs only fast checks** on every pull request to `main`:
+
+- **Test Suite (Fast)** — Frontend lint, frontend unit+integration (Vitest), backend unit+integration (pytest). No E2E, no Docker, no audit.
+
+**Full validation is manual:** In the repo go to **Actions** → **Test Suite (Full)** → **Run workflow**. That runs E2E (Playwright), accessibility (axe), Docker build, and npm/pip audit. Run it when you want full confidence (e.g. before release or when fixing a tricky PR).
+
+Local **pre-push** still runs the full gate (lint, unit, backend, E2E, a11y) so you don’t open PRs that would fail a full run; CI just doesn’t run the heavy jobs on every push.
+
 ### Commit message format
 
 Use conventional commits with a scope:
