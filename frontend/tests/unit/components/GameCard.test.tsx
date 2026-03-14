@@ -59,6 +59,8 @@ function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
       hltb_main: null,
       hltb_extra: null,
       hltb_completionist: null,
+      igdb_enriched_at: null,
+      hltb_enriched_at: null,
     },
     ...overrides,
   }
@@ -113,9 +115,11 @@ describe("GameCard", () => {
     expect(screen.getByText("50%")).toBeInTheDocument()
   })
 
-  it("shows dash for games without achievements", () => {
-    render(<GameCard userGame={makeUserGame({ achievement_count: 0, achievement_unlocked: 0 })} />)
-    expect(screen.getByText("—")).toBeInTheDocument()
+  it("shows IGDB rating for games without achievements", () => {
+    const ug = makeUserGame({ achievement_count: 0, achievement_unlocked: 0 })
+    ug.game.igdb_rating = 85
+    render(<GameCard userGame={ug} />)
+    expect(screen.getByText("85/100")).toBeInTheDocument()
   })
 
   it("renders first two genres", () => {

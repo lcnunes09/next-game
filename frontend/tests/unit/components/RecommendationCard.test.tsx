@@ -62,6 +62,8 @@ function makeRec(overrides: Partial<Recommendation> = {}): Recommendation {
       hltb_main: 26.0,
       hltb_extra: 40.0,
       hltb_completionist: 55.0,
+      igdb_enriched_at: null,
+      hltb_enriched_at: null,
     },
     ...overrides,
   }

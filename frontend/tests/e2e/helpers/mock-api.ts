@@ -36,6 +36,8 @@ function mockGame(overrides: Partial<UserGame["game"]> = {}): UserGame["game"] {
     hltb_main: 26.0,
     hltb_extra: 40.5,
     hltb_completionist: 55.0,
+    igdb_enriched_at: null,
+    hltb_enriched_at: null,
     ...overrides,
   }
 }
