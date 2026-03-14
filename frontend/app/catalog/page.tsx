@@ -215,6 +215,7 @@ export default function CatalogPage() {
             <Input
               type="text"
               placeholder="Search catalog..."
+              aria-label="Search games in catalog"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="pl-10"

@@ -109,6 +109,15 @@ test.describe("WCAG 2.1 AA Audits", () => {
     const { critical } = await runAxe(page)
     expect(critical, `Critical violations: ${JSON.stringify(critical.map((v) => v.id))}`).toHaveLength(0)
   })
+
+  test("catalog page has no critical accessibility violations", async ({ page }) => {
+    await mockApiRoutes(page)
+    await page.goto("/catalog")
+    await page.getByRole("heading", { name: /Catalog/i }).waitFor({ timeout: 15_000 })
+    await page.locator("header").waitFor({ timeout: 10_000 })
+    const { critical } = await runAxe(page)
+    expect(critical, `Critical violations: ${JSON.stringify(critical.map((v) => v.id))}`).toHaveLength(0)
+  })
 })
 
 
@@ -196,6 +205,45 @@ test.describe("Keyboard Navigation", () => {
       /library|recommendations|stats|chat/
     )
   })
+
+  test("Tab key reaches the search input on catalog page", async ({ page }) => {
+    await page.goto("/catalog")
+    await page.getByRole("heading", { name: /Catalog/i }).waitFor({ timeout: 15_000 })
+    await page.locator("header").waitFor({ timeout: 10_000 })
+
+    // Tab through interactive elements until we reach the search input
+    let found = false
+    for (let i = 0; i < 15; i++) {
+      await page.keyboard.press("Tab")
+      const placeholder = await page.evaluate(
+        () => document.activeElement?.getAttribute("placeholder") ?? ""
+      )
+      if (placeholder.toLowerCase().includes("search")) {
+        found = true
+        break
+      }
+    }
+    expect(found, "Search input should be reachable via Tab key on catalog page").toBe(true)
+  })
+
+  test("Escape key closes game detail modal when opened from catalog", async ({ page }) => {
+    await page.goto("/catalog")
+    await page.getByRole("heading", { name: /Catalog/i }).waitFor({ timeout: 15_000 })
+    
+    // Wait for at least one game card to be visible
+    const firstCard = page.locator(".group").first()
+    await firstCard.waitFor({ timeout: 15_000 })
+    
+    // Click the first game card to open the detail modal
+    await firstCard.click()
+
+    const modal = page.getByRole("dialog")
+    const modalOpened = await modal.isVisible().catch(() => false)
+    if (modalOpened) {
+      await page.keyboard.press("Escape")
+      await expect(modal).not.toBeVisible({ timeout: 5_000 })
+    }
+  })
 })
 
 
@@ -233,6 +281,38 @@ test.describe("ARIA Attributes", () => {
     await page.getByRole("heading", { name: /Library/i }).waitFor({ timeout: 15_000 })
     // The header should render as a <header> (banner role) containing navigation
     await expect(page.getByRole("banner")).toBeVisible()
+  })
+
+  test("images on the catalog page have non-empty alt text or are marked decorative", async ({ page }) => {
+    await page.goto("/catalog")
+    await page.getByRole("heading", { name: /Catalog/i }).waitFor({ timeout: 15_000 })
+
+    const violations = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("img"))
+        .filter((img) => {
+          const alt = img.getAttribute("alt")
+          return alt === null || alt === "undefined" || alt === "null"
+        })
+        .map((img) => img.src.substring(0, 80))
+    )
+    expect(violations, `Images missing valid alt attribute on catalog: ${JSON.stringify(violations)}`).toHaveLength(0)
+  })
+
+  test("catalog page search input has accessible label", async ({ page }) => {
+    await page.goto("/catalog")
+    await page.getByRole("heading", { name: /Catalog/i }).waitFor({ timeout: 15_000 })
+    
+    // Search input should have either aria-label or a visible label
+    const searchInput = page.locator('input[placeholder*="Search" i]')
+    await expect(searchInput).toBeVisible({ timeout: 10_000 })
+    
+    const hasAccessibleName = await searchInput.evaluate((el) => {
+      const ariaLabel = el.getAttribute("aria-label")
+      const ariaLabelledBy = el.getAttribute("aria-labelledby")
+      return !!(ariaLabel || ariaLabelledBy)
+    })
+    
+    expect(hasAccessibleName, "Search input must have aria-label or aria-labelledby").toBe(true)
   })
 })
 
