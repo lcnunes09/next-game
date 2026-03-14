@@ -2,7 +2,7 @@
  * Unit tests for lib/statuses.ts
  *
  * Covers:
- * - STATUS_CONFIG contains all 5 statuses
+ * - STATUS_CONFIG contains all 6 statuses (including catalog)
  * - getStatusConfig returns correct config and falls back to backlog
  * - loadVisibleStatuses returns defaults when localStorage is empty
  * - loadVisibleStatuses returns saved data from localStorage
@@ -19,8 +19,8 @@ import {
 } from "@/lib/statuses"
 
 describe("STATUS_CONFIG", () => {
-  it("contains exactly 5 statuses", () => {
-    expect(STATUS_CONFIG).toHaveLength(5)
+  it("contains exactly 6 statuses", () => {
+    expect(STATUS_CONFIG).toHaveLength(6)
   })
 
   it("contains all required statuses", () => {
@@ -30,6 +30,7 @@ describe("STATUS_CONFIG", () => {
     expect(values).toContain("backlog")
     expect(values).toContain("paused")
     expect(values).toContain("abandoned")
+    expect(values).toContain("catalog")
   })
 
   it("each config has required fields", () => {
@@ -65,7 +66,7 @@ describe("loadVisibleStatuses", () => {
     localStorage.clear()
   })
 
-  it("returns all 5 statuses as default when localStorage is empty", () => {
+  it("returns all 5 library statuses as default when localStorage is empty", () => {
     const statuses = loadVisibleStatuses()
     expect(statuses).toHaveLength(5)
     expect(statuses).toContain("backlog")
@@ -73,6 +74,8 @@ describe("loadVisibleStatuses", () => {
     expect(statuses).toContain("played")
     expect(statuses).toContain("paused")
     expect(statuses).toContain("abandoned")
+    // catalog is not included in visible statuses by default (it's for catalog page only)
+    expect(statuses).not.toContain("catalog")
   })
 
   it("returns saved statuses from localStorage", () => {
@@ -84,7 +87,7 @@ describe("loadVisibleStatuses", () => {
   it("returns defaults when localStorage has corrupted JSON", () => {
     localStorage.setItem("ng_visible_statuses", "not-valid-json{{")
     const statuses = loadVisibleStatuses()
-    expect(statuses).toHaveLength(5)
+    expect(statuses).toHaveLength(5) // 5 library statuses (catalog not included)
   })
 })
 

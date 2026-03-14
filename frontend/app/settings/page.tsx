@@ -28,12 +28,94 @@ import type {
 } from "@/lib/api"
 import { getSession, clearSessionCache } from "@/lib/session"
 import { PerformancePanel } from "@/components/PerformancePanel"
+import { MasterDatabaseSection } from "@/components/MasterDatabaseSection"
 import type { UserGame, GameStatus } from "@/types"
 
 interface Session {
   steamId: string
   name: string
   avatar: string
+}
+
+// ── HLTB Enrichment section component ────────────────────────────────────────
+function HltbEnrichmentSection() {
+  const [status, setStatus] = useState<import("@/lib/api").HltbEnrichmentStatus | null>(null)
+  const [loading, setLoading] = useState(false)
+
+  // Poll while running
+  useEffect(() => {
+    if (status?.status !== "running") return
+    const id = setInterval(async () => {
+      const s = await import("@/lib/api").then(m => m.getHltbEnrichmentStatus()).catch(() => null)
+      if (s) setStatus(s)
+      if (s?.status !== "running") clearInterval(id)
+    }, 3000)
+    return () => clearInterval(id)
+  }, [status?.status])
+
+  // Load initial status
+  useEffect(() => {
+    import("@/lib/api").then(m => m.getHltbEnrichmentStatus()).then(setStatus).catch(() => {})
+  }, [])
+
+  async function handleEnrich() {
+    setLoading(true)
+    const res = await import("@/lib/api").then(m => m.triggerHltbEnrichment()).catch(() => null)
+    if (res) {
+      // Immediately poll for status
+      const s = await import("@/lib/api").then(m => m.getHltbEnrichmentStatus()).catch(() => null)
+      if (s) setStatus(s)
+    }
+    setLoading(false)
+  }
+
+  const pct = status?.total ? Math.round(((status.done ?? 0) / status.total) * 100) : 0
+
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="flex-1 min-w-0">
+        {status && (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 text-xs text-text-secondary flex-wrap">
+              {status.status === "running" && (
+                <><Loader2 className="h-3 w-3 animate-spin text-blue-400" />
+                Enriching {status.done}/{status.total} games ({pct}%)… {status.total_unenriched} total remaining</>
+              )}
+              {status.status === "complete" && (
+                <><CheckCircle2 className="h-3 w-3 text-green-400" />
+                All games have HLTB data — recommendations now show playtime estimates.</>
+              )}
+              {status.status === "idle" && status.total_unenriched > 0 && (
+                <><AlertTriangle className="h-3 w-3 text-amber-400" />
+                {status.total_unenriched} games need HLTB enrichment. Click <strong>Enrich HLTB</strong> to start (rate-limited, won&apos;t block the app).</>
+              )}
+            </div>
+            {status.status === "running" && (
+              <div className="h-1.5 w-full rounded-full bg-bg-elevated overflow-hidden">
+                <div
+                  className="h-full bg-blue-500 transition-all duration-500"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            )}
+            {status.message && status.status !== "running" && (
+              <p className="text-xs text-text-muted">{status.message}</p>
+            )}
+          </div>
+        )}
+      </div>
+      <Button
+        size="sm"
+        onClick={handleEnrich}
+        disabled={loading || status?.status === "running" || status?.total_unenriched === 0}
+        className="shrink-0"
+      >
+        {status?.status === "running"
+          ? <><Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />Enriching…</>
+          : "Enrich HLTB"}
+      </Button>
+    </div>
+  )
 }
 
 // ── Embed section component ───────────────────────────────────────────────────
@@ -128,7 +210,7 @@ export default function SettingsPage() {
   const [deleting, setDeleting] = useState(false)
   const [recalcResult, setRecalcResult] = useState<{ updated: number; total: number } | null>(null)
   const [recalculating, setRecalculating] = useState(false)
-  const [activeTab, setActiveTab] = useState<"profile" | "hidden" | "categories" | "performance" | "ai-dataset">("profile")
+  const [activeTab, setActiveTab] = useState<"profile" | "hidden" | "categories" | "performance" | "master-db" | "ai-dataset">("profile")
 
   // AI Dataset state
   const [datasetStats, setDatasetStats] = useState<DatasetStats | null>(null)
@@ -269,6 +351,7 @@ export default function SettingsPage() {
     { id: "hidden" as const, label: "Hidden Games" },
     { id: "categories" as const, label: "Categories" },
     { id: "performance" as const, label: "Performance" },
+    { id: "master-db" as const, label: "Master Database" },
     { id: "ai-dataset" as const, label: "AI Dataset" },
   ]
 
@@ -486,13 +569,15 @@ export default function SettingsPage() {
                       <p className="text-xs text-text-muted">{formatPlaytime(ug.playtime_minutes)} played</p>
                     </div>
 
-                    <button
-                      onClick={() => handleUnhide(ug.game.steam_appid)}
-                      className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:text-green-400 hover:bg-green-600/10 border border-bg-border transition-colors shrink-0"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      Unhide
-                    </button>
+                    {ug.game.steam_appid != null && (
+                      <button
+                        onClick={() => handleUnhide(ug.game.steam_appid!)}
+                        className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:text-green-400 hover:bg-green-600/10 border border-bg-border transition-colors shrink-0"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        Unhide
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -555,7 +640,27 @@ export default function SettingsPage() {
 
         {/* ── Performance ── */}
         {activeTab === "performance" && (
-          <PerformancePanel />
+          <div className="space-y-4">
+            <div className="rounded-lg border border-amber-600/20 bg-amber-600/5 px-4 py-3">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                <div className="text-sm text-amber-200/90">
+                  <p className="font-medium mb-1">Performance metrics are page-specific</p>
+                  <p className="text-xs text-amber-200/70">
+                    Metrics reflect the most recent page navigation. First-time API calls (uncached) 
+                    typically take 1-2s for stats/library endpoints due to database aggregations. 
+                    Subsequent calls use Redis caching and respond in &lt;100ms.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <PerformancePanel />
+          </div>
+        )}
+
+        {/* ── Master Database ── */}
+        {activeTab === "master-db" && (
+          <MasterDatabaseSection />
         )}
 
         {/* ── AI Dataset ── */}
@@ -600,25 +705,59 @@ export default function SettingsPage() {
 
             {/* Dataset overview */}
             <section className="rounded-xl border border-bg-border bg-bg-surface p-6">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="flex items-center gap-2 text-sm font-medium text-text-muted uppercase tracking-wide">
-                  <Database className="h-4 w-4" /> Dataset Coverage
-                </h2>
-                <Button variant="ghost" size="sm" onClick={() => getDatasetStats().then(setDatasetStats)}>
+              <div className="flex items-center justify-between mb-2">
+                <div>
+                  <h2 className="flex items-center gap-2 text-sm font-medium text-text-muted uppercase tracking-wide">
+                    <Database className="h-4 w-4" /> Steam Reviews Dataset
+                  </h2>
+                  <p className="text-xs text-text-muted mt-1">
+                    Community reviews used to train AI recommendations and explanations
+                  </p>
+                </div>
+                <Button 
+                  variant="ghost" 
+                  size="sm" 
+                  onClick={async () => {
+                    const freshStats = await getDatasetStats()
+                    setDatasetStats(freshStats)
+                  }}
+                >
                   <RefreshCw className="h-3.5 w-3.5" />
                 </Button>
               </div>
               {!datasetStats ? (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4">
                   {[...Array(4)].map((_, i) => <Skeleton key={i} className="h-16" />)}
                 </div>
               ) : (
                 <>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4 mt-4">
                     <StatCard label="Games covered" value={datasetStats.games_covered} color="purple" />
                     <StatCard label="Total reviews" value={datasetStats.total_reviews.toLocaleString()} color="green" />
                     <StatCard label="Training pairs" value={datasetStats.training_pairs.toLocaleString()} color="blue" />
                     <StatCard label="Positive reviews" value={`${datasetStats.positive_reviews.toLocaleString()} ✓`} color="yellow" />
+                  </div>
+                  <div className="mb-4">
+                    <div className="rounded-lg border border-bg-border bg-bg-elevated/30 p-3">
+                      <div className="text-xs text-text-muted mb-1">HLTB Enrichment (Catalog Games)</div>
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-lg font-orbitron text-cyan-400">
+                          {datasetStats.hltb_with_data.toLocaleString()}
+                        </span>
+                        <span className="text-xs text-text-muted">
+                          / {datasetStats.total_catalog_games.toLocaleString()} games
+                        </span>
+                      </div>
+                      <div className="mt-2 h-1 w-full rounded-full bg-bg-elevated overflow-hidden">
+                        <div 
+                          className="h-full bg-cyan-500 rounded-full transition-all duration-700"
+                          style={{ width: `${(datasetStats.hltb_with_data / datasetStats.total_catalog_games * 100).toFixed(1)}%` }}
+                        />
+                      </div>
+                      <p className="text-xs text-text-muted mt-2">
+                        {((datasetStats.hltb_with_data / datasetStats.total_catalog_games) * 100).toFixed(1)}% with data · {datasetStats.hltb_enriched_games.toLocaleString()} checked · auto-enriches when you open catalog games
+                      </p>
+                    </div>
                   </div>
                   <div className="flex gap-4 text-xs text-text-muted">
                     <span>Library: {datasetStats.library_reviews.toLocaleString()} reviews</span>
@@ -876,6 +1015,30 @@ export default function SettingsPage() {
                   ))}
                 </div>
               )}
+            </section>
+
+            {/* HLTB Enrichment */}
+            <section className="rounded-xl border border-bg-border bg-bg-surface p-6 space-y-4">
+              <h2 className="text-sm font-medium text-text-muted uppercase tracking-wide">HLTB Enrichment</h2>
+              <p className="text-xs text-text-muted leading-relaxed">
+                Fetches playtime estimates from HowLongToBeat.com for all games in the catalog.
+                <strong className="text-amber-400"> Rate-limited (1 game every 2 seconds)</strong> to avoid
+                blocking the application. Safe to run in the background while using the app.
+              </p>
+
+              <HltbEnrichmentSection />
+            </section>
+
+            {/* Embeddings */}
+            <section className="rounded-xl border border-bg-border bg-bg-surface p-6 space-y-4">
+              <h2 className="text-sm font-medium text-text-muted uppercase tracking-wide">Generate Embeddings</h2>
+              <p className="text-xs text-text-muted leading-relaxed">
+                Converts every review into a mathematical vector so the AI can find reviews
+                that match <em>your taste</em>, not just the most-upvoted ones. Run this after pulling
+                reviews to make AI insights significantly more personal.
+              </p>
+
+              <EmbedSection />
             </section>
 
             {/* Export */}

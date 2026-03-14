@@ -247,3 +247,31 @@ def make_user_game(
     db.commit()
     db.refresh(ug)
     return ug
+
+
+@pytest.fixture
+def redis_client():
+    """Mock Redis client for testing."""
+    from unittest.mock import MagicMock
+    mock_redis = MagicMock()
+    
+    # Store data in-memory dict for test isolation
+    _store = {}
+    
+    def mock_get(key):
+        value = _store.get(key)
+        return value.encode() if value else None
+    
+    def mock_setex(key, ttl, value):
+        _store[key] = value
+        return True
+    
+    def mock_delete(key):
+        _store.pop(key, None)
+        return True
+    
+    mock_redis.get.side_effect = mock_get
+    mock_redis.setex.side_effect = mock_setex
+    mock_redis.delete.side_effect = mock_delete
+    
+    return mock_redis

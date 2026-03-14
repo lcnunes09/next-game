@@ -234,7 +234,7 @@ Edit `.env` and fill in your credentials (see [Environment Variables](#environme
 docker compose up -d
 ```
 
-This starts: PostgreSQL · Redis · Ollama · FastAPI backend · Next.js frontend.
+This starts: PostgreSQL · Redis · Ollama · FastAPI backend · Next.js frontend. If you’ve pulled code changes and want the latest app in the containers, use `docker compose up -d --build` (same command, rebuilds images when needed).
 
 ### 3. Pull the LLM model
 
@@ -255,7 +255,21 @@ Visit [http://localhost:3000](http://localhost:3000) and sign in with Steam.
 
 On first login, your Steam library syncs automatically in the background. IGDB and HowLongToBeat enrichment runs as a background task after sync completes.
 
-### 5. Build the AI dataset (optional but recommended)
+### 5. Populate the Discover catalog (recommended)
+
+The **Discover** tab shows game recommendations from outside your library. To populate it:
+
+```bash
+# Ingest top 5000 games from IGDB (one-time, ~2 min)
+docker compose exec celery celery -A tasks.celery_app call tasks.sync_tasks.ingest_catalog_task
+
+# Enrich with HLTB times (runs automatically hourly, or trigger manually)
+docker compose exec celery celery -A tasks.celery_app call tasks.sync_tasks.enrich_hltb_task --kwargs='{"batch_size": 500}'
+```
+
+**Note**: HLTB enrichment is slow (~1-2 seconds per game). A batch of 500 games takes 10-15 minutes. The hourly scheduled task processes 100 games at a time.
+
+### 6. Build the AI dataset (optional but recommended)
 
 1. Go to **Settings → AI Dataset**
 2. Click **Pull Library** — fetches up to 25 reviews per game (incremental, skips already-covered games)
@@ -264,7 +278,64 @@ On first login, your Steam library syncs automatically in the background. IGDB a
 
 ---
 
-## Local Development (without Docker)
+## Local Development
+
+### Recommended: Hybrid mode (fast iteration)
+
+**Run the frontend locally with hot reload**, while keeping backend services in Docker. This gives you instant feedback on code changes without slow Docker rebuilds.
+
+#### 1. Start backend services in Docker
+
+```bash
+docker compose up -d backend celery celery-beat postgres redis ollama
+```
+
+This starts everything except the frontend.
+
+#### 2. Configure `.env` for local frontend
+
+Your `.env` should use `localhost` URLs (not Docker service names):
+
+```bash
+BACKEND_URL=http://localhost:8000
+DATABASE_URL=postgresql://nextgame:nextgame@localhost:5432/nextgame
+REDIS_URL=redis://localhost:6379/0
+OLLAMA_BASE_URL=http://localhost:11434
+```
+
+#### 3. Run the frontend locally
+
+```bash
+cd frontend
+npm install  # one-time, or when dependencies change
+npm run dev  # hot reload on http://localhost:3000
+```
+
+**Every file save auto-reloads in ~1 second.** No rebuild needed.
+
+#### 4. When to use full Docker vs local dev
+
+| Mode | Command | Use when |
+|---|---|---|
+| **Local dev** (recommended) | `npm run dev` in `frontend/` | Actively coding — instant hot reload |
+| **Full Docker** | `docker compose up -d` | Testing production build, deploying, or need exact prod replica |
+
+#### Troubleshooting local dev
+
+- **401 Unauthorized** 
+  - Delete `frontend/.env.local` if it exists — it overrides the root `.env` and causes auth mismatches
+  - The `npm run dev` script loads from the root `.env` automatically
+  - **After fixing**: Clear your browser cookies (`ng_session`) and log in again to get your real username
+- **Changes not showing?** Hard refresh: `Ctrl+Shift+R` (or `Cmd+Shift+R` on Mac)
+- **Build errors?** Clear Next.js cache: `rm -rf frontend/.next` then restart `npm run dev`
+- **Port conflict?** Stop the Docker frontend first: `docker compose stop frontend`
+- **Switching between Docker and local?** Clear your browser cookies (`ng_session`) and log in again
+
+---
+
+## Local Development (fully local, no Docker)
+
+If you prefer to run everything locally without Docker:
 
 ### Backend
 

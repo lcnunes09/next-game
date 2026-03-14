@@ -1,6 +1,6 @@
 export interface Game {
   id: number
-  steam_appid: number
+  steam_appid: number | null
   igdb_id: number | null
   name: string
   header_image: string | null
@@ -19,9 +19,11 @@ export interface Game {
   hltb_main: number | null
   hltb_extra: number | null
   hltb_completionist: number | null
+  igdb_enriched_at: string | null
+  hltb_enriched_at: string | null
 }
 
-export type GameStatus = "backlog" | "playing" | "played" | "paused" | "abandoned"
+export type GameStatus = "backlog" | "playing" | "played" | "paused" | "abandoned" | "catalog"
 export type SortBy = "playtime" | "name" | "rating" | "last_played"
 
 export interface UserGame {
@@ -102,6 +104,7 @@ export interface DiscoverItem {
   score: number
   als_score: number
   content_score: number
+  game?: Game | null
 }
 
 /** Pinned discover game (persisted in wishlist). */

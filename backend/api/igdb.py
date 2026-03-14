@@ -89,7 +89,9 @@ async def fetch_igdb_game(igdb_id: int) -> Optional[dict]:
           rating,
           rating_count,
           aggregated_rating,
-          first_release_date;
+          first_release_date,
+          category,
+          age_ratings.rating;
         where id = {igdb_id};
         limit 1;
         """,
@@ -115,7 +117,9 @@ async def search_igdb_by_name(name: str) -> Optional[dict]:
           rating,
           rating_count,
           aggregated_rating,
-          first_release_date;
+          first_release_date,
+          category,
+          age_ratings.rating;
         limit 1;
         """,
     )
@@ -142,6 +146,14 @@ def parse_igdb_data(igdb_data: dict) -> dict:
         from datetime import datetime
         release_year = datetime.utcfromtimestamp(release_ts).year
 
+    # Extract age ratings
+    age_ratings = []
+    for rating in igdb_data.get("age_ratings") or []:
+        if isinstance(rating, dict) and rating.get("rating"):
+            age_ratings.append(rating["rating"])
+        elif isinstance(rating, int):
+            age_ratings.append(rating)
+
     return {
         "igdb_id": igdb_data.get("id"),
         "description": igdb_data.get("summary"),
@@ -155,6 +167,8 @@ def parse_igdb_data(igdb_data: dict) -> dict:
         "igdb_rating": igdb_data.get("rating"),
         "igdb_rating_count": igdb_data.get("rating_count"),
         "igdb_aggregated_rating": igdb_data.get("aggregated_rating"),
+        "category": igdb_data.get("category"),
+        "age_ratings": age_ratings if age_ratings else None,
     }
 
 

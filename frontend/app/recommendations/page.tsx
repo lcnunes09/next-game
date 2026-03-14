@@ -1,14 +1,25 @@
 "use client"
 
 import { useState, useEffect, useRef } from "react"
-import { Sparkles, RefreshCw, MessageSquare, AlertCircle, CheckCircle2 } from "lucide-react"
+import { Sparkles, RefreshCw, MessageSquare, AlertCircle, CheckCircle2, BookOpen, Compass } from "lucide-react"
 import { NavBar } from "@/components/NavBar"
 import { RecommendationCard } from "@/components/RecommendationCard"
+import { DiscoverCard } from "@/components/DiscoverCard"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
-import type { Recommendation } from "@/types"
-import { getRecommendations, refreshRecommendations, getRefreshStatus, moodSearch } from "@/lib/api"
+import { cn } from "@/lib/utils"
+import type { Recommendation, DiscoverItem, WishlistItem } from "@/types"
+import {
+  getRecommendations,
+  refreshRecommendations,
+  refreshDiscover,
+  getRefreshStatus,
+  moodSearch,
+  getDiscoverRecommendations,
+  getWishlist,
+  enrichCatalogGame,
+} from "@/lib/api"
 import { getSession } from "@/lib/session"
 import { SimpleMarkdown } from "@/components/SimpleMarkdown"
 
@@ -24,7 +35,80 @@ export default function RecommendationsPage() {
   const [moodQuery, setMoodQuery] = useState("")
   const [moodResult, setMoodResult] = useState("")
   const [moodLoading, setMoodLoading] = useState(false)
+  const [activeTab, setActiveTab] = useState<"library" | "discover">("library")
+  const [discoverItems, setDiscoverItems] = useState<DiscoverItem[]>([])
+  const [wishlist, setWishlist] = useState<WishlistItem[]>([])
+  const [loadingDiscover, setLoadingDiscover] = useState(false)
+  const [discoverRefreshing, setDiscoverRefreshing] = useState(false)
+  const [enrichingHltb, setEnrichingHltb] = useState(false)
+  const [enrichingDiscoverHltb, setEnrichingDiscoverHltb] = useState(false)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  // Auto-enrich HLTB data for recommendations (non-blocking)
+  function enrichHltbForRecommendations(steamId: string, recommendations: Recommendation[]) {
+    const needsEnrichment = recommendations.filter(
+      (rec) => rec.game && !rec.game.hltb_enriched_at && rec.game.id
+    )
+    
+    if (needsEnrichment.length === 0) return
+    
+    // Run enrichment in background without blocking the UI
+    setTimeout(async () => {
+      setEnrichingHltb(true)
+      
+      // Enrich in batches to avoid overwhelming the API
+      for (const rec of needsEnrichment) {
+        try {
+          await enrichCatalogGame(steamId, rec.game!.id)
+        } catch {
+          // Silently fail for individual games
+        }
+      }
+      
+      // Refresh recommendations to show updated HLTB data
+      try {
+        const updated = await getRecommendations(steamId, 20)
+        setRecs(updated)
+      } catch {
+        // Silently fail refresh
+      } finally {
+        setEnrichingHltb(false)
+      }
+    }, 100) // Small delay to let UI render first
+  }
+
+  // Auto-enrich HLTB data for discover items (non-blocking)
+  function enrichHltbForDiscoverItems(steamId: string, items: DiscoverItem[]) {
+    const needsEnrichment = items.filter(
+      (item) => item.game && !item.game.hltb_enriched_at && item.game.id
+    )
+    
+    if (needsEnrichment.length === 0) return
+    
+    // Run enrichment in background without blocking the UI
+    setTimeout(async () => {
+      setEnrichingDiscoverHltb(true)
+      
+      // Enrich in batches
+      for (const item of needsEnrichment) {
+        try {
+          await enrichCatalogGame(steamId, item.game!.id)
+        } catch {
+          // Silently fail for individual games
+        }
+      }
+      
+      // Refresh discover items to show updated HLTB data
+      try {
+        const [updated] = await Promise.all([getDiscoverRecommendations(steamId, 20), getWishlist(steamId)])
+        setDiscoverItems(updated)
+      } catch {
+        // Silently fail refresh
+      } finally {
+        setEnrichingDiscoverHltb(false)
+      }
+    }, 100) // Small delay to let UI render first
+  }
 
   useEffect(() => {
     getSession().then(async (s) => {
@@ -37,6 +121,9 @@ export default function RecommendationsPage() {
       try {
         const existing = await getRecommendations(s.steamId, 20)
         setRecs(existing)
+        
+        // Auto-enrich HLTB data for recommendations without it
+        enrichHltbForRecommendations(s.steamId, existing)
       } catch {
         setRecs([])
       } finally {
@@ -60,6 +147,24 @@ export default function RecommendationsPage() {
   }, [])
 
   useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current) }, [])
+
+  useEffect(() => {
+    if (activeTab !== "discover" || !steamId) return
+    setLoadingDiscover(true)
+    Promise.all([getDiscoverRecommendations(steamId, 20), getWishlist(steamId)])
+      .then(([discover, list]) => {
+        setDiscoverItems(discover)
+        setWishlist(list)
+        
+        // Auto-enrich HLTB data for discover items without it
+        enrichHltbForDiscoverItems(steamId, discover)
+      })
+      .catch(() => {
+        setDiscoverItems([])
+        setWishlist([])
+      })
+      .finally(() => setLoadingDiscover(false))
+  }, [activeTab, steamId])
 
   function startPolling(id: string) {
     if (pollRef.current) clearInterval(pollRef.current)
@@ -86,7 +191,7 @@ export default function RecommendationsPage() {
         setRefreshing(false)
 
         if (fresh.length > 0) {
-          setBanner({ type: "success", message: `${fresh.length} recommendations generated from your backlog.` })
+          setBanner({ type: "success", message: `${fresh.length} recommendations generated from your backlog. Discover tab is updating in the background.` })
         } else if (igdb_enriched === 0) {
           setBanner({
             type: "error",
@@ -112,13 +217,50 @@ export default function RecommendationsPage() {
   async function handleRefresh() {
     if (!steamId || refreshing) return
     setRefreshing(true)
-    setBanner({ type: "info", message: "Starting… fetching metadata and building your recommendations." })
+    setBanner({ type: "info", message: "Refreshing library and discover recommendations…" })
+    
     try {
       await refreshRecommendations(steamId)
       startPolling(steamId)
+      try {
+        await refreshDiscover(steamId)
+        setDiscoverRefreshing(true)
+      } catch {
+        // Discover refresh is best-effort (e.g. Celery not running)
+        setBanner({ type: "warn", message: "Library refresh started. Discover refresh failed (Celery may not be running)." })
+      }
     } catch {
       setRefreshing(false)
       setBanner({ type: "error", message: "Couldn't start. Please try again." })
+    }
+  }
+
+  async function handleDiscoverRefresh() {
+    if (!steamId || discoverRefreshing) return
+    setDiscoverRefreshing(true)
+    try {
+      await refreshDiscover(steamId)
+      setBanner({ type: "info", message: "Discover catalog is refreshing in the background (1–2 min). Will auto-reload when complete." })
+      
+      // Poll and reload discover data after 2 minutes (enough time for catalog ingest + HLTB enrichment)
+      setTimeout(async () => {
+        try {
+          const [discover, list] = await Promise.all([
+            getDiscoverRecommendations(steamId, 20),
+            getWishlist(steamId)
+          ])
+          setDiscoverItems(discover)
+          setWishlist(list)
+          setBanner({ type: "success", message: "Discover catalog refreshed successfully!" })
+        } catch {
+          setBanner({ type: "warn", message: "Discover refresh completed, but couldn't reload data. Try refreshing the page." })
+        } finally {
+          setDiscoverRefreshing(false)
+        }
+      }, 120000) // 2 minutes
+    } catch {
+      setDiscoverRefreshing(false)
+      setBanner({ type: "error", message: "Couldn't start discover refresh. Check that Celery is running." })
     }
   }
 
@@ -170,6 +312,40 @@ export default function RecommendationsPage() {
           </Button>
         </div>
 
+        {/* Tabs: From your library | Discover (recommendations outside your library) */}
+        <div className="rounded-lg border border-bg-border bg-bg-elevated/50 p-1">
+          <div className="flex gap-1" role="tablist" aria-label="Recommendations scope">
+            <button
+              type="button"
+              onClick={() => setActiveTab("library")}
+              className={`flex items-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-colors ${
+                activeTab === "library"
+                  ? "bg-purple-600/20 text-purple-400"
+                  : "text-text-muted hover:bg-bg-border/50 hover:text-text-secondary"
+              }`}
+              aria-selected={activeTab === "library"}
+              role="tab"
+            >
+              <BookOpen className="h-4 w-4" />
+              From your library
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("discover")}
+              className={`flex items-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-colors ${
+                activeTab === "discover"
+                  ? "bg-purple-600/20 text-purple-400"
+                  : "text-text-muted hover:bg-bg-border/50 hover:text-text-secondary"
+              }`}
+              aria-selected={activeTab === "discover"}
+              role="tab"
+            >
+              <Compass className="h-4 w-4" />
+              Discover (outside your library)
+            </button>
+          </div>
+        </div>
+
         {/* Banner */}
         {banner && (
           <div className={`flex items-start gap-2.5 rounded-lg border px-4 py-3 text-sm ${bannerColors[banner.type]}`}>
@@ -181,6 +357,26 @@ export default function RecommendationsPage() {
               <span className="inline-block h-1.5 w-1.5 rounded-full bg-purple-400 animate-pulse mt-1.5 shrink-0" />
             )}
             <span>{banner.message}</span>
+          </div>
+        )}
+
+        {/* HLTB Enrichment indicator */}
+        {(enrichingHltb && activeTab === "library") || (enrichingDiscoverHltb && activeTab === "discover") ? (
+          <div className="flex items-start gap-2.5 rounded-lg border border-cyan-500/20 bg-cyan-500/10 px-4 py-3 text-sm text-cyan-300">
+            <BookOpen className="h-4 w-4 mt-0.5 shrink-0 animate-pulse" />
+            <span>
+              Enriching HLTB playtime data in background... Cards will update automatically when complete.
+            </span>
+          </div>
+        ) : null}
+
+        {/* Discover warning: not saved unless pinned/wishlist */}
+        {activeTab === "discover" && (
+          <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
+            <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+            <span>
+              Discover recommendations are not saved unless you add games to your wishlist. Use the heart on a card to pin it.
+            </span>
           </div>
         )}
 
@@ -219,30 +415,112 @@ export default function RecommendationsPage() {
           )}
         </div>
 
-        {/* Recs list */}
-        {loading ? (
-          <div className="space-y-3">
-            {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
-          </div>
-        ) : recs.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 text-center">
-            <Sparkles className="h-12 w-12 text-purple-500/40 mb-4" />
-            <h3 className="font-orbitron text-lg text-text-primary mb-2">No recommendations yet</h3>
-            <p className="text-text-muted text-sm max-w-sm mb-4">
-              Click the button below to find your best backlog picks based on what you&apos;ve already enjoyed.
-              The first run takes 30–60 seconds to fetch metadata.
-            </p>
-            <Button onClick={handleRefresh} disabled={refreshing}>
-              <Sparkles className="h-3.5 w-3.5 mr-2" />
-              {refreshing ? "Generating…" : "Generate Recommendations"}
-            </Button>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {recs.map((rec, i) => (
-              <RecommendationCard key={rec.id} rec={rec} steamId={steamId} index={i} />
-            ))}
-          </div>
+        {/* Recs list (Library tab) or Discover (Discover tab) */}
+        {activeTab === "library" && (
+          <>
+            {loading ? (
+              <div className="space-y-3">
+                {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
+              </div>
+            ) : recs.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-20 text-center">
+                <Sparkles className="h-12 w-12 text-purple-500/40 mb-4" />
+                <h3 className="font-orbitron text-lg text-text-primary mb-2">No recommendations yet</h3>
+                <p className="text-text-muted text-sm max-w-sm mb-4">
+                  Click the button below to find your best backlog picks based on what you&apos;ve already enjoyed.
+                  The first run takes 30–60 seconds to fetch metadata.
+                </p>
+                <Button onClick={handleRefresh} disabled={refreshing}>
+                  <Sparkles className="h-3.5 w-3.5 mr-2" />
+                  {refreshing ? "Generating…" : "Generate Recommendations"}
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {recs.map((rec, i) => (
+                  <RecommendationCard key={rec.id} rec={rec} steamId={steamId} index={i} />
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {activeTab === "discover" && (
+          <>
+            {loadingDiscover ? (
+              <div className="space-y-3">
+                {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
+              </div>
+            ) : (
+              <div className="space-y-6">
+                {wishlist.length > 0 && (
+                  <section>
+                    <h2 className="font-orbitron text-sm font-medium text-text-secondary mb-3">Your wishlist</h2>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {wishlist.map((w, i) => (
+                        <DiscoverCard
+                          key={w.game_id}
+                          item={{
+                            game_id: w.game_id,
+                            steam_appid: w.steam_appid,
+                            name: w.name,
+                            header_image: w.header_image,
+                            score: 0,
+                            als_score: 0,
+                            content_score: 0,
+                          }}
+                          steamId={steamId}
+                          index={i}
+                          isInWishlist
+                          onWishlistChange={() => {
+                            getWishlist(steamId).then(setWishlist).catch(() => {})
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )}
+                <section>
+                  <div className="flex items-center justify-between mb-3">
+                    <h2 className="font-orbitron text-sm font-medium text-text-secondary">
+                      Games you might like (not in your library)
+                    </h2>
+                    <Button
+                      onClick={handleDiscoverRefresh}
+                      disabled={discoverRefreshing}
+                      variant="outline"
+                      size="sm"
+                      className="text-xs"
+                    >
+                      <RefreshCw className={cn("h-3 w-3 mr-1.5", discoverRefreshing && "animate-spin")} />
+                      {discoverRefreshing ? "Refreshing…" : "Refresh Catalog"}
+                    </Button>
+                  </div>
+                  {discoverItems.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-12 text-center rounded-xl border border-bg-border bg-bg-card">
+                      <Compass className="h-10 w-10 text-purple-500/40 mb-3" />
+                      <p className="text-text-muted text-sm">No discover recommendations right now. Try again later.</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {discoverItems.map((item, i) => (
+                        <DiscoverCard
+                          key={item.game_id}
+                          item={item}
+                          steamId={steamId}
+                          index={i}
+                          isInWishlist={wishlist.some((w) => w.game_id === item.game_id)}
+                          onWishlistChange={() => {
+                            getWishlist(steamId).then(setWishlist).catch(() => {})
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
+          </>
         )}
       </main>
     </>

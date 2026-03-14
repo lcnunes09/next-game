@@ -29,4 +29,11 @@ EOF
 # Run all pending migrations (idempotent — skips already-applied ones)
 alembic upgrade head
 
-exec uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+# Use --reload only in development (when ENVIRONMENT=development)
+# For Docker, reload is unnecessary since code changes require container rebuild
+# Use multiple workers to prevent one blocking request from freezing the entire backend
+if [ "$ENVIRONMENT" = "development" ]; then
+  exec uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+else
+  exec uvicorn main:app --host 0.0.0.0 --port 8000 --workers 4
+fi

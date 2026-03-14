@@ -11,9 +11,11 @@ interface GameCardProps {
   onClick?: () => void
   steamId?: string
   onFavoriteToggle?: (updated: UserGame) => void
+  hideBadge?: boolean
+  usePortraitCover?: boolean
 }
 
-export function GameCard({ userGame, onClick, steamId, onFavoriteToggle }: GameCardProps) {
+export function GameCard({ userGame, onClick, steamId, onFavoriteToggle, hideBadge, usePortraitCover }: GameCardProps) {
   const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite } = userGame
 
   const achievementPct = achievement_count > 0
@@ -22,7 +24,7 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle }: GameC
 
   async function handleFavorite(e: React.MouseEvent) {
     e.stopPropagation()
-    if (!steamId || !onFavoriteToggle) return
+    if (!steamId || !onFavoriteToggle || game.steam_appid == null) return
     try {
       const { updateUserGame } = await import("@/lib/api")
       const updated = await updateUserGame(steamId, game.steam_appid, { is_favorite: !is_favorite })
@@ -43,7 +45,7 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle }: GameC
       )}
     >
       {/* Cover image */}
-      <div className="relative aspect-[460/215] w-full overflow-hidden bg-bg-elevated">
+      <div className={`relative w-full overflow-hidden bg-bg-elevated ${usePortraitCover ? "aspect-3/4" : "aspect-460/215"}`}>
         {game.header_image ? (
           <Image
             src={game.header_image}
@@ -55,7 +57,7 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle }: GameC
             unoptimized
           />
         ) : (
-          <div className="absolute inset-0 bg-gradient-to-br from-purple-900/30 via-bg-elevated to-bg-elevated flex flex-col items-center justify-center gap-1">
+          <div className="absolute inset-0 bg-linear-to-br from-purple-900/30 via-bg-elevated to-bg-elevated flex flex-col items-center justify-center gap-1">
             <span className="text-3xl opacity-40">🎮</span>
             <span className="text-[10px] text-text-muted opacity-60 px-2 text-center line-clamp-2">{game.name}</span>
           </div>
@@ -100,12 +102,14 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle }: GameC
           <h2 title={game.name} className="line-clamp-1 text-sm font-medium text-text-primary group-hover:text-purple-300 transition-colors">
             {game.name}
           </h2>
-          <Badge
-            variant={status as "played" | "playing" | "backlog" | "paused" | "abandoned"}
-            className="text-xs shrink-0"
-          >
-            {getStatusLabel(status)}
-          </Badge>
+          {!hideBadge && (
+            <Badge
+              variant={status as "played" | "playing" | "backlog" | "paused" | "abandoned" | "catalog"}
+              className="text-xs shrink-0"
+            >
+              {getStatusLabel(status)}
+            </Badge>
+          )}
         </div>
 
         {/* Genres */}
@@ -121,10 +125,12 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle }: GameC
 
         {/* Stats row */}
         <div className="mt-auto flex items-center gap-3 text-xs text-text-muted">
-          <span className="flex items-center gap-1">
-            <Clock className="h-3 w-3" />
-            {formatPlaytime(playtime_minutes)}
-          </span>
+          {playtime_minutes > 0 && (
+            <span className="flex items-center gap-1">
+              <Clock className="h-3 w-3" />
+              {formatPlaytime(playtime_minutes)}
+            </span>
+          )}
 
           {game.hltb_main && (
             <span className="flex items-center gap-1 text-green-500">
@@ -137,21 +143,19 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle }: GameC
               <Trophy className="h-3 w-3 text-yellow-500/60" />
               {achievementPct}%
             </span>
-          ) : (
-            <span
-              className="flex items-center gap-1 ml-auto opacity-25"
-              title="No Steam achievements"
-            >
-              <Trophy className="h-3 w-3" />—
+          ) : game.igdb_rating ? (
+            <span className="flex items-center gap-1 ml-auto" title="IGDB Rating">
+              <Star className="h-3 w-3 text-yellow-500/60" />
+              {Math.round(game.igdb_rating)}/100
             </span>
-          )}
+          ) : null}
         </div>
 
         {/* Achievement bar — only for games that have achievements */}
         {achievement_count > 0 && (
           <div className="h-0.5 w-full rounded-full bg-bg-elevated overflow-hidden">
             <div
-              className="h-full bg-gradient-to-r from-purple-600 to-green-500 rounded-full transition-all duration-700"
+              className="h-full bg-linear-to-r from-purple-600 to-green-500 rounded-full transition-all duration-700"
               style={{ width: `${achievementPct}%` }}
             />
           </div>

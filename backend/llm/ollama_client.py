@@ -114,19 +114,24 @@ def generate_explanation(
         except Exception:
             pass
 
+    # If game has no metadata, we can't make a quality recommendation
+    if not game_info:
+        return f"{game_name} appears in your recommendations, but lacks detailed metadata for a personalized explanation. Consider checking reviews or gameplay videos to see if it matches your interests."
+    
     prompt = f"""Player profile (ONLY use these facts — do NOT invent reasons, emotions, or assumptions):
 {profile}
 
 Game to explain: {game_name}
 {chr(10).join(game_info)}{review_block}
 
-Task: Write 2-3 sentences explaining why this game is a good fit for this specific player.
+Task: Write 2-3 sentences explaining why this game is a good fit for this specific player based on CONCRETE OVERLAPS.
 Rules:
-- Ground your explanation in the player's actual playtime data, favorites, and what players say above
+- Find SPECIFIC shared elements between the recommended game and the player's favorites (same genres, themes, developers, or gameplay modes)
 - ONLY reference games listed in the player profile — do not invent or mention any other titles
-- If review quotes support the match, reference what actual players experienced (not what you assume)
-- Do NOT assume WHY they set aside a game — just note the rating if given
+- If review quotes support the match, reference what actual players experienced (not generic assumptions)
+- Do NOT make generic statements like "you enjoy RPGs" without showing HOW this game's RPG elements match their specific favorites
 - Be direct and specific — no filler phrases like "you might find" or "I think you'll enjoy"
+- If the game doesn't clearly match their profile, say so honestly rather than forcing a connection
 - Vary the opener (don't start with the game name)"""
 
     try:

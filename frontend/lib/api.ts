@@ -100,6 +100,13 @@ export function getDiscoverRecommendations(steamId: string, limit = 20): Promise
   return apiFetch<DiscoverItem[]>(`/api/recommendations/${steamId}/discover?limit=${limit}`)
 }
 
+export function refreshDiscover(steamId: string): Promise<{ status: string; message: string }> {
+  return apiFetch<{ status: string; message: string }>(
+    `/api/recommendations/${steamId}/discover/refresh`,
+    { method: "POST" }
+  )
+}
+
 export function getWishlist(steamId: string): Promise<WishlistItem[]> {
   return apiFetch<WishlistItem[]>(`/api/recommendations/${steamId}/discover/wishlist`)
 }
@@ -132,6 +139,15 @@ export function getExplanation(
   forceRefresh = false
 ): Promise<{ explanation: string; steam_appid: number }> {
   const url = `/api/recommendations/${steamId}/${appId}/explanation${forceRefresh ? "?refresh=1" : ""}`
+  return apiFetch(url)
+}
+
+export function getDiscoverExplanation(
+  steamId: string,
+  gameId: number,
+  forceRefresh = false
+): Promise<{ explanation: string; game_id: number }> {
+  const url = `/api/recommendations/${steamId}/discover/explanation/${gameId}${forceRefresh ? "?refresh=1" : ""}`
   return apiFetch(url)
 }
 
@@ -195,6 +211,9 @@ export interface DatasetStats {
   training_pairs: number
   positive_reviews: number
   negative_reviews: number
+  total_catalog_games: number
+  hltb_enriched_games: number
+  hltb_with_data: number
 }
 
 export interface PullLogEntry {
@@ -273,3 +292,60 @@ export const triggerEmbed = (): Promise<EmbedStatus> =>
 
 export const getEmbedStatus = (): Promise<EmbedStatus> =>
   apiFetch("/api/dataset/embed-status")
+
+export interface HltbEnrichmentStatus {
+  status: "idle" | "running" | "complete"
+  done?: number
+  total?: number
+  task_id?: string
+  total_unenriched: number
+  message?: string
+}
+
+export const getHltbEnrichmentStatus = (): Promise<HltbEnrichmentStatus> =>
+  apiFetch("/api/dataset/hltb-enrichment-status")
+
+export const triggerHltbEnrichment = (): Promise<{ status: string }> =>
+  apiFetch("/api/dataset/enrich-hltb", { method: "POST" })
+
+// ── Master Database ───────────────────────────────────────────────────────────
+
+export interface MasterDbProgress {
+  current_batch: number
+  total_batches: number
+  games_ingested: number
+  percentage: number
+}
+
+export interface MasterDbStatus {
+  total_games: number
+  status: "idle" | "in_progress" | "complete" | "failed" | "unknown"
+  progress: MasterDbProgress | null
+}
+
+export const getMasterDbStatus = (): Promise<MasterDbStatus> =>
+  apiFetch("/api/master-db/status")
+
+export const startMasterDbIngestion = (): Promise<{ status: string; task_id?: string; message: string }> =>
+  apiFetch("/api/master-db/start", { method: "POST" })
+
+export const cancelMasterDbIngestion = (): Promise<{ status: string; message: string }> =>
+  apiFetch("/api/master-db/cancel", { method: "POST" })
+
+// ── Catalog ───────────────────────────────────────────────────────────────────
+
+export const getCatalogGames = (
+  steamId: string, 
+  opts: { search?: string; limit?: number; offset?: number } = {}
+): Promise<UserGame[]> => {
+  const params = new URLSearchParams()
+  if (opts.search) params.set("search", opts.search)
+  if (opts.limit) params.set("limit", String(opts.limit))
+  if (opts.offset) params.set("offset", String(opts.offset))
+  const qs = params.toString()
+  return apiFetch<UserGame[]>(`/api/catalog/${steamId}${qs ? `?${qs}` : ""}`)
+}
+
+export const enrichCatalogGame = (steamId: string, gameId: number): Promise<{ status: string; game_id: number }> => {
+  return apiFetch(`/api/catalog/${steamId}/enrich/${gameId}`, { method: "POST" })
+}

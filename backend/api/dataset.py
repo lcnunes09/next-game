@@ -202,7 +202,7 @@ def _expand_bg(limit: int):
 
         for appid, name in to_fetch:
             try:
-                reviews = asyncio.run(fetch_reviews(appid, num=20))
+                reviews = asyncio.run(fetch_reviews(appid, num=25))
                 if reviews:
                     game = db.query(Game).filter(Game.steam_appid == appid).first()
                     _save_reviews(db, appid, name, reviews, "expanded", game)
@@ -314,6 +314,15 @@ def dataset_stats(db: Session = Depends(get_db)):
         GameReview.source == "library"
     ).scalar() or 0
 
+    # HLTB enrichment stats
+    total_catalog_games = db.query(func.count(Game.id)).scalar() or 0
+    hltb_enriched_games = db.query(func.count(Game.id)).filter(Game.hltb_enriched_at.isnot(None)).scalar() or 0
+    # Count games with actual HLTB data (not just checked)
+    hltb_with_data = db.query(func.count(Game.id)).filter(
+        Game.hltb_enriched_at.isnot(None),
+        (Game.hltb_main.isnot(None) | Game.hltb_extra.isnot(None) | Game.hltb_completionist.isnot(None))
+    ).scalar() or 0
+    
     return {
         "total_reviews": total_reviews,
         "library_reviews": library_reviews,
@@ -324,6 +333,9 @@ def dataset_stats(db: Session = Depends(get_db)):
         "training_pairs": training_pairs,
         "positive_reviews": positive_reviews,
         "negative_reviews": total_reviews - positive_reviews,
+        "total_catalog_games": total_catalog_games,
+        "hltb_enriched_games": hltb_enriched_games,
+        "hltb_with_data": hltb_with_data,
     }
 
 
@@ -468,12 +480,17 @@ def _embed_reviews_bg():
 # ── Model status ─────────────────────────────────────────────────────────────
 
 @router.get("/model-status")
-def model_status():
+async def model_status():
     """Return info about the configured Ollama model and whether it's downloaded."""
     try:
-        import ollama
-        client = ollama.Client(host=settings.ollama_base_url)
-        models_resp = client.list()
+        import httpx
+        
+        # Use async httpx with a 5-second timeout instead of blocking ollama client
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(f"{settings.ollama_base_url}/api/tags")
+            resp.raise_for_status()
+            models_resp = resp.json()
+        
         available = {m["model"]: m for m in models_resp.get("models", [])}
 
         configured = settings.ollama_model
@@ -497,10 +514,75 @@ def model_status():
         else:
             return {
                 "configured": configured,
-                "active": "mistral:7b",  # fallback
+                "active": "mistral:7b",
                 "downloaded": False,
                 "status": "downloading",
                 "note": f"{configured} is still downloading. Using mistral:7b as fallback.",
             }
+    except httpx.TimeoutException:
+        return {"configured": settings.ollama_model, "status": "timeout", "error": "Ollama request timed out after 5s"}
     except Exception as exc:
         return {"configured": settings.ollama_model, "status": "unreachable", "error": str(exc)}
+
+
+# ── HLTB Enrichment ──────────────────────────────────────────────────────────
+
+@router.post("/enrich-hltb")
+def trigger_hltb_enrichment(background_tasks: BackgroundTasks, batch_size: int = Query(100, le=500)):
+    """
+    Manually trigger HLTB enrichment task. Processes games in batches with rate limiting.
+    Default batch: 100 games (takes ~3-4 minutes with 2s delay between games).
+    """
+    try:
+        from tasks.sync_tasks import enrich_hltb_task
+        enrich_hltb_task.delay(batch_size=batch_size)
+        return {"status": "queued", "message": f"HLTB enrichment queued (batch size: {batch_size})"}
+    except Exception as e:
+        logger.warning("Failed to queue HLTB enrichment: %s", e)
+        raise HTTPException(status_code=503, detail="Could not queue enrichment. Is Celery running?")
+
+
+@router.get("/hltb-enrichment-status")
+def hltb_enrichment_status(db: Session = Depends(get_db)):
+    """
+    Return HLTB enrichment progress: total unenriched, currently processing, and task ID.
+    Uses Redis to track real-time progress from the Celery task.
+    """
+    import redis
+    
+    # Get total unenriched count
+    total_unenriched = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).count()
+    
+    # Check Redis for active task progress
+    try:
+        redis_client = redis.from_url(settings.redis_url)
+        progress_data = redis_client.get("hltb_enrichment_progress")
+        
+        if progress_data:
+            # Format: "done:total:task_id"
+            parts = progress_data.decode().split(":")
+            if len(parts) == 3:
+                done, batch_total, task_id = parts
+                return {
+                    "status": "running",
+                    "done": int(done),
+                    "total": int(batch_total),
+                    "task_id": task_id,
+                    "total_unenriched": total_unenriched,
+                }
+    except Exception:
+        pass
+    
+    # No active task
+    if total_unenriched > 0:
+        return {
+            "status": "idle",
+            "total_unenriched": total_unenriched,
+            "message": f"{total_unenriched} games need HLTB enrichment. Click 'Enrich HLTB' to start."
+        }
+    else:
+        return {
+            "status": "complete",
+            "total_unenriched": 0,
+            "message": "All games have HLTB data."
+        }

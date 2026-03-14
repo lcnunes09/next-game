@@ -1,13 +1,27 @@
 "use client"
 
 import Image from "next/image"
+import { useState, useRef, useEffect } from "react"
 import { motion } from "framer-motion"
-import { Sparkles, ExternalLink, Heart } from "lucide-react"
+import {
+  Sparkles,
+  ChevronDown,
+  BookOpen,
+  Map,
+  Trophy,
+  Star,
+  ExternalLink,
+  RefreshCw,
+  Info,
+  Heart,
+  Gamepad2,
+} from "lucide-react"
 import { Progress } from "@/components/ui/progress"
 import { Button } from "@/components/ui/button"
-import { addToWishlist, removeFromWishlist } from "@/lib/api"
-import { cn, scoreToPercent } from "@/lib/utils"
+import { addToWishlist, removeFromWishlist, getDiscoverExplanation } from "@/lib/api"
+import { cn, formatHltb, scoreToPercent, genreColors } from "@/lib/utils"
 import type { DiscoverItem as DiscoverItemType } from "@/types"
+import { SimpleMarkdown } from "@/components/SimpleMarkdown"
 
 interface DiscoverCardProps {
   item: DiscoverItemType
@@ -17,6 +31,39 @@ interface DiscoverCardProps {
   onWishlistChange?: () => void
 }
 
+function InfoTooltip({ children }: { children: React.ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function close(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener("mousedown", close)
+    return () => document.removeEventListener("mousedown", close)
+  }, [open])
+
+  return (
+    <div className="relative inline-flex" ref={ref}>
+      <button
+        type="button"
+        aria-label="More information"
+        onClick={() => setOpen((v) => !v)}
+        className="text-text-muted hover:text-purple-400 transition-colors"
+      >
+        <Info className="h-3 w-3" />
+      </button>
+      {open && (
+        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-56 rounded-lg border border-bg-border bg-bg-elevated p-2.5 text-xs text-text-secondary shadow-xl z-200">
+          {children}
+          <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-px border-4 border-transparent border-t-bg-border" />
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function DiscoverCard({
   item,
   steamId,
@@ -24,8 +71,34 @@ export function DiscoverCard({
   isInWishlist = false,
   onWishlistChange,
 }: DiscoverCardProps) {
+  const [expanded, setExpanded] = useState(false)
+  const [explanation, setExplanation] = useState("")
+  const [loadingExplanation, setLoadingExplanation] = useState(false)
+
+  const game = item.game
   const matchPct = scoreToPercent(item.score)
-  const displayName = item.name ?? `Game ${item.game_id}`
+  const displayName = item.name ?? game?.name ?? `Game ${item.game_id}`
+  const headerImage = item.header_image ?? game?.header_image
+  const steamAppid = item.steam_appid ?? game?.steam_appid ?? null
+  const igdbId = game?.igdb_id ?? null
+
+  async function loadExplanation(forceRefresh = false) {
+    if (explanation && !forceRefresh) {
+      setExpanded((v) => !v)
+      return
+    }
+    setExpanded(true)
+    setLoadingExplanation(true)
+    if (forceRefresh) setExplanation("")
+    try {
+      const data = await getDiscoverExplanation(steamId, item.game_id, forceRefresh)
+      setExplanation(data.explanation)
+    } catch {
+      setExplanation("Unable to generate explanation right now.")
+    } finally {
+      setLoadingExplanation(false)
+    }
+  }
 
   async function handleWishlistToggle() {
     if (!onWishlistChange) return
@@ -54,13 +127,14 @@ export function DiscoverCard({
       <div className="flex gap-4 p-4">
         {/* Cover */}
         <div className="relative h-24 w-40 shrink-0 overflow-hidden rounded-lg bg-bg-elevated">
-          {item.header_image ? (
+          {headerImage ? (
             <Image
-              src={item.header_image}
+              src={headerImage}
               alt={displayName}
               fill
               className="object-cover"
               unoptimized
+              priority={index !== undefined && index < 6}
             />
           ) : (
             <div className="absolute inset-0 flex items-center justify-center text-2xl">🎮</div>
@@ -70,25 +144,41 @@ export function DiscoverCard({
         {/* Info */}
         <div className="flex flex-1 flex-col gap-2 min-w-0">
           <div className="flex items-start justify-between gap-2">
-            <h3 className="font-medium text-text-primary truncate" title={displayName}>
-              {displayName}
-            </h3>
+            <div>
+              <h3 className="font-medium text-text-primary truncate" title={displayName}>
+                {displayName}
+              </h3>
+              {game?.developer && (
+                <p className="text-xs text-text-muted">{game.developer}</p>
+              )}
+            </div>
             <div className="flex items-center gap-1 shrink-0">
-              {item.steam_appid != null ? (
+              {/* Platform / store links: Steam, IGDB (no "Not on Steam" text) */}
+              {steamAppid != null && (
                 <a
-                  href={`https://store.steampowered.com/app/${item.steam_appid}`}
+                  href={`https://store.steampowered.com/app/${steamAppid}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={`View ${displayName} on Steam`}
-                  className="text-text-muted hover:text-purple-400 transition-colors"
+                  className="text-text-muted hover:text-[#c7d5e0] transition-colors"
+                  title="Steam"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <ExternalLink className="h-4 w-4" />
                 </a>
-              ) : (
-                <span className="text-xs text-text-muted" title="Not available on Steam">
-                  Not on Steam
-                </span>
+              )}
+              {igdbId != null && (
+                <a
+                  href={`https://www.igdb.com/games/${(game?.name ?? "").toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "") || igdbId}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`View ${displayName} on IGDB`}
+                  className="text-text-muted hover:text-purple-400 transition-colors"
+                  title="IGDB"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <Gamepad2 className="h-4 w-4" />
+                </a>
               )}
               {onWishlistChange && (
                 <Button
@@ -106,14 +196,102 @@ export function DiscoverCard({
             </div>
           </div>
 
+          {/* Genres */}
+          {game?.genres && game.genres.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {game.genres.slice(0, 3).map((g) => (
+                <span key={g} className={cn("rounded-full border px-2 py-0.5 text-xs", genreColors(g))}>
+                  {g}
+                </span>
+              ))}
+            </div>
+          )}
+
           {/* Match row */}
           <div className="flex items-center gap-1.5 text-xs">
             <Sparkles className="h-3 w-3 text-purple-400 shrink-0" />
             <span className="text-text-muted">Match</span>
+            <InfoTooltip>
+              <p className="font-medium text-text-primary mb-1">How Match is calculated</p>
+              <p>Looks at this game&apos;s genres, themes, and play style, then compares them to your most-played games. Higher % means it plays more like games you&apos;ve already put hours into.</p>
+            </InfoTooltip>
             <Progress value={matchPct} color="purple" className="flex-1 max-w-[80px]" aria-label={`Match: ${matchPct}%`} />
             <span className="font-medium text-purple-300">{matchPct}%</span>
           </div>
+
+          {/* HLTB + IGDB row */}
+          {((game?.hltb_main ?? game?.hltb_extra ?? game?.hltb_completionist) != null || game?.igdb_rating != null) && (
+            <div className="flex items-center gap-3 text-xs flex-wrap">
+              {game?.hltb_main != null && game.hltb_main > 0 && (
+                <span className="flex items-center gap-1 text-text-muted" title="Main story (HowLongToBeat)">
+                  <BookOpen className="h-3 w-3 text-blue-400/80" />
+                  <span className="text-text-muted text-[10px] uppercase tracking-wide">Story</span>
+                  <span>{formatHltb(game.hltb_main)}</span>
+                </span>
+              )}
+              {game?.hltb_extra != null && game.hltb_extra > 0 && (
+                <span className="flex items-center gap-1 text-text-muted" title="Main + extras (HowLongToBeat)">
+                  <Map className="h-3 w-3 text-teal-400/80" />
+                  <span className="text-text-muted text-[10px] uppercase tracking-wide">Extra</span>
+                  <span>{formatHltb(game.hltb_extra)}</span>
+                </span>
+              )}
+              {game?.hltb_completionist != null && game.hltb_completionist > 0 && (
+                <span className="flex items-center gap-1 text-text-muted" title="100% / completionist (HowLongToBeat)">
+                  <Trophy className="h-3 w-3 text-amber-400/80" />
+                  <span className="text-text-muted text-[10px] uppercase tracking-wide">100%</span>
+                  <span>{formatHltb(game.hltb_completionist)}</span>
+                </span>
+              )}
+              {game?.igdb_rating != null && (
+                <span className="flex items-center gap-1 text-text-muted ml-auto">
+                  <Star className="h-3 w-3 text-yellow-500/70" />
+                  <span>{Math.round(game.igdb_rating)}</span>
+                  <InfoTooltip>
+                    <p className="font-medium text-text-primary mb-1">IGDB Community Score</p>
+                    <p>Score out of 100 from IGDB (Internet Game Database), based on community ratings. 70+ is generally well-received; 85+ is considered excellent.</p>
+                  </InfoTooltip>
+                </span>
+              )}
+            </div>
+          )}
         </div>
+      </div>
+
+      {/* Explanation toggle */}
+      <div className="border-t border-bg-border">
+        <button
+          onClick={() => loadExplanation(false)}
+          className="flex w-full items-center justify-between px-4 py-2 text-xs text-text-muted hover:text-text-secondary transition-colors"
+        >
+          <span className="flex items-center gap-1.5">
+            <Sparkles className="h-3 w-3 text-purple-500" />
+            {expanded ? "Hide AI insight" : "Why you'd like this"}
+          </span>
+          <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", expanded && "rotate-180")} />
+        </button>
+
+        {expanded && (
+          <div className="px-4 pb-4 space-y-2">
+            {loadingExplanation ? (
+              <div className="flex items-center gap-2 text-xs text-text-muted">
+                <span className="inline-block h-3 w-3 rounded-full border-2 border-purple-500 border-t-transparent animate-spin" />
+                Generating personalised insight…
+              </div>
+            ) : (
+              <>
+                <SimpleMarkdown text={explanation} />
+                <button
+                  onClick={() => loadExplanation(true)}
+                  className="text-xs text-text-muted hover:text-purple-400 transition-colors flex items-center gap-1"
+                >
+                  <RefreshCw className="h-2.5 w-2.5" />
+                  Regenerate
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </div>
     </motion.div>
   )

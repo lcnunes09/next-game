@@ -66,7 +66,7 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
   }
 
   async function handleSave() {
-    if (!userGame) return
+    if (!userGame || game.steam_appid == null) return
     setSaving(true)
     try {
       const updated = await updateUserGame(steamId, game.steam_appid, {
@@ -82,7 +82,7 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
   }
 
   async function toggleHidden() {
-    if (!userGame) return
+    if (!userGame || game.steam_appid == null) return
     setSaving(true)
     try {
       const updated = await updateUserGame(steamId, game.steam_appid, {
@@ -196,20 +196,24 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
               )}
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {STATUS_CONFIG.map(({ value, label, modalClass }) => (
-                <button
-                  key={value}
-                  onClick={() => handleStatusClick(value)}
-                  className={cn(
-                    "rounded-lg px-3 py-1.5 text-sm font-medium transition-all duration-150 border",
-                    localStatus === value
-                      ? cn(modalClass, "border-transparent ring-2 ring-offset-1 ring-offset-bg-card ring-current/30")
-                      : "text-text-muted border-bg-border hover:text-text-secondary hover:border-bg-elevated bg-bg-elevated/50"
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
+              {STATUS_CONFIG.map(({ value, label, modalClass }) => {
+                const isSelected = localStatus === value
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => handleStatusClick(value)}
+                    className={cn(
+                      "rounded-lg px-3 py-1.5 text-sm font-medium transition-all duration-300 relative focus:outline-none",
+                      isSelected
+                        ? cn(modalClass, "border border-current/60 ring-2 ring-offset-2 ring-offset-bg-card ring-current/70 shadow-lg")
+                        : "text-text-muted border border-transparent bg-bg-elevated/20 hover:bg-bg-elevated hover:text-text-primary hover:border-transparent hover:shadow-lg"
+                    )}
+                  >
+                    {label}
+                  </button>
+                )
+              })}
             </div>
             {!statusLocked && (
               <p className="mt-1.5 text-xs text-text-muted">

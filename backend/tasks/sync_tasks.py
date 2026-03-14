@@ -66,6 +66,7 @@ def sync_library_task(self, steam_id: str = None):
         user.last_sync_at = datetime.now(timezone.utc)
         db.commit()
         result = {"synced": len(games_raw), "steam_id": target_steam_id}
+        enrich_reviews_task.delay()
         return result
     except Exception as exc:
         raise self.retry(exc=exc, countdown=60)
@@ -100,24 +101,117 @@ def enrich_igdb_task(self):
         db.close()
 
 
-@celery_app.task(name="tasks.sync_tasks.enrich_hltb_task", bind=True, max_retries=3)
-def enrich_hltb_task(self):
-    """Enrich unenriched games with HowLongToBeat times."""
+REVIEWS_PER_GAME_TARGET = 25
+REVIEW_ENRICH_BATCH = 12  # games per run to avoid Steam rate limits
+
+
+@celery_app.task(name="tasks.sync_tasks.enrich_reviews_task", bind=True, max_retries=3)
+def enrich_reviews_task(self):
+    """
+    Fetch top 25 Steam reviews for games that have none or fewer than 25.
+    Covers both library and discover (catalog) games. New reviews are saved and
+    queued for embedding so RAG can use them in recommendation explanations.
+    """
     from database import SessionLocal
-    from models import Game
-    from api.hltb import enrich_game_hltb
+    from models import Game, GameReview
+    from sqlalchemy import func
+    from services.steam_reviews import fetch_reviews, SteamRateLimitError
+    from api.dataset import _save_reviews
 
     db = SessionLocal()
     try:
-        games = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).limit(30).all()
-        results = []
+        subq = (
+            db.query(GameReview.steam_appid, func.count(GameReview.id).label("cnt"))
+            .group_by(GameReview.steam_appid)
+            .subquery()
+        )
+        games = (
+            db.query(Game)
+            .outerjoin(subq, Game.steam_appid == subq.c.steam_appid)
+            .filter(
+                Game.steam_appid.isnot(None),
+                (subq.c.cnt.is_(None)) | (subq.c.cnt < REVIEWS_PER_GAME_TARGET),
+            )
+            .limit(REVIEW_ENRICH_BATCH)
+            .all()
+        )
+        enriched = 0
         for game in games:
+            try:
+                reviews = run_async(fetch_reviews(game.steam_appid, num=REVIEWS_PER_GAME_TARGET))
+                if reviews:
+                    saved = _save_reviews(db, game.steam_appid, game.name, reviews, "expanded", game)
+                    enriched += saved
+                time.sleep(0.8)
+            except SteamRateLimitError:
+                time.sleep(30)
+            except Exception:
+                db.rollback()
+        if enriched > 0:
+            import threading
+            from api.dataset import _embed_reviews_bg
+            threading.Thread(target=_embed_reviews_bg, daemon=True).start()
+        return {"enriched_games": len(games), "new_reviews": enriched}
+    except Exception as exc:
+        raise self.retry(exc=exc, countdown=120)
+    finally:
+        db.close()
+
+
+@celery_app.task(name="tasks.sync_tasks.enrich_hltb_task", bind=True, max_retries=3)
+def enrich_hltb_task(self, batch_size: int = 100):
+    """
+    Enrich unenriched games with HowLongToBeat times. Default batch: 100 games.
+    
+    Uses rate limiting (1 game every 2 seconds) to avoid blocking the backend.
+    Updates progress in Redis for real-time UI tracking.
+    """
+    import time
+    from database import SessionLocal
+    from models import Game
+    from api.hltb import enrich_game_hltb
+    from celery import current_app
+
+    db = SessionLocal()
+    redis_client = current_app.backend.client
+    progress_key = "hltb_enrichment_progress"
+    
+    try:
+        # Get total unenriched count
+        total_unenriched = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).count()
+        
+        # Store initial progress
+        redis_client.setex(
+            progress_key,
+            3600,  # Expire after 1 hour
+            f"{0}:{total_unenriched}:{self.request.id}"
+        )
+        
+        games = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).limit(batch_size).all()
+        results = []
+        
+        for idx, game in enumerate(games, 1):
             try:
                 success = run_async(enrich_game_hltb(game, db))
                 results.append({"appid": game.steam_appid, "success": success})
+                
+                # Update progress
+                redis_client.setex(
+                    progress_key,
+                    3600,
+                    f"{idx}:{total_unenriched}:{self.request.id}"
+                )
+                
+                # Rate limit: 1 game every 2 seconds to avoid blocking backend
+                if idx < len(games):
+                    time.sleep(2)
+                    
             except Exception:
                 results.append({"appid": game.steam_appid, "success": False})
-        return {"enriched": len(results)}
+        
+        # Clear progress on completion
+        redis_client.delete(progress_key)
+        return {"enriched": len(results), "total_remaining": total_unenriched - len(results)}
     finally:
         db.close()
 
@@ -149,6 +243,8 @@ def ingest_catalog_task(self, limit: int = None):
     try:
         count = run_async(ingest_catalog(db, limit=limit))
         retrain_models(db)
+        enrich_hltb_task.delay()
+        enrich_reviews_task.delay()
         return {"status": "ok", "ingested": count}
     except Exception as exc:
         raise self.retry(exc=exc, countdown=300)
@@ -173,5 +269,30 @@ def refresh_recommendations_task(self, steam_id: str):
         return {"status": "ok", "count": len(recs)}
     except Exception as exc:
         raise self.retry(exc=exc, countdown=60)
+    finally:
+        db.close()
+
+
+@celery_app.task(name="tasks.sync_tasks.ingest_master_database_task", bind=True, max_retries=2)
+def ingest_master_database_task(self):
+    """
+    Ingest master game database from IGDB with quality filters.
+    Fetches 15,000 games in batches of 500, with Redis-based progress tracking.
+    Resumable: can stop and restart without duplicates.
+    """
+    from database import SessionLocal
+    from services.igdb_catalog import ingest_master_database
+    from celery import current_app
+
+    db = SessionLocal()
+    redis_client = current_app.backend.client
+    
+    try:
+        count = run_async(ingest_master_database(db, redis_client))
+        return {"status": "complete", "ingested": count}
+    except Exception as exc:
+        # Mark as failed in Redis
+        redis_client.setex("master_db_progress", 3600, "failed")
+        raise self.retry(exc=exc, countdown=300)
     finally:
         db.close()

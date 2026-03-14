@@ -60,6 +60,12 @@ services:
     volumes:
       - ./backend:/app
       - model_data:/app/models
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3); exit(0 if r.getcode()==200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     depends_on:
       postgres:
         condition: service_healthy
@@ -70,17 +76,23 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    command: celery -A tasks.celery_app worker --loglevel=info --concurrency=2
+    command: celery -A tasks.celery_app worker --loglevel=info --concurrency=2 --max-tasks-per-child=50
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://nextgame:nextgame@postgres:5432/nextgame
       REDIS_URL: redis://redis:6379/0
       OLLAMA_BASE_URL: http://ollama:11434
+      CELERYD_PREFETCH_MULTIPLIER: 1
     env_file:
       - .env
     volumes:
       - ./backend:/app
       - model_data:/app/models
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
     depends_on:
       postgres:
         condition: service_healthy

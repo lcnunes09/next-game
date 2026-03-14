@@ -59,6 +59,15 @@ export default function LoginPage({
             </svg>
             Sign in through Steam
           </a>
+
+          {process.env.NODE_ENV === "development" && (
+            <a
+              href="/api/auth/dev-login"
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-amber-600/20 py-2.5 px-4 text-amber-400 text-sm font-medium transition-all duration-200 hover:bg-amber-600/30 border border-amber-600/30"
+            >
+              ⚡ Dev Login (bypass Steam)
+            </a>
+          )}
         </div>
 
         <p className="mt-4 text-center text-xs text-text-muted">

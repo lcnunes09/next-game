@@ -32,6 +32,7 @@ export function getStatusLabel(status: GameStatus | string): string {
     backlog: "Backlog",
     paused: "Paused",
     abandoned: "Abandoned",
+    catalog: "Catalog",
   }
   return labels[status] ?? status
 }

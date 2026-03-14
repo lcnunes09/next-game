@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, useCallback } from "react"
-import { RefreshCw, CheckCircle, AlertTriangle, XCircle, Info } from "lucide-react"
+import { RefreshCw, CheckCircle, AlertTriangle, XCircle, Info, Download } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
@@ -29,6 +29,8 @@ interface ApiCall {
   /** bytes transferred (0 if served from cache) */
   size: number
   cached: boolean
+  status?: number
+  failed?: boolean
 }
 
 interface MemoryInfo {
@@ -36,6 +38,15 @@ interface MemoryInfo {
   totalMB: number
   limitMB: number
   pressureLevel: "low" | "medium" | "high"
+}
+
+interface CatalogMetrics {
+  totalCatalogGames: number
+  catalogGamesLoaded: number
+  catalogSearchActive: boolean
+  catalogSearchTerm: string
+  catalogLoadTime: number | null
+  catalogSearchTime: number | null
 }
 
 interface PerfSnapshot {
@@ -46,6 +57,7 @@ interface PerfSnapshot {
   memory: MemoryInfo | null
   totalGames: number
   domNodeCount: number
+  catalog: CatalogMetrics | null
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -68,7 +80,7 @@ function ratingForMs(
   return "bad"
 }
 
-function collect(totalGames: number): PerfSnapshot {
+function collect(totalGames: number, catalogMetrics?: CatalogMetrics): PerfSnapshot {
   // Navigation timing
   let nav: NavTiming | null = null
   const navEntries = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[]
@@ -107,11 +119,16 @@ function collect(totalGames: number): PerfSnapshot {
     .filter((e) => e.name.includes("/api/"))
     .map((e) => {
       const label = e.name.replace(/^.*\/api\/proxy\//, "").replace(/^.*\/api\//, "")
+      // responseStatus is non-standard but available in some browsers
+      const status = (e as PerformanceResourceTiming & { responseStatus?: number }).responseStatus ?? 0
+      const failed = e.duration === 0 || status >= 400 || (e.duration > 30000 && e.transferSize === 0)
       return {
         label,
         duration: e.duration,
         size: e.transferSize ?? 0,
         cached: e.transferSize === 0 && e.duration < 50,
+        status: status > 0 ? status : undefined,
+        failed,
       }
     })
     .sort((a, b) => b.duration - a.duration)
@@ -141,6 +158,7 @@ function collect(totalGames: number): PerfSnapshot {
     memory,
     totalGames,
     domNodeCount: document.querySelectorAll("*").length,
+    catalog: catalogMetrics || null,
   }
 }
 
@@ -199,12 +217,55 @@ function SectionCard({ title, children }: { title: string; children: React.React
 
 // ── Main component ────────────────────────────────────────────────────────────
 
-export function PerformancePanel({ totalGames = 0 }: { totalGames?: number }) {
+export function PerformancePanel({ 
+  totalGames = 0,
+  catalogMetrics
+}: { 
+  totalGames?: number
+  catalogMetrics?: CatalogMetrics
+}) {
   const [snap, setSnap] = useState<PerfSnapshot | null>(null)
 
   const refresh = useCallback(() => {
-    setSnap(collect(totalGames))
-  }, [totalGames])
+    // Try to load catalog metrics from sessionStorage if not provided
+    let metrics = catalogMetrics
+    if (!metrics && typeof window !== "undefined") {
+      const stored = window.sessionStorage.getItem("catalog_metrics")
+      if (stored) {
+        try {
+          metrics = JSON.parse(stored) as CatalogMetrics
+        } catch {
+          // ignore parse errors
+        }
+      }
+    }
+    setSnap(collect(totalGames, metrics))
+  }, [totalGames, catalogMetrics])
+
+  const exportJson = useCallback(() => {
+    if (!snap) return
+    
+    const exportData = {
+      timestamp: new Date().toISOString(),
+      url: window.location.href,
+      userAgent: navigator.userAgent,
+      viewport: {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      },
+      metrics: snap,
+    }
+    
+    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: "application/json" })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = `performance-${new Date().toISOString().replace(/[:.]/g, "-")}.json`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+  }, [snap])
 
   useEffect(() => {
     // Give PerformanceObserver time to populate LCP/CLS before first collect
@@ -226,10 +287,22 @@ export function PerformancePanel({ totalGames = 0 }: { totalGames?: number }) {
             )}
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={refresh} className="gap-1.5 shrink-0">
-          <RefreshCw className="h-3.5 w-3.5" />
-          Refresh
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button 
+            variant="outline" 
+            size="sm" 
+            onClick={exportJson} 
+            disabled={!snap}
+            className="gap-1.5 shrink-0"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export JSON
+          </Button>
+          <Button variant="outline" size="sm" onClick={refresh} className="gap-1.5 shrink-0">
+            <RefreshCw className="h-3.5 w-3.5" />
+            Refresh
+          </Button>
+        </div>
       </div>
 
       {!snap ? (
@@ -328,14 +401,20 @@ export function PerformancePanel({ totalGames = 0 }: { totalGames?: number }) {
                   </thead>
                   <tbody>
                     {snap.apiCalls.map((call, i) => {
-                      const dRating = ratingForMs(call.duration, [200, 800])
+                      const dRating = call.failed ? "bad" : ratingForMs(call.duration, [200, 800])
                       return (
                         <tr
                           key={i}
-                          className="border-b border-bg-border/50 last:border-0 hover:bg-bg-elevated/30"
+                          className={cn(
+                            "border-b border-bg-border/50 last:border-0 hover:bg-bg-elevated/30",
+                            call.failed && "bg-red-600/5"
+                          )}
                         >
                           <td className="px-4 py-2.5 font-mono text-text-secondary truncate max-w-[260px]">
                             {call.label}
+                            {call.failed && (
+                              <span className="ml-2 text-xs text-red-400">(failed)</span>
+                            )}
                           </td>
                           <td className={cn("px-4 py-2.5 text-right font-mono", RATING_VALUE[dRating])}>
                             {ms(call.duration)}
@@ -345,10 +424,23 @@ export function PerformancePanel({ totalGames = 0 }: { totalGames?: number }) {
                               ? "cached"
                               : call.size > 0
                               ? `${(call.size / 1024).toFixed(1)} KB`
+                              : call.failed
+                              ? "timeout"
                               : "—"}
                           </td>
                           <td className="px-4 py-2.5 text-right">
-                            <span className="inline-flex">
+                            <span className="inline-flex items-center gap-1.5">
+                              {call.status && (
+                                <span className={cn(
+                                  "text-xs font-mono",
+                                  call.status >= 500 ? "text-red-400" :
+                                  call.status >= 400 ? "text-amber-400" :
+                                  call.status >= 300 ? "text-blue-400" :
+                                  "text-green-400"
+                                )}>
+                                  {call.status}
+                                </span>
+                              )}
                               {RATING_ICON[dRating]}
                             </span>
                           </td>
@@ -427,6 +519,45 @@ export function PerformancePanel({ totalGames = 0 }: { totalGames?: number }) {
             )}
           </SectionCard>
 
+          {/* ── Catalog Metrics ── */}
+          {snap.catalog && (
+            <SectionCard title="Catalog Performance">
+              <MetricRow
+                label="Total catalog games"
+                value={snap.catalog.totalCatalogGames.toLocaleString()}
+              />
+              <MetricRow
+                label="Games loaded"
+                value={snap.catalog.catalogGamesLoaded.toLocaleString()}
+                note={`${((snap.catalog.catalogGamesLoaded / snap.catalog.totalCatalogGames) * 100).toFixed(1)}% of total`}
+              />
+              {snap.catalog.catalogSearchActive && (
+                <>
+                  <MetricRow
+                    label="Search term"
+                    value={`"${snap.catalog.catalogSearchTerm}"`}
+                  />
+                  {snap.catalog.catalogSearchTime !== null && (
+                    <MetricRow
+                      label="Search time"
+                      value={ms(snap.catalog.catalogSearchTime)}
+                      rating={ratingForMs(snap.catalog.catalogSearchTime, [200, 500])}
+                      note="with PostgreSQL index"
+                    />
+                  )}
+                </>
+              )}
+              {snap.catalog.catalogLoadTime !== null && (
+                <MetricRow
+                  label="Initial load time"
+                  value={ms(snap.catalog.catalogLoadTime)}
+                  rating={ratingForMs(snap.catalog.catalogLoadTime, [500, 1000])}
+                  note="50 games per page"
+                />
+              )}
+            </SectionCard>
+          )}
+
           {/* ── Recommendations ── */}
           <Recommendations snap={snap} />
         </>
@@ -458,14 +589,43 @@ function Recommendations({ snap }: { snap: PerfSnapshot }) {
   if (snap.vitals.ttfb !== null && snap.vitals.ttfb > 800)
     items.push({ type: "warn", text: `TTFB ${ms(snap.vitals.ttfb)} is above 800 ms. The FastAPI backend may be cold-starting or the container network is adding latency.` })
 
-  // Slow API calls
-  const slowCalls = snap.apiCalls.filter((c) => c.duration > 800)
-  if (slowCalls.length > 0)
-    items.push({ type: "warn", text: `${slowCalls.length} API call(s) exceeded 800 ms: ${slowCalls.map((c) => c.label).join(", ")}. Consider adding DB indexes or Redis caching for those endpoints.` })
+  // Failed API calls
+  const failedCalls = snap.apiCalls.filter((c) => c.failed)
+  if (failedCalls.length > 0)
+    items.push({ type: "bad", text: `${failedCalls.length} API call(s) failed or timed out: ${failedCalls.map((c) => c.label).join(", ")}. Check backend logs and ensure services are running.` })
 
-  // All fast
-  if (snap.apiCalls.length > 0 && slowCalls.length === 0)
-    items.push({ type: "good", text: `All ${snap.apiCalls.length} API calls completed under 800 ms.` })
+  // Slow API calls - but distinguish between expected slow calls and problematic ones
+  const slowCalls = snap.apiCalls.filter((c) => !c.failed && c.duration > 800)
+  const expectedSlowEndpoints = ["stats/", "library/", "recommendations/", "catalog/"]
+  const unexpectedSlowCalls = slowCalls.filter((c) => 
+    !expectedSlowEndpoints.some(ep => c.label.includes(ep))
+  )
+  
+  if (unexpectedSlowCalls.length > 0) {
+    items.push({ type: "warn", text: `${unexpectedSlowCalls.length} unexpected slow API call(s): ${unexpectedSlowCalls.map((c) => c.label).join(", ")}. These should be faster - check backend logs.` })
+  }
+  
+  // Only warn about expected slow calls if they're VERY slow (>3s) on first load
+  const verySlowExpectedCalls = slowCalls.filter((c) => 
+    c.duration > 3000 && expectedSlowEndpoints.some(ep => c.label.includes(ep))
+  )
+  if (verySlowExpectedCalls.length > 0) {
+    items.push({ type: "warn", text: `${verySlowExpectedCalls.length} API call(s) exceeded 3s: ${verySlowExpectedCalls.map((c) => `${c.label} (${ms(c.duration)})`).join(", ")}. First-time stats/library/catalog queries are expected to be slow (1-2s), but >3s suggests a problem.` })
+  }
+
+  // Very slow calls (possible background tasks)
+  const verySlowCalls = snap.apiCalls.filter((c) => !c.failed && c.duration > 30000)
+  if (verySlowCalls.length > 0)
+    items.push({ type: "bad", text: `${verySlowCalls.length} API call(s) took over 30 seconds: ${verySlowCalls.map((c) => `${c.label} (${ms(c.duration)})`).join(", ")}. Backend may be blocked by long-running tasks (check Celery).` })
+
+  // All fast (or acceptably slow)
+  if (snap.apiCalls.length > 0 && unexpectedSlowCalls.length === 0 && verySlowExpectedCalls.length === 0 && failedCalls.length === 0) {
+    if (slowCalls.length === 0) {
+      items.push({ type: "good", text: `All ${snap.apiCalls.length} API calls completed under 800 ms — excellent!` })
+    } else {
+      items.push({ type: "good", text: `All API calls completed successfully. ${slowCalls.length} expected slow call(s) (stats/library/catalog aggregations) took 1-2s on first load, which is normal.` })
+    }
+  }
 
   // DOM nodes
   if (snap.domNodeCount > 3000)

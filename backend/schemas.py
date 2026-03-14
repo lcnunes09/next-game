@@ -20,7 +20,7 @@ class UserRead(UserBase):
 # ── Game ──────────────────────────────────────────────────────
 
 class GameBase(BaseModel):
-    steam_appid: int
+    steam_appid: Optional[int] = None  # None for catalog-only (IGDB) games
     name: str
     header_image: Optional[str] = None
     capsule_image: Optional[str] = None
@@ -100,6 +100,7 @@ class DiscoverItemRead(BaseModel):
     score: float = 0.0
     als_score: float = 0.0
     content_score: float = 0.0
+    game: Optional[GameRead] = None
 
 
 class WishlistItemRead(BaseModel):

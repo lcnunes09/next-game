@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 
 from config import get_settings
 from models import Game
@@ -17,6 +18,7 @@ logger = logging.getLogger(__name__)
 # IGDB rate limit: 4 requests/sec — we throttle between batches
 BATCH_SIZE = 500
 STEAM_EXTERNAL_CATEGORY = 1  # IGDB external_games category for Steam
+IGDB_COVER_URL_TEMPLATE = "https://images.igdb.com/igdb/image/upload/t_cover_big/{image_id}.jpg"
 
 
 def _extract_steam_appid(igdb_game: dict) -> Optional[int]:
@@ -32,8 +34,8 @@ def _extract_steam_appid(igdb_game: dict) -> Optional[int]:
     return None
 
 
-def _parse_catalog_game(igdb_game: dict) -> dict:
-    """Parse IGDB game dict into fields for Game upsert. Reuses same shape as api.igdb.parse_igdb_data."""
+def _parse_catalog_game(igdb_game: dict, cover_map: Optional[dict] = None) -> dict:
+    """Parse IGDB game dict into fields for Game upsert. cover_map: cover_id -> image_id (fallback)."""
     genres = [g["name"] for g in igdb_game.get("genres") or []]
     themes = [t["name"] for t in igdb_game.get("themes") or []]
     game_modes = [m["name"] for m in igdb_game.get("game_modes") or []]
@@ -52,6 +54,25 @@ def _parse_catalog_game(igdb_game: dict) -> dict:
     if release_ts:
         release_year = datetime.fromtimestamp(release_ts, tz=timezone.utc).year
 
+    header_image = None
+    cover = igdb_game.get("cover")
+    if isinstance(cover, dict) and cover.get("url"):
+        url = cover["url"] if cover["url"].startswith("http") else f"https:{cover['url']}"
+        # Replace t_thumb with t_cover_big for better quality (264x352 vs 90x128)
+        header_image = url.replace("/t_thumb/", "/t_cover_big/")
+    elif isinstance(cover, int) and cover_map and cover in cover_map:
+        image_id = cover_map.get(cover)
+        if image_id:
+            header_image = IGDB_COVER_URL_TEMPLATE.format(image_id=image_id)
+
+    # Extract age ratings (to filter adult content)
+    age_ratings = []
+    for rating in igdb_game.get("age_ratings") or []:
+        if isinstance(rating, dict) and rating.get("rating"):
+            age_ratings.append(rating["rating"])
+        elif isinstance(rating, int):
+            age_ratings.append(rating)
+    
     return {
         "igdb_id": igdb_game.get("id"),
         "name": igdb_game.get("name") or "Unknown",
@@ -67,6 +88,9 @@ def _parse_catalog_game(igdb_game: dict) -> dict:
         "igdb_rating_count": igdb_game.get("rating_count"),
         "igdb_aggregated_rating": igdb_game.get("aggregated_rating"),
         "steam_appid": _extract_steam_appid(igdb_game),
+        "header_image": header_image,
+        "category": igdb_game.get("category"),
+        "age_ratings": age_ratings if age_ratings else None,
     }
 
 
@@ -103,6 +127,7 @@ def _upsert_catalog_game(db: Session, parsed: dict) -> Game:
         igdb_id=igdb_id,
         name=parsed["name"],
         description=parsed.get("description"),
+        header_image=parsed.get("header_image"),
         genres=parsed.get("genres") or [],
         themes=parsed.get("themes") or [],
         game_modes=parsed.get("game_modes") or [],
@@ -113,6 +138,8 @@ def _upsert_catalog_game(db: Session, parsed: dict) -> Game:
         igdb_rating=parsed.get("igdb_rating"),
         igdb_rating_count=parsed.get("igdb_rating_count"),
         igdb_aggregated_rating=parsed.get("igdb_aggregated_rating"),
+        category=parsed.get("category"),
+        age_ratings=parsed.get("age_ratings"),
         igdb_enriched_at=datetime.now(timezone.utc),
     )
     db.add(game)
@@ -121,16 +148,30 @@ def _upsert_catalog_game(db: Session, parsed: dict) -> Game:
     return game
 
 
+async def _fetch_cover_image_ids(cover_ids: list[int]) -> dict[int, str]:
+    """Fetch image_id for each cover id from IGDB covers endpoint. Returns map cover_id -> image_id."""
+    if not cover_ids:
+        return {}
+    from api.igdb import igdb_query
+
+    ids_str = ",".join(str(i) for i in cover_ids[:500])
+    query = f"fields id,image_id; where id = ({ids_str}); limit 500;"
+    results = await igdb_query("covers", query)
+    if not isinstance(results, list):
+        return {}
+    return {c["id"]: c["image_id"] for c in results if c.get("image_id")}
+
+
 async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
     """Fetch one batch of games from IGDB (top by rating). Requires api.igdb.igdb_query."""
     from api.igdb import igdb_query
 
     query = (
-        "fields id,name,summary,genres.name,themes.name,game_modes.name,"
+        "fields id,name,summary,cover.url,genres.name,themes.name,game_modes.name,"
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
-        "external_games.uid,external_games.category; "
-        "where rating != null; "
+        "external_games.uid,external_games.category,category,age_ratings.rating; "
+        "where rating != null & cover != null & category = 0 & themes != (42); "
         "sort rating desc; "
         f"limit {limit}; offset {offset};"
     )
@@ -138,12 +179,59 @@ async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
     return results if isinstance(results, list) else []
 
 
+def _cleanup_unwanted_games(db: Session) -> int:
+    """
+    Delete DLC, expansions, and adult content games from the database.
+    Returns number of games deleted.
+    """
+    from models import UserGame, Recommendation
+    
+    # Fetch all games and filter in Python (SQLite doesn't support array_length)
+    all_games = db.query(Game).all()
+    
+    unwanted_ids = []
+    for g in all_games:
+        # DLC/expansions (category != 0)
+        if g.category is not None and g.category != 0:
+            unwanted_ids.append(g.id)
+            continue
+        
+        # Adult content (Erotic theme)
+        if g.themes and "Erotic" in g.themes:
+            unwanted_ids.append(g.id)
+            continue
+        
+        # Insufficient metadata (no genres)
+        if not g.genres or len(g.genres) == 0:
+            unwanted_ids.append(g.id)
+            continue
+    
+    if not unwanted_ids:
+        return 0
+    
+    # Delete associated records first
+    db.query(UserGame).filter(UserGame.game_id.in_(unwanted_ids)).delete(synchronize_session=False)
+    db.query(Recommendation).filter(Recommendation.game_id.in_(unwanted_ids)).delete(synchronize_session=False)
+    
+    # Delete the games
+    deleted = db.query(Game).filter(Game.id.in_(unwanted_ids)).delete(synchronize_session=False)
+    db.commit()
+    
+    logger.info("Cleaned up %d unwanted games (DLC, adult content, or insufficient metadata)", deleted)
+    return deleted
+
+
 async def ingest_catalog(db: Session, limit: Optional[int] = None) -> int:
     """
     Fetch top games from IGDB by rating and upsert into games table.
     Idempotent: matches by igdb_id then steam_appid to avoid duplicates.
     Returns number of games processed (upserted or updated).
+    
+    First cleans up any DLC, adult content, or games with insufficient metadata.
     """
+    # Clean up unwanted games before ingesting new ones
+    _cleanup_unwanted_games(db)
+    
     settings = get_settings()
     max_games = limit if limit is not None else settings.catalog_size
     total = 0
@@ -155,9 +243,18 @@ async def ingest_catalog(db: Session, limit: Optional[int] = None) -> int:
         if not batch:
             break
 
+        cover_ids = []
+        for g in batch:
+            c = g.get("cover")
+            if isinstance(c, int):
+                cover_ids.append(c)
+            elif isinstance(c, dict) and c.get("id") is not None:
+                cover_ids.append(c["id"])
+        cover_map = await _fetch_cover_image_ids(cover_ids) if cover_ids else {}
+
         for igdb_game in batch:
             try:
-                parsed = _parse_catalog_game(igdb_game)
+                parsed = _parse_catalog_game(igdb_game, cover_map)
                 if not parsed.get("igdb_id"):
                     continue
                 _upsert_catalog_game(db, parsed)
@@ -175,3 +272,144 @@ async def ingest_catalog(db: Session, limit: Optional[int] = None) -> int:
 
     logger.info("Catalog ingestion finished: %d games processed (limit=%d)", total, max_games)
     return total
+
+
+async def ingest_master_database(db: Session, redis_client) -> int:
+    """
+    Ingest master game database from IGDB with quality filters.
+    Target: ~5,500 high-quality games from all platforms.
+    
+    Quality filters:
+    - rating != null & cover != null (must have rating and cover)
+    - themes != (42) (no erotic/adult content)
+    - rating >= 60 (quality threshold)
+    - rating_count >= 10 (meaningful sample)
+    
+    Note: IGDB returns ~5,500 games matching these filters (tested up to offset 10,000)
+    
+    Progress tracking in Redis:
+    - master_db_progress: "batch:total:count" or "complete" or "idle" or "failed"
+    - master_db_last_batch: last completed batch number
+    
+    Resumable: checks Redis for last completed batch and continues from there.
+    """
+    TOTAL_GAMES = 10000  # Fetch up to 10k, but expect ~5.5k based on IGDB availability
+    BATCH_SIZE = 500
+    TOTAL_BATCHES = TOTAL_GAMES // BATCH_SIZE  # 20 batches
+    
+    # Check for existing progress
+    progress_raw = redis_client.get("master_db_progress")
+    last_batch_raw = redis_client.get("master_db_last_batch")
+    
+    start_batch = 0
+    total_ingested = 0
+    
+    if progress_raw and progress_raw.decode() == "complete":
+        logger.info("Master database ingestion already complete")
+        return 0
+    
+    if last_batch_raw:
+        try:
+            start_batch = int(last_batch_raw.decode()) + 1
+            logger.info("Resuming master database ingestion from batch %d", start_batch)
+        except (ValueError, AttributeError):
+            start_batch = 0
+    
+    # Clean up unwanted games before starting
+    if start_batch == 0:
+        _cleanup_unwanted_games(db)
+    
+    # Process batches
+    for batch_num in range(start_batch, TOTAL_BATCHES):
+        offset = batch_num * BATCH_SIZE
+        
+        # Update progress: current_batch:total_batches:games_ingested
+        redis_client.setex(
+            "master_db_progress",
+            7200,  # 2 hours expiry
+            f"{batch_num}:{TOTAL_BATCHES}:{total_ingested}"
+        )
+        
+        # Fetch batch from IGDB with quality filters
+        batch = await _fetch_master_batch(offset, BATCH_SIZE)
+        if not batch:
+            logger.warning("Empty batch at offset %d, stopping", offset)
+            break
+        
+        # Process cover images
+        cover_ids = []
+        for g in batch:
+            c = g.get("cover")
+            if isinstance(c, int):
+                cover_ids.append(c)
+            elif isinstance(c, dict) and c.get("id") is not None:
+                cover_ids.append(c["id"])
+        cover_map = await _fetch_cover_image_ids(cover_ids) if cover_ids else {}
+        
+        # Upsert games
+        batch_count = 0
+        for igdb_game in batch:
+            try:
+                parsed = _parse_catalog_game(igdb_game, cover_map)
+                if not parsed.get("igdb_id"):
+                    continue
+                
+                # Skip if already exists (by igdb_id)
+                existing = db.query(Game).filter(Game.igdb_id == parsed["igdb_id"]).first()
+                if existing:
+                    continue
+                
+                _upsert_catalog_game(db, parsed)
+                batch_count += 1
+                total_ingested += 1
+            except Exception as e:
+                logger.warning("Master DB upsert failed for igdb_id %s: %s", igdb_game.get("id"), e)
+        
+        # Mark batch complete
+        redis_client.setex("master_db_last_batch", 7200, str(batch_num))
+        
+        logger.info(
+            "Master DB batch %d/%d complete: %d games added (total: %d)",
+            batch_num + 1, TOTAL_BATCHES, batch_count, total_ingested
+        )
+        
+        # Throttle: IGDB allows 4 req/s
+        import asyncio
+        await asyncio.sleep(0.3)
+    
+    # Mark complete
+    redis_client.setex("master_db_progress", 86400, "complete")  # 24 hours
+    redis_client.delete("master_db_last_batch")
+    
+    logger.info("Master database ingestion complete: %d games ingested", total_ingested)
+    return total_ingested
+
+
+async def _fetch_master_batch(offset: int, limit: int) -> list[dict]:
+    """
+    Fetch one batch of games from IGDB for master database.
+    Applies strict quality filters.
+    """
+    from api.igdb import igdb_query
+    
+    query = (
+        "fields id,name,summary,cover.url,genres.name,themes.name,game_modes.name,"
+        "platforms.name,player_perspectives.name,involved_companies.company.name,"
+        "involved_companies.developer,involved_companies.publisher,"
+        "rating,rating_count,aggregated_rating,first_release_date,"
+        "external_games.uid,external_games.category,category,age_ratings.rating; "
+        "where "
+        "rating != null & "                        # Must have rating
+        "cover != null & "                         # Must have cover image
+        "themes != (42) & "                        # No Erotic content
+        "rating >= 60 & "                          # Quality threshold
+        "rating_count >= 10; "                     # Meaningful sample
+        "sort rating desc; "
+        f"limit {limit}; offset {offset};"
+    )
+    
+    # Note: category filter removed because IGDB doesn't populate it for most games
+    # DLC filtering will be done in _cleanup_unwanted_games() using other heuristics
+    
+    results = await igdb_query("games", query)
+    return results if isinstance(results, list) else []

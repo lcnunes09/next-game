@@ -68,6 +68,18 @@ class TestParseCatalogGame:
         assert out["igdb_rating"] == 95.5
         assert out["release_year"] == 2022
         assert out["steam_appid"] == 1245620
+        assert out.get("header_image") is None
+
+    def test_header_image_from_cover_url(self):
+        igdb = {"id": 300, "name": "With Cover", "cover": {"url": "//images.igdb.com/igdb/image/upload/t_thumb/abc.jpg"}}
+        out = _parse_catalog_game(igdb, None)
+        assert out["header_image"] == "https://images.igdb.com/igdb/image/upload/t_cover_big/abc.jpg"
+
+    def test_header_image_from_cover_map(self):
+        igdb = {"id": 301, "name": "With Cover Id", "cover": 999}
+        cover_map = {999: "abc123xyz"}
+        out = _parse_catalog_game(igdb, cover_map)
+        assert out["header_image"] == "https://images.igdb.com/igdb/image/upload/t_cover_big/abc123xyz.jpg"
 
 
 class TestUpsertCatalogGame:
@@ -157,6 +169,7 @@ class TestFetchCatalogBatch:
             assert result == [{"id": 1, "name": "A"}]
             call_args = mock_query.call_args
             assert call_args[0][0] == "games"
+            assert "cover" in call_args[0][1]
             assert "offset 100" in call_args[0][1]
             assert "limit 50" in call_args[0][1]
 
