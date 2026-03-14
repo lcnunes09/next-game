@@ -246,18 +246,20 @@ export default function CatalogPage() {
         )}
       </main>
 
-      {selectedGame && (
-        <GameDetailModal
-          userGame={selectedGame}
-          onClose={() => setSelectedGame(null)}
-          onUpdate={(updated) => {
-            setGames(games.map(g =>
-              g.steam_appid === updated.steam_appid ? updated : g
-            ))
-            setSelectedGame(updated)
-          }}
-        />
-      )}
+      <GameDetailModal
+        userGame={selectedGame}
+        steamId={session?.steamId || ""}
+        open={!!selectedGame}
+        onOpenChange={(open) => {
+          if (!open) setSelectedGame(null)
+        }}
+        onUpdate={(updated) => {
+          setGames(games.map(g =>
+            g.game.id === updated.game.id ? updated : g
+          ))
+          setSelectedGame(updated)
+        }}
+      />
     </div>
   )
 }
