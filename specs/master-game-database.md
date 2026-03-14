@@ -1,6 +1,6 @@
 # Master Game Database Ingestion
 
-**Status**: in-progress  
+**Status**: done  
 **Created**: 2026-03-14  
 **Owner**: bo-katan
 
@@ -21,13 +21,13 @@ The current discover recommendations use IGDB's top-rated games, which includes:
 ## Requirements
 
 ### Must-Have
-- Ingest ~5,500 quality games from IGDB with quality filters (actual IGDB availability)
-- Resume capability: can stop and restart without duplicates
-- Clear progress tracking: current batch, total batches, games ingested
-- Persist progress across application restarts (Redis-backed)
-- Quality filters: main games only, no adult content, good ratings, modern releases
-- Platform-agnostic: include console exclusives (e.g., Ghost of Yotei)
-- Deduplication by igdb_id (primary) and steam_appid (secondary)
+- [x] Ingest ~5,500 quality games from IGDB with quality filters (actual IGDB availability)
+- [x] Resume capability: can stop and restart without duplicates
+- [x] Clear progress tracking: current batch, total batches, games ingested
+- [x] Persist progress across application restarts (Redis-backed)
+- [x] Quality filters: main games only, no adult content, good ratings, modern releases
+- [x] Platform-agnostic: include console exclusives (e.g., Ghost of Yotei)
+- [x] Deduplication by igdb_id (primary) and steam_appid (secondary)
 
 ### Nice-to-Have
 - Pause/cancel button (not just resume)
@@ -187,3 +187,5 @@ limit 500; offset {batch * 500};
 **2026-03-14**: Initial spec created. Defined architecture for master game database with quality filters, progress tracking, and resume capability.
 
 **2026-03-14**: Updated target from 15,000 to ~5,500 games based on actual IGDB availability. Filters: rating≥60, rating_count≥10, cover!=null, themes!=(42). IGDB category field not populated, removed from query. Actual available games: ~5,500 (tested up to offset 10,000).
+
+**2026-03-14**: Spec marked as `done` — both phases implemented and shipped. Backend task with Redis progress tracking, frontend UI with progress bar and resume capability, all integrated into Settings page.
