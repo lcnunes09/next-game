@@ -45,16 +45,30 @@ export default function CatalogPage() {
   }, [session?.steamId])
 
   const filteredGames = useMemo(() => {
-    if (!searchQuery.trim()) return games
+    // Deduplicate by igdb_id (prefer games with steam_appid)
+    const seen = new Map<number, UserGame>()
+    for (const game of games) {
+      const igdbId = game.game?.igdb_id
+      if (!igdbId) continue
+      
+      const existing = seen.get(igdbId)
+      if (!existing || (game.steam_appid && !existing.steam_appid)) {
+        seen.set(igdbId, game)
+      }
+    }
+    
+    const deduplicated = Array.from(seen.values())
+    
+    if (!searchQuery.trim()) return deduplicated
     const q = searchQuery.toLowerCase()
-    return games.filter(g => g.name.toLowerCase().includes(q))
+    return deduplicated.filter(g => g.name.toLowerCase().includes(q))
   }, [games, searchQuery])
 
   const virtualizer = useVirtualizer({
-    count: Math.ceil(filteredGames.length / 3),
+    count: Math.ceil(filteredGames.length / 4),
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 280,
-    overscan: 3,
+    estimateSize: () => 240,
+    overscan: 5,
   })
 
   if (!session) {
@@ -129,8 +143,8 @@ export default function CatalogPage() {
               }}
             >
               {virtualizer.getVirtualItems().map((virtualRow) => {
-                const startIdx = virtualRow.index * 3
-                const rowGames = filteredGames.slice(startIdx, startIdx + 3)
+                const startIdx = virtualRow.index * 4
+                const rowGames = filteredGames.slice(startIdx, startIdx + 4)
 
                 return (
                   <div
@@ -143,7 +157,7 @@ export default function CatalogPage() {
                       transform: `translateY(${virtualRow.start}px)`,
                     }}
                   >
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-4">
+                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 mb-3">
                       {rowGames.map((game) => (
                         <GameCard
                           key={game.game_id || game.steam_appid || game.game?.igdb_id}
