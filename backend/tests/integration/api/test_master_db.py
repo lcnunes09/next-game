@@ -2,8 +2,9 @@
 Integration tests for master database API endpoints.
 """
 import pytest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch, MagicMock, Mock
 from httpx import AsyncClient
+import sys
 
 
 async def test_get_master_db_status_idle(client: AsyncClient, db, redis_client):
@@ -58,49 +59,81 @@ async def test_get_master_db_status_failed(client, db, redis_client):
         assert data["progress"] is None
 
 
-@patch("tasks.sync_tasks.ingest_master_database_task")
-async def test_start_master_db_ingestion(mock_task, client, db, redis_client):
+async def test_start_master_db_ingestion(client, db, redis_client):
     """Test POST /api/master-db/start starts ingestion task."""
-    mock_task.delay.return_value = MagicMock(id="test-task-id")
+    # Create a mock Celery task
+    mock_task = Mock()
+    mock_result = Mock()
+    mock_result.id = "test-task-id"
+    mock_task.delay.return_value = mock_result
     
-    with patch("api.master_db.redis.from_url", return_value=redis_client):
-        response = await client.post("/api/master-db/start")
-        assert response.status_code == 200
-        data = response.json()
-        assert data["status"] == "started"
-        assert data["task_id"] == "test-task-id"
-        assert "message" in data
-        mock_task.delay.assert_called_once()
+    # Mock the module and task
+    mock_sync_tasks = Mock()
+    mock_sync_tasks.ingest_master_database_task = mock_task
+    sys.modules['tasks.sync_tasks'] = mock_sync_tasks
+    
+    try:
+        with patch("api.master_db.redis.from_url", return_value=redis_client):
+            response = await client.post("/api/master-db/start")
+            assert response.status_code == 200
+            data = response.json()
+            assert data["status"] == "started"
+            assert data["task_id"] == "test-task-id"
+            assert "message" in data
+            mock_task.delay.assert_called_once()
+    finally:
+        # Clean up mock module
+        if 'tasks.sync_tasks' in sys.modules:
+            del sys.modules['tasks.sync_tasks']
 
 
-@patch("tasks.sync_tasks.ingest_master_database_task")
-async def test_start_master_db_ingestion_already_running(mock_task, client, db, redis_client):
+async def test_start_master_db_ingestion_already_running(client, db, redis_client):
     """Test POST /api/master-db/start returns error if already running."""
+    mock_task = Mock()
+    mock_sync_tasks = Mock()
+    mock_sync_tasks.ingest_master_database_task = mock_task
+    sys.modules['tasks.sync_tasks'] = mock_sync_tasks
+    
     # Set in-progress state
     redis_client.setex("master_db_progress", 3600, "5:30:2500")
     
-    with patch("api.master_db.redis.from_url", return_value=redis_client):
-        response = await client.post("/api/master-db/start")
-        assert response.status_code == 200
-        data = response.json()
-        assert data["status"] == "already_running"
-        assert "already in progress" in data["message"].lower()
-        mock_task.delay.assert_not_called()
+    try:
+        with patch("api.master_db.redis.from_url", return_value=redis_client):
+            response = await client.post("/api/master-db/start")
+            assert response.status_code == 200
+            data = response.json()
+            assert data["status"] == "already_running"
+            assert "already in progress" in data["message"].lower()
+            mock_task.delay.assert_not_called()
+    finally:
+        if 'tasks.sync_tasks' in sys.modules:
+            del sys.modules['tasks.sync_tasks']
 
 
-@patch("tasks.sync_tasks.ingest_master_database_task")
-async def test_start_master_db_ingestion_resume_after_failed(mock_task, client, db, redis_client):
+async def test_start_master_db_ingestion_resume_after_failed(client, db, redis_client):
     """Test POST /api/master-db/start can resume after failed ingestion."""
-    mock_task.delay.return_value = MagicMock(id="resume-task-id")
+    mock_task = Mock()
+    mock_result = Mock()
+    mock_result.id = "resume-task-id"
+    mock_task.delay.return_value = mock_result
+    
+    mock_sync_tasks = Mock()
+    mock_sync_tasks.ingest_master_database_task = mock_task
+    sys.modules['tasks.sync_tasks'] = mock_sync_tasks
+    
     redis_client.setex("master_db_progress", 3600, "failed")
     
-    with patch("api.master_db.redis.from_url", return_value=redis_client):
-        response = await client.post("/api/master-db/start")
-        assert response.status_code == 200
-        data = response.json()
-        assert data["status"] == "started"
-        assert data["task_id"] == "resume-task-id"
-        mock_task.delay.assert_called_once()
+    try:
+        with patch("api.master_db.redis.from_url", return_value=redis_client):
+            response = await client.post("/api/master-db/start")
+            assert response.status_code == 200
+            data = response.json()
+            assert data["status"] == "started"
+            assert data["task_id"] == "resume-task-id"
+            mock_task.delay.assert_called_once()
+    finally:
+        if 'tasks.sync_tasks' in sys.modules:
+            del sys.modules['tasks.sync_tasks']
 
 
 async def test_cancel_master_db_ingestion(client, db, redis_client):
@@ -125,11 +158,21 @@ async def test_cancel_master_db_ingestion(client, db, redis_client):
         assert last_batch.decode() == "4"
 
 
-async def test_master_db_status_with_games(client, db, game_factory, redis_client):
+async def test_master_db_status_with_games(client, db, redis_client):
     """Test status endpoint returns correct total_games count."""
+    from models import Game
+    
     # Create some games
     for i in range(5):
-        game_factory(steam_appid=1000 + i, name=f"Test Game {i}")
+        game = Game(
+            steam_appid=1000 + i,
+            name=f"Test Game {i}",
+            genres=["Action"],
+            themes=["Fantasy"],
+            game_modes=["Single player"]
+        )
+        db.add(game)
+    db.commit()
     
     with patch("api.master_db.redis.from_url", return_value=redis_client):
         response = await client.get("/api/master-db/status")

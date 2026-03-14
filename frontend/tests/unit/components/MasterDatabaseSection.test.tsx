@@ -99,7 +99,7 @@ describe("MasterDatabaseSection", () => {
 
   it("displays Resume button for incomplete ingestion", async () => {
     vi.mocked(api.getMasterDbStatus).mockResolvedValue({
-      total_games: 5000,
+      total_games: 3000, // Less than 5000 to trigger "incomplete" message
       status: "idle",
       progress: null,
     })
