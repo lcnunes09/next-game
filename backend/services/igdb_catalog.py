@@ -399,13 +399,12 @@ async def _fetch_master_batch(offset: int, limit: int) -> list[dict]:
         "rating,rating_count,aggregated_rating,first_release_date,"
         "external_games.uid,external_games.category,category,age_ratings.rating; "
         "where "
-        "category = 0 & "                          # Main games only
-        "cover != null & "                         # Must have cover image
         "rating != null & "                        # Must have rating
-        "rating >= 70 & "                          # Quality threshold
-        "rating_count >= 20 & "                    # Meaningful sample
-        "genres != null & "                        # Must have metadata
-        "first_release_date >= 1262304000; "       # Released after 2010-01-01
+        "cover != null & "                         # Must have cover image
+        "category = 0 & "                          # Main games only
+        "themes != (42) & "                        # No Erotic content
+        "rating >= 60 & "                          # Quality threshold (lowered from 70)
+        "rating_count >= 10; "                     # Meaningful sample (lowered from 20)
         "sort rating desc; "
         f"limit {limit}; offset {offset};"
     )
