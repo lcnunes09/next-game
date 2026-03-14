@@ -4,15 +4,23 @@ library based on similarity to their most-played (enjoyed) games.
 Also supports discover: recommend games outside the user's library (catalog pool).
 """
 import logging
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, exists, func
 from datetime import datetime, timezone
 from dataclasses import dataclass
+from pathlib import Path
 
 from config import get_settings
-from models import User, UserGame, Game, Recommendation, RankingConfig
+from models import User, UserGame, Game, Recommendation, RankingConfig, UserProfile
 from recommender.content_model import recommend_content, train_content_model, save_content_model
 from recommender.als_model import train_als, save_als_model
+from recommender.features import (
+    calculate_implicit_score,
+    extract_user_genre_preferences,
+    extract_user_theme_preferences,
+    build_feature_vector,
+)
+from recommender.logistic_ranker import load_ranker_model, predict_scores
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +76,57 @@ def get_active_ranking_config(db: Session) -> RankingWeights:
         learned=default_config.learned_weight,
         novelty=default_config.novelty_weight,
     )
+
+
+def build_user_profile_dict(user: User, db: Session) -> dict:
+    """
+    Build user profile dictionary for feature engineering.
+    
+    Args:
+        user: User object
+        db: Database session
+    
+    Returns:
+        Dict with genre_prefs, theme_prefs, questionnaire_responses
+    """
+    # Get all played games with implicit scores
+    played_games_rows = (
+        db.query(UserGame)
+        .options(joinedload(UserGame.game))
+        .filter(UserGame.user_id == user.id, UserGame.playtime_minutes > 0)
+        .all()
+    )
+    
+    played_games = []
+    for ug in played_games_rows:
+        if not ug.game:
+            continue
+        implicit_score = calculate_implicit_score(
+            playtime_minutes=ug.playtime_minutes,
+            is_favorite=ug.is_favorite,
+            personal_rating=ug.personal_rating,
+            status=ug.status,
+            achievement_progress=ug.achievement_score or 0.0,
+        )
+        played_games.append({
+            "genres": ug.game.genres or [],
+            "themes": ug.game.themes or [],
+            "implicit_score": implicit_score,
+        })
+    
+    # Extract preferences
+    genre_prefs = extract_user_genre_preferences(played_games)
+    theme_prefs = extract_user_theme_preferences(played_games)
+    
+    # Get questionnaire responses
+    user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    questionnaire_responses = user_profile.questionnaire_responses if user_profile else None
+    
+    return {
+        "genre_prefs": genre_prefs,
+        "theme_prefs": theme_prefs,
+        "questionnaire_responses": questionnaire_responses,
+    }
 
 
 def get_seed_game_ids(user: User, db: Session) -> list[int]:
@@ -229,7 +288,7 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
 def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]:
     """
     Returns up to n recommendations from the user's own backlog,
-    ranked by content similarity to their most-played games.
+    ranked by hybrid scoring (content + learned + novelty).
     """
     seed_ids_list = get_seed_game_ids(user, db)
     if not seed_ids_list:
@@ -242,10 +301,13 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
         logger.info("No backlog games for user %s — nothing to recommend", user.steam_id)
         return []
 
+    # Get ranking weights
+    weights = get_active_ranking_config(db)
+    
     # Content-based similarity (requires trained model + IGDB data)
     content_results = recommend_content(
         seed_ids_list,
-        n=n,
+        n=n * 3,  # Get more candidates for reranking
         include_only_ids=candidate_ids,
     )
 
@@ -256,13 +318,79 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
             db.query(Game)
             .filter(Game.id.in_(candidate_ids))
             .order_by(Game.igdb_rating.desc().nullslast())
-            .limit(n)
+            .limit(n * 3)
             .all()
         )
         content_results = [(g.id, round((g.igdb_rating or 50) / 100, 4)) for g in fallback_games]
-
+    
+    # Build content score map
+    content_scores = {gid: score for gid, score in content_results}
+    
+    # Try to load learned ranker model
+    model_path = Path("models/logistic_ranker_v1.pkl")
+    ranker_model, feature_names, ranker_metadata = load_ranker_model(str(model_path))
+    using_learned_ranker = ranker_model is not None
+    
+    # Build user profile for feature engineering
+    user_profile_dict = build_user_profile_dict(user, db)
+    
+    # Get candidate games with metadata
+    candidate_games = (
+        db.query(Game)
+        .filter(Game.id.in_([gid for gid, _ in content_results]))
+        .all()
+    )
+    
+    # Build feature vectors and predict learned scores
+    learned_scores = {}
+    if using_learned_ranker:
+        candidates_for_ranking = []
+        for game in candidate_games:
+            candidate_dict = {
+                "genres": game.genres or [],
+                "themes": game.themes or [],
+                "game_modes": game.game_modes or [],
+                "popularity_score": game.popularity_score or 0.0,
+                "review_sentiment_score": game.review_sentiment_score or 0.0,
+                "igdb_rating": game.igdb_rating or 0.0,
+                "hltb_main": game.hltb_main or 0.0,
+            }
+            features = build_feature_vector(user_profile_dict, candidate_dict)
+            candidates_for_ranking.append({
+                "game_id": game.id,
+                "features": features,
+            })
+        
+        # Predict scores
+        learned_results = predict_scores(ranker_model, feature_names, candidates_for_ranking)
+        learned_scores = {r["game_id"]: r["learned_score"] for r in learned_results}
+    
+    # Combine scores using ranking weights
+    final_scores = []
+    for game in candidate_games:
+        content_score = content_scores.get(game.id, 0.0)
+        learned_score = learned_scores.get(game.id, content_score)  # Fallback to content
+        novelty_score = 1.0 - (game.popularity_score or 0.5)  # Less popular = more novel
+        
+        # Weighted combination
+        if using_learned_ranker:
+            hybrid_score = (
+                weights.content * content_score +
+                weights.learned * learned_score +
+                weights.novelty * novelty_score
+            )
+        else:
+            # If no learned ranker, use content score only
+            hybrid_score = content_score
+        
+        final_scores.append((game.id, hybrid_score, content_score, learned_score))
+    
+    # Sort by hybrid score
+    final_scores.sort(key=lambda x: x[1], reverse=True)
+    
+    # Build results
     results = []
-    for gid, score in content_results[:n]:
+    for gid, hybrid_score, content_score, learned_score in final_scores[:n]:
         game = db.query(Game).filter(Game.id == gid).first()
         if game:
             results.append({
@@ -270,14 +398,16 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
                 "steam_appid": game.steam_appid,
                 "name": game.name,
                 "header_image": game.header_image,
-                "score": round(score, 4),
+                "score": round(hybrid_score, 4),
                 "als_score": 0.0,
-                "content_score": round(score, 4),
+                "content_score": round(content_score, 4),
+                "learned_score": round(learned_score, 4),
+                "using_learned_ranker": using_learned_ranker,
             })
 
     logger.info(
-        "Generated %d recommendations for %s (seeds: %d, candidates: %d)",
-        len(results), user.steam_id, len(seed_ids_list), len(candidate_ids),
+        "Generated %d recommendations for %s (seeds: %d, candidates: %d, learned_ranker: %s)",
+        len(results), user.steam_id, len(seed_ids_list), len(candidate_ids), using_learned_ranker,
     )
     return results
 
@@ -296,6 +426,8 @@ def save_recommendations(user: User, db: Session, recs: list[dict]):
             score=rec["score"],
             als_score=rec["als_score"],
             content_score=rec["content_score"],
+            learned_score=rec.get("learned_score"),
+            using_learned_ranker=rec.get("using_learned_ranker", False),
             generated_at=datetime.now(timezone.utc),
         )
         db.add(r)

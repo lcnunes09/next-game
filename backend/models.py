@@ -162,6 +162,8 @@ class Recommendation(Base):
     score = Column(Float, default=0.0)
     als_score = Column(Float, default=0.0)
     content_score = Column(Float, default=0.0)
+    learned_score = Column(Float, nullable=True)
+    using_learned_ranker = Column(Boolean, default=False)
     explanation_text = Column(Text, nullable=True)
     generated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 

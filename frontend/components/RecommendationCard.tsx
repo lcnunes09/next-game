@@ -149,9 +149,19 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
             <InfoTooltip>
               <p className="font-medium text-text-primary mb-1">How Match is calculated</p>
               <p>Looks at this game&apos;s genres, themes, and play style, then compares them to your most-played games. Higher % means it plays more like games you&apos;ve already put hours into.</p>
+              {rec.using_learned_ranker === false && (
+                <p className="mt-2 text-amber-400/90 text-[10px] border-t border-bg-border pt-1.5">
+                  <strong>Note:</strong> Using content-based ranking. The learned ranker will be available once you&apos;ve played more games and provided feedback.
+                </p>
+              )}
             </InfoTooltip>
             <Progress value={matchPct} color="purple" className="flex-1 max-w-[80px]" aria-label={`Match: ${matchPct}%`} />
             <span className="font-medium text-purple-300">{matchPct}%</span>
+            {rec.using_learned_ranker === false && (
+              <span className="ml-1 text-[9px] uppercase tracking-wider text-amber-400/70 font-medium" title="Using content-based fallback">
+                Basic
+              </span>
+            )}
           </div>
 
           {/* HLTB + IGDB row */}

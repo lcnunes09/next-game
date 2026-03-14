@@ -85,6 +85,8 @@ class RecommendationRead(BaseModel):
     score: float = 0.0
     als_score: float = 0.0
     content_score: float = 0.0
+    learned_score: Optional[float] = None
+    using_learned_ranker: Optional[bool] = None
     explanation_text: Optional[str] = None
     generated_at: datetime
     game: Optional[GameRead] = None

@@ -51,6 +51,8 @@ export interface Recommendation {
   score: number
   als_score: number
   content_score: number
+  learned_score: number | null
+  using_learned_ranker: boolean | null
   explanation_text: string | null
   generated_at: string
   game: Game | null
