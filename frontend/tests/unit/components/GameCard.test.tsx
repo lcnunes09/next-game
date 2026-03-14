@@ -181,3 +181,76 @@ describe("GameCard", () => {
     })
   })
 })
+
+describe("GameCard - Catalog HLTB Enrichment Scenarios", () => {
+  it("handles game with hltb_enriched_at but no HLTB data (Dig Island scenario)", () => {
+    // This represents a game like "Dig Island" that was checked for HLTB data
+    // but none was found (too obscure/new game). The game should:
+    // 1. Render without errors
+    // 2. Show IGDB rating (since achievement_count is 0)
+    // 3. NOT attempt to re-enrich (hltb_enriched_at is set)
+    const game = makeUserGame({
+      status: "catalog",
+      achievement_count: 0, // Catalog games have no achievements
+      game: {
+        ...makeUserGame().game,
+        name: "Dig Island",
+        hltb_enriched_at: "2024-01-01T00:00:00Z", // Was checked
+        hltb_main: null, // But no data found
+        hltb_extra: null,
+        hltb_completionist: null,
+        igdb_rating: 75.0,
+      },
+    })
+    
+    render(<GameCard userGame={game} onClick={() => {}} />)
+    
+    // Game should still render correctly (multiple instances: alt text + heading)
+    const digIslandElements = screen.getAllByText("Dig Island")
+    expect(digIslandElements.length).toBeGreaterThan(0)
+    // Should show IGDB rating (rounded to 75)
+    expect(screen.getByText(/75\/100/)).toBeInTheDocument()
+  })
+
+  it("displays game with successful HLTB enrichment", () => {
+    const game = makeUserGame({
+      status: "catalog",
+      achievement_count: 0,
+      game: {
+        ...makeUserGame().game,
+        name: "Hollow Knight",
+        hltb_enriched_at: "2024-01-01T00:00:00Z",
+        hltb_main: 120, // 2 hours
+        hltb_extra: 180, // 3 hours
+        hltb_completionist: 240, // 4 hours
+        igdb_rating: 90.0,
+      },
+    })
+    
+    render(<GameCard userGame={game} onClick={() => {}} />)
+    
+    const hollowKnightElements = screen.getAllByText("Hollow Knight")
+    expect(hollowKnightElements.length).toBeGreaterThan(0)
+    expect(screen.getByText(/90\/100/)).toBeInTheDocument()
+  })
+
+  it("displays game not yet checked for HLTB (hltb_enriched_at is null)", () => {
+    const game = makeUserGame({
+      status: "catalog",
+      achievement_count: 0,
+      game: {
+        ...makeUserGame().game,
+        name: "New Game",
+        hltb_enriched_at: null, // Not checked yet - will be enriched on click
+        hltb_main: null,
+        igdb_rating: 80.0,
+      },
+    })
+    
+    render(<GameCard userGame={game} onClick={() => {}} />)
+    
+    const newGameElements = screen.getAllByText("New Game")
+    expect(newGameElements.length).toBeGreaterThan(0)
+    expect(screen.getByText(/80\/100/)).toBeInTheDocument()
+  })
+})
