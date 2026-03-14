@@ -1,8 +1,8 @@
 # Spec: Recommendations Outside User's Library (Discover)
 
-> **Status**: `in-progress`
+> **Status**: `done`
 > **Area**: `full-stack`
-> **Last updated**: 2026-03-12
+> **Last updated**: 2026-03-14
 
 ---
 
@@ -15,14 +15,14 @@ The current recommender only suggests games from the user's **own backlog** (gam
 ## 2. Requirements
 
 ### Must-have
-- [ ] Recommend games the user **does not own** (outside their Steam library), ranked by content similarity to their taste.
-- [ ] Reuse the same taste profile (seeds) and content model (TF-IDF) as backlog recommendations.
-- [ ] Ingest and store an external catalog of games (IGDB-sourced) with metadata (genres, themes, game_modes) for scoring.
-- [ ] Expose external recommendations via API (e.g. `GET /recommendations/{steam_id}/discover` or query param) and show them in the UI (e.g. "Discover" tab or section).
-- [ ] Graceful fallback when catalog is empty or content model unavailable (e.g. IGDB rating–ordered list or empty state).
-- [ ] Catalog refresh job (Celery or scheduled) to keep discover pool updated.
-- [ ] Filter discover list by platform/store (e.g. Steam-only) when metadata allows.
-- [ ] UI clearly separates "From your library" (backlog) and "Discover" (outside library); user can pin or add discover items to a wishlist — only those are persisted; show a warning that discover recommendations are not saved unless the user pins/adds them.
+- [x] Recommend games the user **does not own** (outside their Steam library), ranked by content similarity to their taste.
+- [x] Reuse the same taste profile (seeds) and content model (TF-IDF) as backlog recommendations.
+- [x] Ingest and store an external catalog of games (IGDB-sourced) with metadata (genres, themes, game_modes) for scoring.
+- [x] Expose external recommendations via API (e.g. `GET /recommendations/{steam_id}/discover` or query param) and show them in the UI (e.g. "Discover" tab or section).
+- [x] Graceful fallback when catalog is empty or content model unavailable (e.g. IGDB rating–ordered list or empty state).
+- [x] Catalog refresh job (Celery or scheduled) to keep discover pool updated.
+- [x] Filter discover list by platform/store (e.g. Steam-only) when metadata allows.
+- [x] UI clearly separates "From your library" (backlog) and "Discover" (outside library); user can pin or add discover items to a wishlist — only those are persisted; show a warning that discover recommendations are not saved unless the user pins/adds them.
 
 ### Out of scope
 - Collaborative filtering for discovery (ALS remains backlog-only or unused).
@@ -136,3 +136,4 @@ The current recommender only suggests games from the user's **own backlog** (gam
 | 2026-03-12 | Phase 2 implemented: get_discover_candidate_game_ids, generate_discover_recommendations, GET /discover, wishlist model + endpoints, unit + integration tests. |
 | 2026-03-13 | Phase 3 frontend: recommendations page now has tabs "From your library" / "Discover"; Discover tab loads getDiscoverRecommendations + getWishlist, shows warning that discover is not saved unless wishlisted, renders DiscoverCard list + wishlist section; empty state for no discover results. |
 | 2026-03-13 | UI parity: removed "What to show" label; Discover cards match library cards (cover, developer, match + tooltip, genres, HLTB Story/Extra/100%, IGDB score, "Why you'd like this" via GET discover/explanation/{game_id}); platform icons (Steam + IGDB links) instead of "Not on Steam"; DiscoverItemRead + GameRead include full game object. |
+| 2026-03-14 | Spec marked as `done` — all phases implemented and shipped. Feature is live with catalog ingestion, discover recommendations API, wishlist functionality, and full UI integration. |

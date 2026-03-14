@@ -1,0 +1,432 @@
+# Development Guide
+
+This guide covers local development workflows, coding standards, and contribution guidelines for NextGame.
+
+---
+
+## Local Development Setup
+
+### Recommended: Hybrid Mode (Fast Iteration)
+
+**Run the frontend locally with hot reload**, while keeping backend services in Docker. This gives you instant feedback on code changes without slow Docker rebuilds.
+
+#### 1. Start backend services in Docker
+
+```bash
+docker compose up -d backend celery celery-beat postgres redis ollama
+```
+
+This starts everything except the frontend.
+
+#### 2. Configure `.env` for local frontend
+
+Your `.env` should use `localhost` URLs (not Docker service names):
+
+```bash
+BACKEND_URL=http://localhost:8000
+DATABASE_URL=postgresql://nextgame:nextgame@localhost:5432/nextgame
+REDIS_URL=redis://localhost:6379/0
+OLLAMA_BASE_URL=http://localhost:11434
+```
+
+#### 3. Run the frontend locally
+
+```bash
+cd frontend
+npm install  # one-time, or when dependencies change
+npm run dev  # hot reload on http://localhost:3000
+```
+
+**Every file save auto-reloads in ~1 second.** No rebuild needed.
+
+#### 4. When to use full Docker vs local dev
+
+| Mode | Command | Use when |
+|------|---------|----------|
+| **Local dev** (recommended) | `npm run dev` in `frontend/` | Actively coding — instant hot reload |
+| **Full Docker** | `docker compose up -d` | Testing production build, deploying, or need exact prod replica |
+
+#### Troubleshooting local dev
+
+- **401 Unauthorized**
+  - Delete `frontend/.env.local` if it exists — it overrides the root `.env` and causes auth mismatches
+  - The `npm run dev` script loads from the root `.env` automatically
+  - **After fixing**: Clear your browser cookies (`ng_session`) and log in again
+- **Changes not showing?** Hard refresh: `Ctrl+Shift+R` (or `Cmd+Shift+R` on Mac)
+- **Build errors?** Clear Next.js cache: `rm -rf frontend/.next` then restart `npm run dev`
+- **Port conflict?** Stop the Docker frontend first: `docker compose stop frontend`
+- **Switching between Docker and local?** Clear your browser cookies (`ng_session`) and log in again
+
+---
+
+## Fully Local Development (No Docker)
+
+If you prefer to run everything locally without Docker:
+
+### Backend
+
+> **Note:** Linux/macOS systems often only have `python3`, not `python`. Creating a virtual environment (as shown below) sets up an isolated `python` command so all subsequent commands work as-is.
+>
+> On Debian/Ubuntu you may first need to install these system packages (one-time):
+> ```bash
+> sudo apt install python3.12-venv python3.12-dev
+> ```
+> `python3.12-venv` is required to create the virtual environment; `python3.12-dev` provides C headers needed to compile packages like `implicit`.
+
+```bash
+cd backend
+
+# Create and activate a virtual environment (one-time setup)
+python3 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+
+pip install -r requirements.txt
+
+# Run database migrations (Postgres must be running)
+alembic upgrade head
+
+# Start FastAPI with hot-reload
+uvicorn main:app --reload --port 8000
+```
+
+### Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev        # http://localhost:3000
+```
+
+### Ollama (local)
+
+```bash
+# Install from https://ollama.com/download, then:
+ollama pull openhermes
+# Ollama listens on http://localhost:11434 by default
+```
+
+---
+
+## Code Style Guidelines
+
+### TypeScript / React
+
+#### General
+
+- **Indentation**: 2 spaces
+- **Quotes**: double quotes for JSX attributes and strings
+- **Semicolons**: omitted (the codebase does not use them)
+- **Strict TypeScript**: `strict: true` — no `any`, no `@ts-ignore` without a comment explaining why
+
+#### Naming Conventions
+
+| Thing | Convention | Example |
+|-------|------------|---------|
+| React components | PascalCase | `GameCard`, `RecommendationCard` |
+| Hooks | camelCase with `use` prefix | `useVirtualizer` |
+| Utility functions | camelCase | `formatPlaytime`, `getStatusConfig` |
+| TypeScript interfaces | PascalCase | `UserGame`, `SessionData` |
+| TypeScript type aliases | PascalCase | `GameStatus`, `SortBy` |
+| Constants | UPPER_SNAKE_CASE | `STATUS_CONFIG`, `PROXY_BASE` |
+| Files (components) | PascalCase | `GameCard.tsx` |
+| Files (utilities/routes) | camelCase or kebab-case | `api.ts`, `route.ts` |
+
+#### Import Order
+
+1. React / Next.js framework imports
+2. Third-party libraries
+3. Internal aliases (`@/components/...`, `@/lib/...`, `@/types`)
+4. Relative imports
+
+```typescript
+// ✅ GOOD
+import { useState } from "react"
+import Image from "next/image"
+import { Clock } from "lucide-react"
+import { cn } from "@/lib/utils"
+import type { UserGame } from "@/types"
+```
+
+#### Component Pattern
+
+Use named exports for all components. Props interface declared inline above the component:
+
+```typescript
+// ✅ GOOD
+interface GameCardProps {
+  userGame: UserGame
+  onClick?: () => void
+}
+
+export function GameCard({ userGame, onClick }: GameCardProps) {
+  // ...
+}
+
+// ❌ BAD — default export, no interface
+export default ({ userGame, onClick }) => { ... }
+```
+
+#### API Calls
+
+Never call `fetch()` directly. Export a typed function from `lib/api.ts` and call that:
+
+```typescript
+// ✅ GOOD — in lib/api.ts
+export function getLibrary(steamId: string): Promise<UserGame[]> {
+  return apiFetch<UserGame[]>(`/api/library/${steamId}`)
+}
+
+// ❌ BAD — fetch() in a component
+const res = await fetch("/api/proxy/library/...")
+```
+
+### Python / FastAPI
+
+#### General
+
+- **Indentation**: 4 spaces
+- **Type hints**: required on all function signatures — parameters and return types
+- **Imports**: stdlib first, then third-party, then local
+- **Docstrings**: top-level module docstring for non-trivial modules; function docstrings only when the purpose is not obvious from the name
+
+#### Naming Conventions
+
+| Thing | Convention | Example |
+|-------|------------|---------|
+| Functions / variables | `snake_case` | `get_user_or_404`, `seed_ids` |
+| Classes | `PascalCase` | `UserGame`, `Settings` |
+| Constants | `UPPER_SNAKE_CASE` | `MIN_PLAYTIME_SEED`, `FALLBACK_MODEL` |
+| Private helpers | leading underscore | `_refreshing`, `_resolve_model` |
+| Router files | one per feature domain | `api/library.py`, `api/recommendations.py` |
+
+#### FastAPI Router Pattern
+
+```python
+# ✅ GOOD — one router per file, logger at module level, dependency injection
+router = APIRouter()
+logger = logging.getLogger(__name__)
+
+@router.get("/{steam_id}", response_model=list[UserGameRead])
+def get_library(steam_id: str, db: Session = Depends(get_db)):
+    user = get_user_or_404(steam_id, db)
+    return _base_library_query(user, db).all()
+```
+
+---
+
+## Development Workflow
+
+### Before Writing Code
+
+1. **Spec check** — Determine if a spec is needed (see [Spec-Driven Development](#spec-driven-development))
+2. **Read existing files** — Don't guess at conventions
+3. **Run tests** — Establish a green baseline for the area you're touching
+4. **Write tests first** (TDD) — For non-trivial changes, write or update the test first (red → green → refactor)
+
+### After Making Changes
+
+Always run the quality gates for whatever layer you touched:
+
+```bash
+# Frontend — after any change to components/, lib/, app/api/, or middleware.ts
+cd frontend
+npm run lint # ESLint + TypeScript check
+npm test # unit + integration suite (must stay green)
+npm run test:coverage # confirm you haven't dropped below the 80% gate
+
+# Backend — after any change to api/, models.py, schemas.py, recommender/, services/, llm/
+cd backend
+source .venv/bin/activate
+python -m pytest tests/ -x # stop on first failure
+python -m pytest tests/ --cov=. --cov-report=term-missing # confirm 80% gate
+```
+
+If either suite was green before your change and is red after, **fix it before moving on**.
+
+---
+
+## Spec-Driven Development
+
+This project uses **spec-anchored development**: a spec document is written (or updated) before any non-trivial implementation begins, and it stays alive as the feature evolves.
+
+### When to Write a Spec
+
+Write or update a spec before touching code when the change:
+- Introduces a new user-facing feature
+- Modifies the ML/AI pipeline (recommender, RAG, embeddings, prompts)
+- Adds or changes a database table or migration
+- Touches the authentication or proxy layer
+- Requires coordinated changes across frontend and backend
+
+A spec is **not** required for: bug fixes with an obvious cause, style/copy changes, adding a test for existing behaviour, dependency bumps, or CI/tooling config changes.
+
+### Spec Lifecycle
+
+```
+draft → review → approved → in-progress → done
+                                ↑               ↓
+                             evolving  ←────────┘
+```
+
+- **draft**: being written, not ready for implementation
+- **review**: complete enough to be read and challenged — pause coding and get this right
+- **approved**: implementation can start; the spec is the implementation contract
+- **in-progress**: actively being built; update the spec if anything changes during implementation
+- **done**: feature is shipped; spec stays in the repo as documentation
+- **evolving**: feature is revisited; spec is updated before code is changed
+
+### What a Spec Contains
+
+Use `specs/TEMPLATE.md` as the starting point. Every spec must have:
+
+1. **Problem / motivation** — what gap does this solve, concretely?
+2. **Requirements** — must-have, nice-to-have, and explicit out-of-scope items
+3. **Architectural considerations** — key design decisions as a decision table (options, chosen, reason)
+4. **Implementation plan** — broken into small, independently-testable phases (each phase = one PR)
+5. **Open questions** — things that need an answer before or during implementation
+6. **Change log** — date-stamped record of every significant revision
+
+---
+
+## Commit Guidelines
+
+### Commit Often, Commit Small
+
+The single most important commit rule: **commit every logical unit of work as soon as it is green.** Do not batch multiple unrelated changes into one commit.
+
+Practical triggers for a commit:
+- A new test is written and passes
+- A schema change + migration is complete and tested
+- A single endpoint is added and its integration test passes
+- A component is built and its unit tests pass
+- A refactor is complete and all existing tests still pass
+- A spec file is created or significantly updated
+
+### Commit Message Format
+
+Use conventional commits with a scope:
+
+```
+<type>(<scope>): <short description>
+```
+
+| Type | Use when |
+|------|----------|
+| `feat` | adding new behaviour |
+| `fix` | correcting a bug |
+| `test` | adding or updating tests only |
+| `refactor` | restructuring code without changing behaviour |
+| `docs` | spec files, AGENTS.md, README, comments |
+| `chore` | deps, config, migrations, tooling |
+
+```bash
+# Good examples
+git commit -m "feat(library): add sort-by-last-played option"
+git commit -m "test(recommendations): add integration test for explanation caching"
+git commit -m "fix(rag): handle missing embeddings gracefully in retrieval"
+git commit -m "chore(db): add migration 0007 for game notes field"
+git commit -m "docs(specs): add spec for chat session persistence"
+```
+
+### Pre-commit and Pre-push Hooks
+
+The project uses Husky for Git hooks:
+
+**Pre-commit** (runs on `git commit`):
+- **Frontend** (when `frontend/**/*.{ts,tsx}` is staged): `npm run lint` then `vitest run --changed`
+- **Backend** (when `backend/**/*.py` is staged): `pytest tests/ -x -q`
+
+**Pre-push** (runs on `git push`):
+1. Frontend lint — ESLint + type check
+2. Frontend unit + integration — Vitest with coverage
+3. Backend tests — pytest with coverage
+4. E2E — Playwright (Chromium)
+5. Accessibility — axe WCAG 2.1 AA
+
+**Never use `--no-verify` or `HUSKY=0`** to skip hooks — fix failing hooks or tests instead.
+
+---
+
+## Pull Request Workflow
+
+### One Phase = One PR
+
+Each PR must correspond to **one phase** from a spec. Never bundle multiple spec phases into a single PR.
+
+### Before Opening a PR
+
+1. Run the full gate: `npm run pre-push` (or push and let the pre-push hook run)
+2. Check that coverage has not dropped below the 80% gate
+3. Confirm the spec status is updated (`in-progress` → `done` for the completed phase)
+4. Verify the commit history is clean — no "wip", "fix", or "temp" commits
+
+### PR Title and Body Format
+
+```
+Title: [area] Short description
+       e.g.  [recommendations] Add HLTB times to recommendation cards
+             [backend] Add chat session CRUD endpoints
+
+Body:
+- What changed and why (reference the spec phase)
+- Spec: specs/<feature>.md — Phase N
+- How to verify manually (steps for the reviewer)
+- Migration required? Yes/No
+- Model retraining required? Yes/No
+```
+
+---
+
+## Database Migrations
+
+Migrations live in `backend/alembic/versions/` and run automatically at container startup.
+
+```bash
+# Create a new migration after changing models.py
+cd backend && alembic revision --autogenerate -m "description"
+
+# Apply pending migrations manually
+alembic upgrade head
+```
+
+Migration filenames follow the pattern `000N_description.py`.
+
+---
+
+## Common Development Tasks
+
+```bash
+# Apply pending migrations
+cd backend && alembic upgrade head
+
+# Create a new migration
+alembic revision --autogenerate -m "description"
+
+# Trigger a manual Steam sync
+POST /api/library/{steam_id}/sync
+
+# Force recommendation refresh
+POST /api/recommendations/{steam_id}/refresh
+
+# Check recommendation status
+GET /api/recommendations/{steam_id}/refresh-status
+
+# Dataset management
+GET  /api/dataset/stats                     # coverage overview
+GET  /api/dataset/{steam_id}/pull-status    # pull job progress
+POST /api/dataset/{steam_id}/pull-library   # start incremental pull
+POST /api/dataset/{steam_id}/cancel-pull    # cancel running pull
+POST /api/dataset/embed                     # generate embeddings
+GET  /api/dataset/embed-status              # embedding job progress
+GET  /api/dataset/search?q=<game name>      # check game coverage
+GET  /api/dataset/export?format=alpaca      # download training JSONL
+```
+
+---
+
+## Further Reading
+
+- [Architecture Overview](architecture.md) — System design and data flow
+- [Testing Guide](testing.md) — Running and writing tests
+- [Project Structure](project-structure.md) — File organization
+- [API Documentation](api.md) — Backend endpoints
