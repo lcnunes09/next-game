@@ -81,8 +81,8 @@ def get_catalog(
                 "igdb_rating_count": game.igdb_rating_count,
                 "igdb_aggregated_rating": game.igdb_aggregated_rating,
                 "igdb_enriched_at": game.igdb_enriched_at.isoformat() if game.igdb_enriched_at else None,
-                "hltb_main_story": game.hltb_main_story,
-                "hltb_main_extra": game.hltb_main_extra,
+                "hltb_main": game.hltb_main,
+                "hltb_extra": game.hltb_extra,
                 "hltb_completionist": game.hltb_completionist,
                 "hltb_enriched_at": game.hltb_enriched_at.isoformat() if game.hltb_enriched_at else None,
             }
