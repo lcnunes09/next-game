@@ -468,12 +468,17 @@ def _embed_reviews_bg():
 # ── Model status ─────────────────────────────────────────────────────────────
 
 @router.get("/model-status")
-def model_status():
+async def model_status():
     """Return info about the configured Ollama model and whether it's downloaded."""
     try:
-        import ollama
-        client = ollama.Client(host=settings.ollama_base_url)
-        models_resp = client.list()
+        import httpx
+        
+        # Use async httpx with a 5-second timeout instead of blocking ollama client
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(f"{settings.ollama_base_url}/api/tags")
+            resp.raise_for_status()
+            models_resp = resp.json()
+        
         available = {m["model"]: m for m in models_resp.get("models", [])}
 
         configured = settings.ollama_model
@@ -497,11 +502,13 @@ def model_status():
         else:
             return {
                 "configured": configured,
-                "active": "mistral:7b",  # fallback
+                "active": "mistral:7b",
                 "downloaded": False,
                 "status": "downloading",
                 "note": f"{configured} is still downloading. Using mistral:7b as fallback.",
             }
+    except httpx.TimeoutException:
+        return {"configured": settings.ollama_model, "status": "timeout", "error": "Ollama request timed out after 5s"}
     except Exception as exc:
         return {"configured": settings.ollama_model, "status": "unreachable", "error": str(exc)}
 
