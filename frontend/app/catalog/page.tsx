@@ -126,11 +126,11 @@ export default function CatalogPage() {
   // Deduplicate games (backend might return duplicates across pages)
   const uniqueGames = useMemo(() => {
     const seen = new Map<string, UserGame>()
-    for (const game of games) {
-      const key = game.name.toLowerCase().trim()
+    for (const userGame of games) {
+      const key = userGame.game.name.toLowerCase().trim()
       const existing = seen.get(key)
-      if (!existing || (game.steam_appid && !existing.steam_appid)) {
-        seen.set(key, game)
+      if (!existing || (userGame.steam_appid && !existing.steam_appid)) {
+        seen.set(key, userGame)
       }
     }
     return Array.from(seen.values())
