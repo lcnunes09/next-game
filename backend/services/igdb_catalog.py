@@ -401,13 +401,15 @@ async def _fetch_master_batch(offset: int, limit: int) -> list[dict]:
         "where "
         "rating != null & "                        # Must have rating
         "cover != null & "                         # Must have cover image
-        "category = 0 & "                          # Main games only
         "themes != (42) & "                        # No Erotic content
-        "rating >= 60 & "                          # Quality threshold (lowered from 70)
-        "rating_count >= 10; "                     # Meaningful sample (lowered from 20)
+        "rating >= 60 & "                          # Quality threshold
+        "rating_count >= 10; "                     # Meaningful sample
         "sort rating desc; "
         f"limit {limit}; offset {offset};"
     )
+    
+    # Note: category filter removed because IGDB doesn't populate it for most games
+    # DLC filtering will be done in _cleanup_unwanted_games() using other heuristics
     
     results = await igdb_query("games", query)
     return results if isinstance(results, list) else []
