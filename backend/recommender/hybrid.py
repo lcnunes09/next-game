@@ -97,6 +97,7 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
     settings = get_settings()
     
     # Get all candidates first
+    # Get candidates (IGDB-enriched, not in library, not DLC)
     candidates = (
         db.query(Game)
         .filter(
@@ -105,18 +106,19 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
             # Filter out DLC: category 0 = main game, 1 = DLC, 2 = expansion, etc.
             # NULL category is allowed (not yet enriched with category data)
             (Game.category == 0) | (Game.category.is_(None)),
-            # Filter out adult content: IGDB "Erotic" theme
-            # Check if themes array does NOT contain "Erotic"
-            ~Game.themes.contains(["Erotic"]),
         )
         .order_by(Game.igdb_rating.desc().nullslast())
         .limit(settings.catalog_size)
         .all()
     )
     
-    # Filter out games with no genres (insufficient metadata) in Python
-    # This avoids using array_length which doesn't work in SQLite tests
-    return {g.id for g in candidates if g.genres and len(g.genres) > 0}
+    # Filter out games with no genres (insufficient metadata) or erotic content in Python
+    # This avoids using array operators that don't work in SQLite tests
+    return {
+        g.id for g in candidates 
+        if g.genres and len(g.genres) > 0  # Has genres
+        and not (g.themes and "Erotic" in g.themes)  # Not erotic
+    }
 
 
 def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> list[dict]:
