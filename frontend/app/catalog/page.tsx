@@ -158,7 +158,10 @@ export default function CatalogPage() {
             </h1>
           </div>
           <p className="text-text-muted text-sm">
-            {uniqueGames.length.toLocaleString()} curated games from all platforms
+            {totalCatalogGames.toLocaleString()} curated games from all platforms
+            {uniqueGames.length > 0 && uniqueGames.length < totalCatalogGames && (
+              <> | <span className="text-purple-400">{uniqueGames.length.toLocaleString()} loaded</span></>
+            )}
           </p>
         </div>
 
