@@ -1,0 +1,91 @@
+"""
+Catalog API endpoints - browse master game database.
+"""
+import logging
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session, joinedload
+from database import get_db
+from models import Game, User, UserGame
+from schemas import UserGameRead
+from api.library import get_user_or_404
+
+router = APIRouter()
+logger = logging.getLogger(__name__)
+
+
+@router.get("/{steam_id}", response_model=list[UserGameRead])
+def get_catalog(
+    steam_id: str,
+    limit: int = Query(default=10000, le=10000),
+    db: Session = Depends(get_db)
+):
+    """
+    Get all catalog games (games not in user's library).
+    Returns games with UserGame-like structure but with default values.
+    """
+    user = get_user_or_404(steam_id, db)
+    
+    # Get all games not in user's library
+    library_game_ids = (
+        db.query(Game.id)
+        .join(UserGame)
+        .filter(UserGame.user_id == user.id)
+        .subquery()
+    )
+    
+    catalog_games = (
+        db.query(Game)
+        .filter(~Game.id.in_(library_game_ids))
+        .options(joinedload(Game.user_games))
+        .order_by(Game.igdb_rating.desc().nullslast())
+        .limit(limit)
+        .all()
+    )
+    
+    # Convert to UserGame-like structure for frontend compatibility
+    result = []
+    for game in catalog_games:
+        result.append({
+            "id": None,  # No UserGame record
+            "user_id": user.id,
+            "game_id": game.id,
+            "steam_appid": game.steam_appid,
+            "name": game.name,
+            "header_image": game.header_image,
+            "playtime_minutes": 0,
+            "status": "backlog",
+            "status_locked": False,
+            "hidden": False,
+            "is_favorite": False,
+            "personal_rating": None,
+            "notes": None,
+            "last_played_at": None,
+            "achievements_total": 0,
+            "achievements_unlocked": 0,
+            "achievements_percentage": 0.0,
+            "game": {
+                "id": game.id,
+                "steam_appid": game.steam_appid,
+                "igdb_id": game.igdb_id,
+                "name": game.name,
+                "description": game.description,
+                "header_image": game.header_image,
+                "genres": game.genres or [],
+                "themes": game.themes or [],
+                "game_modes": game.game_modes or [],
+                "player_perspectives": game.player_perspectives or [],
+                "developer": game.developer,
+                "publisher": game.publisher,
+                "release_year": game.release_year,
+                "igdb_rating": game.igdb_rating,
+                "igdb_rating_count": game.igdb_rating_count,
+                "igdb_aggregated_rating": game.igdb_aggregated_rating,
+                "igdb_enriched_at": game.igdb_enriched_at.isoformat() if game.igdb_enriched_at else None,
+                "hltb_main_story": game.hltb_main_story,
+                "hltb_main_extra": game.hltb_main_extra,
+                "hltb_completionist": game.hltb_completionist,
+                "hltb_enriched_at": game.hltb_enriched_at.isoformat() if game.hltb_enriched_at else None,
+            }
+        })
+    
+    return result
