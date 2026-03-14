@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 
 from config import get_settings
 from models import Game
@@ -170,7 +171,7 @@ async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
         "external_games.uid,external_games.category,category,age_ratings.rating; "
-        "where rating != null & cover != null; "
+        "where rating != null & cover != null & category = 0 & themes != (42); "
         "sort rating desc; "
         f"limit {limit}; offset {offset};"
     )
@@ -178,12 +179,59 @@ async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
     return results if isinstance(results, list) else []
 
 
+def _cleanup_unwanted_games(db: Session) -> int:
+    """
+    Delete DLC, expansions, and adult content games from the database.
+    Returns number of games deleted.
+    """
+    from models import UserGame, Recommendation
+    
+    # Fetch all games and filter in Python (SQLite doesn't support array_length)
+    all_games = db.query(Game).all()
+    
+    unwanted_ids = []
+    for g in all_games:
+        # DLC/expansions (category != 0)
+        if g.category is not None and g.category != 0:
+            unwanted_ids.append(g.id)
+            continue
+        
+        # Adult content (Erotic theme)
+        if g.themes and "Erotic" in g.themes:
+            unwanted_ids.append(g.id)
+            continue
+        
+        # Insufficient metadata (no genres)
+        if not g.genres or len(g.genres) == 0:
+            unwanted_ids.append(g.id)
+            continue
+    
+    if not unwanted_ids:
+        return 0
+    
+    # Delete associated records first
+    db.query(UserGame).filter(UserGame.game_id.in_(unwanted_ids)).delete(synchronize_session=False)
+    db.query(Recommendation).filter(Recommendation.game_id.in_(unwanted_ids)).delete(synchronize_session=False)
+    
+    # Delete the games
+    deleted = db.query(Game).filter(Game.id.in_(unwanted_ids)).delete(synchronize_session=False)
+    db.commit()
+    
+    logger.info("Cleaned up %d unwanted games (DLC, adult content, or insufficient metadata)", deleted)
+    return deleted
+
+
 async def ingest_catalog(db: Session, limit: Optional[int] = None) -> int:
     """
     Fetch top games from IGDB by rating and upsert into games table.
     Idempotent: matches by igdb_id then steam_appid to avoid duplicates.
     Returns number of games processed (upserted or updated).
+    
+    First cleans up any DLC, adult content, or games with insufficient metadata.
     """
+    # Clean up unwanted games before ingesting new ones
+    _cleanup_unwanted_games(db)
+    
     settings = get_settings()
     max_games = limit if limit is not None else settings.catalog_size
     total = 0
@@ -209,16 +257,6 @@ async def ingest_catalog(db: Session, limit: Optional[int] = None) -> int:
                 parsed = _parse_catalog_game(igdb_game, cover_map)
                 if not parsed.get("igdb_id"):
                     continue
-                
-                # Skip DLC/expansions (category != 0) and adult content (Erotic theme)
-                category = parsed.get("category")
-                if category is not None and category != 0:
-                    continue
-                
-                themes = parsed.get("themes") or []
-                if "Erotic" in themes:
-                    continue
-                
                 _upsert_catalog_game(db, parsed)
                 total += 1
             except Exception as e:
