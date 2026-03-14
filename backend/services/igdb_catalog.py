@@ -170,7 +170,7 @@ async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
         "external_games.uid,external_games.category,category,age_ratings.rating; "
-        "where rating != null & cover != null & category = 0; "
+        "where rating != null & cover != null & category = 0 & themes != (42); "
         "sort rating desc; "
         f"limit {limit}; offset {offset};"
     )

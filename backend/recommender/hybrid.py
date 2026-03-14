@@ -5,7 +5,7 @@ Also supports discover: recommend games outside the user's library (catalog pool
 """
 import logging
 from sqlalchemy.orm import Session
-from sqlalchemy import and_, exists
+from sqlalchemy import and_, exists, func
 from datetime import datetime, timezone
 
 from config import get_settings
@@ -92,25 +92,31 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
     """
     Games to consider for discover: not in the user's library, IGDB-enriched,
     capped to catalog size (top by igdb_rating).
-    Filters out DLC (category != 0) and adult content (ESRB AO rating).
+    Filters out DLC (category != 0), adult content (Erotic theme), and games with insufficient metadata.
     """
     settings = get_settings()
-    # ESRB rating 11 = AO (Adults Only), PEGI 18 rating = 3
-    # We'll filter out games with these ratings
-    sub = (
-        db.query(Game.id)
+    
+    # Get all candidates first
+    candidates = (
+        db.query(Game)
         .filter(
             Game.igdb_enriched_at.isnot(None),
             ~exists().where(and_(UserGame.user_id == user.id, UserGame.game_id == Game.id)),
             # Filter out DLC: category 0 = main game, 1 = DLC, 2 = expansion, etc.
             # NULL category is allowed (not yet enriched with category data)
             (Game.category == 0) | (Game.category.is_(None)),
+            # Filter out adult content: IGDB "Erotic" theme
+            # Check if themes array does NOT contain "Erotic"
+            ~Game.themes.contains(["Erotic"]),
         )
         .order_by(Game.igdb_rating.desc().nullslast())
         .limit(settings.catalog_size)
         .all()
     )
-    return {row[0] for row in sub}
+    
+    # Filter out games with no genres (insufficient metadata) in Python
+    # This avoids using array_length which doesn't work in SQLite tests
+    return {g.id for g in candidates if g.genres and len(g.genres) > 0}
 
 
 def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> list[dict]:
