@@ -165,7 +165,24 @@ export default function RecommendationsPage() {
     setDiscoverRefreshing(true)
     try {
       await refreshDiscover(steamId)
-      setBanner({ type: "info", message: "Discover catalog is refreshing in the background (1–2 min). Reload the tab to see updates." })
+      setBanner({ type: "info", message: "Discover catalog is refreshing in the background (1–2 min). Will auto-reload when complete." })
+      
+      // Poll and reload discover data after 2 minutes (enough time for catalog ingest + HLTB enrichment)
+      setTimeout(async () => {
+        try {
+          const [discover, list] = await Promise.all([
+            getDiscoverRecommendations(steamId, 20),
+            getWishlist(steamId)
+          ])
+          setDiscoverItems(discover)
+          setWishlist(list)
+          setBanner({ type: "success", message: "Discover catalog refreshed successfully!" })
+        } catch {
+          setBanner({ type: "warn", message: "Discover refresh completed, but couldn't reload data. Try refreshing the page." })
+        } finally {
+          setDiscoverRefreshing(false)
+        }
+      }, 120000) // 2 minutes
     } catch {
       setDiscoverRefreshing(false)
       setBanner({ type: "error", message: "Couldn't start discover refresh. Check that Celery is running." })
