@@ -106,7 +106,9 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 
 ---
 
-### Phase 1 — Preferences + Basic Onboarding
+### Phase 1 — Preferences + Basic Onboarding ✅
+
+**Status**: `done` (2026-03-14)
 
 **Goal**: Capture explicit preferences (questionnaire, reviews, taste description) and provide basic onboarding for new users.
 
@@ -115,17 +117,25 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 - `backend/schemas.py` — add `UserReviewCreate`, `UserReviewRead`, `UserProfileRead`, `UserProfileUpdate`, `QuestionnaireResponse`
 - `backend/api/reviews.py` — new router with review CRUD endpoints
 - `backend/api/profile.py` — new router with profile CRUD, questionnaire submission
+- `backend/services/questionnaire.py` — 8-question taste questionnaire with Pydantic v2 validation
 - `frontend/components/OnboardingModal.tsx` — new component with 3-step flow
 - `frontend/components/ReviewForm.tsx` — new component for game reviews
 - `frontend/app/settings/page.tsx` — add Taste Profile section
+- `frontend/app/recommendations/page.tsx` — integrate onboarding modal (auto-triggers on first visit)
+- `frontend/app/game/[id]/page.tsx` — add review form to game detail page
 - `frontend/lib/api.ts` — add review and profile API functions
 
 **Test plan**:
-- Unit: review/profile CRUD, questionnaire validation (8 questions)
-- Integration: API endpoint contracts, DB constraints (unique review per user+game)
-- E2E: complete onboarding flow, submit review, update taste description
+- Unit: review/profile CRUD, questionnaire validation (8 questions) ✅
+- Integration: API endpoint contracts, DB constraints (unique review per user+game) ✅
+- Frontend: OnboardingModal, ReviewForm, API client functions ✅
+- E2E: complete onboarding flow, submit review, update taste description (manual testing)
 
-**Migration**: Yes — add 3 new tables
+**Migration**: Yes — migration 0012 adds 3 new tables ✅
+
+**Commits**: 
+- `796b5fc` — backend (models, schemas, API, tests)
+- `4cbc32e` — frontend (components, integration, tests)
 
 ---
 
