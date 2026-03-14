@@ -13,7 +13,7 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-@router.get("/{steam_id}", response_model=list[UserGameRead])
+@router.get("/{steam_id}")
 def get_catalog(
     steam_id: str,
     limit: int = Query(default=10000, le=10000),
@@ -22,6 +22,7 @@ def get_catalog(
     """
     Get all catalog games (games not in user's library).
     Returns games with UserGame-like structure but with default values.
+    Note: No response_model to allow flexible structure for catalog games.
     """
     user = get_user_or_404(steam_id, db)
     
@@ -46,7 +47,7 @@ def get_catalog(
     result = []
     for game in catalog_games:
         result.append({
-            "id": None,  # No UserGame record
+            "id": 0,  # No UserGame record (0 instead of None for frontend compatibility)
             "user_id": user.id,
             "game_id": game.id,
             "steam_appid": game.steam_appid,
