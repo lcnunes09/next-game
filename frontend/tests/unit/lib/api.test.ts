@@ -140,6 +140,42 @@ const server = setupServer(
     HttpResponse.json([{ id: "sess-1", title: "Gaming chat", messages: [], created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" }])
   ),
 
+  // Catalog
+  http.get(`/api/proxy/catalog/${STEAM_ID}`, () =>
+    HttpResponse.json([mockGame(), mockGame({ id: 2 }), mockGame({ id: 3 })])
+  ),
+  http.post(`/api/proxy/catalog/${STEAM_ID}/enrich/1`, () =>
+    HttpResponse.json({ status: "enriched", game_id: 1 })
+  ),
+
+  // Discover
+  http.get(`/api/proxy/recommendations/${STEAM_ID}/discover`, () =>
+    HttpResponse.json([
+      { steam_appid: 570, name: "Dota 2", igdb_rating: 85.5 },
+      { steam_appid: 730, name: "Counter-Strike 2", igdb_rating: 90.0 }
+    ])
+  ),
+  http.post(`/api/proxy/recommendations/${STEAM_ID}/discover/refresh`, () =>
+    HttpResponse.json({ status: "started", message: "Discover refresh queued" })
+  ),
+
+  // Wishlist
+  http.get(`/api/proxy/recommendations/${STEAM_ID}/discover/wishlist`, () =>
+    HttpResponse.json([
+      { steam_appid: 570, name: "Dota 2", igdb_rating: 85.5 },
+      { steam_appid: 730, name: "Counter-Strike 2", igdb_rating: 90.0 }
+    ])
+  ),
+  http.post(`/api/proxy/recommendations/${STEAM_ID}/discover/wishlist/570`, () =>
+    HttpResponse.json({ status: "added", game_id: 570 })
+  ),
+  http.delete(`/api/proxy/recommendations/${STEAM_ID}/discover/wishlist/570`, () =>
+    HttpResponse.json({ status: "removed", game_id: 570 })
+  ),
+  http.get(`/api/proxy/recommendations/${STEAM_ID}/discover/explanation/570`, () =>
+    HttpResponse.json({ explanation: "This game matches your taste profile.", game_id: 570 })
+  ),
+
   // Dataset
   http.get("/api/proxy/dataset/stats", () =>
     HttpResponse.json({ total_reviews: 500, library_reviews: 300, games_covered: 40, library_games: 50, training_pairs: 450 })
@@ -470,5 +506,93 @@ describe("getDatasetExportUrl", () => {
   it("returns the sharegpt export URL when specified", async () => {
     const { getDatasetExportUrl } = await import("@/lib/api")
     expect(getDatasetExportUrl("sharegpt")).toContain("format=sharegpt")
+  })
+})
+
+describe("getCatalogGames", () => {
+  it("fetches catalog games with default params", async () => {
+    const { getCatalogGames } = await import("@/lib/api")
+    const result = await getCatalogGames(STEAM_ID)
+    expect(result).toHaveLength(3)
+  })
+
+  it("passes search query parameter", async () => {
+    const { getCatalogGames } = await import("@/lib/api")
+    const result = await getCatalogGames(STEAM_ID, { search: "Dota" })
+    expect(result).toHaveLength(3)
+  })
+
+  it("passes offset and limit parameters", async () => {
+    const { getCatalogGames } = await import("@/lib/api")
+    const result = await getCatalogGames(STEAM_ID, { offset: 20, limit: 50 })
+    expect(result).toHaveLength(3)
+  })
+})
+
+describe("enrichCatalogGame", () => {
+  it("enriches a catalog game with HLTB data", async () => {
+    const { enrichCatalogGame } = await import("@/lib/api")
+    const result = await enrichCatalogGame(STEAM_ID, 1)
+    expect(result.status).toBe("enriched")
+    expect(result.game_id).toBe(1)
+  })
+})
+
+describe("getDiscoverRecommendations", () => {
+  it("fetches discover recommendations with default limit", async () => {
+    const { getDiscoverRecommendations } = await import("@/lib/api")
+    const result = await getDiscoverRecommendations(STEAM_ID)
+    expect(result).toHaveLength(2)
+    expect(result[0].steam_appid).toBe(570)
+  })
+
+  it("passes custom limit parameter", async () => {
+    const { getDiscoverRecommendations } = await import("@/lib/api")
+    const result = await getDiscoverRecommendations(STEAM_ID, 50)
+    expect(result).toHaveLength(2)
+  })
+})
+
+describe("refreshDiscover", () => {
+  it("triggers discover recommendations refresh", async () => {
+    const { refreshDiscover } = await import("@/lib/api")
+    const result = await refreshDiscover(STEAM_ID)
+    expect(result.status).toBe("started")
+    expect(result.message).toBeTruthy()
+  })
+})
+
+describe("getWishlist", () => {
+  it("fetches user wishlist", async () => {
+    const { getWishlist } = await import("@/lib/api")
+    const result = await getWishlist(STEAM_ID)
+    expect(result).toHaveLength(2)
+    expect(result[0].steam_appid).toBe(570)
+  })
+})
+
+describe("addToWishlist", () => {
+  it("adds a game to wishlist", async () => {
+    const { addToWishlist } = await import("@/lib/api")
+    const result = await addToWishlist(STEAM_ID, 570)
+    expect(result.status).toBe("added")
+    expect(result.game_id).toBe(570)
+  })
+})
+
+describe("removeFromWishlist", () => {
+  it("removes a game from wishlist", async () => {
+    const { removeFromWishlist } = await import("@/lib/api")
+    const result = await removeFromWishlist(STEAM_ID, 570)
+    expect(result.status).toBe("removed")
+    expect(result.game_id).toBe(570)
+  })
+})
+
+describe("getDiscoverExplanation", () => {
+  it("fetches explanation for a discover recommendation", async () => {
+    const { getDiscoverExplanation } = await import("@/lib/api")
+    const result = await getDiscoverExplanation(STEAM_ID, 570)
+    expect(result.explanation).toBe("This game matches your taste profile.")
   })
 })
