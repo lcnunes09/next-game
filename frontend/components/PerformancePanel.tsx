@@ -40,6 +40,15 @@ interface MemoryInfo {
   pressureLevel: "low" | "medium" | "high"
 }
 
+interface CatalogMetrics {
+  totalCatalogGames: number
+  catalogGamesLoaded: number
+  catalogSearchActive: boolean
+  catalogSearchTerm: string
+  catalogLoadTime: number | null
+  catalogSearchTime: number | null
+}
+
 interface PerfSnapshot {
   collectedAt: string
   nav: NavTiming | null
@@ -48,6 +57,7 @@ interface PerfSnapshot {
   memory: MemoryInfo | null
   totalGames: number
   domNodeCount: number
+  catalog: CatalogMetrics | null
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -70,7 +80,7 @@ function ratingForMs(
   return "bad"
 }
 
-function collect(totalGames: number): PerfSnapshot {
+function collect(totalGames: number, catalogMetrics?: CatalogMetrics): PerfSnapshot {
   // Navigation timing
   let nav: NavTiming | null = null
   const navEntries = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[]
@@ -148,6 +158,7 @@ function collect(totalGames: number): PerfSnapshot {
     memory,
     totalGames,
     domNodeCount: document.querySelectorAll("*").length,
+    catalog: catalogMetrics || null,
   }
 }
 
@@ -206,12 +217,30 @@ function SectionCard({ title, children }: { title: string; children: React.React
 
 // ── Main component ────────────────────────────────────────────────────────────
 
-export function PerformancePanel({ totalGames = 0 }: { totalGames?: number }) {
+export function PerformancePanel({ 
+  totalGames = 0,
+  catalogMetrics
+}: { 
+  totalGames?: number
+  catalogMetrics?: CatalogMetrics
+}) {
   const [snap, setSnap] = useState<PerfSnapshot | null>(null)
 
   const refresh = useCallback(() => {
-    setSnap(collect(totalGames))
-  }, [totalGames])
+    // Try to load catalog metrics from sessionStorage if not provided
+    let metrics = catalogMetrics
+    if (!metrics && typeof window !== "undefined") {
+      const stored = window.sessionStorage.getItem("catalog_metrics")
+      if (stored) {
+        try {
+          metrics = JSON.parse(stored) as CatalogMetrics
+        } catch {
+          // ignore parse errors
+        }
+      }
+    }
+    setSnap(collect(totalGames, metrics))
+  }, [totalGames, catalogMetrics])
 
   const exportJson = useCallback(() => {
     if (!snap) return
@@ -489,6 +518,45 @@ export function PerformancePanel({ totalGames = 0 }: { totalGames?: number }) {
               </div>
             )}
           </SectionCard>
+
+          {/* ── Catalog Metrics ── */}
+          {snap.catalog && (
+            <SectionCard title="Catalog Performance">
+              <MetricRow
+                label="Total catalog games"
+                value={snap.catalog.totalCatalogGames.toLocaleString()}
+              />
+              <MetricRow
+                label="Games loaded"
+                value={snap.catalog.catalogGamesLoaded.toLocaleString()}
+                note={`${((snap.catalog.catalogGamesLoaded / snap.catalog.totalCatalogGames) * 100).toFixed(1)}% of total`}
+              />
+              {snap.catalog.catalogSearchActive && (
+                <>
+                  <MetricRow
+                    label="Search term"
+                    value={`"${snap.catalog.catalogSearchTerm}"`}
+                  />
+                  {snap.catalog.catalogSearchTime !== null && (
+                    <MetricRow
+                      label="Search time"
+                      value={ms(snap.catalog.catalogSearchTime)}
+                      rating={ratingForMs(snap.catalog.catalogSearchTime, [200, 500])}
+                      note="with PostgreSQL index"
+                    />
+                  )}
+                </>
+              )}
+              {snap.catalog.catalogLoadTime !== null && (
+                <MetricRow
+                  label="Initial load time"
+                  value={ms(snap.catalog.catalogLoadTime)}
+                  rating={ratingForMs(snap.catalog.catalogLoadTime, [500, 1000])}
+                  note="50 games per page"
+                />
+              )}
+            </SectionCard>
+          )}
 
           {/* ── Recommendations ── */}
           <Recommendations snap={snap} />

@@ -29,6 +29,9 @@ export default function CatalogPage() {
   const [debouncedSearch, setDebouncedSearch] = useState("")
   const [hasMore, setHasMore] = useState(true)
   const [selectedGame, setSelectedGame] = useState<UserGame | null>(null)
+  const [loadTime, setLoadTime] = useState<number | null>(null)
+  const [searchTime, setSearchTime] = useState<number | null>(null)
+  const [totalCatalogGames] = useState(9392) // From master DB ingestion
 
   useEffect(() => {
     getSession().then(setSession)
@@ -49,15 +52,36 @@ export default function CatalogPage() {
     setGames([])
     setHasMore(true)
     
+    const startTime = performance.now()
     getCatalogGames(session.steamId, { 
       search: debouncedSearch, 
       limit: ITEMS_PER_PAGE, 
       offset: 0 
     })
       .then((data) => {
-        console.log(`Catalog: received ${data.length} games`)
+        const elapsed = performance.now() - startTime
+        console.log(`Catalog: received ${data.length} games in ${elapsed.toFixed(0)}ms`)
         setGames(data)
         setHasMore(data.length === ITEMS_PER_PAGE)
+        
+        // Track timing
+        if (debouncedSearch) {
+          setSearchTime(elapsed)
+        } else {
+          setLoadTime(elapsed)
+        }
+        
+        // Store metrics in sessionStorage for PerformancePanel
+        if (typeof window !== "undefined") {
+          window.sessionStorage.setItem("catalog_metrics", JSON.stringify({
+            totalCatalogGames: totalCatalogGames,
+            catalogGamesLoaded: data.length,
+            catalogSearchActive: !!debouncedSearch,
+            catalogSearchTerm: debouncedSearch,
+            catalogLoadTime: debouncedSearch ? null : elapsed,
+            catalogSearchTime: debouncedSearch ? elapsed : null,
+          }))
+        }
       })
       .catch((err) => {
         console.error("Failed to load catalog:", err)
@@ -77,14 +101,27 @@ export default function CatalogPage() {
         offset: games.length
       })
       console.log(`Loaded ${newGames.length} more games`)
-      setGames(prev => [...prev, ...newGames])
+      const updatedGames = [...games, ...newGames]
+      setGames(updatedGames)
       setHasMore(newGames.length === ITEMS_PER_PAGE)
+      
+      // Update sessionStorage with new count
+      if (typeof window !== "undefined") {
+        window.sessionStorage.setItem("catalog_metrics", JSON.stringify({
+          totalCatalogGames: totalCatalogGames,
+          catalogGamesLoaded: updatedGames.length,
+          catalogSearchActive: !!debouncedSearch,
+          catalogSearchTerm: debouncedSearch,
+          catalogLoadTime: loadTime,
+          catalogSearchTime: searchTime,
+        }))
+      }
     } catch (err) {
       console.error("Failed to load more games:", err)
     } finally {
       setLoadingMore(false)
     }
-  }, [session?.steamId, debouncedSearch, games.length, loadingMore, hasMore])
+  }, [session?.steamId, debouncedSearch, games, loadingMore, hasMore, totalCatalogGames, loadTime, searchTime])
 
   // Deduplicate games (backend might return duplicates across pages)
   const uniqueGames = useMemo(() => {
