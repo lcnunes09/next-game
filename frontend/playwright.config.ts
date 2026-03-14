@@ -64,7 +64,7 @@ export default defineConfig({
 
   use: {
     /** Base URL — override with BASE_URL env var for staging/prod */
-    baseURL: process.env.BASE_URL ?? "http://localhost:3001",
+    baseURL: process.env.BASE_URL ?? "http://localhost:3000",
 
     /**
      * Shared auth state created by globalSetup.
@@ -210,13 +210,12 @@ export default defineConfig({
 
   // Start Next.js dev server when running E2E locally.
   // In CI, the server is started by the workflow before Playwright runs.
-  // Port 3001 avoids conflict with WSL2's port-0 forwarding proxy on 3000.
-  // reuseExistingServer: true — pre-start with `PORT=3001 npm run dev` for faster iteration.
+  // reuseExistingServer: true — pre-start with `npm run dev` for faster iteration.
   webServer: isCI
     ? undefined
     : {
-        command: "PORT=3001 npm run dev",
-        url: "http://localhost:3001",
+        command: "npm run dev",
+        url: "http://localhost:3000",
         reuseExistingServer: true,
         timeout: 120_000,
       },

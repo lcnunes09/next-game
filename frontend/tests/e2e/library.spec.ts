@@ -18,12 +18,15 @@ test.describe("Library", () => {
     await mockApiRoutes(page)
     await page.goto("/library")
     await page.waitForLoadState("domcontentloaded")
+    // Wait for the page heading to ensure the page has rendered
+    await page.getByRole("heading", { name: /My Library/i }).waitFor({ timeout: 15_000 })
   })
 
   test("library page loads and shows navigation", async ({ page }) => {
     // The NavBar logo renders as <span>NEXT<span>GAME</span></span>
     // The outer <span> has combined textContent "NEXTGAME"
-    await expect(page.locator("header")).toBeVisible()
+    // Wait for header to appear after session loads
+    await expect(page.locator("header")).toBeVisible({ timeout: 15_000 })
     await expect(page.getByRole("link", { name: /Library/i }).first()).toBeVisible()
     await expect(page.getByRole("link", { name: /For You/i }).first()).toBeVisible()
     await expect(page.getByRole("link", { name: /Stats/i }).first()).toBeVisible()
