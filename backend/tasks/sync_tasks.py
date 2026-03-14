@@ -271,3 +271,28 @@ def refresh_recommendations_task(self, steam_id: str):
         raise self.retry(exc=exc, countdown=60)
     finally:
         db.close()
+
+
+@celery_app.task(name="tasks.sync_tasks.ingest_master_database_task", bind=True, max_retries=2)
+def ingest_master_database_task(self):
+    """
+    Ingest master game database from IGDB with quality filters.
+    Fetches 15,000 games in batches of 500, with Redis-based progress tracking.
+    Resumable: can stop and restart without duplicates.
+    """
+    from database import SessionLocal
+    from services.igdb_catalog import ingest_master_database
+    from celery import current_app
+
+    db = SessionLocal()
+    redis_client = current_app.backend.client
+    
+    try:
+        count = run_async(ingest_master_database(db, redis_client))
+        return {"status": "complete", "ingested": count}
+    except Exception as exc:
+        # Mark as failed in Redis
+        redis_client.setex("master_db_progress", 3600, "failed")
+        raise self.retry(exc=exc, countdown=300)
+    finally:
+        db.close()

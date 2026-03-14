@@ -304,3 +304,27 @@ export const getHltbEnrichmentStatus = (): Promise<HltbEnrichmentStatus> =>
 
 export const triggerHltbEnrichment = (): Promise<{ status: string }> =>
   apiFetch("/api/dataset/enrich-hltb", { method: "POST" })
+
+// ── Master Database ───────────────────────────────────────────────────────────
+
+export interface MasterDbProgress {
+  current_batch: number
+  total_batches: number
+  games_ingested: number
+  percentage: number
+}
+
+export interface MasterDbStatus {
+  total_games: number
+  status: "idle" | "in_progress" | "complete" | "failed" | "unknown"
+  progress: MasterDbProgress | null
+}
+
+export const getMasterDbStatus = (): Promise<MasterDbStatus> =>
+  apiFetch("/api/master-db/status")
+
+export const startMasterDbIngestion = (): Promise<{ status: string; task_id?: string; message: string }> =>
+  apiFetch("/api/master-db/start", { method: "POST" })
+
+export const cancelMasterDbIngestion = (): Promise<{ status: string; message: string }> =>
+  apiFetch("/api/master-db/cancel", { method: "POST" })

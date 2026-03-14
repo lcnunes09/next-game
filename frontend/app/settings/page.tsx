@@ -28,6 +28,7 @@ import type {
 } from "@/lib/api"
 import { getSession, clearSessionCache } from "@/lib/session"
 import { PerformancePanel } from "@/components/PerformancePanel"
+import { MasterDatabaseSection } from "@/components/MasterDatabaseSection"
 import type { UserGame, GameStatus } from "@/types"
 
 interface Session {
@@ -209,7 +210,7 @@ export default function SettingsPage() {
   const [deleting, setDeleting] = useState(false)
   const [recalcResult, setRecalcResult] = useState<{ updated: number; total: number } | null>(null)
   const [recalculating, setRecalculating] = useState(false)
-  const [activeTab, setActiveTab] = useState<"profile" | "hidden" | "categories" | "performance" | "ai-dataset">("profile")
+  const [activeTab, setActiveTab] = useState<"profile" | "hidden" | "categories" | "performance" | "master-db" | "ai-dataset">("profile")
 
   // AI Dataset state
   const [datasetStats, setDatasetStats] = useState<DatasetStats | null>(null)
@@ -350,6 +351,7 @@ export default function SettingsPage() {
     { id: "hidden" as const, label: "Hidden Games" },
     { id: "categories" as const, label: "Categories" },
     { id: "performance" as const, label: "Performance" },
+    { id: "master-db" as const, label: "Master Database" },
     { id: "ai-dataset" as const, label: "AI Dataset" },
   ]
 
@@ -654,6 +656,11 @@ export default function SettingsPage() {
             </div>
             <PerformancePanel />
           </div>
+        )}
+
+        {/* ── Master Database ── */}
+        {activeTab === "master-db" && (
+          <MasterDatabaseSection />
         )}
 
         {/* ── AI Dataset ── */}
