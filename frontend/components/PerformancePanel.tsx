@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, useCallback } from "react"
-import { RefreshCw, CheckCircle, AlertTriangle, XCircle, Info } from "lucide-react"
+import { RefreshCw, CheckCircle, AlertTriangle, XCircle, Info, Download } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
@@ -213,6 +213,31 @@ export function PerformancePanel({ totalGames = 0 }: { totalGames?: number }) {
     setSnap(collect(totalGames))
   }, [totalGames])
 
+  const exportJson = useCallback(() => {
+    if (!snap) return
+    
+    const exportData = {
+      timestamp: new Date().toISOString(),
+      url: window.location.href,
+      userAgent: navigator.userAgent,
+      viewport: {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      },
+      metrics: snap,
+    }
+    
+    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: "application/json" })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = `performance-${new Date().toISOString().replace(/[:.]/g, "-")}.json`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+  }, [snap])
+
   useEffect(() => {
     // Give PerformanceObserver time to populate LCP/CLS before first collect
     const t = setTimeout(refresh, 300)
@@ -233,10 +258,22 @@ export function PerformancePanel({ totalGames = 0 }: { totalGames?: number }) {
             )}
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={refresh} className="gap-1.5 shrink-0">
-          <RefreshCw className="h-3.5 w-3.5" />
-          Refresh
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button 
+            variant="outline" 
+            size="sm" 
+            onClick={exportJson} 
+            disabled={!snap}
+            className="gap-1.5 shrink-0"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export JSON
+          </Button>
+          <Button variant="outline" size="sm" onClick={refresh} className="gap-1.5 shrink-0">
+            <RefreshCw className="h-3.5 w-3.5" />
+            Refresh
+          </Button>
+        </div>
       </div>
 
       {!snap ? (
