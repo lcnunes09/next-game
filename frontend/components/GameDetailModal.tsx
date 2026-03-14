@@ -32,7 +32,6 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
   // Re-sync all local state whenever a different game is opened or the modal re-opens
   useEffect(() => {
     if (userGame && open) {
-      console.log('GameDetailModal - userGame.status:', userGame.status)
       setLocalStatus(userGame.status)
       setStatusLocked(userGame.status_locked)
       setLocalRating(userGame.personal_rating ?? 0)
@@ -199,9 +198,6 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
             <div className="flex flex-wrap gap-1.5">
               {STATUS_CONFIG.map(({ value, label, modalClass }) => {
                 const isSelected = localStatus === value
-                if (isSelected) {
-                  console.log(`Selected status: ${value}, localStatus: ${localStatus}`)
-                }
                 return (
                   <button
                     key={value}
@@ -209,8 +205,8 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
                     className={cn(
                       "rounded-lg px-3 py-1.5 text-sm font-medium transition-all duration-300 border relative",
                       isSelected
-                        ? cn(modalClass, "border-current/60 ring-2 ring-offset-2 ring-offset-bg-card ring-current/60 shadow-md")
-                        : "text-text-muted border-bg-border bg-bg-elevated/30 hover:bg-bg-elevated/80 hover:text-text-primary hover:border-text-muted/40 hover:shadow-md"
+                        ? cn(modalClass, "ring-2 ring-offset-2 ring-offset-bg-card ring-current/70 shadow-lg")
+                        : "text-text-muted border-bg-border bg-bg-elevated/20 hover:bg-bg-elevated hover:text-text-primary hover:border-text-primary/30 hover:shadow-lg"
                     )}
                   >
                     {label}

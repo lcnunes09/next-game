@@ -50,9 +50,9 @@ export const STATUS_CONFIG: StatusConfig[] = [
   {
     value: "catalog",
     label: "Catalog",
-    activeClass: "bg-blue-500/15 text-blue-400 border border-blue-500/25",
-    badgeClass: "bg-blue-500/20 text-blue-400 border-blue-500/30",
-    modalClass: "bg-blue-500/20 text-blue-400",
+    activeClass: "bg-cyan-500/15 text-cyan-400 border border-cyan-500/25",
+    badgeClass: "bg-cyan-500/20 text-cyan-400 border-cyan-500/30",
+    modalClass: "bg-cyan-600/30 text-cyan-300 border-cyan-500/50",
   },
 ]
 
