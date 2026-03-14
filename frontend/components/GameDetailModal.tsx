@@ -32,6 +32,7 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
   // Re-sync all local state whenever a different game is opened or the modal re-opens
   useEffect(() => {
     if (userGame && open) {
+      console.log('GameDetailModal - userGame.status:', userGame.status)
       setLocalStatus(userGame.status)
       setStatusLocked(userGame.status_locked)
       setLocalRating(userGame.personal_rating ?? 0)
@@ -198,6 +199,9 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
             <div className="flex flex-wrap gap-1.5">
               {STATUS_CONFIG.map(({ value, label, modalClass }) => {
                 const isSelected = localStatus === value
+                if (isSelected) {
+                  console.log(`Selected status: ${value}, localStatus: ${localStatus}`)
+                }
                 return (
                   <button
                     key={value}
