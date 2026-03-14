@@ -204,7 +204,7 @@ export default function CatalogPage() {
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
               {uniqueGames.map((game) => (
                 <GameCard
-                  key={game.game_id || game.steam_appid || game.game?.igdb_id}
+                  key={game.game.id || game.game.steam_appid || game.game.igdb_id}
                   userGame={game}
                   onClick={() => setSelectedGame(game)}
                   hideBadge={true}
