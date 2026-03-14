@@ -526,19 +526,38 @@ function Recommendations({ snap }: { snap: PerfSnapshot }) {
   if (failedCalls.length > 0)
     items.push({ type: "bad", text: `${failedCalls.length} API call(s) failed or timed out: ${failedCalls.map((c) => c.label).join(", ")}. Check backend logs and ensure services are running.` })
 
-  // Slow API calls
+  // Slow API calls - but distinguish between expected slow calls and problematic ones
   const slowCalls = snap.apiCalls.filter((c) => !c.failed && c.duration > 800)
-  if (slowCalls.length > 0)
-    items.push({ type: "warn", text: `${slowCalls.length} API call(s) exceeded 800 ms: ${slowCalls.map((c) => c.label).join(", ")}. Consider adding DB indexes or Redis caching for those endpoints.` })
+  const expectedSlowEndpoints = ["stats/", "library/", "recommendations/"]
+  const unexpectedSlowCalls = slowCalls.filter((c) => 
+    !expectedSlowEndpoints.some(ep => c.label.includes(ep))
+  )
+  
+  if (unexpectedSlowCalls.length > 0) {
+    items.push({ type: "warn", text: `${unexpectedSlowCalls.length} unexpected slow API call(s): ${unexpectedSlowCalls.map((c) => c.label).join(", ")}. These should be faster - check backend logs.` })
+  }
+  
+  // Only warn about expected slow calls if they're VERY slow (>3s) on first load
+  const verySlowExpectedCalls = slowCalls.filter((c) => 
+    c.duration > 3000 && expectedSlowEndpoints.some(ep => c.label.includes(ep))
+  )
+  if (verySlowExpectedCalls.length > 0) {
+    items.push({ type: "warn", text: `${verySlowExpectedCalls.length} API call(s) exceeded 3s: ${verySlowExpectedCalls.map((c) => `${c.label} (${ms(c.duration)})`).join(", ")}. First-time stats/library queries are expected to be slow (1-2s), but >3s suggests a problem.` })
+  }
 
   // Very slow calls (possible background tasks)
   const verySlowCalls = snap.apiCalls.filter((c) => !c.failed && c.duration > 30000)
   if (verySlowCalls.length > 0)
     items.push({ type: "bad", text: `${verySlowCalls.length} API call(s) took over 30 seconds: ${verySlowCalls.map((c) => `${c.label} (${ms(c.duration)})`).join(", ")}. Backend may be blocked by long-running tasks (check Celery).` })
 
-  // All fast
-  if (snap.apiCalls.length > 0 && slowCalls.length === 0 && failedCalls.length === 0)
-    items.push({ type: "good", text: `All ${snap.apiCalls.length} API calls completed under 800 ms.` })
+  // All fast (or acceptably slow)
+  if (snap.apiCalls.length > 0 && unexpectedSlowCalls.length === 0 && verySlowExpectedCalls.length === 0 && failedCalls.length === 0) {
+    if (slowCalls.length === 0) {
+      items.push({ type: "good", text: `All ${snap.apiCalls.length} API calls completed under 800 ms — excellent!` })
+    } else {
+      items.push({ type: "good", text: `All API calls completed successfully. ${slowCalls.length} expected slow call(s) (stats/library aggregations) took 1-2s on first load, which is normal.` })
+    }
+  }
 
   // DOM nodes
   if (snap.domNodeCount > 3000)

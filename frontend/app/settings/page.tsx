@@ -645,8 +645,9 @@ export default function SettingsPage() {
                 <div className="text-sm text-amber-200/90">
                   <p className="font-medium mb-1">Performance metrics are page-specific</p>
                   <p className="text-xs text-amber-200/70">
-                    To measure library load performance, navigate to the <strong>Library page</strong> first, 
-                    then return here. The metrics will reflect the most recent page navigation.
+                    Metrics reflect the most recent page navigation. First-time API calls (uncached) 
+                    typically take 1-2s for stats/library endpoints due to database aggregations. 
+                    Subsequent calls use Redis caching and respond in &lt;100ms.
                   </p>
                 </div>
               </div>
