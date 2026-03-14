@@ -109,7 +109,7 @@ export function MasterDatabaseSection() {
               Master Game Database
             </h3>
             <p className="text-sm text-text-muted mt-1">
-              Curated collection of 15,000 high-quality games from all platforms for discover recommendations
+              Curated collection of ~5,500 high-quality games from all platforms for discover recommendations
             </p>
           </div>
         </div>
@@ -144,7 +144,7 @@ export function MasterDatabaseSection() {
                     <>
                       <CheckCircle2 className="h-4 w-4 text-green-400" />
                       <span className="text-text-primary">
-                        Master database complete — 15,000 curated games ready for recommendations
+                        Master database complete — {status.total_games.toLocaleString()} curated games ready for recommendations
                       </span>
                     </>
                   )}
@@ -160,19 +160,19 @@ export function MasterDatabaseSection() {
                     <>
                       <AlertTriangle className="h-4 w-4 text-amber-400" />
                       <span className="text-text-primary">
-                        Master database is empty. Click Start to begin ingesting 15,000 curated games (takes ~10 minutes).
+                        Master database is empty. Click Start to begin ingesting ~5,500 curated games (takes ~3-4 minutes).
                       </span>
                     </>
                   )}
-                  {isIdle && status.total_games > 0 && status.total_games < 15000 && (
+                  {isIdle && status.total_games > 0 && status.total_games < 5000 && (
                     <>
                       <AlertTriangle className="h-4 w-4 text-amber-400" />
                       <span className="text-text-primary">
-                        Ingestion incomplete ({status.total_games.toLocaleString()}/15,000 games). Click Resume to continue.
+                        Ingestion incomplete ({status.total_games.toLocaleString()}/~5,500 games). Click Resume to continue.
                       </span>
                     </>
                   )}
-                  {isIdle && status.total_games >= 15000 && (
+                  {isIdle && status.total_games >= 5000 && (
                     <>
                       <CheckCircle2 className="h-4 w-4 text-green-400" />
                       <span className="text-text-primary">
@@ -245,10 +245,10 @@ export function MasterDatabaseSection() {
           <div className="space-y-1 text-xs text-blue-200/80">
             <p className="font-medium text-blue-300">About the Master Database</p>
             <ul className="space-y-0.5 list-disc list-inside">
-              <li>15,000 curated games from all platforms (Steam, PlayStation, Xbox, Nintendo, PC)</li>
-              <li>Quality filters: main games only (no DLC), rating ≥70, released after 2010</li>
-              <li>Excludes adult content and poorly-documented games</li>
-              <li>Ingestion takes ~10 minutes and can be paused/resumed at any time</li>
+              <li>~5,500 curated games from all platforms (Steam, PlayStation, Xbox, Nintendo, PC)</li>
+              <li>Quality filters: rating ≥60, rating_count ≥10, must have cover image</li>
+              <li>Excludes adult content (no erotic themes)</li>
+              <li>Ingestion takes ~3-4 minutes and can be paused/resumed at any time</li>
               <li>Progress is preserved across application restarts</li>
             </ul>
           </div>

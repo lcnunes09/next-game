@@ -21,7 +21,7 @@ The current discover recommendations use IGDB's top-rated games, which includes:
 ## Requirements
 
 ### Must-Have
-- Ingest 10,000-15,000 quality games from IGDB with strict filters
+- Ingest ~5,500 quality games from IGDB with quality filters (actual IGDB availability)
 - Resume capability: can stop and restart without duplicates
 - Clear progress tracking: current batch, total batches, games ingested
 - Persist progress across application restarts (Redis-backed)
@@ -185,3 +185,5 @@ limit 500; offset {batch * 500};
 ## Change Log
 
 **2026-03-14**: Initial spec created. Defined architecture for master game database with quality filters, progress tracking, and resume capability.
+
+**2026-03-14**: Updated target from 15,000 to ~5,500 games based on actual IGDB availability. Filters: rating≥60, rating_count≥10, cover!=null, themes!=(42). IGDB category field not populated, removed from query. Actual available games: ~5,500 (tested up to offset 10,000).

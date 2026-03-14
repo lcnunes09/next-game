@@ -276,16 +276,16 @@ async def ingest_catalog(db: Session, limit: Optional[int] = None) -> int:
 
 async def ingest_master_database(db: Session, redis_client) -> int:
     """
-    Ingest master game database from IGDB with strict quality filters.
-    Target: 15,000 high-quality games from all platforms.
+    Ingest master game database from IGDB with quality filters.
+    Target: ~5,500 high-quality games from all platforms.
     
     Quality filters:
-    - category = 0 (main games only, no DLC)
-    - themes != (42) (no erotic content)
-    - rating >= 70 (quality threshold)
-    - rating_count >= 20 (meaningful sample)
-    - genres != null (must have metadata)
-    - first_release_date >= 1262304000 (released after 2010-01-01)
+    - rating != null & cover != null (must have rating and cover)
+    - themes != (42) (no erotic/adult content)
+    - rating >= 60 (quality threshold)
+    - rating_count >= 10 (meaningful sample)
+    
+    Note: IGDB returns ~5,500 games matching these filters (tested up to offset 10,000)
     
     Progress tracking in Redis:
     - master_db_progress: "batch:total:count" or "complete" or "idle" or "failed"
@@ -293,9 +293,9 @@ async def ingest_master_database(db: Session, redis_client) -> int:
     
     Resumable: checks Redis for last completed batch and continues from there.
     """
-    TOTAL_GAMES = 15000
+    TOTAL_GAMES = 10000  # Fetch up to 10k, but expect ~5.5k based on IGDB availability
     BATCH_SIZE = 500
-    TOTAL_BATCHES = TOTAL_GAMES // BATCH_SIZE  # 30 batches
+    TOTAL_BATCHES = TOTAL_GAMES // BATCH_SIZE  # 20 batches
     
     # Check for existing progress
     progress_raw = redis_client.get("master_db_progress")
