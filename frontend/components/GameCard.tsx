@@ -125,10 +125,12 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle, hideBad
 
         {/* Stats row */}
         <div className="mt-auto flex items-center gap-3 text-xs text-text-muted">
-          <span className="flex items-center gap-1">
-            <Clock className="h-3 w-3" />
-            {formatPlaytime(playtime_minutes)}
-          </span>
+          {playtime_minutes > 0 && (
+            <span className="flex items-center gap-1">
+              <Clock className="h-3 w-3" />
+              {formatPlaytime(playtime_minutes)}
+            </span>
+          )}
 
           {game.hltb_main && (
             <span className="flex items-center gap-1 text-green-500">
@@ -141,14 +143,12 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle, hideBad
               <Trophy className="h-3 w-3 text-yellow-500/60" />
               {achievementPct}%
             </span>
-          ) : (
-            <span
-              className="flex items-center gap-1 ml-auto opacity-25"
-              title="No Steam achievements"
-            >
-              <Trophy className="h-3 w-3" />—
+          ) : game.igdb_rating ? (
+            <span className="flex items-center gap-1 ml-auto" title="IGDB Rating">
+              <Star className="h-3 w-3 text-yellow-500/60" />
+              {Math.round(game.igdb_rating)}/100
             </span>
-          )}
+          ) : null}
         </div>
 
         {/* Achievement bar — only for games that have achievements */}
