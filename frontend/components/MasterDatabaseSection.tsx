@@ -36,8 +36,15 @@ export function MasterDatabaseSection() {
       const s = await getMasterDbStatus()
       setStatus(s)
       setError(null)
-    } catch {
-      setError("Failed to load status")
+    } catch (err) {
+      console.error("Failed to load master DB status:", err)
+      setError(err instanceof Error ? err.message : "Failed to load status")
+      // Set a fallback status so UI doesn't hang
+      setStatus({
+        total_games: 0,
+        status: "unknown",
+        progress: null,
+      })
     }
   }
 
