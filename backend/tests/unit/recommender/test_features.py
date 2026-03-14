@@ -1,0 +1,218 @@
+"""
+Unit tests for feature engineering module (Phase 2).
+"""
+import pytest
+import json
+from datetime import datetime, timezone, timedelta
+from recommender.features import (
+    calculate_implicit_score,
+    extract_user_genre_preferences,
+    extract_user_theme_preferences,
+    calculate_genre_match_score,
+    calculate_theme_match_score,
+    calculate_questionnaire_match_score,
+    calculate_recency_boost,
+    normalize_features,
+    build_feature_vector,
+)
+
+
+def test_calculate_implicit_score_high_playtime():
+    """High playtime + completion + favorite should give high score."""
+    score = calculate_implicit_score(
+        playtime_minutes=600,
+        is_favorite=True,
+        personal_rating=8,
+        status="played",
+        achievement_progress=0.85,
+    )
+    assert score > 8.0
+
+
+def test_calculate_implicit_score_abandoned():
+    """Abandoned game with low rating should give negative score."""
+    score = calculate_implicit_score(
+        playtime_minutes=30,
+        is_favorite=False,
+        personal_rating=3,
+        status="abandoned",
+        achievement_progress=0.1,
+    )
+    assert score < 0
+
+
+def test_calculate_implicit_score_paused():
+    """Paused game should be neutral or slightly negative."""
+    score = calculate_implicit_score(
+        playtime_minutes=120,
+        is_favorite=False,
+        personal_rating=None,
+        status="paused",
+        achievement_progress=0.3,
+    )
+    assert -2 < score < 2
+
+
+def test_calculate_implicit_score_no_playtime():
+    """Unplayed game should return 0."""
+    score = calculate_implicit_score(
+        playtime_minutes=0,
+        is_favorite=False,
+        personal_rating=None,
+        status="backlog",
+        achievement_progress=0.0,
+    )
+    assert score == 0
+
+
+def test_extract_user_genre_preferences():
+    """Should extract genre weights from played games."""
+    played_games = [
+        {"genres": ["Action", "RPG"], "implicit_score": 8.0},
+        {"genres": ["RPG", "Strategy"], "implicit_score": 6.0},
+        {"genres": ["Action"], "implicit_score": -2.0},
+    ]
+    prefs = extract_user_genre_preferences(played_games)
+    assert "RPG" in prefs
+    assert prefs["RPG"] > prefs["Action"]
+    assert prefs["Strategy"] > 0
+
+
+def test_extract_user_theme_preferences():
+    """Should extract theme weights from played games."""
+    played_games = [
+        {"themes": ["Fantasy", "Open world"], "implicit_score": 9.0},
+        {"themes": ["Fantasy"], "implicit_score": 7.0},
+        {"themes": ["Sci-fi"], "implicit_score": 3.0},
+    ]
+    prefs = extract_user_theme_preferences(played_games)
+    assert "Fantasy" in prefs
+    assert prefs["Fantasy"] > prefs["Sci-fi"]
+
+
+def test_calculate_genre_match_score():
+    """Should calculate cosine similarity between user genre prefs and candidate genres."""
+    user_prefs = {"Action": 8.0, "RPG": 6.0, "Strategy": 2.0}
+    candidate_genres = ["Action", "RPG"]
+    score = calculate_genre_match_score(user_prefs, candidate_genres)
+    assert 0 <= score <= 1
+    assert score > 0.5
+
+
+def test_calculate_genre_match_score_no_overlap():
+    """No genre overlap should give low score."""
+    user_prefs = {"Action": 8.0, "RPG": 6.0}
+    candidate_genres = ["Sports", "Racing"]
+    score = calculate_genre_match_score(user_prefs, candidate_genres)
+    assert score == 0
+
+
+def test_calculate_theme_match_score():
+    """Should calculate cosine similarity for themes."""
+    user_prefs = {"Fantasy": 9.0, "Open world": 7.0}
+    candidate_themes = ["Fantasy", "Survival"]
+    score = calculate_theme_match_score(user_prefs, candidate_themes)
+    assert 0 <= score <= 1
+    assert score > 0
+
+
+def test_calculate_questionnaire_match_score():
+    """Should match questionnaire responses with game features."""
+    questionnaire_responses = json.dumps({
+        "favorite_genres": ["Action", "RPG"],
+        "favorite_themes": ["Fantasy"],
+        "playstyle": "story",
+        "session_length": "medium",
+        "difficulty": "normal",
+        "multiplayer": "no",
+        "completion": "main_story",
+        "discovery": "similar",
+    })
+    game_genres = ["Action", "RPG"]
+    game_themes = ["Fantasy", "Open world"]
+    game_modes = ["Single player"]
+    
+    score = calculate_questionnaire_match_score(
+        questionnaire_responses,
+        game_genres,
+        game_themes,
+        game_modes,
+    )
+    assert 0 <= score <= 1
+    assert score > 0.5
+
+
+def test_calculate_questionnaire_match_score_no_questionnaire():
+    """Should return 0 if no questionnaire completed."""
+    score = calculate_questionnaire_match_score(
+        None,
+        ["Action"],
+        ["Fantasy"],
+        ["Single player"],
+    )
+    assert score == 0
+
+
+def test_calculate_recency_boost():
+    """Recent games should get higher boost."""
+    recent = datetime.now(timezone.utc) - timedelta(days=7)
+    old = datetime.now(timezone.utc) - timedelta(days=365)
+    
+    recent_boost = calculate_recency_boost(recent)
+    old_boost = calculate_recency_boost(old)
+    
+    assert recent_boost > old_boost
+    assert recent_boost > 0
+    assert old_boost >= 0
+
+
+def test_normalize_features():
+    """Should normalize feature dict to [0, 1] range."""
+    features = {
+        "genre_match": 0.8,
+        "theme_match": 0.6,
+        "popularity": 1500,
+        "sentiment": 0.75,
+    }
+    normalized = normalize_features(features)
+    assert all(0 <= v <= 1 for v in normalized.values())
+
+
+def test_build_feature_vector():
+    """Should build complete feature vector for a candidate game."""
+    user_profile = {
+        "genre_prefs": {"Action": 8.0, "RPG": 6.0},
+        "theme_prefs": {"Fantasy": 9.0},
+        "questionnaire_responses": json.dumps({
+            "favorite_genres": ["Action", "RPG"],
+            "favorite_themes": ["Fantasy"],
+            "playstyle": "story",
+            "session_length": "medium",
+            "difficulty": "normal",
+            "multiplayer": "no",
+            "completion": "main_story",
+            "discovery": "similar",
+        }),
+    }
+    
+    candidate_game = {
+        "genres": ["Action", "RPG"],
+        "themes": ["Fantasy", "Open world"],
+        "game_modes": ["Single player"],
+        "popularity_score": 0.7,
+        "review_sentiment_score": 0.8,
+        "igdb_rating": 85,
+        "hltb_main": 25,
+    }
+    
+    features = build_feature_vector(user_profile, candidate_game)
+    
+    assert "genre_match" in features
+    assert "theme_match" in features
+    assert "questionnaire_match" in features
+    assert "popularity" in features
+    assert "sentiment" in features
+    assert "igdb_rating" in features
+    assert "hltb_main" in features
+    
+    assert all(isinstance(v, (int, float)) for v in features.values())

@@ -261,3 +261,23 @@ class UserGameFeedbackRead(BaseModel):
     game_id: int
     feedback_type: str
     created_at: datetime
+
+class RankingConfigCreate(BaseModel):
+    version: str
+    content_weight: float
+    learned_weight: float
+    novelty_weight: float
+    created_by: Optional[str] = None
+    notes: Optional[str] = None
+
+class RankingConfigRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    version: str
+    content_weight: float
+    learned_weight: float
+    novelty_weight: float
+    is_active: bool
+    created_at: datetime
+    created_by: Optional[str] = None
+    notes: Optional[str] = None

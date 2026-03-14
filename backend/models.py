@@ -318,3 +318,28 @@ class UserGameFeedback(Base):
 
     user = relationship("User")
     game = relationship("Game")
+
+
+class RankingConfig(Base):
+    """
+    Versioned ranking weight configurations (Phase 2).
+    Allows A/B testing and rollback of ranking parameters.
+    """
+    __tablename__ = "ranking_config"
+    __table_args__ = (
+        Index("ix_ranking_config_is_active", "is_active"),
+        Index("ix_ranking_config_created_at", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    version = Column(String(32), nullable=False, unique=True)
+    content_weight = Column(Float, nullable=False)
+    learned_weight = Column(Float, nullable=False)
+    novelty_weight = Column(Float, nullable=False)
+    is_active = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_by = Column(String(64), nullable=True)
+    notes = Column(Text, nullable=True)
+
+    def __repr__(self):
+        return f"<RankingConfig(version={self.version}, active={self.is_active})>"

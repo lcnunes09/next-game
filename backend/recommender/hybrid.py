@@ -7,16 +7,67 @@ import logging
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, exists, func
 from datetime import datetime, timezone
+from dataclasses import dataclass
 
 from config import get_settings
-from models import User, UserGame, Game, Recommendation
+from models import User, UserGame, Game, Recommendation, RankingConfig
 from recommender.content_model import recommend_content, train_content_model, save_content_model
 from recommender.als_model import train_als, save_als_model
 
 logger = logging.getLogger(__name__)
 
+
+@dataclass(frozen=True)
+class RankingWeights:
+    """Versioned ranking weights for hybrid scoring."""
+    content: float = 0.40
+    learned: float = 0.50
+    novelty: float = 0.10
+
 MIN_PLAYTIME_SEED = 30        # minutes — games with at least this much are seeds
 HIGH_RATING_THRESHOLD = 6     # personal_rating >= this means "liked it" even if not finished
+
+
+def get_active_ranking_config(db: Session) -> RankingWeights:
+    """
+    Get the active ranking configuration from the database.
+    If none exists, create and return the default config.
+    
+    Args:
+        db: Database session
+    
+    Returns:
+        RankingWeights with current active configuration
+    """
+    active_config = db.query(RankingConfig).filter(RankingConfig.is_active == True).first()
+    
+    if active_config:
+        return RankingWeights(
+            content=active_config.content_weight,
+            learned=active_config.learned_weight,
+            novelty=active_config.novelty_weight,
+        )
+    
+    # Create default config if none exists
+    default_config = RankingConfig(
+        version="v1.0.0",
+        content_weight=0.40,
+        learned_weight=0.50,
+        novelty_weight=0.10,
+        is_active=True,
+        created_by="system",
+        notes="Default ranking weights for Phase 2 baseline",
+    )
+    db.add(default_config)
+    db.commit()
+    
+    logger.info("Created default ranking config v1.0.0")
+    
+    return RankingWeights(
+        content=default_config.content_weight,
+        learned=default_config.learned_weight,
+        novelty=default_config.novelty_weight,
+    )
 
 
 def get_seed_game_ids(user: User, db: Session) -> list[int]:
