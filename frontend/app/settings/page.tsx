@@ -705,32 +705,44 @@ export default function SettingsPage() {
 
             {/* Dataset overview */}
             <section className="rounded-xl border border-bg-border bg-bg-surface p-6">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="flex items-center gap-2 text-sm font-medium text-text-muted uppercase tracking-wide">
-                  <Database className="h-4 w-4" /> Dataset Coverage
-                </h2>
-                <Button variant="ghost" size="sm" onClick={() => getDatasetStats().then(setDatasetStats)}>
+              <div className="flex items-center justify-between mb-2">
+                <div>
+                  <h2 className="flex items-center gap-2 text-sm font-medium text-text-muted uppercase tracking-wide">
+                    <Database className="h-4 w-4" /> Steam Reviews Dataset
+                  </h2>
+                  <p className="text-xs text-text-muted mt-1">
+                    Community reviews used to train AI recommendations and explanations
+                  </p>
+                </div>
+                <Button 
+                  variant="ghost" 
+                  size="sm" 
+                  onClick={async () => {
+                    const freshStats = await getDatasetStats()
+                    setDatasetStats(freshStats)
+                  }}
+                >
                   <RefreshCw className="h-3.5 w-3.5" />
                 </Button>
               </div>
               {!datasetStats ? (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4">
                   {[...Array(4)].map((_, i) => <Skeleton key={i} className="h-16" />)}
                 </div>
               ) : (
                 <>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4 mt-4">
                     <StatCard label="Games covered" value={datasetStats.games_covered} color="purple" />
                     <StatCard label="Total reviews" value={datasetStats.total_reviews.toLocaleString()} color="green" />
                     <StatCard label="Training pairs" value={datasetStats.training_pairs.toLocaleString()} color="blue" />
                     <StatCard label="Positive reviews" value={`${datasetStats.positive_reviews.toLocaleString()} ✓`} color="yellow" />
                   </div>
-                  <div className="grid grid-cols-2 gap-3 mb-4">
+                  <div className="mb-4">
                     <div className="rounded-lg border border-bg-border bg-bg-elevated/30 p-3">
-                      <div className="text-xs text-text-muted mb-1">HLTB Enrichment</div>
+                      <div className="text-xs text-text-muted mb-1">HLTB Enrichment (Catalog Games)</div>
                       <div className="flex items-baseline gap-2">
                         <span className="text-lg font-orbitron text-cyan-400">
-                          {datasetStats.hltb_enriched_games.toLocaleString()}
+                          {datasetStats.hltb_with_data.toLocaleString()}
                         </span>
                         <span className="text-xs text-text-muted">
                           / {datasetStats.total_catalog_games.toLocaleString()} games
@@ -739,11 +751,11 @@ export default function SettingsPage() {
                       <div className="mt-2 h-1 w-full rounded-full bg-bg-elevated overflow-hidden">
                         <div 
                           className="h-full bg-cyan-500 rounded-full transition-all duration-700"
-                          style={{ width: `${(datasetStats.hltb_enriched_games / datasetStats.total_catalog_games * 100).toFixed(1)}%` }}
+                          style={{ width: `${(datasetStats.hltb_with_data / datasetStats.total_catalog_games * 100).toFixed(1)}%` }}
                         />
                       </div>
                       <p className="text-xs text-text-muted mt-2">
-                        {((datasetStats.hltb_enriched_games / datasetStats.total_catalog_games) * 100).toFixed(1)}% enriched · auto-enriches when you open catalog games
+                        {((datasetStats.hltb_with_data / datasetStats.total_catalog_games) * 100).toFixed(1)}% with data · {datasetStats.hltb_enriched_games.toLocaleString()} checked · auto-enriches when you open catalog games
                       </p>
                     </div>
                   </div>

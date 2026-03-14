@@ -317,6 +317,11 @@ def dataset_stats(db: Session = Depends(get_db)):
     # HLTB enrichment stats
     total_catalog_games = db.query(func.count(Game.id)).scalar() or 0
     hltb_enriched_games = db.query(func.count(Game.id)).filter(Game.hltb_enriched_at.isnot(None)).scalar() or 0
+    # Count games with actual HLTB data (not just checked)
+    hltb_with_data = db.query(func.count(Game.id)).filter(
+        Game.hltb_enriched_at.isnot(None),
+        (Game.hltb_main.isnot(None) | Game.hltb_extra.isnot(None) | Game.hltb_completionist.isnot(None))
+    ).scalar() or 0
     
     return {
         "total_reviews": total_reviews,
@@ -330,6 +335,7 @@ def dataset_stats(db: Session = Depends(get_db)):
         "negative_reviews": total_reviews - positive_reviews,
         "total_catalog_games": total_catalog_games,
         "hltb_enriched_games": hltb_enriched_games,
+        "hltb_with_data": hltb_with_data,
     }
 
 

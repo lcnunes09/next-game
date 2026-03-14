@@ -213,6 +213,7 @@ export interface DatasetStats {
   negative_reviews: number
   total_catalog_games: number
   hltb_enriched_games: number
+  hltb_with_data: number
 }
 
 export interface PullLogEntry {
