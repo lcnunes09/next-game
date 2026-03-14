@@ -129,7 +129,7 @@ export default function CatalogPage() {
     for (const userGame of games) {
       const key = userGame.game.name.toLowerCase().trim()
       const existing = seen.get(key)
-      if (!existing || (userGame.steam_appid && !existing.steam_appid)) {
+      if (!existing || (userGame.game.steam_appid && !existing.game.steam_appid)) {
         seen.set(key, userGame)
       }
     }
