@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from database import engine
 from models import Base
 from config import get_settings
-from api import igdb, hltb, library, recommendations, users, llm_router, stats, chat_sessions, dataset
+from api import igdb, hltb, library, recommendations, users, llm_router, stats, chat_sessions, dataset, admin
 
 settings = get_settings()
 
@@ -57,6 +57,9 @@ app.include_router(dataset.router, prefix="/api/dataset", tags=["dataset"], depe
 # Internal enrichment endpoints (called by Celery tasks — same secret)
 app.include_router(igdb.router, prefix="/internal/igdb", tags=["internal"], dependencies=[Depends(verify_api_key)])
 app.include_router(hltb.router, prefix="/internal/hltb", tags=["internal"], dependencies=[Depends(verify_api_key)])
+
+# Admin endpoints
+app.include_router(admin.router, prefix="/api/admin", tags=["admin"], dependencies=[Depends(verify_api_key)])
 
 
 @app.get("/health")

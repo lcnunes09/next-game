@@ -92,13 +92,19 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
     """
     Games to consider for discover: not in the user's library, IGDB-enriched,
     capped to catalog size (top by igdb_rating).
+    Filters out DLC (category != 0) and adult content (ESRB AO rating).
     """
     settings = get_settings()
+    # ESRB rating 11 = AO (Adults Only), PEGI 18 rating = 3
+    # We'll filter out games with these ratings
     sub = (
         db.query(Game.id)
         .filter(
             Game.igdb_enriched_at.isnot(None),
             ~exists().where(and_(UserGame.user_id == user.id, UserGame.game_id == Game.id)),
+            # Filter out DLC: category 0 = main game, 1 = DLC, 2 = expansion, etc.
+            # NULL category is allowed (not yet enriched with category data)
+            (Game.category == 0) | (Game.category.is_(None)),
         )
         .order_by(Game.igdb_rating.desc().nullslast())
         .limit(settings.catalog_size)

@@ -64,6 +64,14 @@ def _parse_catalog_game(igdb_game: dict, cover_map: Optional[dict] = None) -> di
         if image_id:
             header_image = IGDB_COVER_URL_TEMPLATE.format(image_id=image_id)
 
+    # Extract age ratings (to filter adult content)
+    age_ratings = []
+    for rating in igdb_game.get("age_ratings") or []:
+        if isinstance(rating, dict) and rating.get("rating"):
+            age_ratings.append(rating["rating"])
+        elif isinstance(rating, int):
+            age_ratings.append(rating)
+    
     return {
         "igdb_id": igdb_game.get("id"),
         "name": igdb_game.get("name") or "Unknown",
@@ -80,6 +88,8 @@ def _parse_catalog_game(igdb_game: dict, cover_map: Optional[dict] = None) -> di
         "igdb_aggregated_rating": igdb_game.get("aggregated_rating"),
         "steam_appid": _extract_steam_appid(igdb_game),
         "header_image": header_image,
+        "category": igdb_game.get("category"),
+        "age_ratings": age_ratings if age_ratings else None,
     }
 
 
@@ -127,6 +137,8 @@ def _upsert_catalog_game(db: Session, parsed: dict) -> Game:
         igdb_rating=parsed.get("igdb_rating"),
         igdb_rating_count=parsed.get("igdb_rating_count"),
         igdb_aggregated_rating=parsed.get("igdb_aggregated_rating"),
+        category=parsed.get("category"),
+        age_ratings=parsed.get("age_ratings"),
         igdb_enriched_at=datetime.now(timezone.utc),
     )
     db.add(game)
@@ -157,8 +169,8 @@ async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
         "fields id,name,summary,cover.url,genres.name,themes.name,game_modes.name,"
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
-        "external_games.uid,external_games.category; "
-        "where rating != null & cover != null; "
+        "external_games.uid,external_games.category,category,age_ratings.rating; "
+        "where rating != null & cover != null & category = 0; "
         "sort rating desc; "
         f"limit {limit}; offset {offset};"
     )

@@ -49,6 +49,8 @@ class Game(Base):
     igdb_rating = Column(Float)
     igdb_rating_count = Column(Integer)
     igdb_aggregated_rating = Column(Float)
+    category = Column(Integer, nullable=True)  # 0=main_game, 1=dlc_addon, 2=expansion, etc.
+    age_ratings = Column(ARRAY(Integer), nullable=True)  # ESRB/PEGI rating IDs
 
     # HowLongToBeat
     hltb_main = Column(Float)
