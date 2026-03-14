@@ -314,6 +314,10 @@ def dataset_stats(db: Session = Depends(get_db)):
         GameReview.source == "library"
     ).scalar() or 0
 
+    # HLTB enrichment stats
+    total_catalog_games = db.query(func.count(Game.id)).scalar() or 0
+    hltb_enriched_games = db.query(func.count(Game.id)).filter(Game.hltb_enriched_at.isnot(None)).scalar() or 0
+    
     return {
         "total_reviews": total_reviews,
         "library_reviews": library_reviews,
@@ -324,6 +328,8 @@ def dataset_stats(db: Session = Depends(get_db)):
         "training_pairs": training_pairs,
         "positive_reviews": positive_reviews,
         "negative_reviews": total_reviews - positive_reviews,
+        "total_catalog_games": total_catalog_games,
+        "hltb_enriched_games": hltb_enriched_games,
     }
 
 

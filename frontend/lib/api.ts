@@ -211,6 +211,8 @@ export interface DatasetStats {
   training_pairs: number
   positive_reviews: number
   negative_reviews: number
+  total_catalog_games: number
+  hltb_enriched_games: number
 }
 
 export interface PullLogEntry {
@@ -341,4 +343,8 @@ export const getCatalogGames = (
   if (opts.offset) params.set("offset", String(opts.offset))
   const qs = params.toString()
   return apiFetch<UserGame[]>(`/api/catalog/${steamId}${qs ? `?${qs}` : ""}`)
+}
+
+export const enrichCatalogGame = (steamId: string, gameId: number): Promise<{ status: string; game_id: number }> => {
+  return apiFetch(`/api/catalog/${steamId}/enrich/${gameId}`, { method: "POST" })
 }

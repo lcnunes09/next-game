@@ -725,6 +725,28 @@ export default function SettingsPage() {
                     <StatCard label="Training pairs" value={datasetStats.training_pairs.toLocaleString()} color="blue" />
                     <StatCard label="Positive reviews" value={`${datasetStats.positive_reviews.toLocaleString()} ✓`} color="yellow" />
                   </div>
+                  <div className="grid grid-cols-2 gap-3 mb-4">
+                    <div className="rounded-lg border border-bg-border bg-bg-elevated/30 p-3">
+                      <div className="text-xs text-text-muted mb-1">HLTB Enrichment</div>
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-lg font-orbitron text-cyan-400">
+                          {datasetStats.hltb_enriched_games.toLocaleString()}
+                        </span>
+                        <span className="text-xs text-text-muted">
+                          / {datasetStats.total_catalog_games.toLocaleString()} games
+                        </span>
+                      </div>
+                      <div className="mt-2 h-1 w-full rounded-full bg-bg-elevated overflow-hidden">
+                        <div 
+                          className="h-full bg-cyan-500 rounded-full transition-all duration-700"
+                          style={{ width: `${(datasetStats.hltb_enriched_games / datasetStats.total_catalog_games * 100).toFixed(1)}%` }}
+                        />
+                      </div>
+                      <p className="text-xs text-text-muted mt-2">
+                        {((datasetStats.hltb_enriched_games / datasetStats.total_catalog_games) * 100).toFixed(1)}% enriched · auto-enriches when you open catalog games
+                      </p>
+                    </div>
+                  </div>
                   <div className="flex gap-4 text-xs text-text-muted">
                     <span>Library: {datasetStats.library_reviews.toLocaleString()} reviews</span>
                     <span>·</span>

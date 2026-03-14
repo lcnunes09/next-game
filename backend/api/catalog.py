@@ -3,7 +3,7 @@ Catalog API endpoints - browse master game database.
 """
 import logging
 import time
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, BackgroundTasks
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 from database import get_db
@@ -113,3 +113,40 @@ def get_catalog(
     )
     
     return result
+
+
+@router.post("/{steam_id}/enrich/{game_id}")
+async def enrich_catalog_game(
+    steam_id: str,
+    game_id: int,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db)
+):
+    """
+    Trigger HLTB enrichment for a catalog game when user opens it.
+    Runs in background and updates the game record.
+    """
+    user = get_user_or_404(steam_id, db)
+    game = db.query(Game).filter(Game.id == game_id).first()
+    
+    if not game:
+        return {"status": "not_found"}
+    
+    # Skip if already enriched
+    if game.hltb_enriched_at:
+        return {"status": "already_enriched", "game_id": game_id}
+    
+    # Trigger background enrichment
+    from api.hltb import enrich_game_hltb
+    
+    async def enrich_task():
+        try:
+            await enrich_game_hltb(game, db)
+            logger.info(f"HLTB enrichment completed for game_id={game_id} ({game.name})")
+        except Exception as e:
+            logger.error(f"HLTB enrichment failed for game_id={game_id}: {e}")
+    
+    background_tasks.add_task(enrich_task)
+    
+    logger.info(f"Triggered HLTB enrichment for game_id={game_id} ({game.name})")
+    return {"status": "enriching", "game_id": game_id}

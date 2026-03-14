@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Search, Database, Loader2 } from "lucide-react"
 import { getSession } from "@/lib/session"
-import { getCatalogGames } from "@/lib/api"
+import { getCatalogGames, enrichCatalogGame } from "@/lib/api"
 import type { UserGame } from "@/types"
 
 interface Session {
@@ -206,7 +206,15 @@ export default function CatalogPage() {
                 <GameCard
                   key={game.game.id || game.game.steam_appid || game.game.igdb_id}
                   userGame={game}
-                  onClick={() => setSelectedGame(game)}
+                  onClick={() => {
+                    setSelectedGame(game)
+                    // Trigger HLTB enrichment in background if not already enriched
+                    if (session?.steamId && !game.game.hltb_enriched_at) {
+                      enrichCatalogGame(session.steamId, game.game.id).catch((err) => {
+                        console.warn("Failed to trigger HLTB enrichment:", err)
+                      })
+                    }
+                  }}
                   hideBadge={true}
                   usePortraitCover={true}
                 />
