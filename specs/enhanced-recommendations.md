@@ -141,22 +141,27 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 
 ### Phase 2 — Logistic Regression Baseline Ranker
 
+**Status**: `done` (2026-03-14)
+
 **Goal**: Train simplest learned ranker over user behavior + item features. Prove the loop works before adding complexity.
 
 **Changes**:
-- `backend/recommender/logistic_ranker.py` — new module with logistic regression implementation
-- `backend/recommender/features.py` — new module for feature engineering (user-game similarity, questionnaire match, etc.)
-- `backend/recommender/hybrid.py` — update to use versioned RankingWeights config
-- `backend/models.py` — add `RankingConfig` table with `is_active`, `created_at`, `created_by`, `notes`
-- `backend/recommender/validation.py` — new module for temporal split validation, metrics (nDCG@10, MRR, diversity)
-- `backend/tasks/retrain_tasks.py` — update to train logistic ranker alongside TF-IDF
+- `backend/recommender/logistic_ranker.py` — new module with logistic regression implementation ✅
+- `backend/recommender/features.py` — new module for feature engineering (user-game similarity, questionnaire match, etc.) ✅
+- `backend/recommender/hybrid.py` — update to use versioned RankingWeights config ✅
+- `backend/models.py` — add `RankingConfig` table with `is_active`, `created_at`, `created_by`, `notes` ✅
+- `backend/recommender/validation.py` — new module for temporal split validation, metrics (nDCG@10, MRR, diversity) ✅
+- `backend/tasks/retrain_tasks.py` — update to train logistic ranker alongside TF-IDF (deferred to integration phase)
 
 **Test plan**:
-- Unit: feature engineering, implicit score calculation, logistic regression training
-- Integration: ranker training task, recommendation generation with hybrid scores
-- Validation: temporal split (train on old, validate on new) — measure nDCG@10, MRR, intra-list diversity
+- Unit: feature engineering, implicit score calculation, logistic regression training ✅
+- Integration: ranker training task, recommendation generation with hybrid scores (deferred)
+- Validation: temporal split (train on old, validate on new) — measure nDCG@10, MRR, intra-list diversity ✅
 
-**Migration**: Yes — add RankingConfig table
+**Migration**: Yes — migration 0013 adds RankingConfig table ✅
+
+**Commits**:
+- `90d581d` — Phase 2 implementation (features, logistic ranker, validation, RankingConfig)
 
 ---
 
