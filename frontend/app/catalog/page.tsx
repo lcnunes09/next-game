@@ -45,19 +45,20 @@ export default function CatalogPage() {
   }, [session?.steamId])
 
   const filteredGames = useMemo(() => {
-    // Deduplicate by igdb_id (prefer games with steam_appid)
-    const seen = new Map<number, UserGame>()
+    console.log(`Filtering ${games.length} games...`)
+    
+    // Deduplicate by name (case-insensitive) - prefer games with steam_appid
+    const seen = new Map<string, UserGame>()
     for (const game of games) {
-      const igdbId = game.game?.igdb_id
-      if (!igdbId) continue
-      
-      const existing = seen.get(igdbId)
+      const key = game.name.toLowerCase().trim()
+      const existing = seen.get(key)
       if (!existing || (game.steam_appid && !existing.steam_appid)) {
-        seen.set(igdbId, game)
+        seen.set(key, game)
       }
     }
     
     const deduplicated = Array.from(seen.values())
+    console.log(`After deduplication: ${deduplicated.length} games`)
     
     if (!searchQuery.trim()) return deduplicated
     const q = searchQuery.toLowerCase()
@@ -157,7 +158,7 @@ export default function CatalogPage() {
                       transform: `translateY(${virtualRow.start}px)`,
                     }}
                   >
-                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 mb-3">
+                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 mb-4">
                       {rowGames.map((game) => (
                         <GameCard
                           key={game.game_id || game.steam_appid || game.game?.igdb_id}

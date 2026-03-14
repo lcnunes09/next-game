@@ -38,7 +38,7 @@ def get_catalog(
         db.query(Game)
         .filter(~Game.id.in_(library_game_ids))
         .options(joinedload(Game.user_games))
-        .order_by(Game.igdb_rating.desc().nullslast())
+        .order_by(Game.release_year.desc().nullslast(), Game.igdb_rating.desc().nullslast())
         .limit(limit)
         .all()
     )
