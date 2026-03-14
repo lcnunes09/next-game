@@ -22,6 +22,7 @@ import {
   getDatasetStats, getModelStatus, pullLibraryReviews, cancelPullLibrary, getPullStatus,
   expandDataset, getExpandStatus, searchDataset, getDatasetExportUrl,
   triggerEmbed, getEmbedStatus, type EmbedStatus,
+  getProfile, updateProfile, type UserProfile,
 } from "@/lib/api"
 import type {
   DatasetStats, DatasetPullStatus, ModelStatus, GameSearchResult,
@@ -221,9 +222,24 @@ export default function SettingsPage() {
   const [searchResults, setSearchResults] = useState<GameSearchResult[]>([])
   const [searching, setSearching] = useState(false)
   const [showPullLog, setShowPullLog] = useState(false)
+  
+  // Phase 1: Taste Profile state
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null)
+  const [editingTaste, setEditingTaste] = useState(false)
+  const [tasteDescription, setTasteDescription] = useState("")
+  const [savingTaste, setSavingTaste] = useState(false)
 
   useEffect(() => {
-    getSession().then((s) => { if (s) setSession(s) })
+    getSession().then((s) => { 
+      if (s) {
+        setSession(s)
+        // Load user profile
+        getProfile(s.steamId).then(profile => {
+          setUserProfile(profile)
+          setTasteDescription(profile.taste_description || "")
+        }).catch(() => {})
+      }
+    })
     setVisibleStatuses(loadVisibleStatuses())
   }, [])
 
@@ -346,6 +362,21 @@ export default function SettingsPage() {
     }
   }
 
+  async function handleSaveTaste() {
+    if (!session) return
+    setSavingTaste(true)
+    try {
+      const updated = await updateProfile(session.steamId, { taste_description: tasteDescription })
+      setUserProfile(updated)
+      setEditingTaste(false)
+    } catch (error) {
+      console.error("Failed to save taste description:", error)
+      alert("Failed to save. Please try again.")
+    } finally {
+      setSavingTaste(false)
+    }
+  }
+
   const TABS = [
     { id: "profile" as const, label: "Profile" },
     { id: "hidden" as const, label: "Hidden Games" },
@@ -438,6 +469,87 @@ export default function SettingsPage() {
                   Sign out
                 </Button>
               </div>
+            </section>
+
+            {/* Taste Profile */}
+            <section className="rounded-xl border border-bg-border bg-bg-surface p-6">
+              <h2 className="text-sm font-medium text-text-muted uppercase tracking-wide mb-2">
+                Taste Profile
+              </h2>
+              <p className="text-sm text-text-muted mb-4">
+                Describe your gaming preferences in your own words. This helps our AI understand nuances
+                that structured questions might miss.
+              </p>
+
+              {userProfile ? (
+                <div className="space-y-4">
+                  {userProfile.questionnaire_completed_at && (
+                    <div className="flex items-center gap-2 text-xs text-green-400">
+                      <CheckCircle className="h-3 w-3" />
+                      Questionnaire completed on {new Date(userProfile.questionnaire_completed_at).toLocaleDateString()}
+                    </div>
+                  )}
+
+                  {editingTaste ? (
+                    <div className="space-y-3">
+                      <textarea
+                        value={tasteDescription}
+                        onChange={(e) => setTasteDescription(e.target.value)}
+                        placeholder="Example: I love immersive RPGs with deep stories and meaningful choices. I prefer single-player experiences where I can take my time exploring..."
+                        maxLength={500}
+                        className="w-full h-32 px-4 py-3 bg-bg-base border border-bg-border rounded-lg text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-purple-500 resize-none"
+                      />
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs text-text-muted">
+                          {tasteDescription.length}/500 characters
+                        </p>
+                        <div className="flex gap-2">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              setTasteDescription(userProfile.taste_description || "")
+                              setEditingTaste(false)
+                            }}
+                            disabled={savingTaste}
+                          >
+                            Cancel
+                          </Button>
+                          <Button
+                            size="sm"
+                            onClick={handleSaveTaste}
+                            disabled={savingTaste}
+                            className="bg-purple-600 hover:bg-purple-700"
+                          >
+                            {savingTaste ? "Saving..." : "Save"}
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {userProfile.taste_description ? (
+                        <p className="text-sm text-text-secondary bg-bg-base px-4 py-3 rounded-lg border border-bg-border">
+                          {userProfile.taste_description}
+                        </p>
+                      ) : (
+                        <p className="text-sm text-text-muted italic">
+                          No taste description yet. Add one to help improve your recommendations.
+                        </p>
+                      )}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setEditingTaste(true)}
+                      >
+                        {userProfile.taste_description ? "Edit" : "Add"} Description
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <Skeleton className="h-24 w-full" />
+              )}
             </section>
 
             {/* Game statuses */}

@@ -3,11 +3,13 @@
 import { useState, useEffect, use } from "react"
 import Image from "next/image"
 import Link from "next/link"
-import { ArrowLeft, Clock, Trophy, Star, Building2, Calendar, Monitor } from "lucide-react"
+import { ArrowLeft, Clock, Trophy, Star, Building2, Calendar, Monitor, Edit3 } from "lucide-react"
 import { NavBar } from "@/components/NavBar"
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Button } from "@/components/ui/button"
+import { ReviewForm } from "@/components/ReviewForm"
 import { cn, formatPlaytime, formatHltb, formatRating, genreColors, getStatusLabel } from "@/lib/utils"
 import type { UserGame } from "@/types"
 import { getUserGame } from "@/lib/api"
@@ -19,6 +21,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ id: strin
   const [steamId, setSteamId] = useState("")
   const [userGame, setUserGame] = useState<UserGame | null>(null)
   const [loading, setLoading] = useState(true)
+  const [showReviewForm, setShowReviewForm] = useState(false)
 
   useEffect(() => {
     getSession().then((s) => { if (s) { setSession(s); setSteamId(s.steamId) } })
@@ -117,6 +120,28 @@ export default function GameDetailPage({ params }: { params: Promise<{ id: strin
                   </div>
                 ))}
               </div>
+            </div>
+
+            {/* Review Section */}
+            <div className="mt-8">
+              {!showReviewForm ? (
+                <Button
+                  onClick={() => setShowReviewForm(true)}
+                  variant="outline"
+                  className="gap-2"
+                >
+                  <Edit3 className="h-4 w-4" />
+                  Write a Review
+                </Button>
+              ) : (
+                <ReviewForm
+                  steamId={steamId}
+                  gameId={game.id}
+                  gameName={game.name}
+                  onSuccess={() => setShowReviewForm(false)}
+                  onCancel={() => setShowReviewForm(false)}
+                />
+              )}
             </div>
           </div>
         ) : (

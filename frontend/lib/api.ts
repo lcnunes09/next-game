@@ -349,3 +349,99 @@ export const getCatalogGames = (
 export const enrichCatalogGame = (steamId: string, gameId: number): Promise<{ status: string; game_id: number }> => {
   return apiFetch(`/api/catalog/${steamId}/enrich/${gameId}`, { method: "POST" })
 }
+
+// ── Profile & Reviews (Phase 1) ───────────────────────────────────────────────
+
+export interface UserProfile {
+  id: number
+  user_id: number
+  questionnaire_responses: string | null
+  taste_description: string | null
+  questionnaire_completed_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface UserReview {
+  id: number
+  user_id: number
+  game_id: number
+  review_text: string
+  rating: number | null
+  would_recommend: boolean | null
+  created_at: string
+  updated_at: string
+  game?: {
+    id: number
+    steam_appid: number
+    name: string
+    header_image?: string
+  }
+}
+
+export interface UserGameFeedback {
+  id: number
+  user_id: number
+  game_id: number
+  feedback_type: string
+  created_at: string
+}
+
+export const getProfile = (steamId: string): Promise<UserProfile> =>
+  apiFetch(`/api/profile/${steamId}`)
+
+export const updateProfile = (steamId: string, data: { questionnaire_responses?: string; taste_description?: string }): Promise<UserProfile> =>
+  apiFetch(`/api/profile/${steamId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  })
+
+export interface QuestionnaireQuestion {
+  id: string
+  text: string
+  type: "single_choice" | "multiple_choice" | "scale"
+  options?: string[]
+  min_value?: number
+  max_value?: number
+}
+
+export const getQuestionnaire = (): Promise<{ questions: QuestionnaireQuestion[] }> =>
+  apiFetch("/api/profile/questionnaire")
+
+export const submitQuestionnaire = (steamId: string, responses: Record<string, string | number | string[]>): Promise<UserProfile> =>
+  apiFetch(`/api/profile/${steamId}/questionnaire`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(responses),
+  })
+
+export const submitFeedback = (steamId: string, gameId: number, feedbackType: string): Promise<UserGameFeedback> =>
+  apiFetch(`/api/profile/${steamId}/feedback`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ game_id: gameId, feedback_type: feedbackType }),
+  })
+
+export const getUserReviews = (steamId: string): Promise<UserReview[]> =>
+  apiFetch(`/api/reviews/${steamId}`)
+
+export const getReviewForGame = (steamId: string, gameId: number): Promise<UserReview> =>
+  apiFetch(`/api/reviews/${steamId}/game/${gameId}`)
+
+export const createReview = (steamId: string, data: { game_id: number; review_text: string; rating?: number; would_recommend?: boolean }): Promise<UserReview> =>
+  apiFetch(`/api/reviews/${steamId}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  })
+
+export const updateReview = (steamId: string, gameId: number, data: { review_text?: string; rating?: number; would_recommend?: boolean }): Promise<UserReview> =>
+  apiFetch(`/api/reviews/${steamId}/game/${gameId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  })
+
+export const deleteReview = (steamId: string, gameId: number): Promise<{ status: string; game_id: number }> =>
+  apiFetch(`/api/reviews/${steamId}/game/${gameId}`, { method: "DELETE" })

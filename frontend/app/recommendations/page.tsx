@@ -5,11 +5,12 @@ import { Sparkles, RefreshCw, MessageSquare, AlertCircle, CheckCircle2, BookOpen
 import { NavBar } from "@/components/NavBar"
 import { RecommendationCard } from "@/components/RecommendationCard"
 import { DiscoverCard } from "@/components/DiscoverCard"
+import { OnboardingModal, type OnboardingData } from "@/components/OnboardingModal"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
-import type { Recommendation, DiscoverItem, WishlistItem } from "@/types"
+import type { Recommendation, DiscoverItem, WishlistItem, UserGame } from "@/types"
 import {
   getRecommendations,
   refreshRecommendations,
@@ -19,6 +20,10 @@ import {
   getDiscoverRecommendations,
   getWishlist,
   enrichCatalogGame,
+  getProfile,
+  submitQuestionnaire,
+  updateProfile,
+  getLibrary,
 } from "@/lib/api"
 import { getSession } from "@/lib/session"
 import { SimpleMarkdown } from "@/components/SimpleMarkdown"
@@ -43,6 +48,10 @@ export default function RecommendationsPage() {
   const [enrichingHltb, setEnrichingHltb] = useState(false)
   const [enrichingDiscoverHltb, setEnrichingDiscoverHltb] = useState(false)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  
+  // Phase 1: Onboarding state
+  const [showOnboarding, setShowOnboarding] = useState(false)
+  const [userGames, setUserGames] = useState<UserGame[]>([])
 
   // Auto-enrich HLTB data for recommendations (non-blocking)
   function enrichHltbForRecommendations(steamId: string, recommendations: Recommendation[]) {
@@ -116,6 +125,23 @@ export default function RecommendationsPage() {
       setSession(s)
       setSteamId(s.steamId)
 
+      // Check if user needs onboarding
+      try {
+        const profile = await getProfile(s.steamId)
+        const needsOnboarding = !profile.questionnaire_completed_at
+        
+        if (needsOnboarding) {
+          // Load library for game selection step
+          const library = await getLibrary(s.steamId)
+          setUserGames(library)
+          setShowOnboarding(true)
+          setLoading(false)
+          return
+        }
+      } catch (error) {
+        console.error("Failed to check onboarding status:", error)
+      }
+
       // Load existing recs
       setLoading(true)
       try {
@@ -147,6 +173,45 @@ export default function RecommendationsPage() {
   }, [])
 
   useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current) }, [])
+
+  async function handleOnboardingComplete(data: OnboardingData) {
+    if (!steamId) return
+    
+    try {
+      // Submit questionnaire
+      await submitQuestionnaire(steamId, data.questionnaireResponses)
+      
+      // Update taste description if provided
+      if (data.tasteDescription.trim()) {
+        await updateProfile(steamId, { taste_description: data.tasteDescription })
+      }
+      
+      // Mark selected games as favorites
+      // TODO: Add API endpoint to bulk-update favorites once library API supports it
+      
+      setShowOnboarding(false)
+      
+      // Load recommendations now that profile is complete
+      setLoading(true)
+      try {
+        const existing = await getRecommendations(steamId, 20)
+        setRecs(existing)
+        enrichHltbForRecommendations(steamId, existing)
+      } catch {
+        setRecs([])
+      } finally {
+        setLoading(false)
+      }
+      
+      setBanner({
+        type: "success",
+        message: "Profile setup complete! Your recommendations will improve as you use the app.",
+      })
+    } catch (error) {
+      console.error("Failed to complete onboarding:", error)
+      alert("Failed to save your preferences. Please try again.")
+    }
+  }
 
   useEffect(() => {
     if (activeTab !== "discover" || !steamId) return
@@ -288,6 +353,17 @@ export default function RecommendationsPage() {
   return (
     <>
       {session && <NavBar session={session} />}
+      
+      {/* Onboarding Modal */}
+      {showOnboarding && steamId && (
+        <OnboardingModal
+          isOpen={showOnboarding}
+          onClose={() => setShowOnboarding(false)}
+          onComplete={handleOnboardingComplete}
+          steamId={steamId}
+          userGames={userGames}
+        />
+      )}
 
       <main className="mx-auto max-w-4xl px-4 md:px-6 py-6 space-y-6">
         {/* Header */}
