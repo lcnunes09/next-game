@@ -1,7 +1,6 @@
 "use client"
 
-import { useEffect, useState, useMemo, useRef } from "react"
-import { useVirtualizer } from "@tanstack/react-virtual"
+import { useEffect, useState, useMemo } from "react"
 import { NavBar } from "@/components/NavBar"
 import { GameCard } from "@/components/GameCard"
 import { GameDetailModal } from "@/components/GameDetailModal"
@@ -24,7 +23,6 @@ export default function CatalogPage() {
   const [loading, setLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState("")
   const [selectedGame, setSelectedGame] = useState<UserGame | null>(null)
-  const parentRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     getSession().then(setSession)
@@ -64,13 +62,6 @@ export default function CatalogPage() {
     const q = searchQuery.toLowerCase()
     return deduplicated.filter(g => g.name.toLowerCase().includes(q))
   }, [games, searchQuery])
-
-  const virtualizer = useVirtualizer({
-    count: Math.ceil(filteredGames.length / 4),
-    getScrollElement: () => parentRef.current,
-    estimateSize: () => 420,
-    overscan: 5,
-  })
 
   if (!session) {
     return (
@@ -119,9 +110,9 @@ export default function CatalogPage() {
 
         {/* Games Grid */}
         {loading ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {Array.from({ length: 12 }).map((_, i) => (
-              <Skeleton key={i} className="h-64 w-full" />
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+            {Array.from({ length: 20 }).map((_, i) => (
+              <Skeleton key={i} className="aspect-[3/4] w-full" />
             ))}
           </div>
         ) : filteredGames.length === 0 ? (
@@ -132,47 +123,16 @@ export default function CatalogPage() {
             </p>
           </div>
         ) : (
-          <div
-            ref={parentRef}
-            className="relative"
-            style={{ height: "calc(100vh - 300px)", overflow: "auto" }}
-          >
-            <div
-              style={{
-                height: `${virtualizer.getTotalSize()}px`,
-                position: "relative",
-              }}
-            >
-              {virtualizer.getVirtualItems().map((virtualRow) => {
-                const startIdx = virtualRow.index * 4
-                const rowGames = filteredGames.slice(startIdx, startIdx + 4)
-
-                return (
-                  <div
-                    key={virtualRow.key}
-                    style={{
-                      position: "absolute",
-                      top: 0,
-                      left: 0,
-                      width: "100%",
-                      transform: `translateY(${virtualRow.start}px)`,
-                    }}
-                  >
-                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 mb-4">
-                      {rowGames.map((game) => (
-                        <GameCard
-                          key={game.game_id || game.steam_appid || game.game?.igdb_id}
-                          userGame={game}
-                          onClick={() => setSelectedGame(game)}
-                          hideBadge={true}
-                          usePortraitCover={true}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+            {filteredGames.map((game) => (
+              <GameCard
+                key={game.game_id || game.steam_appid || game.game?.igdb_id}
+                userGame={game}
+                onClick={() => setSelectedGame(game)}
+                hideBadge={true}
+                usePortraitCover={true}
+              />
+            ))}
           </div>
         )}
       </main>
