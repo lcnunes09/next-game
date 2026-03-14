@@ -45,7 +45,7 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle, hideBad
       )}
     >
       {/* Cover image */}
-      <div className={`relative w-full overflow-hidden bg-bg-elevated ${usePortraitCover ? "aspect-[3/4]" : "aspect-460/215"}`}>
+      <div className={`relative w-full overflow-hidden bg-bg-elevated ${usePortraitCover ? "aspect-3/4" : "aspect-460/215"}`}>
         {game.header_image ? (
           <Image
             src={game.header_image}
