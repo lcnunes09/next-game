@@ -203,10 +203,10 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
                     key={value}
                     onClick={() => handleStatusClick(value)}
                     className={cn(
-                      "rounded-lg px-3 py-1.5 text-sm font-medium transition-all duration-300 border",
+                      "rounded-lg px-3 py-1.5 text-sm font-medium transition-all duration-300 border relative",
                       isSelected
-                        ? cn(modalClass, "border-transparent ring-2 ring-offset-2 ring-offset-bg-card ring-current/40")
-                        : "text-text-muted border-bg-border bg-bg-elevated/30 hover:bg-bg-elevated hover:text-text-secondary hover:border-bg-border/60"
+                        ? cn(modalClass, "border-current/60 ring-2 ring-offset-2 ring-offset-bg-card ring-current/60 shadow-md")
+                        : "text-text-muted border-bg-border bg-bg-elevated/30 hover:bg-bg-elevated/80 hover:text-text-primary hover:border-text-muted/40 hover:shadow-md"
                     )}
                   >
                     {label}
