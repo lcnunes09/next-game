@@ -79,10 +79,6 @@
     0% { background-position: -200% 0; }
     100% { background-position: 200% 0; }
   }
-  
-  .animate-dialog-in {
-    animation: dialog-in 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-  }
 }
 
 @layer base {
@@ -190,5 +186,9 @@
     );
     background-size: 200% 100%;
     animation: shimmer 1.5s infinite;
+  }
+  
+  .animate-dialog-in {
+    animation: dialog-in 0.3s cubic-bezier(0.16, 1, 0.3, 1);
   }
 }
