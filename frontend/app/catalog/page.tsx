@@ -68,7 +68,7 @@ export default function CatalogPage() {
   const virtualizer = useVirtualizer({
     count: Math.ceil(filteredGames.length / 4),
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 240,
+    estimateSize: () => 420,
     overscan: 5,
   })
 
