@@ -596,7 +596,7 @@ function Recommendations({ snap }: { snap: PerfSnapshot }) {
 
   // Slow API calls - but distinguish between expected slow calls and problematic ones
   const slowCalls = snap.apiCalls.filter((c) => !c.failed && c.duration > 800)
-  const expectedSlowEndpoints = ["stats/", "library/", "recommendations/"]
+  const expectedSlowEndpoints = ["stats/", "library/", "recommendations/", "catalog/"]
   const unexpectedSlowCalls = slowCalls.filter((c) => 
     !expectedSlowEndpoints.some(ep => c.label.includes(ep))
   )
@@ -610,7 +610,7 @@ function Recommendations({ snap }: { snap: PerfSnapshot }) {
     c.duration > 3000 && expectedSlowEndpoints.some(ep => c.label.includes(ep))
   )
   if (verySlowExpectedCalls.length > 0) {
-    items.push({ type: "warn", text: `${verySlowExpectedCalls.length} API call(s) exceeded 3s: ${verySlowExpectedCalls.map((c) => `${c.label} (${ms(c.duration)})`).join(", ")}. First-time stats/library queries are expected to be slow (1-2s), but >3s suggests a problem.` })
+    items.push({ type: "warn", text: `${verySlowExpectedCalls.length} API call(s) exceeded 3s: ${verySlowExpectedCalls.map((c) => `${c.label} (${ms(c.duration)})`).join(", ")}. First-time stats/library/catalog queries are expected to be slow (1-2s), but >3s suggests a problem.` })
   }
 
   // Very slow calls (possible background tasks)
@@ -623,7 +623,7 @@ function Recommendations({ snap }: { snap: PerfSnapshot }) {
     if (slowCalls.length === 0) {
       items.push({ type: "good", text: `All ${snap.apiCalls.length} API calls completed under 800 ms — excellent!` })
     } else {
-      items.push({ type: "good", text: `All API calls completed successfully. ${slowCalls.length} expected slow call(s) (stats/library aggregations) took 1-2s on first load, which is normal.` })
+      items.push({ type: "good", text: `All API calls completed successfully. ${slowCalls.length} expected slow call(s) (stats/library/catalog aggregations) took 1-2s on first load, which is normal.` })
     }
   }
 

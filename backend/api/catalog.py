@@ -2,7 +2,9 @@
 Catalog API endpoints - browse master game database.
 """
 import logging
+import time
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 from database import get_db
 from models import Game, User, UserGame
@@ -26,20 +28,21 @@ def get_catalog(
     Returns games with UserGame-like structure but with default values.
     Note: No response_model to allow flexible structure for catalog games.
     """
+    start_time = time.time()
     user = get_user_or_404(steam_id, db)
     
-    # Get all games not in user's library
-    library_game_ids = (
-        db.query(Game.id)
+    # Get all games not in user's library (using select() to avoid SQLAlchemy warning)
+    library_game_ids_subquery = (
+        select(Game.id)
         .join(UserGame)
-        .filter(UserGame.user_id == user.id)
-        .subquery()
+        .where(UserGame.user_id == user.id)
+        .scalar_subquery()
     )
     
     # Base query
     query = (
         db.query(Game)
-        .filter(~Game.id.in_(library_game_ids))
+        .filter(~Game.id.in_(library_game_ids_subquery))
         .options(joinedload(Game.user_games))
     )
     
@@ -102,5 +105,11 @@ def get_catalog(
                 "hltb_enriched_at": game.hltb_enriched_at.isoformat() if game.hltb_enriched_at else None,
             }
         })
+    
+    elapsed = (time.time() - start_time) * 1000  # Convert to ms
+    logger.info(
+        f"Catalog query completed in {elapsed:.0f}ms: "
+        f"search='{search}', limit={limit}, offset={offset}, results={len(result)}"
+    )
     
     return result
