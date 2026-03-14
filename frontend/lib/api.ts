@@ -331,9 +331,14 @@ export const cancelMasterDbIngestion = (): Promise<{ status: string; message: st
 
 // ── Catalog ───────────────────────────────────────────────────────────────────
 
-export const getCatalogGames = (steamId: string, opts: { limit?: number } = {}): Promise<UserGame[]> => {
+export const getCatalogGames = (
+  steamId: string, 
+  opts: { search?: string; limit?: number; offset?: number } = {}
+): Promise<UserGame[]> => {
   const params = new URLSearchParams()
+  if (opts.search) params.set("search", opts.search)
   if (opts.limit) params.set("limit", String(opts.limit))
+  if (opts.offset) params.set("offset", String(opts.offset))
   const qs = params.toString()
   return apiFetch<UserGame[]>(`/api/catalog/${steamId}${qs ? `?${qs}` : ""}`)
 }

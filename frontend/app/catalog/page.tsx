@@ -1,12 +1,13 @@
 "use client"
 
-import { useEffect, useState, useMemo } from "react"
+import { useEffect, useState, useMemo, useCallback } from "react"
 import { NavBar } from "@/components/NavBar"
 import { GameCard } from "@/components/GameCard"
 import { GameDetailModal } from "@/components/GameDetailModal"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
-import { Search, Database } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Search, Database, Loader2 } from "lucide-react"
 import { getSession } from "@/lib/session"
 import { getCatalogGames } from "@/lib/api"
 import type { UserGame } from "@/types"
@@ -17,35 +18,76 @@ interface Session {
   avatar: string
 }
 
+const ITEMS_PER_PAGE = 50
+
 export default function CatalogPage() {
   const [session, setSession] = useState<Session | null>(null)
   const [games, setGames] = useState<UserGame[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
+  const [debouncedSearch, setDebouncedSearch] = useState("")
+  const [hasMore, setHasMore] = useState(true)
   const [selectedGame, setSelectedGame] = useState<UserGame | null>(null)
 
   useEffect(() => {
     getSession().then(setSession)
   }, [])
 
+  // Debounce search input (300ms delay)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [searchQuery])
+
+  // Load initial games or search results
   useEffect(() => {
     if (!session?.steamId) return
     setLoading(true)
-    getCatalogGames(session.steamId)
+    setGames([])
+    setHasMore(true)
+    
+    getCatalogGames(session.steamId, { 
+      search: debouncedSearch, 
+      limit: ITEMS_PER_PAGE, 
+      offset: 0 
+    })
       .then((data) => {
         console.log(`Catalog: received ${data.length} games`)
         setGames(data)
+        setHasMore(data.length === ITEMS_PER_PAGE)
       })
       .catch((err) => {
         console.error("Failed to load catalog:", err)
       })
       .finally(() => setLoading(false))
-  }, [session?.steamId])
+  }, [session?.steamId, debouncedSearch])
 
-  const filteredGames = useMemo(() => {
-    console.log(`Filtering ${games.length} games...`)
+  // Load more games
+  const loadMore = useCallback(async () => {
+    if (!session?.steamId || loadingMore || !hasMore) return
     
-    // Deduplicate by name (case-insensitive) - prefer games with steam_appid
+    setLoadingMore(true)
+    try {
+      const newGames = await getCatalogGames(session.steamId, {
+        search: debouncedSearch,
+        limit: ITEMS_PER_PAGE,
+        offset: games.length
+      })
+      console.log(`Loaded ${newGames.length} more games`)
+      setGames(prev => [...prev, ...newGames])
+      setHasMore(newGames.length === ITEMS_PER_PAGE)
+    } catch (err) {
+      console.error("Failed to load more games:", err)
+    } finally {
+      setLoadingMore(false)
+    }
+  }, [session?.steamId, debouncedSearch, games.length, loadingMore, hasMore])
+
+  // Deduplicate games (backend might return duplicates across pages)
+  const uniqueGames = useMemo(() => {
     const seen = new Map<string, UserGame>()
     for (const game of games) {
       const key = game.name.toLowerCase().trim()
@@ -54,14 +96,8 @@ export default function CatalogPage() {
         seen.set(key, game)
       }
     }
-    
-    const deduplicated = Array.from(seen.values())
-    console.log(`After deduplication: ${deduplicated.length} games`)
-    
-    if (!searchQuery.trim()) return deduplicated
-    const q = searchQuery.toLowerCase()
-    return deduplicated.filter(g => g.name.toLowerCase().includes(q))
-  }, [games, searchQuery])
+    return Array.from(seen.values())
+  }, [games])
 
   if (!session) {
     return (
@@ -85,7 +121,7 @@ export default function CatalogPage() {
             </h1>
           </div>
           <p className="text-text-muted text-sm">
-            Browse {games.length.toLocaleString()} curated games from all platforms
+            {uniqueGames.length.toLocaleString()} curated games from all platforms
           </p>
         </div>
 
@@ -101,9 +137,10 @@ export default function CatalogPage() {
               className="pl-10"
             />
           </div>
-          {searchQuery && (
+          {debouncedSearch && (
             <p className="text-xs text-text-muted mt-2">
-              {filteredGames.length.toLocaleString()} game{filteredGames.length !== 1 ? "s" : ""} found
+              {uniqueGames.length.toLocaleString()} game{uniqueGames.length !== 1 ? "s" : ""} found
+              {hasMore && " (showing first results)"}
             </p>
           )}
         </div>
@@ -115,25 +152,57 @@ export default function CatalogPage() {
               <Skeleton key={i} className="aspect-[3/4] w-full" />
             ))}
           </div>
-        ) : filteredGames.length === 0 ? (
+        ) : uniqueGames.length === 0 ? (
           <div className="text-center py-12">
             <Database className="h-12 w-12 text-text-muted mx-auto mb-4" />
             <p className="text-text-muted">
-              {searchQuery ? "No games found matching your search" : "No games in catalog"}
+              {debouncedSearch ? "No games found matching your search" : "No games in catalog"}
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-            {filteredGames.map((game) => (
-              <GameCard
-                key={game.game_id || game.steam_appid || game.game?.igdb_id}
-                userGame={game}
-                onClick={() => setSelectedGame(game)}
-                hideBadge={true}
-                usePortraitCover={true}
-              />
-            ))}
-          </div>
+          <>
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+              {uniqueGames.map((game) => (
+                <GameCard
+                  key={game.game_id || game.steam_appid || game.game?.igdb_id}
+                  userGame={game}
+                  onClick={() => setSelectedGame(game)}
+                  hideBadge={true}
+                  usePortraitCover={true}
+                />
+              ))}
+            </div>
+
+            {/* Load More Button */}
+            {hasMore && (
+              <div className="flex justify-center mt-8">
+                <Button
+                  onClick={loadMore}
+                  disabled={loadingMore}
+                  variant="outline"
+                  size="lg"
+                  className="min-w-[200px]"
+                >
+                  {loadingMore ? (
+                    <>
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      Loading...
+                    </>
+                  ) : (
+                    `Load More Games`
+                  )}
+                </Button>
+              </div>
+            )}
+
+            {!hasMore && uniqueGames.length > 0 && (
+              <p className="text-center text-text-muted text-sm mt-8">
+                {debouncedSearch 
+                  ? "No more results for this search" 
+                  : "You've reached the end of the catalog"}
+              </p>
+            )}
+          </>
         )}
       </main>
 

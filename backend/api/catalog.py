@@ -16,11 +16,13 @@ logger = logging.getLogger(__name__)
 @router.get("/{steam_id}")
 def get_catalog(
     steam_id: str,
-    limit: int = Query(default=10000, le=10000),
+    search: str = Query(default="", description="Search query for game name"),
+    limit: int = Query(default=50, le=200),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db)
 ):
     """
-    Get all catalog games (games not in user's library).
+    Get catalog games (games not in user's library) with pagination and search.
     Returns games with UserGame-like structure but with default values.
     Note: No response_model to allow flexible structure for catalog games.
     """
@@ -34,12 +36,24 @@ def get_catalog(
         .subquery()
     )
     
-    catalog_games = (
+    # Base query
+    query = (
         db.query(Game)
         .filter(~Game.id.in_(library_game_ids))
         .options(joinedload(Game.user_games))
+    )
+    
+    # Apply search filter if provided
+    if search.strip():
+        search_term = f"%{search.lower()}%"
+        query = query.filter(Game.name.ilike(search_term))
+    
+    # Order and paginate
+    catalog_games = (
+        query
         .order_by(Game.release_year.desc().nullslast(), Game.igdb_rating.desc().nullslast())
         .limit(limit)
+        .offset(offset)
         .all()
     )
     
