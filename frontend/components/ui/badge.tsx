@@ -16,6 +16,7 @@ const badgeVariants = cva(
         backlog: "border-bg-border bg-bg-elevated text-text-muted",
         paused: "border-yellow-500/40 bg-yellow-500/15 text-yellow-400",
         abandoned: "border-red-500/40 bg-red-500/15 text-red-400",
+        catalog: "border-blue-500/40 bg-blue-500/15 text-blue-400",
       },
     },
     defaultVariants: { variant: "default" },

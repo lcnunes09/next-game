@@ -104,7 +104,7 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle, hideBad
           </h2>
           {!hideBadge && (
             <Badge
-              variant={status as "played" | "playing" | "backlog" | "paused" | "abandoned"}
+              variant={status as "played" | "playing" | "backlog" | "paused" | "abandoned" | "catalog"}
               className="text-xs shrink-0"
             >
               {getStatusLabel(status)}

@@ -21,7 +21,7 @@ export interface Game {
   hltb_completionist: number | null
 }
 
-export type GameStatus = "backlog" | "playing" | "played" | "paused" | "abandoned"
+export type GameStatus = "backlog" | "playing" | "played" | "paused" | "abandoned" | "catalog"
 export type SortBy = "playtime" | "name" | "rating" | "last_played"
 
 export interface UserGame {

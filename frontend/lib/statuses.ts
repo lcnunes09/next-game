@@ -47,6 +47,13 @@ export const STATUS_CONFIG: StatusConfig[] = [
     badgeClass: "bg-red-600/20 text-red-400 border-red-600/30",
     modalClass: "bg-red-600/20 text-red-400",
   },
+  {
+    value: "catalog",
+    label: "Catalog",
+    activeClass: "bg-blue-500/15 text-blue-400 border border-blue-500/25",
+    badgeClass: "bg-blue-500/20 text-blue-400 border-blue-500/30",
+    modalClass: "bg-blue-500/20 text-blue-400",
+  },
 ]
 
 export const STATUS_MAP = Object.fromEntries(

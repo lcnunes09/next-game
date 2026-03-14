@@ -71,7 +71,7 @@ def get_catalog(
             "name": game.name,
             "header_image": game.header_image,
             "playtime_minutes": 0,
-            "status": "backlog",
+            "status": "catalog",
             "status_locked": False,
             "hidden": False,
             "is_favorite": False,
