@@ -12,9 +12,10 @@ interface GameCardProps {
   steamId?: string
   onFavoriteToggle?: (updated: UserGame) => void
   hideBadge?: boolean
+  usePortraitCover?: boolean
 }
 
-export function GameCard({ userGame, onClick, steamId, onFavoriteToggle, hideBadge }: GameCardProps) {
+export function GameCard({ userGame, onClick, steamId, onFavoriteToggle, hideBadge, usePortraitCover }: GameCardProps) {
   const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite } = userGame
 
   const achievementPct = achievement_count > 0
@@ -44,7 +45,7 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle, hideBad
       )}
     >
       {/* Cover image */}
-      <div className="relative aspect-[3/4] w-full overflow-hidden bg-bg-elevated">
+      <div className={`relative w-full overflow-hidden bg-bg-elevated ${usePortraitCover ? "aspect-[3/4]" : "aspect-460/215"}`}>
         {game.header_image ? (
           <Image
             src={game.header_image}

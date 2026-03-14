@@ -165,6 +165,7 @@ export default function CatalogPage() {
                           userGame={game}
                           onClick={() => setSelectedGame(game)}
                           hideBadge={true}
+                          usePortraitCover={true}
                         />
                       ))}
                     </div>
