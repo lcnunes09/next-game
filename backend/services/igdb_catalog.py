@@ -170,7 +170,7 @@ async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
         "external_games.uid,external_games.category,category,age_ratings.rating; "
-        "where rating != null & cover != null & category = 0 & themes != (42); "
+        "where rating != null & cover != null; "
         "sort rating desc; "
         f"limit {limit}; offset {offset};"
     )
@@ -209,6 +209,16 @@ async def ingest_catalog(db: Session, limit: Optional[int] = None) -> int:
                 parsed = _parse_catalog_game(igdb_game, cover_map)
                 if not parsed.get("igdb_id"):
                     continue
+                
+                # Skip DLC/expansions (category != 0) and adult content (Erotic theme)
+                category = parsed.get("category")
+                if category is not None and category != 0:
+                    continue
+                
+                themes = parsed.get("themes") or []
+                if "Erotic" in themes:
+                    continue
+                
                 _upsert_catalog_game(db, parsed)
                 total += 1
             except Exception as e:
