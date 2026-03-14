@@ -32,6 +32,7 @@ export default function CatalogPage() {
   const [loadTime, setLoadTime] = useState<number | null>(null)
   const [searchTime, setSearchTime] = useState<number | null>(null)
   const [totalCatalogGames] = useState(9392) // From master DB ingestion
+  const [enrichingGameId, setEnrichingGameId] = useState<number | null>(null)
 
   useEffect(() => {
     getSession().then(setSession)
@@ -44,6 +45,50 @@ export default function CatalogPage() {
     }, 300)
     return () => clearTimeout(timer)
   }, [searchQuery])
+
+  // Poll for HLTB enrichment completion
+  useEffect(() => {
+    if (!enrichingGameId || !session?.steamId) return
+
+    let attempts = 0
+    const maxAttempts = 15 // Poll for up to 30 seconds (15 * 2s)
+    const currentGameId = enrichingGameId
+    const currentSearch = debouncedSearch
+    const currentLimit = games.length
+    
+    const pollInterval = setInterval(async () => {
+      attempts++
+      
+      try {
+        // Refetch just the first page to check if this game got enriched
+        const freshGames = await getCatalogGames(session.steamId, {
+          search: currentSearch,
+          limit: currentLimit,
+          offset: 0
+        })
+        
+        const enrichedGame = freshGames.find(g => g.game.id === currentGameId)
+        
+        if (enrichedGame?.game.hltb_enriched_at) {
+          // Enrichment complete
+          setGames(freshGames)
+          setSelectedGame(enrichedGame) // Update modal with fresh data
+          setEnrichingGameId(null)
+          clearInterval(pollInterval)
+        } else if (attempts >= maxAttempts) {
+          setEnrichingGameId(null)
+          clearInterval(pollInterval)
+        }
+      } catch {
+        if (attempts >= maxAttempts) {
+          setEnrichingGameId(null)
+          clearInterval(pollInterval)
+        }
+      }
+    }, 2000) // Poll every 2 seconds
+
+    return () => clearInterval(pollInterval)
+  }, [enrichingGameId, session?.steamId])
 
   // Load initial games or search results
   useEffect(() => {
@@ -60,7 +105,6 @@ export default function CatalogPage() {
     })
       .then((data) => {
         const elapsed = performance.now() - startTime
-        console.log(`Catalog: received ${data.length} games in ${elapsed.toFixed(0)}ms`)
         setGames(data)
         setHasMore(data.length === ITEMS_PER_PAGE)
         
@@ -83,8 +127,8 @@ export default function CatalogPage() {
           }))
         }
       })
-      .catch((err) => {
-        console.error("Failed to load catalog:", err)
+      .catch(() => {
+        // Silently fail
       })
       .finally(() => setLoading(false))
   }, [session?.steamId, debouncedSearch])
@@ -100,7 +144,6 @@ export default function CatalogPage() {
         limit: ITEMS_PER_PAGE,
         offset: games.length
       })
-      console.log(`Loaded ${newGames.length} more games`)
       const updatedGames = [...games, ...newGames]
       setGames(updatedGames)
       setHasMore(newGames.length === ITEMS_PER_PAGE)
@@ -116,8 +159,8 @@ export default function CatalogPage() {
           catalogSearchTime: searchTime,
         }))
       }
-    } catch (err) {
-      console.error("Failed to load more games:", err)
+    } catch {
+      // Silently fail
     } finally {
       setLoadingMore(false)
     }
@@ -206,13 +249,31 @@ export default function CatalogPage() {
                 <GameCard
                   key={game.game.id || game.game.steam_appid || game.game.igdb_id}
                   userGame={game}
-                  onClick={() => {
+                  onClick={async () => {
                     setSelectedGame(game)
-                    // Trigger HLTB enrichment in background if not already enriched
+                    // Trigger HLTB enrichment if not already enriched
                     if (session?.steamId && !game.game.hltb_enriched_at) {
-                      enrichCatalogGame(session.steamId, game.game.id).catch((err) => {
-                        console.warn("Failed to trigger HLTB enrichment:", err)
-                      })
+                      setEnrichingGameId(game.game.id)
+                      try {
+                        const response = await enrichCatalogGame(session.steamId, game.game.id)
+                        
+                        if (response.status === "enriched" || response.status === "already_enriched") {
+                          // Immediately refetch this specific game to get updated HLTB data
+                          const freshGames = await getCatalogGames(session.steamId, {
+                            search: debouncedSearch,
+                            limit: games.length,
+                            offset: 0
+                          })
+                          const enrichedGame = freshGames.find(g => g.game.id === game.game.id)
+                          if (enrichedGame) {
+                            setGames(freshGames)
+                            setSelectedGame(enrichedGame) // Update modal immediately
+                          }
+                        }
+                        setEnrichingGameId(null)
+                      } catch {
+                        setEnrichingGameId(null)
+                      }
                     }
                   }}
                   hideBadge={true}
@@ -254,20 +315,34 @@ export default function CatalogPage() {
         )}
       </main>
 
-      <GameDetailModal
-        userGame={selectedGame}
-        steamId={session?.steamId || ""}
-        open={!!selectedGame}
-        onOpenChange={(open) => {
-          if (!open) setSelectedGame(null)
-        }}
-        onUpdate={(updated) => {
-          setGames(games.map(g =>
-            g.game.id === updated.game.id ? updated : g
-          ))
-          setSelectedGame(updated)
-        }}
-      />
+        <GameDetailModal
+          userGame={selectedGame}
+          steamId={session?.steamId || ""}
+          open={!!selectedGame}
+          onOpenChange={(open) => {
+            if (!open) {
+              setSelectedGame(null)
+              // Refetch catalog to get any newly enriched HLTB data
+              if (session?.steamId) {
+                getCatalogGames(session.steamId, {
+                  search: debouncedSearch,
+                  limit: games.length, // Refetch all currently loaded games
+                  offset: 0
+                }).then((freshGames) => {
+                  setGames(freshGames)
+                }).catch(() => {
+                  // Silently fail
+                })
+              }
+            }
+          }}
+          onUpdate={(updated) => {
+            setGames(games.map(g =>
+              g.game.id === updated.game.id ? updated : g
+            ))
+            setSelectedGame(updated)
+          }}
+        />
     </div>
   )
 }

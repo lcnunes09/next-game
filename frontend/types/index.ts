@@ -19,6 +19,8 @@ export interface Game {
   hltb_main: number | null
   hltb_extra: number | null
   hltb_completionist: number | null
+  igdb_enriched_at: string | null
+  hltb_enriched_at: string | null
 }
 
 export type GameStatus = "backlog" | "playing" | "played" | "paused" | "abandoned" | "catalog"
