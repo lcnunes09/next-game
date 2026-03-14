@@ -88,6 +88,7 @@ export default function CatalogPage() {
     }, 2000) // Poll every 2 seconds
 
     return () => clearInterval(pollInterval)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enrichingGameId, session?.steamId])
 
   // Load initial games or search results
@@ -131,6 +132,7 @@ export default function CatalogPage() {
         // Silently fail
       })
       .finally(() => setLoading(false))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.steamId, debouncedSearch])
 
   // Load more games
