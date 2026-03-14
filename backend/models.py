@@ -25,6 +25,7 @@ class User(Base):
     recommendations = relationship("Recommendation", back_populates="user", cascade="all, delete-orphan")
     chat_sessions = relationship("ChatSession", back_populates="user", cascade="all, delete-orphan")
     wishlist = relationship("UserWishlist", back_populates="user", cascade="all, delete-orphan")
+    profile = relationship("UserProfile", back_populates="user", uselist=False, cascade="all, delete-orphan")
 
 
 class Game(Base):
@@ -249,3 +250,71 @@ class RecommendationInteracted(Base):
     interacted_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     delivered = relationship("RecommendationDelivered")
+
+
+class UserProfile(Base):
+    """
+    User taste profile and preferences (Phase 1).
+    Stores questionnaire responses as raw JSON and optional taste description.
+    """
+    __tablename__ = "user_profile"
+    __table_args__ = (
+        Index("ix_user_profile_user_id", "user_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, unique=True)
+    questionnaire_responses = Column(Text, nullable=True)
+    taste_description = Column(Text, nullable=True)
+    questionnaire_completed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    user = relationship("User", back_populates="profile")
+
+
+class UserReview(Base):
+    """
+    User-written reviews for games (Phase 1).
+    Explicit feedback for recommendation learning.
+    """
+    __tablename__ = "user_review"
+    __table_args__ = (
+        UniqueConstraint("user_id", "game_id", name="uq_user_review"),
+        Index("ix_user_review_user_id", "user_id"),
+        Index("ix_user_review_game_id", "game_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    game_id = Column(Integer, ForeignKey("games.id"), nullable=False)
+    review_text = Column(Text, nullable=False)
+    rating = Column(Integer, nullable=True)
+    would_recommend = Column(Boolean, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    user = relationship("User")
+    game = relationship("Game")
+
+
+class UserGameFeedback(Base):
+    """
+    Explicit feedback on recommended games (Phase 1).
+    Thumbs up/down, dismissals, saves for learning.
+    """
+    __tablename__ = "user_game_feedback"
+    __table_args__ = (
+        UniqueConstraint("user_id", "game_id", name="uq_user_game_feedback"),
+        Index("ix_user_game_feedback_user_id", "user_id"),
+        Index("ix_user_game_feedback_game_id", "game_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    game_id = Column(Integer, ForeignKey("games.id"), nullable=False)
+    feedback_type = Column(String(20), nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    user = relationship("User")
+    game = relationship("Game")

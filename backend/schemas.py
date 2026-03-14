@@ -205,3 +205,59 @@ class RecommendationInteractedRead(BaseModel):
     delivered_id: int
     interaction_type: str
     interacted_at: datetime
+
+
+# ── User Preferences (Phase 1) ────────────────────────────────────
+
+class UserProfileCreate(BaseModel):
+    questionnaire_responses: Optional[str] = None
+    taste_description: Optional[str] = None
+
+class UserProfileUpdate(BaseModel):
+    questionnaire_responses: Optional[str] = None
+    taste_description: Optional[str] = None
+
+class UserProfileRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    user_id: int
+    questionnaire_responses: Optional[str] = None
+    taste_description: Optional[str] = None
+    questionnaire_completed_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime
+
+class UserReviewCreate(BaseModel):
+    game_id: int
+    review_text: str
+    rating: Optional[int] = None
+    would_recommend: Optional[bool] = None
+
+class UserReviewUpdate(BaseModel):
+    review_text: Optional[str] = None
+    rating: Optional[int] = None
+    would_recommend: Optional[bool] = None
+
+class UserReviewRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    user_id: int
+    game_id: int
+    review_text: str
+    rating: Optional[int] = None
+    would_recommend: Optional[bool] = None
+    created_at: datetime
+    updated_at: datetime
+    game: Optional[GameRead] = None
+
+class UserGameFeedbackCreate(BaseModel):
+    game_id: int
+    feedback_type: str
+
+class UserGameFeedbackRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    user_id: int
+    game_id: int
+    feedback_type: str
+    created_at: datetime
