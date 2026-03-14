@@ -96,6 +96,7 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
               fill
               className="object-cover"
               unoptimized
+              priority={index !== undefined && index < 3}
             />
           ) : (
             <div className="absolute inset-0 flex items-center justify-center text-2xl">🎮</div>

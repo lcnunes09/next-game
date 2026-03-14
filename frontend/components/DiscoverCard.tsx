@@ -134,6 +134,7 @@ export function DiscoverCard({
               fill
               className="object-cover"
               unoptimized
+              priority={index !== undefined && index < 6}
             />
           ) : (
             <div className="absolute inset-0 flex items-center justify-center text-2xl">🎮</div>

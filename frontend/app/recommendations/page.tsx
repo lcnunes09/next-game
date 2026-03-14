@@ -18,6 +18,7 @@ import {
   moodSearch,
   getDiscoverRecommendations,
   getWishlist,
+  enrichCatalogGame,
 } from "@/lib/api"
 import { getSession } from "@/lib/session"
 import { SimpleMarkdown } from "@/components/SimpleMarkdown"
@@ -39,7 +40,75 @@ export default function RecommendationsPage() {
   const [wishlist, setWishlist] = useState<WishlistItem[]>([])
   const [loadingDiscover, setLoadingDiscover] = useState(false)
   const [discoverRefreshing, setDiscoverRefreshing] = useState(false)
+  const [enrichingHltb, setEnrichingHltb] = useState(false)
+  const [enrichingDiscoverHltb, setEnrichingDiscoverHltb] = useState(false)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  // Auto-enrich HLTB data for recommendations (non-blocking)
+  function enrichHltbForRecommendations(steamId: string, recommendations: Recommendation[]) {
+    const needsEnrichment = recommendations.filter(
+      (rec) => rec.game && !rec.game.hltb_enriched_at && rec.game.id
+    )
+    
+    if (needsEnrichment.length === 0) return
+    
+    // Run enrichment in background without blocking the UI
+    setTimeout(async () => {
+      setEnrichingHltb(true)
+      
+      // Enrich in batches to avoid overwhelming the API
+      for (const rec of needsEnrichment) {
+        try {
+          await enrichCatalogGame(steamId, rec.game!.id)
+        } catch {
+          // Silently fail for individual games
+        }
+      }
+      
+      // Refresh recommendations to show updated HLTB data
+      try {
+        const updated = await getRecommendations(steamId, 20)
+        setRecs(updated)
+      } catch {
+        // Silently fail refresh
+      } finally {
+        setEnrichingHltb(false)
+      }
+    }, 100) // Small delay to let UI render first
+  }
+
+  // Auto-enrich HLTB data for discover items (non-blocking)
+  function enrichHltbForDiscoverItems(steamId: string, items: DiscoverItem[]) {
+    const needsEnrichment = items.filter(
+      (item) => item.game && !item.game.hltb_enriched_at && item.game.id
+    )
+    
+    if (needsEnrichment.length === 0) return
+    
+    // Run enrichment in background without blocking the UI
+    setTimeout(async () => {
+      setEnrichingDiscoverHltb(true)
+      
+      // Enrich in batches
+      for (const item of needsEnrichment) {
+        try {
+          await enrichCatalogGame(steamId, item.game!.id)
+        } catch {
+          // Silently fail for individual games
+        }
+      }
+      
+      // Refresh discover items to show updated HLTB data
+      try {
+        const [updated] = await Promise.all([getDiscoverRecommendations(steamId, 20), getWishlist(steamId)])
+        setDiscoverItems(updated)
+      } catch {
+        // Silently fail refresh
+      } finally {
+        setEnrichingDiscoverHltb(false)
+      }
+    }, 100) // Small delay to let UI render first
+  }
 
   useEffect(() => {
     getSession().then(async (s) => {
@@ -52,6 +121,9 @@ export default function RecommendationsPage() {
       try {
         const existing = await getRecommendations(s.steamId, 20)
         setRecs(existing)
+        
+        // Auto-enrich HLTB data for recommendations without it
+        enrichHltbForRecommendations(s.steamId, existing)
       } catch {
         setRecs([])
       } finally {
@@ -83,6 +155,9 @@ export default function RecommendationsPage() {
       .then(([discover, list]) => {
         setDiscoverItems(discover)
         setWishlist(list)
+        
+        // Auto-enrich HLTB data for discover items without it
+        enrichHltbForDiscoverItems(steamId, discover)
       })
       .catch(() => {
         setDiscoverItems([])
@@ -284,6 +359,16 @@ export default function RecommendationsPage() {
             <span>{banner.message}</span>
           </div>
         )}
+
+        {/* HLTB Enrichment indicator */}
+        {(enrichingHltb && activeTab === "library") || (enrichingDiscoverHltb && activeTab === "discover") ? (
+          <div className="flex items-start gap-2.5 rounded-lg border border-cyan-500/20 bg-cyan-500/10 px-4 py-3 text-sm text-cyan-300">
+            <BookOpen className="h-4 w-4 mt-0.5 shrink-0 animate-pulse" />
+            <span>
+              Enriching HLTB playtime data in background... Cards will update automatically when complete.
+            </span>
+          </div>
+        ) : null}
 
         {/* Discover warning: not saved unless pinned/wishlist */}
         {activeTab === "discover" && (
