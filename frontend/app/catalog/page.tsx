@@ -33,8 +33,13 @@ export default function CatalogPage() {
     if (!session?.steamId) return
     setLoading(true)
     getCatalogGames(session.steamId)
-      .then(setGames)
-      .catch(() => {})
+      .then((data) => {
+        console.log(`Catalog: received ${data.length} games`)
+        setGames(data)
+      })
+      .catch((err) => {
+        console.error("Failed to load catalog:", err)
+      })
       .finally(() => setLoading(false))
   }, [session?.steamId])
 
@@ -145,7 +150,7 @@ export default function CatalogPage() {
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-4">
                       {rowGames.map((game) => (
                         <GameCard
-                          key={game.steam_appid}
+                          key={game.game_id || game.steam_appid || game.game?.igdb_id}
                           userGame={game}
                           onClick={() => setSelectedGame(game)}
                         />
