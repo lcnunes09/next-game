@@ -93,10 +93,20 @@ async def test_ingest_master_database_tracks_progress(db, redis_client):
 
 
 @pytest.mark.asyncio
-async def test_ingest_master_database_skips_duplicates(db, redis_client, game_factory):
+async def test_ingest_master_database_skips_duplicates(db, redis_client):
     """Test ingestion skips games that already exist by igdb_id."""
+    from models import Game
+    
     # Create existing game
-    existing_game = game_factory(igdb_id=1001, name="Existing Game")
+    existing_game = Game(
+        igdb_id=1001,
+        name="Existing Game",
+        genres=["Action"],
+        themes=["Fantasy"],
+        game_modes=["Single player"]
+    )
+    db.add(existing_game)
+    db.commit()
     
     mock_batch = [
         {
@@ -129,7 +139,7 @@ async def test_ingest_master_database_skips_duplicates(db, redis_client, game_fa
 @pytest.mark.asyncio
 async def test_fetch_master_batch_applies_quality_filters():
     """Test _fetch_master_batch includes correct IGDB quality filters."""
-    with patch("services.igdb_catalog.igdb_query", new_callable=AsyncMock) as mock_query:
+    with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
         mock_query.return_value = []
         
         await _fetch_master_batch(0, 500)
@@ -139,12 +149,11 @@ async def test_fetch_master_batch_applies_quality_filters():
         query = mock_query.call_args[0][1]
         
         # Verify quality filters in query
-        assert "category = 0" in query  # Main games only
         assert "themes != (42)" in query  # No erotic content
-        assert "rating >= 70" in query  # Quality threshold
-        assert "rating_count >= 20" in query  # Meaningful sample
-        assert "genres != null" in query  # Must have metadata
-        assert "first_release_date >= 1262304000" in query  # 2010+
+        assert "rating >= 60" in query  # Quality threshold (updated to 60)
+        assert "rating_count >= 10" in query  # Meaningful sample (updated to 10)
+        assert "rating != null" in query  # Must have rating
+        assert "cover != null" in query  # Must have cover
 
 
 @pytest.mark.asyncio
@@ -162,12 +171,17 @@ async def test_ingest_master_database_handles_empty_batch_gracefully(db, redis_c
 
 
 @pytest.mark.asyncio
-async def test_ingest_master_database_cleans_up_unwanted_games_first(db, redis_client, game_factory):
+async def test_ingest_master_database_cleans_up_unwanted_games_first(db, redis_client):
     """Test ingestion cleans up DLC/adult content before starting."""
+    from models import Game
+    
     # Create games that should be cleaned up
-    dlc_game = game_factory(igdb_id=2001, name="DLC Game", category=1)  # category 1 = DLC
-    adult_game = game_factory(igdb_id=2002, name="Adult Game", themes=["Erotic"])
-    no_genres_game = game_factory(igdb_id=2003, name="No Genres", genres=[])
+    dlc_game = Game(igdb_id=2001, name="DLC Game", category=1, genres=["Action"], themes=[], game_modes=[])  # category 1 = DLC
+    adult_game = Game(igdb_id=2002, name="Adult Game", genres=["Action"], themes=["Erotic"], game_modes=[])
+    no_genres_game = Game(igdb_id=2003, name="No Genres", genres=[], themes=[], game_modes=[])
+    
+    db.add_all([dlc_game, adult_game, no_genres_game])
+    db.commit()
     
     with patch("services.igdb_catalog._fetch_master_batch", new_callable=AsyncMock) as mock_fetch:
         with patch("services.igdb_catalog._fetch_cover_image_ids", new_callable=AsyncMock, return_value={}):

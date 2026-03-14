@@ -31,6 +31,8 @@ export default defineConfig({
         // performance.getEntriesByType) that are incompatible with jsdom.
         // It is a developer debugging tool with no application logic to unit-test.
         "components/PerformancePanel.tsx",
+        // Dev-only authentication route (NODE_ENV check prevents testing in test env)
+        "app/api/auth/dev-login/**",
       ],
       thresholds: {
         lines: 80,

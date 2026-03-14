@@ -196,6 +196,7 @@ test.describe("Keyboard Navigation", () => {
       /library|recommendations|stats|chat/
     )
   })
+
 })
 
 
@@ -234,6 +235,7 @@ test.describe("ARIA Attributes", () => {
     // The header should render as a <header> (banner role) containing navigation
     await expect(page.getByRole("banner")).toBeVisible()
   })
+
 })
 
 
