@@ -164,6 +164,7 @@ export default function CatalogPage() {
                           key={game.game_id || game.steam_appid || game.game?.igdb_id}
                           userGame={game}
                           onClick={() => setSelectedGame(game)}
+                          hideBadge={true}
                         />
                       ))}
                     </div>

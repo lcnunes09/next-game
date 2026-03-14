@@ -11,9 +11,10 @@ interface GameCardProps {
   onClick?: () => void
   steamId?: string
   onFavoriteToggle?: (updated: UserGame) => void
+  hideBadge?: boolean
 }
 
-export function GameCard({ userGame, onClick, steamId, onFavoriteToggle }: GameCardProps) {
+export function GameCard({ userGame, onClick, steamId, onFavoriteToggle, hideBadge }: GameCardProps) {
   const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite } = userGame
 
   const achievementPct = achievement_count > 0
@@ -43,7 +44,7 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle }: GameC
       )}
     >
       {/* Cover image */}
-      <div className="relative aspect-460/215 w-full overflow-hidden bg-bg-elevated">
+      <div className="relative aspect-[3/4] w-full overflow-hidden bg-bg-elevated">
         {game.header_image ? (
           <Image
             src={game.header_image}
@@ -100,12 +101,14 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle }: GameC
           <h2 title={game.name} className="line-clamp-1 text-sm font-medium text-text-primary group-hover:text-purple-300 transition-colors">
             {game.name}
           </h2>
-          <Badge
-            variant={status as "played" | "playing" | "backlog" | "paused" | "abandoned"}
-            className="text-xs shrink-0"
-          >
-            {getStatusLabel(status)}
-          </Badge>
+          {!hideBadge && (
+            <Badge
+              variant={status as "played" | "playing" | "backlog" | "paused" | "abandoned"}
+              className="text-xs shrink-0"
+            >
+              {getStatusLabel(status)}
+            </Badge>
+          )}
         </div>
 
         {/* Genres */}
