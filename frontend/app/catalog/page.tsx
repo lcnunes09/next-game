@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useMemo } from "react"
+import { useEffect, useState, useMemo, useRef } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { NavBar } from "@/components/NavBar"
 import { GameCard } from "@/components/GameCard"
@@ -24,6 +24,7 @@ export default function CatalogPage() {
   const [loading, setLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState("")
   const [selectedGame, setSelectedGame] = useState<UserGame | null>(null)
+  const parentRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     getSession().then(setSession)
@@ -48,11 +49,6 @@ export default function CatalogPage() {
     const q = searchQuery.toLowerCase()
     return games.filter(g => g.name.toLowerCase().includes(q))
   }, [games, searchQuery])
-
-  const parentRef = useMemo(() => {
-    if (typeof window === "undefined") return { current: null }
-    return { current: document.getElementById("catalog-container") }
-  }, [])
 
   const virtualizer = useVirtualizer({
     count: Math.ceil(filteredGames.length / 3),
@@ -122,7 +118,7 @@ export default function CatalogPage() {
           </div>
         ) : (
           <div
-            id="catalog-container"
+            ref={parentRef}
             className="relative"
             style={{ height: "calc(100vh - 300px)", overflow: "auto" }}
           >
