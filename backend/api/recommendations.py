@@ -1,11 +1,19 @@
 import logging
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.orm import Session, joinedload
 
 from database import get_db
-from models import User, Recommendation, UserWishlist, Game
-from schemas import RecommendationRead, DiscoverItemRead, WishlistItemRead, GameRead
+from models import User, Recommendation, UserWishlist, Game, RecommendationDelivered, RecommendationViewed, RecommendationInteracted
+from schemas import (
+    RecommendationRead,
+    DiscoverItemRead,
+    WishlistItemRead,
+    GameRead,
+    RecommendationViewedCreate,
+    RecommendationInteractedCreate,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -20,7 +28,7 @@ def get_recommendations(steam_id: str, limit: int = 20, db: Session = Depends(ge
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    return (
+    recs = (
         db.query(Recommendation)
         .options(joinedload(Recommendation.game))
         .filter(Recommendation.user_id == user.id)
@@ -28,6 +36,27 @@ def get_recommendations(steam_id: str, limit: int = 20, db: Session = Depends(ge
         .limit(limit)
         .all()
     )
+
+    # Phase 0A: Log RecommendationDelivered events
+    batch_id = str(uuid.uuid4())
+    for idx, rec in enumerate(recs, start=1):
+        delivered_event = RecommendationDelivered(
+            user_id=user.id,
+            game_id=rec.game_id,
+            rank_position=idx,
+            recommendation_batch_id=batch_id,
+            model_version="tfidf_v1",
+            ranking_config_version="baseline_v1",
+        )
+        db.add(delivered_event)
+    
+    try:
+        db.commit()
+    except Exception as e:
+        logger.warning("Failed to log Delivered events for batch %s: %s", batch_id, e)
+        db.rollback()
+
+    return recs
 
 
 @router.post("/{steam_id}/discover/refresh")
@@ -269,6 +298,71 @@ def _refresh_bg(steam_id: str) -> None:
     finally:
         _refreshing.discard(steam_id)
         db.close()
+
+
+@router.post("/{steam_id}/tracking/viewed")
+def log_viewed_event(steam_id: str, payload: RecommendationViewedCreate, db: Session = Depends(get_db)):
+    """
+    Log that a recommendation card entered the viewport for ≥500ms.
+    Idempotent: only logs once per delivered_id (UniqueConstraint).
+    """
+    user = db.query(User).filter(User.steam_id == steam_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Check if delivered_id exists
+    delivered = db.query(RecommendationDelivered).filter(RecommendationDelivered.id == payload.delivered_id).first()
+    if not delivered:
+        raise HTTPException(status_code=404, detail="Delivered event not found")
+    
+    # Check if already logged (idempotent)
+    existing = db.query(RecommendationViewed).filter(RecommendationViewed.delivered_id == payload.delivered_id).first()
+    if existing:
+        return {"status": "already_logged", "delivered_id": payload.delivered_id}
+    
+    viewed_event = RecommendationViewed(delivered_id=payload.delivered_id)
+    db.add(viewed_event)
+    try:
+        db.commit()
+        return {"status": "logged", "delivered_id": payload.delivered_id}
+    except Exception as e:
+        logger.error("Failed to log Viewed event for delivered_id %s: %s", payload.delivered_id, e)
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Failed to log viewed event")
+
+
+@router.post("/{steam_id}/tracking/interacted")
+def log_interacted_event(steam_id: str, payload: RecommendationInteractedCreate, db: Session = Depends(get_db)):
+    """
+    Log user interaction with a recommendation card.
+    Interaction types: click, dismiss, save.
+    """
+    user = db.query(User).filter(User.steam_id == steam_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Check if delivered_id exists
+    delivered = db.query(RecommendationDelivered).filter(RecommendationDelivered.id == payload.delivered_id).first()
+    if not delivered:
+        raise HTTPException(status_code=404, detail="Delivered event not found")
+    
+    # Validate interaction_type
+    valid_types = {"click", "dismiss", "save"}
+    if payload.interaction_type not in valid_types:
+        raise HTTPException(status_code=400, detail=f"Invalid interaction_type. Must be one of: {valid_types}")
+    
+    interacted_event = RecommendationInteracted(
+        delivered_id=payload.delivered_id,
+        interaction_type=payload.interaction_type,
+    )
+    db.add(interacted_event)
+    try:
+        db.commit()
+        return {"status": "logged", "delivered_id": payload.delivered_id, "interaction_type": payload.interaction_type}
+    except Exception as e:
+        logger.error("Failed to log Interacted event for delivered_id %s: %s", payload.delivered_id, e)
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Failed to log interacted event")
 
 
 @router.get("/{steam_id}/{steam_appid}/explanation")

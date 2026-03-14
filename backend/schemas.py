@@ -163,3 +163,45 @@ class ChatResponse(BaseModel):
 
 class ExplainRequest(BaseModel):
     steam_appid: int
+
+
+# ── Tracking Events (Phase 0A) ────────────────────────────────────
+
+class RecommendationDeliveredCreate(BaseModel):
+    user_id: int
+    game_id: int
+    rank_position: int
+    recommendation_batch_id: str
+    model_version: str
+    ranking_config_version: str
+
+class RecommendationDeliveredRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    user_id: int
+    game_id: int
+    rank_position: int
+    recommendation_batch_id: str
+    model_version: str
+    ranking_config_version: str
+    delivered_at: datetime
+
+class RecommendationViewedCreate(BaseModel):
+    delivered_id: int
+
+class RecommendationViewedRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    delivered_id: int
+    viewed_at: datetime
+
+class RecommendationInteractedCreate(BaseModel):
+    delivered_id: int
+    interaction_type: str
+
+class RecommendationInteractedRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    delivered_id: int
+    interaction_type: str
+    interacted_at: datetime

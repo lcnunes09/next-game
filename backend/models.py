@@ -61,6 +61,11 @@ class Game(Base):
     igdb_enriched_at = Column(DateTime, nullable=True)
     hltb_enriched_at = Column(DateTime, nullable=True)
 
+    # Enhanced features for recommendation system (Phase 0A)
+    steam_tags = Column(ARRAY(String), nullable=True)
+    popularity_score = Column(Float, nullable=True)
+    review_sentiment_score = Column(Float, nullable=True)
+
     user_games = relationship("UserGame", back_populates="game")
     recommendations = relationship("Recommendation", back_populates="game")
     wishlist = relationship("UserWishlist", back_populates="game")
@@ -182,3 +187,65 @@ class UserWishlist(Base):
 
     user = relationship("User", back_populates="wishlist")
     game = relationship("Game", back_populates="wishlist")
+
+
+class RecommendationDelivered(Base):
+    """
+    Backend returned item in ranked list (API response).
+    Semantic: recommendation was computed and sent to frontend.
+    """
+    __tablename__ = "recommendation_delivered"
+    __table_args__ = (
+        Index("ix_rec_delivered_user_id", "user_id"),
+        Index("ix_rec_delivered_batch_id", "recommendation_batch_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    game_id = Column(Integer, ForeignKey("games.id"), nullable=False)
+    rank_position = Column(Integer, nullable=False)
+    recommendation_batch_id = Column(String(64), nullable=False, index=True)
+    model_version = Column(String(32), nullable=False)
+    ranking_config_version = Column(String(32), nullable=False)
+    delivered_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    user = relationship("User")
+    game = relationship("Game")
+
+
+class RecommendationViewed(Base):
+    """
+    Frontend confirmed viewport visibility threshold met (≥500ms).
+    Semantic: user actually saw this recommendation card.
+    Logged once per delivered item to prevent scroll jitter duplicates.
+    """
+    __tablename__ = "recommendation_viewed"
+    __table_args__ = (
+        UniqueConstraint("delivered_id", name="uq_rec_viewed_delivered"),
+        Index("ix_rec_viewed_delivered_id", "delivered_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    delivered_id = Column(Integer, ForeignKey("recommendation_delivered.id"), nullable=False)
+    viewed_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    delivered = relationship("RecommendationDelivered")
+
+
+class RecommendationInteracted(Base):
+    """
+    User took action on a recommendation.
+    Interaction types: click (opened details), dismiss (not interested), save (wishlist).
+    """
+    __tablename__ = "recommendation_interacted"
+    __table_args__ = (
+        Index("ix_rec_interacted_delivered_id", "delivered_id"),
+        Index("ix_rec_interacted_type", "interaction_type"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    delivered_id = Column(Integer, ForeignKey("recommendation_delivered.id"), nullable=False)
+    interaction_type = Column(String(20), nullable=False)
+    interacted_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    delivered = relationship("RecommendationDelivered")
