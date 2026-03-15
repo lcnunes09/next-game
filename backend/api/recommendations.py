@@ -63,8 +63,8 @@ def get_recommendations(steam_id: str, limit: int = 20, db: Session = Depends(ge
     user_avg_playtime_minutes = db.query(func.avg(UserGame.playtime_minutes)).filter(
         UserGame.user_id == user.id,
         UserGame.playtime_minutes > 0
-    ).scalar() or 0
-    user_avg_playtime_hours = user_avg_playtime_minutes / 60.0 if user_avg_playtime_minutes > 0 else None
+    ).scalar()
+    user_avg_playtime_hours = float(user_avg_playtime_minutes) / 60.0 if user_avg_playtime_minutes else None
     
     # Get user profile for questionnaire match
     user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
