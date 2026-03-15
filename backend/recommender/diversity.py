@@ -186,11 +186,25 @@ def calculate_diversity_badge(
     if not candidate_genres:
         return "New territory"  # Default for games with no genre data
     
+    if not user_top_genres:
+        logger.warning("No user_top_genres provided for badge calculation - returning 'Hidden gem'")
+        return "Hidden gem"
+    
     similarity = compute_genre_similarity(candidate_genres, user_top_genres)
     
     if similarity >= similarity_threshold_familiar:
-        return "Familiar"
+        badge = "Familiar"
     elif similarity <= similarity_threshold_new:
-        return "Hidden gem"
+        badge = "Hidden gem"
     else:
-        return "New territory"
+        badge = "New territory"
+    
+    logger.debug(
+        "Badge calculation: candidate_genres=%s, user_top_genres=%s, similarity=%.3f → %s",
+        candidate_genres[:3],  # First 3 genres only
+        user_top_genres[:5],   # First 5 user genres only
+        similarity,
+        badge,
+    )
+    
+    return badge

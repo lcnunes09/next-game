@@ -123,6 +123,14 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
     top_genres = sorted(genre_prefs.items(), key=lambda x: x[1], reverse=True)[:10]
     top_genres_list = [genre for genre, _ in top_genres]
     
+    # Debug logging
+    logger.info(
+        "User %s top genres: %s (from %d played games)",
+        user.steam_id,
+        top_genres_list,
+        len(played_games),
+    )
+    
     # Get questionnaire responses
     user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
     questionnaire_responses = user_profile.questionnaire_responses if user_profile else None
