@@ -16,7 +16,7 @@ from services.embeddings import embed_text, vec_to_bytes, bytes_to_vec
 logger = logging.getLogger(__name__)
 
 EMBEDDING_VERSION = "v1_minilm"
-MIN_WORDS_REQUIRED = 3  # Minimum words needed for meaningful embedding
+MIN_WORDS_REQUIRED = 2  # Minimum words needed for meaningful embedding (genre names count as meaningful)
 
 
 def build_game_metadata_text(game: Game) -> str:

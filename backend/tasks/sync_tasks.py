@@ -8,10 +8,12 @@ Celery tasks for background processing:
 """
 import asyncio
 import time
+import logging
 from tasks.celery_app import celery_app
 from config import get_settings
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 
 def run_async(coro):
