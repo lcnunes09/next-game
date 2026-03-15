@@ -3,7 +3,7 @@
 import Image from "next/image"
 import { useState, useRef, useEffect } from "react"
 import { motion } from "framer-motion"
-import { Sparkles, ChevronDown, BookOpen, Map, Trophy, Star, ExternalLink, RefreshCw, Info } from "lucide-react"
+import { Sparkles, ChevronDown, BookOpen, Map, Trophy, Star, ExternalLink, RefreshCw, Info, Target, Compass, Gem, HelpCircle } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
 import { cn, formatHltb, scoreToPercent, genreColors } from "@/lib/utils"
 import type { Recommendation } from "@/types"
@@ -106,6 +106,35 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
               {index + 1}
             </div>
           )}
+          {/* Diversity Badge - Top Right Corner */}
+          {rec.diversity_badge && (
+            <div
+              className={cn(
+                "absolute top-1 right-1 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium backdrop-blur-sm",
+                rec.diversity_badge === "Familiar" && "bg-blue-500/80 text-white",
+                rec.diversity_badge === "New territory" && "bg-purple-500/80 text-white",
+                rec.diversity_badge === "Hidden gem" && "bg-amber-500/80 text-white",
+                rec.diversity_badge === "Insufficient data" && "bg-gray-500/80 text-white"
+              )}
+              title={
+                rec.diversity_badge === "Insufficient data"
+                  ? "Not enough metadata to calculate similarity. Add genres, themes, or Steam tags."
+                  : rec.diversity_badge === "Familiar"
+                  ? `Familiar — High semantic similarity to your taste profile`
+                  : rec.diversity_badge === "New territory"
+                  ? `New territory — Balances familiarity with exploration`
+                  : `Hidden gem — A serendipitous discovery outside your usual genres`
+              }
+            >
+              {rec.diversity_badge === "Familiar" && <Target className="h-3 w-3" />}
+              {rec.diversity_badge === "New territory" && <Compass className="h-3 w-3" />}
+              {rec.diversity_badge === "Hidden gem" && <Gem className="h-3 w-3" />}
+              {rec.diversity_badge === "Insufficient data" && <HelpCircle className="h-3 w-3" />}
+              {rec.diversity_score !== null && rec.diversity_badge !== "Insufficient data" && (
+                <span className="font-bold">{(rec.diversity_score * 100).toFixed(0)}%</span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Info */}
@@ -131,7 +160,7 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
             </a>
           </div>
 
-          {/* Genres + Diversity Badge */}
+          {/* Genres */}
           <div className="flex items-center gap-2 flex-wrap">
             {game?.genres && game.genres.length > 0 && (
               <div className="flex flex-wrap gap-1">
@@ -141,28 +170,6 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
                   </span>
                 ))}
               </div>
-            )}
-            {rec.diversity_badge && (
-              <span
-                className={cn(
-                  "rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide",
-                  rec.diversity_badge === "Familiar" && "bg-blue-500/10 text-blue-400 border border-blue-500/20",
-                  rec.diversity_badge === "New territory" && "bg-purple-500/10 text-purple-400 border border-purple-500/20",
-                  rec.diversity_badge === "Hidden gem" && "bg-amber-500/10 text-amber-400 border border-amber-500/20",
-                  rec.diversity_badge === "Insufficient data" && "bg-gray-500/10 text-gray-400 border border-gray-500/20"
-                )}
-                title={
-                  rec.diversity_badge === "Insufficient data"
-                    ? "Not enough metadata to calculate similarity. Add genres, themes, or Steam tags."
-                    : rec.diversity_badge === "Familiar"
-                    ? `High semantic similarity${rec.diversity_score !== null ? ` (${(rec.diversity_score * 100).toFixed(0)}%)` : ''} — matches your taste profile`
-                    : rec.diversity_badge === "New territory"
-                    ? `Moderate similarity${rec.diversity_score !== null ? ` (${(rec.diversity_score * 100).toFixed(0)}%)` : ''} — balances familiarity with exploration`
-                    : `Low similarity${rec.diversity_score !== null ? ` (${(rec.diversity_score * 100).toFixed(0)}%)` : ''} — a serendipitous discovery`
-                }
-              >
-                {rec.diversity_badge === "Insufficient data" ? "?" : rec.diversity_badge}
-              </span>
             )}
           </div>
 

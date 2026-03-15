@@ -23,7 +23,7 @@ import {
   expandDataset, getExpandStatus, searchDataset, getDatasetExportUrl,
   triggerEmbed, getEmbedStatus, type EmbedStatus,
   getProfile, updateProfile, type UserProfile, getQuestionnaire, submitQuestionnaire,
-  type QuestionnaireQuestion, getEmbeddingStats, type EmbeddingStats,
+  type QuestionnaireQuestion,
 } from "@/lib/api"
 import type {
   DatasetStats, DatasetPullStatus, ModelStatus, GameSearchResult,
@@ -784,7 +784,7 @@ export default function SettingsPage() {
                       Recommendation Diversity
                     </h3>
                     <p className="text-xs text-text-muted">
-                      Control the balance between familiar picks and diverse discoveries.
+                      Controls variety in your recommendation list. Does not affect individual game similarity badges (those reflect semantic similarity to your taste profile).
                     </p>
                     <div className="space-y-4">
                       <div className="flex items-center justify-between text-xs">
@@ -824,15 +824,20 @@ export default function SettingsPage() {
                       />
                       <div className="flex items-start gap-2 text-xs text-text-muted bg-bg-base border border-bg-border rounded-lg p-3">
                         <Brain className="h-4 w-4 shrink-0 mt-0.5 text-purple-400" />
-                        <p>
-                          {explorationPreference < 33 ? (
-                            <span>Prioritizing <strong className="text-text-primary">diverse</strong> recommendations — expect more hidden gems and genre variety.</span>
-                          ) : explorationPreference > 66 ? (
-                            <span>Prioritizing <strong className="text-text-primary">relevant</strong> recommendations — expect picks closely matching your taste.</span>
-                          ) : (
-                            <span>Balanced mode — mixing familiar favorites with new discoveries.</span>
-                          )}
-                        </p>
+                        <div className="space-y-1.5">
+                          <p>
+                            {explorationPreference < 33 ? (
+                              <span>Prioritizing <strong className="text-text-primary">diverse</strong> list composition — maximizes genre variety in your top 20.</span>
+                            ) : explorationPreference > 66 ? (
+                              <span>Prioritizing <strong className="text-text-primary">highest-scoring</strong> games — may include similar titles if they rank well.</span>
+                            ) : (
+                              <span>Balanced mode — mixing top matches with variety.</span>
+                            )}
+                          </p>
+                          <p className="text-[10px] text-text-muted/80 border-t border-bg-border pt-1.5">
+                            <strong>Note:</strong> Similarity badges (Familiar, New territory, Hidden gem) are based on each game&apos;s semantic match to your taste profile and are independent of this slider.
+                          </p>
+                        </div>
                       </div>
                     </div>
                   </div>

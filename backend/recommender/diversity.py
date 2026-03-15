@@ -224,12 +224,6 @@ def calculate_diversity_badge_semantic(
     else:
         badge = "Hidden gem"
     
-    logger.debug(
-        "Semantic badge calculation: similarity=%.3f → %s",
-        similarity,
-        badge,
-    )
-    
     return (badge, similarity)
 
 
@@ -279,13 +273,5 @@ def calculate_diversity_badge(
         badge = "Hidden gem"
     else:
         badge = "New territory"
-    
-    logger.debug(
-        "Badge calculation: candidate_tags=%s, user_tags=%s, similarity=%.3f → %s",
-        list(candidate_tags)[:5],  # First 5 tags only
-        list(user_tags)[:8],       # First 8 user tags only
-        similarity,
-        badge,
-    )
     
     return badge
