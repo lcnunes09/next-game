@@ -119,6 +119,10 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
     genre_prefs = extract_user_genre_preferences(played_games)
     theme_prefs = extract_user_theme_preferences(played_games)
     
+    # Extract top genres as a list (sorted by weight, take top 10)
+    top_genres = sorted(genre_prefs.items(), key=lambda x: x[1], reverse=True)[:10]
+    top_genres_list = [genre for genre, _ in top_genres]
+    
     # Get questionnaire responses
     user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
     questionnaire_responses = user_profile.questionnaire_responses if user_profile else None
@@ -126,6 +130,7 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
     return {
         "genre_prefs": genre_prefs,
         "theme_prefs": theme_prefs,
+        "top_genres": top_genres_list,
         "questionnaire_responses": questionnaire_responses,
     }
 
