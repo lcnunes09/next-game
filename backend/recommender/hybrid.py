@@ -380,13 +380,26 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
     # Extract user's top genres for diversity badge calculation
     user_top_genres = user_profile_dict.get("top_genres", [])
     
+    logger.info(
+        "Diversity badge calculation (discover) for user %s: user_top_genres=%s",
+        user.steam_id,
+        user_top_genres,
+    )
+    
     # Build final results with diversity badges
     results = []
-    for item in reranked:
+    for idx, item in enumerate(reranked):
         diversity_badge = calculate_diversity_badge(
             candidate_genres=item["genres"],
             user_top_genres=user_top_genres,
         )
+        if idx == 0:
+            logger.info(
+                "First discover recommendation badge: game='%s', genres=%s, badge='%s'",
+                item["name"],
+                item["genres"],
+                diversity_badge,
+            )
         results.append({
             "game_id": item["game_id"],
             "steam_appid": item["steam_appid"],
@@ -545,13 +558,27 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
     # Extract user's top genres for diversity badge calculation
     user_top_genres = user_profile_dict.get("top_genres", [])
     
+    logger.info(
+        "Diversity badge calculation for user %s: user_top_genres=%s (from profile_dict keys: %s)",
+        user.steam_id,
+        user_top_genres,
+        list(user_profile_dict.keys()),
+    )
+    
     # Build final results with diversity badges
     results = []
-    for item in reranked:
+    for idx, item in enumerate(reranked):
         diversity_badge = calculate_diversity_badge(
             candidate_genres=item["genres"],
             user_top_genres=user_top_genres,
         )
+        if idx == 0:
+            logger.info(
+                "First recommendation: game='%s', genres=%s, badge='%s'",
+                item["name"],
+                item["genres"],
+                diversity_badge,
+            )
         results.append({
             "game_id": item["game_id"],
             "steam_appid": item["steam_appid"],
