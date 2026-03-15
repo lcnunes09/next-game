@@ -87,6 +87,7 @@ class RecommendationRead(BaseModel):
     content_score: float = 0.0
     learned_score: Optional[float] = None
     using_learned_ranker: Optional[bool] = None
+    diversity_badge: Optional[str] = None
     explanation_text: Optional[str] = None
     generated_at: datetime
     game: Optional[GameRead] = None
@@ -104,6 +105,7 @@ class DiscoverItemRead(BaseModel):
     content_score: float = 0.0
     learned_score: Optional[float] = None
     using_learned_ranker: Optional[bool] = None
+    diversity_badge: Optional[str] = None
     game: Optional[GameRead] = None
 
 

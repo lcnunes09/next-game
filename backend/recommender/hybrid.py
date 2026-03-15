@@ -21,7 +21,7 @@ from recommender.features import (
     build_feature_vector,
 )
 from recommender.logistic_ranker import load_ranker_model, predict_scores
-from recommender.diversity import mmr_rerank
+from recommender.diversity import mmr_rerank, calculate_diversity_badge
 
 logger = logging.getLogger(__name__)
 
@@ -364,9 +364,16 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
         score_key="score",
     )
     
-    # Build final results
+    # Extract user's top genres for diversity badge calculation
+    user_top_genres = user_profile_dict.get("top_genres", [])
+    
+    # Build final results with diversity badges
     results = []
     for item in reranked:
+        diversity_badge = calculate_diversity_badge(
+            candidate_genres=item["genres"],
+            user_top_genres=user_top_genres,
+        )
         results.append({
             "game_id": item["game_id"],
             "steam_appid": item["steam_appid"],
@@ -377,6 +384,7 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
             "content_score": round(item["content_score"], 4),
             "learned_score": round(item["learned_score"], 4),
             "using_learned_ranker": item["using_learned_ranker"],
+            "diversity_badge": diversity_badge,
         })
 
     logger.info(
@@ -521,9 +529,16 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
         score_key="score",
     )
     
-    # Build final results
+    # Extract user's top genres for diversity badge calculation
+    user_top_genres = user_profile_dict.get("top_genres", [])
+    
+    # Build final results with diversity badges
     results = []
     for item in reranked:
+        diversity_badge = calculate_diversity_badge(
+            candidate_genres=item["genres"],
+            user_top_genres=user_top_genres,
+        )
         results.append({
             "game_id": item["game_id"],
             "steam_appid": item["steam_appid"],
@@ -534,6 +549,7 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
             "content_score": round(item["content_score"], 4),
             "learned_score": round(item["learned_score"], 4),
             "using_learned_ranker": item["using_learned_ranker"],
+            "diversity_badge": diversity_badge,
         })
 
     logger.info(

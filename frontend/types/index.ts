@@ -53,6 +53,7 @@ export interface Recommendation {
   content_score: number
   learned_score: number | null
   using_learned_ranker: boolean | null
+  diversity_badge: string | null
   explanation_text: string | null
   generated_at: string
   game: Game | null
@@ -108,6 +109,7 @@ export interface DiscoverItem {
   content_score: number
   learned_score: number | null
   using_learned_ranker: boolean | null
+  diversity_badge: string | null
   game?: Game | null
 }
 

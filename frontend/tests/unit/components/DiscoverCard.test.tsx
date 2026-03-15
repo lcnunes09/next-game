@@ -32,6 +32,7 @@ const mockItem: DiscoverItem = {
   content_score: 0.85,
   learned_score: null,
   using_learned_ranker: null,
+  diversity_badge: null,
 }
 
 const mockItemNoSteam: DiscoverItem = {
