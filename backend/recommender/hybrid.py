@@ -21,7 +21,7 @@ from recommender.features import (
     build_feature_vector,
 )
 from recommender.logistic_ranker import load_ranker_model, predict_scores
-from recommender.diversity import mmr_rerank, calculate_diversity_badge_semantic
+from recommender.diversity import mmr_rerank, calculate_diversity_badge_multifactor
 from services.embeddings import embed_text
 from services.game_embeddings import get_game_embedding, embed_game_metadata
 
@@ -101,6 +101,11 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
     )
     
     played_games = []
+    genre_playcounts = {}  # genre → count of games
+    genre_playtimes = {}   # genre → total hours
+    themes_played = set()  # all unique themes
+    total_playtime = 0.0
+    
     for ug in played_games_rows:
         if not ug.game:
             continue
@@ -116,6 +121,17 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
             "themes": ug.game.themes or [],
             "implicit_score": implicit_score,
         })
+        
+        # Track genre exposure and playtime
+        hours = ug.playtime_minutes / 60.0
+        total_playtime += hours
+        for genre in (ug.game.genres or []):
+            genre_playcounts[genre] = genre_playcounts.get(genre, 0) + 1
+            genre_playtimes[genre] = genre_playtimes.get(genre, 0.0) + hours
+        
+        # Track themes
+        for theme in (ug.game.themes or []):
+            themes_played.add(theme)
     
     # Extract preferences
     genre_prefs = extract_user_genre_preferences(played_games)
@@ -169,6 +185,12 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
         "top_themes": top_themes_list,
         "taste_embedding": taste_embedding,  # NEW - for semantic similarity
         "questionnaire_responses": questionnaire_responses,
+        # Multi-factor diversity data
+        "genre_playcounts": genre_playcounts,
+        "genre_playtimes": genre_playtimes,
+        "themes_played": themes_played,
+        "total_played_games": len(played_games),
+        "total_playtime": total_playtime,
     }
 
 
@@ -428,9 +450,17 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
             # Try to embed on-the-fly (don't save to avoid transaction issues during generation)
             candidate_embedding = embed_game_metadata(game)
         
-        diversity_badge, diversity_score = calculate_diversity_badge_semantic(
-            candidate_embedding,
-            user_taste_embedding,
+        # Use multi-factor diversity scoring
+        diversity_badge, diversity_score = calculate_diversity_badge_multifactor(
+            candidate_embedding=candidate_embedding,
+            user_taste_embedding=user_taste_embedding,
+            candidate_genres=game.genres or [] if game else [],
+            candidate_themes=game.themes or [] if game else [],
+            user_genre_playcounts=user_profile_dict.get("genre_playcounts", {}),
+            user_genre_playtimes=user_profile_dict.get("genre_playtimes", {}),
+            user_themes_played=user_profile_dict.get("themes_played", set()),
+            total_played_games=user_profile_dict.get("total_played_games", 0),
+            total_playtime=user_profile_dict.get("total_playtime", 0.0),
         )
         
         if idx == 0:
@@ -619,9 +649,17 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
             # Try to embed on-the-fly (don't save to avoid transaction issues during generation)
             candidate_embedding = embed_game_metadata(game)
         
-        diversity_badge, diversity_score = calculate_diversity_badge_semantic(
-            candidate_embedding,
-            user_taste_embedding,
+        # Use multi-factor diversity scoring
+        diversity_badge, diversity_score = calculate_diversity_badge_multifactor(
+            candidate_embedding=candidate_embedding,
+            user_taste_embedding=user_taste_embedding,
+            candidate_genres=game.genres or [] if game else [],
+            candidate_themes=game.themes or [] if game else [],
+            user_genre_playcounts=user_profile_dict.get("genre_playcounts", {}),
+            user_genre_playtimes=user_profile_dict.get("genre_playtimes", {}),
+            user_themes_played=user_profile_dict.get("themes_played", set()),
+            total_played_games=user_profile_dict.get("total_played_games", 0),
+            total_playtime=user_profile_dict.get("total_playtime", 0.0),
         )
         
         if idx == 0:

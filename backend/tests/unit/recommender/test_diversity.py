@@ -371,3 +371,183 @@ class TestCalculateDiversityBadgeSemantic:
         assert badge == "Hidden gem"
         assert score is not None
         assert score < 0.3
+
+
+class TestMultiFactorDiversityScoring:
+    """Tests for multi-factor diversity badge calculation."""
+
+    def test_genre_exposure_all_new(self):
+        from recommender.diversity import calculate_genre_exposure
+        
+        user_playcounts = {"RPG": 10, "Shooter": 5}
+        candidate_genres = ["Visual Novel", "Puzzle"]  # Genres user hasn't played
+        total_played = 15
+        
+        novelty = calculate_genre_exposure(user_playcounts, candidate_genres, total_played)
+        assert novelty == 1.0  # All genres are new
+
+    def test_genre_exposure_all_familiar(self):
+        from recommender.diversity import calculate_genre_exposure
+        
+        user_playcounts = {"RPG": 10, "Shooter": 5}
+        candidate_genres = ["RPG", "Shooter"]  # Genres user has played a lot
+        total_played = 15
+        
+        novelty = calculate_genre_exposure(user_playcounts, candidate_genres, total_played)
+        # RPG: 10/15 = 0.67 exposure → 0.33 novelty
+        # Shooter: 5/15 = 0.33 exposure → 0.67 novelty
+        # Average: 0.5
+        assert 0.4 < novelty < 0.6
+
+    def test_genre_exposure_mixed(self):
+        from recommender.diversity import calculate_genre_exposure
+        
+        user_playcounts = {"RPG": 20, "Shooter": 2}
+        candidate_genres = ["RPG", "Visual Novel"]  # One familiar, one new
+        total_played = 22
+        
+        novelty = calculate_genre_exposure(user_playcounts, candidate_genres, total_played)
+        # RPG: 20/22 ≈ 0.91 exposure → 0.09 novelty
+        # VN: 0/22 = 0 exposure → 1.0 novelty
+        # Average: 0.545
+        assert 0.5 < novelty < 0.6
+
+    def test_playtime_novelty_barely_touched(self):
+        from recommender.diversity import calculate_playtime_novelty
+        
+        user_playtimes = {"RPG": 100.0, "Shooter": 50.0}
+        candidate_genres = ["Visual Novel"]  # Genre with no playtime
+        total_playtime = 150.0
+        
+        novelty = calculate_playtime_novelty(user_playtimes, candidate_genres, total_playtime)
+        assert novelty == 1.0  # No playtime = maximum novelty
+
+    def test_playtime_novelty_heavily_played(self):
+        from recommender.diversity import calculate_playtime_novelty
+        
+        user_playtimes = {"RPG": 100.0, "Shooter": 50.0}
+        candidate_genres = ["RPG"]  # Genre with lots of playtime
+        total_playtime = 150.0
+        
+        novelty = calculate_playtime_novelty(user_playtimes, candidate_genres, total_playtime)
+        # RPG: 100/150 = 0.67 ratio → novelty = 1 - min(0.67*2, 1) = 0
+        assert novelty < 0.4
+
+    def test_theme_rarity_all_new(self):
+        from recommender.diversity import calculate_theme_rarity
+        
+        user_themes = {"Fantasy", "Sci-fi"}
+        candidate_themes = ["Horror", "Noir"]  # All new themes
+        
+        novelty = calculate_theme_rarity(user_themes, candidate_themes)
+        assert novelty == 1.0
+
+    def test_theme_rarity_all_familiar(self):
+        from recommender.diversity import calculate_theme_rarity
+        
+        user_themes = {"Fantasy", "Sci-fi", "Horror"}
+        candidate_themes = ["Fantasy", "Sci-fi"]  # All familiar themes
+        
+        novelty = calculate_theme_rarity(user_themes, candidate_themes)
+        assert novelty == 0.0
+
+    def test_theme_rarity_mixed(self):
+        from recommender.diversity import calculate_theme_rarity
+        
+        user_themes = {"Fantasy", "Sci-fi"}
+        candidate_themes = ["Fantasy", "Horror", "Noir"]  # 1 familiar, 2 new
+        
+        novelty = calculate_theme_rarity(user_themes, candidate_themes)
+        assert abs(novelty - 0.667) < 0.01  # 2/3 ≈ 0.667
+
+    def test_multifactor_hidden_gem(self):
+        """Game from completely new genres should be hidden gem."""
+        from recommender.diversity import calculate_diversity_badge_multifactor
+        
+        # Low semantic similarity
+        candidate_emb = np.array([0.1, 0.99, 0.0])
+        user_taste_emb = np.array([1.0, 0.0, 0.0])
+        
+        # Completely new genres
+        candidate_genres = ["Visual Novel", "Text Adventure"]
+        candidate_themes = ["Horror", "Noir"]
+        user_playcounts = {"RPG": 20, "Shooter": 10}
+        user_playtimes = {"RPG": 100.0, "Shooter": 50.0}
+        user_themes = {"Fantasy", "Sci-fi"}
+        
+        badge, score = calculate_diversity_badge_multifactor(
+            candidate_emb, user_taste_emb,
+            candidate_genres, candidate_themes,
+            user_playcounts, user_playtimes, user_themes,
+            total_played_games=30, total_playtime=150.0
+        )
+        
+        assert badge == "Hidden gem"
+        assert score is not None
+        assert score < 0.35
+
+    def test_multifactor_familiar(self):
+        """Game from heavily played genres should be familiar."""
+        from recommender.diversity import calculate_diversity_badge_multifactor
+        
+        # High semantic similarity
+        candidate_emb = np.array([0.95, 0.31, 0.0])
+        user_taste_emb = np.array([1.0, 0.0, 0.0])
+        
+        # Heavily played genres
+        candidate_genres = ["RPG", "Shooter"]
+        candidate_themes = ["Fantasy", "Sci-fi"]
+        user_playcounts = {"RPG": 20, "Shooter": 10}
+        user_playtimes = {"RPG": 100.0, "Shooter": 50.0}
+        user_themes = {"Fantasy", "Sci-fi", "Action"}
+        
+        badge, score = calculate_diversity_badge_multifactor(
+            candidate_emb, user_taste_emb,
+            candidate_genres, candidate_themes,
+            user_playcounts, user_playtimes, user_themes,
+            total_played_games=30, total_playtime=150.0
+        )
+        
+        assert badge == "Familiar"
+        assert score is not None
+        assert score >= 0.65
+
+    def test_multifactor_new_territory(self):
+        """Game with moderate novelty should be new territory."""
+        from recommender.diversity import calculate_diversity_badge_multifactor
+        
+        # Moderate semantic similarity
+        candidate_emb = np.array([0.6, 0.8, 0.0])
+        user_taste_emb = np.array([1.0, 0.0, 0.0])
+        
+        # Mix of familiar and new
+        candidate_genres = ["RPG", "Visual Novel"]  # One familiar, one new
+        candidate_themes = ["Fantasy", "Horror"]  # One familiar, one new
+        user_playcounts = {"RPG": 20, "Shooter": 10}
+        user_playtimes = {"RPG": 100.0, "Shooter": 50.0}
+        user_themes = {"Fantasy", "Sci-fi"}
+        
+        badge, score = calculate_diversity_badge_multifactor(
+            candidate_emb, user_taste_emb,
+            candidate_genres, candidate_themes,
+            user_playcounts, user_playtimes, user_themes,
+            total_played_games=30, total_playtime=150.0
+        )
+        
+        assert badge == "New territory"
+        assert score is not None
+        assert 0.35 <= score < 0.65
+
+    def test_multifactor_insufficient_data(self):
+        """Missing embeddings should return insufficient data."""
+        from recommender.diversity import calculate_diversity_badge_multifactor
+        
+        badge, score = calculate_diversity_badge_multifactor(
+            None, None,
+            [], [],
+            {}, {}, set(),
+            total_played_games=0, total_playtime=0.0
+        )
+        
+        assert badge == "Insufficient data"
+        assert score is None

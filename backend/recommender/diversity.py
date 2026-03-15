@@ -185,6 +185,174 @@ def cosine_similarity_vectors(vec_a: np.ndarray, vec_b: np.ndarray) -> float:
     return float(dot_product / (norm_a * norm_b))
 
 
+def calculate_genre_exposure(
+    user_genre_playcounts: dict[str, int],
+    candidate_genres: list[str],
+    total_played_games: int,
+) -> float:
+    """
+    Calculate genre novelty based on how many games the user has played in each genre.
+    
+    Returns a score from 0.0 (very familiar genres) to 1.0 (completely new genres).
+    
+    Args:
+        user_genre_playcounts: Dict mapping genre → number of games played
+        candidate_genres: List of genres for the candidate game
+        total_played_games: Total number of games the user has played
+    
+    Returns:
+        Genre novelty score (0.0 = all genres heavily played, 1.0 = all genres new)
+    """
+    if not candidate_genres or total_played_games == 0:
+        return 0.5  # Neutral if no data
+    
+    exposure_scores = []
+    for genre in candidate_genres:
+        games_in_genre = user_genre_playcounts.get(genre, 0)
+        exposure = games_in_genre / total_played_games if total_played_games > 0 else 0.0
+        novelty = 1.0 - exposure  # Invert: high exposure = low novelty
+        exposure_scores.append(novelty)
+    
+    return sum(exposure_scores) / len(exposure_scores) if exposure_scores else 0.5
+
+
+def calculate_playtime_novelty(
+    user_genre_playtimes: dict[str, float],
+    candidate_genres: list[str],
+    total_playtime: float,
+) -> float:
+    """
+    Calculate novelty based on playtime distribution across genres.
+    
+    Games from genres with little playtime are more novel.
+    
+    Args:
+        user_genre_playtimes: Dict mapping genre → total hours played
+        candidate_genres: List of genres for the candidate game
+        total_playtime: Total hours played across all games
+    
+    Returns:
+        Playtime novelty score (0.0 = genres with tons of playtime, 1.0 = barely touched genres)
+    """
+    if not candidate_genres or total_playtime == 0:
+        return 0.5
+    
+    novelty_scores = []
+    for genre in candidate_genres:
+        hours_in_genre = user_genre_playtimes.get(genre, 0.0)
+        # Normalize by total playtime, then invert
+        playtime_ratio = hours_in_genre / total_playtime if total_playtime > 0 else 0.0
+        novelty = 1.0 - min(playtime_ratio * 2.0, 1.0)  # Cap at 1.0, amplify small differences
+        novelty_scores.append(novelty)
+    
+    return sum(novelty_scores) / len(novelty_scores) if novelty_scores else 0.5
+
+
+def calculate_theme_rarity(
+    user_themes_played: set[str],
+    candidate_themes: list[str],
+) -> float:
+    """
+    Calculate novelty based on theme rarity.
+    
+    Games with themes the user hasn't encountered are more novel.
+    
+    Args:
+        user_themes_played: Set of all themes the user has played
+        candidate_themes: List of themes for the candidate game
+    
+    Returns:
+        Theme novelty score (0.0 = all themes familiar, 1.0 = all themes new)
+    """
+    if not candidate_themes:
+        return 0.5
+    
+    new_themes = [t for t in candidate_themes if t not in user_themes_played]
+    return len(new_themes) / len(candidate_themes)
+
+
+def calculate_diversity_badge_multifactor(
+    candidate_embedding: Optional[np.ndarray],
+    user_taste_embedding: Optional[np.ndarray],
+    candidate_genres: list[str],
+    candidate_themes: list[str],
+    user_genre_playcounts: dict[str, int],
+    user_genre_playtimes: dict[str, float],
+    user_themes_played: set[str],
+    total_played_games: int,
+    total_playtime: float,
+    threshold_familiar: float = 0.65,
+    threshold_hidden: float = 0.35,
+) -> tuple[str, Optional[float]]:
+    """
+    Assign diversity badge using multi-factor scoring.
+    
+    Combines 4 signals:
+    1. Semantic similarity (40% weight) - embedding cosine similarity
+    2. Genre exposure (30% weight) - how many games played in these genres
+    3. Playtime distribution (20% weight) - how much time spent in these genres
+    4. Theme rarity (10% weight) - how many new themes
+    
+    Args:
+        candidate_embedding: 384-dim game metadata embedding
+        user_taste_embedding: 384-dim user taste profile embedding
+        candidate_genres: List of genres for the candidate game
+        candidate_themes: List of themes for the candidate game
+        user_genre_playcounts: Dict mapping genre → number of games played
+        user_genre_playtimes: Dict mapping genre → total hours played
+        user_themes_played: Set of all themes the user has played
+        total_played_games: Total number of games the user has played
+        total_playtime: Total hours played across all games
+        threshold_familiar: Score >= this → "Familiar" (default 0.65)
+        threshold_hidden: Score < this → "Hidden gem" (default 0.35)
+    
+    Returns:
+        (badge, diversity_score) where badge is one of:
+        - "Familiar": High familiarity (>= 0.65)
+        - "New territory": Moderate novelty (0.35-0.65)
+        - "Hidden gem": High novelty (< 0.35)
+        - "Insufficient data": Missing embeddings
+        
+        diversity_score is the weighted multi-factor score (0.0-1.0), or None if insufficient data.
+    """
+    if candidate_embedding is None or user_taste_embedding is None:
+        return ("Insufficient data", None)
+    
+    # 1. Semantic similarity (40% weight) - INVERTED so high similarity = high score
+    semantic_sim = cosine_similarity_vectors(candidate_embedding, user_taste_embedding)
+    semantic_score = semantic_sim  # High similarity = familiar
+    
+    # 2. Genre exposure (30% weight) - INVERTED so low exposure = high novelty
+    genre_novelty = calculate_genre_exposure(user_genre_playcounts, candidate_genres, total_played_games)
+    genre_score = 1.0 - genre_novelty  # Invert: high novelty = low familiarity
+    
+    # 3. Playtime distribution (20% weight) - INVERTED
+    playtime_novelty = calculate_playtime_novelty(user_genre_playtimes, candidate_genres, total_playtime)
+    playtime_score = 1.0 - playtime_novelty  # Invert: high novelty = low familiarity
+    
+    # 4. Theme rarity (10% weight) - INVERTED
+    theme_novelty = calculate_theme_rarity(user_themes_played, candidate_themes)
+    theme_score = 1.0 - theme_novelty  # Invert: high novelty = low familiarity
+    
+    # Weighted average (all scores now represent "familiarity")
+    diversity_score = (
+        0.40 * semantic_score +
+        0.30 * genre_score +
+        0.20 * playtime_score +
+        0.10 * theme_score
+    )
+    
+    # Assign badge based on familiarity score
+    if diversity_score >= threshold_familiar:
+        badge = "Familiar"
+    elif diversity_score >= threshold_hidden:
+        badge = "New territory"
+    else:
+        badge = "Hidden gem"
+    
+    return (badge, diversity_score)
+
+
 def calculate_diversity_badge_semantic(
     candidate_embedding: Optional[np.ndarray],
     user_taste_embedding: Optional[np.ndarray],
@@ -192,7 +360,7 @@ def calculate_diversity_badge_semantic(
     similarity_threshold_new: float = 0.3,
 ) -> tuple[str, Optional[float]]:
     """
-    Assign diversity badge using semantic embeddings.
+    Assign diversity badge using semantic embeddings only (legacy function).
     
     Uses cosine similarity between game metadata embedding and user taste profile embedding.
     This understands semantic relationships (e.g., "Roguelike" ≈ "Procedural generation").
