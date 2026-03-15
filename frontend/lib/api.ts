@@ -23,7 +23,19 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   }
 
   if (res.status === 204) return undefined as T
-  return res.json() as Promise<T>
+  
+  const text = await res.text()
+  if (!text || text.trim() === "") {
+    console.error(`[apiFetch] Empty response from ${path}`)
+    return undefined as T
+  }
+  
+  try {
+    return JSON.parse(text) as T
+  } catch (err) {
+    console.error(`[apiFetch] JSON parse error for ${path}:`, text.substring(0, 200))
+    throw new Error(`Failed to parse JSON response from ${path}`)
+  }
 }
 
 // ── Library ───────────────────────────────────────────────────────────────────
