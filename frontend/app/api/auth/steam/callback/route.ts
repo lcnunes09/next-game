@@ -29,18 +29,24 @@ export async function GET(request: NextRequest) {
   const url = new URL(request.url)
   const params = url.searchParams
 
+  console.log("[Steam Callback] Verifying OpenID...")
   const isValid = await verifySteamOpenID(params)
+  console.log("[Steam Callback] Verification result:", isValid)
   if (!isValid) {
+    console.error("[Steam Callback] Verification failed, redirecting to login")
     return NextResponse.redirect(new URL("/login?error=verification_failed", request.url))
   }
 
   const claimedId = params.get("openid.claimed_id") ?? ""
+  console.log("[Steam Callback] Claimed ID:", claimedId)
   const match = claimedId.match(STEAM_ID_REGEX)
   if (!match) {
+    console.error("[Steam Callback] Invalid claimed ID format")
     return NextResponse.redirect(new URL("/login?error=invalid_id", request.url))
   }
 
   const steamId = match[1]
+  console.log("[Steam Callback] Steam ID:", steamId)
   const apiKey = process.env.STEAM_API_KEY ?? ""
 
   let name = `User ${steamId.slice(-6)}`
@@ -54,10 +60,32 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  console.log("[Steam Callback] Creating session token for:", name)
   const token = await createSessionToken({ steamId, name, avatar })
 
   const { name: cookieName, ...cookieOpts } = sessionCookieOptions()
-  const response = NextResponse.redirect(new URL("/library", request.url))
+  console.log("[Steam Callback] Setting cookie")
+  
+  // Return HTML that will redirect after cookie is set
+  const html = `
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta http-equiv="refresh" content="0;url=/library">
+      </head>
+      <body>
+        <p>Logging in...</p>
+        <script>window.location.href = '/library';</script>
+      </body>
+    </html>
+  `
+  
+  const response = new NextResponse(html, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/html",
+    },
+  })
   response.cookies.set(cookieName, token, cookieOpts)
 
   // Trigger library sync in background (fire and forget) — server-side only

@@ -52,6 +52,18 @@ function InfoTooltip({ children }: { children: React.ReactNode }) {
 export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCardProps) {
   const [expanded, setExpanded] = useState(false)
   const [explanation, setExplanation] = useState(rec.explanation_text ?? "")
+  
+  // Debug logging for first card
+  useEffect(() => {
+    if (index === 0) {
+      console.log("[RecommendationCard] First rec:", {
+        name: rec.name,
+        diversity_badge: rec.diversity_badge,
+        diversity_score: rec.diversity_score,
+        using_learned_ranker: rec.using_learned_ranker
+      })
+    }
+  }, [rec, index])
   const [loadingExplanation, setLoadingExplanation] = useState(false)
 
   const game = rec.game
@@ -106,35 +118,6 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
               {index + 1}
             </div>
           )}
-          {/* Diversity Badge - Top Right Corner */}
-          {rec.diversity_badge && (
-            <div
-              className={cn(
-                "absolute top-1 right-1 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium backdrop-blur-sm",
-                rec.diversity_badge === "Familiar" && "bg-blue-500/80 text-white",
-                rec.diversity_badge === "New territory" && "bg-purple-500/80 text-white",
-                rec.diversity_badge === "Hidden gem" && "bg-amber-500/80 text-white",
-                rec.diversity_badge === "Insufficient data" && "bg-gray-500/80 text-white"
-              )}
-              title={
-                rec.diversity_badge === "Insufficient data"
-                  ? "Not enough metadata to calculate similarity. Add genres, themes, or Steam tags."
-                  : rec.diversity_badge === "Familiar"
-                  ? `Familiar — High semantic similarity to your taste profile`
-                  : rec.diversity_badge === "New territory"
-                  ? `New territory — Balances familiarity with exploration`
-                  : `Hidden gem — A serendipitous discovery outside your usual genres`
-              }
-            >
-              {rec.diversity_badge === "Familiar" && <Target className="h-3 w-3" />}
-              {rec.diversity_badge === "New territory" && <Compass className="h-3 w-3" />}
-              {rec.diversity_badge === "Hidden gem" && <Gem className="h-3 w-3" />}
-              {rec.diversity_badge === "Insufficient data" && <HelpCircle className="h-3 w-3" />}
-              {rec.diversity_score !== null && rec.diversity_badge !== "Insufficient data" && (
-                <span className="font-bold">{(rec.diversity_score * 100).toFixed(0)}%</span>
-              )}
-            </div>
-          )}
         </div>
 
         {/* Info */}
@@ -148,16 +131,47 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
                 <p className="text-xs text-text-muted">{game.developer}</p>
               )}
             </div>
-            <a
-              href={`https://store.steampowered.com/app/${rec.steam_appid}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`View ${rec.name ?? "game"} on Steam`}
-              className="shrink-0 text-text-muted hover:text-purple-400 transition-colors"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <ExternalLink className="h-4 w-4" />
-            </a>
+            <div className="flex items-center gap-2">
+              {/* Diversity Badge */}
+              {rec.diversity_badge && (
+                <div
+                  className={cn(
+                    "flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium",
+                    rec.diversity_badge === "Familiar" && "bg-blue-500/80 text-white",
+                    rec.diversity_badge === "New territory" && "bg-purple-500/80 text-white",
+                    rec.diversity_badge === "Hidden gem" && "bg-amber-500/80 text-white",
+                    rec.diversity_badge === "Insufficient data" && "bg-gray-500/80 text-white"
+                  )}
+                  title={
+                    rec.diversity_badge === "Insufficient data"
+                      ? "Not enough metadata to calculate similarity. Add genres, themes, or Steam tags."
+                      : rec.diversity_badge === "Familiar"
+                      ? "Familiar — High semantic similarity to your taste profile"
+                      : rec.diversity_badge === "New territory"
+                      ? "New territory — Balances familiarity with exploration"
+                      : "Hidden gem — A serendipitous discovery outside your usual genres"
+                  }
+                >
+                  {rec.diversity_badge === "Familiar" && <Target className="h-3 w-3" />}
+                  {rec.diversity_badge === "New territory" && <Compass className="h-3 w-3" />}
+                  {rec.diversity_badge === "Hidden gem" && <Gem className="h-3 w-3" />}
+                  {rec.diversity_badge === "Insufficient data" && <HelpCircle className="h-3 w-3" />}
+                  {rec.diversity_score !== null && rec.diversity_badge !== "Insufficient data" && (
+                    <span className="font-bold">{(rec.diversity_score * 100).toFixed(0)}%</span>
+                  )}
+                </div>
+              )}
+              <a
+                href={`https://store.steampowered.com/app/${rec.steam_appid}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`View ${rec.name ?? "game"} on Steam`}
+                className="shrink-0 text-text-muted hover:text-purple-400 transition-colors"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <ExternalLink className="h-4 w-4" />
+              </a>
+            </div>
           </div>
 
           {/* Genres */}

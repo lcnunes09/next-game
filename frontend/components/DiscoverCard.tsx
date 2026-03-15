@@ -142,35 +142,6 @@ export function DiscoverCard({
           ) : (
             <div className="absolute inset-0 flex items-center justify-center text-2xl">🎮</div>
           )}
-          {/* Diversity Badge - Top Right Corner */}
-          {item.diversity_badge && (
-            <div
-              className={cn(
-                "absolute top-1 right-1 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium backdrop-blur-sm",
-                item.diversity_badge === "Familiar" && "bg-blue-500/80 text-white",
-                item.diversity_badge === "New territory" && "bg-purple-500/80 text-white",
-                item.diversity_badge === "Hidden gem" && "bg-amber-500/80 text-white",
-                item.diversity_badge === "Insufficient data" && "bg-gray-500/80 text-white"
-              )}
-              title={
-                item.diversity_badge === "Insufficient data"
-                  ? "Not enough metadata to calculate similarity. Add genres, themes, or Steam tags."
-                  : item.diversity_badge === "Familiar"
-                  ? `Familiar — High semantic similarity to your taste profile`
-                  : item.diversity_badge === "New territory"
-                  ? `New territory — Balances familiarity with exploration`
-                  : `Hidden gem — A serendipitous discovery outside your usual genres`
-              }
-            >
-              {item.diversity_badge === "Familiar" && <Target className="h-3 w-3" />}
-              {item.diversity_badge === "New territory" && <Compass className="h-3 w-3" />}
-              {item.diversity_badge === "Hidden gem" && <Gem className="h-3 w-3" />}
-              {item.diversity_badge === "Insufficient data" && <HelpCircle className="h-3 w-3" />}
-              {item.diversity_score !== null && item.diversity_badge !== "Insufficient data" && (
-                <span className="font-bold">{(item.diversity_score * 100).toFixed(0)}%</span>
-              )}
-            </div>
-          )}
         </div>
 
         {/* Info */}
@@ -184,7 +155,36 @@ export function DiscoverCard({
                 <p className="text-xs text-text-muted">{game.developer}</p>
               )}
             </div>
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
+              {/* Diversity Badge */}
+              {item.diversity_badge && (
+                <div
+                  className={cn(
+                    "flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium",
+                    item.diversity_badge === "Familiar" && "bg-blue-500/80 text-white",
+                    item.diversity_badge === "New territory" && "bg-purple-500/80 text-white",
+                    item.diversity_badge === "Hidden gem" && "bg-amber-500/80 text-white",
+                    item.diversity_badge === "Insufficient data" && "bg-gray-500/80 text-white"
+                  )}
+                  title={
+                    item.diversity_badge === "Insufficient data"
+                      ? "Not enough metadata to calculate similarity. Add genres, themes, or Steam tags."
+                      : item.diversity_badge === "Familiar"
+                      ? "Familiar — High semantic similarity to your taste profile"
+                      : item.diversity_badge === "New territory"
+                      ? "New territory — Balances familiarity with exploration"
+                      : "Hidden gem — A serendipitous discovery outside your usual genres"
+                  }
+                >
+                  {item.diversity_badge === "Familiar" && <Target className="h-3 w-3" />}
+                  {item.diversity_badge === "New territory" && <Compass className="h-3 w-3" />}
+                  {item.diversity_badge === "Hidden gem" && <Gem className="h-3 w-3" />}
+                  {item.diversity_badge === "Insufficient data" && <HelpCircle className="h-3 w-3" />}
+                  {item.diversity_score !== null && item.diversity_badge !== "Insufficient data" && (
+                    <span className="font-bold">{(item.diversity_score * 100).toFixed(0)}%</span>
+                  )}
+                </div>
+              )}
               {/* Platform / store links: Steam, IGDB (no "Not on Steam" text) */}
               {steamAppid != null && (
                 <a

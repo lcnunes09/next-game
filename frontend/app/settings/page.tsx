@@ -230,6 +230,7 @@ export default function SettingsPage() {
   const [tasteDescription, setTasteDescription] = useState("")
   const [savingTaste, setSavingTaste] = useState(false)
   const [showQuestionnaireView, setShowQuestionnaireView] = useState(false)
+  const [showTechnicalDetails, setShowTechnicalDetails] = useState(false)
   
   // Phase 3: Exploration preference state
   const [explorationPreference, setExplorationPreference] = useState(50) // 0-100, maps to 0.0-1.0
@@ -554,11 +555,135 @@ export default function SettingsPage() {
             <section className="rounded-xl border border-bg-border bg-bg-surface p-6 space-y-6">
               <div>
                 <h2 className="text-sm font-medium text-text-muted uppercase tracking-wide mb-2">
-                  Taste Profile
+                  Taste Profile & Recommendations
                 </h2>
                 <p className="text-sm text-text-muted">
                   Your gaming preferences help power personalized recommendations.
                 </p>
+              </div>
+              
+              {/* How Recommendations Work */}
+              <div className="rounded-lg border border-bg-border bg-bg-elevated/30 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-medium text-text-primary flex items-center gap-2">
+                    <Brain className="h-4 w-4 text-purple-400" />
+                    How Your Recommendations Work
+                  </h3>
+                  <button
+                    onClick={() => setShowTechnicalDetails(!showTechnicalDetails)}
+                    className="text-xs text-purple-400 hover:text-purple-300 flex items-center gap-1 transition-colors"
+                  >
+                    {showTechnicalDetails ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                    {showTechnicalDetails ? "Hide" : "Show"} Technical Details
+                  </button>
+                </div>
+                
+                <div className="space-y-3 text-xs text-text-secondary">
+                  <div>
+                    <p className="font-medium text-text-primary mb-1">🎯 Personalized Ranking</p>
+                    <p>
+                      The system learns from your play history (games you&apos;ve played, finished, or abandoned) 
+                      to predict which games you&apos;ll enjoy. As you play more games and provide ratings, 
+                      the recommendations become more accurate.
+                    </p>
+                  </div>
+                  
+                  <div>
+                    <p className="font-medium text-text-primary mb-1">🧭 Diversity Badges</p>
+                    <p>
+                      Each game shows a badge indicating how it relates to your taste profile:
+                    </p>
+                    <ul className="mt-1 ml-4 space-y-0.5 list-disc">
+                      <li><strong>🎯 Familiar</strong> — High semantic similarity to games you love</li>
+                      <li><strong>🧭 New territory</strong> — Balances familiarity with exploration</li>
+                      <li><strong>💎 Hidden gem</strong> — A serendipitous discovery outside your usual genres</li>
+                    </ul>
+                    <p className="mt-1 text-text-muted">
+                      These badges use AI to understand the <em>meaning</em> of game features, not just genre overlap.
+                    </p>
+                  </div>
+                  
+                  <div>
+                    <p className="font-medium text-text-primary mb-1">📊 What Powers It</p>
+                    <ul className="mt-1 ml-4 space-y-0.5 list-disc">
+                      <li>Your play history (playtime, achievements, status)</li>
+                      <li>Game ratings you&apos;ve given</li>
+                      <li>Questionnaire responses about your preferences</li>
+                      <li>Semantic understanding of game genres, themes, and mechanics</li>
+                      <li>Community reviews from Steam (for context and explanations)</li>
+                    </ul>
+                  </div>
+                  
+                  <div>
+                    <p className="font-medium text-text-primary mb-1">🔄 Getting Better Over Time</p>
+                    <p>
+                      The more you use NextGame, the smarter it gets. Play games, rate them, 
+                      and mark games as abandoned/paused to help the system learn what you truly enjoy.
+                    </p>
+                  </div>
+                </div>
+                
+                {/* Technical Details */}
+                {showTechnicalDetails && (
+                  <div className="mt-4 pt-4 border-t border-bg-border space-y-4 text-xs">
+                    <div className="bg-bg-base rounded-lg p-3 space-y-3 font-mono">
+                      <div>
+                        <p className="font-semibold text-text-primary mb-2">🔬 Learned Ranker (Logistic Regression)</p>
+                        <ul className="space-y-1 text-text-secondary ml-4 list-disc">
+                          <li><strong>Algorithm:</strong> Logistic Regression with L2 regularization</li>
+                          <li><strong>Training Data:</strong> Games with playtime &gt; 0 minutes</li>
+                          <li><strong>Positive Labels:</strong> Games with ≥60 min playtime OR status=played/playing OR is_favorite=true</li>
+                          <li><strong>Negative Labels:</strong> Games with &lt;60 min playtime OR status=abandoned/paused</li>
+                          <li><strong>Features (7):</strong> genre_match, theme_match, questionnaire_match, igdb_rating, popularity, sentiment, hltb_main</li>
+                          <li><strong>Normalization:</strong> StandardScaler (zero mean, unit variance)</li>
+                          <li><strong>Model File:</strong> <code>models/logistic_ranker_v1.pkl</code></li>
+                        </ul>
+                      </div>
+                      
+                      <div>
+                        <p className="font-semibold text-text-primary mb-2">🎨 Diversity Scoring (Multi-Factor)</p>
+                        <ul className="space-y-1 text-text-secondary ml-4 list-disc">
+                          <li><strong>Semantic Similarity (40%):</strong> Cosine similarity between game metadata embedding and user taste profile embedding using sentence-transformers (all-MiniLM-L6-v2, 384-dim)</li>
+                          <li><strong>Genre Exposure (30%):</strong> Jaccard similarity of game genres vs. user&apos;s top-played genres, weighted by playtime</li>
+                          <li><strong>Playtime Distribution (20%):</strong> How game&apos;s expected playtime compares to user&apos;s typical session length</li>
+                          <li><strong>Theme Rarity (10%):</strong> Inverse frequency of game themes in user&apos;s library</li>
+                          <li><strong>Thresholds:</strong> Familiar ≥0.65, New territory 0.35-0.65, Hidden gem &lt;0.35</li>
+                        </ul>
+                      </div>
+                      
+                      <div>
+                        <p className="font-semibold text-text-primary mb-2">🔀 MMR Diversity Reranking</p>
+                        <ul className="space-y-1 text-text-secondary ml-4 list-disc">
+                          <li><strong>Algorithm:</strong> Maximal Marginal Relevance</li>
+                          <li><strong>Lambda (λ):</strong> Controlled by exploration slider (0-100%)</li>
+                          <li><strong>Formula:</strong> MMR = λ × relevance - (1-λ) × max_similarity_to_selected</li>
+                          <li><strong>Effect:</strong> Higher λ = more relevant (familiar) games, Lower λ = more diverse (novel) games</li>
+                        </ul>
+                      </div>
+                      
+                      <div>
+                        <p className="font-semibold text-text-primary mb-2">📐 Content-Based Fallback (TF-IDF)</p>
+                        <ul className="space-y-1 text-text-secondary ml-4 list-disc">
+                          <li><strong>Algorithm:</strong> TF-IDF vectorization + cosine similarity</li>
+                          <li><strong>Features:</strong> Concatenated genres, themes, game_modes, developer</li>
+                          <li><strong>Used When:</strong> Learned ranker not yet trained (&lt;4 training examples)</li>
+                          <li><strong>Model File:</strong> <code>models/content_model_v1.pkl</code></li>
+                        </ul>
+                      </div>
+                      
+                      <div>
+                        <p className="font-semibold text-text-primary mb-2">🤖 AI Explanations (RAG Pipeline)</p>
+                        <ul className="space-y-1 text-text-secondary ml-4 list-disc">
+                          <li><strong>LLM:</strong> Ollama (openhermes or mistral:7b fallback)</li>
+                          <li><strong>Embeddings:</strong> sentence-transformers all-MiniLM-L6-v2 (384-dim)</li>
+                          <li><strong>Retrieval:</strong> Cosine similarity search over Steam review embeddings</li>
+                          <li><strong>Context:</strong> Top 2 positive + 1 critical review injected into prompt</li>
+                          <li><strong>Prompt:</strong> Grounded in user&apos;s top genres/themes + retrieved reviews</li>
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {userProfile ? (

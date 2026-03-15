@@ -108,9 +108,11 @@ describe("Steam auth callback", () => {
     )
     const res = await GET(req)
 
-    // Should redirect to /library
-    expect(res.status).toBe(307)
-    expect(res.headers.get("location")).toContain("/library")
+    // Should return HTML page that redirects to /library
+    expect(res.status).toBe(200)
+    expect(res.headers.get("content-type")).toContain("text/html")
+    const html = await res.text()
+    expect(html).toContain("window.location.href = '/library'")
 
     // Should set session cookie
     const setCookie = res.headers.get("set-cookie")

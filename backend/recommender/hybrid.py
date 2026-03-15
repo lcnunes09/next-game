@@ -716,8 +716,10 @@ def save_recommendations(user: User, db: Session, recs: list[dict]):
 
 
 def retrain_models(db: Session):
-    """Retrain content model (and ALS if enough data) from current DB state."""
+    """Retrain content model, learned ranker, and ALS (if enough data) from current DB state."""
     from sqlalchemy import select
+    from recommender.logistic_ranker import train_logistic_ranker, save_ranker_model
+    from pathlib import Path
 
     # Content model — uses IGDB-enriched games
     games = db.query(Game).filter(Game.igdb_enriched_at.isnot(None)).all()
@@ -738,6 +740,91 @@ def retrain_models(db: Session):
         logger.info("Content model trained on %d games", len(games))
     else:
         logger.warning("No IGDB-enriched games — content model not trained")
+    
+    # Learned ranker — train for each user with sufficient data
+    users = db.query(User).all()
+    for user in users:
+        try:
+            # Build user profile
+            played_games_data = []
+            user_games = db.query(UserGame).filter(UserGame.user_id == user.id).all()
+            
+            for ug in user_games:
+                if ug.playtime_minutes < 30:
+                    continue
+                game = ug.game
+                if not game:
+                    continue
+                played_games_data.append({
+                    "genres": game.genres or [],
+                    "themes": game.themes or [],
+                    "playtime_minutes": ug.playtime_minutes,
+                })
+            
+            genre_prefs = extract_user_genre_preferences(played_games_data)
+            theme_prefs = extract_user_theme_preferences(played_games_data)
+            
+            user_profile_dict = {
+                "genre_prefs": genre_prefs,
+                "theme_prefs": theme_prefs,
+                "questionnaire_responses": None,
+            }
+            
+            # Build training examples
+            training_examples = []
+            for ug in user_games:
+                game = ug.game
+                if not game:
+                    continue
+                
+                # Skip games with no meaningful signal
+                if ug.playtime_minutes == 0:
+                    continue
+                
+                candidate_dict = {
+                    "genres": game.genres or [],
+                    "themes": game.themes or [],
+                    "game_modes": game.game_modes or [],
+                    "developer": game.developer,
+                    "popularity_score": game.popularity_score or 0.0,
+                    "review_sentiment_score": game.review_sentiment_score or 0.0,
+                    "igdb_rating": game.igdb_rating or 0.0,
+                    "hltb_main": game.hltb_main or 0.0,
+                }
+                
+                features = build_feature_vector(user_profile_dict, candidate_dict)
+                
+                # Labeling strategy:
+                # Positive (1): Games with significant playtime (≥60 min) or marked as played/playing/favorite
+                # Negative (0): Games with minimal playtime (<60 min) and not marked as favorite
+                if ug.playtime_minutes >= 60 or ug.status in ('played', 'playing') or ug.is_favorite:
+                    label = 1
+                elif ug.status in ('abandoned', 'paused'):
+                    label = 0
+                elif ug.playtime_minutes < 60:
+                    label = 0
+                else:
+                    continue  # Skip ambiguous cases
+                
+                training_examples.append({"features": features, "label": label})
+            
+            if len(training_examples) >= 4:
+                model, feature_names, metrics = train_logistic_ranker(training_examples)
+                if model:
+                    # Use generic model name for single-user app
+                    model_path = Path("models") / "logistic_ranker_v1.pkl"
+                    save_ranker_model(model, feature_names, metrics, str(model_path))
+                    logger.info("Learned ranker trained for user %s: %d examples, %s", 
+                               user.steam_id, len(training_examples), metrics)
+                else:
+                    logger.warning("Learned ranker training failed for user %s", user.steam_id)
+            else:
+                logger.info("Not enough training data for user %s (%d examples)", 
+                           user.steam_id, len(training_examples))
+        except Exception as e:
+            logger.error("Error training ranker for user %s: %s", user.steam_id, e)
+            import traceback
+            traceback.print_exc()
 
     # ALS model — only useful when there are multiple users or rich data
     rows = db.execute(
