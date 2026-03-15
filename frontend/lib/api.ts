@@ -9,7 +9,7 @@ export class ApiError extends Error {
   }
 }
 
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const strippedPath = path.startsWith("/api/") ? path.slice(5) : path.replace(/^\//, "")
   const res = await fetch(`${PROXY_BASE}/${strippedPath}`, {
     ...init,
@@ -408,7 +408,7 @@ export interface UserGameFeedback {
 export const getProfile = (steamId: string): Promise<UserProfile> =>
   apiFetch(`/api/profile/${steamId}`)
 
-export const updateProfile = (steamId: string, data: { questionnaire_responses?: string; taste_description?: string }): Promise<UserProfile> =>
+export const updateProfile = (steamId: string, data: { questionnaire_responses?: string; taste_description?: string; exploration_preference?: number }): Promise<UserProfile> =>
   apiFetch(`/api/profile/${steamId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },

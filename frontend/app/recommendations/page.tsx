@@ -544,6 +544,10 @@ export default function RecommendationsPage() {
                             score: 0,
                             als_score: 0,
                             content_score: 0,
+                            learned_score: null,
+                            using_learned_ranker: null,
+                            diversity_badge: null,
+                            diversity_score: null,
                           }}
                           steamId={steamId}
                           index={i}

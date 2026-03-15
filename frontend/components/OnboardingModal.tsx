@@ -62,10 +62,11 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
 
   function toggleMultipleChoice(questionId: string, option: string) {
     setResponses(prev => {
-      const current = prev[questionId] || []
-      const updated = current.includes(option)
-        ? current.filter((o: string) => o !== option)
-        : [...current, option]
+      const current = prev[questionId]
+      const currentArray = Array.isArray(current) ? current : []
+      const updated = currentArray.includes(option)
+        ? currentArray.filter((o: string) => o !== option)
+        : [...currentArray, option]
       return { ...prev, [questionId]: updated }
     })
   }
@@ -212,7 +213,8 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
                       {q.type === "multiple_choice" && (
                         <div className="grid grid-cols-2 gap-2">
                           {q.options?.map(option => {
-                            const selected = (responses[q.id] || []).includes(option)
+                            const currentResponse = responses[q.id]
+                            const selected = Array.isArray(currentResponse) && currentResponse.includes(option)
                             return (
                               <button
                                 key={option}
