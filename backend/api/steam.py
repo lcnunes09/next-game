@@ -200,8 +200,11 @@ def upsert_user_game(db: Session, user: User, game: Game, steam_game: dict, achi
         ug.last_played = datetime.utcfromtimestamp(rtime)
     elif steam_game.get("_from_recent_api"):
         # Game came from GetRecentlyPlayedGames (no rtime_last_played field)
-        # Set last_played to now since we know it was played recently
-        ug.last_played = datetime.utcnow()
+        # Best we can do: mark it as played recently but don't overwrite existing timestamp
+        # This way it shows in recently played but maintains relative order if we had a timestamp before
+        if not ug.last_played:
+            # Only set if we don't have a timestamp yet
+            ug.last_played = datetime.utcnow()
 
     db.commit()
     db.refresh(ug)

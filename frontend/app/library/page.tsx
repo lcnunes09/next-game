@@ -176,9 +176,11 @@ export default function LibraryPage() {
     pollRef.current = setInterval(async () => {
       try {
         const s = await getSyncStatus(steamId)
+        // Always update last_sync_at if available (shows real-time updates)
+        if (s.last_sync_at) setLastSyncAt(s.last_sync_at)
+        
         if (s.status === "complete" || s.status === "recently_synced") {
           stopPolling()
-          if (s.last_sync_at) setLastSyncAt(s.last_sync_at)
           await loadLibrary()
         } else if (s.status === "syncing") {
           setSyncMessage(
@@ -247,6 +249,10 @@ export default function LibraryPage() {
         ? prev.filter((g) => g.id !== updated.id)
         : prev.map((g) => (g.id === updated.id ? updated : g))
     )
+    // Also update selectedGame if it's the same game (for modal display)
+    if (selectedGame?.id === updated.id) {
+      setSelectedGame(updated)
+    }
   }
 
   // ── Render ────────────────────────────────────────────────────────────────
