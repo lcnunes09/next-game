@@ -358,6 +358,7 @@ export interface UserProfile {
   questionnaire_responses: string | null
   taste_description: string | null
   questionnaire_completed_at: string | null
+  exploration_preference: number
   created_at: string
   updated_at: string
 }

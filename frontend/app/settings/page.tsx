@@ -230,6 +230,10 @@ export default function SettingsPage() {
   const [tasteDescription, setTasteDescription] = useState("")
   const [savingTaste, setSavingTaste] = useState(false)
   const [showQuestionnaireView, setShowQuestionnaireView] = useState(false)
+  
+  // Phase 3: Exploration preference state
+  const [explorationPreference, setExplorationPreference] = useState(50) // 0-100, maps to 0.0-1.0
+  const [savingExploration, setSavingExploration] = useState(false)
   const [editingQuestionnaire, setEditingQuestionnaire] = useState(false)
   const [questions, setQuestions] = useState<QuestionnaireQuestion[]>([])
   const [questionnaireResponses, setQuestionnaireResponses] = useState<Record<string, string | number | string[]>>({})
@@ -242,6 +246,7 @@ export default function SettingsPage() {
         getProfile(s.steamId).then(profile => {
           setUserProfile(profile)
           setTasteDescription(profile.taste_description || "")
+          setExplorationPreference(Math.round((profile.exploration_preference || 0.5) * 100))
           
           // Parse questionnaire responses if they exist
           if (profile.questionnaire_responses) {
@@ -394,6 +399,20 @@ export default function SettingsPage() {
       alert("Failed to save. Please try again.")
     } finally {
       setSavingTaste(false)
+    }
+  }
+
+  async function handleSaveExploration(value: number) {
+    if (!session) return
+    setSavingExploration(true)
+    try {
+      const updated = await updateProfile(session.steamId, { exploration_preference: value / 100 })
+      setUserProfile(updated)
+    } catch (error) {
+      console.error("Failed to save exploration preference:", error)
+      alert("Failed to save. Please try again.")
+    } finally {
+      setSavingExploration(false)
     }
   }
 
@@ -757,6 +776,65 @@ export default function SettingsPage() {
                         </Button>
                       </div>
                     )}
+                  </div>
+
+                  {/* Exploration Preference */}
+                  <div className="space-y-3">
+                    <h3 className="text-xs font-medium text-text-muted uppercase tracking-wide">
+                      Recommendation Diversity
+                    </h3>
+                    <p className="text-xs text-text-muted">
+                      Control the balance between familiar picks and diverse discoveries.
+                    </p>
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-text-muted">More Diverse</span>
+                        <span className="text-text-primary font-medium">{explorationPreference}%</span>
+                        <span className="text-text-muted">More Relevant</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="5"
+                        value={explorationPreference}
+                        onChange={(e) => {
+                          const value = parseInt(e.target.value)
+                          setExplorationPreference(value)
+                        }}
+                        onMouseUp={(e) => {
+                          const value = parseInt((e.target as HTMLInputElement).value)
+                          handleSaveExploration(value)
+                        }}
+                        onTouchEnd={(e) => {
+                          const value = parseInt((e.target as HTMLInputElement).value)
+                          handleSaveExploration(value)
+                        }}
+                        disabled={savingExploration}
+                        className="w-full h-2 bg-bg-base rounded-lg appearance-none cursor-pointer
+                          [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 
+                          [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-purple-500 
+                          [&::-webkit-slider-thumb]:cursor-pointer [&::-webkit-slider-thumb]:transition-all
+                          [&::-webkit-slider-thumb]:hover:bg-purple-400 [&::-webkit-slider-thumb]:hover:scale-110
+                          [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full 
+                          [&::-moz-range-thumb]:bg-purple-500 [&::-moz-range-thumb]:border-0 
+                          [&::-moz-range-thumb]:cursor-pointer [&::-moz-range-thumb]:transition-all
+                          [&::-moz-range-thumb]:hover:bg-purple-400 [&::-moz-range-thumb]:hover:scale-110
+                          disabled:opacity-50 disabled:cursor-not-allowed"
+                      />
+                      <div className="flex items-start gap-2 text-xs text-text-muted bg-bg-base border border-bg-border rounded-lg p-3">
+                        <Brain className="h-4 w-4 shrink-0 mt-0.5 text-purple-400" />
+                        <p>
+                          {explorationPreference < 33 ? (
+                            <span>Prioritizing <strong className="text-text-primary">diverse</strong> recommendations — expect more hidden gems and genre variety.</span>
+                          ) : explorationPreference > 66 ? (
+                            <span>Prioritizing <strong className="text-text-primary">relevant</strong> recommendations — expect picks closely matching your taste.</span>
+                          ) : (
+                            <span>Balanced mode — mixing familiar favorites with new discoveries.</span>
+                          )}
+                        </p>
+                      </div>
+                    </div>
                   </div>
                 </div>
               ) : (
