@@ -62,10 +62,15 @@ async def fetch_owned_games(steam_id: str) -> list[dict]:
         recent_games = data.get("response", {}).get("games", [])
         
         # Merge recent games into owned games (avoid duplicates)
+        # Note: GetRecentlyPlayedGames doesn't include rtime_last_played,
+        # but we can infer these were played recently. Mark with a flag
+        # so sync logic can set last_played to current time.
         owned_appids = {g["appid"] for g in owned_games}
         for game in recent_games:
             if game["appid"] not in owned_appids:
                 # Add missing game from recent played
+                # Add marker to indicate this came from recently played API
+                game["_from_recent_api"] = True
                 owned_games.append(game)
                 owned_appids.add(game["appid"])
     except Exception:
@@ -193,6 +198,10 @@ def upsert_user_game(db: Session, user: User, game: Game, steam_game: dict, achi
     rtime = steam_game.get("rtime_last_played")
     if rtime:
         ug.last_played = datetime.utcfromtimestamp(rtime)
+    elif steam_game.get("_from_recent_api"):
+        # Game came from GetRecentlyPlayedGames (no rtime_last_played field)
+        # Set last_played to now since we know it was played recently
+        ug.last_played = datetime.utcnow()
 
     db.commit()
     db.refresh(ug)
