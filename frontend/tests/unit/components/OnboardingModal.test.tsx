@@ -38,8 +38,6 @@ const mockUserGames: UserGame[] = [
       hltb_main: null,
       hltb_extra: null,
       hltb_completionist: null,
-      popularity_score: null,
-      review_sentiment_score: null,
     },
   },
 ]
