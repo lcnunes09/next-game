@@ -170,7 +170,9 @@ async def trigger_sync(steam_id: str, background_tasks: BackgroundTasks, db: Ses
     user = db.query(User).filter(User.steam_id == steam_id).first()
 
     if user and user.last_sync_at:
-        if (datetime.now(timezone.utc) - user.last_sync_at) < timedelta(minutes=5):
+        # Ensure both datetimes are timezone-aware for comparison
+        last_sync = user.last_sync_at if user.last_sync_at.tzinfo else user.last_sync_at.replace(tzinfo=timezone.utc)
+        if (datetime.now(timezone.utc) - last_sync) < timedelta(minutes=5):
             return {"status": "recently_synced", "steam_id": steam_id}
 
     if not user:
