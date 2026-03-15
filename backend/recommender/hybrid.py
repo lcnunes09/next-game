@@ -21,6 +21,7 @@ from recommender.features import (
     build_feature_vector,
 )
 from recommender.logistic_ranker import load_ranker_model, predict_scores
+from recommender.diversity import mmr_rerank
 
 logger = logging.getLogger(__name__)
 
@@ -332,25 +333,55 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
     # Sort by hybrid score
     final_scores.sort(key=lambda x: x[1], reverse=True)
 
-    results = []
-    for gid, hybrid_score, content_score, learned_score in final_scores[:n]:
+    # Get user's exploration preference (λ parameter for MMR)
+    user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    exploration_preference = user_profile.exploration_preference if user_profile else 0.5
+    
+    # Prepare candidates for MMR reranking
+    mmr_candidates = []
+    for gid, hybrid_score, content_score, learned_score in final_scores:
         game = db.query(Game).filter(Game.id == gid).first()
         if game:
-            results.append({
+            mmr_candidates.append({
                 "game_id": gid,
                 "steam_appid": game.steam_appid,
                 "name": game.name,
                 "header_image": game.header_image,
-                "score": round(hybrid_score, 4),
+                "score": hybrid_score,
+                "genres": game.genres or [],
                 "als_score": 0.0,
-                "content_score": round(content_score, 4),
-                "learned_score": round(learned_score, 4),
+                "content_score": content_score,
+                "learned_score": learned_score,
                 "using_learned_ranker": using_learned_ranker,
             })
+    
+    # Apply MMR diversity reranking
+    reranked = mmr_rerank(
+        mmr_candidates,
+        lambda_param=exploration_preference,
+        top_k=n,
+        genre_key="genres",
+        score_key="score",
+    )
+    
+    # Build final results
+    results = []
+    for item in reranked:
+        results.append({
+            "game_id": item["game_id"],
+            "steam_appid": item["steam_appid"],
+            "name": item["name"],
+            "header_image": item["header_image"],
+            "score": round(item["score"], 4),
+            "als_score": 0.0,
+            "content_score": round(item["content_score"], 4),
+            "learned_score": round(item["learned_score"], 4),
+            "using_learned_ranker": item["using_learned_ranker"],
+        })
 
     logger.info(
-        "Generated %d discover recommendations for %s (seeds: %d, candidates: %d, learned_ranker: %s)",
-        len(results), user.steam_id, len(seed_ids_list), len(candidate_ids), using_learned_ranker,
+        "Generated %d discover recommendations for %s (seeds: %d, candidates: %d, learned_ranker: %s, λ=%.2f)",
+        len(results), user.steam_id, len(seed_ids_list), len(candidate_ids), using_learned_ranker, exploration_preference,
     )
     return results
 
@@ -458,26 +489,56 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
     # Sort by hybrid score
     final_scores.sort(key=lambda x: x[1], reverse=True)
     
-    # Build results
-    results = []
-    for gid, hybrid_score, content_score, learned_score in final_scores[:n]:
+    # Get user's exploration preference (λ parameter for MMR)
+    user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    exploration_preference = user_profile.exploration_preference if user_profile else 0.5
+    
+    # Prepare candidates for MMR reranking
+    mmr_candidates = []
+    for gid, hybrid_score, content_score, learned_score in final_scores:
         game = db.query(Game).filter(Game.id == gid).first()
         if game:
-            results.append({
+            mmr_candidates.append({
                 "game_id": gid,
                 "steam_appid": game.steam_appid,
                 "name": game.name,
                 "header_image": game.header_image,
-                "score": round(hybrid_score, 4),
+                "score": hybrid_score,
+                "genres": game.genres or [],
                 "als_score": 0.0,
-                "content_score": round(content_score, 4),
-                "learned_score": round(learned_score, 4),
+                "content_score": content_score,
+                "learned_score": learned_score,
                 "using_learned_ranker": using_learned_ranker,
             })
+    
+    # Apply MMR diversity reranking
+    # λ = exploration_preference (0.0 = pure diversity, 1.0 = pure relevance)
+    reranked = mmr_rerank(
+        mmr_candidates,
+        lambda_param=exploration_preference,
+        top_k=n,
+        genre_key="genres",
+        score_key="score",
+    )
+    
+    # Build final results
+    results = []
+    for item in reranked:
+        results.append({
+            "game_id": item["game_id"],
+            "steam_appid": item["steam_appid"],
+            "name": item["name"],
+            "header_image": item["header_image"],
+            "score": round(item["score"], 4),
+            "als_score": 0.0,
+            "content_score": round(item["content_score"], 4),
+            "learned_score": round(item["learned_score"], 4),
+            "using_learned_ranker": item["using_learned_ranker"],
+        })
 
     logger.info(
-        "Generated %d recommendations for %s (seeds: %d, candidates: %d, learned_ranker: %s)",
-        len(results), user.steam_id, len(seed_ids_list), len(candidate_ids), using_learned_ranker,
+        "Generated %d recommendations for %s (seeds: %d, candidates: %d, learned_ranker: %s, λ=%.2f)",
+        len(results), user.steam_id, len(seed_ids_list), len(candidate_ids), using_learned_ranker, exploration_preference,
     )
     return results
 
