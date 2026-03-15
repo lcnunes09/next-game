@@ -24,6 +24,14 @@ STEAM_API_BASE = "https://api.steampowered.com"
 
 
 async def fetch_owned_games(steam_id: str) -> list[dict]:
+    """
+    Fetch owned games from Steam API.
+    
+    Note: Steam's GetOwnedGames API has a known bug where some games
+    (especially newer titles) are not returned even though the user owns them.
+    We supplement this with GetRecentlyPlayedGames to catch missing games.
+    """
+    # Get owned games (primary source)
     url = f"{STEAM_API_BASE}/IPlayerService/GetOwnedGames/v0001/"
     params = {
         "key": settings.steam_api_key,
@@ -36,7 +44,35 @@ async def fetch_owned_games(steam_id: str) -> list[dict]:
         resp = await client.get(url, params=params)
         resp.raise_for_status()
         data = resp.json()
-    return data.get("response", {}).get("games", [])
+    owned_games = data.get("response", {}).get("games", [])
+    
+    # Get recently played games (catches games missing from GetOwnedGames)
+    recent_url = f"{STEAM_API_BASE}/IPlayerService/GetRecentlyPlayedGames/v0001/"
+    recent_params = {
+        "key": settings.steam_api_key,
+        "steamid": steam_id,
+        "count": 50,  # Get up to 50 recent games
+        "format": "json",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.get(recent_url, params=recent_params)
+            resp.raise_for_status()
+            data = resp.json()
+        recent_games = data.get("response", {}).get("games", [])
+        
+        # Merge recent games into owned games (avoid duplicates)
+        owned_appids = {g["appid"] for g in owned_games}
+        for game in recent_games:
+            if game["appid"] not in owned_appids:
+                # Add missing game from recent played
+                owned_games.append(game)
+                owned_appids.add(game["appid"])
+    except Exception:
+        # If recently played fails, continue with just owned games
+        pass
+    
+    return owned_games
 
 
 async def fetch_player_summary(steam_id: str) -> Optional[dict]:
