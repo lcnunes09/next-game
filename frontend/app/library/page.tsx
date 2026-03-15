@@ -181,6 +181,9 @@ export default function LibraryPage() {
         
         if (s.status === "complete" || s.status === "recently_synced") {
           stopPolling()
+          // Fetch final sync status to get the latest timestamp
+          const finalStatus = await getSyncStatus(steamId)
+          if (finalStatus.last_sync_at) setLastSyncAt(finalStatus.last_sync_at)
           await loadLibrary()
         } else if (s.status === "syncing") {
           setSyncMessage(
