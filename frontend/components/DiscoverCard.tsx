@@ -81,18 +81,6 @@ export function DiscoverCard({
   const headerImage = item.header_image ?? game?.header_image
   const steamAppid = item.steam_appid ?? game?.steam_appid ?? null
   const igdbId = game?.igdb_id ?? null
-  
-  // Debug logging for learned ranker fields
-  if (index === 0) {
-    console.log("[DiscoverCard] First discover item data:", {
-      name: displayName,
-      using_learned_ranker: item.using_learned_ranker,
-      learned_score: item.learned_score,
-      content_score: item.content_score,
-      score: item.score,
-    })
-  }
-
   async function loadExplanation(forceRefresh = false) {
     if (explanation && !forceRefresh) {
       setExpanded((v) => !v)

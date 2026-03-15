@@ -57,17 +57,6 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
   const game = rec.game
   const matchPct = scoreToPercent(rec.score)
   
-  // Debug logging for learned ranker fields
-  if (index === 0) {
-    console.log("[RecommendationCard] First recommendation data:", {
-      name: rec.name,
-      using_learned_ranker: rec.using_learned_ranker,
-      learned_score: rec.learned_score,
-      content_score: rec.content_score,
-      score: rec.score,
-    })
-  }
-
   async function loadExplanation(forceRefresh = false) {
     if (explanation && !forceRefresh) {
       setExpanded((v) => !v)
