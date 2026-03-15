@@ -33,6 +33,7 @@ const mockItem: DiscoverItem = {
   learned_score: null,
   using_learned_ranker: null,
   diversity_badge: null,
+  diversity_score: null,
 }
 
 const mockItemNoSteam: DiscoverItem = {

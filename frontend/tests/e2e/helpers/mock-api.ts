@@ -71,6 +71,10 @@ function mockRecommendation(overrides: Partial<Recommendation> = {}): Recommenda
     score: 0.91,
     als_score: 0.0,
     content_score: 0.91,
+    learned_score: null,
+    using_learned_ranker: null,
+    diversity_badge: null,
+    diversity_score: null,
     explanation_text: "Based on your love of challenging action games, Hades is a perfect fit.",
     generated_at: "2026-01-01T00:00:00Z",
     game: mockGame({

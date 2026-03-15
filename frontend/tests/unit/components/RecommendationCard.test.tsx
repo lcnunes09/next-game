@@ -42,6 +42,7 @@ function makeRec(overrides: Partial<Recommendation> = {}): Recommendation {
     learned_score: null,
     using_learned_ranker: null,
     diversity_badge: null,
+    diversity_score: null,
     explanation_text: null,
     generated_at: "2026-01-01T00:00:00Z",
     game: {

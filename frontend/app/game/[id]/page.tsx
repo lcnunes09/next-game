@@ -60,7 +60,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ id: strin
               ) : (
                 <div className="absolute inset-0 bg-gradient-radial from-purple-900/30 to-bg-card" />
               )}
-              <div className="absolute inset-0 bg-gradient-to-t from-bg-base to-transparent" />
+              <div className="absolute inset-0 bg-linear-to-t from-bg-base to-transparent" />
               <div className="absolute bottom-4 left-4">
                 <Badge variant={userGame.status as "played" | "playing" | "backlog"}>
                   {getStatusLabel(userGame.status)}
@@ -112,7 +112,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ id: strin
                   { icon: Calendar, label: "Released", value: game.release_year?.toString() ?? "—", color: "" },
                 ].map(({ icon: Icon, label, value, color }) => (
                   <div key={label} className="flex items-center gap-3 rounded-lg bg-bg-card border border-bg-border p-3">
-                    <Icon className={`h-4 w-4 flex-shrink-0 ${color === "green" ? "text-green-400" : color === "yellow" ? "text-yellow-400" : "text-text-muted"}`} />
+                    <Icon className={`h-4 w-4 shrink-0 ${color === "green" ? "text-green-400" : color === "yellow" ? "text-yellow-400" : "text-text-muted"}`} />
                     <div>
                       <p className="text-xs text-text-muted">{label}</p>
                       <p className="text-sm text-text-primary">{value}</p>
