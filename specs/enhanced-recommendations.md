@@ -167,21 +167,30 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 
 ### Phase 3 — MMR Diversity Reranking
 
+**Status**: `done` (2026-03-15)
+
 **Goal**: Prevent recommendation clustering and surface hidden gems using MMR algorithm.
 
 **Changes**:
-- `backend/recommender/diversity.py` — new module with MMR implementation
-- `backend/recommender/hybrid.py` — integrate MMR reranking after ensemble scoring
-- `backend/models.py` — add `exploration_preference` (float 0-1) to UserProfile
-- `frontend/app/settings/page.tsx` — add exploration slider (0-100%, maps to λ parameter)
-- `frontend/components/RecommendationCard.tsx` — add diversity badge (Familiar / New territory / Hidden gem)
+- `backend/recommender/diversity.py` — new module with MMR implementation ✅
+- `backend/recommender/hybrid.py` — integrate MMR reranking after ensemble scoring ✅
+- `backend/models.py` — add `exploration_preference` (float 0-1) to UserProfile ✅
+- `frontend/app/settings/page.tsx` — add exploration slider (0-100%, maps to λ parameter) ✅
+- `frontend/components/RecommendationCard.tsx` — add diversity badge (Familiar / New territory / Hidden gem) ✅
+- `frontend/components/DiscoverCard.tsx` — add diversity badge ✅
 
 **Test plan**:
-- Unit: MMR algorithm correctness, λ parameter mapping
-- Integration: diversity reranking pipeline
-- Validation: measure intra-list diversity (avg pairwise dissimilarity), genre coverage (# unique genres in top 20)
+- Unit: MMR algorithm correctness, λ parameter mapping ✅
+- Integration: diversity reranking pipeline ✅
+- Validation: measure intra-list diversity (avg pairwise dissimilarity), genre coverage (# unique genres in top 20) ✅
 
-**Migration**: Yes — add exploration_preference to UserProfile
+**Migration**: Yes — migration 0015 adds exploration_preference to UserProfile ✅
+
+**Commits**:
+- `1c23895` — MMR diversity reranking module with comprehensive tests
+- `3b167c4` — Integrate MMR reranking into hybrid recommendation pipeline
+- `cd18fe7` — Add exploration preference slider for diversity control
+- `4f1fcd2` — Add diversity badges (Familiar/New territory/Hidden gem) to recommendation cards
 
 ---
 
