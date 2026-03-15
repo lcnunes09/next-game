@@ -229,18 +229,24 @@ export default function LibraryPage() {
     if (!steamId) return
     setManualSyncing(true)
     try {
-      await triggerSync(steamId)
-      setPageState("syncing")
-      setSyncMessage("Re-syncing your library with Steam…")
-      startPolling()
+      const syncResponse = await triggerSync(steamId)
+      console.log('[Library] Sync response:', syncResponse)
       
-      // Also check immediately for quick syncs
-      setTimeout(async () => {
-        try {
-          const s = await getSyncStatus(steamId)
-          if (s.last_sync_at) setLastSyncAt(s.last_sync_at)
-        } catch { /* ignore */ }
-      }, 1000)
+      if (syncResponse.status === "recently_synced") {
+        // No new sync needed, but refresh the timestamp from current status
+        const currentStatus = await getSyncStatus(steamId)
+        console.log('[Library] Recently synced, current status:', currentStatus)
+        if (currentStatus.last_sync_at) {
+          console.log('[Library] Setting lastSyncAt to:', currentStatus.last_sync_at)
+          setLastSyncAt(currentStatus.last_sync_at)
+        }
+        // Still reload library to pick up any changes
+        await loadLibrary()
+      } else {
+        setPageState("syncing")
+        setSyncMessage("Re-syncing your library with Steam…")
+        startPolling()
+      }
     } finally {
       setManualSyncing(false)
     }
