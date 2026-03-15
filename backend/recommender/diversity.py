@@ -1,5 +1,5 @@
 """
-Diversity reranking using Maximal Marginal Relevance (MMR).
+Diversity reranking using Maximal Marginal Relevance (MMR) and semantic similarity.
 
 MMR balances relevance and diversity by iteratively selecting items that are:
 1. Highly relevant to the user (high base score)
@@ -13,12 +13,16 @@ The λ (lambda) parameter controls the trade-off:
 Formula:
 MMR = λ * relevance_score - (1 - λ) * max_similarity_to_selected
 
+Diversity badges use semantic embeddings (sentence-transformers) instead of
+naive string matching to understand relationships between genres/themes.
+
 References:
 - Carbonell & Goldstein (1998): "The Use of MMR, Diversity-Based Reranking for Reordering Documents and Producing Summaries"
 - https://www.cs.cmu.edu/~jgc/publication/The_Use_MMR_Diversity_Based_LTMIR_1998.pdf
 """
 import logging
-from typing import Any
+import numpy as np
+from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +162,75 @@ def mmr_rerank(
     )
     
     return reranked
+
+
+def cosine_similarity_vectors(vec_a: np.ndarray, vec_b: np.ndarray) -> float:
+    """
+    Compute cosine similarity between two vectors.
+    
+    Args:
+        vec_a: First vector (numpy array)
+        vec_b: Second vector (numpy array)
+    
+    Returns:
+        Cosine similarity (0.0 to 1.0)
+    """
+    dot_product = np.dot(vec_a, vec_b)
+    norm_a = np.linalg.norm(vec_a)
+    norm_b = np.linalg.norm(vec_b)
+    
+    if norm_a == 0 or norm_b == 0:
+        return 0.0
+    
+    return float(dot_product / (norm_a * norm_b))
+
+
+def calculate_diversity_badge_semantic(
+    candidate_embedding: Optional[np.ndarray],
+    user_taste_embedding: Optional[np.ndarray],
+    similarity_threshold_familiar: float = 0.6,
+    similarity_threshold_new: float = 0.3,
+) -> tuple[str, Optional[float]]:
+    """
+    Assign diversity badge using semantic embeddings.
+    
+    Uses cosine similarity between game metadata embedding and user taste profile embedding.
+    This understands semantic relationships (e.g., "Roguelike" ≈ "Procedural generation").
+    
+    Args:
+        candidate_embedding: 384-dim game metadata embedding (or None if not embedded)
+        user_taste_embedding: 384-dim user taste profile embedding (or None if no played games)
+        similarity_threshold_familiar: Cosine >= this → "Familiar" (default 0.6)
+        similarity_threshold_new: Cosine <= this → "Hidden gem" (default 0.3)
+    
+    Returns:
+        (badge, similarity_score) where badge is one of:
+        - "Familiar": High semantic similarity (>= 0.6)
+        - "New territory": Moderate similarity (0.3-0.6)
+        - "Hidden gem": Low similarity (< 0.3)
+        - "Insufficient data": Missing embeddings
+        
+        similarity_score is None if embeddings are missing.
+    """
+    if candidate_embedding is None or user_taste_embedding is None:
+        return ("Insufficient data", None)
+    
+    similarity = cosine_similarity_vectors(candidate_embedding, user_taste_embedding)
+    
+    if similarity >= similarity_threshold_familiar:
+        badge = "Familiar"
+    elif similarity >= similarity_threshold_new:
+        badge = "New territory"
+    else:
+        badge = "Hidden gem"
+    
+    logger.debug(
+        "Semantic badge calculation: similarity=%.3f → %s",
+        similarity,
+        badge,
+    )
+    
+    return (badge, similarity)
 
 
 def calculate_diversity_badge(

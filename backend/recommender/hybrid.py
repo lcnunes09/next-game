@@ -21,7 +21,9 @@ from recommender.features import (
     build_feature_vector,
 )
 from recommender.logistic_ranker import load_ranker_model, predict_scores
-from recommender.diversity import mmr_rerank, calculate_diversity_badge
+from recommender.diversity import mmr_rerank, calculate_diversity_badge_semantic
+from services.embeddings import embed_text
+from services.game_embeddings import get_game_embedding, embed_game_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +129,27 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
     top_themes = sorted(theme_prefs.items(), key=lambda x: x[1], reverse=True)[:10]
     top_themes_list = [theme for theme, _ in top_themes]
     
+    # Build and embed user taste profile for semantic similarity
+    taste_text_parts = []
+    if top_genres_list:
+        taste_text_parts.append(" ".join(top_genres_list))
+    if top_themes_list:
+        taste_text_parts.append(" ".join(top_themes_list))
+    
+    taste_embedding = None
+    if taste_text_parts:
+        taste_text = " ".join(taste_text_parts)
+        try:
+            taste_embedding = embed_text(taste_text)
+            logger.info(
+                "User %s taste profile embedded: %d genres, %d themes → 384-dim vector",
+                user.steam_id,
+                len(top_genres_list),
+                len(top_themes_list),
+            )
+        except Exception as e:
+            logger.warning("Failed to embed user taste profile for %s: %s", user.steam_id, e)
+    
     logger.info(
         "User %s top genres: %s, top themes: %s (from %d played games)",
         user.steam_id,
@@ -144,6 +167,7 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
         "theme_prefs": theme_prefs,
         "top_genres": top_genres_list,
         "top_themes": top_themes_list,
+        "taste_embedding": taste_embedding,  # NEW - for semantic similarity
         "questionnaire_responses": questionnaire_responses,
     }
 
@@ -383,35 +407,40 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
         score_key="score",
     )
     
-    # Extract user's top genres and themes for diversity badge calculation
-    user_top_genres = user_profile_dict.get("top_genres", [])
-    user_top_themes = user_profile_dict.get("top_themes", [])
+    # Extract user's taste embedding for semantic diversity badges
+    user_taste_embedding = user_profile_dict.get("taste_embedding")
     
     logger.info(
-        "Generating diversity badges (discover) for user %s: λ=%.2f, user_top_genres=%s, user_top_themes=%s",
+        "Generating semantic diversity badges (discover) for user %s: λ=%.2f, has_taste_embedding=%s",
         user.steam_id,
         exploration_preference,
-        user_top_genres[:5],
-        user_top_themes[:5],
+        user_taste_embedding is not None,
     )
     
-    # Build final results with diversity badges
+    # Build final results with semantic diversity badges
     results = []
     for idx, item in enumerate(reranked):
-        diversity_badge = calculate_diversity_badge(
-            candidate_genres=item["genres"],
-            candidate_themes=item.get("themes", []),
-            user_top_genres=user_top_genres,
-            user_top_themes=user_top_themes,
+        game = db.query(Game).filter(Game.id == item["game_id"]).first()
+        
+        # Get or create game embedding
+        candidate_embedding = get_game_embedding(game) if game else None
+        if candidate_embedding is None and game:
+            # Try to embed on-the-fly (don't save to avoid transaction issues during generation)
+            candidate_embedding = embed_game_metadata(game)
+        
+        diversity_badge, diversity_score = calculate_diversity_badge_semantic(
+            candidate_embedding,
+            user_taste_embedding,
         )
+        
         if idx == 0:
             logger.info(
-                "First discover recommendation: game='%s', genres=%s, themes=%s, badge='%s'",
+                "First discover recommendation: game='%s', badge='%s', score=%.3f",
                 item["name"],
-                item["genres"],
-                item.get("themes", []),
                 diversity_badge,
+                diversity_score if diversity_score is not None else 0.0,
             )
+        
         results.append({
             "game_id": item["game_id"],
             "steam_appid": item["steam_appid"],
@@ -423,6 +452,7 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
             "learned_score": round(item["learned_score"], 4),
             "using_learned_ranker": item["using_learned_ranker"],
             "diversity_badge": diversity_badge,
+            "diversity_score": round(diversity_score, 4) if diversity_score is not None else None,
         })
 
     logger.info(
@@ -568,35 +598,40 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
         score_key="score",
     )
     
-    # Extract user's top genres and themes for diversity badge calculation
-    user_top_genres = user_profile_dict.get("top_genres", [])
-    user_top_themes = user_profile_dict.get("top_themes", [])
+    # Extract user's taste embedding for semantic diversity badges
+    user_taste_embedding = user_profile_dict.get("taste_embedding")
     
     logger.info(
-        "Generating diversity badges for user %s: λ=%.2f, user_top_genres=%s, user_top_themes=%s",
+        "Generating semantic diversity badges for user %s: λ=%.2f, has_taste_embedding=%s",
         user.steam_id,
         exploration_preference,
-        user_top_genres[:5],
-        user_top_themes[:5],
+        user_taste_embedding is not None,
     )
     
-    # Build final results with diversity badges
+    # Build final results with semantic diversity badges
     results = []
     for idx, item in enumerate(reranked):
-        diversity_badge = calculate_diversity_badge(
-            candidate_genres=item["genres"],
-            candidate_themes=item.get("themes", []),
-            user_top_genres=user_top_genres,
-            user_top_themes=user_top_themes,
+        game = db.query(Game).filter(Game.id == item["game_id"]).first()
+        
+        # Get or create game embedding
+        candidate_embedding = get_game_embedding(game) if game else None
+        if candidate_embedding is None and game:
+            # Try to embed on-the-fly (don't save to avoid transaction issues during generation)
+            candidate_embedding = embed_game_metadata(game)
+        
+        diversity_badge, diversity_score = calculate_diversity_badge_semantic(
+            candidate_embedding,
+            user_taste_embedding,
         )
+        
         if idx == 0:
             logger.info(
-                "First recommendation: game='%s', genres=%s, themes=%s, badge='%s'",
+                "First recommendation: game='%s', badge='%s', score=%.3f",
                 item["name"],
-                item["genres"],
-                item.get("themes", []),
                 diversity_badge,
+                diversity_score if diversity_score is not None else 0.0,
             )
+        
         results.append({
             "game_id": item["game_id"],
             "steam_appid": item["steam_appid"],
@@ -608,6 +643,7 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
             "learned_score": round(item["learned_score"], 4),
             "using_learned_ranker": item["using_learned_ranker"],
             "diversity_badge": diversity_badge,
+            "diversity_score": round(diversity_score, 4) if diversity_score is not None else None,
         })
 
     logger.info(
@@ -634,6 +670,7 @@ def save_recommendations(user: User, db: Session, recs: list[dict]):
             learned_score=rec.get("learned_score"),
             using_learned_ranker=rec.get("using_learned_ranker", False),
             diversity_badge=rec.get("diversity_badge"),
+            diversity_score=rec.get("diversity_score"),
             generated_at=datetime.now(timezone.utc),
         )
         db.add(r)

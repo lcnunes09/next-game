@@ -66,6 +66,11 @@ class Game(Base):
     steam_tags = Column(ARRAY(String), nullable=True)
     popularity_score = Column(Float, nullable=True)
     review_sentiment_score = Column(Float, nullable=True)
+    
+    # Semantic embeddings for similarity matching (Phase 3.5)
+    metadata_embedding = Column(LargeBinary, nullable=True)  # 384-dim float32 vector
+    metadata_embedding_version = Column(String(20), nullable=True)  # e.g., "v1_minilm"
+    metadata_embedded_at = Column(DateTime, nullable=True)
 
     user_games = relationship("UserGame", back_populates="game")
     recommendations = relationship("Recommendation", back_populates="game")
@@ -165,6 +170,7 @@ class Recommendation(Base):
     learned_score = Column(Float, nullable=True)
     using_learned_ranker = Column(Boolean, default=False)
     diversity_badge = Column(String(50), nullable=True)
+    diversity_score = Column(Float, nullable=True)  # Semantic similarity score (0-1)
     explanation_text = Column(Text, nullable=True)
     generated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 

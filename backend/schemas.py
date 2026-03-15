@@ -88,6 +88,7 @@ class RecommendationRead(BaseModel):
     learned_score: Optional[float] = None
     using_learned_ranker: Optional[bool] = None
     diversity_badge: Optional[str] = None
+    diversity_score: Optional[float] = None  # Semantic similarity score (0-1)
     explanation_text: Optional[str] = None
     generated_at: datetime
     game: Optional[GameRead] = None
@@ -106,6 +107,7 @@ class DiscoverItemRead(BaseModel):
     learned_score: Optional[float] = None
     using_learned_ranker: Optional[bool] = None
     diversity_badge: Optional[str] = None
+    diversity_score: Optional[float] = None  # Semantic similarity score (0-1)
     game: Optional[GameRead] = None
 
 
