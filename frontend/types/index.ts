@@ -54,6 +54,7 @@ export interface Recommendation {
   learned_score: number | null
   using_learned_ranker: boolean | null
   diversity_badge: string | null
+  diversity_score: number | null  // Semantic similarity score (0-1)
   explanation_text: string | null
   generated_at: string
   game: Game | null
@@ -110,6 +111,7 @@ export interface DiscoverItem {
   learned_score: number | null
   using_learned_ranker: boolean | null
   diversity_badge: string | null
+  diversity_score: number | null  // Semantic similarity score (0-1)
   game?: Game | null
 }
 

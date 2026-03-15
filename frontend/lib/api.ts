@@ -133,6 +133,23 @@ export function getRefreshStatus(steamId: string): Promise<{ running: boolean; i
   return apiFetch<{ running: boolean; igdb_enriched: number; igdb_total: number }>(`/api/recommendations/${steamId}/refresh-status`)
 }
 
+export interface EmbeddingStats {
+  library: {
+    total: number
+    embedded: number
+    coverage: number
+  }
+  recommendations: {
+    total: number
+    embedded: number
+    coverage: number
+  }
+}
+
+export function getEmbeddingStats(steamId: string): Promise<EmbeddingStats> {
+  return apiFetch<EmbeddingStats>(`/api/recommendations/${steamId}/embedding-stats`)
+}
+
 export function getExplanation(
   steamId: string,
   appId: number,

@@ -212,17 +212,20 @@ export function DiscoverCard({
                   "rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide",
                   item.diversity_badge === "Familiar" && "bg-blue-500/10 text-blue-400 border border-blue-500/20",
                   item.diversity_badge === "New territory" && "bg-purple-500/10 text-purple-400 border border-purple-500/20",
-                  item.diversity_badge === "Hidden gem" && "bg-amber-500/10 text-amber-400 border border-amber-500/20"
+                  item.diversity_badge === "Hidden gem" && "bg-amber-500/10 text-amber-400 border border-amber-500/20",
+                  item.diversity_badge === "Insufficient data" && "bg-gray-500/10 text-gray-400 border border-gray-500/20"
                 )}
                 title={
-                  item.diversity_badge === "Familiar"
-                    ? "Similar to your most-played genres"
+                  item.diversity_badge === "Insufficient data"
+                    ? "Not enough metadata to calculate similarity. Add genres, themes, or Steam tags."
+                    : item.diversity_badge === "Familiar"
+                    ? `High semantic similarity${item.diversity_score !== null ? ` (${(item.diversity_score * 100).toFixed(0)}%)` : ''} — matches your taste profile`
                     : item.diversity_badge === "New territory"
-                    ? "Moderate overlap with your taste"
-                    : "Low overlap — a serendipitous pick"
+                    ? `Moderate similarity${item.diversity_score !== null ? ` (${(item.diversity_score * 100).toFixed(0)}%)` : ''} — balances familiarity with exploration`
+                    : `Low similarity${item.diversity_score !== null ? ` (${(item.diversity_score * 100).toFixed(0)}%)` : ''} — a serendipitous discovery`
                 }
               >
-                {item.diversity_badge}
+                {item.diversity_badge === "Insufficient data" ? "?" : item.diversity_badge}
               </span>
             )}
           </div>

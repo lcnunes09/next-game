@@ -68,6 +68,7 @@ def sync_library_task(self, steam_id: str = None):
         result = {"synced": len(games_raw), "steam_id": target_steam_id}
         enrich_reviews_task.delay()
         enrich_steam_features_task.delay()  # Fetch Steam tags for library games
+        embed_game_metadata_task.delay()  # Embed game metadata for semantic similarity
         return result
     except Exception as exc:
         raise self.retry(exc=exc, countdown=60)
@@ -161,6 +162,71 @@ def enrich_steam_features_task(self):
                 db.rollback()
         
         return {"enriched": enriched_count, "library": len(library_games), "catalog": len(games_to_enrich) - len(library_games)}
+    except Exception as exc:
+        raise self.retry(exc=exc, countdown=300)  # Retry after 5 minutes
+    finally:
+        db.close()
+
+
+@celery_app.task(name="tasks.sync_tasks.embed_game_metadata_task", bind=True, max_retries=3)
+def embed_game_metadata_task(self):
+    """
+    Embed game metadata for semantic similarity matching.
+    Prioritizes library games, then recommended games, then catalog.
+    Skips games with insufficient data (<3 words of metadata).
+    """
+    from database import SessionLocal
+    from models import Game, UserGame, Recommendation
+    from services.game_embeddings import enrich_game_embedding
+    import time
+
+    db = SessionLocal()
+    try:
+        # Priority 1: Library games (games the user owns/played)
+        library_games = (
+            db.query(Game)
+            .join(UserGame, UserGame.game_id == Game.id)
+            .filter(Game.metadata_embedding.is_(None))
+            .distinct()
+            .limit(50)
+            .all()
+        )
+        
+        # Priority 2: Recently recommended games
+        if len(library_games) < 50:
+            rec_games = (
+                db.query(Game)
+                .join(Recommendation, Recommendation.game_id == Game.id)
+                .filter(Game.metadata_embedding.is_(None))
+                .distinct()
+                .limit(50 - len(library_games))
+                .all()
+            )
+            games_to_embed = library_games + rec_games
+        else:
+            games_to_embed = library_games
+        
+        success_count = 0
+        insufficient_data_count = 0
+        
+        for game in games_to_embed:
+            if enrich_game_embedding(game, db):
+                success_count += 1
+            else:
+                insufficient_data_count += 1
+                logger.info(
+                    "Game '%s' (appid %s) has insufficient metadata for embedding (needs genres/themes/tags)",
+                    game.name,
+                    game.steam_appid,
+                )
+            time.sleep(0.1)  # Rate limit to avoid overwhelming the embedding service
+        
+        return {
+            "embedded": success_count,
+            "insufficient_data": insufficient_data_count,
+            "library": len(library_games),
+            "catalog": len(games_to_embed) - len(library_games),
+        }
     except Exception as exc:
         raise self.retry(exc=exc, countdown=300)  # Retry after 5 minutes
     finally:

@@ -2,11 +2,14 @@
 Unit tests for recommender/diversity.py
 """
 import pytest
+import numpy as np
 from recommender.diversity import (
     jaccard_similarity,
     compute_genre_similarity,
     mmr_rerank,
     calculate_diversity_badge,
+    calculate_diversity_badge_semantic,
+    cosine_similarity_vectors,
 )
 
 
@@ -274,3 +277,97 @@ class TestCalculateDiversityBadge:
             similarity_threshold_familiar=0.4, similarity_threshold_new=0.15
         )
         assert badge == "New territory"
+
+
+class TestCosineSimilarityVectors:
+    def test_identical_vectors(self):
+        vec_a = np.array([1.0, 0.0, 0.0])
+        vec_b = np.array([1.0, 0.0, 0.0])
+        assert cosine_similarity_vectors(vec_a, vec_b) == pytest.approx(1.0)
+
+    def test_orthogonal_vectors(self):
+        vec_a = np.array([1.0, 0.0, 0.0])
+        vec_b = np.array([0.0, 1.0, 0.0])
+        assert cosine_similarity_vectors(vec_a, vec_b) == pytest.approx(0.0)
+
+    def test_opposite_vectors(self):
+        vec_a = np.array([1.0, 0.0, 0.0])
+        vec_b = np.array([-1.0, 0.0, 0.0])
+        assert cosine_similarity_vectors(vec_a, vec_b) == pytest.approx(-1.0)
+
+    def test_similar_vectors(self):
+        vec_a = np.array([0.8, 0.6, 0.0])
+        vec_b = np.array([0.9, 0.5, 0.1])
+        similarity = cosine_similarity_vectors(vec_a, vec_b)
+        assert 0.9 < similarity < 1.0  # High similarity
+
+    def test_zero_vector(self):
+        vec_a = np.array([1.0, 0.0, 0.0])
+        vec_b = np.array([0.0, 0.0, 0.0])
+        assert cosine_similarity_vectors(vec_a, vec_b) == 0.0
+
+
+class TestCalculateDiversityBadgeSemantic:
+    def test_familiar_high_similarity(self):
+        # Similar embeddings (cosine ~0.95)
+        candidate = np.array([0.8, 0.6, 0.0])
+        user_taste = np.array([0.9, 0.5, 0.1])
+        badge, score = calculate_diversity_badge_semantic(candidate, user_taste)
+        assert badge == "Familiar"
+        assert score is not None
+        assert score > 0.6
+
+    def test_hidden_gem_low_similarity(self):
+        # Orthogonal embeddings (cosine ~0.0)
+        candidate = np.array([1.0, 0.0, 0.0])
+        user_taste = np.array([0.0, 1.0, 0.0])
+        badge, score = calculate_diversity_badge_semantic(candidate, user_taste)
+        assert badge == "Hidden gem"
+        assert score is not None
+        assert score < 0.3
+
+    def test_new_territory_moderate_similarity(self):
+        # Moderate similarity (cosine ~0.5)
+        candidate = np.array([0.7, 0.7, 0.0])
+        user_taste = np.array([0.7, 0.0, 0.7])
+        badge, score = calculate_diversity_badge_semantic(candidate, user_taste)
+        assert badge == "New territory"
+        assert score is not None
+        assert 0.3 <= score <= 0.6
+
+    def test_insufficient_data_no_candidate_embedding(self):
+        user_taste = np.array([1.0, 0.0, 0.0])
+        badge, score = calculate_diversity_badge_semantic(None, user_taste)
+        assert badge == "Insufficient data"
+        assert score is None
+
+    def test_insufficient_data_no_user_embedding(self):
+        candidate = np.array([1.0, 0.0, 0.0])
+        badge, score = calculate_diversity_badge_semantic(candidate, None)
+        assert badge == "Insufficient data"
+        assert score is None
+
+    def test_insufficient_data_both_none(self):
+        badge, score = calculate_diversity_badge_semantic(None, None)
+        assert badge == "Insufficient data"
+        assert score is None
+
+    def test_threshold_boundary_familiar(self):
+        # Exactly at threshold (0.6)
+        # cos(53.13°) ≈ 0.6
+        candidate = np.array([0.6, 0.8, 0.0])
+        user_taste = np.array([1.0, 0.0, 0.0])
+        badge, score = calculate_diversity_badge_semantic(candidate, user_taste)
+        assert badge == "Familiar"
+        assert score is not None
+        assert score >= 0.6
+
+    def test_threshold_boundary_hidden_gem(self):
+        # Just below threshold (< 0.3)
+        # Use nearly orthogonal vectors
+        candidate = np.array([0.2, 0.98, 0.0])
+        user_taste = np.array([1.0, 0.0, 0.0])
+        badge, score = calculate_diversity_badge_semantic(candidate, user_taste)
+        assert badge == "Hidden gem"
+        assert score is not None
+        assert score < 0.3

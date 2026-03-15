@@ -239,6 +239,45 @@ def refresh_recommendations(
     return {"status": "queued", "steam_id": steam_id}
 
 
+@router.get("/{steam_id}/embedding-stats")
+def get_embedding_stats(steam_id: str, db: Session = Depends(get_db)):
+    """Get embedding coverage statistics for the user's library and recommendations."""
+    user = db.query(User).filter(User.steam_id == steam_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Library games (owned/played)
+    library_total = db.query(Game).join(UserGame, UserGame.game_id == Game.id).filter(UserGame.user_id == user.id).count()
+    library_embedded = (
+        db.query(Game)
+        .join(UserGame, UserGame.game_id == Game.id)
+        .filter(UserGame.user_id == user.id, Game.metadata_embedding.isnot(None))
+        .count()
+    )
+    
+    # Recently recommended games
+    rec_total = db.query(Recommendation).filter(Recommendation.user_id == user.id).count()
+    rec_embedded = (
+        db.query(Recommendation)
+        .join(Game, Recommendation.game_id == Game.id)
+        .filter(Recommendation.user_id == user.id, Game.metadata_embedding.isnot(None))
+        .count()
+    )
+    
+    return {
+        "library": {
+            "total": library_total,
+            "embedded": library_embedded,
+            "coverage": round(library_embedded / library_total * 100, 1) if library_total > 0 else 0.0,
+        },
+        "recommendations": {
+            "total": rec_total,
+            "embedded": rec_embedded,
+            "coverage": round(rec_embedded / rec_total * 100, 1) if rec_total > 0 else 0.0,
+        },
+    }
+
+
 @router.get("/{steam_id}/refresh-status")
 def refresh_status(steam_id: str, db: Session = Depends(get_db)):
     from models import Game

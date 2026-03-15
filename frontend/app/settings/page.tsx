@@ -23,7 +23,7 @@ import {
   expandDataset, getExpandStatus, searchDataset, getDatasetExportUrl,
   triggerEmbed, getEmbedStatus, type EmbedStatus,
   getProfile, updateProfile, type UserProfile, getQuestionnaire, submitQuestionnaire,
-  type QuestionnaireQuestion,
+  type QuestionnaireQuestion, getEmbeddingStats, type EmbeddingStats,
 } from "@/lib/api"
 import type {
   DatasetStats, DatasetPullStatus, ModelStatus, GameSearchResult,
