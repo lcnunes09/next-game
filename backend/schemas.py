@@ -89,6 +89,8 @@ class RecommendationRead(BaseModel):
     using_learned_ranker: Optional[bool] = None
     diversity_badge: Optional[str] = None
     diversity_score: Optional[float] = None  # Semantic similarity score (0-1)
+    strength_score: Optional[float] = None  # Uncalibrated recommendation strength (0-100)
+    strength_factors: Optional[dict[str, str]] = None  # Human-readable factor breakdown
     explanation_text: Optional[str] = None
     generated_at: datetime
     game: Optional[GameRead] = None
@@ -107,6 +109,8 @@ class DiscoverItemRead(BaseModel):
     learned_score: Optional[float] = None
     using_learned_ranker: Optional[bool] = None
     diversity_badge: Optional[str] = None
+    strength_score: Optional[float] = None  # Uncalibrated recommendation strength (0-100)
+    strength_factors: Optional[dict[str, str]] = None  # Human-readable factor breakdown
     diversity_score: Optional[float] = None  # Semantic similarity score (0-1)
     game: Optional[GameRead] = None
 

@@ -209,6 +209,41 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
             )}
           </div>
 
+          {/* Strength row */}
+          {rec.strength_score !== null && rec.strength_score !== undefined && (
+            <div className="flex items-center gap-1.5 text-xs">
+              <Star className="h-3 w-3 text-amber-400 shrink-0" />
+              <span className="text-text-muted">Strength</span>
+              <InfoTooltip>
+                <p className="font-medium text-text-primary mb-1">Recommendation Strength</p>
+                <p className="mb-2">This is an <strong>uncalibrated</strong> score showing how confident the system is about this recommendation based on multiple factors.</p>
+                {rec.strength_factors && Object.keys(rec.strength_factors).length > 0 && (
+                  <>
+                    <p className="text-[10px] text-text-muted mb-1">Contributing factors:</p>
+                    <ul className="text-[10px] space-y-0.5">
+                      {Object.entries(rec.strength_factors).map(([factor, value]) => (
+                        <li key={factor} className="flex justify-between gap-2">
+                          <span className="text-text-muted">{factor}:</span>
+                          <span className={cn(
+                            "font-medium",
+                            value.startsWith("+") && "text-green-400",
+                            value.startsWith("-") && "text-red-400",
+                            !value.startsWith("+") && !value.startsWith("-") && "text-text-primary"
+                          )}>{value}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                <p className="mt-2 text-amber-400/90 text-[10px] border-t border-bg-border pt-1.5">
+                  <strong>Note:</strong> This will become a calibrated confidence score once the system learns from your play outcomes.
+                </p>
+              </InfoTooltip>
+              <Progress value={rec.strength_score} color="amber" className="flex-1 max-w-[80px]" aria-label={`Strength: ${Math.round(rec.strength_score)}%`} />
+              <span className="font-medium text-amber-300">{Math.round(rec.strength_score)}%</span>
+            </div>
+          )}
+
           {/* HLTB + IGDB row */}
           <div className="flex items-center gap-3 text-xs flex-wrap">
             {game?.hltb_main ? (

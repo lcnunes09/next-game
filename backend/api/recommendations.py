@@ -3,9 +3,10 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import func
 
 from database import get_db
-from models import User, Recommendation, UserWishlist, Game, RecommendationDelivered, RecommendationViewed, RecommendationInteracted
+from models import User, Recommendation, UserWishlist, Game, RecommendationDelivered, RecommendationViewed, RecommendationInteracted, UserGame, UserProfile
 from schemas import (
     RecommendationRead,
     DiscoverItemRead,
@@ -14,6 +15,7 @@ from schemas import (
     RecommendationViewedCreate,
     RecommendationInteractedCreate,
 )
+from recommender.rec_strength import calculate_strength_score, format_strength_factors
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -56,7 +58,57 @@ def get_recommendations(steam_id: str, limit: int = 20, db: Session = Depends(ge
         logger.warning("Failed to log Delivered events for batch %s: %s", batch_id, e)
         db.rollback()
 
-    return recs
+    # Phase 4: Compute strength scores
+    # Get user's average playtime for length fit calculation
+    user_avg_playtime_minutes = db.query(func.avg(UserGame.playtime_minutes)).filter(
+        UserGame.user_id == user.id,
+        UserGame.playtime_minutes > 0
+    ).scalar() or 0
+    user_avg_playtime_hours = user_avg_playtime_minutes / 60.0 if user_avg_playtime_minutes > 0 else None
+    
+    # Get user profile for questionnaire match
+    user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    
+    # Enrich each recommendation with strength score
+    enriched_recs = []
+    for rec in recs:
+        # Calculate strength score
+        strength_score, strength_factors_obj = calculate_strength_score(
+            learned_score=rec.learned_score,
+            content_score=rec.content_score,
+            questionnaire_match=None,  # TODO: compute from user_profile.questionnaire_responses if available
+            igdb_rating=rec.game.igdb_rating if rec.game else None,
+            popularity_score=rec.game.popularity_score if rec.game else None,
+            sentiment_score=None,  # TODO: compute from game reviews
+            hltb_main=rec.game.hltb_main if rec.game else None,
+            user_avg_playtime=user_avg_playtime_hours,
+        )
+        
+        # Format factors for UI
+        strength_factors_dict = format_strength_factors(strength_factors_obj)
+        
+        # Create enriched response
+        rec_dict = {
+            "id": rec.id,
+            "steam_appid": rec.steam_appid,
+            "name": rec.name,
+            "header_image": rec.header_image,
+            "score": rec.score,
+            "als_score": rec.als_score,
+            "content_score": rec.content_score,
+            "learned_score": rec.learned_score,
+            "using_learned_ranker": rec.using_learned_ranker,
+            "diversity_badge": rec.diversity_badge,
+            "diversity_score": rec.diversity_score,
+            "strength_score": strength_score,
+            "strength_factors": strength_factors_dict,
+            "explanation_text": rec.explanation_text,
+            "generated_at": rec.generated_at,
+            "game": rec.game,
+        }
+        enriched_recs.append(RecommendationRead(**rec_dict))
+    
+    return enriched_recs
 
 
 @router.post("/{steam_id}/discover/refresh")

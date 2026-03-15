@@ -55,6 +55,8 @@ export interface Recommendation {
   using_learned_ranker: boolean | null
   diversity_badge: string | null
   diversity_score: number | null  // Semantic similarity score (0-1)
+  strength_score: number | null  // Uncalibrated recommendation strength (0-100)
+  strength_factors: Record<string, string> | null  // Human-readable factor breakdown
   explanation_text: string | null
   generated_at: string
   game: Game | null
@@ -112,6 +114,8 @@ export interface DiscoverItem {
   using_learned_ranker: boolean | null
   diversity_badge: string | null
   diversity_score: number | null  // Semantic similarity score (0-1)
+  strength_score?: number | null  // Uncalibrated recommendation strength (0-100)
+  strength_factors?: Record<string, string> | null  // Human-readable factor breakdown
   game?: Game | null
 }
 
