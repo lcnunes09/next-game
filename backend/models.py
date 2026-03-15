@@ -164,6 +164,7 @@ class Recommendation(Base):
     content_score = Column(Float, default=0.0)
     learned_score = Column(Float, nullable=True)
     using_learned_ranker = Column(Boolean, default=False)
+    diversity_badge = Column(String(50), nullable=True)
     explanation_text = Column(Text, nullable=True)
     generated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 

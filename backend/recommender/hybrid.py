@@ -575,6 +575,7 @@ def save_recommendations(user: User, db: Session, recs: list[dict]):
             content_score=rec["content_score"],
             learned_score=rec.get("learned_score"),
             using_learned_ranker=rec.get("using_learned_ranker", False),
+            diversity_badge=rec.get("diversity_badge"),
             generated_at=datetime.now(timezone.utc),
         )
         db.add(r)
