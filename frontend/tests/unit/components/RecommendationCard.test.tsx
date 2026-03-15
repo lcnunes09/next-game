@@ -39,6 +39,8 @@ function makeRec(overrides: Partial<Recommendation> = {}): Recommendation {
     score: 0.87,
     als_score: 0.0,
     content_score: 0.87,
+    learned_score: null,
+    using_learned_ranker: null,
     explanation_text: null,
     generated_at: "2026-01-01T00:00:00Z",
     game: {
@@ -201,5 +203,35 @@ describe("RecommendationCard", () => {
     await waitFor(() => {
       expect(getExplanation).toHaveBeenLastCalledWith("76561198000000001", 570, true)
     })
+  })
+
+  it("shows 'Basic' badge when using_learned_ranker is false", () => {
+    render(
+      <RecommendationCard
+        rec={makeRec({ using_learned_ranker: false, learned_score: null })}
+        steamId="76561198000000001"
+      />
+    )
+    expect(screen.getByText("Basic")).toBeInTheDocument()
+  })
+
+  it("shows 'Basic' badge when using_learned_ranker is null", () => {
+    render(
+      <RecommendationCard
+        rec={makeRec({ using_learned_ranker: null, learned_score: null })}
+        steamId="76561198000000001"
+      />
+    )
+    expect(screen.getByText("Basic")).toBeInTheDocument()
+  })
+
+  it("does not show 'Basic' badge when using_learned_ranker is true", () => {
+    render(
+      <RecommendationCard
+        rec={makeRec({ using_learned_ranker: true, learned_score: 0.75 })}
+        steamId="76561198000000001"
+      />
+    )
+    expect(screen.queryByText("Basic")).not.toBeInTheDocument()
   })
 })

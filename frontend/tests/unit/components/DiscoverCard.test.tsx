@@ -30,6 +30,8 @@ const mockItem: DiscoverItem = {
   score: 0.85,
   als_score: 0,
   content_score: 0.85,
+  learned_score: null,
+  using_learned_ranker: null,
 }
 
 const mockItemNoSteam: DiscoverItem = {
@@ -77,5 +79,35 @@ describe("DiscoverCard", () => {
     await user.click(addBtn)
     await waitFor(() => expect(mockAddToWishlist).toHaveBeenCalledWith("76561198000000001", 10))
     expect(onWishlistChange).toHaveBeenCalled()
+  })
+
+  it("shows 'Basic' badge when using_learned_ranker is false", () => {
+    render(
+      <DiscoverCard
+        item={{ ...mockItem, using_learned_ranker: false }}
+        steamId="76561198000000001"
+      />
+    )
+    expect(screen.getByText("Basic")).toBeInTheDocument()
+  })
+
+  it("shows 'Basic' badge when using_learned_ranker is null", () => {
+    render(
+      <DiscoverCard
+        item={{ ...mockItem, using_learned_ranker: null }}
+        steamId="76561198000000001"
+      />
+    )
+    expect(screen.getByText("Basic")).toBeInTheDocument()
+  })
+
+  it("does not show 'Basic' badge when using_learned_ranker is true", () => {
+    render(
+      <DiscoverCard
+        item={{ ...mockItem, using_learned_ranker: true, learned_score: 0.75 }}
+        steamId="76561198000000001"
+      />
+    )
+    expect(screen.queryByText("Basic")).not.toBeInTheDocument()
   })
 })
