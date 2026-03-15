@@ -207,7 +207,11 @@ export default function LibraryPage() {
       ])
       setAllGames(gamesData)
       setStats(statsData)
-      if (syncStatus?.last_sync_at) setLastSyncAt(syncStatus.last_sync_at)
+      // Always update timestamp when loading library
+      if (syncStatus?.last_sync_at) {
+        console.log('[Library] Updating last_sync_at:', syncStatus.last_sync_at)
+        setLastSyncAt(syncStatus.last_sync_at)
+      }
       setPageState("ready")
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
@@ -229,6 +233,14 @@ export default function LibraryPage() {
       setPageState("syncing")
       setSyncMessage("Re-syncing your library with Steam…")
       startPolling()
+      
+      // Also check immediately for quick syncs
+      setTimeout(async () => {
+        try {
+          const s = await getSyncStatus(steamId)
+          if (s.last_sync_at) setLastSyncAt(s.last_sync_at)
+        } catch { /* ignore */ }
+      }, 1000)
     } finally {
       setManualSyncing(false)
     }
