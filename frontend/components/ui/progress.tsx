@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils"
 
 const Progress = React.forwardRef<
   React.ElementRef<typeof ProgressPrimitive.Root>,
-  React.ComponentPropsWithoutRef<typeof ProgressPrimitive.Root> & { color?: "purple" | "green" }
+  React.ComponentPropsWithoutRef<typeof ProgressPrimitive.Root> & { color?: "purple" | "green" | "amber" }
 >(({ className, value, color = "purple", ...props }, ref) => (
   <ProgressPrimitive.Root
     ref={ref}
@@ -16,7 +16,9 @@ const Progress = React.forwardRef<
     <ProgressPrimitive.Indicator
       className={cn(
         "h-full w-full flex-1 transition-all duration-500",
-        color === "purple" ? "bg-purple-500" : "bg-green-500"
+        color === "purple" && "bg-purple-500",
+        color === "green" && "bg-green-500",
+        color === "amber" && "bg-amber-500"
       )}
       style={{ transform: `translateX(-${100 - (value || 0)}%)` }}
     />
