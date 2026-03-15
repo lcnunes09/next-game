@@ -584,14 +584,16 @@ export default function SettingsPage() {
                     <div className="space-y-2 bg-bg-elevated/50 p-3 rounded-lg border border-bg-border">
                       <div>
                         <p className="font-medium text-purple-400">✨ Match Score</p>
-                        <p className="mt-0.5">
+                        <p className="mt-0.5 italic text-text-muted">&quot;Does this play like my favorites?&quot;</p>
+                        <p className="mt-1">
                           Measures <strong>similarity</strong> to games you&apos;ve already played and loved. 
                           High match = plays like your favorites. Based on genres, themes, and gameplay style.
                         </p>
                       </div>
                       <div>
                         <p className="font-medium text-amber-400">⭐ Strength Score</p>
-                        <p className="mt-0.5">
+                        <p className="mt-0.5 italic text-text-muted">&quot;How confident are we this is good?&quot;</p>
+                        <p className="mt-1">
                           Measures <strong>confidence</strong> in the recommendation based on multiple quality signals: 
                           match + ratings + popularity + review sentiment + length fit. 
                           High strength = we&apos;re confident you&apos;ll like this, even if it&apos;s not an exact match.

@@ -246,7 +246,8 @@ export function DiscoverCard({
             <Sparkles className="h-3 w-3 text-purple-400 shrink-0" />
             <span className="text-text-muted">Match</span>
             <InfoTooltip>
-              <p className="font-medium text-text-primary mb-1">How Match is calculated</p>
+              <p className="font-medium text-purple-400 mb-1">Match Score</p>
+              <p className="italic text-text-muted mb-2">&quot;Does this play like my favorites?&quot;</p>
               <p>Looks at this game&apos;s genres, themes, and play style, then compares them to your most-played games. Higher % means it plays more like games you&apos;ve already put hours into.</p>
               {(item.using_learned_ranker === false || item.using_learned_ranker === null) && (
                 <p className="mt-2 text-amber-400/90 text-[10px] border-t border-bg-border pt-1.5">
@@ -262,6 +263,42 @@ export function DiscoverCard({
               </span>
             )}
           </div>
+
+          {/* Strength row */}
+          {item.strength_score !== null && item.strength_score !== undefined && (
+            <div className="flex items-center gap-1.5 text-xs">
+              <Star className="h-3 w-3 text-amber-400 shrink-0" />
+              <span className="text-text-muted">Strength</span>
+              <InfoTooltip>
+                <p className="font-medium text-amber-400 mb-1">Strength Score</p>
+                <p className="italic text-text-muted mb-2">&quot;How confident are we this is good?&quot;</p>
+                <p className="mb-2">This is an <strong>uncalibrated</strong> score showing how confident the system is about this recommendation based on multiple factors.</p>
+                {item.strength_factors && Object.keys(item.strength_factors).length > 0 && (
+                  <>
+                    <p className="text-[10px] text-text-muted mb-1">Contributing factors:</p>
+                    <ul className="text-[10px] space-y-0.5">
+                      {Object.entries(item.strength_factors).map(([factor, value]) => (
+                        <li key={factor} className="flex justify-between gap-2">
+                          <span className="text-text-muted">{factor}:</span>
+                          <span className={cn(
+                            "font-medium",
+                            value.startsWith("+") && "text-green-400",
+                            value.startsWith("-") && "text-red-400",
+                            !value.startsWith("+") && !value.startsWith("-") && "text-text-primary"
+                          )}>{value}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                <p className="mt-2 text-amber-400/90 text-[10px] border-t border-bg-border pt-1.5">
+                  <strong>Note:</strong> This will become a calibrated confidence score once the system learns from your play outcomes.
+                </p>
+              </InfoTooltip>
+              <Progress value={item.strength_score} color="amber" className="flex-1 max-w-[80px]" aria-label={`Strength: ${Math.round(item.strength_score)}%`} />
+              <span className="font-medium text-amber-300">{Math.round(item.strength_score)}%</span>
+            </div>
+          )}
 
           {/* HLTB + IGDB row */}
           {((game?.hltb_main ?? game?.hltb_extra ?? game?.hltb_completionist) != null || game?.igdb_rating != null) && (

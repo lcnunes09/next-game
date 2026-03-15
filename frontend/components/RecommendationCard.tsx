@@ -192,7 +192,8 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
             <Sparkles className="h-3 w-3 text-purple-400 shrink-0" />
             <span className="text-text-muted">Match</span>
             <InfoTooltip>
-              <p className="font-medium text-text-primary mb-1">How Match is calculated</p>
+              <p className="font-medium text-purple-400 mb-1">Match Score</p>
+              <p className="italic text-text-muted mb-2">&quot;Does this play like my favorites?&quot;</p>
               <p>Looks at this game&apos;s genres, themes, and play style, then compares them to your most-played games. Higher % means it plays more like games you&apos;ve already put hours into.</p>
               {(rec.using_learned_ranker === false || rec.using_learned_ranker === null) && (
                 <p className="mt-2 text-amber-400/90 text-[10px] border-t border-bg-border pt-1.5">
@@ -215,7 +216,8 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
               <Star className="h-3 w-3 text-amber-400 shrink-0" />
               <span className="text-text-muted">Strength</span>
               <InfoTooltip>
-                <p className="font-medium text-text-primary mb-1">Recommendation Strength</p>
+                <p className="font-medium text-amber-400 mb-1">Strength Score</p>
+                <p className="italic text-text-muted mb-2">&quot;How confident are we this is good?&quot;</p>
                 <p className="mb-2">This is an <strong>uncalibrated</strong> score showing how confident the system is about this recommendation based on multiple factors.</p>
                 {rec.strength_factors && Object.keys(rec.strength_factors).length > 0 && (
                   <>
