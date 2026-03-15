@@ -102,6 +102,8 @@ class DiscoverItemRead(BaseModel):
     score: float = 0.0
     als_score: float = 0.0
     content_score: float = 0.0
+    learned_score: Optional[float] = None
+    using_learned_ranker: Optional[bool] = None
     game: Optional[GameRead] = None
 
 
@@ -218,6 +220,7 @@ class UserProfileCreate(BaseModel):
 class UserProfileUpdate(BaseModel):
     questionnaire_responses: Optional[str] = None
     taste_description: Optional[str] = None
+    exploration_preference: Optional[float] = None
 
 class UserProfileRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -226,6 +229,7 @@ class UserProfileRead(BaseModel):
     questionnaire_responses: Optional[str] = None
     taste_description: Optional[str] = None
     questionnaire_completed_at: Optional[datetime] = None
+    exploration_preference: float = 0.5
     created_at: datetime
     updated_at: datetime
 

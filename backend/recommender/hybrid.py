@@ -234,7 +234,7 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
 def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> list[dict]:
     """
     Returns up to n discover recommendations (games not in the user's library),
-    ranked by content similarity to the user's seeds. Live only — not persisted.
+    ranked by hybrid scoring (content + learned + novelty). Live only — not persisted.
     """
     seed_ids_list = get_seed_game_ids(user, db)
     if not seed_ids_list:
@@ -247,9 +247,12 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
         logger.info("No discover candidates for user %s", user.steam_id)
         return []
 
+    # Get ranking weights
+    weights = get_active_ranking_config(db)
+
     content_results = recommend_content(
         seed_ids_list,
-        n=n,
+        n=n * 3,  # Get more candidates for reranking
         include_only_ids=candidate_ids,
     )
 
@@ -259,13 +262,78 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
             db.query(Game)
             .filter(Game.id.in_(candidate_ids))
             .order_by(Game.igdb_rating.desc().nullslast())
-            .limit(n)
+            .limit(n * 3)
             .all()
         )
         content_results = [(g.id, round((g.igdb_rating or 50) / 100, 4)) for g in fallback_games]
+    
+    # Build content score map
+    content_scores = {gid: score for gid, score in content_results}
+    
+    # Try to load learned ranker model
+    model_path = Path("models/logistic_ranker_v1.pkl")
+    ranker_model, feature_names, ranker_metadata = load_ranker_model(str(model_path))
+    using_learned_ranker = ranker_model is not None
+    
+    # Build user profile for feature engineering
+    user_profile_dict = build_user_profile_dict(user, db)
+    
+    # Get candidate games with metadata
+    candidate_games = (
+        db.query(Game)
+        .filter(Game.id.in_([gid for gid, _ in content_results]))
+        .all()
+    )
+    
+    # Build feature vectors and predict learned scores
+    learned_scores = {}
+    if using_learned_ranker:
+        candidates_for_ranking = []
+        for game in candidate_games:
+            candidate_dict = {
+                "genres": game.genres or [],
+                "themes": game.themes or [],
+                "game_modes": game.game_modes or [],
+                "popularity_score": game.popularity_score or 0.0,
+                "review_sentiment_score": game.review_sentiment_score or 0.0,
+                "igdb_rating": game.igdb_rating or 0.0,
+                "hltb_main": game.hltb_main or 0.0,
+            }
+            features = build_feature_vector(user_profile_dict, candidate_dict)
+            candidates_for_ranking.append({
+                "game_id": game.id,
+                "features": features,
+            })
+        
+        # Predict scores
+        learned_results = predict_scores(ranker_model, feature_names, candidates_for_ranking)
+        learned_scores = {r["game_id"]: r["learned_score"] for r in learned_results}
+    
+    # Combine scores using ranking weights
+    final_scores = []
+    for game in candidate_games:
+        content_score = content_scores.get(game.id, 0.0)
+        learned_score = learned_scores.get(game.id, content_score)  # Fallback to content
+        novelty_score = 1.0 - (game.popularity_score or 0.5)  # Less popular = more novel
+        
+        # Weighted combination
+        if using_learned_ranker:
+            hybrid_score = (
+                weights.content * content_score +
+                weights.learned * learned_score +
+                weights.novelty * novelty_score
+            )
+        else:
+            # If no learned ranker, use content score only
+            hybrid_score = content_score
+        
+        final_scores.append((game.id, hybrid_score, content_score, learned_score))
+    
+    # Sort by hybrid score
+    final_scores.sort(key=lambda x: x[1], reverse=True)
 
     results = []
-    for gid, score in content_results[:n]:
+    for gid, hybrid_score, content_score, learned_score in final_scores[:n]:
         game = db.query(Game).filter(Game.id == gid).first()
         if game:
             results.append({
@@ -273,14 +341,16 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
                 "steam_appid": game.steam_appid,
                 "name": game.name,
                 "header_image": game.header_image,
-                "score": round(score, 4),
+                "score": round(hybrid_score, 4),
                 "als_score": 0.0,
-                "content_score": round(score, 4),
+                "content_score": round(content_score, 4),
+                "learned_score": round(learned_score, 4),
+                "using_learned_ranker": using_learned_ranker,
             })
 
     logger.info(
-        "Generated %d discover recommendations for %s (seeds: %d, candidates: %d)",
-        len(results), user.steam_id, len(seed_ids_list), len(candidate_ids),
+        "Generated %d discover recommendations for %s (seeds: %d, candidates: %d, learned_ranker: %s)",
+        len(results), user.steam_id, len(seed_ids_list), len(candidate_ids), using_learned_ranker,
     )
     return results
 

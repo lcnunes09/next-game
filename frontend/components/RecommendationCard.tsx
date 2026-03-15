@@ -56,6 +56,17 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
 
   const game = rec.game
   const matchPct = scoreToPercent(rec.score)
+  
+  // Debug logging for learned ranker fields
+  if (index === 0) {
+    console.log("[RecommendationCard] First recommendation data:", {
+      name: rec.name,
+      using_learned_ranker: rec.using_learned_ranker,
+      learned_score: rec.learned_score,
+      content_score: rec.content_score,
+      score: rec.score,
+    })
+  }
 
   async function loadExplanation(forceRefresh = false) {
     if (explanation && !forceRefresh) {
@@ -149,7 +160,7 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
             <InfoTooltip>
               <p className="font-medium text-text-primary mb-1">How Match is calculated</p>
               <p>Looks at this game&apos;s genres, themes, and play style, then compares them to your most-played games. Higher % means it plays more like games you&apos;ve already put hours into.</p>
-              {rec.using_learned_ranker === false && (
+              {(rec.using_learned_ranker === false || rec.using_learned_ranker === null) && (
                 <p className="mt-2 text-amber-400/90 text-[10px] border-t border-bg-border pt-1.5">
                   <strong>Note:</strong> Using content-based ranking. The learned ranker will be available once you&apos;ve played more games and provided feedback.
                 </p>
@@ -157,7 +168,7 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
             </InfoTooltip>
             <Progress value={matchPct} color="purple" className="flex-1 max-w-[80px]" aria-label={`Match: ${matchPct}%`} />
             <span className="font-medium text-purple-300">{matchPct}%</span>
-            {rec.using_learned_ranker === false && (
+            {(rec.using_learned_ranker === false || rec.using_learned_ranker === null) && (
               <span className="ml-1 text-[9px] uppercase tracking-wider text-amber-400/70 font-medium" title="Using content-based fallback">
                 Basic
               </span>

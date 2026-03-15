@@ -106,6 +106,8 @@ export interface DiscoverItem {
   score: number
   als_score: number
   content_score: number
+  learned_score: number | null
+  using_learned_ranker: boolean | null
   game?: Game | null
 }
 
