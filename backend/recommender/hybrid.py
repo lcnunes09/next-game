@@ -123,11 +123,15 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
     top_genres = sorted(genre_prefs.items(), key=lambda x: x[1], reverse=True)[:10]
     top_genres_list = [genre for genre, _ in top_genres]
     
-    # Debug logging
+    # Extract top themes as a list (sorted by weight, take top 10)
+    top_themes = sorted(theme_prefs.items(), key=lambda x: x[1], reverse=True)[:10]
+    top_themes_list = [theme for theme, _ in top_themes]
+    
     logger.info(
-        "User %s top genres: %s (from %d played games)",
+        "User %s top genres: %s, top themes: %s (from %d played games)",
         user.steam_id,
-        top_genres_list,
+        top_genres_list[:5],  # First 5 only for brevity
+        top_themes_list[:5],
         len(played_games),
     )
     
@@ -139,6 +143,7 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
         "genre_prefs": genre_prefs,
         "theme_prefs": theme_prefs,
         "top_genres": top_genres_list,
+        "top_themes": top_themes_list,
         "questionnaire_responses": questionnaire_responses,
     }
 
@@ -362,6 +367,7 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
                 "header_image": game.header_image,
                 "score": hybrid_score,
                 "genres": game.genres or [],
+                "themes": game.themes or [],
                 "als_score": 0.0,
                 "content_score": content_score,
                 "learned_score": learned_score,
@@ -377,13 +383,16 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
         score_key="score",
     )
     
-    # Extract user's top genres for diversity badge calculation
+    # Extract user's top genres and themes for diversity badge calculation
     user_top_genres = user_profile_dict.get("top_genres", [])
+    user_top_themes = user_profile_dict.get("top_themes", [])
     
     logger.info(
-        "Diversity badge calculation (discover) for user %s: user_top_genres=%s",
+        "Generating diversity badges (discover) for user %s: λ=%.2f, user_top_genres=%s, user_top_themes=%s",
         user.steam_id,
-        user_top_genres,
+        exploration_preference,
+        user_top_genres[:5],
+        user_top_themes[:5],
     )
     
     # Build final results with diversity badges
@@ -391,13 +400,16 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
     for idx, item in enumerate(reranked):
         diversity_badge = calculate_diversity_badge(
             candidate_genres=item["genres"],
+            candidate_themes=item.get("themes", []),
             user_top_genres=user_top_genres,
+            user_top_themes=user_top_themes,
         )
         if idx == 0:
             logger.info(
-                "First discover recommendation badge: game='%s', genres=%s, badge='%s'",
+                "First discover recommendation: game='%s', genres=%s, themes=%s, badge='%s'",
                 item["name"],
                 item["genres"],
+                item.get("themes", []),
                 diversity_badge,
             )
         results.append({
@@ -539,6 +551,7 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
                 "header_image": game.header_image,
                 "score": hybrid_score,
                 "genres": game.genres or [],
+                "themes": game.themes or [],
                 "als_score": 0.0,
                 "content_score": content_score,
                 "learned_score": learned_score,
@@ -555,14 +568,16 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
         score_key="score",
     )
     
-    # Extract user's top genres for diversity badge calculation
+    # Extract user's top genres and themes for diversity badge calculation
     user_top_genres = user_profile_dict.get("top_genres", [])
+    user_top_themes = user_profile_dict.get("top_themes", [])
     
     logger.info(
-        "Diversity badge calculation for user %s: user_top_genres=%s (from profile_dict keys: %s)",
+        "Generating diversity badges for user %s: λ=%.2f, user_top_genres=%s, user_top_themes=%s",
         user.steam_id,
-        user_top_genres,
-        list(user_profile_dict.keys()),
+        exploration_preference,
+        user_top_genres[:5],
+        user_top_themes[:5],
     )
     
     # Build final results with diversity badges
@@ -570,13 +585,16 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
     for idx, item in enumerate(reranked):
         diversity_badge = calculate_diversity_badge(
             candidate_genres=item["genres"],
+            candidate_themes=item.get("themes", []),
             user_top_genres=user_top_genres,
+            user_top_themes=user_top_themes,
         )
         if idx == 0:
             logger.info(
-                "First recommendation: game='%s', genres=%s, badge='%s'",
+                "First recommendation: game='%s', genres=%s, themes=%s, badge='%s'",
                 item["name"],
                 item["genres"],
+                item.get("themes", []),
                 diversity_badge,
             )
         results.append({

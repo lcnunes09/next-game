@@ -162,35 +162,43 @@ def mmr_rerank(
 
 def calculate_diversity_badge(
     candidate_genres: list[str],
+    candidate_themes: list[str],
     user_top_genres: list[str],
-    similarity_threshold_familiar: float = 0.7,
-    similarity_threshold_new: float = 0.3,
+    user_top_themes: list[str],
+    similarity_threshold_familiar: float = 0.4,
+    similarity_threshold_new: float = 0.15,
 ) -> str:
     """
-    Assign a diversity badge to a candidate game based on genre overlap with user's top genres.
+    Assign a diversity badge to a candidate game based on genre+theme overlap with user's top genres+themes.
     
     Args:
         candidate_genres: List of genres for the candidate game
-        user_top_genres: List of user's most-played genres (top 5-10)
-        similarity_threshold_familiar: Jaccard >= this → "Familiar"
-        similarity_threshold_new: Jaccard <= this → "Hidden gem"
+        candidate_themes: List of themes for the candidate game
+        user_top_genres: List of user's most-played genres (top 10)
+        user_top_themes: List of user's most-played themes (top 10)
+        similarity_threshold_familiar: Jaccard >= this → "Familiar" (default 0.4 = 40%+ overlap)
+        similarity_threshold_new: Jaccard <= this → "Hidden gem" (default 0.15 = <15% overlap)
     
     Returns:
         One of: "Familiar", "New territory", "Hidden gem"
     
     Logic:
-        - Familiar: High overlap with user's top genres (safe pick)
-        - New territory: Moderate overlap (exploration)
-        - Hidden gem: Low/no overlap (serendipity)
+        - Familiar: High overlap with user's top genres+themes (safe pick, 40%+)
+        - New territory: Moderate overlap (exploration, 15-40%)
+        - Hidden gem: Low/no overlap (serendipity, <15%)
     """
-    if not candidate_genres:
-        return "New territory"  # Default for games with no genre data
+    # Combine genres and themes for richer similarity signal
+    candidate_tags = set(candidate_genres + candidate_themes)
+    user_tags = set(user_top_genres + user_top_themes)
     
-    if not user_top_genres:
-        logger.warning("No user_top_genres provided for badge calculation - returning 'Hidden gem'")
+    if not candidate_tags:
+        return "New territory"  # Default for games with no metadata
+    
+    if not user_tags:
+        logger.warning("No user tags (genres+themes) provided for badge calculation - returning 'Hidden gem'")
         return "Hidden gem"
     
-    similarity = compute_genre_similarity(candidate_genres, user_top_genres)
+    similarity = jaccard_similarity(candidate_tags, user_tags)
     
     if similarity >= similarity_threshold_familiar:
         badge = "Familiar"
@@ -200,9 +208,9 @@ def calculate_diversity_badge(
         badge = "New territory"
     
     logger.debug(
-        "Badge calculation: candidate_genres=%s, user_top_genres=%s, similarity=%.3f → %s",
-        candidate_genres[:3],  # First 3 genres only
-        user_top_genres[:5],   # First 5 user genres only
+        "Badge calculation: candidate_tags=%s, user_tags=%s, similarity=%.3f → %s",
+        list(candidate_tags)[:5],  # First 5 tags only
+        list(user_tags)[:8],       # First 8 user tags only
         similarity,
         badge,
     )

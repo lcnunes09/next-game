@@ -162,63 +162,115 @@ class TestMMRRerank:
 class TestCalculateDiversityBadge:
     def test_familiar_high_overlap(self):
         candidate_genres = ["Action", "RPG", "Adventure"]
+        candidate_themes = ["Fantasy"]
         user_top_genres = ["Action", "RPG", "Strategy"]
-        # Jaccard = 2/4 = 0.5, but let's use a lower threshold
+        user_top_themes = ["Fantasy", "Sci-fi"]
+        # Combined tags: candidate={Action, RPG, Adventure, Fantasy}, user={Action, RPG, Strategy, Fantasy, Sci-fi}
+        # Jaccard = 3/6 = 0.5 → Familiar (>= 0.4)
         badge = calculate_diversity_badge(
-            candidate_genres, user_top_genres, similarity_threshold_familiar=0.4
+            candidate_genres, candidate_themes, user_top_genres, user_top_themes,
+            similarity_threshold_familiar=0.4, similarity_threshold_new=0.15
         )
         assert badge == "Familiar"
 
     def test_hidden_gem_low_overlap(self):
         candidate_genres = ["Puzzle", "Indie"]
+        candidate_themes = ["Horror"]
         user_top_genres = ["Action", "RPG", "Strategy"]
-        # Jaccard = 0/5 = 0.0
+        user_top_themes = ["Fantasy", "Sci-fi"]
+        # Combined tags: candidate={Puzzle, Indie, Horror}, user={Action, RPG, Strategy, Fantasy, Sci-fi}
+        # Jaccard = 0/8 = 0.0 → Hidden gem (<= 0.15)
         badge = calculate_diversity_badge(
-            candidate_genres, user_top_genres, similarity_threshold_new=0.3
+            candidate_genres, candidate_themes, user_top_genres, user_top_themes,
+            similarity_threshold_familiar=0.4, similarity_threshold_new=0.15
         )
         assert badge == "Hidden gem"
 
     def test_new_territory_moderate_overlap(self):
         candidate_genres = ["Action", "Puzzle"]
+        candidate_themes = ["Fantasy"]
         user_top_genres = ["Action", "RPG", "Strategy"]
-        # Jaccard = 1/4 = 0.25
+        user_top_themes = ["Fantasy", "Sci-fi"]
+        # Combined tags: candidate={Action, Puzzle, Fantasy}, user={Action, RPG, Strategy, Fantasy, Sci-fi}
+        # Jaccard = 2/6 ≈ 0.33 → New territory (between 0.15 and 0.4)
         badge = calculate_diversity_badge(
-            candidate_genres,
-            user_top_genres,
-            similarity_threshold_familiar=0.7,
-            similarity_threshold_new=0.2,
+            candidate_genres, candidate_themes, user_top_genres, user_top_themes,
+            similarity_threshold_familiar=0.4, similarity_threshold_new=0.15
         )
         assert badge == "New territory"
 
-    def test_empty_candidate_genres(self):
-        badge = calculate_diversity_badge([], ["Action", "RPG"])
+    def test_empty_candidate_tags(self):
+        badge = calculate_diversity_badge([], [], ["Action", "RPG"], ["Fantasy"])
         assert badge == "New territory"
 
-    def test_empty_user_genres(self):
-        badge = calculate_diversity_badge(["Action"], [])
+    def test_empty_user_tags(self):
+        badge = calculate_diversity_badge(["Action"], ["Fantasy"], [], [])
         # Jaccard = 0.0 → Hidden gem
         assert badge == "Hidden gem"
 
     def test_both_empty(self):
-        badge = calculate_diversity_badge([], [])
+        badge = calculate_diversity_badge([], [], [], [])
         assert badge == "New territory"
 
     def test_threshold_boundary_familiar(self):
-        # Just above threshold
+        # Exactly at threshold (0.4)
         candidate_genres = ["Action", "RPG"]
-        user_top_genres = ["Action", "RPG", "Strategy"]
-        # Jaccard = 2/3 ≈ 0.667
+        candidate_themes = []
+        user_top_genres = ["Action", "RPG", "Strategy", "Puzzle", "Indie"]
+        user_top_themes = []
+        # Jaccard = 2/5 = 0.4 → Familiar (>= 0.4)
         badge = calculate_diversity_badge(
-            candidate_genres, user_top_genres, similarity_threshold_familiar=0.66
+            candidate_genres, candidate_themes, user_top_genres, user_top_themes,
+            similarity_threshold_familiar=0.4, similarity_threshold_new=0.15
         )
         assert badge == "Familiar"
 
     def test_threshold_boundary_hidden_gem(self):
+        # Exactly at threshold (0.15)
+        candidate_genres = ["Action"]
+        candidate_themes = []
+        user_top_genres = ["Action", "RPG", "Strategy", "Puzzle", "Indie", "Shooter"]
+        user_top_themes = []
+        # Jaccard = 1/6 ≈ 0.167 → New territory (> 0.15)
+        badge = calculate_diversity_badge(
+            candidate_genres, candidate_themes, user_top_genres, user_top_themes,
+            similarity_threshold_familiar=0.4, similarity_threshold_new=0.15
+        )
+        assert badge == "New territory"
+        
         # Just below threshold
         candidate_genres = ["Action"]
-        user_top_genres = ["Action", "RPG", "Strategy", "Puzzle"]
-        # Jaccard = 1/4 = 0.25
+        candidate_themes = []
+        user_top_genres = ["Action", "RPG", "Strategy", "Puzzle", "Indie", "Shooter", "Fighting"]
+        user_top_themes = []
+        # Jaccard = 1/7 ≈ 0.143 → Hidden gem (<= 0.15)
         badge = calculate_diversity_badge(
-            candidate_genres, user_top_genres, similarity_threshold_new=0.3
+            candidate_genres, candidate_themes, user_top_genres, user_top_themes,
+            similarity_threshold_familiar=0.4, similarity_threshold_new=0.15
         )
         assert badge == "Hidden gem"
+    
+    def test_themes_boost_similarity(self):
+        # Themes can push a game from Hidden gem to New territory
+        candidate_genres = ["Puzzle"]
+        candidate_themes = ["Fantasy", "Action"]
+        user_top_genres = ["RPG", "Strategy", "Shooter"]
+        user_top_themes = ["Fantasy", "Sci-fi"]
+        # Without themes: Jaccard = 0/4 = 0.0 → Hidden gem
+        # With themes: candidate={Puzzle, Fantasy, Action}, user={RPG, Strategy, Shooter, Fantasy, Sci-fi}
+        # Jaccard = 1/7 ≈ 0.143 → Hidden gem (but closer to threshold)
+        badge = calculate_diversity_badge(
+            candidate_genres, candidate_themes, user_top_genres, user_top_themes,
+            similarity_threshold_familiar=0.4, similarity_threshold_new=0.15
+        )
+        assert badge == "Hidden gem"
+        
+        # With more theme overlap
+        candidate_themes_more = ["Fantasy", "Sci-fi"]
+        # candidate={Puzzle, Fantasy, Sci-fi}, user={RPG, Strategy, Shooter, Fantasy, Sci-fi}
+        # Jaccard = 2/6 ≈ 0.33 → New territory
+        badge = calculate_diversity_badge(
+            candidate_genres, candidate_themes_more, user_top_genres, user_top_themes,
+            similarity_threshold_familiar=0.4, similarity_threshold_new=0.15
+        )
+        assert badge == "New territory"

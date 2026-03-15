@@ -85,6 +85,26 @@ def get_discover_recommendations(steam_id: str, limit: int = 20, db: Session = D
         raise HTTPException(status_code=404, detail="User not found")
 
     recs = generate_discover_recommendations(user, db, n=limit)
+    
+    # Lazy-load Steam tags for recommended games (non-fatal)
+    try:
+        from services.game_features import enrich_game_features
+        rec_game_ids = [r["game_id"] for r in recs]
+        games_no_tags = db.query(Game).filter(
+            Game.id.in_(rec_game_ids),
+            Game.steam_appid.isnot(None),
+            Game.steam_tags.is_(None),
+        ).all()
+        if games_no_tags:
+            logger.info("Lazy-loading Steam tags for %d discover recommendations", len(games_no_tags))
+            for g in games_no_tags:
+                try:
+                    enrich_game_features(g, db)
+                except Exception:
+                    pass
+    except Exception:
+        logger.warning("Steam tags lazy-load for discover failed (non-fatal)")
+    
     out = []
     for r in recs:
         game = db.query(Game).filter(Game.id == r["game_id"]).first()
@@ -287,6 +307,23 @@ def _refresh_bg(steam_id: str) -> None:
                             pass
             except Exception:
                 logger.warning("HLTB enrichment for recs failed (non-fatal)")
+            
+            # Step 5: Steam tags enrichment for generated recommendations (non-fatal, lazy loading)
+            try:
+                from services.game_features import enrich_game_features
+                rec_games_no_tags = db.query(Game).filter(
+                    Game.steam_appid.in_(rec_appids),
+                    Game.steam_tags.is_(None),
+                ).all()
+                if rec_games_no_tags:
+                    logger.info("Fetching Steam tags for %d recommended games", len(rec_games_no_tags))
+                    for g in rec_games_no_tags:
+                        try:
+                            enrich_game_features(g, db)
+                        except Exception:
+                            pass
+            except Exception:
+                logger.warning("Steam tags enrichment for recs failed (non-fatal)")
         else:
             igdb_count = db.query(Game).filter(Game.igdb_enriched_at.isnot(None)).count()
             logger.info(

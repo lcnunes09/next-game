@@ -67,6 +67,7 @@ def sync_library_task(self, steam_id: str = None):
         db.commit()
         result = {"synced": len(games_raw), "steam_id": target_steam_id}
         enrich_reviews_task.delay()
+        enrich_steam_features_task.delay()  # Fetch Steam tags for library games
         return result
     except Exception as exc:
         raise self.retry(exc=exc, countdown=60)
@@ -103,6 +104,67 @@ def enrich_igdb_task(self):
 
 REVIEWS_PER_GAME_TARGET = 25
 REVIEW_ENRICH_BATCH = 12  # games per run to avoid Steam rate limits
+STEAM_FEATURES_BATCH = 50  # games per run for Steam tags/features
+
+
+@celery_app.task(name="tasks.sync_tasks.enrich_steam_features_task", bind=True, max_retries=3)
+def enrich_steam_features_task(self):
+    """
+    Enrich games with Steam tags, popularity score, and review sentiment.
+    Prioritizes library games, then expands to catalog games.
+    Runs in batches to avoid rate limits (100k/day, ~200/5min soft limit).
+    """
+    from database import SessionLocal
+    from models import Game, User, UserGame
+    from services.game_features import enrich_game_features
+    import time
+
+    db = SessionLocal()
+    try:
+        # Prioritize library games (games the user owns/played)
+        library_games = (
+            db.query(Game)
+            .join(UserGame, UserGame.game_id == Game.id)
+            .filter(
+                Game.steam_appid.isnot(None),
+                Game.steam_tags.is_(None),
+            )
+            .distinct()
+            .limit(STEAM_FEATURES_BATCH)
+            .all()
+        )
+        
+        # If library is fully enriched, expand to catalog games
+        if len(library_games) < STEAM_FEATURES_BATCH:
+            catalog_games = (
+                db.query(Game)
+                .filter(
+                    Game.steam_appid.isnot(None),
+                    Game.steam_tags.is_(None),
+                    Game.igdb_enriched_at.isnot(None),  # Only IGDB-enriched games
+                )
+                .limit(STEAM_FEATURES_BATCH - len(library_games))
+                .all()
+            )
+            games_to_enrich = library_games + catalog_games
+        else:
+            games_to_enrich = library_games
+        
+        enriched_count = 0
+        for game in games_to_enrich:
+            try:
+                enrich_game_features(game, db)
+                enriched_count += 1
+                time.sleep(0.3)  # Rate limit: ~200 requests per 5 min = ~0.3s per request
+            except Exception as e:
+                logger.warning("Failed to enrich features for %s (appid %s): %s", game.name, game.steam_appid, e)
+                db.rollback()
+        
+        return {"enriched": enriched_count, "library": len(library_games), "catalog": len(games_to_enrich) - len(library_games)}
+    except Exception as exc:
+        raise self.retry(exc=exc, countdown=300)  # Retry after 5 minutes
+    finally:
+        db.close()
 
 
 @celery_app.task(name="tasks.sync_tasks.enrich_reviews_task", bind=True, max_retries=3)
