@@ -1,0 +1,196 @@
+"""
+Diversity reranking using Maximal Marginal Relevance (MMR).
+
+MMR balances relevance and diversity by iteratively selecting items that are:
+1. Highly relevant to the user (high base score)
+2. Dissimilar to already-selected items (low redundancy)
+
+The λ (lambda) parameter controls the trade-off:
+- λ = 1.0: pure relevance (no diversity penalty)
+- λ = 0.5: balanced
+- λ = 0.0: pure diversity (no relevance consideration)
+
+Formula:
+MMR = λ * relevance_score - (1 - λ) * max_similarity_to_selected
+
+References:
+- Carbonell & Goldstein (1998): "The Use of MMR, Diversity-Based Reranking for Reordering Documents and Producing Summaries"
+- https://www.cs.cmu.edu/~jgc/publication/The_Use_MMR_Diversity_Based_LTMIR_1998.pdf
+"""
+import logging
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+
+def jaccard_similarity(set_a: set[str], set_b: set[str]) -> float:
+    """
+    Compute Jaccard similarity between two sets.
+    
+    J(A, B) = |A ∩ B| / |A ∪ B|
+    
+    Returns 0.0 if both sets are empty.
+    """
+    if not set_a and not set_b:
+        return 0.0
+    intersection = len(set_a & set_b)
+    union = len(set_a | set_b)
+    return intersection / union if union > 0 else 0.0
+
+
+def compute_genre_similarity(genres_a: list[str], genres_b: list[str]) -> float:
+    """
+    Compute genre-based similarity using Jaccard index.
+    
+    Args:
+        genres_a: List of genre strings for item A
+        genres_b: List of genre strings for item B
+    
+    Returns:
+        Jaccard similarity (0.0 to 1.0)
+    """
+    set_a = set(genres_a) if genres_a else set()
+    set_b = set(genres_b) if genres_b else set()
+    return jaccard_similarity(set_a, set_b)
+
+
+def mmr_rerank(
+    candidates: list[dict[str, Any]],
+    lambda_param: float = 0.5,
+    top_k: int = 20,
+    genre_key: str = "genres",
+    score_key: str = "score",
+) -> list[dict[str, Any]]:
+    """
+    Rerank candidates using Maximal Marginal Relevance (MMR).
+    
+    Args:
+        candidates: List of candidate items (dicts with score and genres)
+        lambda_param: Trade-off parameter (0.0 = pure diversity, 1.0 = pure relevance)
+        top_k: Number of items to select
+        genre_key: Key for genre list in candidate dicts
+        score_key: Key for relevance score in candidate dicts
+    
+    Returns:
+        Reranked list of candidates (length = min(top_k, len(candidates)))
+    
+    Algorithm:
+        1. Normalize all relevance scores to [0, 1]
+        2. Select the highest-scoring item first
+        3. For each remaining slot:
+            a. For each unselected item, compute:
+               MMR = λ * norm_score - (1 - λ) * max_similarity_to_selected
+            b. Select the item with highest MMR
+        4. Return selected items in order
+    """
+    if not candidates:
+        return []
+    
+    # Clamp lambda to valid range
+    lambda_param = max(0.0, min(1.0, lambda_param))
+    
+    # Normalize scores to [0, 1]
+    scores = [c.get(score_key, 0.0) for c in candidates]
+    min_score = min(scores)
+    max_score = max(scores)
+    score_range = max_score - min_score
+    
+    if score_range > 0:
+        normalized_scores = [(s - min_score) / score_range for s in scores]
+    else:
+        # All scores are identical
+        normalized_scores = [1.0] * len(candidates)
+    
+    # Initialize
+    selected_indices: list[int] = []
+    remaining_indices = set(range(len(candidates)))
+    
+    # Select first item (highest relevance score)
+    first_idx = max(remaining_indices, key=lambda i: normalized_scores[i])
+    selected_indices.append(first_idx)
+    remaining_indices.remove(first_idx)
+    
+    logger.debug(
+        "MMR reranking: λ=%.2f, candidates=%d, top_k=%d",
+        lambda_param,
+        len(candidates),
+        top_k,
+    )
+    
+    # Iteratively select remaining items
+    while len(selected_indices) < top_k and remaining_indices:
+        best_mmr = -float("inf")
+        best_idx = None
+        
+        for idx in remaining_indices:
+            relevance = normalized_scores[idx]
+            genres_i = candidates[idx].get(genre_key, [])
+            
+            # Compute max similarity to already-selected items
+            max_sim = 0.0
+            for sel_idx in selected_indices:
+                genres_j = candidates[sel_idx].get(genre_key, [])
+                sim = compute_genre_similarity(genres_i, genres_j)
+                max_sim = max(max_sim, sim)
+            
+            # MMR score
+            mmr = lambda_param * relevance - (1 - lambda_param) * max_sim
+            
+            if mmr > best_mmr:
+                best_mmr = mmr
+                best_idx = idx
+        
+        if best_idx is not None:
+            selected_indices.append(best_idx)
+            remaining_indices.remove(best_idx)
+        else:
+            # Should not happen, but break to avoid infinite loop
+            logger.warning("MMR reranking: no best_idx found, breaking early")
+            break
+    
+    # Return selected items in order
+    reranked = [candidates[i] for i in selected_indices]
+    
+    logger.info(
+        "MMR reranking complete: selected %d items (λ=%.2f)",
+        len(reranked),
+        lambda_param,
+    )
+    
+    return reranked
+
+
+def calculate_diversity_badge(
+    candidate_genres: list[str],
+    user_top_genres: list[str],
+    similarity_threshold_familiar: float = 0.7,
+    similarity_threshold_new: float = 0.3,
+) -> str:
+    """
+    Assign a diversity badge to a candidate game based on genre overlap with user's top genres.
+    
+    Args:
+        candidate_genres: List of genres for the candidate game
+        user_top_genres: List of user's most-played genres (top 5-10)
+        similarity_threshold_familiar: Jaccard >= this → "Familiar"
+        similarity_threshold_new: Jaccard <= this → "Hidden gem"
+    
+    Returns:
+        One of: "Familiar", "New territory", "Hidden gem"
+    
+    Logic:
+        - Familiar: High overlap with user's top genres (safe pick)
+        - New territory: Moderate overlap (exploration)
+        - Hidden gem: Low/no overlap (serendipity)
+    """
+    if not candidate_genres:
+        return "New territory"  # Default for games with no genre data
+    
+    similarity = compute_genre_similarity(candidate_genres, user_top_genres)
+    
+    if similarity >= similarity_threshold_familiar:
+        return "Familiar"
+    elif similarity <= similarity_threshold_new:
+        return "Hidden gem"
+    else:
+        return "New territory"
