@@ -580,6 +580,34 @@ export default function SettingsPage() {
                 
                 <div className="space-y-3 text-xs text-text-secondary">
                   <div>
+                    <p className="font-medium text-text-primary mb-1">📊 Match vs Strength — What&apos;s the Difference?</p>
+                    <div className="space-y-2 bg-bg-elevated/50 p-3 rounded-lg border border-bg-border">
+                      <div>
+                        <p className="font-medium text-purple-400">✨ Match Score</p>
+                        <p className="mt-0.5">
+                          Measures <strong>similarity</strong> to games you&apos;ve already played and loved. 
+                          High match = plays like your favorites. Based on genres, themes, and gameplay style.
+                        </p>
+                      </div>
+                      <div>
+                        <p className="font-medium text-amber-400">⭐ Strength Score</p>
+                        <p className="mt-0.5">
+                          Measures <strong>confidence</strong> in the recommendation based on multiple quality signals: 
+                          match + ratings + popularity + review sentiment + length fit. 
+                          High strength = we&apos;re confident you&apos;ll like this, even if it&apos;s not an exact match.
+                        </p>
+                      </div>
+                      <div className="pt-2 border-t border-bg-border">
+                        <p className="text-text-muted italic">
+                          <strong>Example:</strong> A game might have 65% match (somewhat similar) but 85% strength 
+                          (highly rated, popular, positive reviews, good length) — meaning it&apos;s worth trying 
+                          even though it&apos;s not exactly like your favorites.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                  
+                  <div>
                     <p className="font-medium text-text-primary mb-1">🎯 Personalized Ranking</p>
                     <p>
                       The system learns from your play history (games you&apos;ve played, finished, or abandoned) 

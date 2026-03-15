@@ -157,9 +157,37 @@ def get_discover_recommendations(steam_id: str, limit: int = 20, db: Session = D
     except Exception:
         logger.warning("Steam tags lazy-load for discover failed (non-fatal)")
     
+    # Phase 4: Compute strength scores for discover recommendations
+    # Get user's average playtime for length fit calculation
+    user_avg_playtime_minutes = db.query(func.avg(UserGame.playtime_minutes)).filter(
+        UserGame.user_id == user.id,
+        UserGame.playtime_minutes > 0
+    ).scalar()
+    user_avg_playtime_hours = float(user_avg_playtime_minutes) / 60.0 if user_avg_playtime_minutes else None
+    
     out = []
     for r in recs:
         game = db.query(Game).filter(Game.id == r["game_id"]).first()
+        
+        # Calculate strength score
+        strength_score, strength_factors_obj = calculate_strength_score(
+            learned_score=r.get("learned_score"),
+            content_score=r.get("content_score", 0.0),
+            questionnaire_match=None,  # TODO: compute from user profile
+            igdb_rating=game.igdb_rating if game else None,
+            popularity_score=game.popularity_score if game else None,
+            sentiment_score=None,  # TODO: compute from game reviews
+            hltb_main=game.hltb_main if game else None,
+            user_avg_playtime=user_avg_playtime_hours,
+        )
+        
+        # Format factors for UI
+        strength_factors_dict = format_strength_factors(strength_factors_obj)
+        
+        # Add strength fields to the response
+        r["strength_score"] = strength_score
+        r["strength_factors"] = strength_factors_dict
+        
         out.append(DiscoverItemRead(**r, game=GameRead.model_validate(game) if game else None))
     return out
 
