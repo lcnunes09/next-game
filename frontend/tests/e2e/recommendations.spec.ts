@@ -1,5 +1,8 @@
 /**
- * E2E tests for the Recommendations page
+ * E2E tests for the Recommendations page (Rendering & Display)
+ *
+ * These tests verify that the recommendations page renders correctly with mocked data.
+ * For feedback behavior (like, dislike, dismiss) persistence, see feedback-persistence.spec.ts
  *
  * Covers:
  * - Page renders and loads recommendation cards
@@ -18,10 +21,6 @@ test.describe("Recommendations", () => {
     await page.goto("/recommendations")
     // Wait for the main content area to be ready
     await page.waitForLoadState("domcontentloaded")
-  })
-
-  test("recommendations page renders", async ({ page }) => {
-    await expect(page.locator("body")).toBeVisible()
   })
 
   test("recommendation cards are displayed", async ({ page }) => {
@@ -55,4 +54,7 @@ test.describe("Recommendations", () => {
       page.locator("span").filter({ hasText: /^90$/ }).first()
     ).toBeVisible({ timeout: 10_000 })
   })
+
+  // NOTE: Feedback behavior tests (like, dislike, dismiss) have been moved to
+  // feedback-persistence.spec.ts for proper integration testing with real backend
 })

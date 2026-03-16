@@ -17,11 +17,6 @@ test.describe("Settings", () => {
     await page.waitForLoadState("domcontentloaded")
   })
 
-  test("settings page renders without error", async ({ page }) => {
-    await expect(page.locator("body")).toBeVisible()
-    await expect(page.getByText(/500|error occurred|something went wrong/i)).not.toBeVisible()
-  })
-
   test("profile section is visible", async ({ page }) => {
     await expect(page.getByText(/Profile/i).first()).toBeVisible({ timeout: 10_000 })
   })

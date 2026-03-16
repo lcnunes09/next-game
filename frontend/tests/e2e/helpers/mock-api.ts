@@ -65,6 +65,7 @@ function mockUserGame(overrides: Partial<UserGame> = {}): UserGame {
 function mockRecommendation(overrides: Partial<Recommendation> = {}): Recommendation {
   return {
     id: 1,
+    game_id: 1,
     steam_appid: 1145360,
     name: "Hades",
     header_image: "https://cdn.cloudflare.steamstatic.com/steam/apps/1145360/header.jpg",
@@ -112,6 +113,9 @@ const MOCK_STATS: LibraryStats = {
 
 // ── Route installer ───────────────────────────────────────────────────────────
 
+// Shared feedback store across page reloads for persistence testing
+export const sharedFeedbackStore = new Map<number, { feedback_type: string; created_at: string }>()
+
 /**
  * Install API route mocks on a Playwright page.
  *
@@ -121,8 +125,13 @@ const MOCK_STATS: LibraryStats = {
  * Routes are registered most-specific first because Playwright matches
  * in registration order and the first matching handler wins.
  */
-export async function mockApiRoutes(page: Page): Promise<void> {
+export async function mockApiRoutes(page: Page, options?: { clearFeedback?: boolean }): Promise<void> {
   const id = TEST_STEAM_ID
+  
+  // Optionally clear feedback store (default: keep for persistence testing)
+  if (options?.clearFeedback) {
+    sharedFeedbackStore.clear()
+  }
 
   // ── Session ─────────────────────────────────────────────────────────────
   // Register first so the client-side session fetch always returns a user.
@@ -133,6 +142,32 @@ export async function mockApiRoutes(page: Page): Promise<void> {
       body: JSON.stringify({ steamId: id, name: "E2E TestPlayer", avatar: "" }),
     })
   )
+
+  // ── Profile ──────────────────────────────────────────────────────────────
+  await page.route(`**/api/proxy/profile/${id}`, (route) => {
+    const method = route.request().method()
+    
+    if (method === "GET") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          steam_id: id,
+          display_name: "E2E TestPlayer",
+          avatar_url: "https://avatars.steamstatic.com/test.jpg",
+          questionnaire_completed_at: "2026-01-01T00:00:00Z", // IMPORTANT: Mark as completed
+          created_at: "2026-01-01T00:00:00Z",
+        }),
+      })
+    }
+    
+    // PATCH/POST for updates
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ success: true }),
+    })
+  })
 
   // ── Library — specific paths first ──────────────────────────────────────
 
@@ -238,25 +273,93 @@ export async function mockApiRoutes(page: Page): Promise<void> {
     })
   )
 
-  // Recommendations list + refresh — generic catch-all (after explanation)
-  await page.route(`**/api/proxy/recommendations/${id}**`, (route) => {
+  // Feedback endpoints (specific — must come before generic recommendations glob)
+  // Use shared store for persistence across page reloads
+
+  await page.route(`**/api/proxy/recommendations/${id}/feedback**`, (route) => {
     const method = route.request().method()
+    const url = route.request().url()
+    
+    // DELETE /feedback/{game_id}
+    if (method === "DELETE" && url.includes("/feedback/")) {
+      const gameId = parseInt(url.split('/').pop() || '0')
+      sharedFeedbackStore.delete(gameId)
+      return route.fulfill({ status: 204 })
+    }
+    
+    // GET /feedback
     if (method === "GET") {
+      const feedbacks = Array.from(sharedFeedbackStore.values())
       return route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify([
-          mockRecommendation(),
-          mockRecommendation({ id: 2, steam_appid: 1245620, name: "Elden Ring", score: 0.85 }),
-        ]),
+        body: JSON.stringify(feedbacks),
+      })
+    }
+    
+    // POST /feedback
+    if (method === "POST") {
+      const body = route.request().postDataJSON()
+      const feedback = {
+        id: sharedFeedbackStore.size + 1,
+        user_id: 1,
+        game_id: body.game_id,
+        recommendation_id: body.recommendation_id || null,
+        feedback_type: body.feedback_type,
+        model_version: body.model_version || null,
+        rank_position: body.rank_position || null,
+        created_at: new Date().toISOString(),
+        removed_at: null,
+      }
+      sharedFeedbackStore.set(body.game_id, feedback)
+      
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(feedback),
+      })
+    }
+    
+    return route.abort()
+  })
+
+  // Recommendations list + refresh — generic catch-all (after explanation and feedback)
+  // This must come AFTER the more specific feedback and explanation routes
+  // Use a more specific pattern to avoid matching feedback/explanation routes
+  await page.route(new RegExp(`/api/proxy/recommendations/${id}(?:\\?|$)`), (route) => {
+    const method = route.request().method()
+    
+    if (method === "GET") {
+      // Filter out dismissed games
+      const allRecs = [
+        mockRecommendation(),
+        mockRecommendation({ id: 2, game_id: 2, steam_appid: 1245620, name: "Elden Ring", score: 0.85 }),
+        mockRecommendation({ id: 3, game_id: 3, steam_appid: 292030, name: "The Witcher 3", score: 0.80 }),
+      ]
+      
+      const dismissedGameIds = Array.from(sharedFeedbackStore.values())
+        .filter((f) => f.feedback_type === "dismiss")
+        .map((f) => (f as { game_id: number }).game_id)
+      
+      const filteredRecs = allRecs.filter(rec => !dismissedGameIds.includes(rec.game_id))
+      
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(filteredRecs),
       })
     }
     // POST — refresh trigger
-    return route.fulfill({
-      status: 202,
-      contentType: "application/json",
-      body: JSON.stringify({ status: "running" }),
-    })
+    if (method === "POST") {
+      return route.fulfill({
+        status: 202,
+        contentType: "application/json",
+        body: JSON.stringify({ status: "running" }),
+      })
+    }
+    
+    // Fallback
+    return route.abort()
   })
 
   // ── LLM ──────────────────────────────────────────────────────────────────

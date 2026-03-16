@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats, DiscoverItem, WishlistItem } from "@/types"
+import type { UserGame, Recommendation, LibraryStats, DiscoverItem, WishlistItem, RecommendationFeedback } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
 
@@ -32,7 +32,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   
   try {
     return JSON.parse(text) as T
-  } catch (err) {
+  } catch {
     console.error(`[apiFetch] JSON parse error for ${path}:`, text.substring(0, 200))
     throw new Error(`Failed to parse JSON response from ${path}`)
   }
@@ -475,3 +475,52 @@ export const updateReview = (steamId: string, gameId: number, data: { review_tex
 
 export const deleteReview = (steamId: string, gameId: number): Promise<{ status: string; game_id: number }> =>
   apiFetch(`/api/reviews/${steamId}/game/${gameId}`, { method: "DELETE" })
+
+
+// --- Recommendation Feedback (Phase 0A-v2) ---
+
+export interface FeedbackStats {
+  liked_genres: Array<{ genre: string; count: number }>
+  disliked_genres: Array<{ genre: string; count: number }>
+  liked_developers: Array<{ developer: string; count: number }>
+  disliked_developers: Array<{ developer: string; count: number }>
+  avg_liked_length?: number
+  total_likes: number
+  total_dislikes: number
+}
+
+export const giveFeedback = (
+  steamId: string,
+  gameId: number,
+  feedbackType: "like" | "dislike" | "dismiss",
+  recommendationId?: number,
+  rankPosition?: number
+): Promise<RecommendationFeedback> =>
+  apiFetch(`/api/recommendations/${steamId}/feedback`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      game_id: gameId,
+      feedback_type: feedbackType,
+      recommendation_id: recommendationId,
+      rank_position: rankPosition,
+    }),
+  })
+
+export const removeFeedback = (steamId: string, gameId: number): Promise<void> =>
+  apiFetch(`/api/recommendations/${steamId}/feedback/${gameId}`, { method: "DELETE" })
+
+export const getFeedbackHistory = (
+  steamId: string,
+  type?: "like" | "dislike",
+  includeRemoved: boolean = false
+): Promise<RecommendationFeedback[]> => {
+  const params = new URLSearchParams()
+  if (type) params.set("type", type)
+  if (includeRemoved) params.set("include_removed", "true")
+  const query = params.toString() ? `?${params.toString()}` : ""
+  return apiFetch(`/api/recommendations/${steamId}/feedback${query}`)
+}
+
+export const getFeedbackStats = (steamId: string): Promise<FeedbackStats> =>
+  apiFetch(`/api/recommendations/${steamId}/feedback/stats`)

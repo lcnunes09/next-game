@@ -19,20 +19,30 @@ import {
   Compass,
   Gem,
   HelpCircle,
+  ThumbsUp,
+  ThumbsDown,
+  MoreHorizontal,
+  X,
 } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
 import { Button } from "@/components/ui/button"
-import { addToWishlist, removeFromWishlist, getDiscoverExplanation } from "@/lib/api"
+import { addToWishlist, removeFromWishlist, getDiscoverExplanation, giveFeedback, removeFeedback } from "@/lib/api"
 import { cn, formatHltb, scoreToPercent, genreColors } from "@/lib/utils"
 import type { DiscoverItem as DiscoverItemType } from "@/types"
 import { SimpleMarkdown } from "@/components/SimpleMarkdown"
+import { toast } from "sonner"
+import { GameDetailModal } from "@/components/GameDetailModal"
+import type { RecommendationFeedback } from "@/types"
 
 interface DiscoverCardProps {
   item: DiscoverItemType
   steamId: string
   index?: number
   isInWishlist?: boolean
+  initialFeedback?: RecommendationFeedback
   onWishlistChange?: () => void
+  onFeedbackChange?: (gameId: number, feedback: RecommendationFeedback | null) => void
+  onDismiss?: (gameId: number) => void
 }
 
 function InfoTooltip({ children }: { children: React.ReactNode }) {
@@ -73,7 +83,10 @@ export function DiscoverCard({
   steamId,
   index = 0,
   isInWishlist = false,
+  initialFeedback,
   onWishlistChange,
+  onFeedbackChange,
+  onDismiss,
 }: DiscoverCardProps) {
   const [expanded, setExpanded] = useState(false)
   const [explanation, setExplanation] = useState("")
@@ -85,6 +98,32 @@ export function DiscoverCard({
   const headerImage = item.header_image ?? game?.header_image
   const steamAppid = item.steam_appid ?? game?.steam_appid ?? null
   const igdbId = game?.igdb_id ?? null
+  
+  // Feedback state - initialized from prop
+  const [liked, setLiked] = useState(initialFeedback?.feedback_type === "like")
+  const [disliked, setDisliked] = useState(initialFeedback?.feedback_type === "dislike")
+  const [wishlisted, setWishlisted] = useState(isInWishlist)
+  const [feedbackLoading, setFeedbackLoading] = useState(false)
+  
+  // Game details modal
+  const [showDetailsModal, setShowDetailsModal] = useState(false)
+  
+  // Update state when initialFeedback prop changes
+  useEffect(() => {
+    if (initialFeedback) {
+      setLiked(initialFeedback.feedback_type === "like")
+      setDisliked(initialFeedback.feedback_type === "dislike")
+    } else {
+      setLiked(false)
+      setDisliked(false)
+    }
+  }, [initialFeedback])
+  
+  // Sync wishlist state with prop
+  useEffect(() => {
+    setWishlisted(isInWishlist)
+  }, [isInWishlist])
+  
   async function loadExplanation(forceRefresh = false) {
     if (explanation && !forceRefresh) {
       setExpanded((v) => !v)
@@ -101,6 +140,113 @@ export function DiscoverCard({
     } finally {
       setLoadingExplanation(false)
     }
+  }
+  
+  async function handleLike() {
+    if (feedbackLoading) return
+    setFeedbackLoading(true)
+    
+    if (liked) {
+      try {
+        await removeFeedback(steamId, item.game_id)
+        setLiked(false)
+        toast.success("Like removed")
+        onFeedbackChange?.(item.game_id, null)
+      } catch (err) {
+        console.error("Failed to remove like:", err)
+        toast.error("Failed to remove like")
+      }
+    } else {
+      try {
+        const feedback = await giveFeedback(steamId, item.game_id, "like", undefined, index)
+        setLiked(true)
+        setDisliked(false)
+        toast.success("Liked! We'll recommend more like this.", {
+          action: {
+            label: "Undo",
+            onClick: async () => {
+              await removeFeedback(steamId, item.game_id)
+              setLiked(false)
+              onFeedbackChange?.(item.game_id, null)
+            }
+          }
+        })
+        onFeedbackChange?.(item.game_id, feedback)
+      } catch (err) {
+        console.error("Failed to like:", err)
+        toast.error("Failed to save feedback")
+      }
+    }
+    
+    setFeedbackLoading(false)
+  }
+  
+  async function handleDislike() {
+    if (feedbackLoading) return
+    setFeedbackLoading(true)
+    
+    if (disliked) {
+      try {
+        await removeFeedback(steamId, item.game_id)
+        setDisliked(false)
+        toast.success("Dislike removed")
+        onFeedbackChange?.(item.game_id, null)
+      } catch (err) {
+        console.error("Failed to remove dislike:", err)
+        toast.error("Failed to remove dislike")
+      }
+    } else {
+      try {
+        const feedback = await giveFeedback(steamId, item.game_id, "dislike", undefined, index)
+        setDisliked(true)
+        setLiked(false)
+        toast.success("Disliked. We'll recommend less like this.", {
+          action: {
+            label: "Undo",
+            onClick: async () => {
+              await removeFeedback(steamId, item.game_id)
+              setDisliked(false)
+              onFeedbackChange?.(item.game_id, null)
+            }
+          }
+        })
+        onFeedbackChange?.(item.game_id, feedback)
+      } catch (err) {
+        console.error("Failed to dislike:", err)
+        toast.error("Failed to save feedback")
+      }
+    }
+    
+    setFeedbackLoading(false)
+  }
+  
+  async function handleWishlist() {
+    if (feedbackLoading) return
+    setFeedbackLoading(true)
+    
+    if (wishlisted) {
+      try {
+        await removeFromWishlist(steamId, item.game_id)
+        setWishlisted(false)
+        toast.success("Removed from wishlist")
+        onWishlistChange?.()
+      } catch (err) {
+        console.error("Failed to remove from wishlist:", err)
+        toast.error("Failed to update wishlist")
+      }
+    } else {
+      try {
+        await addToWishlist(steamId, item.game_id)
+        setWishlisted(true)
+        toast.success("Added to wishlist")
+        onWishlistChange?.()
+      } catch (err) {
+        console.error("Failed to add to wishlist:", err)
+        toast.error("Failed to update wishlist")
+      }
+    }
+    
+    setFeedbackLoading(false)
   }
 
   async function handleWishlistToggle() {
@@ -339,6 +485,88 @@ export function DiscoverCard({
         </div>
       </div>
 
+      {/* Action buttons */}
+      <div className="border-t border-bg-border px-4 py-3">
+        <div className="flex items-center justify-center gap-2">
+          <button
+            onClick={handleLike}
+            disabled={feedbackLoading}
+            aria-pressed={liked}
+            className={cn(
+              "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all",
+              liked
+                ? "bg-purple-500 text-white shadow-purple-glow"
+                : "bg-bg-elevated border border-bg-border text-text-secondary hover:border-purple-500/50 hover:text-purple-400"
+            )}
+            title="Like this recommendation"
+          >
+            <ThumbsUp className={cn("h-3.5 w-3.5", liked && "fill-current")} />
+            Like
+          </button>
+          
+          <button
+            onClick={handleDislike}
+            disabled={feedbackLoading}
+            aria-pressed={disliked}
+            className={cn(
+              "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all",
+              disliked
+                ? "bg-red-500 text-white"
+                : "bg-bg-elevated border border-bg-border text-text-secondary hover:border-red-500/50 hover:text-red-400"
+            )}
+            title="Dislike this recommendation"
+          >
+            <ThumbsDown className={cn("h-3.5 w-3.5", disliked && "fill-current")} />
+            Dislike
+          </button>
+          
+          <button
+            onClick={handleWishlist}
+            disabled={feedbackLoading}
+            className={cn(
+              "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all",
+              wishlisted
+                ? "bg-pink-500 text-white shadow-pink-glow"
+                : "bg-bg-elevated border border-bg-border text-text-secondary hover:border-pink-500/50 hover:text-pink-400"
+            )}
+            title="Add to wishlist"
+          >
+            <Heart className={cn("h-3.5 w-3.5", wishlisted && "fill-current")} />
+            Wishlist
+          </button>
+          
+          <button
+            onClick={() => setShowDetailsModal(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all bg-bg-elevated border border-bg-border text-text-secondary hover:border-purple-500/50 hover:text-purple-400"
+            title="View game details"
+          >
+            <MoreHorizontal className="h-3.5 w-3.5" />
+            More Details
+          </button>
+          
+          {onDismiss && (
+            <button
+              onClick={async () => {
+                try {
+                  const feedback = await giveFeedback(steamId, item.game_id, "dismiss")
+                  onFeedbackChange?.(item.game_id, feedback)
+                  onDismiss(item.game_id)
+                  toast.success("Recommendation dismissed")
+                } catch (err) {
+                  console.error("Failed to dismiss:", err)
+                  toast.error("Failed to dismiss recommendation")
+                }
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all bg-bg-elevated border border-bg-border text-text-secondary hover:border-red-500/50 hover:text-red-400"
+              title="Dismiss this recommendation"
+            >
+              <X className="h-3.5 w-3.5" />
+              Dismiss
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Explanation toggle */}
       <div className="border-t border-bg-border">
         <button
@@ -362,18 +590,37 @@ export function DiscoverCard({
             ) : (
               <>
                 <SimpleMarkdown text={explanation} />
-                <button
-                  onClick={() => loadExplanation(true)}
-                  className="text-xs text-text-muted hover:text-purple-400 transition-colors flex items-center gap-1"
-                >
-                  <RefreshCw className="h-2.5 w-2.5" />
-                  Regenerate
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => loadExplanation(true)}
+                    className="text-xs text-text-muted hover:text-purple-400 transition-colors flex items-center gap-1"
+                  >
+                    <RefreshCw className="h-2.5 w-2.5" />
+                    Regenerate
+                  </button>
+                  <button
+                    onClick={() => setShowDetailsModal(true)}
+                    className="text-xs text-text-muted hover:text-purple-400 transition-colors flex items-center gap-1"
+                  >
+                    <MoreHorizontal className="h-2.5 w-2.5" />
+                    More Details
+                  </button>
+                </div>
               </>
             )}
           </div>
         )}
       </div>
+      
+      {/* Game Details Modal - only render when needed */}
+      {game && showDetailsModal && (
+        <GameDetailModal
+          game={game}
+          steamId={steamId}
+          open={showDetailsModal}
+          onOpenChange={setShowDetailsModal}
+        />
+      )}
     </motion.div>
   )
 }

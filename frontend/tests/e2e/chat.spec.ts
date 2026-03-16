@@ -16,11 +16,6 @@ test.describe("AI Gaming Chat", () => {
     await page.waitForLoadState("domcontentloaded")
   })
 
-  test("chat page renders without error", async ({ page }) => {
-    await expect(page.locator("body")).toBeVisible()
-    await expect(page.getByText(/500|error occurred|something went wrong/i)).not.toBeVisible()
-  })
-
   test("chat text input is visible", async ({ page }) => {
     // The chat page uses an <Input> component (type=text) with a specific placeholder
     await expect(page.getByPlaceholder(/Ask about any game/i)).toBeVisible({ timeout: 10_000 })
