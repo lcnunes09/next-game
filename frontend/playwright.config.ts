@@ -24,7 +24,7 @@ const isBrowserStack = !!process.env.BROWSERSTACK
 const isCI = !!process.env.CI
 
 export default defineConfig({
-  testDir: "./tests/e2e",
+  testDir: "./tests/browser",
 
   /**
    * Per-test timeout.
@@ -60,7 +60,7 @@ export default defineConfig({
    * Global setup: creates e2e-auth-state.json once so every browser context
    * starts with a valid ng_session cookie — no per-test cookie writes.
    */
-  globalSetup: "./tests/e2e/helpers/global-setup.ts",
+  globalSetup: "./tests/browser/helpers/global-setup.ts",
 
   use: {
     /** Base URL — override with BASE_URL env var for staging/prod */
