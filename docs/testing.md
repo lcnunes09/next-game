@@ -239,24 +239,33 @@ backend/tests/
 
 > **Note**: The `frontend/tests/e2e/` directory name is semantically awkward — it currently contains browser integration tests with mocked backends, not true E2E tests. This will be reorganized in the future.
 
-### Future Addition: True E2E Tests
+### True E2E Tests
 
-When a dedicated test environment is available, true E2E tests will be added:
+True E2E tests are now available in `tests/browser/e2e/`:
 
 ```
 frontend/tests/browser/
-├── integration/    # ✅ Mocked backend tests (current)
-├── e2e/            # 🔜 True E2E tests (real backend, to be added)
-├── accessibility/  # ✅ WCAG audits (current)
-├── smoke/          # ✅ Health checks (current)
-└── helpers/        # ✅ Shared utilities (current)
+├── integration/    # ✅ Mocked backend tests
+├── e2e/            # ✅ True E2E tests (real backend, real database)
+│   ├── library-sync.spec.ts
+│   └── README.md   # Setup instructions
+├── accessibility/  # ✅ WCAG audits
+├── smoke/          # ✅ Health checks
+└── helpers/        # ✅ Shared utilities
 ```
 
-True E2E tests require:
-- Dedicated test environment with real database
-- Automated data seeding
-- Test user account management
-- CI pipeline updates
+**Prerequisites:**
+- Dedicated test database (`TEST_DATABASE_URL`)
+- Seeded test data (`python -m tests.fixtures.seed_test_data seed`)
+- Backend running against test database
+- `E2E_ENABLED=1` environment variable
+
+**Running:**
+```bash
+E2E_ENABLED=1 npm run test:e2e tests/browser/e2e/
+```
+
+True E2E tests are **skipped by default** because they require infrastructure setup. See `frontend/tests/browser/e2e/README.md` for complete setup instructions.
 
 ---
 
