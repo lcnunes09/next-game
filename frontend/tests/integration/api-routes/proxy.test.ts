@@ -11,6 +11,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
+import { getBaseUrl } from "../../helpers/base-url"
 
 // Mock the auth module before importing the route
 vi.mock("@/lib/auth", () => ({
@@ -35,10 +36,10 @@ describe("Proxy route", () => {
 
   it("returns 401 when session is missing", async () => {
     const { getSession } = await import("@/lib/auth")
-    ;(getSession as ReturnType<typeof vi.fn>).mockResolvedValue(null)
+      ; (getSession as ReturnType<typeof vi.fn>).mockResolvedValue(null)
 
     const { GET } = await importProxy()
-    const req = new NextRequest("http://localhost:3000/api/proxy/library/123")
+    const req = new NextRequest(`${getBaseUrl()}/api/proxy/library/123`)
     const params = Promise.resolve({ path: ["library", "123"] })
 
     const res = await GET(req, { params })
@@ -49,18 +50,18 @@ describe("Proxy route", () => {
 
   it("injects Authorization header with API_SECRET_KEY", async () => {
     const { getSession } = await import("@/lib/auth")
-    ;(getSession as ReturnType<typeof vi.fn>).mockResolvedValue({
-      steamId: "123",
-      name: "Test",
-      avatar: "",
-    })
+      ; (getSession as ReturnType<typeof vi.fn>).mockResolvedValue({
+        steamId: "123",
+        name: "Test",
+        avatar: "",
+      })
 
     mockFetch.mockResolvedValue(
       new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } })
     )
 
     const { GET } = await importProxy()
-    const req = new NextRequest("http://localhost:3000/api/proxy/library/123")
+    const req = new NextRequest(`${getBaseUrl()}/api/proxy/library/123`)
     const params = Promise.resolve({ path: ["library", "123"] })
 
     await GET(req, { params })
@@ -79,16 +80,16 @@ describe("Proxy route", () => {
 
   it("returns 503 when backend is unreachable", async () => {
     const { getSession } = await import("@/lib/auth")
-    ;(getSession as ReturnType<typeof vi.fn>).mockResolvedValue({
-      steamId: "123",
-      name: "Test",
-      avatar: "",
-    })
+      ; (getSession as ReturnType<typeof vi.fn>).mockResolvedValue({
+        steamId: "123",
+        name: "Test",
+        avatar: "",
+      })
 
     mockFetch.mockRejectedValue(new Error("ECONNREFUSED"))
 
     const { GET } = await importProxy()
-    const req = new NextRequest("http://localhost:3000/api/proxy/library/123")
+    const req = new NextRequest(`${getBaseUrl()}/api/proxy/library/123`)
     const params = Promise.resolve({ path: ["library", "123"] })
 
     const res = await GET(req, { params })
@@ -97,18 +98,18 @@ describe("Proxy route", () => {
 
   it("reads and forwards the request body for non-GET methods (POST)", async () => {
     const { getSession } = await import("@/lib/auth")
-    ;(getSession as ReturnType<typeof vi.fn>).mockResolvedValue({
-      steamId: "123",
-      name: "Test",
-      avatar: "",
-    })
+      ; (getSession as ReturnType<typeof vi.fn>).mockResolvedValue({
+        steamId: "123",
+        name: "Test",
+        avatar: "",
+      })
 
     mockFetch.mockResolvedValue(
       new Response(JSON.stringify({ status: "syncing" }), { status: 200 })
     )
 
     const { POST } = await importProxy()
-    const req = new NextRequest("http://localhost:3000/api/proxy/library/123/sync", {
+    const req = new NextRequest(`${getBaseUrl()}/api/proxy/library/123/sync`, {
       method: "POST",
       body: JSON.stringify({ force: true }),
     })
@@ -123,16 +124,16 @@ describe("Proxy route", () => {
 
   it("sends no body for GET requests", async () => {
     const { getSession } = await import("@/lib/auth")
-    ;(getSession as ReturnType<typeof vi.fn>).mockResolvedValue({
-      steamId: "123",
-      name: "Test",
-      avatar: "",
-    })
+      ; (getSession as ReturnType<typeof vi.fn>).mockResolvedValue({
+        steamId: "123",
+        name: "Test",
+        avatar: "",
+      })
 
     mockFetch.mockResolvedValue(new Response("[]", { status: 200 }))
 
     const { GET } = await importProxy()
-    const req = new NextRequest("http://localhost:3000/api/proxy/library/123")
+    const req = new NextRequest(`${getBaseUrl()}/api/proxy/library/123`)
     const params = Promise.resolve({ path: ["library", "123"] })
 
     await GET(req, { params })
@@ -143,18 +144,18 @@ describe("Proxy route", () => {
 
   it("forwards query string to backend", async () => {
     const { getSession } = await import("@/lib/auth")
-    ;(getSession as ReturnType<typeof vi.fn>).mockResolvedValue({
-      steamId: "123",
-      name: "Test",
-      avatar: "",
-    })
+      ; (getSession as ReturnType<typeof vi.fn>).mockResolvedValue({
+        steamId: "123",
+        name: "Test",
+        avatar: "",
+      })
 
     mockFetch.mockResolvedValue(
       new Response("[]", { status: 200 })
     )
 
     const { GET } = await importProxy()
-    const req = new NextRequest("http://localhost:3000/api/proxy/library/123?include_hidden=true")
+    const req = new NextRequest(`${getBaseUrl()}/api/proxy/library/123?include_hidden=true`)
     const params = Promise.resolve({ path: ["library", "123"] })
 
     await GET(req, { params })

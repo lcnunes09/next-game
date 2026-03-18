@@ -20,14 +20,18 @@ class Settings(BaseSettings):
     auth_secret: str = "changeme-in-production"
     api_secret_key: str = "changeme-in-production"
 
-    # Database
-    database_url: str = "postgresql://nextgame:nextgame@localhost:5432/nextgame"
+    # Database — required, no fallback
+    database_url: str
 
-    # Redis / Celery
-    redis_url: str = "redis://localhost:6379/0"
+    # Redis / Celery — required, no fallback
+    redis_url: str
 
-    # Ollama
-    ollama_base_url: str = "http://localhost:11434"
+    # Ollama — required, no fallback
+    ollama_base_url: str
+
+    # CORS — comma-separated allowed origins (required, no fallback)
+    cors_origins: str
+
     ollama_model: str = "mistral:7b"
 
     # Models path (for serialized recommender models)

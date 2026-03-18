@@ -24,7 +24,9 @@ from httpx import AsyncClient, ASGITransport
 
 # ── Environment variables BEFORE any app import ──────────────────────────────
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
-os.environ["REDIS_URL"] = "redis://localhost:1/0"  # unreachable — tests must not use the cache
+os.environ["REDIS_URL"] = "redis://invalid-redis:1/0"  # unreachable — tests must not use the cache
+os.environ["OLLAMA_BASE_URL"] = "http://test-ollama:11434"  # stubbed, not used
+os.environ["CORS_ORIGINS"] = "http://test"  # matches client base_url
 os.environ["API_SECRET_KEY"] = "test-secret-key"
 os.environ["AUTH_SECRET"] = "test-auth-secret-must-be-32-chars!!"
 os.environ["STEAM_API_KEY"] = "fake-steam-key"
@@ -51,7 +53,13 @@ _stub("sentence_transformers", SentenceTransformer=MagicMock)
 _stub("howlongtobeatpy", HowLongToBeat=MagicMock, HowLongToBeatEntry=MagicMock)
 _impl = _stub("implicit", als=None)
 _impl.als = _stub("implicit.als", AlternatingLeastSquares=MagicMock)
-_stub("celery", Celery=MagicMock)
+# Celery stub: return value must have .conf.update and .conf.beat_schedule for tasks to load
+_mock_celery = MagicMock()
+_mock_celery.conf = MagicMock()
+_mock_celery.conf.update = MagicMock()
+_mock_celery.conf.beat_schedule = {}
+_stub("celery", Celery=MagicMock(return_value=_mock_celery))
+_stub("celery.schedules", crontab=MagicMock())
 
 # ── SQLite in-memory engine — StaticPool so all sessions share one connection ─
 # Without StaticPool, SQLite in-memory creates a new database per connection,
@@ -115,7 +123,7 @@ async def clean_db():
        entirely during tests, but we also flush defensively here."""
     try:
         import redis as _redis
-        _rc = _redis.from_url("redis://localhost:6379/0", socket_connect_timeout=1, decode_responses=True)
+        _rc = _redis.from_url(os.environ.get("REDIS_URL", "redis://invalid-redis:1/0"), socket_connect_timeout=1, decode_responses=True)
         _rc.delete(*(_rc.keys("stats:v4:*") or [""]))
     except Exception:
         pass
@@ -201,9 +209,16 @@ def make_game(
     game_modes: list | None = None,
     igdb_rating: float | None = 85.0,
     igdb_id: int | None = None,
+    igdb_enriched_at=True,  # True = use now(), None = explicitly unenriched
+    hltb_enriched_at=None,
+    hltb_main: float | None = None,
+    **kwargs,
 ):
     from models import Game
     from datetime import datetime, timezone
+    if igdb_enriched_at is True:
+        igdb_enriched_at = datetime.now(timezone.utc)
+    # else: use as-is (None = unenriched, or caller passed a specific datetime)
     game = Game(
         steam_appid=steam_appid,
         igdb_id=igdb_id,
@@ -213,7 +228,10 @@ def make_game(
         game_modes=game_modes or ["Multiplayer"],
         developer="Valve",
         igdb_rating=igdb_rating,
-        igdb_enriched_at=datetime.now(timezone.utc),
+        igdb_enriched_at=igdb_enriched_at,
+        hltb_enriched_at=hltb_enriched_at,
+        hltb_main=hltb_main,
+        **kwargs,
     )
     db.add(game)
     db.commit()

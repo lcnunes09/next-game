@@ -16,7 +16,7 @@ from io import StringIO
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, BackgroundTasks, Query
+from fastapi import APIRouter, Depends, BackgroundTasks, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func, distinct
@@ -47,7 +47,9 @@ def pull_library_reviews(
     if not user:
         return {"error": "User not found"}
     if _pull_jobs.get(steam_id, {}).get("status") == "running":
-        return {"status": "already_running", **_pull_jobs[steam_id]}
+        job = dict(_pull_jobs[steam_id])
+        job["status"] = "already_running"
+        return job
 
     all_games = (
         db.query(Game)
@@ -168,7 +170,9 @@ def expand_dataset(
     db: Session = Depends(get_db),
 ):
     if _expand_job.get("status") == "running":
-        return {"status": "already_running", **_expand_job}
+        job = dict(_expand_job)
+        job["status"] = "already_running"
+        return job
     _expand_job.update({"status": "running", "total": limit, "done": 0, "errors": 0})
     background_tasks.add_task(_expand_bg, limit)
     return {"status": "started", "limit": limit}
@@ -426,7 +430,9 @@ _embed_job: dict = {"status": "idle", "total": 0, "done": 0, "errors": 0}
 def trigger_embed(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """Generate embeddings for all reviews that don't have one yet."""
     if _embed_job.get("status") == "running":
-        return {"status": "already_running", **_embed_job}
+        job = dict(_embed_job)
+        job["status"] = "already_running"
+        return job
 
     pending = db.query(GameReview).filter(GameReview.embedding.is_(None)).count()
     if pending == 0:

@@ -25,7 +25,7 @@
       "bash -c 'cd frontend && npx vitest run --changed'"
     ],
     "backend/**/*.py": [
-      "bash -c 'cd backend && PYTHONPATH=. ../.venv/bin/python -m pytest tests/ -x -q'"
+      "bash -c 'cd backend && PYTHONPATH=. ../.venv/bin/python -m pytest tests/ -x -q -n auto'"
     ]
   },
   "workspaces": [
