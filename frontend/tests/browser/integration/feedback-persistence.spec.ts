@@ -9,23 +9,24 @@
 
 import { test, expect } from "@playwright/test"
 import { mockApiRoutes, sharedFeedbackStore } from "../helpers/mock-api"
+import { gotoAfterMocks } from "../helpers/navigation"
+import {
+  recommendationCards,
+  waitForRecommendationCards,
+  PW_TIMEOUT,
+} from "../helpers/recommendation-cards"
 
 test.describe.serial("Feedback Persistence", () => {
-  
   test.beforeEach(async ({ page }) => {
-    // Clear feedback state before each test
     sharedFeedbackStore.clear()
-    
-    // Install mock API routes (includes feedback handling with shared store)
     await mockApiRoutes(page)
   })
 
   test("Like button state persists after refresh", async ({ page }) => {
-    await page.goto("/recommendations")
-    await page.waitForLoadState("networkidle")
-    await page.waitForSelector('[data-testid="recommendation-card"]', { timeout: 10000 })
-    
-    const cards = page.locator('[data-testid="recommendation-card"]')
+    await gotoAfterMocks(page, "/recommendations")
+    await waitForRecommendationCards(page, PW_TIMEOUT.nav)
+
+    const cards = recommendationCards(page)
     const cardCount = await cards.count()
     expect(cardCount).toBeGreaterThan(0)
     
@@ -37,18 +38,14 @@ test.describe.serial("Feedback Persistence", () => {
     // Click Like button (exact match to avoid matching "Dislike")
     const likeButton = firstCard.getByRole("button", { name: "Like" }).first()
     await likeButton.click()
-    await page.waitForTimeout(1000)
     
-    // Verify button is pressed (accessible state)
+    // Wait for button state to update
     await expect(likeButton).toHaveAttribute("aria-pressed", "true")
     
-    // Refresh page (this is the key test - does state persist?)
     await page.reload()
-    await page.waitForLoadState("networkidle")
-    await page.waitForSelector('[data-testid="recommendation-card"]', { timeout: 10000 })
-    
-    // Find same game card
-    const sameCard = page.locator('[data-testid="recommendation-card"]').filter({ hasText: gameName! })
+    await waitForRecommendationCards(page, PW_TIMEOUT.nav)
+
+    const sameCard = recommendationCards(page).filter({ hasText: gameName! })
     await expect(sameCard).toBeVisible()
     
     // KEY ASSERTION: Like button should still be pressed after refresh
@@ -57,11 +54,10 @@ test.describe.serial("Feedback Persistence", () => {
   })
 
   test("Dislike button state persists after refresh", async ({ page }) => {
-    await page.goto("/recommendations")
-    await page.waitForLoadState("networkidle")
-    await page.waitForSelector('[data-testid="recommendation-card"]', { timeout: 10000 })
-    
-    const cards = page.locator('[data-testid="recommendation-card"]')
+    await gotoAfterMocks(page, "/recommendations")
+    await waitForRecommendationCards(page, PW_TIMEOUT.nav)
+
+    const cards = recommendationCards(page)
     const cardCount = await cards.count()
     expect(cardCount).toBeGreaterThan(0)
     
@@ -73,18 +69,14 @@ test.describe.serial("Feedback Persistence", () => {
     // Click Dislike button
     const dislikeButton = secondCard.getByRole("button", { name: "Dislike" }).first()
     await dislikeButton.click()
-    await page.waitForTimeout(1000)
     
-    // Verify button is pressed (accessible state)
+    // Wait for button state to update
     await expect(dislikeButton).toHaveAttribute("aria-pressed", "true")
     
-    // Refresh page
     await page.reload()
-    await page.waitForLoadState("networkidle")
-    await page.waitForSelector('[data-testid="recommendation-card"]', { timeout: 10000 })
-    
-    // Find same game card
-    const sameCard = page.locator('[data-testid="recommendation-card"]').filter({ hasText: gameName! })
+    await waitForRecommendationCards(page, PW_TIMEOUT.nav)
+
+    const sameCard = recommendationCards(page).filter({ hasText: gameName! })
     await expect(sameCard).toBeVisible()
     
     // KEY ASSERTION: Dislike button should still be pressed after refresh
@@ -93,11 +85,10 @@ test.describe.serial("Feedback Persistence", () => {
   })
 
   test("Dismissed game does NOT reappear after refresh", async ({ page }) => {
-    await page.goto("/recommendations")
-    await page.waitForLoadState("networkidle")
-    await page.waitForSelector('[data-testid="recommendation-card"]', { timeout: 10000 })
-    
-    const cards = page.locator('[data-testid="recommendation-card"]')
+    await gotoAfterMocks(page, "/recommendations")
+    await waitForRecommendationCards(page, PW_TIMEOUT.nav)
+
+    const cards = recommendationCards(page)
     const cardCount = await cards.count()
     expect(cardCount).toBeGreaterThanOrEqual(3)
     
@@ -109,19 +100,17 @@ test.describe.serial("Feedback Persistence", () => {
     // Click Dismiss button
     const dismissButton = lastCard.getByRole("button", { name: "Dismiss" }).first()
     await dismissButton.click()
-    await page.waitForTimeout(2000) // Wait for dismiss API call and UI update
-    
-    // Refresh page
+
+    const dismissedLocator = recommendationCards(page).filter({ hasText: gameName! })
+    await expect(dismissedLocator).toHaveCount(0)
+
     await page.reload()
-    await page.waitForLoadState("networkidle")
-    await page.waitForSelector('[data-testid="recommendation-card"]', { timeout: 10000 })
-    
-    // KEY ASSERTION: Dismissed game should NOT reappear after refresh
-    const dismissedCard = page.locator('[data-testid="recommendation-card"]').filter({ hasText: gameName! })
+    await waitForRecommendationCards(page, PW_TIMEOUT.nav)
+
+    const dismissedCard = recommendationCards(page).filter({ hasText: gameName! })
     await expect(dismissedCard).not.toBeVisible()
     
-    // Verify we still have other cards (dismiss didn't break the page)
-    const remainingCards = await page.locator('[data-testid="recommendation-card"]').count()
+    const remainingCards = await recommendationCards(page).count()
     expect(remainingCards).toBeGreaterThan(0)
     expect(remainingCards).toBeLessThan(cardCount) // Should have fewer cards after dismiss
   })

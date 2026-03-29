@@ -10,12 +10,14 @@
 import { describe, it, expect, vi } from "vitest"
 import { NextRequest } from "next/server"
 
+import { getBaseUrl } from "../../helpers/base-url"
+
 vi.mock("@/lib/secret", () => ({
   getAuthSecret: vi.fn().mockReturnValue(new TextEncoder().encode("test-auth-secret-must-be-32-chars!!")),
 }))
 
 async function makeRequest(path: string, cookie?: string) {
-  const url = `http://localhost:3000${path}`
+  const url = `${getBaseUrl()}${path}`
   const headers = new Headers()
   if (cookie) headers.set("cookie", `ng_session=${cookie}`)
   return new NextRequest(url, { headers })

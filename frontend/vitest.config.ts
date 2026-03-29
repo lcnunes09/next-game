@@ -1,11 +1,16 @@
 import { defineConfig } from "vitest/config"
 import react from "@vitejs/plugin-react"
 import path from "path"
+import { config as loadEnv } from "dotenv"
+
+// Load .env (single source of truth). Pass BASE_URL to workers — no fallback.
+loadEnv({ path: path.resolve(__dirname, "../.env") })
 
 export default defineConfig({
   plugins: [react()],
   test: {
     environment: "jsdom",
+    env: process.env.BASE_URL ? { BASE_URL: process.env.BASE_URL } : {},
     globals: true,
     setupFiles: ["./vitest.setup.ts"],
     include: ["tests/unit/**/*.test.{ts,tsx}", "tests/integration/**/*.test.{ts,tsx}"],
@@ -26,19 +31,11 @@ export default defineConfig({
         "node_modules/**",
         ".next/**",
         "tests/**",
+        // Radix UI primitives — thin wrappers around third-party components; exercised via consumer components
         "components/ui/**",
-        // PerformancePanel uses browser-only APIs (PerformanceObserver, Web Vitals,
-        // performance.getEntriesByType) that are incompatible with jsdom.
-        // It is a developer debugging tool with no application logic to unit-test.
+        // Dev-only performance debugging panel; uses PerformanceObserver, Web Vitals, performance.getEntriesByType
+        // — browser APIs incompatible with jsdom. No application logic; developer tool only.
         "components/PerformancePanel.tsx",
-        // Dev-only authentication route (NODE_ENV check prevents testing in test env)
-        "app/api/auth/dev-login/**",
-        // Insights page components - feature in progress, tests pending
-        "components/FeedbackHistoryTab.tsx",
-        "components/HowItWorksTab.tsx",
-        "components/LearnedPreferencesTab.tsx",
-        // Analytics tracking - feature in progress, tests pending
-        "lib/tracking.ts",
       ],
       thresholds: {
         lines: 80,

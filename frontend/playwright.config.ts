@@ -9,6 +9,12 @@ import * as path from "path"
  */
 dotenv.config({ path: path.resolve(__dirname, "../.env") })
 
+if (!process.env.BASE_URL) {
+  throw new Error(
+    "BASE_URL is required for E2E tests. Set BASE_URL in .env."
+  )
+}
+
 /**
  * Playwright configuration for E2E and accessibility testing.
  *
@@ -63,13 +69,12 @@ export default defineConfig({
   globalSetup: "./tests/browser/helpers/global-setup.ts",
 
   use: {
-    /** Base URL — override with BASE_URL env var for staging/prod */
-    baseURL: process.env.BASE_URL ?? "http://localhost:3000",
+    /** Base URL — required. Set in .env or CI. */
+    baseURL: process.env.BASE_URL,
 
     /**
-     * Shared auth state created by globalSetup.
-     * Tests that need an unauthenticated context call context.clearCookies()
-     * in their beforeEach (see auth.spec.ts).
+     * Shared auth from globalSetup. Unauthenticated specs call clearCookies()
+     * in beforeEach (see tests/browser/e2e auth flows).
      */
     storageState: "e2e-auth-state.json",
 
@@ -215,7 +220,7 @@ export default defineConfig({
     ? undefined
     : {
         command: "npm run dev",
-        url: "http://localhost:3000",
+        url: process.env.BASE_URL,
         reuseExistingServer: true,
         timeout: 120_000,
       },

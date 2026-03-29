@@ -7,8 +7,27 @@
  * IMPORTANT: Playwright matches routes in registration order — the FIRST
  * matching handler wins. Always register specific paths before generic globs.
  */
+import type { Route } from "@playwright/test"
 import { Page } from "@playwright/test"
 import type { UserGame, Recommendation, LibraryStats } from "@/types"
+import type { FeedbackStats } from "@/lib/api"
+
+export type MockApiRoutesOptions = {
+  clearFeedback?: boolean
+}
+
+/** JSON `route.fulfill` — uses Playwright’s `json` option (serializes + sets `Content-Type`). */
+function mockJson(route: Route, status: number, body: unknown): Promise<void> {
+  return route.fulfill({ status, json: body })
+}
+
+function mockJsonOk(route: Route, body: unknown): Promise<void> {
+  return mockJson(route, 200, body)
+}
+
+function mockNoContent(route: Route): Promise<void> {
+  return route.fulfill({ status: 204 })
+}
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -116,6 +135,20 @@ const MOCK_STATS: LibraryStats = {
 // Shared feedback store across page reloads for persistence testing
 export const sharedFeedbackStore = new Map<number, { feedback_type: string; created_at: string }>()
 
+function feedbackStatsFromStore(): FeedbackStats {
+  const values = Array.from(sharedFeedbackStore.values()) as Array<{ feedback_type?: string }>
+  const totalLikes = values.filter((v) => v.feedback_type === "like").length
+  const totalDislikes = values.filter((v) => v.feedback_type === "dislike").length
+  return {
+    total_likes: totalLikes,
+    total_dislikes: totalDislikes,
+    liked_genres: [],
+    disliked_genres: [],
+    liked_developers: [],
+    disliked_developers: [],
+  }
+}
+
 /**
  * Install API route mocks on a Playwright page.
  *
@@ -125,7 +158,7 @@ export const sharedFeedbackStore = new Map<number, { feedback_type: string; crea
  * Routes are registered most-specific first because Playwright matches
  * in registration order and the first matching handler wins.
  */
-export async function mockApiRoutes(page: Page, options?: { clearFeedback?: boolean }): Promise<void> {
+export async function mockApiRoutes(page: Page, options?: MockApiRoutesOptions): Promise<void> {
   const id = TEST_STEAM_ID
 
   // Optionally clear feedback store (default: keep for persistence testing)
@@ -136,11 +169,7 @@ export async function mockApiRoutes(page: Page, options?: { clearFeedback?: bool
   // ── Session ─────────────────────────────────────────────────────────────
   // Register first so the client-side session fetch always returns a user.
   await page.route("**/api/session", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ steamId: id, name: "E2E TestPlayer", avatar: "" }),
-    })
+    mockJsonOk(route, { steamId: id, name: "E2E TestPlayer", avatar: "" })
   )
 
   // ── Profile ──────────────────────────────────────────────────────────────
@@ -148,134 +177,84 @@ export async function mockApiRoutes(page: Page, options?: { clearFeedback?: bool
     const method = route.request().method()
 
     if (method === "GET") {
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          steam_id: id,
-          display_name: "E2E TestPlayer",
-          avatar_url: "https://avatars.steamstatic.com/test.jpg",
-          questionnaire_completed_at: "2026-01-01T00:00:00Z", // IMPORTANT: Mark as completed
-          created_at: "2026-01-01T00:00:00Z",
-        }),
+      return mockJsonOk(route, {
+        steam_id: id,
+        display_name: "E2E TestPlayer",
+        avatar_url: "https://avatars.steamstatic.com/test.jpg",
+        questionnaire_completed_at: "2026-01-01T00:00:00Z", // IMPORTANT: Mark as completed
+        created_at: "2026-01-01T00:00:00Z",
       })
     }
 
-    // PATCH/POST for updates
-    return route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ success: true }),
-    })
+    return mockJsonOk(route, { success: true })
   })
 
   // ── Library — specific paths first ──────────────────────────────────────
 
   // Sync status (specific path — must come before generic library glob)
   await page.route(`**/api/proxy/library/${id}/sync-status`, (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ status: "complete", last_sync_at: "2026-01-01T00:00:00Z", game_count: 3 }),
-    })
+    mockJsonOk(route, { status: "complete", last_sync_at: "2026-01-01T00:00:00Z", game_count: 3 })
   )
 
   // Hidden games list
-  await page.route(`**/api/proxy/library/${id}/hidden`, (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify([]),
-    })
-  )
+  await page.route(`**/api/proxy/library/${id}/hidden`, (route) => mockJsonOk(route, []))
 
   // Single game by appid
-  await page.route(`**/api/proxy/library/${id}/game/**`, (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify(mockUserGame()),
-    })
-  )
+  await page.route(`**/api/proxy/library/${id}/game/**`, (route) => mockJsonOk(route, mockUserGame()))
 
   // Library list + PATCH/POST — generic library catch-all (must come AFTER specific paths above)
   await page.route(`**/api/proxy/library/${id}**`, (route) => {
     const method = route.request().method()
     if (method === "PATCH") {
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(mockUserGame({ status: "playing" })),
-      })
+      return mockJsonOk(route, mockUserGame({ status: "playing" }))
     }
     if (method === "POST") {
-      return route.fulfill({
-        status: 202,
-        contentType: "application/json",
-        body: JSON.stringify({ status: "syncing" }),
-      })
+      return mockJson(route, 202, { status: "syncing" })
     }
-    // GET — return the library list
-    return route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify([
-        mockUserGame(),
-        mockUserGame({
-          id: 2,
-          status: "backlog",
-          playtime_minutes: 0,
-          game: mockGame({ steam_appid: 730, name: "CS2", genres: ["Shooter"], hltb_main: null }),
-        }),
-        mockUserGame({
-          id: 3,
-          status: "played",
-          playtime_minutes: 1200,
-          game: mockGame({ steam_appid: 292030, name: "The Witcher 3" }),
-        }),
-        // Include paused/abandoned so every status label is testable in E2E
-        mockUserGame({
-          id: 4,
-          status: "paused",
-          playtime_minutes: 90,
-          game: mockGame({ steam_appid: 271590, name: "GTA V", hltb_main: null }),
-        }),
-        mockUserGame({
-          id: 5,
-          status: "abandoned",
-          playtime_minutes: 20,
-          game: mockGame({ steam_appid: 578080, name: "PUBG", hltb_main: null }),
-        }),
-      ]),
-    })
+    return mockJsonOk(route, [
+      mockUserGame(),
+      mockUserGame({
+        id: 2,
+        status: "backlog",
+        playtime_minutes: 0,
+        game: mockGame({ steam_appid: 730, name: "CS2", genres: ["Shooter"], hltb_main: null }),
+      }),
+      mockUserGame({
+        id: 3,
+        status: "played",
+        playtime_minutes: 1200,
+        game: mockGame({ steam_appid: 292030, name: "The Witcher 3" }),
+      }),
+      mockUserGame({
+        id: 4,
+        status: "paused",
+        playtime_minutes: 90,
+        game: mockGame({ steam_appid: 271590, name: "GTA V", hltb_main: null }),
+      }),
+      mockUserGame({
+        id: 5,
+        status: "abandoned",
+        playtime_minutes: 20,
+        game: mockGame({ steam_appid: 578080, name: "PUBG", hltb_main: null }),
+      }),
+    ])
   })
 
   // ── Stats ────────────────────────────────────────────────────────────────
-  await page.route(`**/api/proxy/stats/${id}`, (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify(MOCK_STATS),
-    })
-  )
+  await page.route(`**/api/proxy/stats/${id}`, (route) => mockJsonOk(route, MOCK_STATS))
 
   // ── Recommendations — explanation BEFORE generic recommendations glob ────
 
   // Explanation endpoint (specific — must come before the generic recs glob below)
   await page.route(`**/api/proxy/recommendations/${id}/*/explanation**`, (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        explanation: "You'd love this because of its action-packed gameplay.",
-        steam_appid: 1145360,
-      }),
+    mockJsonOk(route, {
+      explanation: "You'd love this because of its action-packed gameplay.",
+      steam_appid: 1145360,
     })
   )
 
   // Feedback endpoints (specific — must come before generic recommendations glob)
   // Use shared store for persistence across page reloads
-
   await page.route(`**/api/proxy/recommendations/${id}/feedback**`, (route) => {
     const method = route.request().method()
     const url = route.request().url()
@@ -284,17 +263,17 @@ export async function mockApiRoutes(page: Page, options?: { clearFeedback?: bool
     if (method === "DELETE" && url.includes("/feedback/")) {
       const gameId = parseInt(url.split('/').pop() || '0')
       sharedFeedbackStore.delete(gameId)
-      return route.fulfill({ status: 204 })
+      return mockNoContent(route)
     }
 
-    // GET /feedback
+    // GET …/feedback/stats — must not return the history list (array) or LearnedPreferencesTab crashes
+    if (method === "GET" && url.includes("/feedback/stats")) {
+      return mockJsonOk(route, feedbackStatsFromStore())
+    }
+
     if (method === "GET") {
       const feedbacks = Array.from(sharedFeedbackStore.values())
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(feedbacks),
-      })
+      return mockJsonOk(route, feedbacks)
     }
 
     // POST /feedback
@@ -313,11 +292,7 @@ export async function mockApiRoutes(page: Page, options?: { clearFeedback?: bool
       }
       sharedFeedbackStore.set(body.game_id, feedback)
 
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(feedback),
-      })
+      return mockJsonOk(route, feedback)
     }
 
     return route.abort()
@@ -343,19 +318,10 @@ export async function mockApiRoutes(page: Page, options?: { clearFeedback?: bool
 
       const filteredRecs = allRecs.filter(rec => !dismissedGameIds.includes(rec.game_id))
 
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(filteredRecs),
-      })
+      return mockJsonOk(route, filteredRecs)
     }
-    // POST — refresh trigger
     if (method === "POST") {
-      return route.fulfill({
-        status: 202,
-        contentType: "application/json",
-        body: JSON.stringify({ status: "running" }),
-      })
+      return mockJson(route, 202, { status: "running" })
     }
 
     // Fallback
@@ -364,56 +330,40 @@ export async function mockApiRoutes(page: Page, options?: { clearFeedback?: bool
 
   // ── LLM ──────────────────────────────────────────────────────────────────
   await page.route(`**/api/proxy/llm/${id}/**`, (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ response: "Try Hades — it's a perfect fit for your taste!" }),
-    })
+    mockJsonOk(route, { response: "Try Hades — it's a perfect fit for your taste!" })
   )
 
   // ── Chat sessions ─────────────────────────────────────────────────────────
   await page.route(`**/api/proxy/chats/${id}**`, (route) => {
     const method = route.request().method()
     if (method === "GET") {
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify([]),
-      })
+      return mockJsonOk(route, [])
     }
-    return route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        id: "sess-1",
-        title: "New chat",
-        messages: [],
-        created_at: "2026-01-01T00:00:00Z",
-        updated_at: "2026-01-01T00:00:00Z",
-      }),
+    return mockJsonOk(route, {
+      id: "sess-1",
+      title: "New chat",
+      messages: [],
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
     })
   })
 
   // ── Dataset ───────────────────────────────────────────────────────────────
   await page.route("**/api/proxy/dataset/**", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        total_reviews: 50,
-        library_reviews: 50,
-        expanded_reviews: 0,
-        games_covered: 3,
-        library_games: 3,
-        library_covered: 3,
-        training_pairs: 50,
-        positive_reviews: 40,
-        negative_reviews: 10,
-        status: "idle",
-        total: 0,
-        done: 0,
-        errors: 0,
-      }),
+    mockJsonOk(route, {
+      total_reviews: 50,
+      library_reviews: 50,
+      expanded_reviews: 0,
+      games_covered: 3,
+      library_games: 3,
+      library_covered: 3,
+      training_pairs: 50,
+      positive_reviews: 40,
+      negative_reviews: 10,
+      status: "idle",
+      total: 0,
+      done: 0,
+      errors: 0,
     })
   )
 }

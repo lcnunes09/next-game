@@ -64,6 +64,15 @@ cd frontend
 npm run dev
 ```
 
+## E2E Spec Files
+
+| File | Purpose |
+|------|---------|
+| `library-sync.spec.ts` | Library display, status persistence, recommendations, feedback |
+| `auth.e2e.spec.ts` | Login redirect, Steam sign-in page |
+| `recommendation-generation.e2e.spec.ts` | Refresh/generate recommendations against real backend |
+| `feedback-persistence.e2e.spec.ts` | Like/dislike/dismiss feedback persists across reloads |
+
 ## Running True E2E Tests
 
 True E2E tests are **skipped by default** because they require infrastructure setup. To run them:
@@ -77,6 +86,9 @@ Or run a specific test file:
 
 ```bash
 E2E_ENABLED=1 npx playwright test tests/browser/e2e/library-sync.spec.ts
+E2E_ENABLED=1 npx playwright test tests/browser/e2e/auth.e2e.spec.ts
+E2E_ENABLED=1 npx playwright test tests/browser/e2e/recommendation-generation.e2e.spec.ts
+E2E_ENABLED=1 npx playwright test tests/browser/e2e/feedback-persistence.e2e.spec.ts
 ```
 
 ## Test Data Management

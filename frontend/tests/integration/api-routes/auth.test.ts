@@ -10,6 +10,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
+import { getBaseUrl } from "../../helpers/base-url"
 
 vi.mock("@/lib/auth", () => ({
   createSessionToken: vi.fn().mockResolvedValue("mock-jwt-token"),
@@ -33,7 +34,7 @@ function makeCallbackUrl(claimed_id: string, mode = "id_res") {
     "openid.ns": "http://specs.openid.net/auth/2.0",
     "openid.op_endpoint": "https://steamcommunity.com/openid/login",
   })
-  return `http://localhost:3000/api/auth/steam/callback?${params.toString()}`
+  return `${getBaseUrl()}/api/auth/steam/callback?${params.toString()}`
 }
 
 describe("Steam auth callback", () => {

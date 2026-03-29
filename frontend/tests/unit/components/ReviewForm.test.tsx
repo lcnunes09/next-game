@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeAll, afterEach, afterAll } from "vitest"
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { http, HttpResponse } from "msw"
+import { HttpResponse } from "msw"
 import { setupServer } from "msw/node"
 import { ReviewForm } from "@/components/ReviewForm"
+import { mswGet, mswPost } from "../../mocks/msw-handlers"
 
 const STEAM_ID = "76561198000000001"
 const GAME_ID = 570
@@ -15,9 +16,11 @@ afterEach(() => server.resetHandlers())
 afterAll(() => server.close())
 
 describe("ReviewForm", () => {
+  const user = userEvent.setup()
+
   it("renders form for new review", async () => {
     server.use(
-      http.get(`/api/proxy/reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
+      mswGet(`reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
         return new HttpResponse(null, { status: 404 })
       })
     )
@@ -48,7 +51,7 @@ describe("ReviewForm", () => {
     }
 
     server.use(
-      http.get(`/api/proxy/reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
+      mswGet(`reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
         return HttpResponse.json(existingReview)
       })
     )
@@ -70,12 +73,11 @@ describe("ReviewForm", () => {
 
   it("allows selecting rating", async () => {
     server.use(
-      http.get(`/api/proxy/reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
+      mswGet(`reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
         return new HttpResponse(null, { status: 404 })
       })
     )
 
-    const user = userEvent.setup()
     render(
       <ReviewForm
         steamId={STEAM_ID}
@@ -96,12 +98,11 @@ describe("ReviewForm", () => {
 
   it("allows selecting would recommend", async () => {
     server.use(
-      http.get(`/api/proxy/reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
+      mswGet(`reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
         return new HttpResponse(null, { status: 404 })
       })
     )
 
-    const user = userEvent.setup()
     render(
       <ReviewForm
         steamId={STEAM_ID}
@@ -122,16 +123,15 @@ describe("ReviewForm", () => {
 
   it("submits new review", async () => {
     server.use(
-      http.get(`/api/proxy/reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
+      mswGet(`reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
         return new HttpResponse(null, { status: 404 })
       }),
-      http.post(`/api/proxy/reviews/${STEAM_ID}`, () => {
+      mswPost(`reviews/${STEAM_ID}`, () => {
         return HttpResponse.json({ id: 1, review_text: "Amazing game!", rating: 10 })
       })
     )
 
     let successCalled = false
-    const user = userEvent.setup()
 
     render(
       <ReviewForm
@@ -159,13 +159,12 @@ describe("ReviewForm", () => {
 
   it("calls onCancel when cancel button is clicked", async () => {
     server.use(
-      http.get(`/api/proxy/reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
+      mswGet(`reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
         return new HttpResponse(null, { status: 404 })
       })
     )
 
     let cancelCalled = false
-    const user = userEvent.setup()
 
     render(
       <ReviewForm

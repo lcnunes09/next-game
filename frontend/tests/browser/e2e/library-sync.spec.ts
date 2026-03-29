@@ -22,7 +22,6 @@
  */
 import { test, expect } from "@playwright/test"
 
-const TEST_STEAM_ID = "76561198000000000"
 const E2E_ENABLED = process.env.E2E_ENABLED === "1"
 
 test.describe("Library Sync (True E2E)", () => {
@@ -58,11 +57,13 @@ test.describe("Library Sync (True E2E)", () => {
     // Change status to "playing"
     const playingButton = page.getByRole("button", { name: "Playing" })
     await playingButton.click()
-    await page.waitForTimeout(1000)  // Wait for API call
+    
+    // Wait for status update to complete (button should be selected)
+    await expect(playingButton).toHaveAttribute("aria-pressed", "true")
 
     // Close modal
     await page.keyboard.press("Escape")
-    await page.waitForTimeout(500)
+    await expect(page.getByRole("dialog")).not.toBeVisible()
 
     // Reload page
     await page.reload()
@@ -109,9 +110,8 @@ test.describe("Library Sync (True E2E)", () => {
     
     const likeButton = firstCard.getByRole("button", { name: "Like" }).first()
     await likeButton.click()
-    await page.waitForTimeout(1000)  // Wait for API call
 
-    // Verify button is pressed
+    // Wait for button state to update
     await expect(likeButton).toHaveAttribute("aria-pressed", "true")
 
     // Reload page

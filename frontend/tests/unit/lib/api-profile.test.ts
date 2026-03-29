@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterEach, afterAll } from "vitest"
-import { http, HttpResponse } from "msw"
+import { HttpResponse } from "msw"
 import { setupServer } from "msw/node"
 import {
   getProfile,
@@ -12,6 +12,7 @@ import {
   updateReview,
   deleteReview,
 } from "@/lib/api"
+import { mswDelete, mswGet, mswPatch, mswPost } from "../../mocks/msw-handlers"
 
 const STEAM_ID = "76561198000000001"
 
@@ -34,7 +35,7 @@ describe("Profile API", () => {
     }
 
     server.use(
-      http.get(`/api/proxy/profile/${STEAM_ID}`, () => {
+      mswGet(`profile/${STEAM_ID}`, () => {
         return HttpResponse.json(mockProfile)
       })
     )
@@ -55,7 +56,7 @@ describe("Profile API", () => {
     }
 
     server.use(
-      http.patch(`/api/proxy/profile/${STEAM_ID}`, () => {
+      mswPatch(`profile/${STEAM_ID}`, () => {
         return HttpResponse.json(updated)
       })
     )
@@ -68,7 +69,7 @@ describe("Profile API", () => {
     const mockQuestionnaire = { questions: [] }
 
     server.use(
-      http.get("/api/proxy/profile/questionnaire", () => {
+      mswGet("profile/questionnaire", () => {
         return HttpResponse.json(mockQuestionnaire)
       })
     )
@@ -90,7 +91,7 @@ describe("Profile API", () => {
     }
 
     server.use(
-      http.post(`/api/proxy/profile/${STEAM_ID}/questionnaire`, () => {
+      mswPost(`profile/${STEAM_ID}/questionnaire`, () => {
         return HttpResponse.json(mockProfile)
       })
     )
@@ -109,7 +110,7 @@ describe("Profile API", () => {
     }
 
     server.use(
-      http.post(`/api/proxy/profile/${STEAM_ID}/feedback`, () => {
+      mswPost(`profile/${STEAM_ID}/feedback`, () => {
         return HttpResponse.json(mockFeedback)
       })
     )
@@ -135,7 +136,7 @@ describe("Reviews API", () => {
     ]
 
     server.use(
-      http.get(`/api/proxy/reviews/${STEAM_ID}`, () => {
+      mswGet(`reviews/${STEAM_ID}`, () => {
         return HttpResponse.json(mockReviews)
       })
     )
@@ -157,7 +158,7 @@ describe("Reviews API", () => {
     }
 
     server.use(
-      http.post(`/api/proxy/reviews/${STEAM_ID}`, () => {
+      mswPost(`reviews/${STEAM_ID}`, () => {
         return HttpResponse.json(mockReview)
       })
     )
@@ -184,7 +185,7 @@ describe("Reviews API", () => {
     }
 
     server.use(
-      http.patch(`/api/proxy/reviews/${STEAM_ID}/game/570`, () => {
+      mswPatch(`reviews/${STEAM_ID}/game/570`, () => {
         return HttpResponse.json(mockReview)
       })
     )
@@ -195,7 +196,7 @@ describe("Reviews API", () => {
 
   it("deleteReview sends DELETE request", async () => {
     server.use(
-      http.delete(`/api/proxy/reviews/${STEAM_ID}/game/570`, () => {
+      mswDelete(`reviews/${STEAM_ID}/game/570`, () => {
         return HttpResponse.json({ status: "deleted", game_id: 570 })
       })
     )

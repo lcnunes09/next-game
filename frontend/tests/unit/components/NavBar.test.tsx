@@ -35,31 +35,40 @@ describe("NavBar", () => {
 
   it("renders all navigation items", () => {
     render(<NavBar session={mockSession} />)
-    expect(screen.getAllByText("Library").length).toBeGreaterThan(0)
-    expect(screen.getAllByText("For You").length).toBeGreaterThan(0)
-    expect(screen.getAllByText("Stats").length).toBeGreaterThan(0)
-    expect(screen.getAllByText("AI Chat").length).toBeGreaterThan(0)
+    // NavBar has both desktop and mobile nav, so multiple instances exist
+    const libraryLinks = screen.getAllByRole("link", { name: /library/i })
+    expect(libraryLinks.length).toBeGreaterThanOrEqual(1)
+    
+    // Check for navigation text (there will be multiple instances)
+    const forYouTexts = screen.getAllByText("For You")
+    expect(forYouTexts.length).toBeGreaterThanOrEqual(1)
+    
+    const statsTexts = screen.getAllByText("Stats")
+    expect(statsTexts.length).toBeGreaterThanOrEqual(1)
+    
+    const chatTexts = screen.getAllByText("AI Chat")
+    expect(chatTexts.length).toBeGreaterThanOrEqual(1)
   })
 
   it("displays user name in dropdown trigger", () => {
     render(<NavBar session={mockSession} />)
-    expect(screen.getAllByText("TestPlayer").length).toBeGreaterThan(0)
+    expect(screen.getByRole("button", { name: /testplayer/i })).toBeInTheDocument()
   })
 
   it("shows user initial when no avatar", () => {
     const noAvatar = { ...mockSession, avatar: "" }
     render(<NavBar session={noAvatar} />)
-    // The initial "T" appears in both the avatar button and the CSS-hidden dropdown
-    // header — use getAllByText since both are in the DOM
-    expect(screen.getAllByText("T").length).toBeGreaterThanOrEqual(1)
+    const avatarButton = screen.getByRole("button", { name: /testplayer/i })
+    expect(avatarButton).toHaveTextContent("T")
   })
 
-  it("dropdown items are pointer-events-none before avatar is clicked", () => {
+  it("dropdown is hidden before avatar is clicked", () => {
     render(<NavBar session={mockSession} />)
-    // Settings link is rendered in the DOM but inside the CSS-hidden panel
-    // (opacity-0 + pointer-events-none). The panel container carries pointer-events-none.
-    const panel = document.querySelector(".pointer-events-none")
-    expect(panel).toBeInTheDocument()
+    // Sign Out button exists but the dropdown panel should have pointer-events-none
+    const signOutButton = screen.getByRole("button", { name: /sign out/i })
+    // Find the dropdown panel (the grandparent div with the transition classes)
+    const dropdownPanel = signOutButton.closest("div.absolute")
+    expect(dropdownPanel).toHaveClass("pointer-events-none")
   })
 
   it("shows Settings link in dropdown after clicking avatar button", async () => {

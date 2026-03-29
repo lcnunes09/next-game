@@ -134,10 +134,8 @@ describe("GameCard", () => {
   it("calls onClick when card is clicked", async () => {
     const onClick = vi.fn()
     render(<GameCard userGame={makeUserGame()} onClick={onClick} />)
-    // Use the <h3> heading to find the card — avoids the duplicate text in the fallback span
     const heading = screen.getByRole("heading", { name: "Dota 2" })
-    const card = heading.closest("div[class*='cursor-pointer']") as HTMLElement
-    await userEvent.click(card)
+    await userEvent.click(heading)
     expect(onClick).toHaveBeenCalledOnce()
   })
 
@@ -195,6 +193,7 @@ describe("GameCard - Catalog HLTB Enrichment Scenarios", () => {
       game: {
         ...makeUserGame().game,
         name: "Dig Island",
+        header_image: "https://cdn.akamai.steamstatic.com/steam/apps/12345/header.jpg",
         hltb_enriched_at: "2024-01-01T00:00:00Z", // Was checked
         hltb_main: null, // But no data found
         hltb_extra: null,
@@ -205,9 +204,9 @@ describe("GameCard - Catalog HLTB Enrichment Scenarios", () => {
     
     render(<GameCard userGame={game} onClick={() => {}} />)
     
-    // Game should still render correctly (multiple instances: alt text + heading)
-    const digIslandElements = screen.getAllByText("Dig Island")
-    expect(digIslandElements.length).toBeGreaterThan(0)
+    // Game should render correctly with heading and image
+    expect(screen.getByRole("heading", { name: "Dig Island" })).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: "Dig Island" })).toBeInTheDocument()
     // Should show IGDB rating (rounded to 75)
     expect(screen.getByText(/75\/100/)).toBeInTheDocument()
   })

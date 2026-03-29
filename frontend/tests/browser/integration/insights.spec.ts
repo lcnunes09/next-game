@@ -1,74 +1,40 @@
 /**
- * Insights page E2E tests
- * 
- * Note: These tests verify the page doesn't crash.
- * The page requires authentication and will redirect to login if no session exists.
+ * Insights page browser tests (mocked API + session).
+ *
+ * Uses the same proxy mocks as other integration specs so the page is
+ * deterministic without a running backend.
  */
 import { test, expect } from "@playwright/test"
+import { openWithMocks } from "../helpers/navigation"
 
 test.describe("Insights Page", () => {
-  test("should not return 500 error", async ({ page }) => {
-    // Try to navigate to insights
-    const response = await page.goto("/insights")
-    
-    // Should not return 500 error (may redirect to login or show page)
-    expect(response?.status()).toBeLessThan(500)
-    
-    // Wait for page to settle
-    await page.waitForLoadState("networkidle")
-    
-    // Should either be on login page OR insights page (depending on session state)
-    const url = page.url()
-    expect(url).toMatch(/\/(login|insights)/)
+  test.beforeEach(async ({ page }) => {
+    await openWithMocks(page, "/insights")
   })
 
-  test("tabs should load without 500 errors", async ({ page }) => {
-    // Navigate to insights
-    await page.goto("/insights")
-    
-    // If redirected to login, skip this test
-    if (page.url().includes("/login")) {
-      test.skip()
-      return
-    }
-    
-    // Wait for page to load
-    await page.waitForLoadState("networkidle")
-    
-    // Click on "What I've Learned" tab
-    const learnedTab = page.getByRole("tab", { name: /what i've learned/i })
-    if (await learnedTab.isVisible()) {
-      await learnedTab.click()
-      
-      // Wait for any API calls to complete
-      await page.waitForLoadState("networkidle")
-      
-      // Check for error messages in the page
-      const errorText = await page.textContent("body")
-      expect(errorText).not.toContain("500")
-      expect(errorText).not.toContain("Internal Server Error")
-    }
-    
-    // Click on "How It Works" tab
-    const howTab = page.getByRole("tab", { name: /how it works/i })
-    if (await howTab.isVisible()) {
-      await howTab.click()
-      await page.waitForLoadState("networkidle")
-      
-      const errorText = await page.textContent("body")
-      expect(errorText).not.toContain("500")
-      expect(errorText).not.toContain("Internal Server Error")
-    }
-    
-    // Click on "Feedback History" tab
-    const feedbackTab = page.getByRole("tab", { name: /feedback history/i })
-    if (await feedbackTab.isVisible()) {
-      await feedbackTab.click()
-      await page.waitForLoadState("networkidle")
-      
-      const errorText = await page.textContent("body")
-      expect(errorText).not.toContain("500")
-      expect(errorText).not.toContain("Internal Server Error")
-    }
+  test("loads without error and stays on /insights", async ({ page }) => {
+    await expect(page).toHaveURL(/\/insights/)
+    await expect(page).not.toHaveURL(/\/login/)
+    await page.getByRole("heading", { name: /^Insights$/i }).waitFor({ timeout: 15_000 })
+  })
+
+  test("tabs switch and feedback tab does not show load failure", async ({ page }) => {
+    await page.getByRole("heading", { name: /^Insights$/i }).waitFor({ timeout: 15_000 })
+
+    const tabs = page.getByRole("tab")
+    await expect(tabs).toHaveCount(3)
+
+    await expect(tabs.nth(0)).toHaveAttribute("data-state", "active")
+    await expect(page.getByText(/Failed to load feedback history/i)).toHaveCount(0)
+
+    await tabs.nth(1).click()
+    await expect(tabs.nth(1)).toHaveAttribute("data-state", "active")
+
+    await tabs.nth(2).click()
+    await expect(tabs.nth(2)).toHaveAttribute("data-state", "active")
+
+    await tabs.nth(0).click()
+    await expect(tabs.nth(0)).toHaveAttribute("data-state", "active")
+    await expect(page.getByText(/Failed to load feedback history/i)).toHaveCount(0)
   })
 })

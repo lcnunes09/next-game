@@ -12,15 +12,11 @@
  * - IGDB score is shown
  */
 import { test, expect } from "@playwright/test"
-import { mockApiRoutes } from "../helpers/mock-api"
+import { openWithMocks } from "../helpers/navigation"
 
 test.describe("Recommendations", () => {
   test.beforeEach(async ({ page }) => {
-    // Install route mocks before navigating so all API calls are intercepted
-    await mockApiRoutes(page)
-    await page.goto("/recommendations")
-    // Wait for the main content area to be ready
-    await page.waitForLoadState("domcontentloaded")
+    await openWithMocks(page, "/recommendations")
   })
 
   test("recommendation cards are displayed", async ({ page }) => {

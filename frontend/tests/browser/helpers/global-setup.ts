@@ -5,18 +5,21 @@
  * browser context starts pre-authenticated without each test having to set
  * the cookie individually.
  *
- * AUTH_SECRET must match the running dev server. It is loaded from the
- * root .env by playwright.config.ts before this file is imported.
+ * AUTH_SECRET and BASE_URL must be set in .env (loaded by playwright.config.ts).
  */
 import * as fs from "fs"
 import * as path from "path"
 import type { FullConfig } from "@playwright/test"
 import { createTestJWT } from "./auth"
+import { getCookieDomain } from "../../helpers/base-url"
+
+/** Steam ID used by tests. When E2E_ENABLED=1, must match seeded user (76561198000000000). */
+const E2E_STEAM_ID = process.env.E2E_ENABLED === "1" ? "76561198000000000" : "76561198000000001"
 
 export default async function globalSetup(_config: FullConfig): Promise<void> {
   void _config
   const token = await createTestJWT({
-    steamId: "76561198000000001",
+    steamId: E2E_STEAM_ID,
     name: "E2E TestPlayer",
     avatar: "",
   })
@@ -26,7 +29,7 @@ export default async function globalSetup(_config: FullConfig): Promise<void> {
       {
         name: "ng_session",
         value: token,
-        domain: "localhost",
+        domain: getCookieDomain(),
         path: "/",
         httpOnly: true,
         secure: false,

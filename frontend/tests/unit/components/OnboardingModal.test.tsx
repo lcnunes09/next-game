@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeAll, afterEach, afterAll } from "vitest"
+import { describe, it, expect, vi, beforeAll, afterEach, afterAll } from "vitest"
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { http, HttpResponse } from "msw"
+import { HttpResponse } from "msw"
 import { setupServer } from "msw/node"
+import { mswGet } from "../../mocks/msw-handlers"
 import { OnboardingModal } from "@/components/OnboardingModal"
 import type { UserGame } from "@/types"
 
@@ -73,7 +74,7 @@ const mockQuestionnaire = {
 }
 
 const server = setupServer(
-  http.get("/api/proxy/profile/questionnaire", () => {
+  mswGet("profile/questionnaire", () => {
     return HttpResponse.json(mockQuestionnaire)
   })
 )
@@ -214,5 +215,120 @@ describe("OnboardingModal", () => {
     )
 
     expect(container.firstChild).toBeNull()
+  })
+
+  it("advances to step 2 when all questions answered and Next clicked", async () => {
+    const user = userEvent.setup()
+    render(
+      <OnboardingModal
+        isOpen={true}
+        onClose={() => {}}
+        onComplete={() => {}}
+        steamId="76561198000000001"
+        userGames={mockUserGames}
+      />
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText("Story-driven")).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByText("Story-driven"))
+    await user.click(screen.getByText("Action"))
+    await user.click(screen.getByRole("button", { name: "1" })) // scale
+
+    await user.click(screen.getByRole("button", { name: /next/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Step 2: Pick Your Favorites/)).toBeInTheDocument()
+    })
+  })
+
+  it("advances to step 3 when game selected and Next clicked", async () => {
+    const user = userEvent.setup()
+    render(
+      <OnboardingModal
+        isOpen={true}
+        onClose={() => {}}
+        onComplete={() => {}}
+        steamId="76561198000000001"
+        userGames={mockUserGames}
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText("Story-driven")).toBeInTheDocument())
+    await user.click(screen.getByText("Story-driven"))
+    await user.click(screen.getByText("Action"))
+    await user.click(screen.getByRole("button", { name: "1" }))
+    await user.click(screen.getByRole("button", { name: /next/i }))
+
+    await waitFor(() => expect(screen.getByText("Dota 2")).toBeInTheDocument())
+    await user.click(screen.getByText("Dota 2"))
+    await user.click(screen.getByRole("button", { name: /next/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Step 3: Describe Your Taste/)).toBeInTheDocument()
+    })
+  })
+
+  it("calls onComplete with data when Complete clicked", async () => {
+    const user = userEvent.setup()
+    const onComplete = vi.fn()
+    render(
+      <OnboardingModal
+        isOpen={true}
+        onClose={() => {}}
+        onComplete={onComplete}
+        steamId="76561198000000001"
+        userGames={mockUserGames}
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText("Story-driven")).toBeInTheDocument())
+    await user.click(screen.getByText("Story-driven"))
+    await user.click(screen.getByText("Action"))
+    await user.click(screen.getByRole("button", { name: "1" }))
+    await user.click(screen.getByRole("button", { name: /next/i }))
+
+    await waitFor(() => expect(screen.getByText("Dota 2")).toBeInTheDocument())
+    await user.click(screen.getByText("Dota 2"))
+    await user.click(screen.getByRole("button", { name: /next/i }))
+
+    await waitFor(() => expect(screen.getByText(/Step 3: Describe Your Taste/)).toBeInTheDocument())
+    await user.click(screen.getByRole("button", { name: /complete/i }))
+
+    expect(onComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        questionnaireResponses: expect.any(Object),
+        selectedGames: [1],
+        tasteDescription: "",
+      })
+    )
+  })
+
+  it("handleBack returns to previous step", async () => {
+    const user = userEvent.setup()
+    render(
+      <OnboardingModal
+        isOpen={true}
+        onClose={() => {}}
+        onComplete={() => {}}
+        steamId="76561198000000001"
+        userGames={mockUserGames}
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText("Story-driven")).toBeInTheDocument())
+    await user.click(screen.getByText("Story-driven"))
+    await user.click(screen.getByText("Action"))
+    await user.click(screen.getByRole("button", { name: "1" }))
+    await user.click(screen.getByRole("button", { name: /next/i }))
+
+    await waitFor(() => expect(screen.getByText(/Step 2: Pick Your Favorites/)).toBeInTheDocument())
+    await user.click(screen.getByRole("button", { name: /back/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Step 1: Taste Questionnaire/)).toBeInTheDocument()
+    })
   })
 })
