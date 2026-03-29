@@ -195,6 +195,16 @@ npm run test:e2e          # Playwright — all E2E specs
 npm run test:e2e:headed   # with browser visible (good for debugging)
 npm run test:e2e:ui       # Playwright interactive UI
 npm run test:a11y         # axe-core WCAG 2.1 AA scans only
+npm run test:playwright:a11y-keyboard  # subset: “Tab key reaches …” keyboard tests only (2 tests)
+npm run playwright:report  # open last HTML report (written to frontend/playwright-report)
+```
+
+From the **repo root** (workspace-aware):
+
+```bash
+npm run test:frontend:playwright              # all Playwright E2E — same as npm run test:e2e
+npm run test:frontend:playwright:a11y-keyboard  # only the two library keyboard-navigation tests above
+npm run test:frontend:playwright:report         # show-report (run from root; report path is under frontend/)
 ```
 
 ---

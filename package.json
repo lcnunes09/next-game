@@ -11,7 +11,9 @@
     "test:coverage": "npm run test:coverage --workspace=frontend",
     "test:e2e": "npm run test:e2e --workspace=frontend",
     "test:a11y": "npm run test:a11y --workspace=frontend",
-    "test:frontend:playwright": "npm run test:playwright:accessibility-tabs --workspace=frontend",
+    "test:frontend:playwright": "npm run test:playwright --workspace=frontend",
+    "test:frontend:playwright:a11y-keyboard": "npm run test:playwright:a11y-keyboard --workspace=frontend",
+    "test:frontend:playwright:report": "npm run playwright:report --workspace=frontend",
     "test:backend": "cd backend && PYTHONPATH=. ../.venv/bin/python -m pytest tests/ -q",
     "test:backend:coverage": "cd backend && PYTHONPATH=. ../.venv/bin/python -m pytest tests/ --cov=. --cov-report=term-missing -q",
     "test:all": "npm run test:backend && npm run test && npm run test:e2e"
