@@ -11,7 +11,7 @@ import pytest
 from pytest_bdd import given, when, then, scenarios, parsers
 from httpx import Client
 
-from tests.conftest import make_user, make_game, make_user_game
+from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
 
 scenarios("../features/library.feature")
 
@@ -47,6 +47,11 @@ def user_has_hidden_game(name, appid, db, context):
 @when(parsers.parse('I request the library for steam_id "{steam_id}"'))
 def request_library(steam_id, sync_client: Client, context):
     context["response"] = sync_client.get(f"/api/library/{steam_id}")
+
+
+@when("I request the library for an unknown steam user")
+def request_library_unknown_user(sync_client: Client, context):
+    context["response"] = sync_client.get(f"/api/library/{UNKNOWN_STEAM_ID}")
 
 
 @when(parsers.parse('I request the library for steam_id "{steam_id}" with include_hidden=true'))

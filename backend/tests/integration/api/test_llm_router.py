@@ -9,7 +9,7 @@ import pytest
 from unittest.mock import patch
 from httpx import AsyncClient
 
-from tests.conftest import make_user, make_game, make_user_game
+from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
 
 
 STEAM_ID = "76561198000000001"
@@ -20,7 +20,7 @@ class TestGamingChat:
     async def test_chat_with_unknown_user_still_works(self, client: AsyncClient):
         with patch("api.llm_router.chat", return_value="Here are some recommendations!"):
             response = await client.post(
-                "/api/llm/99999999/chat",
+                f"/api/llm/{UNKNOWN_STEAM_ID}/chat",
                 json={"message": "What game should I play?"},
             )
         assert response.status_code == 200
@@ -57,7 +57,7 @@ class TestMoodSearch:
     async def test_mood_search_with_unknown_user(self, client: AsyncClient):
         with patch("api.llm_router.mood_search", return_value="Try Celeste!"):
             response = await client.post(
-                "/api/llm/99999999/mood",
+                f"/api/llm/{UNKNOWN_STEAM_ID}/mood",
                 json={"message": "I want something relaxing"},
             )
         assert response.status_code == 200

@@ -20,9 +20,10 @@ _STATS_TTL = 300  # 5 minutes
 
 def _get_redis():
     try:
-        import redis as r
         from config import get_settings
-        return r.from_url(get_settings().redis_url, decode_responses=True, socket_connect_timeout=1)
+        from services.redis_client import safe_redis_from_url
+
+        return safe_redis_from_url(get_settings().redis_url, decode_responses=True)
     except Exception:
         return None
 

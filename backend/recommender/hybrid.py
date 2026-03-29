@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from config import get_settings
-from models import User, UserGame, Game, Recommendation, RankingConfig, UserProfile
+from models import User, UserGame, Game, Recommendation, RankingConfig, UserProfile, RecommendationFeedback
 from recommender.content_model import recommend_content, train_content_model, save_content_model
 from recommender.als_model import train_als, save_als_model
 from recommender.features import (
@@ -267,12 +267,24 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
     """
     Games to consider for discover: not in the user's library, IGDB-enriched,
     capped to catalog size (top by igdb_rating).
-    Filters out DLC (category != 0), adult content (Erotic theme), and games with insufficient metadata.
+    Filters out DLC (category != 0), adult content (Erotic theme), games with insufficient
+    metadata, and games the user has dismissed.
     """
     settings = get_settings()
-    
-    # Get all candidates first
-    # Get candidates (IGDB-enriched, not in library, not DLC)
+
+    # Get dismissed game IDs so we exclude them
+    dismissed_ids = {
+        row[0]
+        for row in db.query(RecommendationFeedback.game_id)
+        .filter(
+            RecommendationFeedback.user_id == user.id,
+            RecommendationFeedback.feedback_type == "dismiss",
+            RecommendationFeedback.removed_at.is_(None),
+        )
+        .all()
+    }
+
+    # Get candidates (IGDB-enriched, not in library, not DLC, not dismissed)
     candidates = (
         db.query(Game)
         .filter(
@@ -286,13 +298,13 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
         .limit(settings.catalog_size)
         .all()
     )
-    
-    # Filter out games with no genres (insufficient metadata) or erotic content in Python
-    # This avoids using array operators that don't work in SQLite tests
+
+    # Filter out games with no genres (insufficient metadata), erotic content, or dismissed
     return {
-        g.id for g in candidates 
+        g.id for g in candidates
         if g.genres and len(g.genres) > 0  # Has genres
         and not (g.themes and "Erotic" in g.themes)  # Not erotic
+        and g.id not in dismissed_ids  # Not dismissed by user
     }
 
 
@@ -764,21 +776,56 @@ def retrain_models(db: Session):
             genre_prefs = extract_user_genre_preferences(played_games_data)
             theme_prefs = extract_user_theme_preferences(played_games_data)
             
+            # Get feedback data (Phase 0A-v2)
+            from models import RecommendationFeedback
+            from recommender.features import extract_feedback_genre_preferences
+            
+            feedbacks = db.query(RecommendationFeedback).options(
+                joinedload(RecommendationFeedback.game)
+            ).filter(
+                RecommendationFeedback.user_id == user.id,
+                RecommendationFeedback.removed_at == None
+            ).all()
+            
+            feedback_games_data = []
+            liked_developers = set()
+            disliked_developers = set()
+            
+            for fb in feedbacks:
+                if fb.game:
+                    feedback_games_data.append({
+                        "genres": fb.game.genres or [],
+                        "feedback_type": fb.feedback_type,
+                    })
+                    if fb.feedback_type == "like" and fb.game.developer:
+                        liked_developers.add(fb.game.developer)
+                    elif fb.feedback_type == "dislike" and fb.game.developer:
+                        disliked_developers.add(fb.game.developer)
+            
+            feedback_genre_prefs = extract_feedback_genre_preferences(feedback_games_data)
+            
             user_profile_dict = {
                 "genre_prefs": genre_prefs,
                 "theme_prefs": theme_prefs,
                 "questionnaire_responses": None,
+                "feedback_genre_prefs": feedback_genre_prefs,
+                "liked_developers": liked_developers,
+                "disliked_developers": disliked_developers,
             }
             
             # Build training examples
             training_examples = []
+            
+            # Create feedback lookup for quick access
+            feedback_lookup = {fb.game_id: fb.feedback_type for fb in feedbacks}
+            
             for ug in user_games:
                 game = ug.game
                 if not game:
                     continue
                 
                 # Skip games with no meaningful signal
-                if ug.playtime_minutes == 0:
+                if ug.playtime_minutes == 0 and game.id not in feedback_lookup:
                     continue
                 
                 candidate_dict = {
@@ -794,10 +841,29 @@ def retrain_models(db: Session):
                 
                 features = build_feature_vector(user_profile_dict, candidate_dict)
                 
-                # Labeling strategy:
-                # Positive (1): Games with significant playtime (≥60 min) or marked as played/playing/favorite
-                # Negative (0): Games with minimal playtime (<60 min) and not marked as favorite
-                if ug.playtime_minutes >= 60 or ug.status in ('played', 'playing') or ug.is_favorite:
+                # Labeling strategy (Phase 0A-v2: includes explicit feedback):
+                # Positive (1): 
+                #   - Explicit like feedback
+                #   - Games with significant playtime (≥60 min)
+                #   - Marked as played/playing/favorite
+                #   - High rating (≥8)
+                # Negative (0):
+                #   - Explicit dislike feedback
+                #   - Minimal playtime (<60 min) and not favorite
+                #   - Abandoned/paused status
+                #   - Low rating (≤4)
+                
+                feedback_type = feedback_lookup.get(game.id)
+                
+                if feedback_type == "like":
+                    label = 1
+                elif feedback_type == "dislike":
+                    label = 0
+                elif ug.personal_rating and ug.personal_rating >= 8:
+                    label = 1
+                elif ug.personal_rating and ug.personal_rating <= 4:
+                    label = 0
+                elif ug.playtime_minutes >= 60 or ug.status in ('played', 'playing') or ug.is_favorite:
                     label = 1
                 elif ug.status in ('abandoned', 'paused'):
                     label = 0

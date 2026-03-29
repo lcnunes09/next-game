@@ -330,6 +330,41 @@ class UserGameFeedback(Base):
     game = relationship("Game")
 
 
+class RecommendationFeedback(Base):
+    """
+    Explicit user feedback on recommendations (Phase 0A-v2).
+    Like/Dislike signals for learning what types of recommendations work.
+    Replaces passive viewport tracking with intentional user actions.
+    """
+    __tablename__ = "recommendation_feedback"
+    __table_args__ = (
+        UniqueConstraint("user_id", "game_id", name="uq_user_game_rec_feedback"),
+        Index("ix_rec_feedback_user_game", "user_id", "game_id"),
+        Index("ix_rec_feedback_type", "feedback_type"),
+        Index("ix_rec_feedback_removed", "removed_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    game_id = Column(Integer, ForeignKey("games.id"), nullable=False)
+    recommendation_id = Column(Integer, ForeignKey("recommendations.id"), nullable=True)
+    
+    feedback_type = Column(String(20), nullable=False)  # 'like' | 'dislike'
+    
+    # Context for analysis
+    model_version = Column(String(50), nullable=True)
+    rank_position = Column(Integer, nullable=True)
+    
+    # Soft delete (allows undo)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    removed_at = Column(DateTime, nullable=True)
+    
+    # Relationships
+    user = relationship("User")
+    game = relationship("Game")
+    recommendation = relationship("Recommendation")
+
+
 class RankingConfig(Base):
     """
     Versioned ranking weight configurations (Phase 2).

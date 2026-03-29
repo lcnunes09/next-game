@@ -554,15 +554,15 @@ def hltb_enrichment_status(db: Session = Depends(get_db)):
     Return HLTB enrichment progress: total unenriched, currently processing, and task ID.
     Uses Redis to track real-time progress from the Celery task.
     """
-    import redis
-    
+    from services.redis_client import safe_redis_from_url
+
     # Get total unenriched count
     total_unenriched = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).count()
-    
+
     # Check Redis for active task progress
     try:
-        redis_client = redis.from_url(settings.redis_url)
-        progress_data = redis_client.get("hltb_enrichment_progress")
+        redis_client = safe_redis_from_url(settings.redis_url)
+        progress_data = redis_client.get("hltb_enrichment_progress") if redis_client else None
         
         if progress_data:
             # Format: "done:total:task_id"

@@ -3,12 +3,12 @@ Master game database management endpoints.
 Handles ingestion, progress tracking, and status reporting.
 """
 import logging
-import redis
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from database import get_db
 from models import Game
 from config import get_settings
+from services.redis_client import safe_redis_from_url
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -26,14 +26,14 @@ def get_master_db_status(db: Session = Depends(get_db)):
     - complete: ingestion finished
     - failed: last ingestion failed
     """
-    redis_client = redis.from_url(settings.redis_url)
-    
+    redis_client = safe_redis_from_url(settings.redis_url)
+
     # Get total games in database
     total_games = db.query(Game).count()
-    
+
     # Get progress from Redis
-    progress_raw = redis_client.get("master_db_progress")
-    last_batch_raw = redis_client.get("master_db_last_batch")
+    progress_raw = redis_client.get("master_db_progress") if redis_client else None
+    last_batch_raw = redis_client.get("master_db_last_batch") if redis_client else None
     
     if not progress_raw:
         return {
@@ -94,8 +94,8 @@ def start_master_db_ingestion():
     """
     from tasks.sync_tasks import ingest_master_database_task
     
-    redis_client = redis.from_url(settings.redis_url)
-    progress_raw = redis_client.get("master_db_progress")
+    redis_client = safe_redis_from_url(settings.redis_url)
+    progress_raw = redis_client.get("master_db_progress") if redis_client else None
     
     # Check if already running
     if progress_raw:
@@ -125,10 +125,9 @@ def cancel_master_db_ingestion():
     Cancel running master database ingestion.
     Progress is preserved for resume.
     """
-    redis_client = redis.from_url(settings.redis_url)
-    
-    # Set status to idle (preserves last_batch for resume)
-    redis_client.setex("master_db_progress", 7200, "idle")
+    redis_client = safe_redis_from_url(settings.redis_url)
+    if redis_client:
+        redis_client.setex("master_db_progress", 7200, "idle")
     
     return {
         "status": "cancelled",

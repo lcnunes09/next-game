@@ -12,7 +12,7 @@ We mitigate this by:
 import asyncio
 import httpx
 from sqlalchemy.orm import Session
-from datetime import datetime
+from datetime import datetime, timezone, timezone
 from typing import Optional
 
 from models import User, Game, UserGame
@@ -197,14 +197,14 @@ def upsert_user_game(db: Session, user: User, game: Game, steam_game: dict, achi
 
     rtime = steam_game.get("rtime_last_played")
     if rtime:
-        ug.last_played = datetime.utcfromtimestamp(rtime)
+        ug.last_played = datetime.fromtimestamp(rtime, tz=timezone.utc)
     elif steam_game.get("_from_recent_api"):
         # Game came from GetRecentlyPlayedGames (no rtime_last_played field)
         # Best we can do: mark it as played recently but don't overwrite existing timestamp
         # This way it shows in recently played but maintains relative order if we had a timestamp before
         if not ug.last_played:
             # Only set if we don't have a timestamp yet
-            ug.last_played = datetime.utcnow()
+            ug.last_played = datetime.now(timezone.utc)
 
     db.commit()
     db.refresh(ug)

@@ -1,12 +1,14 @@
 import logging
 import uuid
+from datetime import datetime, timezone
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from database import get_db
-from models import User, Recommendation, UserWishlist, Game, RecommendationDelivered, RecommendationViewed, RecommendationInteracted, UserGame, UserProfile
+from models import User, Recommendation, UserWishlist, Game, RecommendationDelivered, RecommendationViewed, RecommendationInteracted, UserGame, UserProfile, RecommendationFeedback
 from schemas import (
     RecommendationRead,
     DiscoverItemRead,
@@ -14,6 +16,9 @@ from schemas import (
     GameRead,
     RecommendationViewedCreate,
     RecommendationInteractedCreate,
+    RecommendationFeedbackCreate,
+    RecommendationFeedbackRead,
+    FeedbackStatsRead,
 )
 from recommender.rec_strength import calculate_strength_score, format_strength_factors
 
@@ -30,10 +35,25 @@ def get_recommendations(steam_id: str, limit: int = 20, db: Session = Depends(ge
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
+    # Get dismissed game IDs to filter them out
+    dismissed_game_ids = (
+        db.query(RecommendationFeedback.game_id)
+        .filter(
+            RecommendationFeedback.user_id == user.id,
+            RecommendationFeedback.feedback_type == "dismiss",
+            RecommendationFeedback.removed_at.is_(None)
+        )
+        .all()
+    )
+    dismissed_ids = [row[0] for row in dismissed_game_ids]
+
     recs = (
         db.query(Recommendation)
         .options(joinedload(Recommendation.game))
-        .filter(Recommendation.user_id == user.id)
+        .filter(
+            Recommendation.user_id == user.id,
+            ~Recommendation.game_id.in_(dismissed_ids) if dismissed_ids else True
+        )
         .order_by(Recommendation.score.desc())
         .limit(limit)
         .all()
@@ -90,6 +110,7 @@ def get_recommendations(steam_id: str, limit: int = 20, db: Session = Depends(ge
         # Create enriched response
         rec_dict = {
             "id": rec.id,
+            "game_id": rec.game_id,
             "steam_appid": rec.steam_appid,
             "name": rec.name,
             "header_image": rec.header_image,
@@ -601,3 +622,197 @@ def get_explanation(steam_id: str, steam_appid: int, refresh: int = 0, db: Sessi
             db.commit()
 
     return {"explanation": rec.explanation_text, "steam_appid": steam_appid}
+
+
+# --- Explicit Feedback Endpoints (Phase 0A-v2) ---
+
+@router.post("/{steam_id}/feedback", response_model=RecommendationFeedbackRead)
+def give_feedback(
+    steam_id: str,
+    feedback: RecommendationFeedbackCreate,
+    db: Session = Depends(get_db)
+):
+    """
+    Give or update explicit feedback (like/dislike) on a recommendation.
+    If feedback already exists for this user+game, update it.
+    """
+    user = db.query(User).filter(User.steam_id == steam_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Validate feedback_type
+    if feedback.feedback_type not in ['like', 'dislike', 'dismiss']:
+        raise HTTPException(status_code=400, detail="feedback_type must be 'like', 'dislike', or 'dismiss'")
+    
+    # Check if game exists
+    game = db.query(Game).filter(Game.id == feedback.game_id).first()
+    if not game:
+        raise HTTPException(status_code=404, detail="Game not found")
+    
+    # Check for existing feedback (including soft-deleted)
+    existing = db.query(RecommendationFeedback).filter(
+        RecommendationFeedback.user_id == user.id,
+        RecommendationFeedback.game_id == feedback.game_id
+    ).first()
+    
+    if existing:
+        # Update existing feedback
+        existing.feedback_type = feedback.feedback_type
+        existing.recommendation_id = feedback.recommendation_id
+        existing.rank_position = feedback.rank_position
+        existing.removed_at = None  # Un-soft-delete if it was removed
+        existing.created_at = datetime.now(timezone.utc)  # Update timestamp
+        db.commit()
+        db.refresh(existing)
+        logger.info(f"Updated feedback for user {steam_id} on game {feedback.game_id}: {feedback.feedback_type}")
+        return existing
+    
+    # Create new feedback
+    # Get current model version from active RankingConfig
+    from models import RankingConfig
+    active_config = db.query(RankingConfig).filter(RankingConfig.is_active == True).first()
+    model_version = active_config.version if active_config else None
+    
+    new_feedback = RecommendationFeedback(
+        user_id=user.id,
+        game_id=feedback.game_id,
+        recommendation_id=feedback.recommendation_id,
+        feedback_type=feedback.feedback_type,
+        model_version=model_version,
+        rank_position=feedback.rank_position,
+    )
+    db.add(new_feedback)
+    db.commit()
+    db.refresh(new_feedback)
+    
+    logger.info(f"Created feedback for user {steam_id} on game {feedback.game_id}: {feedback.feedback_type}")
+    return new_feedback
+
+
+@router.delete("/{steam_id}/feedback/{game_id}", status_code=204)
+def remove_feedback(
+    steam_id: str,
+    game_id: int,
+    db: Session = Depends(get_db)
+):
+    """
+    Remove (soft delete) feedback for a game.
+    Sets removed_at timestamp instead of hard deleting.
+    """
+    user = db.query(User).filter(User.steam_id == steam_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    feedback = db.query(RecommendationFeedback).filter(
+        RecommendationFeedback.user_id == user.id,
+        RecommendationFeedback.game_id == game_id,
+        RecommendationFeedback.removed_at == None
+    ).first()
+    
+    if not feedback:
+        raise HTTPException(status_code=404, detail="Feedback not found")
+    
+    feedback.removed_at = datetime.now(timezone.utc)
+    db.commit()
+    
+    logger.info(f"Removed feedback for user {steam_id} on game {game_id}")
+    return None
+
+
+@router.get("/{steam_id}/feedback", response_model=list[RecommendationFeedbackRead])
+def get_feedback_history(
+    steam_id: str,
+    type: Optional[str] = None,  # 'like' | 'dislike' | None (all)
+    include_removed: bool = False,
+    db: Session = Depends(get_db)
+):
+    """
+    Get user's feedback history.
+    Optionally filter by type and include/exclude removed feedback.
+    """
+    user = db.query(User).filter(User.steam_id == steam_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    query = db.query(RecommendationFeedback).options(
+        joinedload(RecommendationFeedback.game)
+    ).filter(RecommendationFeedback.user_id == user.id)
+    
+    if not include_removed:
+        query = query.filter(RecommendationFeedback.removed_at == None)
+    
+    if type and type in ['like', 'dislike']:
+        query = query.filter(RecommendationFeedback.feedback_type == type)
+    
+    feedbacks = query.order_by(RecommendationFeedback.created_at.desc()).all()
+    return feedbacks
+
+
+@router.get("/{steam_id}/feedback/stats", response_model=FeedbackStatsRead)
+def get_feedback_stats(steam_id: str, db: Session = Depends(get_db)):
+    """
+    Get aggregated statistics from user's feedback history.
+    Shows learned preferences: genres, developers, game length.
+    """
+    user = db.query(User).filter(User.steam_id == steam_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Get active feedback (not removed)
+    likes = db.query(RecommendationFeedback).options(
+        joinedload(RecommendationFeedback.game)
+    ).filter(
+        RecommendationFeedback.user_id == user.id,
+        RecommendationFeedback.feedback_type == 'like',
+        RecommendationFeedback.removed_at == None
+    ).all()
+    
+    dislikes = db.query(RecommendationFeedback).options(
+        joinedload(RecommendationFeedback.game)
+    ).filter(
+        RecommendationFeedback.user_id == user.id,
+        RecommendationFeedback.feedback_type == 'dislike',
+        RecommendationFeedback.removed_at == None
+    ).all()
+    
+    # Aggregate genres
+    liked_genre_counts: dict[str, int] = {}
+    disliked_genre_counts: dict[str, int] = {}
+    
+    for fb in likes:
+        if fb.game and fb.game.genres:
+            for genre in fb.game.genres:
+                liked_genre_counts[genre] = liked_genre_counts.get(genre, 0) + 1
+    
+    for fb in dislikes:
+        if fb.game and fb.game.genres:
+            for genre in fb.game.genres:
+                disliked_genre_counts[genre] = disliked_genre_counts.get(genre, 0) + 1
+    
+    # Aggregate developers
+    liked_dev_counts: dict[str, int] = {}
+    disliked_dev_counts: dict[str, int] = {}
+    
+    for fb in likes:
+        if fb.game and fb.game.developer:
+            dev = fb.game.developer
+            liked_dev_counts[dev] = liked_dev_counts.get(dev, 0) + 1
+    
+    for fb in dislikes:
+        if fb.game and fb.game.developer:
+            dev = fb.game.developer
+            disliked_dev_counts[dev] = disliked_dev_counts.get(dev, 0) + 1
+    
+    # Average liked game length (HLTB main)
+    liked_lengths = [fb.game.hltb_main for fb in likes if fb.game and fb.game.hltb_main]
+    avg_liked_length = sum(liked_lengths) / len(liked_lengths) if liked_lengths else None
+    
+    return FeedbackStatsRead(
+        liked_genres=[{"genre": g, "count": c} for g, c in sorted(liked_genre_counts.items(), key=lambda x: x[1], reverse=True)],
+        disliked_genres=[{"genre": g, "count": c} for g, c in sorted(disliked_genre_counts.items(), key=lambda x: x[1], reverse=True)],
+        liked_developers=[{"developer": d, "count": c} for d, c in sorted(liked_dev_counts.items(), key=lambda x: x[1], reverse=True)],
+        disliked_developers=[{"developer": d, "count": c} for d, c in sorted(disliked_dev_counts.items(), key=lambda x: x[1], reverse=True)],
+        avg_liked_length=avg_liked_length,
+        total_likes=len(likes),
+        total_dislikes=len(dislikes),
+    )

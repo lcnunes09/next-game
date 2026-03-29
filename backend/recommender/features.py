@@ -317,6 +317,73 @@ def normalize_features(features: dict[str, float]) -> dict[str, float]:
     return normalized
 
 
+def extract_feedback_genre_preferences(feedback_games: list[dict]) -> dict[str, float]:
+    """
+    Extract genre preferences from explicit feedback (likes/dislikes).
+    
+    Args:
+        feedback_games: List of dicts with 'genres' and 'feedback_type'
+    
+    Returns:
+        Dict mapping genre -> preference score (+1 for like, -1 for dislike)
+    """
+    genre_scores = {}
+    genre_counts = {}
+    
+    for game in feedback_games:
+        genres = game.get("genres", [])
+        feedback_type = game.get("feedback_type", "")
+        score = 1.0 if feedback_type == "like" else -1.0
+        
+        for genre in genres:
+            if genre not in genre_scores:
+                genre_scores[genre] = 0
+                genre_counts[genre] = 0
+            genre_scores[genre] += score
+            genre_counts[genre] += 1
+    
+    # Average score per genre
+    genre_prefs = {
+        genre: genre_scores[genre] / genre_counts[genre]
+        for genre in genre_scores
+    }
+    
+    return genre_prefs
+
+
+def calculate_feedback_genre_overlap(
+    feedback_genre_prefs: dict[str, float],
+    candidate_genres: list[str],
+) -> tuple[float, float]:
+    """
+    Calculate overlap between candidate game genres and user's liked/disliked genres.
+    
+    Returns:
+        (liked_overlap, disliked_overlap) tuple, each in [0, 1] range
+    """
+    if not feedback_genre_prefs or not candidate_genres:
+        return (0.0, 0.0)
+    
+    liked_genres = {g: score for g, score in feedback_genre_prefs.items() if score > 0}
+    disliked_genres = {g: score for g, score in feedback_genre_prefs.items() if score < 0}
+    
+    # Jaccard similarity for liked genres
+    liked_overlap = 0.0
+    if liked_genres:
+        intersection = len(set(liked_genres.keys()) & set(candidate_genres))
+        union = len(set(liked_genres.keys()) | set(candidate_genres))
+        liked_overlap = intersection / union if union > 0 else 0.0
+    
+    # Jaccard similarity for disliked genres
+    disliked_overlap = 0.0
+    if disliked_genres:
+        intersection = len(set(disliked_genres.keys()) & set(candidate_genres))
+        union = len(set(disliked_genres.keys()) | set(candidate_genres))
+        disliked_overlap = intersection / union if union > 0 else 0.0
+    
+    return (liked_overlap, disliked_overlap)
+
+
 def build_feature_vector(
     user_profile: dict,
     candidate_game: dict,
@@ -325,7 +392,7 @@ def build_feature_vector(
     Build complete feature vector for a candidate game.
     
     Args:
-        user_profile: Dict with genre_prefs, theme_prefs, questionnaire_responses
+        user_profile: Dict with genre_prefs, theme_prefs, questionnaire_responses, feedback_genre_prefs
         candidate_game: Dict with game metadata (genres, themes, game_modes, etc.)
     
     Returns:
@@ -333,12 +400,12 @@ def build_feature_vector(
     """
     features = {}
     
-    # Genre match
+    # Genre match (from playtime)
     genre_prefs = user_profile.get("genre_prefs", {})
     candidate_genres = candidate_game.get("genres", [])
     features["genre_match"] = calculate_genre_match_score(genre_prefs, candidate_genres)
     
-    # Theme match
+    # Theme match (from playtime)
     theme_prefs = user_profile.get("theme_prefs", {})
     candidate_themes = candidate_game.get("themes", [])
     features["theme_match"] = calculate_theme_match_score(theme_prefs, candidate_themes)
@@ -352,6 +419,22 @@ def build_feature_vector(
         candidate_themes,
         game_modes,
     )
+    
+    # Feedback-based features (Phase 0A-v2)
+    feedback_genre_prefs = user_profile.get("feedback_genre_prefs", {})
+    liked_overlap, disliked_overlap = calculate_feedback_genre_overlap(
+        feedback_genre_prefs,
+        candidate_genres,
+    )
+    features["liked_genre_overlap"] = liked_overlap
+    features["disliked_genre_overlap"] = disliked_overlap
+    
+    # Developer match from feedback
+    liked_devs = user_profile.get("liked_developers", set())
+    disliked_devs = user_profile.get("disliked_developers", set())
+    candidate_dev = candidate_game.get("developer", "")
+    features["liked_same_dev"] = 1.0 if candidate_dev in liked_devs else 0.0
+    features["disliked_same_dev"] = 1.0 if candidate_dev in disliked_devs else 0.0
     
     # Game-level features
     features["popularity"] = candidate_game.get("popularity_score", 0.0)

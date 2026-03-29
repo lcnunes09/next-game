@@ -10,14 +10,15 @@ import pytest
 from unittest.mock import patch, AsyncMock
 from httpx import AsyncClient
 
-from tests.conftest import make_game
+from tests.conftest import UNKNOWN_STEAM_APPID, make_game
 
 
 @pytest.mark.asyncio
 class TestEnrichHltbEndpoint:
     async def test_returns_404_for_unknown_game(self, client: AsyncClient):
-        response = await client.post("/internal/hltb/enrich/99999999")
+        response = await client.post(f"/internal/hltb/enrich/{UNKNOWN_STEAM_APPID}")
         assert response.status_code == 404
+        assert response.json()["detail"] == "Game not found"
 
     async def test_enriches_game_with_hltb_data(self, client: AsyncClient, db):
         make_game(db, steam_appid=400, name="Hollow Knight")

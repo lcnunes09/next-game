@@ -26,11 +26,13 @@ from datetime import datetime, timezone
 from fastapi import BackgroundTasks
 from models import User, Game, UserGame, GameReview
 
+from tests.conftest import UNKNOWN_STEAM_ID
+
 
 @pytest.mark.asyncio
 class TestPullLibraryReviews:
     async def test_returns_error_when_user_not_found(self, client: AsyncClient):
-        response = await client.post("/api/dataset/99999999/pull-library")
+        response = await client.post(f"/api/dataset/{UNKNOWN_STEAM_ID}/pull-library")
         assert response.status_code == 200
         data = response.json()
         assert data["error"] == "User not found"
@@ -230,13 +232,14 @@ class TestExpandDataset:
 
     async def test_respects_limit_parameter(self, client: AsyncClient):
         from api.dataset import _expand_job
-        
-        response = await client.post("/api/dataset/expand?limit=200")
+
+        # Do not run real _expand_bg (would fan out to hundreds of Steam fetches).
+        with patch("starlette.background.BackgroundTasks.add_task", lambda self, fn, *args, **kwargs: None):
+            response = await client.post("/api/dataset/expand?limit=200")
         assert response.status_code == 200
         data = response.json()
         assert data["limit"] == 200
-        
-        # Cleanup
+
         _expand_job.update({"status": "idle"})
 
     async def test_rejects_limit_above_500(self, client: AsyncClient):
@@ -803,7 +806,7 @@ class TestHLTBEnrichmentStatus:
         mock_redis = MagicMock()
         mock_redis.get.return_value = b"25:50:task-id-123"
         
-        with patch("redis.from_url", return_value=mock_redis):
+        with patch("services.redis_client.safe_redis_from_url", return_value=mock_redis):
             response = await client.get("/api/dataset/hltb-enrichment-status")
             assert response.status_code == 200
             data = response.json()

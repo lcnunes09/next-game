@@ -99,6 +99,18 @@ from main import app
 get_db = _fake_db.get_db
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """Cap Hypothesis examples so property tests do not dominate suite time."""
+    from hypothesis import settings as hyp_settings
+
+    hyp_settings.register_profile(
+        "nextgame",
+        max_examples=int(os.environ.get("HYPOTHESIS_MAX_EXAMPLES", "30")),
+        deadline=None,
+    )
+    hyp_settings.load_profile("nextgame")
+
+
 # ── Fixtures ──────────────────────────────────────────────────────────────────
 
 @pytest.fixture(scope="session", autouse=True)
@@ -121,12 +133,21 @@ async def clean_db():
        returned instead of fresh DB data, causing spurious failures.
        REDIS_URL is pointed at an unreachable port so the cache is skipped
        entirely during tests, but we also flush defensively here."""
-    try:
-        import redis as _redis
-        _rc = _redis.from_url(os.environ.get("REDIS_URL", "redis://invalid-redis:1/0"), socket_connect_timeout=1, decode_responses=True)
-        _rc.delete(*(_rc.keys("stats:v4:*") or [""]))
-    except Exception:
-        pass
+    # Tests set REDIS_URL to an unreachable host so the app skips Redis. Do not
+    # open a real client here: resolving e.g. "invalid-redis" can take ~10s per
+    # test on some systems (WSL/DNS), multiplying suite time by thousands of tests.
+    _redis_url = os.environ.get("REDIS_URL", "")
+    if "invalid-redis" not in _redis_url:
+        try:
+            import redis as _redis
+            _rc = _redis.from_url(
+                _redis_url,
+                socket_connect_timeout=1,
+                decode_responses=True,
+            )
+            _rc.delete(*(_rc.keys("stats:v4:*") or [""]))
+        except Exception:
+            pass
     with test_engine.begin() as conn:
         conn.execute(text("PRAGMA foreign_keys = OFF"))
         for table in reversed(Base.metadata.sorted_tables):
@@ -190,6 +211,13 @@ def sync_client():
 
 
 # ── Data helpers ──────────────────────────────────────────────────────────────
+
+# Steam ID no helper creates unless explicitly passed — use for unknown-user 404 API tests
+UNKNOWN_STEAM_ID = "99999999999999999"
+
+# Steam store appid no helper creates by default — use for "game not in DB" style tests
+UNKNOWN_STEAM_APPID = 99999999
+
 
 def make_user(db: Session, steam_id: str = "76561198000000001", name: str = "TestUser"):
     from models import User
@@ -265,6 +293,49 @@ def make_user_game(
     db.commit()
     db.refresh(ug)
     return ug
+
+
+def make_recommendation_delivered(
+    db: Session,
+    user,
+    game,
+    *,
+    rank_position: int = 1,
+    recommendation_batch_id: str | None = None,
+    model_version: str = "tfidf_v1",
+    ranking_config_version: str = "baseline_v1",
+):
+    """Insert a RecommendationDelivered row (tracking API tests)."""
+    import uuid
+
+    from models import RecommendationDelivered
+
+    batch = recommendation_batch_id or f"test-batch-{uuid.uuid4().hex[:12]}"
+    row = RecommendationDelivered(
+        user_id=user.id,
+        game_id=game.id,
+        rank_position=rank_position,
+        recommendation_batch_id=batch,
+        model_version=model_version,
+        ranking_config_version=ranking_config_version,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def pytest_collection_modifyitems(config, items):
+    """Tag everything under tests/integration/ for `pytest -m integration` / `-m 'not integration'`."""
+    for item in items:
+        path = getattr(item, "path", None)
+        if path is None:
+            continue
+        parts = path.as_posix().split("/")
+        if "integration" in parts:
+            i = parts.index("integration")
+            if i >= 1 and parts[i - 1] == "tests":
+                item.add_marker(pytest.mark.integration)
 
 
 @pytest.fixture

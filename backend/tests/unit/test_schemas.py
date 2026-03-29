@@ -148,6 +148,7 @@ class TestRecommendationRead:
     def test_valid_recommendation(self):
         rec = RecommendationRead(
             id=1,
+            game_id=1,
             steam_appid=570,
             score=0.85,
             als_score=0.0,
@@ -160,6 +161,7 @@ class TestRecommendationRead:
     def test_explanation_text_optional(self):
         rec = RecommendationRead(
             id=1,
+            game_id=1,
             steam_appid=570,
             score=0.5,
             generated_at=datetime.now(timezone.utc),

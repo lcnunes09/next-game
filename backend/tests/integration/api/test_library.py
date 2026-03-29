@@ -18,7 +18,7 @@ import pytest
 from unittest.mock import patch, AsyncMock
 from httpx import AsyncClient
 
-from tests.conftest import make_user, make_game, make_user_game
+from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
 
 
 STEAM_ID = "76561198000000001"
@@ -72,8 +72,9 @@ class TestGetLibrary:
         assert "Hidden" in names
 
     async def test_returns_404_for_unknown_user(self, client: AsyncClient):
-        response = await client.get("/api/library/99999999999")
+        response = await client.get(f"/api/library/{UNKNOWN_STEAM_ID}")
         assert response.status_code == 404
+        assert response.json()["detail"] == "User not found. Please sync library first."
 
     async def test_pagination_with_limit(self, client: AsyncClient, db):
         user = make_user(db, steam_id=STEAM_ID)
@@ -337,12 +338,17 @@ class TestTriggerSync:
 
 @pytest.mark.asyncio
 class TestSyncLibraryBackground:
-    async def test_bg_sync_skipped_when_profile_not_found(self):
+    async def test_bg_sync_skipped_when_profile_not_found(self, db):
         from unittest.mock import AsyncMock, patch
         from api.library import _sync_library_bg
+        from models import User
 
         with patch("api.steam.fetch_player_summary", new=AsyncMock(return_value=None)):
-            await _sync_library_bg("99999999")
+            await _sync_library_bg(UNKNOWN_STEAM_ID)
+
+        # Verify no user was created when profile not found
+        user = db.query(User).filter(User.steam_id == UNKNOWN_STEAM_ID).first()
+        assert user is None
 
     async def test_bg_sync_full_flow_with_mocked_steam(self, db):
         from unittest.mock import AsyncMock, patch

@@ -1,0 +1,421 @@
+"""
+Unit tests for Ollama LLM client (llm/ollama_client.py).
+
+Tests:
+- _resolve_model() - model fallback logic
+- generate_explanation() - RAG-grounded recommendation explanations
+- chat() - general gaming Q&A
+- mood_search() - natural language game search
+"""
+import pytest
+from unittest.mock import MagicMock, patch
+
+from llm.ollama_client import (
+    _resolve_model,
+    generate_explanation,
+    chat,
+    mood_search,
+    FALLBACK_MODEL,
+    SYSTEM_PROMPT,
+)
+
+
+class TestResolveModel:
+    def test_returns_configured_model_when_available(self) -> None:
+        mock_client = MagicMock()
+        mock_client.list.return_value = {
+            "models": [
+                {"model": "openhermes:latest"},
+                {"model": "mistral:7b"},
+            ]
+        }
+        
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client.settings.ollama_model", "openhermes"):
+                model = _resolve_model()
+                assert model == "openhermes"
+
+    def test_returns_fallback_when_configured_not_available(self) -> None:
+        mock_client = MagicMock()
+        mock_client.list.return_value = {
+            "models": [
+                {"model": "mistral:7b"},
+            ]
+        }
+        
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client.settings.ollama_model", "openhermes"):
+                model = _resolve_model()
+                assert model == FALLBACK_MODEL
+
+    def test_returns_configured_when_client_fails(self) -> None:
+        with patch("llm.ollama_client._get_client", side_effect=Exception("Connection failed")):
+            with patch("llm.ollama_client.settings.ollama_model", "openhermes"):
+                model = _resolve_model()
+                assert model == "openhermes"
+
+    def test_handles_model_with_tag(self) -> None:
+        mock_client = MagicMock()
+        mock_client.list.return_value = {
+            "models": [
+                {"model": "openhermes:latest"},
+            ]
+        }
+        
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client.settings.ollama_model", "openhermes:latest"):
+                model = _resolve_model()
+                assert model == "openhermes:latest"
+
+
+class TestGenerateExplanation:
+    def test_generates_explanation_with_complete_profile(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania", "Platform"]
+        mock_game.themes = ["Fantasy"]
+        mock_game.game_modes = ["Single player"]
+        mock_game.developer = "Team Cherry"
+        
+        top_played_game = MagicMock()
+        top_played_game.name = "Celeste"
+        top_played = [(top_played_game, 600)]
+        
+        fav_game = MagicMock()
+        fav_game.name = "Ori and the Blind Forest"
+        favorites = [fav_game]
+        
+        abandoned = []
+        
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {
+            "message": {"content": "This platformer shares the tight controls you loved in Celeste."}
+        }
+        
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                explanation = generate_explanation(mock_game, top_played, favorites, abandoned)
+                
+                assert "Celeste" in explanation or "platformer" in explanation.lower()
+                mock_client.chat.assert_called_once()
+
+    def test_includes_abandoned_games_with_ratings(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Dark Souls III"
+        mock_game.genres = ["RPG"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "FromSoftware"
+        
+        abandoned_game = MagicMock()
+        abandoned_game.name = "Elden Ring"
+        abandoned = [(abandoned_game, 7)]
+        
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {
+            "message": {"content": "Similar to Elden Ring but more linear."}
+        }
+        
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                explanation = generate_explanation(mock_game, [], [], abandoned)
+                
+                # Verify prompt includes abandoned game with rating
+                call_args = mock_client.chat.call_args
+                prompt = call_args[1]["messages"][1]["content"]
+                assert "Elden Ring" in prompt
+                assert "rated 7/10" in prompt
+
+    def test_includes_game_reviews_when_provided(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Hades"
+        mock_game.genres = ["Roguelike"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Supergiant Games"
+        
+        mock_review = MagicMock()
+        mock_review.review_text = "Amazing combat and story!"
+        mock_review.voted_up = True
+        game_reviews = [mock_review]
+        
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {
+            "message": {"content": "Great roguelike with strong narrative."}
+        }
+        
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                with patch("services.rag.format_reviews_for_prompt", return_value="Review: Amazing combat"):
+                    explanation = generate_explanation(mock_game, [], [], [], game_reviews)
+                    
+                    # Verify reviews were included in prompt
+                    call_args = mock_client.chat.call_args
+                    prompt = call_args[1]["messages"][1]["content"]
+                    assert "Review:" in prompt or "Amazing combat" in prompt
+
+    def test_returns_fallback_message_when_no_metadata(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Unknown Game"
+        mock_game.genres = None
+        mock_game.themes = None
+        mock_game.game_modes = None
+        mock_game.developer = None
+        
+        explanation = generate_explanation(mock_game, [], [], [])
+        
+        assert "Unknown Game" in explanation
+        assert "lacks detailed metadata" in explanation
+
+    def test_returns_fallback_on_ollama_error(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Portal 2"
+        mock_game.genres = ["Puzzle"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Valve"
+        
+        with patch("llm.ollama_client._get_client", side_effect=Exception("Ollama unreachable")):
+            explanation = generate_explanation(mock_game, [], [], [])
+            
+            assert "Portal 2" in explanation
+            assert "strong match" in explanation
+
+    def test_handles_abandoned_as_bare_objects(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Game A"
+        mock_game.genres = ["Action"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Dev"
+        
+        abandoned_game = MagicMock()
+        abandoned_game.name = "Game B"
+        
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {
+            "message": {"content": "Test response"}
+        }
+        
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                explanation = generate_explanation(mock_game, [], [], [abandoned_game])
+                
+                # Verify prompt includes abandoned game without rating
+                call_args = mock_client.chat.call_args
+                prompt = call_args[1]["messages"][1]["content"]
+                assert "Game B" in prompt
+
+
+class TestChat:
+    def test_sends_message_to_ollama(self) -> None:
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {
+            "message": {"content": "The Witcher 3 is an open-world RPG."}
+        }
+        
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                response = chat("Tell me about The Witcher 3")
+                
+                assert "Witcher 3" in response or "RPG" in response
+                mock_client.chat.assert_called_once()
+
+    def test_includes_context_games_in_system_prompt(self) -> None:
+        mock_game1 = MagicMock()
+        mock_game1.name = "Portal 2"
+        mock_game2 = MagicMock()
+        mock_game2.name = "Half-Life 2"
+        context_games = [mock_game1, mock_game2]
+        
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {
+            "message": {"content": "Both are Valve classics."}
+        }
+        
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                response = chat("What do these games have in common?", context_games)
+                
+                # Verify context was included
+                call_args = mock_client.chat.call_args
+                system_message = call_args[1]["messages"][0]["content"]
+                assert "Portal 2" in system_message
+                assert "Half-Life 2" in system_message
+
+    def test_returns_error_message_on_failure(self) -> None:
+        with patch("llm.ollama_client._get_client", side_effect=Exception("Connection failed")):
+            response = chat("Test message")
+            
+            assert "couldn't process" in response
+            assert "Ollama" in response
+
+    def test_limits_context_games_to_10(self) -> None:
+        context_games = [type("Game", (), {"name": f"Game {i}"})() for i in range(20)]
+        
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {
+            "message": {"content": "Test response"}
+        }
+        
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                chat("Test", context_games)
+                
+                call_args = mock_client.chat.call_args
+                system_message = call_args[1]["messages"][0]["content"]
+                # Should only include first 10
+                assert "Game 0" in system_message
+                assert "Game 9" in system_message
+                assert "Game 10" not in system_message
+
+
+class TestMoodSearch:
+    def test_prioritizes_backlog_games(self) -> None:
+        player_profile = {
+            "backlog": [
+                ("Hollow Knight", "Metroidvania, Platform"),
+                ("Celeste", "Platform, Indie"),
+            ],
+            "played": [("Portal 2", 20)],
+            "favorites": ["The Witcher 3"],
+        }
+        
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {
+            "message": {"content": "1. **Hollow Knight** (in your backlog ✓) — Challenging platformer"}
+        }
+        
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                response = mood_search("something challenging", player_profile)
+                
+                assert "Hollow Knight" in response
+                mock_client.chat.assert_called_once()
+
+    def test_includes_played_games_in_prompt(self) -> None:
+        player_profile = {
+            "backlog": [],
+            "played": [("Dark Souls", 100), ("Bloodborne", 80)],
+            "favorites": [],
+        }
+        
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {
+            "message": {"content": "Try Sekiro or Elden Ring"}
+        }
+        
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                mood_search("more souls-like games", player_profile)
+                
+                call_args = mock_client.chat.call_args
+                prompt = call_args[1]["messages"][1]["content"]
+                assert "Dark Souls" in prompt
+                assert "100h" in prompt
+                assert "Bloodborne" in prompt
+
+    def test_limits_backlog_to_30_games(self) -> None:
+        player_profile = {
+            "backlog": [(f"Game {i}", "Genre") for i in range(50)],
+            "played": [],
+            "favorites": [],
+        }
+        
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {
+            "message": {"content": "Try Game 0"}
+        }
+        
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                mood_search("anything", player_profile)
+                
+                call_args = mock_client.chat.call_args
+                prompt = call_args[1]["messages"][1]["content"]
+                # Should only include first 30
+                assert "Game 0" in prompt
+                assert "Game 29" in prompt
+                assert "Game 30" not in prompt
+
+    def test_handles_missing_profile_gracefully(self) -> None:
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {
+            "message": {"content": "Try The Witcher 3"}
+        }
+        
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                response = mood_search("something epic", None)
+                
+                assert "Witcher" in response or "epic" in response.lower()
+
+    def test_returns_error_message_on_failure(self) -> None:
+        with patch("llm.ollama_client._get_client", side_effect=Exception("Connection failed")):
+            response = mood_search("test query", None)
+            
+            assert "taking a break" in response
+
+    def test_formats_backlog_with_genres(self) -> None:
+        player_profile = {
+            "backlog": [
+                ("Hades", "Roguelike, Action"),
+                ("Slay the Spire", ""),  # No genres
+            ],
+            "played": [],
+            "favorites": [],
+        }
+        
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {
+            "message": {"content": "Test"}
+        }
+        
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                mood_search("roguelike", player_profile)
+                
+                call_args = mock_client.chat.call_args
+                prompt = call_args[1]["messages"][1]["content"]
+                # Game with genres should show genres in brackets
+                assert "Hades [Roguelike, Action]" in prompt
+                # Game without genres should show just name
+                assert "Slay the Spire" in prompt
+                assert "[" not in prompt.split("Slay the Spire")[0][-5:]
+
+    def test_uses_correct_temperature_and_token_limits(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Test Game"
+        mock_game.genres = ["Action"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Test Dev"
+        
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {
+            "message": {"content": "Test explanation"}
+        }
+        
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                # Test generate_explanation
+                generate_explanation(mock_game, [], [], [])
+                call_args = mock_client.chat.call_args
+                assert call_args[1]["options"]["temperature"] == 0.7
+                assert call_args[1]["options"]["num_predict"] == 280
+                
+                mock_client.reset_mock()
+                
+                # Test chat
+                chat("test", None)
+                call_args = mock_client.chat.call_args
+                assert call_args[1]["options"]["temperature"] == 0.8
+                assert call_args[1]["options"]["num_predict"] == 500
+                
+                mock_client.reset_mock()
+                
+                # Test mood_search
+                mood_search("test", None)
+                call_args = mock_client.chat.call_args
+                assert call_args[1]["options"]["temperature"] == 0.85
+                assert call_args[1]["options"]["num_predict"] == 500

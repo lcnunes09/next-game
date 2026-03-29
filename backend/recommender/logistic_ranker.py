@@ -89,10 +89,10 @@ def train_logistic_ranker(
             "n_negative": n_negative,
         }
     
-    # Train model with L2 regularization
+    # L2 regularization: sklearn ≥1.8 deprecates penalty="l2"; use l1_ratio=0 instead.
     model = LogisticRegression(
-        penalty="l2",
         C=1.0,
+        l1_ratio=0,
         max_iter=1000,
         random_state=42,
         solver="lbfgs",

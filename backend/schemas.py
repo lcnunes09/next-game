@@ -43,6 +43,7 @@ class GameRead(GameBase):
     hltb_main: Optional[float] = None
     hltb_extra: Optional[float] = None
     hltb_completionist: Optional[float] = None
+    hltb_enriched_at: Optional[datetime] = None
 
 
 # ── UserGame ──────────────────────────────────────────────────
@@ -79,6 +80,7 @@ class UserGameRead(BaseModel):
 class RecommendationRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    game_id: int
     steam_appid: int
     name: Optional[str] = None
     header_image: Optional[str] = None
@@ -295,3 +297,42 @@ class RankingConfigRead(BaseModel):
     created_at: datetime
     created_by: Optional[str] = None
     notes: Optional[str] = None
+
+
+# --- Recommendation Feedback Schemas (Phase 0A-v2) ---
+
+class RecommendationFeedbackCreate(BaseModel):
+    game_id: int
+    feedback_type: str  # 'like' | 'dislike'
+    recommendation_id: Optional[int] = None
+    rank_position: Optional[int] = None
+
+class RecommendationFeedbackRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    user_id: int
+    game_id: int
+    recommendation_id: Optional[int] = None
+    feedback_type: str
+    model_version: Optional[str] = None
+    rank_position: Optional[int] = None
+    created_at: datetime
+    removed_at: Optional[datetime] = None
+    game: Optional[GameRead] = None
+
+class GenreCount(BaseModel):
+    genre: str
+    count: int
+
+class DeveloperCount(BaseModel):
+    developer: str
+    count: int
+
+class FeedbackStatsRead(BaseModel):
+    liked_genres: list[GenreCount]
+    disliked_genres: list[GenreCount]
+    liked_developers: list[DeveloperCount]
+    disliked_developers: list[DeveloperCount]
+    avg_liked_length: Optional[float] = None
+    total_likes: int
+    total_dislikes: int

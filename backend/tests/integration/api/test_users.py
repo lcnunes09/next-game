@@ -8,7 +8,7 @@ Tests cover:
 import pytest
 from httpx import AsyncClient
 
-from tests.conftest import make_user, make_game, make_user_game
+from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
 
 
 STEAM_ID = "76561198000000001"
@@ -25,8 +25,9 @@ class TestGetUser:
         assert data["display_name"] == "Gamer123"
 
     async def test_returns_404_for_unknown_user(self, client: AsyncClient):
-        response = await client.get("/api/users/99999999")
+        response = await client.get(f"/api/users/{UNKNOWN_STEAM_ID}")
         assert response.status_code == 404
+        assert response.json()["detail"] == "User not found"
 
 
 @pytest.mark.asyncio
@@ -37,8 +38,9 @@ class TestDeleteAccount:
         assert response.status_code == 204
 
     async def test_delete_returns_404_for_unknown_user(self, client: AsyncClient):
-        response = await client.delete("/api/users/99999999")
+        response = await client.delete(f"/api/users/{UNKNOWN_STEAM_ID}")
         assert response.status_code == 404
+        assert response.json()["detail"] == "User not found"
 
     async def test_delete_cascades_to_library(self, client: AsyncClient, db):
         from models import UserGame
