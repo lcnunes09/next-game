@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
-import type { Recommendation, DiscoverItem, WishlistItem, UserGame } from "@/types"
+import type { Recommendation, DiscoverItem, WishlistItem, UserGame, RecommendationFeedback } from "@/types"
 import {
   getRecommendations,
   refreshRecommendations,
@@ -24,6 +24,7 @@ import {
   submitQuestionnaire,
   updateProfile,
   getLibrary,
+  getFeedbackHistory,
 } from "@/lib/api"
 import { getSession } from "@/lib/session"
 import { SimpleMarkdown } from "@/components/SimpleMarkdown"
@@ -52,6 +53,9 @@ export default function RecommendationsPage() {
   // Phase 1: Onboarding state
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [userGames, setUserGames] = useState<UserGame[]>([])
+  
+  // Feedback state - fetched once at page level
+  const [feedbackMap, setFeedbackMap] = useState<Map<number, RecommendationFeedback>>(new Map())
 
   // Auto-enrich HLTB data for recommendations (non-blocking)
   function enrichHltbForRecommendations(steamId: string, recommendations: Recommendation[]) {
@@ -142,14 +146,27 @@ export default function RecommendationsPage() {
         console.error("Failed to check onboarding status:", error)
       }
 
-      // Load existing recs
+      // Load existing recs and feedback in parallel
       setLoading(true)
       try {
-        const existing = await getRecommendations(s.steamId, 20)
-        setRecs(existing)
+        const [existing, feedbacks] = await Promise.all([
+          getRecommendations(s.steamId, 20),
+          getFeedbackHistory(s.steamId)
+        ])
+        // Build feedback map and filter out dismissed (defense in depth: backend should already filter)
+        const map = new Map<number, RecommendationFeedback>()
+        const dismissedIds = new Set<number>()
+        feedbacks.forEach(f => {
+          if (!f.removed_at) {
+            map.set(f.game_id, f)
+            if (f.feedback_type === "dismiss") dismissedIds.add(f.game_id)
+          }
+        })
+        setFeedbackMap(map)
+        setRecs(existing.filter(r => !dismissedIds.has(r.game_id)))
         
         // Auto-enrich HLTB data for recommendations without it
-        enrichHltbForRecommendations(s.steamId, existing)
+        enrichHltbForRecommendations(s.steamId, existing.filter(r => !dismissedIds.has(r.game_id)))
       } catch {
         setRecs([])
       } finally {
@@ -191,12 +208,21 @@ export default function RecommendationsPage() {
       
       setShowOnboarding(false)
       
-      // Load recommendations now that profile is complete
+      // Load recommendations and feedback now that profile is complete
       setLoading(true)
       try {
-        const existing = await getRecommendations(steamId, 20)
-        setRecs(existing)
-        enrichHltbForRecommendations(steamId, existing)
+        const [existing, feedbacks] = await Promise.all([
+          getRecommendations(steamId, 20),
+          getFeedbackHistory(steamId)
+        ])
+        const dismissedIds = new Set(feedbacks.filter(f => !f.removed_at && f.feedback_type === "dismiss").map(f => f.game_id))
+        const map = new Map<number, RecommendationFeedback>()
+        feedbacks.forEach(f => {
+          if (!f.removed_at) map.set(f.game_id, f)
+        })
+        setFeedbackMap(map)
+        setRecs(existing.filter(r => !dismissedIds.has(r.game_id)))
+        enrichHltbForRecommendations(steamId, existing.filter(r => !dismissedIds.has(r.game_id)))
       } catch {
         setRecs([])
       } finally {
@@ -216,13 +242,20 @@ export default function RecommendationsPage() {
   useEffect(() => {
     if (activeTab !== "discover" || !steamId) return
     setLoadingDiscover(true)
-    Promise.all([getDiscoverRecommendations(steamId, 20), getWishlist(steamId)])
-      .then(([discover, list]) => {
-        setDiscoverItems(discover)
+    Promise.all([getDiscoverRecommendations(steamId, 20), getWishlist(steamId), getFeedbackHistory(steamId)])
+      .then(([discover, list, feedbacks]) => {
+        const dismissedIds = new Set(feedbacks.filter(f => !f.removed_at && f.feedback_type === "dismiss").map(f => f.game_id))
+        const filtered = discover.filter(d => !dismissedIds.has(d.game_id))
+        setDiscoverItems(filtered)
         setWishlist(list)
-        
-        // Auto-enrich HLTB data for discover items without it
-        enrichHltbForDiscoverItems(steamId, discover)
+        setFeedbackMap(prev => {
+          const next = new Map(prev)
+          feedbacks.forEach(f => {
+            if (!f.removed_at) next.set(f.game_id, f)
+          })
+          return next
+        })
+        enrichHltbForDiscoverItems(steamId, filtered)
       })
       .catch(() => {
         setDiscoverItems([])
@@ -310,11 +343,15 @@ export default function RecommendationsPage() {
       // Poll and reload discover data after 2 minutes (enough time for catalog ingest + HLTB enrichment)
       setTimeout(async () => {
         try {
-          const [discover, list] = await Promise.all([
+          const [discover, list, feedbacks] = await Promise.all([
             getDiscoverRecommendations(steamId, 20),
-            getWishlist(steamId)
+            getWishlist(steamId),
+            getFeedbackHistory(steamId)
           ])
-          setDiscoverItems(discover)
+          const dismissedIds = new Set(
+            feedbacks.filter(f => !f.removed_at && f.feedback_type === "dismiss").map(f => f.game_id)
+          )
+          setDiscoverItems(discover.filter(d => !dismissedIds.has(d.game_id)))
           setWishlist(list)
           setBanner({ type: "success", message: "Discover catalog refreshed successfully!" })
         } catch {
@@ -514,7 +551,28 @@ export default function RecommendationsPage() {
             ) : (
               <div className="space-y-3">
                 {recs.map((rec, i) => (
-                  <RecommendationCard key={rec.id} rec={rec} steamId={steamId} index={i} />
+                  <RecommendationCard 
+                    key={rec.id} 
+                    rec={rec} 
+                    steamId={steamId} 
+                    index={i} 
+                    fromLibrary={true}
+                    initialFeedback={feedbackMap.get(rec.game_id)}
+                    onFeedbackChange={(gameId, feedback) => {
+                      setFeedbackMap(prev => {
+                        const next = new Map(prev)
+                        if (feedback) {
+                          next.set(gameId, feedback)
+                        } else {
+                          next.delete(gameId)
+                        }
+                        return next
+                      })
+                    }}
+                    onDismiss={(gameId) => {
+                      setRecs(prev => prev.filter(r => r.game_id !== gameId))
+                    }}
+                  />
                 ))}
               </div>
             )}
@@ -590,8 +648,23 @@ export default function RecommendationsPage() {
                           steamId={steamId}
                           index={i}
                           isInWishlist={wishlist.some((w) => w.game_id === item.game_id)}
+                          initialFeedback={feedbackMap.get(item.game_id)}
+                          onFeedbackChange={(gameId, feedback) => {
+                            setFeedbackMap(prev => {
+                              const next = new Map(prev)
+                              if (feedback) {
+                                next.set(gameId, feedback)
+                              } else {
+                                next.delete(gameId)
+                              }
+                              return next
+                            })
+                          }}
                           onWishlistChange={() => {
                             getWishlist(steamId).then(setWishlist).catch(() => {})
+                          }}
+                          onDismiss={(gameId) => {
+                            setDiscoverItems(prev => prev.filter(d => d.game_id !== gameId))
                           }}
                         />
                       ))}

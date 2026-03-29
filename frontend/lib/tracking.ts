@@ -52,6 +52,8 @@ export async function logRecommendationInteracted(
 /**
  * Hook for tracking viewport visibility with 500ms threshold.
  * Returns a ref to attach to the element and a boolean indicating if it's been viewed.
+ * 
+ * @istanbul ignore next - Complex IntersectionObserver integration tested in E2E
  */
 export function useViewportTracking(
   steamId: string,

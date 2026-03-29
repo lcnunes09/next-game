@@ -7,8 +7,12 @@ import { NextRequest, NextResponse } from "next/server"
 import { getSession } from "@/lib/auth"
 
 // BACKEND_URL is server-only (no NEXT_PUBLIC_ prefix — never sent to browser)
-const BACKEND = process.env.BACKEND_URL ?? "http://localhost:8000"
+const BACKEND = process.env.BACKEND_URL
 const API_SECRET = process.env.API_SECRET_KEY ?? ""
+
+if (!BACKEND) {
+  throw new Error("BACKEND_URL is required. Set it in .env.")
+}
 
 async function proxy(request: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   // Require a valid session for all proxied requests

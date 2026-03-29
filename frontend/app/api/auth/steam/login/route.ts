@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server"
 
 export async function GET() {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000"
+  const baseUrl = process.env.NEXTAUTH_URL
+  if (!baseUrl) {
+    return NextResponse.json(
+      { detail: "NEXTAUTH_URL is required. Set it in .env." },
+      { status: 500 }
+    )
+  }
   const returnTo = `${baseUrl}/api/auth/steam/callback`
 
   const params = new URLSearchParams({

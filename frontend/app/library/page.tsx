@@ -207,9 +207,7 @@ export default function LibraryPage() {
       ])
       setAllGames(gamesData)
       setStats(statsData)
-      // Always update timestamp when loading library
       if (syncStatus?.last_sync_at) {
-        console.log('[Library] Updating last_sync_at:', syncStatus.last_sync_at)
         setLastSyncAt(syncStatus.last_sync_at)
       }
       setPageState("ready")
@@ -230,17 +228,12 @@ export default function LibraryPage() {
     setManualSyncing(true)
     try {
       const syncResponse = await triggerSync(steamId)
-      console.log('[Library] Sync response:', syncResponse)
       
       if (syncResponse.status === "recently_synced") {
-        // No new sync needed, but refresh the timestamp from current status
         const currentStatus = await getSyncStatus(steamId)
-        console.log('[Library] Recently synced, current status:', currentStatus)
         if (currentStatus.last_sync_at) {
-          console.log('[Library] Setting lastSyncAt to:', currentStatus.last_sync_at)
           setLastSyncAt(currentStatus.last_sync_at)
         }
-        // Still reload library to pick up any changes
         await loadLibrary()
       } else {
         setPageState("syncing")

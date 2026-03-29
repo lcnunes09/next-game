@@ -45,6 +45,7 @@ export interface UserGame {
 
 export interface Recommendation {
   id: number
+  game_id: number  // Foreign key to game
   steam_appid: number
   name: string | null
   header_image: string | null
@@ -125,4 +126,17 @@ export interface WishlistItem {
   steam_appid: number | null
   name: string | null
   header_image: string | null
+}
+
+export interface RecommendationFeedback {
+  id: number
+  user_id: number
+  game_id: number
+  recommendation_id: number | null
+  feedback_type: "like" | "dislike" | "dismiss"
+  model_version: string | null
+  rank_position: number | null
+  created_at: string
+  removed_at: string | null
+  game?: Game
 }

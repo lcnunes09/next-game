@@ -23,7 +23,13 @@ interface RecommendationCardProps {
   onDismiss?: (gameId: number) => void // Callback to remove card from UI
 }
 
-function InfoTooltip({ children }: { children: React.ReactNode }) {
+function InfoTooltip({
+  children,
+  ariaLabel = "More information",
+}: {
+  children: React.ReactNode
+  ariaLabel?: string
+}) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
@@ -40,7 +46,7 @@ function InfoTooltip({ children }: { children: React.ReactNode }) {
     <div className="relative inline-flex" ref={ref}>
       <button
         type="button"
-        aria-label="More information"
+        aria-label={ariaLabel}
         onClick={() => setOpen((v) => !v)}
         className="text-text-muted hover:text-purple-400 transition-colors"
       >
@@ -317,7 +323,7 @@ export function RecommendationCard({ rec, steamId, index = 0, initialFeedback, o
           <div className="flex items-center gap-1.5 text-xs">
             <Sparkles className="h-3 w-3 text-purple-400 shrink-0" />
             <span className="text-text-muted">Match</span>
-            <InfoTooltip>
+            <InfoTooltip ariaLabel="About match score">
               <p className="font-medium text-purple-400 mb-1">Match Score</p>
               <p className="italic text-text-muted mb-2">&quot;Does this play like my favorites?&quot;</p>
               <p>Looks at this game&apos;s genres, themes, and play style, then compares them to your most-played games. Higher % means it plays more like games you&apos;ve already put hours into.</p>
@@ -341,7 +347,7 @@ export function RecommendationCard({ rec, steamId, index = 0, initialFeedback, o
             <div className="flex items-center gap-1.5 text-xs">
               <Star className="h-3 w-3 text-amber-400 shrink-0" />
               <span className="text-text-muted">Strength</span>
-              <InfoTooltip>
+              <InfoTooltip ariaLabel="About strength score">
                 <p className="font-medium text-amber-400 mb-1">Strength Score</p>
                 <p className="italic text-text-muted mb-2">&quot;How confident are we this is good?&quot;</p>
                 <p className="mb-2">This is an <strong>uncalibrated</strong> score showing how confident the system is about this recommendation based on multiple factors.</p>
@@ -399,7 +405,7 @@ export function RecommendationCard({ rec, steamId, index = 0, initialFeedback, o
               <span className="flex items-center gap-1 text-text-muted ml-auto">
                 <Star className="h-3 w-3 text-yellow-500/70" />
                 <span>{Math.round(game.igdb_rating)}</span>
-                <InfoTooltip>
+                <InfoTooltip ariaLabel="About IGDB community score">
                   <p className="font-medium text-text-primary mb-1">IGDB Community Score</p>
                   <p>Score out of 100 from IGDB (Internet Game Database), based on community ratings. 70+ is generally well-received; 85+ is considered excellent.</p>
                 </InfoTooltip>

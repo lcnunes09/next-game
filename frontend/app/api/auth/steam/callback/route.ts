@@ -89,7 +89,10 @@ export async function GET(request: NextRequest) {
   response.cookies.set(cookieName, token, cookieOpts)
 
   // Trigger library sync in background (fire and forget) — server-side only
-  const backendUrl = process.env.BACKEND_URL ?? "http://localhost:8000"
+  const backendUrl = process.env.BACKEND_URL
+  if (!backendUrl) {
+    throw new Error("BACKEND_URL is required. Set it in .env.")
+  }
   fetch(`${backendUrl}/api/library/${steamId}/sync`, {
     method: "POST",
     headers: { Authorization: `Bearer ${process.env.API_SECRET_KEY ?? ""}` },
