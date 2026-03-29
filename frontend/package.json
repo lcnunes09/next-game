@@ -27,7 +27,6 @@
     "test:e2e:ui": "CI= playwright test --ui",
     "test:a11y": "CI= playwright test tests/e2e/accessibility.spec.ts",
     "test:playwright": "CI= playwright test",
-    "test:playwright:a11y-keyboard": "CI= playwright test tests/e2e/accessibility.spec.ts --grep 'Tab key reaches'",
     "playwright:report": "playwright show-report",
     "test:new": "node scripts/new-test.mjs",
     "prepare": "husky"
