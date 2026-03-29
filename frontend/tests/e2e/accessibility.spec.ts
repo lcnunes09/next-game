@@ -123,6 +123,9 @@ test.describe("Keyboard Navigation", () => {
     await page.goto("/library")
     await page.getByRole("heading", { name: /Library/i }).waitFor({ timeout: 15_000 })
     await page.locator("header").waitFor({ timeout: 10_000 })
+    // FilterBar mounts only after library data is ready — tabbing earlier only
+    // cycles header + sync controls and never reaches filters (flaky on slow CI).
+    await page.getByPlaceholder("Search your library…").waitFor({ state: "visible", timeout: 15_000 })
 
     // Tab through interactive elements until we reach the search input
     let found = false
@@ -143,10 +146,11 @@ test.describe("Keyboard Navigation", () => {
     await page.goto("/library")
     await page.getByRole("heading", { name: /Library/i }).waitFor({ timeout: 15_000 })
     await page.locator("header").waitFor({ timeout: 10_000 })
+    await page.getByPlaceholder("Search your library…").waitFor({ state: "visible", timeout: 15_000 })
 
     const tabLabels = new Set(["All", "Backlog", "Playing", "Played", "Paused", "Abandoned", "Favorites"])
     let foundTab = false
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 30; i++) {
       await page.keyboard.press("Tab")
       const text = await page.evaluate(
         () => (document.activeElement as HTMLElement)?.textContent?.trim() ?? ""

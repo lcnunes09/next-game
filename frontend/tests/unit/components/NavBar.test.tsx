@@ -62,6 +62,14 @@ describe("NavBar", () => {
     expect(panel).toBeInTheDocument()
   })
 
+  it("excludes Settings and Sign out from tab order until dropdown is open", () => {
+    render(<NavBar session={mockSession} />)
+    const settings = screen.getByRole("link", { name: /settings/i })
+    const signOut = screen.getByRole("button", { name: /sign out/i })
+    expect(settings).toHaveAttribute("tabindex", "-1")
+    expect(signOut).toHaveAttribute("tabindex", "-1")
+  })
+
   it("shows Settings link in dropdown after clicking avatar button", async () => {
     render(<NavBar session={mockSession} />)
     // The avatar toggle is the only button visible before the dropdown opens
@@ -69,6 +77,10 @@ describe("NavBar", () => {
     await userEvent.click(avatarBtn)
     expect(screen.getByText("Settings")).toBeInTheDocument()
     expect(screen.getByText("Sign out")).toBeInTheDocument()
+    const settings = screen.getByRole("link", { name: /settings/i })
+    const signOut = screen.getByRole("button", { name: /sign out/i })
+    expect(settings).toHaveAttribute("tabindex", "0")
+    expect(signOut).toHaveAttribute("tabindex", "0")
   })
 
   it("calls router.push on sign out", async () => {
