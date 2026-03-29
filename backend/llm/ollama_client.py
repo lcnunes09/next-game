@@ -4,11 +4,13 @@ Ollama LLM client for gaming assistant features.
 - chat: General gaming Q&A with context injection
 - mood_search: Natural language game search ("something like Dark Souls but chill")
 """
+import logging
 import ollama
 from typing import Optional
 from config import get_settings
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 FALLBACK_MODEL = "mistral:7b"
 
@@ -17,20 +19,35 @@ def _resolve_model() -> str:
     """Return the configured model if available, else the fallback."""
     try:
         client = _get_client()
-        available = {m["model"].split(":")[0] for m in client.list().get("models", [])}
+        models_list = client.list().get("models", [])
+        available = {m["model"].split(":")[0] for m in models_list}
         target = settings.ollama_model.split(":")[0]
         if target in available:
             return settings.ollama_model
         fallback_base = FALLBACK_MODEL.split(":")[0]
         if fallback_base in available:
-            import logging
-            logging.getLogger(__name__).warning(
-                "Model %s not yet downloaded — using %s", settings.ollama_model, FALLBACK_MODEL
+            logger.warning(
+                "[llm] ollama_model_fallback configured_model=%r resolved_model=%r "
+                "reason=primary_not_on_server prod_action=run_ollama_pull_or_set_OLLAMA_MODEL",
+                settings.ollama_model,
+                FALLBACK_MODEL,
             )
             return FALLBACK_MODEL
-        # Return configured anyway; Ollama will error if truly missing
+        logger.error(
+            "[llm] ollama_models_missing configured_model=%r fallback=%r "
+            "model_name_bases_on_server=%s — requests will likely fail until a model is pulled",
+            settings.ollama_model,
+            FALLBACK_MODEL,
+            sorted(available),
+        )
         return settings.ollama_model
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "[llm] ollama_model_resolution_failed configured_model=%r error=%s — using configured name; "
+            "check OLLAMA_BASE_URL and server health",
+            settings.ollama_model,
+            exc,
+        )
         return settings.ollama_model
 
 
