@@ -307,6 +307,8 @@ This prevents a chain of dependent, unreviewed PRs that are hard to untangle.
 
 ### PR title and body format
 
+GitHub loads `.github/PULL_REQUEST_TEMPLATE.md` when you open a PR — **always fill it in** (summary, verify steps, migration/retraining). Never open or leave a PR with an empty description.
+
 ```
 Title: [area] Short description
        e.g.  [recommendations] Add HLTB times to recommendation cards
