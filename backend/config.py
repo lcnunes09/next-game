@@ -35,6 +35,15 @@ class Settings(BaseSettings):
     # Models path (for serialized recommender models)
     models_dir: str = "models"
 
+    # CORS — comma-separated browser origins (public frontend URL(s); include Docker hostname for compose)
+    cors_allow_origins: str = Field(
+        default="http://localhost:3000,http://frontend:3000",
+        description="Comma-separated origins for FastAPI CORSMiddleware (staging/production: set to your real site URL).",
+    )
+
+    def cors_origin_list(self) -> list[str]:
+        return [part.strip() for part in self.cors_allow_origins.split(",") if part.strip()]
+
 
 @lru_cache
 def get_settings() -> Settings:

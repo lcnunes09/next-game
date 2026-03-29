@@ -143,8 +143,16 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
         include_only_ids=candidate_ids,
     )
 
+    used_igdb_fallback = False
     if not content_results:
-        logger.info("Content model unavailable for %s discover — falling back to IGDB rating", user.steam_id)
+        used_igdb_fallback = True
+        logger.warning(
+            "[recommender] ranker_fallback=igdb_rating context=discover steam_id=%s "
+            "reason=content_model_missing_or_no_overlap seeds=%d candidates=%d",
+            user.steam_id,
+            len(seed_ids_list),
+            len(candidate_ids),
+        )
         fallback_games = (
             db.query(Game)
             .filter(Game.id.in_(candidate_ids))
@@ -168,9 +176,10 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
                 "content_score": round(score, 4),
             })
 
+    ranker = "igdb_rating_fallback" if used_igdb_fallback else "content_similarity"
     logger.info(
-        "Generated %d discover recommendations for %s (seeds: %d, candidates: %d)",
-        len(results), user.steam_id, len(seed_ids_list), len(candidate_ids),
+        "Generated %d discover recommendations for %s (ranker=%s, seeds=%d, candidates=%d)",
+        len(results), user.steam_id, ranker, len(seed_ids_list), len(candidate_ids),
     )
     return results
 
@@ -198,9 +207,16 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
         include_only_ids=candidate_ids,
     )
 
-    # Fallback: IGDB rating order when content model isn't ready
+    used_igdb_fallback = False
     if not content_results:
-        logger.info("Content model unavailable for %s — falling back to IGDB rating", user.steam_id)
+        used_igdb_fallback = True
+        logger.warning(
+            "[recommender] ranker_fallback=igdb_rating context=library steam_id=%s "
+            "reason=content_model_missing_or_no_overlap seeds=%d candidates=%d",
+            user.steam_id,
+            len(seed_ids_list),
+            len(candidate_ids),
+        )
         fallback_games = (
             db.query(Game)
             .filter(Game.id.in_(candidate_ids))
@@ -224,9 +240,10 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
                 "content_score": round(score, 4),
             })
 
+    ranker = "igdb_rating_fallback" if used_igdb_fallback else "content_similarity"
     logger.info(
-        "Generated %d recommendations for %s (seeds: %d, candidates: %d)",
-        len(results), user.steam_id, len(seed_ids_list), len(candidate_ids),
+        "Generated %d recommendations for %s (ranker=%s, seeds=%d, candidates=%d)",
+        len(results), user.steam_id, ranker, len(seed_ids_list), len(candidate_ids),
     )
     return results
 
