@@ -68,6 +68,7 @@ frontend/playwright-report/
 frontend/test-results/
 frontend/e2e-auth-state.json
 backend/.coverage
+backend/.hypothesis/
 
 # ─────────────────────────────────────────────────────────────
 # Runtime artifacts
