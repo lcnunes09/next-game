@@ -25,7 +25,7 @@ from httpx import AsyncClient, ASGITransport
 # ── Environment variables BEFORE any app import ──────────────────────────────
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ["REDIS_URL"] = "redis://localhost:1/0"  # unreachable — tests must not use the cache
-os.environ["API_SECRET_KEY"] = "test-secret-key"
+os.environ["API_SECRET_KEY"] = "test-api-secret-key-for-nextgame-suite-32chars!!"
 os.environ["AUTH_SECRET"] = "test-auth-secret-must-be-32-chars!!"
 os.environ["STEAM_API_KEY"] = "fake-steam-key"
 os.environ["STEAM_USER_ID"] = "76561198000000001"
@@ -157,7 +157,7 @@ async def client() -> AsyncClient:
     async with AsyncClient(
         transport=transport,
         base_url="http://test",
-        headers={"Authorization": "Bearer test-secret-key"},
+        headers={"Authorization": "Bearer test-api-secret-key-for-nextgame-suite-32chars!!"},
     ) as ac:
         yield ac
     app.dependency_overrides.clear()
@@ -175,7 +175,7 @@ def sync_client():
     with TestClient(
         app,
         base_url="http://test",
-        headers={"Authorization": "Bearer test-secret-key"},
+        headers={"Authorization": "Bearer test-api-secret-key-for-nextgame-suite-32chars!!"},
     ) as c:
         yield c
     app.dependency_overrides.clear()

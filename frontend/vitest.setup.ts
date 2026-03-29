@@ -2,6 +2,14 @@ import "@testing-library/jest-dom"
 import React from "react"
 import { vi } from "vitest"
 
+// Required by lib/secret.ts (no fallbacks in app code) — CI may inject longer values.
+process.env.AUTH_SECRET =
+  process.env.AUTH_SECRET?.trim() ||
+  "vitest-auth-secret-must-be-32-chars-minimum!!"
+process.env.API_SECRET_KEY =
+  process.env.API_SECRET_KEY?.trim() ||
+  "vitest-api-secret-key-must-be-32-chars-min!!"
+
 // @vitejs/plugin-react v6: ensure React is available for JSX in tests
 ;(globalThis as unknown as { React: typeof React }).React = React
 

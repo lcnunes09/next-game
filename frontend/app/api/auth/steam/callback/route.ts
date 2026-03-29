@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createSessionToken, sessionCookieOptions } from "@/lib/auth"
+import { getApiSecretKey } from "@/lib/secret"
 
 const STEAM_ID_REGEX = /^https?:\/\/steamcommunity\.com\/openid\/id\/(\d+)$/
 
@@ -64,7 +65,7 @@ export async function GET(request: NextRequest) {
   const backendUrl = process.env.BACKEND_URL ?? "http://localhost:8000"
   fetch(`${backendUrl}/api/library/${steamId}/sync`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${process.env.API_SECRET_KEY ?? ""}` },
+    headers: { Authorization: `Bearer ${getApiSecretKey()}` },
   }).catch(() => {})
 
   return response

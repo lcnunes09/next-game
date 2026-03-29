@@ -5,10 +5,10 @@
  */
 import { NextRequest, NextResponse } from "next/server"
 import { getSession } from "@/lib/auth"
+import { getApiSecretKey } from "@/lib/secret"
 
 // BACKEND_URL is server-only (no NEXT_PUBLIC_ prefix — never sent to browser)
 const BACKEND = process.env.BACKEND_URL ?? "http://localhost:8000"
-const API_SECRET = process.env.API_SECRET_KEY ?? ""
 
 async function proxy(request: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   // Require a valid session for all proxied requests
@@ -23,7 +23,7 @@ async function proxy(request: NextRequest, { params }: { params: Promise<{ path:
   const upstreamUrl = `${BACKEND}/api/${pathname}${search}`
 
   const headers = new Headers()
-  headers.set("Authorization", `Bearer ${API_SECRET}`)
+  headers.set("Authorization", `Bearer ${getApiSecretKey()}`)
   headers.set("Content-Type", "application/json")
 
   const body =
@@ -45,7 +45,7 @@ async function proxy(request: NextRequest, { params }: { params: Promise<{ path:
       headers: { "Content-Type": "application/json" },
     })
   } catch (err) {
-    void err
+    console.error("[proxy] upstream fetch failed:", upstreamUrl, err)
     return NextResponse.json(
       { detail: "Backend unreachable" },
       { status: 503 }

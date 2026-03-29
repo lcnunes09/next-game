@@ -45,7 +45,7 @@ describe("Steam auth callback", () => {
     global.fetch = mockFetch
     process.env.STEAM_API_KEY = "test-steam-key"
     process.env.BACKEND_URL = "http://test-backend:8000"
-    process.env.API_SECRET_KEY = "test-api-key"
+    process.env.API_SECRET_KEY = "test-steam-callback-api-secret-32chars!!"
   })
 
   it("redirects to login with verification_failed when Steam check returns invalid", async () => {
