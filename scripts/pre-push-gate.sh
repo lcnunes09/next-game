@@ -24,7 +24,7 @@ npm run test:backend:coverage
 echo "── E2E (Playwright) ──"
 # Next.js dev defaults to port 3000; Playwright default baseURL is 3001 — align so gate works with 'npm run dev'.
 # Unset CI so Playwright runs Chromium only locally (CI job sets CI=1 and runs full browser matrix).
-BASE_URL="${BASE_URL:-http://localhost:3000}" CI= npm run test:e2e 2>&1 || {
+CI= npm run test:e2e 2>&1 || {
   echo ""
   echo "E2E failed. If the app was not running, start it and try again:"
   echo "  cd frontend && npm run dev"
@@ -33,7 +33,7 @@ BASE_URL="${BASE_URL:-http://localhost:3000}" CI= npm run test:e2e 2>&1 || {
 }
 
 echo "── Accessibility (axe WCAG 2.1 AA) ──"
-BASE_URL="${BASE_URL:-http://localhost:3000}" CI= npm run test:a11y 2>&1 || {
+CI= npm run test:a11y 2>&1 || {
   echo ""
   echo "A11y failed. If the app was not running, start it and try again:"
   echo "  cd frontend && npm run dev"
