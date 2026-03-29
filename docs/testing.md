@@ -120,12 +120,13 @@ This distribution is **roughly aligned to** industry best practices (Fowler's te
 - ✅ Production-like authentication
 - ✅ Real data flow across system boundaries
 
-**Current Status**: ⚠️ **None exist yet.** All current browser tests use mocked backends.
+**Current Status**: Implemented in `frontend/tests/browser/e2e/`. Requires `E2E_ENABLED=1`, dedicated test database, and seeded data.
 
-**Candidate Tests** (to be implemented):
-- `auth.e2e.spec.ts` — Real Steam OpenID sign-in flow
-- `feedback-persistence.e2e.spec.ts` — User updates feedback, refreshes, sees persisted state from real PostgreSQL
-- `recommendation-generation.e2e.spec.ts` — User triggers generation, receives persisted results
+**Test Files**:
+- `auth.e2e.spec.ts` — Unauthenticated redirect, login page
+- `feedback-persistence.e2e.spec.ts` — Like/dislike/dismiss feedback persists across reloads (real PostgreSQL)
+- `recommendation-generation.e2e.spec.ts` — User triggers refresh, recommendations load from real backend
+- `library-sync.spec.ts` — Library display, status persistence, recommendations, feedback (full flow)
 
 **Principles**:
 - Test only the most critical business flows
@@ -272,6 +273,8 @@ True E2E tests are **skipped by default** because they require infrastructure se
 ## Running Tests
 
 ### Frontend
+
+**Required env:** `BASE_URL` must be set for unit, integration, and E2E tests (no fallback). Add `BASE_URL=http://localhost:3000` to `.env` or set it in CI.
 
 ```bash
 cd frontend
@@ -586,6 +589,216 @@ npx playwright test tests/e2e/library.spec.ts
 2. ⏳ **Add true E2E tests**: Implement 2-3 critical tests that hit real backend + real PostgreSQL
 3. ⏳ **Add test data seeding**: Create Alembic fixtures or API helpers for E2E tests
 4. ⏳ **Implement BDD scenarios**: Wire up existing Gherkin files to Playwright/pytest
+
+---
+
+## Advanced Test Patterns
+
+### Shared Test Fixtures
+
+**Location**: `frontend/tests/fixtures/factories.ts`
+
+Use factory functions to create test data consistently:
+
+```typescript
+import { makeUserGame, makeRecommendation, makeDiscoverItem } from "../../fixtures/factories"
+
+// Create test data with defaults
+const game = makeUserGame()
+
+// Override specific fields
+const playingGame = makeUserGame({ status: "playing", playtime_minutes: 600 })
+```
+
+**Benefits**:
+- Reduces duplication across tests
+- Centralizes test data structure
+- Makes tests more maintainable
+
+### Global Mock Setup
+
+**Location**: `frontend/vitest.setup.ts`
+
+Common mocks are configured globally:
+- `next/image` - Returns React elements
+- `next/navigation` - Provides router mocks
+- `framer-motion` - Simplified animations
+- `sonner` - Toast notifications
+- UI components (`Button`, `Dialog`, `Tabs`, etc.)
+- MSW server for API mocking
+
+**Only mock locally** when you need test-specific behavior.
+
+### Property-Based Testing
+
+**Location**: `backend/tests/unit/recommender/test_content_model_properties.py`
+
+Use `hypothesis` to test mathematical properties:
+
+```python
+from hypothesis import given, strategies as st
+
+@given(
+    scores=st.lists(st.floats(min_value=0.0, max_value=1.0), min_size=1, max_size=100),
+)
+def test_scores_are_bounded(scores):
+    """All similarity scores should be between 0 and 1."""
+    for score in scores:
+        assert 0.0 <= score <= 1.0
+```
+
+**When to use**:
+- Testing mathematical invariants
+- Verifying algorithm properties (symmetry, transitivity, bounds)
+- Finding edge cases automatically
+
+### Error Boundary Testing
+
+**Location**: `frontend/tests/unit/components/ErrorBoundary.test.tsx`
+
+Test error recovery and graceful degradation:
+
+```typescript
+it("catches errors and displays fallback UI", () => {
+  render(
+    <ErrorBoundary fallback={<div>Something went wrong</div>}>
+      <ComponentThatThrows />
+    </ErrorBoundary>
+  )
+  
+  expect(screen.getByText("Something went wrong")).toBeInTheDocument()
+})
+```
+
+**Test scenarios**:
+- Component crashes
+- Null/undefined props
+- Empty arrays
+- API failures
+- Network timeouts
+
+### Race Condition Testing
+
+**Location**: `frontend/tests/unit/lib/race-conditions.test.ts`
+
+Test concurrent operations and async edge cases:
+
+```typescript
+it("cancels stale requests using AbortController", async () => {
+  const controller1 = new AbortController()
+  const controller2 = new AbortController()
+  
+  const promise1 = fetchData(controller1.signal)
+  const promise2 = fetchData(controller2.signal)
+  
+  controller1.abort() // Cancel stale request
+  
+  await expect(promise1).rejects.toThrow("Aborted")
+  await expect(promise2).resolves.toBeDefined()
+})
+```
+
+**Test scenarios**:
+- Concurrent API calls (last call wins)
+- Request cancellation
+- Debouncing/throttling
+- Promise races
+- Stale closures
+- Cleanup on unmount
+
+### Semantic Assertions
+
+**Always prefer semantic queries over CSS selectors**:
+
+```typescript
+// ✅ GOOD - Tests behavior
+expect(screen.getByRole("button", { name: /submit/i })).toBeInTheDocument()
+expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Title")
+
+// ❌ BAD - Tests implementation
+expect(document.querySelector(".btn-primary")).toBeInTheDocument()
+expect(screen.getByText("Title")).toHaveClass("text-xl font-bold")
+```
+
+### Proper Waiting Patterns
+
+**Replace arbitrary waits with condition-based waiting**:
+
+```typescript
+// ✅ GOOD - Wait for specific condition
+await waitFor(() => {
+  expect(screen.getByRole("button")).toHaveAttribute("aria-pressed", "true")
+})
+
+// ❌ BAD - Arbitrary timeout
+await page.waitForTimeout(1000)
+```
+
+### Test Organization
+
+**Group related tests with describe blocks**:
+
+```typescript
+describe("GameCard", () => {
+  describe("Rendering", () => {
+    it("displays game name")
+    it("shows playtime")
+  })
+  
+  describe("Interactions", () => {
+    it("calls onClick when clicked")
+    it("toggles favorite state")
+  })
+  
+  describe("Accessibility", () => {
+    it("has proper ARIA labels")
+    it("supports keyboard navigation")
+  })
+})
+```
+
+### Backend Test Isolation
+
+**Each test gets a fresh database**:
+
+```python
+@pytest.fixture
+def db():
+    """Provides a fresh database session for each test."""
+    # Automatically rolls back after test
+    session = TestSessionLocal()
+    try:
+        yield session
+    finally:
+        session.rollback()
+        session.close()
+```
+
+**Use factories for test data**:
+
+```python
+def make_user(db, steam_id="76561198000000001", **overrides):
+    user = User(steam_id=steam_id, **overrides)
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+```
+
+---
+
+## Test Quality Checklist
+
+Before marking a test complete, verify:
+
+- [ ] Tests behavior, not implementation details
+- [ ] Uses semantic queries (getByRole, getByLabel)
+- [ ] No arbitrary waits (use waitFor with conditions)
+- [ ] Proper cleanup (mocks reset, timers cleared)
+- [ ] Descriptive test names (what + expected outcome)
+- [ ] Tests edge cases (null, empty, error states)
+- [ ] No test interdependencies (can run in any order)
+- [ ] Fast execution (< 100ms for unit, < 1s for integration)
 
 ---
 
