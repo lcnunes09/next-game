@@ -24,7 +24,7 @@ describe("Proxy route", () => {
     vi.resetAllMocks()
     global.fetch = mockFetch
     process.env.BACKEND_URL = "http://test-backend:8000"
-    process.env.API_SECRET_KEY = "test-secret-key"
+    process.env.API_SECRET_KEY = "test-proxy-api-secret-key-32chars-min!!"
   })
 
   async function importProxy() {
@@ -74,7 +74,7 @@ describe("Proxy route", () => {
 
     const callArgs = mockFetch.mock.calls[0]
     const headers: Headers = callArgs[1].headers
-    expect(headers.get("Authorization")).toBe("Bearer test-secret-key")
+    expect(headers.get("Authorization")).toBe("Bearer test-proxy-api-secret-key-32chars-min!!")
   })
 
   it("returns 503 when backend is unreachable", async () => {

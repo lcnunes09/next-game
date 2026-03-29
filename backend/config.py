@@ -1,24 +1,26 @@
-from pydantic_settings import BaseSettings, SettingsConfigDict
 from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    # Steam
-    steam_api_key: str = ""
-    steam_user_id: str = ""
+    # Steam — required; no empty defaults (see .env.example)
+    steam_api_key: str = Field(..., min_length=1)
+    steam_user_id: str = Field(..., min_length=1)
 
     # IGDB
-    igdb_client_id: str = ""
-    igdb_client_secret: str = ""
+    igdb_client_id: str = Field(..., min_length=1)
+    igdb_client_secret: str = Field(..., min_length=1)
 
     # Discover catalog (IGDB-sourced games for recommendations outside library)
     catalog_size: int = 5000  # max number of catalog games to ingest (top by rating)
 
-    # Auth
-    auth_secret: str = "changeme-in-production"
-    api_secret_key: str = "changeme-in-production"
+    # Auth — JWT signing and FastAPI bearer; minimum lengths match .env.example / README
+    auth_secret: str = Field(..., min_length=32)
+    api_secret_key: str = Field(..., min_length=32)
 
     # Database
     database_url: str = "postgresql://nextgame:nextgame@localhost:5432/nextgame"
