@@ -5,6 +5,7 @@
     "postinstall": "patch-package",
     "prepare": "husky",
     "lint": "npm run lint --workspace=frontend",
+    "typecheck": "npm run typecheck --workspace=frontend",
     "pre-push": "sh scripts/pre-push-gate.sh",
     "test": "npm run test --workspace=frontend",
     "test:coverage": "npm run test:coverage --workspace=frontend",
@@ -30,5 +31,8 @@
   },
   "workspaces": [
     "frontend"
-  ]
+  ],
+  "overrides": {
+    "vite": "8.0.3"
+  }
 }
