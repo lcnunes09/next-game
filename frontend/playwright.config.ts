@@ -7,7 +7,10 @@ import * as path from "path"
  * Without this, createTestJWT signs with the fallback string and every request
  * is rejected as unauthorised.
  */
-dotenv.config({ path: path.resolve(__dirname, "../.env") })
+dotenv.config({
+  path: path.resolve(__dirname, "../.env"),
+  quiet: true,
+})
 
 /**
  * Playwright configuration for E2E and accessibility testing.

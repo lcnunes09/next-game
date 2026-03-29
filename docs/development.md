@@ -228,7 +228,7 @@ def get_library(steam_id: str, db: Session = Depends(get_db)):
 Always run the quality gates for whatever layer you touched:
 
 ```bash
-# Frontend — after any change to components/, lib/, app/api/, or middleware.ts
+# Frontend — after any change to components/, lib/, app/api/, or proxy.ts
 cd frontend
 npm run lint # ESLint + TypeScript check
 npm test # unit + integration suite (must stay green)

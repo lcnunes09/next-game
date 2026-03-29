@@ -3,7 +3,7 @@
 import Image from "next/image"
 import { useState, useEffect } from "react"
 import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, Info } from "lucide-react"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
@@ -113,6 +113,9 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
         <div className="px-6 pb-6 -mt-12 relative">
           <DialogHeader className="px-0 pb-4">
             <DialogTitle className="text-xl">{game.name}</DialogTitle>
+            <DialogDescription className="sr-only">
+              Library details for {game.name}: playtime, achievements, status, and personal rating.
+            </DialogDescription>
             <div className="flex flex-wrap gap-1.5 mt-2">
               {game.genres?.map((g) => (
                 <span key={g} className={cn("rounded-full border px-2.5 py-0.5 text-xs", genreColors(g))}>

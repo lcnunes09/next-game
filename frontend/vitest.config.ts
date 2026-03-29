@@ -18,7 +18,7 @@ export default defineConfig({
         "components/**/*.{ts,tsx}",
         "lib/**/*.{ts,tsx}",
         "app/api/**/*.{ts,tsx}",
-        "middleware.ts",
+        "proxy.ts",
       ],
       exclude: [
         "**/*.d.ts",

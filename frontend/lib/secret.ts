@@ -15,7 +15,7 @@ function missingApiSecretMessage(): string {
   )
 }
 
-/** JWT signing secret for middleware and session routes — never use a fallback. */
+/** JWT signing secret for the Next.js auth proxy and session routes — never use a fallback. */
 export function getAuthSecret(): Uint8Array {
   const secret = process.env.AUTH_SECRET?.trim()
   if (!secret || secret.length < MIN_AUTH_SECRET_LENGTH) {

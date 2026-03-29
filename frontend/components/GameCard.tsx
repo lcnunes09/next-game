@@ -13,9 +13,19 @@ interface GameCardProps {
   onFavoriteToggle?: (updated: UserGame) => void
   hideBadge?: boolean
   usePortraitCover?: boolean
+  /** First visible card on library grid — avoids Next.js LCP warning for above-the-fold hero image */
+  priority?: boolean
 }
 
-export function GameCard({ userGame, onClick, steamId, onFavoriteToggle, hideBadge, usePortraitCover }: GameCardProps) {
+export function GameCard({
+  userGame,
+  onClick,
+  steamId,
+  onFavoriteToggle,
+  hideBadge,
+  usePortraitCover,
+  priority = false,
+}: GameCardProps) {
   const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite } = userGame
 
   const achievementPct = achievement_count > 0
@@ -53,7 +63,8 @@ export function GameCard({ userGame, onClick, steamId, onFavoriteToggle, hideBad
             fill
             sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
             className="object-cover transition-transform duration-500 group-hover:scale-105"
-            loading="lazy"
+            priority={priority}
+            loading={priority ? undefined : "lazy"}
             unoptimized
           />
         ) : (
