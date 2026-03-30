@@ -13,7 +13,7 @@ interface GameCardProps {
   onFavoriteToggle?: (updated: UserGame) => void
   hideBadge?: boolean
   usePortraitCover?: boolean
-  /** First visible card on library grid — avoids Next.js LCP warning for above-the-fold hero image */
+  /** Library grid: true for covers in the first ~viewport of virtual rows (LCP). */
   priority?: boolean
 }
 

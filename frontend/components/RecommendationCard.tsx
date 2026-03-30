@@ -10,6 +10,9 @@ import type { Recommendation } from "@/types"
 import { getExplanation } from "@/lib/api"
 import { SimpleMarkdown } from "@/components/SimpleMarkdown"
 
+/** First N cards match GameCard-style eager loading / LCP behaviour. */
+const PRIORITY_IMAGE_COUNT = 3
+
 interface RecommendationCardProps {
   rec: Recommendation
   steamId: string
@@ -56,6 +59,7 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
 
   const game = rec.game
   const matchPct = scoreToPercent(rec.score)
+  const imagePriority = index < PRIORITY_IMAGE_COUNT
 
   async function loadExplanation(forceRefresh = false) {
     if (explanation && !forceRefresh) {
@@ -94,14 +98,16 @@ export function RecommendationCard({ rec, steamId, index = 0 }: RecommendationCa
               src={(rec.header_image ?? game?.header_image)!}
               alt={rec.name ?? "Game"}
               fill
+              sizes="160px"
               className="object-cover"
               unoptimized
-              priority={index !== undefined && index < 3}
+              priority={imagePriority}
+              loading={imagePriority ? undefined : "lazy"}
             />
           ) : (
             <div className="absolute inset-0 flex items-center justify-center text-2xl">🎮</div>
           )}
-          {index < 3 && (
+          {index < PRIORITY_IMAGE_COUNT && (
             <div className="absolute top-1 left-1 flex h-5 w-5 items-center justify-center rounded-full bg-purple-600 text-xs font-orbitron font-bold text-white">
               {index + 1}
             </div>
