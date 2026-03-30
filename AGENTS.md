@@ -195,7 +195,7 @@ npm run test:e2e          # Playwright — all E2E specs
 npm run test:e2e:headed   # with browser visible (good for debugging)
 npm run test:e2e:ui       # Playwright interactive UI
 npm run test:a11y         # axe-core WCAG 2.1 AA scans only
-npm run playwright:report  # open last HTML report (written to frontend/playwright-report)
+npm run playwright:report  # open last HTML report (repo root: ./playwright-report)
 ```
 
 To run a **narrow subset while debugging** (do not add a package.json script per pattern — use the CLI):
@@ -208,7 +208,7 @@ From the **repo root** (workspace-aware):
 
 ```bash
 npm run test:frontend:playwright        # all Playwright E2E — same as npm run test:e2e
-npm run test:frontend:playwright:report # show-report (report lives under frontend/playwright-report)
+npm run test:frontend:playwright:report # show-report (./playwright-report at repo root; same as `npx playwright show-report` from root)
 ```
 
 ---

@@ -26,6 +26,9 @@ dotenv.config({
 const isBrowserStack = !!process.env.BROWSERSTACK
 const isCI = !!process.env.CI
 
+/** Monorepo root — so `npx playwright show-report` from repo root finds the HTML report */
+const PLAYWRIGHT_REPORT_DIR = path.resolve(__dirname, "../playwright-report")
+
 export default defineConfig({
   testDir: "./tests/e2e",
 
@@ -54,8 +57,8 @@ export default defineConfig({
   workers: isBrowserStack ? 1 : 4,
 
   reporter: [
-    ["html", { outputFolder: "playwright-report", open: "never" }],
-    ["json", { outputFile: "playwright-report/results.json" }],
+    ["html", { outputFolder: PLAYWRIGHT_REPORT_DIR, open: "never" }],
+    ["json", { outputFile: path.join(PLAYWRIGHT_REPORT_DIR, "results.json") }],
     isCI ? ["github"] : ["list"],
   ],
 
