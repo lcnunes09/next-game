@@ -399,12 +399,12 @@ export default function LibraryPage() {
                         className="grid gap-4 pb-4"
                         style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
                       >
-                        {rows[vRow.index].map((ug, colIdx) => (
+                        {rows[vRow.index].map((ug) => (
                           <GameCard
                             key={ug.id}
                             userGame={ug}
                             steamId={steamId}
-                            priority={vRow.index === 0 && colIdx === 0}
+                            priority={vRow.index === 0}
                             onClick={() => { setSelectedGame(ug); setModalOpen(true) }}
                             onFavoriteToggle={(updated) => handleGameUpdate(updated)}
                           />
