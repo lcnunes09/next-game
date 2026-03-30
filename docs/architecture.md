@@ -47,7 +47,7 @@ This document describes the technical architecture of NextGame, including system
 2. Steam redirects back to `/api/auth/steam/callback`
 3. Backend verifies Steam response, creates/updates user in DB
 4. JWT signed with `AUTH_SECRET` stored in `ng_session` cookie
-5. Next.js middleware (`middleware.ts`) protects all routes except `/login`
+5. Next.js proxy (`proxy.ts`) protects all routes except `/login`
 6. Every API call from browser → `/api/proxy/[...path]` (server-side)
 7. Proxy reads session, injects `Authorization: Bearer ${API_SECRET_KEY}`
 8. FastAPI validates Bearer token via `verify_api_key` dependency
@@ -235,7 +235,7 @@ Periodic tasks:
 - Steam OpenID for user authentication
 - JWT tokens signed with `AUTH_SECRET` (32+ char random secret)
 - Tokens stored in `ng_session` HTTP-only cookie
-- Next.js middleware validates JWT on every request
+- Next.js proxy validates JWT on every request
 
 ### API Security
 

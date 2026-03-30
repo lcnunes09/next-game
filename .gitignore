@@ -64,6 +64,7 @@ Thumbs.db
 # ─────────────────────────────────────────────────────────────
 .coverage
 frontend/coverage/
+playwright-report/
 frontend/playwright-report/
 frontend/test-results/
 frontend/e2e-auth-state.json

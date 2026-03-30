@@ -92,7 +92,7 @@ Frontend (Vitest / v8): lines 80%, functions 80%, branches 75%, statements 80%
 Backend (pytest-cov): lines 80% (fail_under = 80)
 ```
 
-Coverage is reported for `components/`, `lib/`, `app/api/`, and `middleware.ts` on the frontend. `components/ui/` and `PerformancePanel.tsx` are excluded.
+Coverage is reported for `components/`, `lib/`, `app/api/`, and `proxy.ts` on the frontend. `components/ui/` and `PerformancePanel.tsx` are excluded.
 
 ---
 

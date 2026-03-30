@@ -53,6 +53,16 @@ async function runAxe(page: import("@playwright/test").Page): Promise<AxeResult>
   return { critical, warnings, all: results.violations }
 }
 
+/** Rec list replaces skeletons only after GET /recommendations completes — wait before axe. */
+async function waitForRecommendationsContent(page: import("@playwright/test").Page) {
+  await page.getByLabel(/Match: \d+%/).first().waitFor({ state: "visible", timeout: 15_000 })
+}
+
+/** Stats heading is immediate; StatCards mount only after GET /stats — wait before axe. */
+async function waitForStatsContent(page: import("@playwright/test").Page) {
+  await page.getByRole("heading", { name: "Library", exact: true }).waitFor({ timeout: 15_000 })
+}
+
 // ── WCAG 2.1 AA Audits ────────────────────────────────────────────────────────
 
 test.describe("WCAG 2.1 AA Audits", () => {
@@ -79,6 +89,7 @@ test.describe("WCAG 2.1 AA Audits", () => {
     await mockApiRoutes(page)
     await page.goto("/recommendations")
     await page.getByRole("heading", { name: /For You|Recommendations/i }).waitFor({ timeout: 15_000 })
+    await waitForRecommendationsContent(page)
     const { critical } = await runAxe(page)
     expect(critical, `Critical violations: ${JSON.stringify(critical.map((v) => v.id))}`).toHaveLength(0)
   })
@@ -87,6 +98,7 @@ test.describe("WCAG 2.1 AA Audits", () => {
     await mockApiRoutes(page)
     await page.goto("/stats")
     await page.getByRole("heading", { name: /Stats/i }).waitFor({ timeout: 15_000 })
+    await waitForStatsContent(page)
     const { critical } = await runAxe(page)
     expect(critical, `Critical violations: ${JSON.stringify(critical.map((v) => v.id))}`).toHaveLength(0)
   })
@@ -123,6 +135,9 @@ test.describe("Keyboard Navigation", () => {
     await page.goto("/library")
     await page.getByRole("heading", { name: /Library/i }).waitFor({ timeout: 15_000 })
     await page.locator("header").waitFor({ timeout: 10_000 })
+    // FilterBar mounts only after library data is ready — tabbing earlier only
+    // cycles header + sync controls and never reaches filters (flaky on slow CI).
+    await page.getByPlaceholder("Search your library…").waitFor({ state: "visible", timeout: 15_000 })
 
     // Tab through interactive elements until we reach the search input
     let found = false
@@ -143,10 +158,11 @@ test.describe("Keyboard Navigation", () => {
     await page.goto("/library")
     await page.getByRole("heading", { name: /Library/i }).waitFor({ timeout: 15_000 })
     await page.locator("header").waitFor({ timeout: 10_000 })
+    await page.getByPlaceholder("Search your library…").waitFor({ state: "visible", timeout: 15_000 })
 
     const tabLabels = new Set(["All", "Backlog", "Playing", "Played", "Paused", "Abandoned", "Favorites"])
     let foundTab = false
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 30; i++) {
       await page.keyboard.press("Tab")
       const text = await page.evaluate(
         () => (document.activeElement as HTMLElement)?.textContent?.trim() ?? ""

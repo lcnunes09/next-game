@@ -51,6 +51,9 @@ function sortGames(games: UserGame[], sortBy: FilterState["sort_by"]): UserGame[
   }
 }
 
+/** Must stay in sync with `useWindowVirtualizer` `estimateSize` below. */
+const LIBRARY_VIRTUAL_ROW_HEIGHT = 268
+
 function useColumnCount(): number {
   const [cols, setCols] = useState(5)
   useEffect(() => {
@@ -66,6 +69,34 @@ function useColumnCount(): number {
     return () => window.removeEventListener("resize", update)
   }, [])
   return cols
+}
+
+/**
+ * How many virtual rows should use `priority` on cover images — approximates
+ * “above the fold” from viewport height and grid offset so LCP stays correct
+ * after resize and when more than one row is visible.
+ */
+function usePriorityVirtualRowCount(
+  scrollMargin: number,
+  gridReady: boolean,
+  rowCount: number
+): number {
+  const [n, setN] = useState(1)
+  useEffect(() => {
+    if (!gridReady || rowCount === 0) return
+    const update = () => {
+      const vh = window.innerHeight
+      const overhead = scrollMargin + 140
+      const visible = Math.max(160, vh - overhead)
+      const rowsVisible = Math.max(1, Math.ceil(visible / LIBRARY_VIRTUAL_ROW_HEIGHT))
+      const want = Math.min(rowsVisible + 1, rowCount, 15)
+      setN(Math.max(1, want))
+    }
+    update()
+    window.addEventListener("resize", update, { passive: true })
+    return () => window.removeEventListener("resize", update)
+  }, [scrollMargin, gridReady, rowCount])
+  return n
 }
 
 function formatLocalDate(iso: string): string {
@@ -144,10 +175,16 @@ export default function LibraryPage() {
 
   const rowVirtualizer = useWindowVirtualizer({
     count: rows.length,
-    estimateSize: () => 268,
+    estimateSize: () => LIBRARY_VIRTUAL_ROW_HEIGHT,
     overscan: 2,
     scrollMargin,
   })
+
+  const priorityVirtualRows = usePriorityVirtualRowCount(
+    scrollMargin,
+    pageState === "ready" && rows.length > 0,
+    rows.length
+  )
 
   // ── Session + prefs ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -308,7 +345,7 @@ export default function LibraryPage() {
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
             {[...Array(20)].map((_, i) => (
               <div key={i} className="rounded-xl overflow-hidden">
-                <Skeleton className="aspect-[460/215] w-full" />
+                <Skeleton className="aspect-460/215 w-full" />
                 <div className="p-3 space-y-2 bg-bg-card">
                   <Skeleton className="h-4 w-3/4" />
                   <Skeleton className="h-3 w-1/2" />
@@ -404,6 +441,7 @@ export default function LibraryPage() {
                             key={ug.id}
                             userGame={ug}
                             steamId={steamId}
+                            priority={vRow.index < priorityVirtualRows}
                             onClick={() => { setSelectedGame(ug); setModalOpen(true) }}
                             onFavoriteToggle={(updated) => handleGameUpdate(updated)}
                           />

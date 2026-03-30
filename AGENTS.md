@@ -141,7 +141,7 @@ Each phase in the spec maps to one focused PR. Never mix phases in a single PR.
 Always run the quality gates for whatever layer you touched before considering the task done:
 
 ```bash
-# Frontend — after any change to components/, lib/, app/api/, or middleware.ts
+# Frontend — after any change to components/, lib/, app/api/, or proxy.ts
 cd frontend
 npm run lint          # ESLint + TypeScript check
 npm test              # unit + integration suite (must stay green)
@@ -195,6 +195,20 @@ npm run test:e2e          # Playwright — all E2E specs
 npm run test:e2e:headed   # with browser visible (good for debugging)
 npm run test:e2e:ui       # Playwright interactive UI
 npm run test:a11y         # axe-core WCAG 2.1 AA scans only
+npm run playwright:report  # open last HTML report (repo root: ./playwright-report)
+```
+
+To run a **narrow subset while debugging** (do not add a package.json script per pattern — use the CLI):
+
+```bash
+cd frontend && CI= npx playwright test tests/e2e/accessibility.spec.ts --grep "Tab key reaches"
+```
+
+From the **repo root** (workspace-aware):
+
+```bash
+npm run test:frontend:playwright        # all Playwright E2E — same as npm run test:e2e
+npm run test:frontend:playwright:report # show-report (./playwright-report at repo root; same as `npx playwright show-report` from root)
 ```
 
 ---
@@ -541,9 +555,9 @@ Browser → /api/proxy/[...path] (Next.js server route)
 
 `getSession()` fetches `/api/session` exactly once per page load and caches the promise module-level. Call `clearSessionCache()` on sign-out. Do not call `fetch("/api/session")` directly — always use this singleton.
 
-### Authentication middleware (`frontend/middleware.ts`)
+### Authentication proxy (`frontend/proxy.ts`)
 
-The Next.js middleware protects every route except `/login` and `/api/auth/*`. It reads the `ng_session` cookie, verifies the JWT with `jose`, and redirects unauthenticated requests to `/login`.
+The Next.js **proxy** (formerly `middleware`) protects every route except `/login` and `/api/auth/*`. It reads the `ng_session` cookie, verifies the JWT with `jose`, and redirects unauthenticated requests to `/login`.
 
 ### Background work
 
@@ -618,6 +632,7 @@ Migration filenames follow the pattern `000N_description.py`.
 
 ```
 frontend/
+├── proxy.ts          # Auth gate (JWT cookie) — Next.js 16+ edge proxy
 ├── app/              # Next.js App Router pages
 │   ├── (auth)/login/ # Steam OpenID login page
 │   ├── library/      # Game grid with virtual scrolling + filters
@@ -707,7 +722,7 @@ Frontend (Vitest / v8):   lines 80%, functions 80%, branches 75%, statements 80%
 Backend (pytest-cov):     lines 80% (fail_under = 80)
 ```
 
-Coverage is reported for `components/`, `lib/`, `app/api/`, and `middleware.ts` on the frontend. `components/ui/` and `PerformancePanel.tsx` are excluded.
+Coverage is reported for `components/`, `lib/`, `app/api/`, and `proxy.ts` on the frontend. `components/ui/` and `PerformancePanel.tsx` are excluded.
 
 ### Frontend test commands
 

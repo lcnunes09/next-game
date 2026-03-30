@@ -63,7 +63,7 @@ frontend/
 │   ├── integration/                # API route tests
 │   └── e2e/                        # Playwright E2E tests
 ├── public/                         # Static assets
-├── middleware.ts                   # Next.js middleware (auth guard)
+├── proxy.ts                        # Next.js proxy / auth guard (edge)
 ├── next.config.mjs                 # Next.js configuration
 ├── tailwind.config.ts              # Tailwind CSS configuration
 ├── tsconfig.json                   # TypeScript configuration
@@ -132,7 +132,7 @@ backend/
 |------|---------|
 | `app/layout.tsx` | Root layout with fonts and metadata |
 | `app/page.tsx` | Landing page (redirects to /library if authenticated) |
-| `middleware.ts` | Auth guard (protects all routes except /login) |
+| `proxy.ts` | Auth guard (protects all routes except /login) |
 | `lib/api.ts` | All API calls go through `apiFetch()` → `/api/proxy` |
 | `lib/session.ts` | Module-level session singleton (prevents repeated JWT decodes) |
 | `lib/statuses.ts` | Status config + Tailwind classes + localStorage persistence |

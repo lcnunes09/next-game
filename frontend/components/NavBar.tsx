@@ -158,6 +158,7 @@ export function NavBar({ session }: NavBarProps) {
             <div className="p-1.5">
               <Link
                 href="/settings"
+                tabIndex={open ? 0 : -1}
                 className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-text-secondary hover:text-text-primary hover:bg-bg-elevated transition-colors"
               >
                 <Settings className="h-4 w-4" />
@@ -167,6 +168,8 @@ export function NavBar({ session }: NavBarProps) {
 
             <div className="p-1.5 border-t border-bg-border">
               <button
+                type="button"
+                tabIndex={open ? 0 : -1}
                 onClick={handleSignOut}
                 className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-text-muted hover:text-red-400 hover:bg-red-600/8 transition-colors"
               >

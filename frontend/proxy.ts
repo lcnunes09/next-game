@@ -4,7 +4,8 @@ import { getAuthSecret } from "@/lib/secret"
 
 const PUBLIC_PATHS = ["/login", "/api/auth", "/robots.txt"]
 
-export async function middleware(request: NextRequest) {
+/** Next.js 16+ request proxy (formerly `middleware`) — auth gate at the network edge. */
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
 
   const isPublic = PUBLIC_PATHS.some((p) => pathname.startsWith(p))
