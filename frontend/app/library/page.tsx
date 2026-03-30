@@ -345,7 +345,7 @@ export default function LibraryPage() {
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
             {[...Array(20)].map((_, i) => (
               <div key={i} className="rounded-xl overflow-hidden">
-                <Skeleton className="aspect-[460/215] w-full" />
+                <Skeleton className="aspect-460/215 w-full" />
                 <div className="p-3 space-y-2 bg-bg-card">
                   <Skeleton className="h-4 w-3/4" />
                   <Skeleton className="h-3 w-1/2" />
