@@ -112,6 +112,26 @@ async def test_stats_empty_library_returns_zeros(client: AsyncClient, db):
     assert stats["perfect_games"] == 0
 
 
+async def test_avg_achievement_completion_only_includes_played_games(client: AsyncClient, db):
+    """Mean completion excludes never-opened titles (0 playtime), matching Steam-style intent."""
+    user = make_user(db, steam_id=STEAM_ID)
+    g_never = make_game(db, steam_appid=101, name="Never opened")
+    g_played = make_game(db, steam_appid=102, name="Played")
+    ug_never = make_user_game(db, user, g_never, playtime_minutes=0, status="backlog")
+    ug_played = make_user_game(db, user, g_played, playtime_minutes=120, status="playing")
+    ug_never.achievement_count = 100
+    ug_never.achievement_unlocked = 0
+    ug_never.achievement_score = 0.0
+    ug_played.achievement_count = 10
+    ug_played.achievement_unlocked = 10
+    ug_played.achievement_score = 100.0
+    db.commit()
+
+    response = await client.get(f"/api/stats/{STEAM_ID}")
+    assert response.status_code == 200
+    assert response.json()["avg_achievement_completion"] == 100.0
+
+
 async def test_stats_served_from_redis_cache_when_available(client: AsyncClient, db):
     """When Redis has a cached result, the endpoint returns it directly (lines 46-47)."""
     user = make_user(db, steam_id=STEAM_ID)

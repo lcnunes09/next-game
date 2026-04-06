@@ -306,7 +306,7 @@ function StatsContent({ stats }: { stats: LibraryStats }) {
             icon={Target}
             label="Avg. Completion"
             value={`${stats.avg_achievement_completion.toFixed(0)}%`}
-            sub="matches Steam's calculation"
+            sub="games with playtime > 0 that have achievements"
             color="green"
           />
           <StatCard

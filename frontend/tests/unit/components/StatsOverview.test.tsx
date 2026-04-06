@@ -80,6 +80,6 @@ describe("StatsOverview", () => {
     render(<StatsOverview stats={makeStats({ avg_achievement_completion: 42.7, perfect_games: 8 })} />)
     expect(screen.getByText("Completion Rate")).toBeInTheDocument()
     expect(screen.getByText("43%")).toBeInTheDocument()
-    expect(screen.getByText("8 perfect games")).toBeInTheDocument()
+    expect(screen.getByText("8 perfect · avg over played games")).toBeInTheDocument()
   })
 })

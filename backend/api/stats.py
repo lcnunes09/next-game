@@ -14,7 +14,7 @@ from schemas import LibraryStats, PlayedGameEntry
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-_CACHE_KEY_PREFIX = "stats:v4:"
+_CACHE_KEY_PREFIX = "stats:v5:"
 _STATS_TTL = 300  # 5 minutes
 
 
@@ -100,10 +100,16 @@ def get_stats(steam_id: str, db: Session = Depends(get_db)):
                 else_=0,
             )
         ).label("games_no_ach_system"),
+        # Mean per-game completion % among games you have opened (playtime > 0) with achievements.
         func.avg(
             case(
-                (UserGame.achievement_count > 0,
-                 cast(UserGame.achievement_unlocked, Float) / UserGame.achievement_count * 100),
+                (
+                    and_(
+                        UserGame.achievement_count > 0,
+                        UserGame.playtime_minutes > 0,
+                    ),
+                    cast(UserGame.achievement_unlocked, Float) / UserGame.achievement_count * 100,
+                ),
                 else_=None,
             )
         ).label("avg_completion_pct"),

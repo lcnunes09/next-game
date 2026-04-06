@@ -142,7 +142,7 @@ class LibraryStats(BaseModel):
     perfect_games_achievement_count: int
     games_with_achievements: int
     games_no_achievement_system: int   # played games Steam confirms have no achievements
-    avg_achievement_completion: float  # simple unlocked/total % — matches Steam
+    avg_achievement_completion: float  # mean per-game %; only games with playtime > 0 and achievements
     avg_rarity_score: float            # weighted rarity score (our metric)
 
     # Playtime

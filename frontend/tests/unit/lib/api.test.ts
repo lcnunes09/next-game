@@ -260,6 +260,18 @@ describe("triggerSync", () => {
     const result = await triggerSync(STEAM_ID)
     expect(result.status).toBe("syncing")
   })
+
+  it("appends force=true when opts.force is set", async () => {
+    let captured = ""
+    server.use(
+      http.post("*/api/proxy/library/*/sync", ({ request }) => {
+        captured = request.url
+        return HttpResponse.json({ status: "syncing" })
+      })
+    )
+    await triggerSync(STEAM_ID, { force: true })
+    expect(captured).toContain("force=true")
+  })
 })
 
 describe("getStats", () => {

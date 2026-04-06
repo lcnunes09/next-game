@@ -108,7 +108,7 @@ async def clean_db():
     Two things must be cleared:
     1. DB rows — so no data from a previous test bleeds through.
     2. Redis stats cache — the stats endpoint caches results under
-       'stats:v4:<steam_id>'. If a real Redis server is reachable (common in
+       'stats:v5:<steam_id>' (and legacy 'stats:v4:*'). If a real Redis server is reachable (common in
        local dev environments) stale cache entries from a previous test are
        returned instead of fresh DB data, causing spurious failures.
        REDIS_URL is pointed at an unreachable port so the cache is skipped
@@ -116,7 +116,9 @@ async def clean_db():
     try:
         import redis as _redis
         _rc = _redis.from_url("redis://localhost:6379/0", socket_connect_timeout=1, decode_responses=True)
-        _rc.delete(*(_rc.keys("stats:v4:*") or [""]))
+        keys = list(_rc.keys("stats:v*") or [])
+        if keys:
+            _rc.delete(*keys)
     except Exception:
         pass
     with test_engine.begin() as conn:

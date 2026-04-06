@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import FastAPI, Depends, HTTPException, status, Security
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -10,6 +12,10 @@ from config import get_settings
 from api import igdb, hltb, library, recommendations, users, llm_router, stats, chat_sessions, dataset, master_db, catalog
 
 settings = get_settings()
+
+# Uvicorn configures access logs at INFO; app loggers (api.*, tasks.*) default to WARNING.
+logging.getLogger("api").setLevel(logging.INFO)
+logging.getLogger("tasks").setLevel(logging.INFO)
 
 security = HTTPBearer(auto_error=False)
 
