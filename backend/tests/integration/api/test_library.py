@@ -334,6 +334,21 @@ class TestTriggerSync:
         assert response.status_code in (200, 202)
         assert response.json()["status"] == "recently_synced"
 
+    async def test_recent_naive_last_sync_does_not_500(self, client: AsyncClient, db):
+        """PostgreSQL returns naive last_sync_at; mixing with aware UTC must not 500."""
+        from datetime import datetime, timedelta, timezone
+
+        user = make_user(db, steam_id=STEAM_ID)
+        aware = datetime.now(timezone.utc) - timedelta(minutes=1)
+        user.last_sync_at = aware.replace(tzinfo=None)
+        db.commit()
+
+        with patch("api.library._sync_library_bg"):
+            response = await client.post(f"/api/library/{STEAM_ID}/sync")
+        # Route uses status_code=202 for all successful POST bodies
+        assert response.status_code == 202
+        assert response.json()["status"] == "recently_synced"
+
 
 @pytest.mark.asyncio
 class TestSyncLibraryBackground:

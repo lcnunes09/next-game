@@ -14,6 +14,18 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
+def _ensure_aware_utc(dt: datetime) -> datetime:
+    """Coerce naive datetimes to UTC-aware for safe subtraction.
+
+    - PostgreSQL ``TIMESTAMP WITHOUT TIME ZONE`` is naive.
+    - Tests may mock ``datetime.now`` to return naive UTC.
+    Mixing naive + aware raises *TypeError* → 500 on ``POST .../sync``.
+    """
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 def get_user_or_404(steam_id: str, db: Session) -> User:
     user = db.query(User).filter(User.steam_id == steam_id).first()
     if not user:
@@ -170,7 +182,9 @@ async def trigger_sync(steam_id: str, background_tasks: BackgroundTasks, db: Ses
     user = db.query(User).filter(User.steam_id == steam_id).first()
 
     if user and user.last_sync_at:
-        if (datetime.now(timezone.utc) - user.last_sync_at) < timedelta(minutes=5):
+        now = _ensure_aware_utc(datetime.now(timezone.utc))
+        last = _ensure_aware_utc(user.last_sync_at)
+        if (now - last) < timedelta(minutes=5):
             return {"status": "recently_synced", "steam_id": steam_id}
 
     if not user:
