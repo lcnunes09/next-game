@@ -20,6 +20,9 @@ class User(Base):
     profile_url = Column(String(500))
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     last_sync_at = Column(DateTime, nullable=True)
+    # Non-null while a library sync is running; cleared on completion (or when considered stale).
+    library_sync_started_at = Column(DateTime, nullable=True)
+    library_sync_last_error = Column(Text, nullable=True)
 
     user_games = relationship("UserGame", back_populates="user", cascade="all, delete-orphan")
     recommendations = relationship("Recommendation", back_populates="user", cascade="all, delete-orphan")

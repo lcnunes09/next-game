@@ -7,11 +7,13 @@ Celery tasks for background processing:
 - Recommendation refresh
 """
 import asyncio
+import logging
 import time
 from tasks.celery_app import celery_app
 from config import get_settings
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 
 def run_async(coro):
@@ -28,7 +30,10 @@ def run_async(coro):
 @celery_app.task(name="tasks.sync_tasks.sync_library_task", bind=True, max_retries=3)
 def sync_library_task(self, steam_id: str = None):
     """Sync Steam library for a user (or default from env)."""
+    from sqlalchemy.orm import joinedload
     from database import SessionLocal
+    from models import User, UserGame
+    from api.library import _clear_library_sync_flag, _is_sync_stale
     from api.steam import (
         fetch_owned_games, fetch_player_summary, fetch_achievements,
         upsert_user, upsert_game, upsert_user_game,
@@ -40,38 +45,104 @@ def sync_library_task(self, steam_id: str = None):
         return {"error": "No steam_id provided"}
 
     db = SessionLocal()
+    own_sync = False
     try:
         profile = run_async(fetch_player_summary(target_steam_id))
         if not profile:
             return {"error": "Steam profile not found or private"}
 
         user = upsert_user(db, target_steam_id, profile)
+        now = datetime.now(timezone.utc)
+        locked = db.query(User).filter(User.id == user.id).with_for_update().one()
+        if locked.library_sync_started_at is not None:
+            if _is_sync_stale(locked, now):
+                locked.library_sync_started_at = None
+                db.flush()
+            else:
+                return {"skipped": "sync_already_in_progress"}
+        locked.library_sync_started_at = now
+        db.commit()
+        own_sync = True
+        user = locked
+
         games_raw = run_async(fetch_owned_games(target_steam_id))
 
         played = [g for g in games_raw if g.get("playtime_forever", 0) > 0]
-        unplayed = [g for g in games_raw if g.get("playtime_forever", 0) == 0]
-        empty_ach = {"total": 0, "unlocked": 0, "score": 0.0}
+        played_ids = {g["appid"] for g in played}
 
-        for i, sg in enumerate(played):
+        for ug in (
+            db.query(UserGame)
+            .options(joinedload(UserGame.game))
+            .filter(UserGame.user_id == user.id)
+            .all()
+        ):
+            g = ug.game
+            if g is None or g.steam_appid is None:
+                continue
+            aid = g.steam_appid
+            if aid in played_ids:
+                continue
+            if (ug.achievement_unlocked or 0) > 0 or (ug.achievement_count or 0) > 0:
+                sg = next((x for x in games_raw if x["appid"] == aid), None)
+                if sg:
+                    played.append(sg)
+                    played_ids.add(aid)
+
+        unplayed = [
+            g
+            for g in games_raw
+            if g.get("playtime_forever", 0) == 0 and g["appid"] not in played_ids
+        ]
+
+        games_for_achievements = played + unplayed
+        logger.info(
+            "Celery sync: fetching achievements for %d owned games (%d with playtime>0, %d with 0)",
+            len(games_for_achievements),
+            len(played),
+            len(unplayed),
+        )
+
+        ach_fetched = 0
+        ach_skipped = 0
+        for i, sg in enumerate(games_for_achievements):
             game = upsert_game(db, sg)
             if i > 0 and i % 10 == 0:
                 time.sleep(0.15)
             ach = run_async(fetch_achievements(target_steam_id, sg["appid"]))
+            if ach is not None:
+                ach_fetched += 1
+            else:
+                ach_skipped += 1
             upsert_user_game(db, user, game, sg, ach)
-
-        for sg in unplayed:
-            game = upsert_game(db, sg)
-            upsert_user_game(db, user, game, sg, empty_ach)
 
         user.last_sync_at = datetime.now(timezone.utc)
         db.commit()
+        logger.info(
+            "Celery sync complete for %s — %d games; achievement API: %d ok, %d skipped (fetches: %d)",
+            target_steam_id,
+            len(games_raw),
+            ach_fetched,
+            ach_skipped,
+            len(games_for_achievements),
+        )
         result = {"synced": len(games_raw), "steam_id": target_steam_id}
         enrich_reviews_task.delay()
         return result
     except Exception as exc:
         raise self.retry(exc=exc, countdown=60)
     finally:
-        db.close()
+        if own_sync:
+            try:
+                _clear_library_sync_flag(target_steam_id)
+            except Exception:
+                logger.exception(
+                    "Failed to clear library_sync_started_at after Celery sync for %s",
+                    target_steam_id,
+                )
+        try:
+            db.close()
+        except Exception:
+            pass
 
 
 @celery_app.task(name="tasks.sync_tasks.enrich_igdb_task", bind=True, max_retries=3)

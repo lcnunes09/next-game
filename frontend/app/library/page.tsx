@@ -127,6 +127,8 @@ export default function LibraryPage() {
   const [modalOpen, setModalOpen] = useState(false)
   const [visibleStatuses, setVisibleStatuses] = useState<GameStatus[]>([])
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null)
+  /** Shown when POST /sync fails or GET /sync-status reports a background sync error */
+  const [syncFailureMessage, setSyncFailureMessage] = useState<string | null>(null)
 
   // ── Tab-switch fade ──────────────────────────────────────────────────────
   const [gridFading, setGridFading] = useState(false)
@@ -213,8 +215,15 @@ export default function LibraryPage() {
     pollRef.current = setInterval(async () => {
       try {
         const s = await getSyncStatus(steamId)
-        if (s.status === "complete" || s.status === "recently_synced") {
+        if (s.status === "error" && s.error) {
           stopPolling()
+          setSyncFailureMessage(s.error)
+          setPageState("ready")
+          if (s.last_sync_at) setLastSyncAt(s.last_sync_at)
+          await loadLibrary()
+        } else if (s.status === "complete") {
+          stopPolling()
+          setSyncFailureMessage(null)
           if (s.last_sync_at) setLastSyncAt(s.last_sync_at)
           await loadLibrary()
         } else if (s.status === "syncing") {
@@ -240,6 +249,11 @@ export default function LibraryPage() {
       setAllGames(gamesData)
       setStats(statsData)
       if (syncStatus?.last_sync_at) setLastSyncAt(syncStatus.last_sync_at)
+      if (syncStatus?.status === "error" && syncStatus.error) {
+        setSyncFailureMessage(syncStatus.error)
+      } else if (syncStatus?.status === "complete") {
+        setSyncFailureMessage(null)
+      }
       setPageState("ready")
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
@@ -256,11 +270,19 @@ export default function LibraryPage() {
   async function handleManualSync() {
     if (!steamId) return
     setManualSyncing(true)
+    setSyncFailureMessage(null)
     try {
-      await triggerSync(steamId)
+      await triggerSync(steamId, { force: true })
       setPageState("syncing")
       setSyncMessage("Re-syncing your library with Steam…")
       startPolling()
+    } catch (err) {
+      setPageState("ready")
+      if (err instanceof ApiError) {
+        setSyncFailureMessage(err.message)
+      } else {
+        setSyncFailureMessage("Could not start sync. Check your connection and try again.")
+      }
     } finally {
       setManualSyncing(false)
     }
@@ -339,6 +361,26 @@ export default function LibraryPage() {
         </div>
 
         {stats && <StatsOverview stats={stats} />}
+
+        {syncFailureMessage && pageState === "ready" && (
+          <div
+            role="alert"
+            className="flex items-start gap-3 rounded-lg border border-red-500/40 bg-red-950/30 px-4 py-3 text-sm text-text-primary"
+          >
+            <AlertCircle className="h-5 w-5 text-red-400 shrink-0 mt-0.5" aria-hidden />
+            <div className="min-w-0 flex-1 space-y-2">
+              <p className="font-medium text-red-200">Steam sync issue</p>
+              <p className="text-text-muted wrap-break-word">{syncFailureMessage}</p>
+              <button
+                type="button"
+                className="text-xs text-text-secondary underline hover:text-text-primary"
+                onClick={() => setSyncFailureMessage(null)}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* ── Loading skeleton ── */}
         {pageState === "loading" && (

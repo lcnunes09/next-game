@@ -55,14 +55,21 @@ export function updateUserGame(
   })
 }
 
-export function triggerSync(steamId: string): Promise<{ status: string }> {
-  return apiFetch<{ status: string }>(`/api/library/${steamId}/sync`, { method: "POST" })
+export function triggerSync(
+  steamId: string,
+  opts?: { force?: boolean }
+): Promise<{ status: string }> {
+  const q = opts?.force ? "?force=true" : ""
+  return apiFetch<{ status: string }>(`/api/library/${steamId}/sync${q}`, { method: "POST" })
 }
 
 export interface SyncStatus {
-  status: "not_started" | "syncing" | "complete" | "recently_synced"
+  status: "not_started" | "syncing" | "complete" | "recently_synced" | "error"
+  /** Present during re-sync while previous sync time is still known */
   last_sync_at?: string
   game_count?: number
+  /** Set when the last background Steam sync failed (see GET sync-status) */
+  error?: string
 }
 
 export function getSyncStatus(steamId: string): Promise<SyncStatus> {

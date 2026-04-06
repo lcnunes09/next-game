@@ -32,7 +32,7 @@ export function StatsOverview({ stats }: StatsOverviewProps) {
       icon: Trophy,
       label: "Completion Rate",
       value: `${stats.avg_achievement_completion.toFixed(0)}%`,
-      sub: `${stats.perfect_games} perfect games`,
+      sub: `${stats.perfect_games} perfect · avg over played games`,
       color: "yellow",
     },
   ]
@@ -45,22 +45,20 @@ export function StatsOverview({ stats }: StatsOverviewProps) {
           className="rounded-xl border border-bg-border bg-bg-card p-4 flex items-start gap-3"
         >
           <div
-            className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg ${
-              color === "purple"
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${color === "purple"
                 ? "bg-purple-600/15 border border-purple-600/20"
                 : color === "green"
-                ? "bg-green-500/15 border border-green-500/20"
-                : "bg-yellow-500/15 border border-yellow-500/20"
-            }`}
+                  ? "bg-green-500/15 border border-green-500/20"
+                  : "bg-yellow-500/15 border border-yellow-500/20"
+              }`}
           >
             <Icon
-              className={`h-4 w-4 ${
-                color === "purple"
+              className={`h-4 w-4 ${color === "purple"
                   ? "text-purple-400"
                   : color === "green"
-                  ? "text-green-400"
-                  : "text-yellow-400"
-              }`}
+                    ? "text-green-400"
+                    : "text-yellow-400"
+                }`}
             />
           </div>
           <div>

@@ -5,11 +5,14 @@ Pure-Python helpers for fetching Steam data and upserting it into the DB.
 Steam API rate limits are not publicly documented but community experience
 puts the practical limit at ~200 requests / 5 minutes per API key.
 We mitigate this by:
-  - Only fetching achievements for games with recorded playtime.
+  - Fetching achievements for every owned game (Steam often reports playtime_forever=0
+    while achievements still exist — e.g. offline or sync lag).
   - Inserting a 150 ms pause every 10 achievement calls.
-  - Gracefully returning empty achievement data on 429 / errors.
+  - Retrying 429 a few times; on persistent failure returning None so callers
+    do not overwrite existing achievement stats with zeros.
 """
 import asyncio
+import logging
 import httpx
 from sqlalchemy.orm import Session
 from datetime import datetime
@@ -19,8 +22,21 @@ from models import User, Game, UserGame
 from config import get_settings
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 STEAM_API_BASE = "https://api.steampowered.com"
+
+
+def _achievement_is_unlocked(ach: dict) -> bool:
+    """Steam may use achieved=0/1, booleans, or strings depending on app/API."""
+    v = ach.get("achieved")
+    if v is True:
+        return True
+    if v in (1, 1.0):
+        return True
+    if isinstance(v, str) and v.strip().lower() in ("1", "true"):
+        return True
+    return False
 
 
 async def fetch_owned_games(steam_id: str) -> list[dict]:
@@ -54,14 +70,13 @@ async def fetch_player_summary(steam_id: str) -> Optional[dict]:
     return players[0] if players else None
 
 
-_EMPTY_ACH = {"total": 0, "unlocked": 0, "score": 0.0}
-
-
-async def fetch_achievements(steam_id: str, appid: int) -> dict:
+async def fetch_achievements(steam_id: str, appid: int) -> dict | None:
     """
-    Returns {total, unlocked, score} achievement stats.
-    Returns empty dict on rate-limit (429) or any error so the
-    caller can continue without crashing the sync.
+    Returns {total, unlocked, score} when Steam returns success + an achievements list.
+
+    Returns None when the response is unusable (HTTP error, exhausted 429 retries,
+    transport error, success=false, or missing achievements list). Callers must
+    not overwrite stored stats with None — preserves last known values after rate limits.
     """
     url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
     params = {
@@ -70,24 +85,45 @@ async def fetch_achievements(steam_id: str, appid: int) -> dict:
         "appid": appid,
         "format": "json",
     }
+    data: dict | None = None
     async with httpx.AsyncClient(timeout=15) as client:
-        try:
-            resp = await client.get(url, params=params)
-            if resp.status_code == 429:
-                # Rate limited — wait briefly then return empty so sync continues
-                await asyncio.sleep(1.0)
-                return _EMPTY_ACH
-            data = resp.json()
-        except Exception:
-            return _EMPTY_ACH
+        for attempt in range(4):
+            try:
+                resp = await client.get(url, params=params)
+                if resp.status_code == 429:
+                    await asyncio.sleep(0.6 * (2**attempt))
+                    continue
+                if resp.status_code != 200:
+                    return None
+                data = resp.json()
+                break
+            except Exception:
+                return None
+        else:
+            logger.warning(
+                "GetPlayerAchievements rate-limited after retries (appid=%s)", appid
+            )
+            return None
 
+    assert data is not None
     ach_data = data.get("playerstats", {})
-    if not ach_data.get("success") or "achievements" not in ach_data:
-        return _EMPTY_ACH
+    if not isinstance(ach_data, dict):
+        return None
 
+    # Only treat explicit failure as unusable. Missing "success" is common when
+    # achievements[] is present (otherwise `not ach_data.get("success")` was
+    # falsy for None and we skipped all real updates).
+    success = ach_data.get("success")
+    if success is False or success == 0:
+        return None
+
+    if "achievements" not in ach_data:
+        return None
     achievements = ach_data["achievements"]
+    if not isinstance(achievements, list):
+        return None
     total = len(achievements)
-    unlocked = sum(1 for a in achievements if a.get("achieved") == 1)
+    unlocked = sum(1 for a in achievements if isinstance(a, dict) and _achievement_is_unlocked(a))
     score = (unlocked / total * 100) if total > 0 else 0.0
     return {"total": total, "unlocked": unlocked, "score": round(score, 2)}
 
@@ -125,7 +161,38 @@ def upsert_game(db: Session, steam_game: dict) -> Game:
     return game
 
 
-def upsert_user_game(db: Session, user: User, game: Game, steam_game: dict, achievements: dict) -> UserGame:
+def compute_auto_status(
+    minutes: int,
+    ach_total: int,
+    ach_unlocked: int,
+    ach_score: float,
+    *,
+    has_last_played_signal: bool,
+) -> str:
+    """
+    Derive backlog | playing | played from Steam playtime, achievements, and last-played.
+
+    When playtime_forever is 0, Steam may still report achievements or rtime_last_played
+    (offline play, Deck, sync lag). In that case we must not classify the game as backlog.
+    """
+    if minutes > 0:
+        if ach_total > 0 and ach_score == 100.0:
+            return "played"
+        return "playing"
+    if not (has_last_played_signal or ach_unlocked > 0):
+        return "backlog"
+    if ach_total > 0 and ach_score == 100.0:
+        return "played"
+    return "playing"
+
+
+def upsert_user_game(
+    db: Session,
+    user: User,
+    game: Game,
+    steam_game: dict,
+    achievements: dict | None,
+) -> UserGame:
     ug = (
         db.query(UserGame)
         .filter(UserGame.user_id == user.id, UserGame.game_id == game.id)
@@ -137,22 +204,26 @@ def upsert_user_game(db: Session, user: User, game: Game, steam_game: dict, achi
 
     ug.playtime_minutes = steam_game.get("playtime_forever", 0)
     ug.playtime_2weeks = steam_game.get("playtime_2weeks", 0)
-    ug.achievement_count = achievements["total"]
-    ug.achievement_unlocked = achievements["unlocked"]
-    ug.achievement_score = achievements["score"]
+    if achievements is not None:
+        ug.achievement_count = achievements["total"]
+        ug.achievement_unlocked = achievements["unlocked"]
+        ug.achievement_score = achievements["score"]
 
     # Auto-assign status from Steam data unless the user has manually overridden it.
     # paused/abandoned are never auto-assigned — they can only be set by the user.
     if not ug.status_locked:
-        minutes = ug.playtime_minutes
-        ach_total = achievements["total"]
-        ach_score = achievements["score"]
-        if minutes == 0:
-            ug.status = "backlog"
-        elif ach_total > 0 and ach_score == 100.0:
-            ug.status = "played"
-        else:
-            ug.status = "playing"
+        ach_total = achievements["total"] if achievements is not None else (ug.achievement_count or 0)
+        ach_unlocked = achievements["unlocked"] if achievements is not None else (ug.achievement_unlocked or 0)
+        ach_score = float(
+            achievements["score"] if achievements is not None else (ug.achievement_score or 0.0)
+        )
+        ug.status = compute_auto_status(
+            ug.playtime_minutes or 0,
+            int(ach_total),
+            int(ach_unlocked),
+            ach_score,
+            has_last_played_signal=bool(steam_game.get("rtime_last_played")),
+        )
 
     rtime = steam_game.get("rtime_last_played")
     if rtime:

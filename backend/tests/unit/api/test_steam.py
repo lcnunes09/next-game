@@ -4,7 +4,8 @@ Unit tests for api/steam.py
 Tests cover:
 - upsert_user:  creates a new user or updates an existing one
 - upsert_game:  creates a new game or updates an existing one
-- upsert_user_game: creates/updates with auto-status assignment (backlog/played/playing)
+- compute_auto_status: pure status rules (playtime, achievements, last-played signal)
+- upsert_user_game: persists Steam row + wires payloads into compute_auto_status
 - fetch_owned_games:    HTTP client mocked via respx
 - fetch_player_summary: HTTP client mocked via respx
 - fetch_achievements:   HTTP client mocked via respx (success, rate-limit 429, network error)
@@ -19,11 +20,11 @@ from api.steam import (
     upsert_user,
     upsert_game,
     upsert_user_game,
+    compute_auto_status,
     fetch_owned_games,
     fetch_player_summary,
     fetch_achievements,
     STEAM_API_BASE,
-    _EMPTY_ACH,
 )
 
 
@@ -81,6 +82,52 @@ class TestUpsertGame:
         assert "icon_hash" in game.capsule_image
 
 
+# ── compute_auto_status ───────────────────────────────────────────────────────
+
+
+class TestComputeAutoStatus:
+    @pytest.mark.parametrize(
+        (
+            "minutes",
+            "ach_total",
+            "ach_unlocked",
+            "ach_score",
+            "has_last_played_signal",
+            "expected",
+        ),
+        [
+            (60, 0, 0, 0.0, False, "playing"),
+            (60, 20, 10, 50.0, False, "playing"),
+            (60, 50, 50, 100.0, False, "played"),
+            (0, 0, 0, 0.0, False, "backlog"),
+            (0, 0, 0, 0.0, True, "playing"),
+            (0, 46, 12, 26.09, False, "playing"),
+            (0, 10, 10, 100.0, False, "played"),
+            (0, 20, 0, 0.0, False, "backlog"),
+            (0, 20, 0, 0.0, True, "playing"),
+        ],
+    )
+    def test_derives_status(
+        self,
+        minutes: int,
+        ach_total: int,
+        ach_unlocked: int,
+        ach_score: float,
+        has_last_played_signal: bool,
+        expected: str,
+    ):
+        assert (
+            compute_auto_status(
+                minutes,
+                ach_total,
+                ach_unlocked,
+                ach_score,
+                has_last_played_signal=has_last_played_signal,
+            )
+            == expected
+        )
+
+
 # ── upsert_user_game ──────────────────────────────────────────────────────────
 
 class TestUpsertUserGame:
@@ -96,32 +143,35 @@ class TestUpsertUserGame:
         assert ug.game_id == game.id
         assert db.query(UserGame).filter(UserGame.user_id == user.id).count() == 1
 
-    def test_auto_status_backlog_for_zero_playtime(self, db):
+    @pytest.mark.parametrize(
+        ("steam_game", "achievements", "expected_status"),
+        [
+            (
+                {"appid": 570, "playtime_forever": 0},
+                {"total": 0, "unlocked": 0, "score": 0.0},
+                "backlog",
+            ),
+            (
+                {"appid": 400, "playtime_forever": 0, "rtime_last_played": 1700000000},
+                {"total": 0, "unlocked": 0, "score": 0.0},
+                "playing",
+            ),
+            (
+                {"appid": 646570, "playtime_forever": 0},
+                {"total": 46, "unlocked": 12, "score": 26.09},
+                "playing",
+            ),
+        ],
+        ids=["no_playtime_no_signal", "rtime_only", "zero_playtime_achievements"],
+    )
+    def test_status_matches_compute_auto_status(
+        self, db, steam_game: dict, achievements: dict, expected_status: str
+    ):
+        """Wiring: GetOwnedGames row + achievement payload → same outcome as compute_auto_status."""
         user = make_user(db, steam_id=STEAM_ID)
-        game = make_game(db, steam_appid=570)
-        steam_game = {"appid": 570, "playtime_forever": 0}
-        achievements = {"total": 0, "unlocked": 0, "score": 0.0}
-
+        game = make_game(db, steam_appid=steam_game["appid"])
         ug = upsert_user_game(db, user, game, steam_game, achievements)
-        assert ug.status == "backlog"
-
-    def test_auto_status_playing_for_partial_completion(self, db):
-        user = make_user(db, steam_id=STEAM_ID)
-        game = make_game(db, steam_appid=570)
-        steam_game = {"appid": 570, "playtime_forever": 120}
-        achievements = {"total": 20, "unlocked": 10, "score": 50.0}
-
-        ug = upsert_user_game(db, user, game, steam_game, achievements)
-        assert ug.status == "playing"
-
-    def test_auto_status_played_for_100_percent_achievements(self, db):
-        user = make_user(db, steam_id=STEAM_ID)
-        game = make_game(db, steam_appid=570)
-        steam_game = {"appid": 570, "playtime_forever": 600}
-        achievements = {"total": 50, "unlocked": 50, "score": 100.0}
-
-        ug = upsert_user_game(db, user, game, steam_game, achievements)
-        assert ug.status == "played"
+        assert ug.status == expected_status
 
     def test_locked_status_not_overwritten(self, db):
         user = make_user(db, steam_id=STEAM_ID)
@@ -142,6 +192,26 @@ class TestUpsertUserGame:
 
         ug = upsert_user_game(db, user, game, steam_game, achievements)
         assert ug.last_played is not None
+
+    def test_preserves_achievements_when_none(self, db):
+        """API failure / ambiguous Steam response must not zero out existing stats."""
+        user = make_user(db, steam_id=STEAM_ID)
+        game = make_game(db, steam_appid=570)
+        ug = make_user_game(db, user, game, playtime_minutes=60, status="playing")
+        ug.achievement_count = 40
+        ug.achievement_unlocked = 10
+        ug.achievement_score = 25.0
+        db.commit()
+
+        steam_game = {"appid": 570, "playtime_forever": 90}
+        upsert_user_game(db, user, game, steam_game, None)
+        db.refresh(ug)
+        assert ug.achievement_count == 40
+        assert ug.achievement_unlocked == 10
+        assert abs(ug.achievement_score - 25.0) < 0.01
+        assert ug.status == compute_auto_status(
+            90, 40, 10, 25.0, has_last_played_signal=False
+        )
 
 
 # ── fetch_owned_games ─────────────────────────────────────────────────────────
@@ -213,30 +283,70 @@ class TestFetchAchievements:
         assert abs(result["score"] - 66.67) < 0.1
 
     @respx.mock
-    async def test_returns_empty_when_game_has_no_achievements(self):
+    async def test_parses_when_success_field_omitted_but_achievements_present(self):
+        """Steam sometimes omits success when achievements[] is returned."""
+        url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
+        achievements_data = [{"achieved": 1, "apiname": "ACH_1"}]
+        respx.get(url).mock(return_value=httpx.Response(200, json={
+            "playerstats": {"achievements": achievements_data}
+        }))
+        result = await fetch_achievements(STEAM_ID, 570)
+        assert result is not None
+        assert result["total"] == 1
+        assert result["unlocked"] == 1
+
+    @respx.mock
+    async def test_counts_boolean_achieved_true(self):
+        url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
+        achievements_data = [{"achieved": True, "apiname": "A"}, {"achieved": False, "apiname": "B"}]
+        respx.get(url).mock(return_value=httpx.Response(200, json={
+            "playerstats": {"success": True, "achievements": achievements_data}
+        }))
+        result = await fetch_achievements(STEAM_ID, 570)
+        assert result is not None
+        assert result["unlocked"] == 1
+
+    @respx.mock
+    async def test_returns_none_when_game_has_no_achievements(self):
         url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
         respx.get(url).mock(return_value=httpx.Response(200, json={
             "playerstats": {"success": False}
         }))
         result = await fetch_achievements(STEAM_ID, 570)
-        assert result == _EMPTY_ACH
+        assert result is None
 
     @respx.mock
-    async def test_returns_empty_on_rate_limit_429(self):
+    async def test_returns_none_after_exhausted_429(self):
         url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
         respx.get(url).mock(return_value=httpx.Response(429))
 
         with patch("asyncio.sleep", new=AsyncMock()):
             result = await fetch_achievements(STEAM_ID, 570)
 
-        assert result == _EMPTY_ACH
+        assert result is None
 
     @respx.mock
-    async def test_returns_empty_on_network_error(self):
+    async def test_retries_429_then_returns_stats(self):
+        url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
+        achievements_data = [{"achieved": 1, "apiname": "A1"}]
+        respx.get(url).mock(side_effect=[
+            httpx.Response(429),
+            httpx.Response(200, json={
+                "playerstats": {"success": True, "achievements": achievements_data}
+            }),
+        ])
+        with patch("asyncio.sleep", new=AsyncMock()):
+            result = await fetch_achievements(STEAM_ID, 570)
+        assert result is not None
+        assert result["total"] == 1
+        assert result["unlocked"] == 1
+
+    @respx.mock
+    async def test_returns_none_on_network_error(self):
         url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
         respx.get(url).mock(side_effect=httpx.ConnectError("connection refused"))
         result = await fetch_achievements(STEAM_ID, 570)
-        assert result == _EMPTY_ACH
+        assert result is None
 
     @respx.mock
     async def test_returns_zero_score_for_zero_total_achievements(self):

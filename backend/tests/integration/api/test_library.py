@@ -9,7 +9,7 @@ Tests cover:
 - GET  /{steam_id}/hidden    — returns only hidden games
 - GET  /{steam_id}/game/{id} — single game, 404 on missing
 - PATCH /{steam_id}/game/{id} — update status/rating/notes/hidden/favorite, validation errors
-- POST /{steam_id}/recalculate-statuses — auto-assignment logic
+- POST /{steam_id}/recalculate-statuses — matches compute_auto_status (parametrized cases)
 - GET  /{steam_id}/sync-status — polling states
 - POST /{steam_id}/sync       — triggers background sync (mocked)
 - Health check
@@ -22,6 +22,21 @@ from tests.conftest import make_user, make_game, make_user_game
 
 
 STEAM_ID = "76561198000000001"
+
+
+async def _noop_sync_clear_flag(steam_id: str) -> None:
+    """Stand-in for _sync_library_bg when tests skip real Steam work; clears the in-progress flag."""
+    from database import SessionLocal
+    from models import User
+
+    db = SessionLocal()
+    try:
+        u = db.query(User).filter(User.steam_id == steam_id).first()
+        if u:
+            u.library_sync_started_at = None
+            db.commit()
+    finally:
+        db.close()
 
 
 @pytest.mark.asyncio
@@ -221,38 +236,67 @@ class TestUpdateUserGame:
 
 @pytest.mark.asyncio
 class TestRecalculateStatuses:
-    async def test_backlog_game_stays_backlog(self, client: AsyncClient, db):
+    @pytest.mark.parametrize(
+        (
+            "appid",
+            "playtime_minutes",
+            "ach_count",
+            "ach_unlocked",
+            "ach_score",
+            "last_played",
+            "wrong_status",
+            "expected_status",
+            "expect_updated",
+        ),
+        [
+            (570, 0, 0, 0, 0.0, None, "backlog", "backlog", 0),
+            (570, 600, 10, 10, 100.0, None, "backlog", "played", 1),
+            (570, 120, 0, 0, 0.0, None, "backlog", "playing", 1),
+            (646570, 0, 46, 10, 26.09, None, "backlog", "playing", 1),
+            (400, 0, 0, 0, 0.0, "set", "backlog", "playing", 1),
+        ],
+        ids=[
+            "backlog_unchanged",
+            "played_from_full_achievements",
+            "playing_from_playtime",
+            "zero_playtime_achievement_progress",
+            "last_played_only_signal",
+        ],
+    )
+    async def test_recalculate_matches_compute_auto_status(
+        self,
+        client: AsyncClient,
+        db,
+        appid: int,
+        playtime_minutes: int,
+        ach_count: int,
+        ach_unlocked: int,
+        ach_score: float,
+        last_played: str | None,
+        wrong_status: str,
+        expected_status: str,
+        expect_updated: int,
+    ):
+        from datetime import datetime, timezone
+
         user = make_user(db, steam_id=STEAM_ID)
-        game = make_game(db, steam_appid=570)
-        make_user_game(db, user, game, playtime_minutes=0, status="backlog", status_locked=False)
+        game = make_game(db, steam_appid=appid)
+        ug = make_user_game(
+            db, user, game, playtime_minutes=playtime_minutes, status=wrong_status, status_locked=False
+        )
+        ug.achievement_count = ach_count
+        ug.achievement_unlocked = ach_unlocked
+        ug.achievement_score = ach_score
+        if last_played == "set":
+            ug.last_played = datetime(2024, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+        db.commit()
+
         response = await client.post(f"/api/library/{STEAM_ID}/recalculate-statuses")
         assert response.status_code == 200
         body = response.json()
-        assert "updated" in body
-        assert "total" in body
-
-    async def test_played_game_gets_correct_status(self, client: AsyncClient, db):
-        from models import UserGame
-        user = make_user(db, steam_id=STEAM_ID)
-        game = make_game(db, steam_appid=570)
-        ug = make_user_game(db, user, game, playtime_minutes=600, status="backlog", status_locked=False)
-        ug.achievement_count = 10
-        ug.achievement_score = 100.0
-        ug.achievement_unlocked = 10
-        db.commit()
-        response = await client.post(f"/api/library/{STEAM_ID}/recalculate-statuses")
-        assert response.status_code == 200
-
-    async def test_playing_game_without_full_achievements_stays_playing(self, client: AsyncClient, db):
-        from models import UserGame
-        user = make_user(db, steam_id=STEAM_ID)
-        game = make_game(db, steam_appid=570)
-        ug = make_user_game(db, user, game, playtime_minutes=120, status="backlog", status_locked=False)
-        response = await client.post(f"/api/library/{STEAM_ID}/recalculate-statuses")
-        assert response.status_code == 200
-        db.expire(ug)
+        assert body["updated"] == expect_updated
         db.refresh(ug)
-        assert ug.status == "playing"
+        assert ug.status == expected_status
 
     async def test_locked_status_not_overwritten(self, client: AsyncClient, db):
         from models import UserGame
@@ -282,10 +326,52 @@ class TestSyncStatus:
         from datetime import datetime, timezone
         user = make_user(db, steam_id=STEAM_ID)
         user.last_sync_at = datetime.now(timezone.utc)
+        user.library_sync_started_at = None
         db.commit()
         response = await client.get(f"/api/library/{STEAM_ID}/sync-status")
         assert response.status_code == 200
         assert response.json()["status"] == "complete"
+
+    async def test_returns_syncing_when_library_sync_in_progress(self, client: AsyncClient, db):
+        from datetime import datetime, timezone
+
+        user = make_user(db, steam_id=STEAM_ID)
+        user.last_sync_at = datetime.now(timezone.utc)
+        user.library_sync_started_at = datetime.now(timezone.utc)
+        db.commit()
+        response = await client.get(f"/api/library/{STEAM_ID}/sync-status")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "syncing"
+        assert "game_count" in body
+
+    async def test_clears_stale_library_sync_started_at(self, client: AsyncClient, db):
+        """Stale started-at is cleared so a crashed sync does not block forever."""
+        from datetime import datetime, timedelta, timezone
+
+        user = make_user(db, steam_id=STEAM_ID)
+        user.last_sync_at = datetime.now(timezone.utc)
+        user.library_sync_started_at = datetime.now(timezone.utc) - timedelta(minutes=91)
+        db.commit()
+        response = await client.get(f"/api/library/{STEAM_ID}/sync-status")
+        assert response.status_code == 200
+        assert response.json()["status"] == "complete"
+        db.refresh(user)
+        assert user.library_sync_started_at is None
+
+    async def test_returns_error_when_last_sync_failed(self, client: AsyncClient, db):
+        from datetime import datetime, timezone
+
+        user = make_user(db, steam_id=STEAM_ID)
+        user.last_sync_at = datetime.now(timezone.utc)
+        user.library_sync_started_at = None
+        user.library_sync_last_error = "Library sync failed. Check logs."
+        db.commit()
+        response = await client.get(f"/api/library/{STEAM_ID}/sync-status")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "error"
+        assert body["error"] == "Library sync failed. Check logs."
 
 
 @pytest.mark.asyncio
@@ -301,17 +387,19 @@ class TestTriggerSync:
 
     async def test_sync_returns_202(self, client: AsyncClient, db):
         from unittest.mock import patch
-        with patch("api.library._sync_library_bg") as mock_bg:
+
+        with patch("api.library._sync_library_bg", new=_noop_sync_clear_flag):
             response = await client.post(f"/api/library/{STEAM_ID}/sync")
+        await _noop_sync_clear_flag(STEAM_ID)
         # Either 202 (new sync) or 200 (recently synced)
         assert response.status_code in (200, 202)
 
     async def test_sync_creates_user_if_not_exists(self, client: AsyncClient):
         from unittest.mock import patch
-        from models import User
-        from tests.conftest import TestSessionLocal
-        with patch("api.library._sync_library_bg"):
+
+        with patch("api.library._sync_library_bg", new=_noop_sync_clear_flag):
             response = await client.post(f"/api/library/99000000999/sync")
+        await _noop_sync_clear_flag("99000000999")
         assert response.status_code in (200, 202)
         body = response.json()
         assert body["steam_id"] == "99000000999"
@@ -327,11 +415,41 @@ class TestTriggerSync:
         # aware/naive subtraction error in trigger_sync
         with (
             patch("api.library.datetime") as mock_dt,
-            patch("api.library._sync_library_bg"),
+            patch("api.library._sync_library_bg", new=_noop_sync_clear_flag),
         ):
             mock_dt.now.return_value = datetime.utcnow()
             response = await client.post(f"/api/library/{STEAM_ID}/sync")
+        await _noop_sync_clear_flag(STEAM_ID)
         assert response.status_code in (200, 202)
+        assert response.json()["status"] == "recently_synced"
+
+    async def test_force_bypasses_recent_sync_throttle(self, client: AsyncClient, db):
+        from datetime import datetime, timedelta, timezone
+        from unittest.mock import patch
+
+        user = make_user(db, steam_id=STEAM_ID)
+        user.last_sync_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+        with patch("api.library._sync_library_bg", new=_noop_sync_clear_flag):
+            response = await client.post(f"/api/library/{STEAM_ID}/sync?force=true")
+        await _noop_sync_clear_flag(STEAM_ID)
+        assert response.status_code == 202
+        assert response.json()["status"] == "syncing"
+
+    async def test_recent_naive_last_sync_does_not_500(self, client: AsyncClient, db):
+        """PostgreSQL returns naive last_sync_at; mixing with aware UTC must not 500."""
+        from datetime import datetime, timedelta, timezone
+
+        user = make_user(db, steam_id=STEAM_ID)
+        aware = datetime.now(timezone.utc) - timedelta(minutes=1)
+        user.last_sync_at = aware.replace(tzinfo=None)
+        db.commit()
+
+        with patch("api.library._sync_library_bg", new=_noop_sync_clear_flag):
+            response = await client.post(f"/api/library/{STEAM_ID}/sync")
+        await _noop_sync_clear_flag(STEAM_ID)
+        # Route uses status_code=202 for all successful POST bodies
+        assert response.status_code == 202
         assert response.json()["status"] == "recently_synced"
 
 

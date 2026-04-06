@@ -9,9 +9,66 @@ from typing import Optional
 from database import get_db
 from models import User, UserGame, Game
 from schemas import UserGameRead, UserGameUpdate, VALID_STATUSES
+from api.steam import compute_auto_status
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+# If a sync crashes after setting library_sync_started_at, recover by treating as idle after this age.
+STALE_SYNC_MAX_AGE = timedelta(minutes=90)
+
+
+def _ensure_aware_utc(dt: datetime) -> datetime:
+    """Coerce naive datetimes to UTC-aware for safe subtraction.
+
+    - PostgreSQL ``TIMESTAMP WITHOUT TIME ZONE`` is naive.
+    - Tests may mock ``datetime.now`` to return naive UTC.
+    Mixing naive + aware raises *TypeError* → 500 on ``POST .../sync``.
+    """
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _is_sync_stale(user: User, now: datetime) -> bool:
+    if user.library_sync_started_at is None:
+        return False
+    started = _ensure_aware_utc(user.library_sync_started_at)
+    now_u = _ensure_aware_utc(now)
+    return (now_u - started) > STALE_SYNC_MAX_AGE
+
+
+def _clear_library_sync_flag(steam_id: str) -> None:
+    """Clear started-at when this process owned the sync (success, failure, or early exit)."""
+    from database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        u = db.query(User).filter(User.steam_id == steam_id).first()
+        if u:
+            u.library_sync_started_at = None
+            db.commit()
+    except Exception:
+        logger.exception("Failed to clear library_sync_started_at for %s", steam_id)
+    finally:
+        db.close()
+
+
+def _set_library_sync_error(steam_id: str, detail: str) -> None:
+    """Persist a user-visible message when background sync fails (HTTP path)."""
+    from database import SessionLocal
+
+    safe = (detail or "Unknown error")[:500]
+    db = SessionLocal()
+    try:
+        u = db.query(User).filter(User.steam_id == steam_id).first()
+        if u:
+            u.library_sync_last_error = safe
+            db.commit()
+    except Exception:
+        logger.exception("Failed to persist library_sync_last_error for %s", steam_id)
+    finally:
+        db.close()
 
 
 def get_user_or_404(steam_id: str, db: Session) -> User:
@@ -131,12 +188,13 @@ def recalculate_statuses(steam_id: str, db: Session = Depends(get_db)):
 
     updated = 0
     for ug in games:
-        if ug.playtime_minutes == 0:
-            new_status = "backlog"
-        elif ug.achievement_count > 0 and ug.achievement_score == 100.0:
-            new_status = "played"
-        else:
-            new_status = "playing"
+        new_status = compute_auto_status(
+            ug.playtime_minutes or 0,
+            ug.achievement_count or 0,
+            ug.achievement_unlocked or 0,
+            float(ug.achievement_score or 0.0),
+            has_last_played_signal=ug.last_played is not None,
+        )
 
         if ug.status != new_status:
             ug.status = new_status
@@ -155,9 +213,26 @@ def get_sync_status(steam_id: str, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.steam_id == steam_id).first()
     if not user:
         return {"status": "not_started"}
+    now = datetime.now(timezone.utc)
+    if user.library_sync_started_at is not None and _is_sync_stale(user, now):
+        user.library_sync_started_at = None
+        db.commit()
+    game_count = db.query(UserGame).filter(UserGame.user_id == user.id).count()
+    if user.library_sync_started_at is not None:
+        return {
+            "status": "syncing",
+            "game_count": game_count,
+            "last_sync_at": user.last_sync_at.isoformat() if user.last_sync_at else None,
+        }
+    if user.library_sync_last_error:
+        return {
+            "status": "error",
+            "error": user.library_sync_last_error,
+            "game_count": game_count,
+            "last_sync_at": user.last_sync_at.isoformat() if user.last_sync_at else None,
+        }
     if not user.last_sync_at:
         return {"status": "syncing"}
-    game_count = db.query(UserGame).filter(UserGame.user_id == user.id).count()
     return {
         "status": "complete",
         "last_sync_at": user.last_sync_at.isoformat(),
@@ -166,23 +241,48 @@ def get_sync_status(steam_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/{steam_id}/sync", status_code=202)
-async def trigger_sync(steam_id: str, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.steam_id == steam_id).first()
+async def trigger_sync(
+    steam_id: str,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    force: bool = Query(False, description="Bypass 5-minute cooldown (manual Sync)"),
+):
+    now = datetime.now(timezone.utc)
+    user = db.query(User).filter(User.steam_id == steam_id).with_for_update().first()
 
-    if user and user.last_sync_at:
-        if (datetime.now(timezone.utc) - user.last_sync_at) < timedelta(minutes=5):
-            return {"status": "recently_synced", "steam_id": steam_id}
+    if user:
+        if user.library_sync_started_at is not None:
+            if _is_sync_stale(user, now):
+                user.library_sync_started_at = None
+                db.commit()
+                user = db.query(User).filter(User.steam_id == steam_id).with_for_update().first()
+            else:
+                return {"status": "syncing", "steam_id": steam_id}
 
-    if not user:
-        user = User(steam_id=steam_id)
+        if user.last_sync_at and not force:
+            n = _ensure_aware_utc(datetime.now(timezone.utc))
+            last = _ensure_aware_utc(user.last_sync_at)
+            if (n - last) < timedelta(minutes=5):
+                return {"status": "recently_synced", "steam_id": steam_id}
+
+        user.library_sync_started_at = datetime.now(timezone.utc)
+        user.library_sync_last_error = None
+    else:
+        user = User(
+            steam_id=steam_id,
+            library_sync_started_at=datetime.now(timezone.utc),
+            library_sync_last_error=None,
+        )
         db.add(user)
-        db.commit()
+
+    db.commit()
 
     background_tasks.add_task(_sync_library_bg, steam_id)
     return {"status": "syncing", "steam_id": steam_id}
 
 
 async def _sync_library_bg(steam_id: str) -> None:
+    from sqlalchemy.orm import joinedload
     from database import SessionLocal
     from api.steam import (
         fetch_owned_games, fetch_player_summary, fetch_achievements,
@@ -194,43 +294,102 @@ async def _sync_library_bg(steam_id: str) -> None:
         profile = await fetch_player_summary(steam_id)
         if not profile:
             logger.warning("Sync skipped: Steam profile not found for %s", steam_id)
+            _set_library_sync_error(
+                steam_id,
+                "Steam profile not found or private. Confirm STEAM_USER_ID matches your account and profile visibility.",
+            )
             return
 
         user = upsert_user(db, steam_id, profile)
         games_raw = await fetch_owned_games(steam_id)
 
         played = [g for g in games_raw if g.get("playtime_forever", 0) > 0]
-        unplayed = [g for g in games_raw if g.get("playtime_forever", 0) == 0]
+        played_ids = {g["appid"] for g in played}
+
+        # Owned games Steam reports as 0 playtime but we already have achievement rows:
+        # still refresh achievements (avoids wiping zeros in the unplayed pass).
+        for ug in (
+            db.query(UserGame)
+            .options(joinedload(UserGame.game))
+            .filter(UserGame.user_id == user.id)
+            .all()
+        ):
+            g = ug.game
+            if g is None or g.steam_appid is None:
+                continue
+            aid = g.steam_appid
+            if aid in played_ids:
+                continue
+            if (ug.achievement_unlocked or 0) > 0 or (ug.achievement_count or 0) > 0:
+                sg = next((x for x in games_raw if x["appid"] == aid), None)
+                if sg:
+                    played.append(sg)
+                    played_ids.add(aid)
+
+        unplayed = [
+            g
+            for g in games_raw
+            if g.get("playtime_forever", 0) == 0 and g["appid"] not in played_ids
+        ]
+
+        # Fetch achievements for every owned game. Steam often reports playtime_forever=0
+        # for titles you still have achievements on (offline play, alt clients, sync lag).
+        # Previously only "played" rows hit GetPlayerAchievements — unplayed never did.
+        games_for_achievements = played + unplayed
+        logger.info(
+            "Library sync: fetching achievements for %d owned games (%d with playtime>0, %d with 0)",
+            len(games_for_achievements),
+            len(played),
+            len(unplayed),
+        )
 
         ach_call_count = 0
-        for sg in played:
+        ach_fetched = 0
+        ach_skipped = 0
+        for sg in games_for_achievements:
             game = upsert_game(db, sg)
             if ach_call_count > 0 and ach_call_count % 10 == 0:
                 await asyncio.sleep(0.15)
             ach = await fetch_achievements(steam_id, sg["appid"])
             ach_call_count += 1
+            if ach is not None:
+                ach_fetched += 1
+            else:
+                ach_skipped += 1
             upsert_user_game(db, user, game, sg, ach)
 
-        empty_ach = {"total": 0, "unlocked": 0, "score": 0.0}
-        for sg in unplayed:
-            game = upsert_game(db, sg)
-            upsert_user_game(db, user, game, sg, empty_ach)
-
         user.last_sync_at = datetime.now(timezone.utc)
+        user.library_sync_last_error = None
         db.commit()
-        logger.info("Sync complete for %s — %d games", steam_id, len(games_raw))
+        logger.info(
+            "Sync complete for %s — %d games; achievement API: %d ok, %d skipped (fetches: %d)",
+            steam_id,
+            len(games_raw),
+            ach_fetched,
+            ach_skipped,
+            len(games_for_achievements),
+        )
 
         # Bust the stats cache so the next page load reflects fresh data
         from api.stats import _invalidate
         _invalidate(steam_id)
 
-        # Enrich unenriched games with IGDB metadata and HLTB times in-process
-        # (limited batches so it completes quickly without blocking the response)
-        await _enrich_batch(db)
+        try:
+            await _enrich_batch(db)
+        except Exception:
+            logger.exception("Post-sync enrichment failed (non-fatal)")
     except Exception:
         logger.exception("Sync failed for %s", steam_id)
+        _set_library_sync_error(
+            steam_id,
+            "Library sync failed. Check STEAM_API_KEY, Docker can reach the internet, and backend logs.",
+        )
     finally:
-        db.close()
+        try:
+            db.close()
+        except Exception:
+            pass
+        _clear_library_sync_flag(steam_id)
 
 
 async def _enrich_batch(db) -> None:

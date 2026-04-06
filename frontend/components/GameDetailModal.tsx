@@ -98,6 +98,13 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl">
+        {/*
+          Radix expects DialogDescription in the tree when Content mounts; keep it
+          first so aria-describedby resolves (avoids console warning).
+        */}
+        <DialogDescription className="sr-only">
+          Library details for {game.name}: playtime, achievements, status, and personal rating.
+        </DialogDescription>
         {/* Hero */}
         <div className="relative h-44 w-full overflow-hidden rounded-t-xl">
           {game.header_image ? (
