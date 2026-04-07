@@ -4,16 +4,12 @@ from fastapi import FastAPI, Depends, HTTPException, status, Security
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from contextlib import asynccontextmanager
-
-from database import engine
-from models import Base
 from config import get_settings
 from api import igdb, hltb, library, recommendations, users, llm_router, stats, chat_sessions, dataset, master_db, catalog, reviews, profile
 
 settings = get_settings()
 
-# Uvicorn configures access logs at INFO; app loggers (api.*, tasks.*) default to WARNING.
+# Uvicorn configures access logs at INFO; api.*, tasks.* default to WARNING.
 logging.getLogger("api").setLevel(logging.INFO)
 logging.getLogger("tasks").setLevel(logging.INFO)
 
@@ -29,17 +25,10 @@ def verify_api_key(credentials: HTTPAuthorizationCredentials = Security(security
     return credentials.credentials
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
-    yield
-
-
 app = FastAPI(
     title="NextGame API",
     version="1.0.0",
     description="Personal gaming companion — Steam library enrichment & recommendations",
-    lifespan=lifespan,
 )
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)  # compress responses ≥ 1 KB

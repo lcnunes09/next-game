@@ -1,8 +1,8 @@
 #!/bin/sh
 set -e
 
-# Ensure Alembic version table is in sync with whatever SQLAlchemy's create_all
-# may have already created, then run any pending migrations.
+# Align Alembic when the DB predates migrations, then apply pending revisions.
+# Schema is owned by Alembic only — do not use Base.metadata.create_all() in main.py.
 python - <<'EOF'
 import os, subprocess
 from sqlalchemy import create_engine, text
@@ -17,7 +17,7 @@ with engine.connect() as conn:
     av_exists = conn.execute(text("SELECT to_regclass('alembic_version')")).scalar()
 
     if av_exists is None:
-        print("No alembic_version table — stamping at 0001 (create_all already ran)")
+        print("No alembic_version table — stamping at 0001 (legacy DB bootstrap)")
         subprocess.run(["alembic", "stamp", "0001"], check=True)
     else:
         # Read current revision
