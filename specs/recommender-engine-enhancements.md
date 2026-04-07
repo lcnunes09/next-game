@@ -1,6 +1,6 @@
 # Spec: Smarter recommendations (backlog & Discover)
 
-> **Status**: `review`
+> **Status**: `evolving` — reconciled with shipped code 2026-04-07; open gaps below.
 > **Area**: `full-stack` (Settings + recommendations UX; backend ranking)
 > **Last updated**: 2026-04-07
 
@@ -14,7 +14,23 @@
 
 **Goal of this spec:** Agree on **what “better” means** for the product (player experience and trust), then ship improvements in **small steps** with a clear first milestone. Technical choices follow from those answers.
 
-**Related:** `specs/recommendations.md` (library backlog), `specs/recommendations-outside-library.md` (Discover).
+**Related:** `specs/recommendations.md` (library backlog), `specs/recommendations-outside-library.md` (Discover), `specs/enhanced-recommendations.md` (learned ranker, MMR, strength).
+
+---
+
+## 1b. Current implementation snapshot (2026-04-07)
+
+Use this as the source of truth for **what is already shipped** relative to this spec.
+
+| Area | Shipped behaviour | Spec gap (if any) |
+|------|-------------------|---------------------|
+| **Ranking** | Hybrid **content + learned (logistic ranker when `models/logistic_ranker_v1.pkl` exists) + novelty**, weights from `RankingConfig` (`recommender/hybrid.py`). TF-IDF / IGDB fallback unchanged when content model missing. | ALS still not blended into list scores (see `recommendations.md`). |
+| **Variety vs similarity** | **`UserProfile.exploration_preference`** (0–1) persisted; **Settings → Taste Profile** slider; drives **MMR** (`mmr_rerank`) after hybrid scoring for **library** and **Discover**. | Matches §5 “similar vs variety” — **done**. |
+| **Diversity badges** | **Familiar / New territory / Hidden gem** via semantic + genre/playtime/theme factors (`diversity.py`); **independent** of MMR λ (copy in Settings explains this). | Aligns with nice-to-have. |
+| **Match label** | UI still says **“Match”** / **“Match Score”** with explanatory tooltip (`RecommendationCard`). | §5 wanted **rename** — **not done**; still “honest” copy but same label. |
+| **Strength** | **`strength_score` + factor breakdown** on backlog + Discover API responses (`rec_strength.py`, `RecommendationCard`). Uncalibrated; copy notes future calibration. | Trust/clarity — **partially** addressed. |
+| **Hidden games** | **Candidates:** unplayed backlog query requires `hidden == false`. **Seeds:** `get_seed_game_ids()` does **not** filter `hidden` — a hidden but played game can still influence taste. | §2 / §5 “never influence taste” — **gap on seeds**. |
+| **Recency vs time spent** | Implicit taste uses **playtime-weighted** genre/theme signals in `build_user_profile_dict` / `calculate_implicit_score`; **no** separate Settings sliders for recency vs hours. | §2 “user-configurable levers” — **not done** (only exploration slider exists). |
 
 ---
 
@@ -22,19 +38,19 @@
 
 ### Must-have
 
-- [ ] **Trust:** Changes either improve clarity (what the score means) or perceived relevance—not only a number users cannot interpret.
-- [ ] **No surprises:** Library recommendations still come only from games you own but haven’t played (plus existing rules for paused/abandoned). Discover stays computed when you open it; wishlist behaviour stays as today unless explicitly changed here.
-- [ ] **One clear first release:** Ship **one** prioritized improvement (see §4) before stacking more.
-- [ ] **Taste controls in Settings:** How much **time spent** vs **recency** shapes recommendations must be **user-configurable** (not a single fixed formula). Defaults can be sensible; advanced users adjust.
-- [ ] **Hidden games:** Games the user has **hidden** must **not** influence inferred taste (seeds / profile).
-- [ ] **Heavy ranking work:** If a ranking step becomes noticeably slower, the UI must show **loading feedback** during refresh or recompute (no silent long waits).
+- [ ] **Trust:** Changes either improve clarity (what the score means) or perceived relevance—not only a number users cannot interpret. *(**Partial:** strength row + tooltips; match label still “Match %”.)*
+- [x] **No surprises:** Library recommendations still come only from games you own but haven’t played (plus existing rules for paused/abandoned). Discover stays computed when you open it; wishlist behaviour stays as today unless explicitly changed here.
+- [ ] **One clear first release:** Ship **one** prioritized improvement (see §4) before stacking more. *(Superseded in practice by incremental delivery; §1b tracks actual ship state.)*
+- [ ] **Taste controls in Settings:** How much **time spent** vs **recency** shapes recommendations must be **user-configurable** (not a single fixed formula). Defaults can be sensible; advanced users adjust. *(**Not done** — exploration/variety only.)*
+- [ ] **Hidden games:** Games the user has **hidden** must **not** influence inferred taste (seeds / profile). *(**Gap:** seeds can include hidden played games — fix in `get_seed_game_ids`.)*
+- [ ] **Heavy ranking work:** If a ranking step becomes noticeably slower, the UI must show **loading feedback** during refresh or recompute (no silent long waits). *(Verify per surface; refresh flows exist for recommendations.)*
 
 ### Nice-to-have (approved direction — implement in order after MVP)
 
-- [x] **Richer “what kind of game is this”:** Use more of the metadata we already store so matches aren’t only “same genre tag.”
-- [x] **Honest match label:** Rename or redefine the label so it doesn’t read like a guarantee (see §7).
-- [x] **Discover variety:** Avoid a long list of near-clones; prefer a spread when the user chooses variety over pure similarity (see §7).
-- [x] **Smarter list ordering (advanced):** Use richer text/metadata comparison, not only tags—**acceptable** even if refresh is heavier, as long as loading feedback is clear.
+- [x] **Richer “what kind of game is this”:** Use more of the metadata we already store so matches aren’t only “same genre tag.” *(Game embeddings, tags, sentiment, MMR, logistic features.)*
+- [ ] **Honest match label:** Rename or redefine the label so it doesn’t read like a guarantee (see §7). *(Tooltip improved; **label text** still “Match”.)*
+- [x] **Discover variety:** Avoid a long list of near-clones; prefer a spread when the user chooses variety over pure similarity (see §7). *(MMR + exploration preference.)*
+- [x] **Smarter list ordering (advanced):** Use richer text/metadata comparison, not only tags—**acceptable** even if refresh is heavier, as long as loading feedback is clear. *(Semantic diversity badges + embeddings path.)*
 - [ ] **Steam-only Discover:** **Not** requested. Surfacing non-Steam catalog titles with IGDB links remains acceptable.
 
 ### Out of scope (unless this spec is revised)
@@ -75,7 +91,7 @@ These are the answers captured from product review; they drive implementation.
 |---|---|
 | **Match label** | **Rename** (not keep “% match” without a new name). Final label + tooltip copy to be drafted when implementing. |
 | **Discover & non-Steam** | **Acceptable** for some games to only have an IGDB link; **no** Steam-only Discover requirement for now. |
-| **Similar vs variety** | User should control whether lists lean **more similar** or **more variety**. **Inventory (2026-04-07):** there is **no** existing Settings control in the app for this yet; implementation should **add** a control (e.g. under Settings → Recommendations or adjacent) and **wire it** into the ranking path for backlog and/or Discover as agreed in Phase 2+. |
+| **Similar vs variety** | User should control whether lists lean **more similar** or **more variety**. **Shipped (2026-04-07):** **Settings → Taste Profile → “Variety in lists”** (`exploration_preference` 0–100%) persists to **`UserProfile.exploration_preference`** and sets **MMR λ** in `recommender/hybrid.py` for **library** and **Discover** lists. Independent of per-card **diversity badges** (semantic), as documented in UI copy. |
 | **Recency vs time spent** | **Configurable** via Settings (see §2); see also the taste note above. |
 | **Hidden games** | **Never** influence taste inference. |
 | **Heavier ranking** | **Allowed**; **must** provide loading feedback for long operations. |
@@ -111,9 +127,10 @@ Phases stay **one milestone per PR** (repo convention).
 
 *For builders; product decisions live in §2–5.*
 
-- Today, backlog and Discover **ranking** use **metadata similarity**; **AI explanations** use retrieved reviews and are **not** the ranker. Product choice: ranking and explanation stay **independent** but both **reasonable** (§5).
-- Implementing **hidden games** exclusion may touch `UserGame.hidden` and seed selection in `recommender/hybrid.py` — confirm in code during implementation.
-- **Similarity vs variety:** not present in codebase at review time; new persistence (e.g. localStorage or `users` table) needs a small design note in the implementation PR.
+- **Ranking stack:** `recommender/hybrid.py` — TF-IDF content scores (or IGDB fallback), optional **logistic ranker** (`models/logistic_ranker_v1.pkl`), **novelty** term, then **MMR** with `exploration_preference`. Discover uses the same pipeline with catalog candidates. **ALS** is trained in some deployments but **not** fused into persisted `Recommendation.score` the way content/learned are — see `recommendations.md`.
+- **Explanations:** RAG + Ollama are **not** the ranker; §5 independence still holds.
+- **Hidden games:** **Candidates** respect `UserGame.hidden`; **seeds** do not yet — add `.filter(UserGame.hidden.is_(False))` (or equivalent) to seed queries in `get_seed_game_ids()` to close §2/§5.
+- **Recency vs playtime:** No dedicated Settings fields; implicit scoring lives in `recommender/features.py` (`calculate_implicit_score` and profile builders). A future PR would add user-visible weights without duplicating semantics silently.
 
 ---
 
@@ -124,3 +141,4 @@ Phases stay **one milestone per PR** (repo convention).
 | 2026-04-07 | Initial draft (developer-heavy). |
 | 2026-04-07 | Rewritten for product readability. |
 | 2026-04-07 | Owner notes integrated: configurable taste, rename match label, Discover/IGDB OK, variety vs similarity control, hidden games, loading, independent ranking vs AI, MVP = (a); §3 replaced with simple priority stack; §5 decision table; codebase note on missing variety setting. Status → `review`. |
+| 2026-04-07 | **Reevaluation:** Status → `evolving`. Added §1b implementation snapshot (MMR/exploration shipped, strength shipped, match label rename not shipped, hidden-seed gap, no recency/playtime Settings). Updated §2 checkboxes, §5 similar/variety row, §7 engineering notes. |

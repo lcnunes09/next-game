@@ -29,7 +29,7 @@ A user with hundreds of Steam games has no signal for what to play next from the
 ### Out of scope (this spec)
 - **Games outside the user's library** — handled by a separate feature; see `specs/recommendations-outside-library.md` (Discover).
 - Purchase flows or store checkout integration.
-- **Using ALS scores in the ranked list** — `recommender/als_model.py` may be trained during `retrain_models()`, but backlog ranking uses **content similarity only** (`recommend_content()`); `als_score` on persisted rows is currently **0.0**. A future enhancement may fuse or replace this; see `specs/recommender-engine-enhancements.md` (in `review`).
+- **Using ALS scores in the ranked list** — `recommender/als_model.py` may be trained during `retrain_models()`, but **hybrid ranking** uses **content + learned + novelty**, not ALS. `als_score` on persisted rows may remain **0.0** or legacy; see `recommender/hybrid.py`. A future enhancement may fuse ALS; see `specs/recommender-engine-enhancements.md` (`evolving`).
 
 **Related specs**
 - `specs/recommendations-outside-library.md` — Discover (catalog games not owned), wishlist, live discover API.
@@ -41,7 +41,7 @@ A user with hundreds of Steam games has no signal for what to play next from the
 | Decision | Option A | Option B | Chosen | Reason |
 |---|---|---|---|---|
 | Recommendation scope | Own backlog only | External catalog | A | Surfacing owned games is more actionable and privacy-friendly |
-| Similarity signal | TF-IDF on IGDB metadata | ALS collaborative filtering | A (TF-IDF) | Primary ranker is TF-IDF cosine similarity vs a mean taste vector from seeds. ALS is trained in some deployments but **not** blended into `score` today (see out of scope above). |
+| Similarity signal | TF-IDF on IGDB metadata | ALS + learned hybrid | **Hybrid** | **Content:** TF-IDF (`recommend_content`) vs seeds; **learned:** logistic ranker when `models/logistic_ranker_v1.pkl` exists; **novelty:** from game metadata. Combined with weights from `RankingConfig`. **ALS** may still be trained but is **not** blended into the hybrid score the way content/learned are — see `recommender/hybrid.py`. |
 | AI grounding | Base model knowledge | RAG from Steam reviews | RAG | Base model already knows games; RAG adds personalisation via taste-matched real player quotes |
 | Explanation trigger | Pre-generated at refresh | On-demand per card | Hybrid | Explanation is cached in `recommendations.explanation_text`; `?refresh=1` forces regeneration |
 | Enrichment timing | Blocking on sync | Background task | Background | Keeps sync fast; IGDB/HLTB enrichment runs as a FastAPI `BackgroundTask` |
@@ -113,3 +113,4 @@ A user with hundreds of Steam games has no signal for what to play next from the
 |---|---|
 | 2026-03-12 | Retroactively documented from implemented feature |
 | 2026-04-07 | Aligned with codebase: removed stale “no external discovery” out-of-scope; cross-linked Discover spec; documented that ALS is not used in backlog ranking; linked draft enhancements spec. |
+| 2026-04-07 | Architectural table: backlog ranking described as **hybrid** (content + learned logistic + novelty + MMR), not TF-IDF-only; ALS note updated. |

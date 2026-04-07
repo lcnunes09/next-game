@@ -1,8 +1,8 @@
 # Spec: Enhanced Game Recommendation System
 
-> **Status**: `in-progress`
+> **Status**: `in-progress` — Phases 0A–3 and **Phase 4 (backend + API + cards)** shipped; Phase 5+ open.
 > **Area**: `full-stack`
-> **Last updated**: 2026-03-14
+> **Last updated**: 2026-04-07
 
 ---
 
@@ -196,19 +196,22 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 
 ### Phase 4 — Recommendation Strength + Transparency
 
+**Status**: `done` (2026-04-07) — backend + API + UI; calibration still Phase 5.
+
 **Goal**: Show users why a game was recommended with transparent factor breakdown. Call it "recommendation strength" (uncalibrated) until Phase 5.
 
-**Changes**:
-- `backend/recommender/rec_strength.py` — new module for strength calculation with boost/penalty factors
-- `backend/schemas.py` — add `strength_score`, `strength_factors` to RecommendationRead
-- `backend/api/recommendations.py` — compute strength scores in response
-- `frontend/components/RecommendationCard.tsx` — add strength indicator, "Why this recommendation?" expandable section
-- `frontend/components/StrengthTooltip.tsx` — new component showing factor breakdown
+**Changes** (as implemented):
+- `backend/recommender/rec_strength.py` — strength calculation with boost/penalty factors ✅
+- `backend/schemas.py` — `strength_score`, `strength_factors` on `RecommendationRead` / discover reads ✅
+- `backend/api/recommendations.py` — `calculate_strength_score` for **library** `GET /{steam_id}` and **Discover** `GET /{steam_id}/discover` ✅ (questionnaire/sentiment TODOs remain in API)
+- `frontend/components/RecommendationCard.tsx` — **Strength** row with `InfoTooltip`, factor list, uncalibrated notice ✅
+- `frontend/components/DiscoverCard.tsx` — parallel strength UX for Discover ✅
+- *Original plan named `StrengthTooltip.tsx`* — implemented **inline** in cards instead of a separate file.
 
 **Test plan**:
-- Unit: strength calculation, factor extraction, boost/penalty logic
-- Integration: strength scores in recommendation API response
-- E2E: verify strength indicator and factor breakdown render correctly, calibration notice shows
+- Unit: `tests/unit/recommender/test_rec_strength.py` ✅
+- Integration: strength fields on recommendation responses ✅
+- E2E: optional; cards render strength when API provides scores
 
 **Migration**: No
 
@@ -268,3 +271,4 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 | Date | Change | Author |
 |---|---|---|
 | 2026-03-14 | Initial draft based on multi-round feedback and constraint analysis | AI Agent |
+| 2026-04-07 | Reevaluation: Phase 4 marked **done** (rec_strength, API enrichment, RecommendationCard/DiscoverCard). Header status clarified. Cross-link: product-facing gaps (match label rename, hidden seeds) live in `recommender-engine-enhancements.md` §1b. | — |
