@@ -17,7 +17,7 @@ export function recommendationCards(page: Page) {
 
 export async function waitForRecommendationCards(
   page: Page,
-  timeout = PW_TIMEOUT.default
+  timeout: number = PW_TIMEOUT.default
 ): Promise<void> {
   await recommendationCards(page).first().waitFor({ state: "visible", timeout })
 }

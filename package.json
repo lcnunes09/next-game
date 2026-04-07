@@ -2,7 +2,7 @@
   "name": "next-game",
   "private": true,
   "scripts": {
-    "postinstall": "patch-package",
+    "postinstall": "patch-package && node scripts/link-frontend-hoisted-deps.mjs",
     "prepare": "husky",
     "lint": "npm run lint --workspace=frontend",
     "typecheck": "npm run typecheck --workspace=frontend",
