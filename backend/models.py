@@ -28,6 +28,7 @@ class User(Base):
     recommendations = relationship("Recommendation", back_populates="user", cascade="all, delete-orphan")
     chat_sessions = relationship("ChatSession", back_populates="user", cascade="all, delete-orphan")
     wishlist = relationship("UserWishlist", back_populates="user", cascade="all, delete-orphan")
+    profile = relationship("UserProfile", back_populates="user", uselist=False, cascade="all, delete-orphan")
 
 
 class Game(Base):
@@ -63,6 +64,16 @@ class Game(Base):
     # Enrichment timestamps
     igdb_enriched_at = Column(DateTime, nullable=True)
     hltb_enriched_at = Column(DateTime, nullable=True)
+
+    # Enhanced features for recommendation system (Phase 0A)
+    steam_tags = Column(ARRAY(String), nullable=True)
+    popularity_score = Column(Float, nullable=True)
+    review_sentiment_score = Column(Float, nullable=True)
+    
+    # Semantic embeddings for similarity matching (Phase 3.5)
+    metadata_embedding = Column(LargeBinary, nullable=True)  # 384-dim float32 vector
+    metadata_embedding_version = Column(String(20), nullable=True)  # e.g., "v1_minilm"
+    metadata_embedded_at = Column(DateTime, nullable=True)
 
     user_games = relationship("UserGame", back_populates="game")
     recommendations = relationship("Recommendation", back_populates="game")
@@ -159,6 +170,10 @@ class Recommendation(Base):
     score = Column(Float, default=0.0)
     als_score = Column(Float, default=0.0)
     content_score = Column(Float, default=0.0)
+    learned_score = Column(Float, nullable=True)
+    using_learned_ranker = Column(Boolean, default=False)
+    diversity_badge = Column(String(50), nullable=True)
+    diversity_score = Column(Float, nullable=True)  # Semantic similarity score (0-1)
     explanation_text = Column(Text, nullable=True)
     generated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
@@ -185,3 +200,194 @@ class UserWishlist(Base):
 
     user = relationship("User", back_populates="wishlist")
     game = relationship("Game", back_populates="wishlist")
+
+
+class RecommendationDelivered(Base):
+    """
+    Backend returned item in ranked list (API response).
+    Semantic: recommendation was computed and sent to frontend.
+    """
+    __tablename__ = "recommendation_delivered"
+    __table_args__ = (
+        Index("ix_rec_delivered_user_id", "user_id"),
+        Index("ix_rec_delivered_batch_id", "recommendation_batch_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    game_id = Column(Integer, ForeignKey("games.id"), nullable=False)
+    rank_position = Column(Integer, nullable=False)
+    recommendation_batch_id = Column(String(64), nullable=False, index=True)
+    model_version = Column(String(32), nullable=False)
+    ranking_config_version = Column(String(32), nullable=False)
+    delivered_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    user = relationship("User")
+    game = relationship("Game")
+
+
+class RecommendationViewed(Base):
+    """
+    Frontend confirmed viewport visibility threshold met (≥500ms).
+    Semantic: user actually saw this recommendation card.
+    Logged once per delivered item to prevent scroll jitter duplicates.
+    """
+    __tablename__ = "recommendation_viewed"
+    __table_args__ = (
+        UniqueConstraint("delivered_id", name="uq_rec_viewed_delivered"),
+        Index("ix_rec_viewed_delivered_id", "delivered_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    delivered_id = Column(Integer, ForeignKey("recommendation_delivered.id"), nullable=False)
+    viewed_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    delivered = relationship("RecommendationDelivered")
+
+
+class RecommendationInteracted(Base):
+    """
+    User took action on a recommendation.
+    Interaction types: click (opened details), dismiss (not interested), save (wishlist).
+    """
+    __tablename__ = "recommendation_interacted"
+    __table_args__ = (
+        Index("ix_rec_interacted_delivered_id", "delivered_id"),
+        Index("ix_rec_interacted_type", "interaction_type"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    delivered_id = Column(Integer, ForeignKey("recommendation_delivered.id"), nullable=False)
+    interaction_type = Column(String(20), nullable=False)
+    interacted_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    delivered = relationship("RecommendationDelivered")
+
+
+class UserProfile(Base):
+    """
+    User taste profile and preferences (Phase 1).
+    Stores questionnaire responses as raw JSON and optional taste description.
+    """
+    __tablename__ = "user_profile"
+    __table_args__ = (
+        Index("ix_user_profile_user_id", "user_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, unique=True)
+    questionnaire_responses = Column(Text, nullable=True)
+    taste_description = Column(Text, nullable=True)
+    questionnaire_completed_at = Column(DateTime, nullable=True)
+    exploration_preference = Column(Float, default=0.5, nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    user = relationship("User", back_populates="profile")
+
+
+class UserReview(Base):
+    """
+    User-written reviews for games (Phase 1).
+    Explicit feedback for recommendation learning.
+    """
+    __tablename__ = "user_review"
+    __table_args__ = (
+        UniqueConstraint("user_id", "game_id", name="uq_user_review"),
+        Index("ix_user_review_user_id", "user_id"),
+        Index("ix_user_review_game_id", "game_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    game_id = Column(Integer, ForeignKey("games.id"), nullable=False)
+    review_text = Column(Text, nullable=False)
+    rating = Column(Integer, nullable=True)
+    would_recommend = Column(Boolean, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    user = relationship("User")
+    game = relationship("Game")
+
+
+class UserGameFeedback(Base):
+    """
+    Explicit feedback on recommended games (Phase 1).
+    Thumbs up/down, dismissals, saves for learning.
+    """
+    __tablename__ = "user_game_feedback"
+    __table_args__ = (
+        UniqueConstraint("user_id", "game_id", name="uq_user_game_feedback"),
+        Index("ix_user_game_feedback_user_id", "user_id"),
+        Index("ix_user_game_feedback_game_id", "game_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    game_id = Column(Integer, ForeignKey("games.id"), nullable=False)
+    feedback_type = Column(String(20), nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    user = relationship("User")
+    game = relationship("Game")
+
+
+class RecommendationFeedback(Base):
+    """
+    Explicit user feedback on recommendations (Phase 0A-v2).
+    Like/Dislike signals for learning what types of recommendations work.
+    Replaces passive viewport tracking with intentional user actions.
+    """
+    __tablename__ = "recommendation_feedback"
+    __table_args__ = (
+        UniqueConstraint("user_id", "game_id", name="uq_user_game_rec_feedback"),
+        Index("ix_rec_feedback_user_game", "user_id", "game_id"),
+        Index("ix_rec_feedback_type", "feedback_type"),
+        Index("ix_rec_feedback_removed", "removed_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    game_id = Column(Integer, ForeignKey("games.id"), nullable=False)
+    recommendation_id = Column(Integer, ForeignKey("recommendations.id"), nullable=True)
+    
+    feedback_type = Column(String(20), nullable=False)  # 'like' | 'dislike'
+    
+    # Context for analysis
+    model_version = Column(String(50), nullable=True)
+    rank_position = Column(Integer, nullable=True)
+    
+    # Soft delete (allows undo)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    removed_at = Column(DateTime, nullable=True)
+    
+    # Relationships
+    user = relationship("User")
+    game = relationship("Game")
+    recommendation = relationship("Recommendation")
+
+
+class RankingConfig(Base):
+    """
+    Versioned ranking weight configurations (Phase 2).
+    Allows A/B testing and rollback of ranking parameters.
+    """
+    __tablename__ = "ranking_config"
+    __table_args__ = (
+        Index("ix_ranking_config_is_active", "is_active"),
+        Index("ix_ranking_config_created_at", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    version = Column(String(32), nullable=False, unique=True)
+    content_weight = Column(Float, nullable=False)
+    learned_weight = Column(Float, nullable=False)
+    novelty_weight = Column(Float, nullable=False)
+    is_active = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_by = Column(String(64), nullable=True)
+    notes = Column(Text, nullable=True)
+
+    def __repr__(self):
+        return f"<RankingConfig(version={self.version}, active={self.is_active})>"

@@ -6,12 +6,19 @@
  * 1. Generating a real JWT with the test AUTH_SECRET
  * 2. Setting it as the ng_session cookie before navigating
  *
- * This is the accepted pattern for testing apps with external OAuth providers.
+ * AUTH_SECRET and BASE_URL must be set in .env (loaded by playwright.config.ts).
  */
 import { BrowserContext, Page } from "@playwright/test"
 import { SignJWT } from "jose"
+import { getCookieDomain } from "../../helpers/base-url"
 
-const AUTH_SECRET = process.env.AUTH_SECRET ?? "test-auth-secret-must-be-32-chars!!"
+function getAuthSecret(): string {
+  const secret = process.env.AUTH_SECRET
+  if (!secret) {
+    throw new Error("AUTH_SECRET is required for E2E. Set it in .env.")
+  }
+  return secret
+}
 
 export interface TestSession {
   steamId: string
@@ -20,7 +27,7 @@ export interface TestSession {
 }
 
 export async function createTestJWT(session: TestSession): Promise<string> {
-  const secret = new TextEncoder().encode(AUTH_SECRET)
+  const secret = new TextEncoder().encode(getAuthSecret())
   return new SignJWT(session as unknown as Record<string, unknown>)
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
@@ -41,7 +48,7 @@ export async function loginAsTestUser(
     {
       name: "ng_session",
       value: token,
-      domain: "localhost",
+      domain: getCookieDomain(),
       path: "/",
       httpOnly: true,
       secure: false,

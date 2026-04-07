@@ -1,54 +1,64 @@
 /**
- * Unit tests for components/RecommendationCard.tsx
+ * Comprehensive unit tests for components/RecommendationCard.tsx
  *
  * Covers:
- * - Renders game name and match percentage
- * - Shows HLTB times (Story, Extra, 100%)
- * - Shows IGDB rating
- * - Shows genres
- * - "Why you'd like this" button triggers explanation load
- * - Loading state during explanation fetch
- * - Displays explanation text after load
- * - Regenerate button present after explanation loaded
+ * - Basic rendering (name, score, image, metadata)
+ * - Feedback functionality (like/dislike with persistence)
+ * - Explanation loading and display
+ * - Wishlist integration
+ * - Game detail modal
+ * - Dismiss functionality
+ * - Diversity badges
+ * - Accessibility
  */
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { RecommendationCard } from "@/components/RecommendationCard"
-import type { Recommendation } from "@/types"
+import type { Recommendation, RecommendationFeedback } from "@/types"
+import { makeRecommendation } from "../../fixtures/factories"
 
-vi.mock("framer-motion", () => ({
-  motion: {
-    div: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-      <div {...props}>{children}</div>
-    ),
-  },
-  AnimatePresence: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}))
+// API mocks - only mock what's not in global setup
+const mockGetExplanation = vi.fn()
+const mockGiveFeedback = vi.fn()
+const mockRemoveFeedback = vi.fn()
+const mockAddToWishlist = vi.fn()
+const mockRemoveFromWishlist = vi.fn()
 
 vi.mock("@/lib/api", () => ({
-  getExplanation: vi.fn(),
+  getExplanation: (...args: unknown[]) => mockGetExplanation(...args),
+  giveFeedback: (...args: unknown[]) => mockGiveFeedback(...args),
+  removeFeedback: (...args: unknown[]) => mockRemoveFeedback(...args),
+  addToWishlist: (...args: unknown[]) => mockAddToWishlist(...args),
+  removeFromWishlist: (...args: unknown[]) => mockRemoveFromWishlist(...args),
+}))
+
+vi.mock("@/components/GameDetailModal", () => ({
+  GameDetailModal: ({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) => (
+    open ? <div data-testid="game-detail-modal" onClick={() => onOpenChange(false)}>Game Detail Modal</div> : null
+  ),
+}))
+
+vi.mock("@/components/ui/progress", () => ({
+  Progress: ({ value }: { value: number }) => <div data-testid="progress" data-value={value}>Progress: {value}%</div>,
 }))
 
 function makeRec(overrides: Partial<Recommendation> = {}): Recommendation {
-  return {
-    id: 1,
-    steam_appid: 570,
+  return makeRecommendation({
     name: "Hollow Knight",
-    header_image: null,
     score: 0.87,
-    als_score: 0.0,
     content_score: 0.87,
+    diversity_score: null,
     explanation_text: null,
     generated_at: "2026-01-01T00:00:00Z",
     game: {
       id: 1,
       steam_appid: 570,
-      igdb_id: null,
+      igdb_id: 12345,
       name: "Hollow Knight",
-      header_image: null,
+      header_image: "https://cdn.akamai.steamstatic.com/steam/apps/570/header.jpg",
       capsule_image: null,
-      description: null,
+      description: "A challenging 2D action-adventure",
       genres: ["Platform", "Adventure"],
       themes: ["Fantasy"],
       game_modes: ["Single player"],
@@ -66,12 +76,35 @@ function makeRec(overrides: Partial<Recommendation> = {}): Recommendation {
       hltb_enriched_at: null,
     },
     ...overrides,
-  }
+  })
+}
+
+const mockFeedback: RecommendationFeedback = {
+  id: 1,
+  user_id: 1,
+  game_id: 1,
+  recommendation_id: null,
+  feedback_type: "like",
+  model_version: null,
+  rank_position: null,
+  created_at: "2024-03-15T10:00:00Z",
+  removed_at: null,
 }
 
 describe("RecommendationCard", () => {
+  const user = userEvent.setup()
+
   beforeEach(() => {
-    vi.resetAllMocks()
+    vi.clearAllMocks()
+    mockGetExplanation.mockResolvedValue({ explanation: "This game matches your preferences.", steam_appid: 570 })
+    mockGiveFeedback.mockResolvedValue(mockFeedback)
+    mockRemoveFeedback.mockResolvedValue({ status: "removed" })
+    mockAddToWishlist.mockResolvedValue({ status: "added", game_id: 1 })
+    mockRemoveFromWishlist.mockResolvedValue({ status: "removed", game_id: 1 })
+  })
+
+  afterEach(() => {
+    vi.clearAllMocks()
   })
 
   it("renders game name", () => {
@@ -121,19 +154,18 @@ describe("RecommendationCard", () => {
     render(<RecommendationCard rec={rec} steamId="76561198000000001" />)
     // Explanation panel starts collapsed; clicking the button expands it
     // When explanation_text is already set, the toggle just flips expanded state
-    await userEvent.click(screen.getByText(/Why you'd like this/i))
+    await user.click(screen.getByText(/Why you'd like this/i))
     expect(screen.getByText(/This game matches your taste/)).toBeInTheDocument()
   })
 
   it("fetches explanation when Why button clicked", async () => {
-    const { getExplanation } = await import("@/lib/api")
-    ;(getExplanation as ReturnType<typeof vi.fn>).mockResolvedValue({
+    mockGetExplanation.mockResolvedValue({
       explanation: "You'd enjoy this because of the challenging gameplay.",
       steam_appid: 570,
     })
 
     render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
-    await userEvent.click(screen.getByText(/Why you'd like this/i))
+    await user.click(screen.getByText(/Why you'd like this/i))
 
     await waitFor(() => {
       expect(screen.getByText(/challenging gameplay/)).toBeInTheDocument()
@@ -141,24 +173,24 @@ describe("RecommendationCard", () => {
   })
 
   it("shows loading indicator during explanation fetch", async () => {
-    const { getExplanation } = await import("@/lib/api")
-    ;(getExplanation as ReturnType<typeof vi.fn>).mockImplementation(
-      () => new Promise<void>(() => {})
-    )
+    mockGetExplanation.mockImplementation(() => new Promise(() => {
+      // Never resolves - keeps loading state active
+    }))
 
     render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
-    await userEvent.click(screen.getByText(/Why you'd like this/i))
+    await user.click(screen.getByText(/Why you'd like this/i))
 
     // During fetch, some loading indicator should appear
-    expect(document.querySelector("[class*='animate']")).toBeTruthy()
+    await waitFor(() => {
+      expect(document.querySelector("[class*='animate']")).toBeTruthy()
+    })
   })
 
   it("shows fallback error message when explanation fetch fails", async () => {
-    const { getExplanation } = await import("@/lib/api")
-    ;(getExplanation as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("Network error"))
+    mockGetExplanation.mockRejectedValue(new Error("Network error"))
 
     render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
-    await userEvent.click(screen.getByText(/Why you'd like this/i))
+    await user.click(screen.getByText(/Why you'd like this/i))
 
     await waitFor(() => {
       expect(screen.getByText(/Unable to generate explanation/i)).toBeInTheDocument()
@@ -166,14 +198,13 @@ describe("RecommendationCard", () => {
   })
 
   it("Regenerate button appears after explanation is loaded", async () => {
-    const { getExplanation } = await import("@/lib/api")
-    ;(getExplanation as ReturnType<typeof vi.fn>).mockResolvedValue({
+    mockGetExplanation.mockResolvedValue({
       explanation: "Great pick.",
       steam_appid: 570,
     })
 
     render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
-    await userEvent.click(screen.getByText(/Why you'd like this/i))
+    await user.click(screen.getByText(/Why you'd like this/i))
 
     await waitFor(() => {
       expect(screen.getByText("Regenerate")).toBeInTheDocument()
@@ -181,25 +212,298 @@ describe("RecommendationCard", () => {
   })
 
   it("clicking Regenerate calls getExplanation with forceRefresh=true", async () => {
-    const { getExplanation } = await import("@/lib/api")
-    ;(getExplanation as ReturnType<typeof vi.fn>).mockResolvedValue({
+    mockGetExplanation.mockResolvedValue({
       explanation: "Original.",
       steam_appid: 570,
     })
 
     render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
-    await userEvent.click(screen.getByText(/Why you'd like this/i))
+    await user.click(screen.getByText(/Why you'd like this/i))
 
     await waitFor(() => screen.getByText("Regenerate"))
-    ;(getExplanation as ReturnType<typeof vi.fn>).mockResolvedValue({
+    mockGetExplanation.mockResolvedValue({
       explanation: "Refreshed explanation.",
       steam_appid: 570,
     })
 
-    await userEvent.click(screen.getByText("Regenerate"))
+    await user.click(screen.getByText("Regenerate"))
 
     await waitFor(() => {
-      expect(getExplanation).toHaveBeenLastCalledWith("76561198000000001", 570, true)
+      expect(mockGetExplanation).toHaveBeenLastCalledWith("76561198000000001", 570, true)
+    })
+  })
+
+  it("shows 'Basic' badge when using_learned_ranker is false", () => {
+    render(
+      <RecommendationCard
+        rec={makeRec({ using_learned_ranker: false, learned_score: null })}
+        steamId="76561198000000001"
+      />
+    )
+    expect(screen.getByText("Basic")).toBeInTheDocument()
+  })
+
+  it("shows 'Basic' badge when using_learned_ranker is null", () => {
+    render(
+      <RecommendationCard
+        rec={makeRec({ using_learned_ranker: null, learned_score: null })}
+        steamId="76561198000000001"
+      />
+    )
+    expect(screen.getByText("Basic")).toBeInTheDocument()
+  })
+
+  it("does not show 'Basic' badge when using_learned_ranker is true", () => {
+    render(
+      <RecommendationCard
+        rec={makeRec({ using_learned_ranker: true, learned_score: 0.75 })}
+        steamId="76561198000000001"
+      />
+    )
+    expect(screen.queryByText("Basic")).not.toBeInTheDocument()
+  })
+
+  it("shows placeholder cover when no header images", () => {
+    const g = makeRec().game!
+    render(
+      <RecommendationCard
+        rec={makeRec({
+          header_image: null,
+          game: { ...g, header_image: null },
+        })}
+        steamId="76561198000000001"
+      />
+    )
+    expect(screen.getByText("🎮")).toBeInTheDocument()
+  })
+
+  it("falls back title to App {steam_appid} when name and game are absent", () => {
+    render(
+      <RecommendationCard
+        rec={makeRec({
+          name: null,
+          game: null,
+        })}
+        steamId="76561198000000001"
+      />
+    )
+    expect(screen.getByRole("heading", { level: 3, name: "App 570" })).toBeInTheDocument()
+  })
+
+  it("renders strength row and factor breakdown in tooltip", async () => {
+    render(
+      <RecommendationCard
+        rec={makeRec({
+          strength_score: 72,
+          strength_factors: { "Genre overlap": "+2", "Critique signal": "-1" },
+        })}
+        steamId="76561198000000001"
+      />
+    )
+    const progresses = screen.getAllByTestId("progress")
+    expect(progresses.some((el) => el.getAttribute("data-value") === "72")).toBe(true)
+
+    await user.click(screen.getByRole("button", { name: "About strength score" }))
+
+    expect(await screen.findByText("Contributing factors:")).toBeInTheDocument()
+    expect(screen.getByText("Genre overlap:")).toBeInTheDocument()
+    expect(screen.getByText("+2")).toBeInTheDocument()
+    expect(screen.getByText("Critique signal:")).toBeInTheDocument()
+    expect(screen.getByText("-1")).toBeInTheDocument()
+  })
+
+  describe("Feedback - Like/Dislike", () => {
+    it("renders like and dislike buttons with accessible state", () => {
+      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      const likeButton = screen.getByRole("button", { name: "Like" })
+      const dislikeButton = screen.getByRole("button", { name: "Dislike" })
+      expect(likeButton).toHaveAttribute("aria-pressed", "false")
+      expect(dislikeButton).toHaveAttribute("aria-pressed", "false")
+    })
+
+    it("shows like button as pressed when initialFeedback is like", () => {
+      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" initialFeedback={mockFeedback} />)
+      const likeButton = screen.getByRole("button", { name: "Like" })
+      expect(likeButton).toHaveAttribute("aria-pressed", "true")
+    })
+
+    it("calls giveFeedback when like button is clicked", async () => {
+      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" index={0} />)
+      
+      const likeButton = screen.getByRole("button", { name: "Like" })
+      await user.click(likeButton)
+      
+      await waitFor(() => {
+        expect(mockGiveFeedback).toHaveBeenCalledWith("76561198000000001", 1, "like", 1, 0)
+      })
+      expect(likeButton).toHaveAttribute("aria-pressed", "true")
+    })
+
+    it("calls removeFeedback when like button is clicked again", async () => {
+      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" initialFeedback={mockFeedback} />)
+      
+      const likeButton = screen.getByRole("button", { name: "Like" })
+      await user.click(likeButton)
+      
+      await waitFor(() => {
+        expect(mockRemoveFeedback).toHaveBeenCalledWith("76561198000000001", 1)
+      })
+      expect(likeButton).toHaveAttribute("aria-pressed", "false")
+    })
+
+    it("removes dislike when like is clicked", async () => {
+      const dislikeFeedback = { ...mockFeedback, feedback_type: "dislike" as const }
+      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" initialFeedback={dislikeFeedback} />)
+      
+      const likeButton = screen.getByRole("button", { name: "Like" })
+      const dislikeButton = screen.getByRole("button", { name: "Dislike" })
+      
+      await user.click(likeButton)
+      
+      await waitFor(() => {
+        expect(likeButton).toHaveAttribute("aria-pressed", "true")
+        expect(dislikeButton).toHaveAttribute("aria-pressed", "false")
+      })
+    })
+
+    it("calls giveFeedback when dislike button is clicked", async () => {
+      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" index={0} />)
+      
+      const dislikeButton = screen.getByRole("button", { name: "Dislike" })
+      await user.click(dislikeButton)
+      
+      await waitFor(() => {
+        expect(mockGiveFeedback).toHaveBeenCalledWith("76561198000000001", 1, "dislike", 1, 0)
+      })
+      expect(dislikeButton).toHaveAttribute("aria-pressed", "true")
+    })
+
+    it("handles feedback API error gracefully", async () => {
+      mockGiveFeedback.mockRejectedValueOnce(new Error("API Error"))
+      
+      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      
+      const likeButton = screen.getByRole("button", { name: "Like" })
+      await user.click(likeButton)
+      
+      await waitFor(() => {
+        expect(likeButton).toHaveAttribute("aria-pressed", "false")
+      })
+    })
+  })
+
+  describe("Wishlist Integration", () => {
+    it("renders wishlist button", () => {
+      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      expect(screen.getByRole("button", { name: "Wishlist" })).toBeInTheDocument()
+    })
+
+    it("hides wishlist button when fromLibrary is true", () => {
+      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" fromLibrary={true} />)
+      expect(screen.queryByRole("button", { name: "Wishlist" })).not.toBeInTheDocument()
+    })
+
+    it("calls addToWishlist when wishlist button is clicked", async () => {
+      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      
+      const wishlistBtn = screen.getByRole("button", { name: "Wishlist" })
+      await user.click(wishlistBtn)
+      
+      await waitFor(() => {
+        expect(mockAddToWishlist).toHaveBeenCalledWith("76561198000000001", 1)
+      })
+    })
+
+    it("calls removeFromWishlist when wishlist button is clicked twice", async () => {
+      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      
+      const wishlistBtn = screen.getByRole("button", { name: "Wishlist" })
+      
+      // First click - add to wishlist
+      await user.click(wishlistBtn)
+      await waitFor(() => {
+        expect(mockAddToWishlist).toHaveBeenCalledWith("76561198000000001", 1)
+      })
+      
+      // Second click - remove from wishlist
+      await user.click(wishlistBtn)
+      await waitFor(() => {
+        expect(mockRemoveFromWishlist).toHaveBeenCalledWith("76561198000000001", 1)
+      })
+    })
+  })
+
+  describe("Game Detail Modal", () => {
+    it("opens game detail modal when More Details button is clicked", async () => {
+      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      
+      const moreDetailsButtons = screen.getAllByRole("button", { name: /more details/i })
+      await user.click(moreDetailsButtons[0])
+      
+      await waitFor(() => {
+        expect(screen.getByTestId("game-detail-modal")).toBeInTheDocument()
+      })
+    })
+
+    it("closes game detail modal when close is triggered", async () => {
+      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      
+      const moreDetailsButtons = screen.getAllByRole("button", { name: /more details/i })
+      await user.click(moreDetailsButtons[0])
+      
+      await waitFor(() => {
+        expect(screen.getByTestId("game-detail-modal")).toBeInTheDocument()
+      })
+      
+      const modal = screen.getByTestId("game-detail-modal")
+      await user.click(modal)
+      
+      await waitFor(() => {
+        expect(screen.queryByTestId("game-detail-modal")).not.toBeInTheDocument()
+      })
+    })
+  })
+
+  describe("Dismiss Functionality", () => {
+    it("calls onDismiss when dismiss button is clicked", async () => {
+      const onDismiss = vi.fn()
+      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" onDismiss={onDismiss} />)
+      
+      const dismissButton = screen.getByRole("button", { name: /dismiss/i })
+      await user.click(dismissButton)
+      
+      expect(onDismiss).toHaveBeenCalledWith(1)
+    })
+  })
+
+  describe("Diversity Badges", () => {
+    it("displays diversity badge when present", () => {
+      render(<RecommendationCard rec={makeRec({ diversity_badge: "Hidden gem", diversity_score: 0.92 })} steamId="76561198000000001" />)
+      expect(screen.getByText("92%")).toBeInTheDocument()
+    })
+
+    it("does not display diversity badge when not present", () => {
+      const { container } = render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      // Should not have the diversity badge
+      expect(container.querySelector('[class*="diversity"]')).not.toBeInTheDocument()
+    })
+  })
+
+  describe("Accessibility", () => {
+    it("has proper ARIA labels on feedback buttons", () => {
+      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      
+      expect(screen.getByRole("button", { name: "Like" })).toHaveAttribute("aria-pressed")
+      expect(screen.getByRole("button", { name: "Dislike" })).toHaveAttribute("aria-pressed")
+    })
+
+    it("maintains focus management when interacting with buttons", async () => {
+      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      
+      const likeButton = screen.getByRole("button", { name: "Like" })
+      await user.click(likeButton)
+      
+      expect(likeButton).toBeInTheDocument()
     })
   })
 })

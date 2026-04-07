@@ -143,8 +143,7 @@ def parse_igdb_data(igdb_data: dict) -> dict:
     release_ts = igdb_data.get("first_release_date")
     release_year = None
     if release_ts:
-        from datetime import datetime
-        release_year = datetime.utcfromtimestamp(release_ts).year
+        release_year = datetime.fromtimestamp(release_ts, tz=timezone.utc).year
 
     # Extract age ratings
     age_ratings = []

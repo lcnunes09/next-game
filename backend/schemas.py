@@ -43,6 +43,7 @@ class GameRead(GameBase):
     hltb_main: Optional[float] = None
     hltb_extra: Optional[float] = None
     hltb_completionist: Optional[float] = None
+    hltb_enriched_at: Optional[datetime] = None
 
 
 # ── UserGame ──────────────────────────────────────────────────
@@ -79,12 +80,19 @@ class UserGameRead(BaseModel):
 class RecommendationRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    game_id: int
     steam_appid: int
     name: Optional[str] = None
     header_image: Optional[str] = None
     score: float = 0.0
     als_score: float = 0.0
     content_score: float = 0.0
+    learned_score: Optional[float] = None
+    using_learned_ranker: Optional[bool] = None
+    diversity_badge: Optional[str] = None
+    diversity_score: Optional[float] = None  # Semantic similarity score (0-1)
+    strength_score: Optional[float] = None  # Uncalibrated recommendation strength (0-100)
+    strength_factors: Optional[dict[str, str]] = None  # Human-readable factor breakdown
     explanation_text: Optional[str] = None
     generated_at: datetime
     game: Optional[GameRead] = None
@@ -100,6 +108,12 @@ class DiscoverItemRead(BaseModel):
     score: float = 0.0
     als_score: float = 0.0
     content_score: float = 0.0
+    learned_score: Optional[float] = None
+    using_learned_ranker: Optional[bool] = None
+    diversity_badge: Optional[str] = None
+    strength_score: Optional[float] = None  # Uncalibrated recommendation strength (0-100)
+    strength_factors: Optional[dict[str, str]] = None  # Human-readable factor breakdown
+    diversity_score: Optional[float] = None  # Semantic similarity score (0-1)
     game: Optional[GameRead] = None
 
 
@@ -163,3 +177,162 @@ class ChatResponse(BaseModel):
 
 class ExplainRequest(BaseModel):
     steam_appid: int
+
+
+# ── Tracking Events (Phase 0A) ────────────────────────────────────
+
+class RecommendationDeliveredCreate(BaseModel):
+    user_id: int
+    game_id: int
+    rank_position: int
+    recommendation_batch_id: str
+    model_version: str
+    ranking_config_version: str
+
+class RecommendationDeliveredRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    user_id: int
+    game_id: int
+    rank_position: int
+    recommendation_batch_id: str
+    model_version: str
+    ranking_config_version: str
+    delivered_at: datetime
+
+class RecommendationViewedCreate(BaseModel):
+    delivered_id: int
+
+class RecommendationViewedRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    delivered_id: int
+    viewed_at: datetime
+
+class RecommendationInteractedCreate(BaseModel):
+    delivered_id: int
+    interaction_type: str
+
+class RecommendationInteractedRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    delivered_id: int
+    interaction_type: str
+    interacted_at: datetime
+
+
+# ── User Preferences (Phase 1) ────────────────────────────────────
+
+class UserProfileCreate(BaseModel):
+    questionnaire_responses: Optional[str] = None
+    taste_description: Optional[str] = None
+
+class UserProfileUpdate(BaseModel):
+    questionnaire_responses: Optional[str] = None
+    taste_description: Optional[str] = None
+    exploration_preference: Optional[float] = None
+
+class UserProfileRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    user_id: int
+    questionnaire_responses: Optional[str] = None
+    taste_description: Optional[str] = None
+    questionnaire_completed_at: Optional[datetime] = None
+    exploration_preference: float = 0.5
+    created_at: datetime
+    updated_at: datetime
+
+class UserReviewCreate(BaseModel):
+    game_id: int
+    review_text: str
+    rating: Optional[int] = None
+    would_recommend: Optional[bool] = None
+
+class UserReviewUpdate(BaseModel):
+    review_text: Optional[str] = None
+    rating: Optional[int] = None
+    would_recommend: Optional[bool] = None
+
+class UserReviewRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    user_id: int
+    game_id: int
+    review_text: str
+    rating: Optional[int] = None
+    would_recommend: Optional[bool] = None
+    created_at: datetime
+    updated_at: datetime
+    game: Optional[GameRead] = None
+
+class UserGameFeedbackCreate(BaseModel):
+    game_id: int
+    feedback_type: str
+
+class UserGameFeedbackRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    user_id: int
+    game_id: int
+    feedback_type: str
+    created_at: datetime
+
+class RankingConfigCreate(BaseModel):
+    version: str
+    content_weight: float
+    learned_weight: float
+    novelty_weight: float
+    created_by: Optional[str] = None
+    notes: Optional[str] = None
+
+class RankingConfigRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    version: str
+    content_weight: float
+    learned_weight: float
+    novelty_weight: float
+    is_active: bool
+    created_at: datetime
+    created_by: Optional[str] = None
+    notes: Optional[str] = None
+
+
+# --- Recommendation Feedback Schemas (Phase 0A-v2) ---
+
+class RecommendationFeedbackCreate(BaseModel):
+    game_id: int
+    feedback_type: str  # 'like' | 'dislike'
+    recommendation_id: Optional[int] = None
+    rank_position: Optional[int] = None
+
+class RecommendationFeedbackRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    user_id: int
+    game_id: int
+    recommendation_id: Optional[int] = None
+    feedback_type: str
+    model_version: Optional[str] = None
+    rank_position: Optional[int] = None
+    created_at: datetime
+    removed_at: Optional[datetime] = None
+    game: Optional[GameRead] = None
+
+class GenreCount(BaseModel):
+    genre: str
+    count: int
+
+class DeveloperCount(BaseModel):
+    developer: str
+    count: int
+
+class FeedbackStatsRead(BaseModel):
+    liked_genres: list[GenreCount]
+    disliked_genres: list[GenreCount]
+    liked_developers: list[DeveloperCount]
+    disliked_developers: list[DeveloperCount]
+    avg_liked_length: Optional[float] = None
+    total_likes: int
+    total_dislikes: int

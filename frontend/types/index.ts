@@ -45,12 +45,19 @@ export interface UserGame {
 
 export interface Recommendation {
   id: number
+  game_id: number  // Foreign key to game
   steam_appid: number
   name: string | null
   header_image: string | null
   score: number
   als_score: number
   content_score: number
+  learned_score: number | null
+  using_learned_ranker: boolean | null
+  diversity_badge: string | null
+  diversity_score: number | null  // Semantic similarity score (0-1)
+  strength_score?: number | null  // Uncalibrated recommendation strength (0-100)
+  strength_factors?: Record<string, string> | null  // Human-readable factor breakdown
   explanation_text: string | null
   generated_at: string
   game: Game | null
@@ -104,6 +111,12 @@ export interface DiscoverItem {
   score: number
   als_score: number
   content_score: number
+  learned_score: number | null
+  using_learned_ranker: boolean | null
+  diversity_badge: string | null
+  diversity_score: number | null  // Semantic similarity score (0-1)
+  strength_score?: number | null  // Uncalibrated recommendation strength (0-100)
+  strength_factors?: Record<string, string> | null  // Human-readable factor breakdown
   game?: Game | null
 }
 
@@ -113,4 +126,17 @@ export interface WishlistItem {
   steam_appid: number | null
   name: string | null
   header_image: string | null
+}
+
+export interface RecommendationFeedback {
+  id: number
+  user_id: number
+  game_id: number
+  recommendation_id: number | null
+  feedback_type: "like" | "dislike" | "dismiss"
+  model_version: string | null
+  rank_position: number | null
+  created_at: string
+  removed_at: string | null
+  game?: Game
 }

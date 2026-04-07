@@ -1,0 +1,407 @@
+"""
+Integration tests for IGDB API client (api/igdb.py).
+
+Tests:
+- Token caching and refresh
+- IGDB query execution
+- Steam → IGDB ID lookup
+- Game data fetching and parsing
+- Enrichment endpoints
+"""
+import pytest
+import respx
+import httpx
+from httpx import AsyncClient
+from sqlalchemy.orm import Session
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+from models import Game
+
+
+@pytest.mark.asyncio
+class TestIGDBTokenManagement:
+    async def test_get_igdb_token_fetches_new_token(self):
+        from api.igdb import get_igdb_token, _token_cache, IGDB_TOKEN_URL
+        
+        # Clear cache
+        _token_cache["token"] = None
+        _token_cache["expires_at"] = 0
+        
+        with respx.mock:
+            respx.post(IGDB_TOKEN_URL).mock(return_value=httpx.Response(
+                200,
+                json={"access_token": "test-token-123", "expires_in": 3600}
+            ))
+            
+            token = await get_igdb_token()
+            assert token == "test-token-123"
+            assert _token_cache["token"] == "test-token-123"
+            assert _token_cache["expires_at"] > 0
+
+    async def test_get_igdb_token_returns_cached_token(self):
+        from api.igdb import get_igdb_token, _token_cache
+        import time
+        
+        # Set valid cached token
+        _token_cache["token"] = "cached-token"
+        _token_cache["expires_at"] = time.time() + 1800
+        
+        with respx.mock:
+            # Should NOT make a request if cache is valid
+            token = await get_igdb_token()
+            assert token == "cached-token"
+
+    async def test_get_igdb_token_refreshes_expired_cache(self):
+        from api.igdb import get_igdb_token, _token_cache, IGDB_TOKEN_URL
+        import time
+        
+        # Set expired cached token
+        _token_cache["token"] = "old-token"
+        _token_cache["expires_at"] = time.time() - 100
+        
+        with respx.mock:
+            respx.post(IGDB_TOKEN_URL).mock(return_value=httpx.Response(
+                200,
+                json={"access_token": "new-token", "expires_in": 3600}
+            ))
+            
+            token = await get_igdb_token()
+            assert token == "new-token"
+            assert _token_cache["token"] == "new-token"
+
+
+@pytest.mark.asyncio
+class TestIGDBQuery:
+    async def test_igdb_query_executes_successfully(self):
+        from api.igdb import igdb_query, IGDB_API_BASE
+        
+        with respx.mock:
+            respx.post(f"{IGDB_API_BASE}/games").mock(return_value=httpx.Response(
+                200,
+                json=[{"id": 1234, "name": "Portal 2"}]
+            ))
+            
+            with patch("api.igdb.get_igdb_token", return_value="test-token"):
+                results = await igdb_query("games", "fields id,name; where id = 1234;")
+                assert len(results) == 1
+                assert results[0]["id"] == 1234
+                assert results[0]["name"] == "Portal 2"
+
+    async def test_igdb_query_returns_empty_on_non_200(self):
+        from api.igdb import igdb_query, IGDB_API_BASE
+        
+        with respx.mock:
+            respx.post(f"{IGDB_API_BASE}/games").mock(return_value=httpx.Response(404))
+            
+            with patch("api.igdb.get_igdb_token", return_value="test-token"):
+                results = await igdb_query("games", "fields id,name; where id = 9999;")
+                assert results == []
+
+
+@pytest.mark.asyncio
+class TestFindIGDBIDBySteam:
+    async def test_finds_igdb_id_for_steam_appid(self):
+        from api.igdb import find_igdb_id_by_steam
+        
+        with patch("api.igdb.igdb_query", return_value=[{"game": 1234, "uid": "570", "category": 1}]):
+            igdb_id = await find_igdb_id_by_steam(570)
+            assert igdb_id == 1234
+
+    async def test_returns_none_when_no_mapping_exists(self):
+        from api.igdb import find_igdb_id_by_steam
+        
+        with patch("api.igdb.igdb_query", return_value=[]):
+            igdb_id = await find_igdb_id_by_steam(999999)
+            assert igdb_id is None
+
+
+@pytest.mark.asyncio
+class TestFetchIGDBGame:
+    async def test_fetches_game_data(self):
+        from api.igdb import fetch_igdb_game
+        
+        mock_data = {
+            "id": 1234,
+            "name": "Portal 2",
+            "summary": "A puzzle game",
+            "genres": [{"name": "Puzzle"}],
+            "themes": [{"name": "Science"}],
+            "rating": 95.5,
+        }
+        
+        with patch("api.igdb.igdb_query", return_value=[mock_data]):
+            game_data = await fetch_igdb_game(1234)
+            assert game_data is not None
+            assert game_data["id"] == 1234
+            assert game_data["name"] == "Portal 2"
+
+    async def test_returns_none_when_game_not_found(self):
+        from api.igdb import fetch_igdb_game
+        
+        with patch("api.igdb.igdb_query", return_value=[]):
+            game_data = await fetch_igdb_game(999999)
+            assert game_data is None
+
+
+@pytest.mark.asyncio
+class TestSearchIGDBByName:
+    async def test_searches_by_name(self):
+        from api.igdb import search_igdb_by_name
+        
+        mock_data = {
+            "id": 1234,
+            "name": "Portal 2",
+            "summary": "A puzzle game",
+        }
+        
+        with patch("api.igdb.igdb_query", return_value=[mock_data]):
+            game_data = await search_igdb_by_name("Portal 2")
+            assert game_data is not None
+            assert game_data["name"] == "Portal 2"
+
+    async def test_escapes_quotes_in_search_query(self):
+        from api.igdb import search_igdb_by_name
+        
+        with patch("api.igdb.igdb_query") as mock_query:
+            mock_query.return_value = []
+            await search_igdb_by_name('Game with "quotes"')
+            
+            # Verify query was called with escaped quotes
+            call_args = mock_query.call_args[0]
+            assert '\\"' in call_args[1]
+
+    async def test_returns_none_when_no_results(self):
+        from api.igdb import search_igdb_by_name
+        
+        with patch("api.igdb.igdb_query", return_value=[]):
+            game_data = await search_igdb_by_name("Nonexistent Game")
+            assert game_data is None
+
+
+class TestParseIGDBData:
+    """Sync tests for IGDB data parsing (no async)."""
+
+    def test_parses_complete_game_data(self):
+        from api.igdb import parse_igdb_data
+        
+        igdb_data = {
+            "id": 1234,
+            "summary": "A puzzle platformer",
+            "genres": [{"name": "Puzzle"}, {"name": "Platform"}],
+            "themes": [{"name": "Science"}],
+            "game_modes": [{"name": "Single player"}],
+            "player_perspectives": [{"name": "First person"}],
+            "involved_companies": [
+                {"developer": True, "company": {"name": "Valve"}},
+                {"publisher": True, "company": {"name": "Valve"}},
+            ],
+            "rating": 95.5,
+            "rating_count": 1200,
+            "aggregated_rating": 93.0,
+            "first_release_date": 1303171200,  # 2011-04-19
+            "category": 0,
+            "age_ratings": [{"rating": 3}],
+        }
+        
+        parsed = parse_igdb_data(igdb_data)
+        assert parsed["igdb_id"] == 1234
+        assert parsed["description"] == "A puzzle platformer"
+        assert parsed["genres"] == ["Puzzle", "Platform"]
+        assert parsed["themes"] == ["Science"]
+        assert parsed["game_modes"] == ["Single player"]
+        assert parsed["player_perspectives"] == ["First person"]
+        assert parsed["developer"] == "Valve"
+        assert parsed["publisher"] == "Valve"
+        assert parsed["release_year"] == 2011
+        assert parsed["igdb_rating"] == 95.5
+        assert parsed["igdb_rating_count"] == 1200
+        assert parsed["igdb_aggregated_rating"] == 93.0
+        assert parsed["category"] == 0
+        assert parsed["age_ratings"] == [3]
+
+    def test_handles_missing_optional_fields(self):
+        from api.igdb import parse_igdb_data
+        
+        minimal_data = {"id": 1234}
+        
+        parsed = parse_igdb_data(minimal_data)
+        assert parsed["igdb_id"] == 1234
+        assert parsed["genres"] == []
+        assert parsed["themes"] == []
+        assert parsed["developer"] is None
+        assert parsed["publisher"] is None
+        assert parsed["release_year"] is None
+
+    def test_handles_age_ratings_as_integers(self):
+        from api.igdb import parse_igdb_data
+        
+        igdb_data = {
+            "id": 1234,
+            "age_ratings": [3, 6, 8],  # Raw integers instead of objects
+        }
+        
+        parsed = parse_igdb_data(igdb_data)
+        assert parsed["age_ratings"] == [3, 6, 8]
+
+
+@pytest.mark.asyncio
+class TestEnrichGame:
+    async def test_enriches_game_via_steam_mapping(self, db: Session):
+        from tests.conftest import make_game
+        from api.igdb import enrich_game
+        
+        game = make_game(db, steam_appid=570, name="Dota 2", igdb_enriched_at=None)
+        
+        mock_igdb_data = {
+            "id": 1234,
+            "name": "Dota 2",
+            "summary": "MOBA game",
+            "genres": [{"name": "MOBA"}],
+            "rating": 85.0,
+        }
+        
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=1234):
+            with patch("api.igdb.fetch_igdb_game", return_value=mock_igdb_data):
+                success = await enrich_game(game, db)
+                
+                assert success is True
+                assert game.igdb_id == 1234
+                assert game.description == "MOBA game"
+                assert game.genres == ["MOBA"]
+                assert game.igdb_rating == 85.0
+                assert game.igdb_enriched_at is not None
+
+    async def test_enriches_game_via_name_search_when_no_steam_mapping(self, db: Session):
+        from tests.conftest import make_game
+        from api.igdb import enrich_game
+        
+        game = make_game(db, steam_appid=999999, name="Obscure Game", igdb_enriched_at=None)
+        
+        mock_igdb_data = {
+            "id": 5678,
+            "name": "Obscure Game",
+            "summary": "An indie game",
+            "genres": [{"name": "Indie"}],
+        }
+        
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
+            with patch("api.igdb.search_igdb_by_name", return_value=mock_igdb_data):
+                success = await enrich_game(game, db)
+                
+                assert success is True
+                assert game.igdb_id == 5678
+
+    async def test_marks_enriched_when_no_data_found(self, db: Session):
+        from tests.conftest import make_game
+        from api.igdb import enrich_game
+        
+        game = make_game(db, steam_appid=999999, name="Unknown Game", igdb_enriched_at=None)
+        
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
+            with patch("api.igdb.search_igdb_by_name", return_value=None):
+                success = await enrich_game(game, db)
+                
+                assert success is False
+                assert game.igdb_enriched_at is not None
+                assert game.igdb_id is None
+
+
+@pytest.mark.asyncio
+class TestEnrichGameEndpoint:
+    async def test_enriches_game_successfully(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+        
+        game = make_game(db, steam_appid=570, name="Dota 2", igdb_enriched_at=None)
+        
+        mock_igdb_data = {
+            "id": 1234,
+            "name": "Dota 2",
+            "summary": "MOBA game",
+            "genres": [{"name": "MOBA"}],
+            "rating": 85.0,
+        }
+        
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=1234):
+            with patch("api.igdb.fetch_igdb_game", return_value=mock_igdb_data):
+                response = await client.post("/internal/igdb/enrich/570")
+                assert response.status_code == 200
+                data = response.json()
+                assert data["success"] is True
+                assert data["steam_appid"] == 570
+
+    async def test_returns_404_when_game_not_found(self, client: AsyncClient):
+        response = await client.post("/internal/igdb/enrich/999999")
+        assert response.status_code == 404
+        assert "not found" in response.json()["detail"].lower()
+
+    async def test_returns_success_false_when_no_igdb_data(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+        
+        game = make_game(db, steam_appid=999999, name="Unknown", igdb_enriched_at=None)
+        
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
+            with patch("api.igdb.search_igdb_by_name", return_value=None):
+                response = await client.post("/internal/igdb/enrich/999999")
+                assert response.status_code == 200
+                data = response.json()
+                assert data["success"] is False
+
+
+@pytest.mark.asyncio
+class TestEnrichAllGames:
+    async def test_enriches_up_to_50_unenriched_games(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+        
+        # Create 60 unenriched games
+        for i in range(60):
+            make_game(db, steam_appid=i, name=f"Game {i}", igdb_enriched_at=None)
+        
+        mock_igdb_data = {
+            "id": 1234,
+            "name": "Test Game",
+            "genres": [{"name": "Action"}],
+        }
+        
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=1234):
+            with patch("api.igdb.fetch_igdb_game", return_value=mock_igdb_data):
+                response = await client.post("/internal/igdb/enrich-all")
+                assert response.status_code == 200
+                data = response.json()
+                assert data["enriched"] == 50
+                assert len(data["results"]) == 50
+
+    async def test_returns_empty_when_all_games_enriched(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+        
+        # All games already enriched
+        make_game(db, steam_appid=570, igdb_enriched_at=datetime.now(timezone.utc))
+        
+        response = await client.post("/internal/igdb/enrich-all")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["enriched"] == 0
+        assert data["results"] == []
+
+    async def test_reports_success_and_failures(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+        
+        game1 = make_game(db, steam_appid=570, name="Dota 2", igdb_enriched_at=None)
+        game2 = make_game(db, steam_appid=730, name="CS2", igdb_enriched_at=None)
+        
+        async def mock_enrich(game, db):
+            # First game succeeds, second fails
+            if game.steam_appid == 570:
+                game.igdb_id = 1234
+                game.igdb_enriched_at = datetime.now(timezone.utc)
+                db.commit()
+                return True
+            return False
+        
+        with patch("api.igdb.enrich_game", side_effect=mock_enrich):
+            response = await client.post("/internal/igdb/enrich-all")
+            assert response.status_code == 200
+            data = response.json()
+            assert data["enriched"] == 2
+            assert data["results"][0]["success"] is True
+            assert data["results"][1]["success"] is False

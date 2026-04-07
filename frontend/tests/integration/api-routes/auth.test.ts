@@ -10,6 +10,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
+import { getBaseUrl } from "../../helpers/base-url"
 
 vi.mock("@/lib/auth", () => ({
   createSessionToken: vi.fn().mockResolvedValue("mock-jwt-token"),
@@ -33,7 +34,7 @@ function makeCallbackUrl(claimed_id: string, mode = "id_res") {
     "openid.ns": "http://specs.openid.net/auth/2.0",
     "openid.op_endpoint": "https://steamcommunity.com/openid/login",
   })
-  return `http://localhost:3000/api/auth/steam/callback?${params.toString()}`
+  return `${getBaseUrl()}/api/auth/steam/callback?${params.toString()}`
 }
 
 describe("Steam auth callback", () => {
@@ -108,9 +109,11 @@ describe("Steam auth callback", () => {
     )
     const res = await GET(req)
 
-    // Should redirect to /library
-    expect(res.status).toBe(307)
-    expect(res.headers.get("location")).toContain("/library")
+    // Should return HTML page that redirects to /library
+    expect(res.status).toBe(200)
+    expect(res.headers.get("content-type")).toContain("text/html")
+    const html = await res.text()
+    expect(html).toContain("window.location.href = '/library'")
 
     // Should set session cookie
     const setCookie = res.headers.get("set-cookie")

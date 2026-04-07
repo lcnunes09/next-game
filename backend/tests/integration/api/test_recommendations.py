@@ -1,26 +1,24 @@
 """
 Integration tests for /api/recommendations/* endpoints.
 
-Tests cover:
-- GET  /{steam_id}           — returns stored recommendations
-- POST /{steam_id}/refresh   — triggers refresh pipeline (mocked)
-- GET  /{steam_id}/refresh-status — polling
-- GET  /{steam_id}/{appid}/explanation — fetch/generate AI explanation
-- 404 behavior for unknown users
+Covers list/refresh/explanation flows, discover + wishlist + embedding stats,
+explicit feedback filtering (dismiss), and Celery queue behaviour for discover refresh.
+Unknown-user cases use `UNKNOWN_STEAM_ID` from `tests.conftest`.
 """
 import pytest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from httpx import AsyncClient
 from datetime import datetime, timezone
 
-from tests.conftest import make_user, make_game, make_user_game
+from models import Recommendation, RecommendationFeedback
+
+from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
 
 
 STEAM_ID = "76561198000000001"
 
 
 def _make_recommendation(db, user, game, score=0.85):
-    from models import Recommendation
     rec = Recommendation(
         user_id=user.id,
         game_id=game.id,
@@ -40,8 +38,9 @@ def _make_recommendation(db, user, game, score=0.85):
 @pytest.mark.asyncio
 class TestGetRecommendations:
     async def test_returns_404_for_unknown_user(self, client: AsyncClient):
-        response = await client.get("/api/recommendations/99999999")
+        response = await client.get(f"/api/recommendations/{UNKNOWN_STEAM_ID}")
         assert response.status_code == 404
+        assert response.json()["detail"] == "User not found"
 
     async def test_returns_empty_list_for_user_with_no_recs(self, client: AsyncClient, db):
         make_user(db, steam_id=STEAM_ID)
@@ -83,8 +82,9 @@ class TestGetRecommendations:
 @pytest.mark.asyncio
 class TestDiscoverRecommendations:
     async def test_discover_returns_404_for_unknown_user(self, client: AsyncClient):
-        response = await client.get("/api/recommendations/99999999/discover")
+        response = await client.get(f"/api/recommendations/{UNKNOWN_STEAM_ID}/discover")
         assert response.status_code == 404
+        assert response.json()["detail"] == "User not found"
 
     async def test_discover_returns_200_and_list(self, client: AsyncClient, db):
         user = make_user(db, steam_id=STEAM_ID)
@@ -129,6 +129,7 @@ class TestWishlist:
         make_user(db, steam_id=STEAM_ID)
         response = await client.post(f"/api/recommendations/{STEAM_ID}/discover/wishlist/99999")
         assert response.status_code == 404
+        assert response.json()["detail"] == "Game not found"
 
 
 @pytest.mark.asyncio
@@ -153,7 +154,6 @@ class TestExplanation:
         game = make_game(db, steam_appid=570)
         rec = _make_recommendation(db, user, game)
         # Set a cached explanation
-        from models import Recommendation
         db.query(Recommendation).filter(Recommendation.id == rec.id).update(
             {"explanation_text": "You'd love this game because of its depth."}
         )
@@ -169,13 +169,14 @@ class TestExplanation:
         make_user(db, steam_id=STEAM_ID)
         response = await client.get(f"/api/recommendations/{STEAM_ID}/99999/explanation")
         assert response.status_code == 404
+        assert response.json()["detail"] == "Recommendation not found"
 
     async def test_returns_404_when_user_not_found(self, client: AsyncClient):
-        response = await client.get("/api/recommendations/99999999/570/explanation")
+        response = await client.get(f"/api/recommendations/{UNKNOWN_STEAM_ID}/570/explanation")
         assert response.status_code == 404
+        assert response.json()["detail"] == "User not found"
 
     async def test_refresh_flag_clears_cached_explanation(self, client: AsyncClient, db):
-        from models import Recommendation
         user = make_user(db, steam_id=STEAM_ID)
         game = make_game(db, steam_appid=570)
         rec = _make_recommendation(db, user, game)
@@ -237,7 +238,7 @@ class TestRefreshAlreadyRunning:
 class TestRefreshBackground:
     def test_refresh_bg_no_user_exits_gracefully(self, db):
         from api.recommendations import _refresh_bg
-        _refresh_bg("99999999")
+        _refresh_bg(UNKNOWN_STEAM_ID)
 
     def test_refresh_bg_with_user_no_recs(self, db):
         from api.recommendations import _refresh_bg
@@ -269,3 +270,138 @@ class TestRefreshBackground:
             patch("recommender.hybrid.save_recommendations"),
         ):
             _refresh_bg(STEAM_ID)
+
+
+@pytest.mark.asyncio
+class TestDiscoverRefresh:
+    async def test_discover_refresh_queues_tasks(self, client: AsyncClient, db):
+        make_user(db, steam_id=STEAM_ID)
+        mock_ingest_delay = MagicMock()
+        mock_hltb_delay = MagicMock()
+        with patch("tasks.sync_tasks.ingest_catalog_task") as m_ingest:
+            with patch("tasks.sync_tasks.enrich_hltb_task") as m_hltb:
+                m_ingest.delay = mock_ingest_delay
+                m_hltb.delay = mock_hltb_delay
+                response = await client.post(f"/api/recommendations/{STEAM_ID}/discover/refresh")
+        assert response.status_code == 200
+        assert response.json()["status"] == "queued"
+        mock_ingest_delay.assert_called_once_with()
+        mock_hltb_delay.assert_called_once_with()
+
+    async def test_discover_refresh_503_when_celery_unavailable(self, client: AsyncClient, db):
+        make_user(db, steam_id=STEAM_ID)
+        with patch("tasks.sync_tasks.ingest_catalog_task") as m_ingest:
+            m_ingest.delay.side_effect = RuntimeError("no broker")
+            response = await client.post(f"/api/recommendations/{STEAM_ID}/discover/refresh")
+        assert response.status_code == 503
+        assert "queue" in response.json()["detail"].lower()
+
+
+@pytest.mark.asyncio
+class TestDiscoverExplanation:
+    async def test_discover_explanation_404_unknown_game(self, client: AsyncClient, db):
+        make_user(db, steam_id=STEAM_ID)
+        response = await client.get(f"/api/recommendations/{STEAM_ID}/discover/explanation/999999")
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Game not found"
+
+    async def test_discover_explanation_fallback_on_llm_error(self, client: AsyncClient, db):
+        user = make_user(db, steam_id=STEAM_ID)
+        game = make_game(
+            db,
+            steam_appid=None,
+            igdb_id=42,
+            name="Catalog Only",
+            genres=["Indie"],
+            igdb_rating=80.0,
+        )
+        with patch("llm.ollama_client.generate_explanation", side_effect=RuntimeError("down")):
+            with patch("services.rag.retrieve_relevant_reviews", return_value=[]):
+                response = await client.get(
+                    f"/api/recommendations/{STEAM_ID}/discover/explanation/{game.id}"
+                )
+        assert response.status_code == 200
+        assert "Catalog Only" in response.json()["explanation"]
+
+
+@pytest.mark.asyncio
+class TestWishlistEdgeCases:
+    async def test_wishlist_404_unknown_user(self, client: AsyncClient):
+        response = await client.get(f"/api/recommendations/{UNKNOWN_STEAM_ID}/discover/wishlist")
+        assert response.status_code == 404
+        assert response.json()["detail"] == "User not found"
+
+    async def test_remove_wishlist_404_when_not_present(self, client: AsyncClient, db):
+        make_user(db, steam_id=STEAM_ID)
+        game = make_game(db, steam_appid=501, name="Solo")
+        response = await client.delete(
+            f"/api/recommendations/{STEAM_ID}/discover/wishlist/{game.id}"
+        )
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Not in wishlist"
+
+    async def test_add_wishlist_returns_already_when_duplicate(self, client: AsyncClient, db):
+        make_user(db, steam_id=STEAM_ID)
+        game = make_game(db, steam_appid=502, name="Dup")
+        r1 = await client.post(f"/api/recommendations/{STEAM_ID}/discover/wishlist/{game.id}")
+        assert r1.status_code == 200
+        r2 = await client.post(f"/api/recommendations/{STEAM_ID}/discover/wishlist/{game.id}")
+        assert r2.status_code == 200
+        assert r2.json()["status"] == "already_in_wishlist"
+
+
+@pytest.mark.asyncio
+class TestEmbeddingStats:
+    async def test_embedding_stats_shape(self, client: AsyncClient, db):
+        user = make_user(db, steam_id=STEAM_ID)
+        g1 = make_game(db, steam_appid=601, name="A")
+        g2 = make_game(db, steam_appid=602, name="B")
+        make_user_game(db, user, g1, playtime_minutes=10)
+        make_user_game(db, user, g2, playtime_minutes=20)
+        _make_recommendation(db, user, g1, score=0.5)
+        response = await client.get(f"/api/recommendations/{STEAM_ID}/embedding-stats")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["library"]["total"] == 2
+        assert data["recommendations"]["total"] == 1
+        assert "coverage" in data["library"]
+        assert "coverage" in data["recommendations"]
+
+    async def test_embedding_stats_404_unknown_user(self, client: AsyncClient):
+        response = await client.get(f"/api/recommendations/{UNKNOWN_STEAM_ID}/embedding-stats")
+        assert response.status_code == 404
+        assert response.json()["detail"] == "User not found"
+
+
+STEAM_ID_DISMISS_FIXTURE = "76561198000000099"
+
+
+@pytest.mark.asyncio
+async def test_get_recommendations_excludes_dismissed_games(client: AsyncClient, db):
+    user = make_user(db, steam_id=STEAM_ID_DISMISS_FIXTURE)
+    game = make_game(db, steam_appid=900, name="Dismissed Rec")
+    rec = Recommendation(
+        user_id=user.id,
+        game_id=game.id,
+        steam_appid=game.steam_appid,
+        name=game.name,
+        score=0.99,
+        content_score=0.99,
+        als_score=0.0,
+        generated_at=datetime.now(timezone.utc),
+    )
+    db.add(rec)
+    db.flush()
+    db.add(
+        RecommendationFeedback(
+            user_id=user.id,
+            game_id=game.id,
+            recommendation_id=rec.id,
+            feedback_type="dismiss",
+        )
+    )
+    db.commit()
+
+    response = await client.get(f"/api/recommendations/{user.steam_id}")
+    assert response.status_code == 200
+    assert response.json() == []

@@ -9,11 +9,29 @@
  * - getSession reuses the cached promise on repeated calls (no double fetch)
  * - clearSessionCache allows the next call to fetch fresh data
  */
-import { describe, it, expect, vi, afterEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from "vitest"
 import { getSession, clearSessionCache } from "@/lib/session"
+import { server } from "../../../vitest.setup"
 
 const mockFetch = vi.fn()
-global.fetch = mockFetch
+const originalFetch = global.fetch
+
+beforeAll(() => {
+  // Stop MSW server for this test file
+  server.close()
+  global.fetch = mockFetch as typeof fetch
+})
+
+afterAll(() => {
+  // Restore original fetch and restart MSW
+  global.fetch = originalFetch
+  server.listen()
+})
+
+beforeEach(() => {
+  clearSessionCache()
+  vi.clearAllMocks()
+})
 
 afterEach(() => {
   clearSessionCache()

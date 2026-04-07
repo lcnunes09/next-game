@@ -51,13 +51,13 @@ describe("FilterBar", () => {
 
   it("shows clear button when search has text", () => {
     renderFilterBar({ search: "Witcher" })
-    expect(document.querySelector('button[class*="absolute"]')).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /clear/i })).toBeInTheDocument()
   })
 
   it("clears search when X button clicked", async () => {
     const onChange = vi.fn()
     render(<FilterBar filters={{ ...defaultFilters, search: "Witcher" }} onChange={onChange} totalCount={5} />)
-    const clearBtn = document.querySelector('button[class*="absolute"]') as HTMLButtonElement
+    const clearBtn = screen.getByRole("button", { name: /clear/i })
     await userEvent.click(clearBtn)
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ search: "" }))
   })

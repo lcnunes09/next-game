@@ -38,7 +38,12 @@ const nextConfig: NextConfig = {
     ],
   },
   experimental: {
-    serverActions: { allowedOrigins: ["localhost:3000", "localhost:3001"] },
+    serverActions: {
+      allowedOrigins: (process.env.ALLOWED_ORIGINS ?? "")
+        .split(",")
+        .map((o) => o.trim())
+        .filter(Boolean),
+    },
   },
 }
 

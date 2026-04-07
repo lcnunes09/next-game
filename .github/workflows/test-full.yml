@@ -43,6 +43,7 @@ jobs:
     env:
       AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
       API_SECRET_KEY: ${{ secrets.API_SECRET_KEY }}
+      BASE_URL: "http://localhost:3000"
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node.js ${{ env.NODE_VERSION }}

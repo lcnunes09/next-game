@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from database import engine
 from models import Base
 from config import get_settings
-from api import igdb, hltb, library, recommendations, users, llm_router, stats, chat_sessions, dataset, master_db, catalog
+from api import igdb, hltb, library, recommendations, users, llm_router, stats, chat_sessions, dataset, master_db, catalog, reviews, profile
 
 settings = get_settings()
 
@@ -61,6 +61,8 @@ app.include_router(chat_sessions.router, prefix="/api/chats", tags=["chats"], de
 app.include_router(dataset.router, prefix="/api/dataset", tags=["dataset"], dependencies=[Depends(verify_api_key)])
 app.include_router(master_db.router, prefix="/api/master-db", tags=["master-db"], dependencies=[Depends(verify_api_key)])
 app.include_router(catalog.router, prefix="/api/catalog", tags=["catalog"], dependencies=[Depends(verify_api_key)])
+app.include_router(reviews.router, prefix="/api/reviews", tags=["reviews"], dependencies=[Depends(verify_api_key)])
+app.include_router(profile.router, prefix="/api/profile", tags=["profile"], dependencies=[Depends(verify_api_key)])
 
 # Internal enrichment endpoints (called by Celery tasks — same secret)
 app.include_router(igdb.router, prefix="/internal/igdb", tags=["internal"], dependencies=[Depends(verify_api_key)])

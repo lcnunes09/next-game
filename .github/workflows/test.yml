@@ -48,6 +48,7 @@ jobs:
     env:
       AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
       API_SECRET_KEY: ${{ secrets.API_SECRET_KEY }}
+      BASE_URL: "http://localhost:3000"
 
     steps:
       - uses: actions/checkout@v4
@@ -112,8 +113,15 @@ jobs:
         run: python3 -m pytest tests/ --cov=. --cov-report=xml --cov-report=term-missing -q
         env:
           DATABASE_URL: "sqlite:///:memory:"
-          REDIS_URL: "redis://localhost:6379/0"
+          REDIS_URL: "redis://invalid-redis:1/0"
+          OLLAMA_BASE_URL: "http://test-ollama:11434"
+          CORS_ORIGINS: "http://test"
+          OLLAMA_MODEL: "openhermes"
+          CATALOG_SIZE: "5000"
+          STEAM_API_KEY: "fake"
           STEAM_USER_ID: "76561198000000001"
+          IGDB_CLIENT_ID: "fake"
+          IGDB_CLIENT_SECRET: "fake"
 
       - name: Add coverage to job summary
         if: always()

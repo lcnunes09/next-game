@@ -1,0 +1,410 @@
+"use client"
+
+import { useState, useEffect } from "react"
+import { motion, AnimatePresence } from "framer-motion"
+import { X, ChevronRight, ChevronLeft, Sparkles, Star } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
+import type { UserGame } from "@/types"
+
+interface OnboardingModalProps {
+  isOpen: boolean
+  onClose: () => void
+  onComplete: (data: OnboardingData) => void
+  steamId: string
+  userGames: UserGame[]
+}
+
+export interface OnboardingData {
+  questionnaireResponses: Record<string, string | number | string[]>
+  selectedGames: number[]
+  tasteDescription: string
+}
+
+interface Question {
+  id: string
+  text: string
+  type: "single_choice" | "multiple_choice" | "scale"
+  options?: string[]
+  min_value?: number
+  max_value?: number
+}
+
+export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: OnboardingModalProps) {
+  const [step, setStep] = useState(1)
+  const [questions, setQuestions] = useState<Question[]>([])
+  const [responses, setResponses] = useState<Record<string, string | number | string[]>>({})
+  const [selectedGames, setSelectedGames] = useState<number[]>([])
+  const [tasteDescription, setTasteDescription] = useState("")
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    if (isOpen) {
+      fetchQuestionnaire()
+    }
+  }, [isOpen])
+
+  async function fetchQuestionnaire() {
+    try {
+      const res = await fetch("/api/proxy/profile/questionnaire")
+      const data = await res.json()
+      setQuestions(data.questions || [])
+    } catch (error) {
+      console.error("Failed to fetch questionnaire:", error)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  function handleQuestionResponse(questionId: string, value: string | number | string[]) {
+    setResponses(prev => ({ ...prev, [questionId]: value }))
+  }
+
+  function toggleMultipleChoice(questionId: string, option: string) {
+    setResponses(prev => {
+      const current = prev[questionId]
+      const currentArray = Array.isArray(current) ? current : []
+      const updated = currentArray.includes(option)
+        ? currentArray.filter((o: string) => o !== option)
+        : [...currentArray, option]
+      return { ...prev, [questionId]: updated }
+    })
+  }
+
+  function toggleGameSelection(gameId: number) {
+    setSelectedGames(prev => 
+      prev.includes(gameId)
+        ? prev.filter(id => id !== gameId)
+        : prev.length < 5
+        ? [...prev, gameId]
+        : prev
+    )
+  }
+
+  function handleNext() {
+    if (step === 1) {
+      // Validate questionnaire responses
+      const allAnswered = questions.every(q => {
+        const response = responses[q.id]
+        if (q.type === "multiple_choice") {
+          return Array.isArray(response) && response.length > 0
+        }
+        return response !== undefined && response !== null && response !== ""
+      })
+      
+      if (!allAnswered) {
+        alert("Please answer all questions before continuing")
+        return
+      }
+    }
+    
+    if (step === 2 && selectedGames.length === 0) {
+      alert("Please select at least one game (up to 5)")
+      return
+    }
+    
+    setStep(step + 1)
+  }
+
+  function handleBack() {
+    setStep(step - 1)
+  }
+
+  function handleComplete() {
+    onComplete({
+      questionnaireResponses: responses,
+      selectedGames,
+      tasteDescription,
+    })
+  }
+
+  function handleSkip() {
+    onClose()
+  }
+
+  if (!isOpen) return null
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
+      <motion.div
+        initial={{ opacity: 0, scale: 0.95 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.95 }}
+        className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-bg-elevated border border-bg-border rounded-xl shadow-2xl"
+      >
+        {/* Header */}
+        <div className="sticky top-0 z-10 flex items-center justify-between p-6 bg-bg-elevated border-b border-bg-border">
+          <div className="flex items-center gap-3">
+            <Sparkles className="h-6 w-6 text-purple-400" />
+            <div>
+              <h2 className="text-xl font-bold text-text-primary">Welcome to NextGame</h2>
+              <p className="text-sm text-text-secondary">Help us understand your gaming taste</p>
+            </div>
+          </div>
+          <button
+            onClick={handleSkip}
+            className="text-text-muted hover:text-text-primary transition-colors"
+            aria-label="Skip onboarding"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Progress indicator */}
+        <div className="flex items-center justify-center gap-2 p-4 bg-bg-base/50">
+          {[1, 2, 3].map(s => (
+            <div
+              key={s}
+              className={cn(
+                "h-2 w-16 rounded-full transition-colors",
+                s === step ? "bg-purple-500" : s < step ? "bg-purple-700" : "bg-bg-border"
+              )}
+            />
+          ))}
+        </div>
+
+        {/* Content */}
+        <div className="p-6">
+          {loading ? (
+            <div className="text-center py-12">
+              <p className="text-text-secondary">Loading questionnaire...</p>
+            </div>
+          ) : (
+            <AnimatePresence mode="wait">
+              {step === 1 && (
+                <motion.div
+                  key="step1"
+                  initial={{ opacity: 0, x: 20 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -20 }}
+                  className="space-y-6"
+                >
+                  <div>
+                    <h3 className="text-lg font-semibold text-text-primary mb-2">Step 1: Taste Questionnaire</h3>
+                    <p className="text-sm text-text-secondary">Answer 8 quick questions about your gaming preferences</p>
+                  </div>
+
+                  {questions.map((q, idx) => (
+                    <div key={q.id} className="space-y-3">
+                      <label className="block text-sm font-medium text-text-primary">
+                        {idx + 1}. {q.text}
+                      </label>
+
+                      {q.type === "single_choice" && (
+                        <div className="space-y-2">
+                          {q.options?.map(option => (
+                            <button
+                              key={option}
+                              type="button"
+                              onClick={() => handleQuestionResponse(q.id, option)}
+                              className={cn(
+                                "w-full text-left px-4 py-3 rounded-lg border transition-all",
+                                responses[q.id] === option
+                                  ? "border-purple-500 bg-purple-500/10 text-text-primary"
+                                  : "border-bg-border bg-bg-base hover:border-purple-500/50 text-text-secondary"
+                              )}
+                            >
+                              {option}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {q.type === "multiple_choice" && (
+                        <div className="grid grid-cols-2 gap-2">
+                          {q.options?.map(option => {
+                            const currentResponse = responses[q.id]
+                            const selected = Array.isArray(currentResponse) && currentResponse.includes(option)
+                            return (
+                              <button
+                                key={option}
+                                type="button"
+                                onClick={() => toggleMultipleChoice(q.id, option)}
+                                className={cn(
+                                  "px-4 py-3 rounded-lg border transition-all text-sm",
+                                  selected
+                                    ? "border-purple-500 bg-purple-500/10 text-text-primary"
+                                    : "border-bg-border bg-bg-base hover:border-purple-500/50 text-text-secondary"
+                                )}
+                              >
+                                {option}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
+
+                      {q.type === "scale" && (
+                        <div className="flex items-center gap-4">
+                          <span className="text-xs text-text-muted">Not important</span>
+                          <div className="flex gap-2">
+                            {Array.from({ length: q.max_value! - q.min_value! + 1 }, (_, i) => i + q.min_value!).map(val => (
+                              <button
+                                key={val}
+                                type="button"
+                                onClick={() => handleQuestionResponse(q.id, val)}
+                                className={cn(
+                                  "w-12 h-12 rounded-full border transition-all",
+                                  responses[q.id] === val
+                                    ? "border-purple-500 bg-purple-500 text-white"
+                                    : "border-bg-border bg-bg-base hover:border-purple-500/50 text-text-secondary"
+                                )}
+                              >
+                                {val}
+                              </button>
+                            ))}
+                          </div>
+                          <span className="text-xs text-text-muted">Very important</span>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </motion.div>
+              )}
+
+              {step === 2 && (
+                <motion.div
+                  key="step2"
+                  initial={{ opacity: 0, x: 20 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -20 }}
+                  className="space-y-6"
+                >
+                  <div>
+                    <h3 className="text-lg font-semibold text-text-primary mb-2">Step 2: Pick Your Favorites</h3>
+                    <p className="text-sm text-text-secondary">
+                      Select up to 5 games you love from your library ({selectedGames.length}/5 selected)
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 max-h-96 overflow-y-auto">
+                          {userGames
+                      .filter(ug => ug.playtime_minutes > 0)
+                      .sort((a, b) => b.playtime_minutes - a.playtime_minutes)
+                      .slice(0, 50)
+                      .map(ug => {
+                        const selected = selectedGames.includes(ug.game.id)
+                        return (
+                          <button
+                            key={ug.game.id}
+                            type="button"
+                            onClick={() => toggleGameSelection(ug.game.id)}
+                            disabled={!selected && selectedGames.length >= 5}
+                            className={cn(
+                              "relative flex items-center gap-3 p-3 rounded-lg border transition-all text-left",
+                              selected
+                                ? "border-purple-500 bg-purple-500/10"
+                                : "border-bg-border bg-bg-base hover:border-purple-500/50",
+                              !selected && selectedGames.length >= 5 && "opacity-50 cursor-not-allowed"
+                            )}
+                          >
+                            {ug.game.header_image && (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={ug.game.header_image}
+                                alt={ug.game.name}
+                                className="w-16 h-9 object-cover rounded"
+                              />
+                            )}
+                            <div className="flex-1 min-w-0">
+                              <p className="text-sm font-medium text-text-primary truncate">
+                                {ug.game.name}
+                              </p>
+                              <p className="text-xs text-text-muted">
+                                {Math.round(ug.playtime_minutes / 60)}h played
+                              </p>
+                            </div>
+                            {selected && (
+                              <Star className="h-5 w-5 text-purple-400 fill-purple-400" />
+                            )}
+                          </button>
+                        )
+                      })}
+                  </div>
+                </motion.div>
+              )}
+
+              {step === 3 && (
+                <motion.div
+                  key="step3"
+                  initial={{ opacity: 0, x: 20 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -20 }}
+                  className="space-y-6"
+                >
+                  <div>
+                    <h3 className="text-lg font-semibold text-text-primary mb-2">Step 3: Describe Your Taste (Optional)</h3>
+                    <p className="text-sm text-text-secondary">
+                      Tell us more about your gaming preferences in your own words
+                    </p>
+                  </div>
+
+                  <div>
+                    <textarea
+                      value={tasteDescription}
+                      onChange={(e) => setTasteDescription(e.target.value)}
+                      placeholder="Example: I love immersive RPGs with deep stories and meaningful choices. I prefer single-player experiences where I can take my time exploring..."
+                      maxLength={500}
+                      className="w-full h-32 px-4 py-3 bg-bg-base border border-bg-border rounded-lg text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-purple-500 resize-none"
+                    />
+                    <p className="text-xs text-text-muted mt-2">
+                      {tasteDescription.length}/500 characters
+                    </p>
+                  </div>
+
+                  <div className="bg-purple-500/10 border border-purple-500/30 rounded-lg p-4">
+                    <p className="text-sm text-text-secondary">
+                      <strong className="text-purple-400">Why this helps:</strong> Your description helps our AI
+                      understand nuances that structured questions might miss, leading to better recommendations.
+                    </p>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="sticky bottom-0 flex items-center justify-between p-6 bg-bg-elevated border-t border-bg-border">
+          <div className="flex gap-2">
+            {step > 1 && (
+              <Button
+                variant="outline"
+                onClick={handleBack}
+                className="gap-2"
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Back
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              onClick={handleSkip}
+              className="text-text-muted hover:text-text-primary"
+            >
+              Skip for now
+            </Button>
+          </div>
+
+          {step < 3 ? (
+            <Button
+              onClick={handleNext}
+              className="gap-2 bg-purple-600 hover:bg-purple-700"
+            >
+              Next
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          ) : (
+            <Button
+              onClick={handleComplete}
+              className="gap-2 bg-purple-600 hover:bg-purple-700"
+            >
+              <Sparkles className="h-4 w-4" />
+              Complete Setup
+            </Button>
+          )}
+        </div>
+      </motion.div>
+    </div>
+  )
+}

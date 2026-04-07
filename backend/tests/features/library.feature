@@ -48,5 +48,5 @@ Feature: Game Library Management
     Then the response status is 422
 
   Scenario: Requesting library for unknown user returns 404
-    When I request the library for steam_id "99999999999"
+    When I request the library for an unknown steam user
     Then the response status is 404

@@ -197,12 +197,12 @@ export default function CatalogPage() {
         {/* Header */}
         <div className="mb-6">
           <div className="flex items-center gap-3 mb-2">
-            <Database className="h-8 w-8 text-purple-400" />
-            <h1 className="text-3xl font-orbitron font-bold text-text-primary">
+            <Database className="h-8 w-8 text-purple-500" />
+            <h1 className="text-4xl font-bold font-heading text-gradient">
               Game Catalog
             </h1>
           </div>
-          <p className="text-text-muted text-sm">
+          <p className="text-text-secondary">
             {totalCatalogGames.toLocaleString()} curated games from all platforms
             {uniqueGames.length > 0 && uniqueGames.length < totalCatalogGames && (
               <> | <span className="text-purple-400">{uniqueGames.length.toLocaleString()} loaded</span></>

@@ -10,6 +10,10 @@ import { getApiSecretKey } from "@/lib/secret"
 // BACKEND_URL is server-only (no NEXT_PUBLIC_ prefix — never sent to browser)
 const BACKEND = process.env.BACKEND_URL ?? "http://localhost:8000"
 
+if (!BACKEND) {
+  throw new Error("BACKEND_URL is required. Set it in .env.")
+}
+
 async function proxy(request: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   // Require a valid session for all proxied requests
   const session = await getSession()

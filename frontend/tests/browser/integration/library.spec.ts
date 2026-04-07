@@ -10,16 +10,12 @@
  * - Page title is correct
  */
 import { test, expect } from "@playwright/test"
-import { mockApiRoutes } from "./helpers/mock-api"
+import { openWithMocks, waitForLibraryHeading } from "../helpers/navigation"
 
 test.describe("Library", () => {
   test.beforeEach(async ({ page }) => {
-    // Install route mocks before navigating
-    await mockApiRoutes(page)
-    await page.goto("/library")
-    await page.waitForLoadState("domcontentloaded")
-    // Wait for the page heading to ensure the page has rendered
-    await page.getByRole("heading", { name: /My Library/i }).waitFor({ timeout: 15_000 })
+    await openWithMocks(page, "/library")
+    await waitForLibraryHeading(page)
   })
 
   test("library page loads and shows navigation", async ({ page }) => {
