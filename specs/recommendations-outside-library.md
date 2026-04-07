@@ -2,7 +2,7 @@
 
 > **Status**: `done`
 > **Area**: `full-stack`
-> **Last updated**: 2026-03-14
+> **Last updated**: 2026-04-07
 
 ---
 
@@ -21,13 +21,17 @@ The current recommender only suggests games from the user's **own backlog** (gam
 - [x] Expose external recommendations via API (e.g. `GET /recommendations/{steam_id}/discover` or query param) and show them in the UI (e.g. "Discover" tab or section).
 - [x] Graceful fallback when catalog is empty or content model unavailable (e.g. IGDB rating–ordered list or empty state).
 - [x] Catalog refresh job (Celery or scheduled) to keep discover pool updated.
-- [x] Filter discover list by platform/store (e.g. Steam-only) when metadata allows.
+- [x] Surface platform/store **links** when metadata allows (e.g. Steam URL when `steam_appid` is set, IGDB otherwise). **Note:** There is no separate API or UI toggle to restrict Discover to “Steam-only”; the catalog can include games without a Steam ID. If product needs a hard Steam-only filter, treat as a follow-up (see `specs/recommender-engine-enhancements.md`).
 - [x] UI clearly separates "From your library" (backlog) and "Discover" (outside library); user can pin or add discover items to a wishlist — only those are persisted; show a warning that discover recommendations are not saved unless the user pins/adds them.
 
 ### Out of scope
-- Collaborative filtering for discovery (ALS remains backlog-only or unused).
+- Collaborative filtering for discovery — same as backlog: **ALS is not used to rank Discover**; `generate_discover_recommendations()` uses `recommend_content()` only (see `recommender/hybrid.py`).
 - Purchase links or store integration (display only; no "buy" flow).
 - Multi-user or social features.
+
+**Related specs**
+- `specs/recommendations.md` — backlog recommendations (owned, unplayed).
+- `specs/recommender-engine-enhancements.md` (`review`) — smarter ranking, labels, user taste controls.
 
 ---
 
@@ -38,7 +42,7 @@ The current recommender only suggests games from the user's **own backlog** (gam
 | Catalog source | IGDB (top/trending) | Steam Store API | A | We already use IGDB for metadata; Steam doesn’t expose a global catalog simply |
 | Where to store catalog | Same `games` table | New `catalog_games` table | A | One Game model; "external" = games in `games` with no `UserGame` for this user. Simpler and reuses content model training |
 | How candidates are chosen | All non-owned games in DB | Curated subset (e.g. top 5k by rating) | B | Catalog capped at 5000 games (top by IGDB rating) for performance and a good sample. |
-| API shape | New endpoint `/discover` | Same endpoint with `?scope=discover` | TBD | Either is fine; spec will pick one in implementation |
+| API shape | New endpoint `/discover` | Same endpoint with `?scope=discover` | **A** | Implemented: `GET /{steam_id}/discover` on the recommendations router (**full path:** `/api/recommendations/{steam_id}/discover`). Related: `POST /{steam_id}/discover/refresh`, `GET /{steam_id}/discover/explanation/{game_id}`, wishlist under `/{steam_id}/discover/wishlist` (see `backend/api/recommendations.py`). |
 | Content model training | Include catalog games in training | Train on library only, score external on the fly | A | Include catalog in training so TF-IDF vocabulary covers discover candidates; we already train on all `Game` rows |
 
 **Decisions (from open questions)**
@@ -47,7 +51,9 @@ The current recommender only suggests games from the user's **own backlog** (gam
 - **Catalog size**: Top 5000 games by IGDB rating (or equivalent list) for a good recommendation sample.
 
 **Constraints**
-- Content model is trained on all IGDB-enriched games in `games`. Today only library games exist. We must **ingest** catalog games (from IGDB) into `games` and run IGDB enrichment so they have genres/themes/modes. Then `retrain_models` will include them automatically.
+- **HTTP paths:** The FastAPI router is mounted at **`/api/recommendations`** (see `main.py`). Example: `GET /api/recommendations/{steam_id}/discover`. The frontend uses the Next.js proxy (`lib/api.ts`); paths in this spec omit the `/api` prefix when describing router-relative routes.
+- **Catalog size:** Default `catalog_size = 5000` in `config.py` (env-overridable). `get_discover_candidate_game_ids()` limits candidates with `.limit(settings.catalog_size)` ordered by `igdb_rating`.
+- Content model is trained on all IGDB-enriched games in `games`. Catalog games are ingested into `games` and enriched so they have genres/themes/modes. Then `retrain_models` includes them automatically.
 - Games without `steam_appid` (IGDB-only) are possible; UI/API must handle missing Steam link (e.g. show IGDB link or "Not on Steam").
 - Catalog ingestion must not duplicate existing library games (match by `igdb_id` or `steam_appid`).
 
@@ -137,3 +143,4 @@ The current recommender only suggests games from the user's **own backlog** (gam
 | 2026-03-13 | Phase 3 frontend: recommendations page now has tabs "From your library" / "Discover"; Discover tab loads getDiscoverRecommendations + getWishlist, shows warning that discover is not saved unless wishlisted, renders DiscoverCard list + wishlist section; empty state for no discover results. |
 | 2026-03-13 | UI parity: removed "What to show" label; Discover cards match library cards (cover, developer, match + tooltip, genres, HLTB Story/Extra/100%, IGDB score, "Why you'd like this" via GET discover/explanation/{game_id}); platform icons (Steam + IGDB links) instead of "Not on Steam"; DiscoverItemRead + GameRead include full game object. |
 | 2026-03-14 | Spec marked as `done` — all phases implemented and shipped. Feature is live with catalog ingestion, discover recommendations API, wishlist functionality, and full UI integration. |
+| 2026-04-07 | Spec/code alignment: resolved API table (chosen `GET …/discover`); clarified ALS not used for Discover ranking; platform must-have reframed to links + note on no Steam-only filter; documented `/api/recommendations` prefix and `catalog_size`; cross-linked backlog + draft enhancements spec. |
