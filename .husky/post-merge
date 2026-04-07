@@ -4,9 +4,10 @@
 # Only clean up when pulling into main
 current_branch=$(git branch --show-current)
 if [ "$current_branch" = "main" ]; then
-  merged=$(git branch --merged main | grep -v '^\*\|main')
+  # grep exits 1 when it prints nothing; that is normal when only `main` is merged.
+  merged=$(git branch --merged main | grep -v '^\*\|main' || true)
   if [ -n "$merged" ]; then
-    echo "$merged" | xargs git branch -d 2>/dev/null
+    echo "$merged" | xargs git branch -d 2>/dev/null || true
     echo "husky — cleaned up merged branches"
   fi
 fi
