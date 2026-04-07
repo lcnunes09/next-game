@@ -405,19 +405,17 @@ class TestTriggerSync:
         assert body["steam_id"] == "99000000999"
 
     async def test_recently_synced_user_returns_status(self, client: AsyncClient, db):
-        from datetime import datetime
+        from datetime import datetime, timezone
         user = make_user(db, steam_id=STEAM_ID)
-        # SQLite stores naive datetimes; use utcnow() to match what is retrieved
-        user.last_sync_at = datetime.utcnow()
+        user.last_sync_at = datetime.now(timezone.utc)
         db.commit()
 
-        # Patch datetime.now so its return value is also naive — avoids the
-        # aware/naive subtraction error in trigger_sync
+        # Patch datetime.now so throttle window is zero vs last_sync_at
         with (
             patch("api.library.datetime") as mock_dt,
             patch("api.library._sync_library_bg", new=_noop_sync_clear_flag),
         ):
-            mock_dt.now.return_value = datetime.utcnow()
+            mock_dt.now.return_value = datetime.now(timezone.utc)
             response = await client.post(f"/api/library/{STEAM_ID}/sync")
         await _noop_sync_clear_flag(STEAM_ID)
         assert response.status_code in (200, 202)

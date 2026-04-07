@@ -15,7 +15,7 @@ import asyncio
 import logging
 import httpx
 from sqlalchemy.orm import Session
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from models import User, Game, UserGame
@@ -227,7 +227,7 @@ def upsert_user_game(
 
     rtime = steam_game.get("rtime_last_played")
     if rtime:
-        ug.last_played = datetime.utcfromtimestamp(rtime)
+        ug.last_played = datetime.fromtimestamp(rtime, tz=timezone.utc)
 
     db.commit()
     db.refresh(ug)
