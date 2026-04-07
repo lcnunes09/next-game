@@ -14,7 +14,7 @@
 
 **Goal of this spec:** Agree on **what “better” means** for the product (player experience and trust), then ship improvements in **small steps** with a clear first milestone. Technical choices follow from those answers.
 
-**Related:** `specs/recommendations.md` (library backlog), `specs/recommendations-outside-library.md` (Discover), `specs/enhanced-recommendations.md` (learned ranker, MMR, strength).
+**Related:** `specs/README.md` (how recommender specs fit together), `specs/recommendations.md` (library backlog), `specs/recommendations-outside-library.md` (Discover), `specs/enhanced-recommendations.md` (learned ranker, MMR, strength).
 
 ---
 
@@ -142,3 +142,4 @@ Phases stay **one milestone per PR** (repo convention).
 | 2026-04-07 | Rewritten for product readability. |
 | 2026-04-07 | Owner notes integrated: configurable taste, rename match label, Discover/IGDB OK, variety vs similarity control, hidden games, loading, independent ranking vs AI, MVP = (a); §3 replaced with simple priority stack; §5 decision table; codebase note on missing variety setting. Status → `review`. |
 | 2026-04-07 | **Reevaluation:** Status → `evolving`. Added §1b implementation snapshot (MMR/exploration shipped, strength shipped, match label rename not shipped, hidden-seed gap, no recency/playtime Settings). Updated §2 checkboxes, §5 similar/variety row, §7 engineering notes. |
+| 2026-04-07 | Linked `specs/README.md` for spec-folder structure. |

@@ -1,6 +1,6 @@
 # Spec: Explicit Recommendation Feedback System
 
-> **Status**: `approved`
+> **Status**: `done`
 > **Area**: `full-stack`
 > **Last updated**: 2026-03-15
 
@@ -266,3 +266,4 @@ def extract_feedback_features(user_id, candidate_game, db):
 | Date | Change | Author |
 |------|--------|--------|
 | 2026-03-15 | Initial spec for explicit feedback system | AI Agent |
+| 2026-04-07 | Status `approved` → `done` (requirements fully implemented). | — |

@@ -16,7 +16,7 @@ A user with hundreds of Steam games has no signal for what to play next from the
 
 ### Must-have
 - [x] Recommend games exclusively from the user's own unplayed backlog (no external catalog)
-- [x] Rank candidates by similarity to the user's most-played games (content-based, TF-IDF)
+- [x] Rank candidates by hybrid scores vs taste seeds — **content (TF-IDF)** + **learned** (logistic ranker when trained) + **novelty** + **MMR** (see `recommender/hybrid.py`; original ship was TF-IDF-only)
 - [x] Display match score as a percentage with a plain-language tooltip
 - [x] Show HLTB (Story / Extra / 100%) times on each recommendation card
 - [x] Provide an AI-generated "Why you'd like this" explanation per game
@@ -29,7 +29,7 @@ A user with hundreds of Steam games has no signal for what to play next from the
 ### Out of scope (this spec)
 - **Games outside the user's library** — handled by a separate feature; see `specs/recommendations-outside-library.md` (Discover).
 - Purchase flows or store checkout integration.
-- **Using ALS scores in the ranked list** — `recommender/als_model.py` may be trained during `retrain_models()`, but **hybrid ranking** uses **content + learned + novelty**, not ALS. `als_score` on persisted rows may remain **0.0** or legacy; see `recommender/hybrid.py`. A future enhancement may fuse ALS; see `specs/recommender-engine-enhancements.md` (`evolving`).
+- **Using ALS scores in the ranked list** — `recommender/als_model.py` may be trained from Celery `retrain_models_task` (`tasks/sync_tasks.py` → `recommender.hybrid.retrain_models`), but **hybrid ranking** uses **content + learned + novelty**, not ALS. `als_score` on persisted rows may remain **0.0** or legacy; see `recommender/hybrid.py`. A future enhancement may fuse ALS; see `specs/recommender-engine-enhancements.md` (`evolving`).
 
 **Related specs**
 - `specs/recommendations-outside-library.md` — Discover (catalog games not owned), wishlist, live discover API.
@@ -114,3 +114,4 @@ A user with hundreds of Steam games has no signal for what to play next from the
 | 2026-03-12 | Retroactively documented from implemented feature |
 | 2026-04-07 | Aligned with codebase: removed stale “no external discovery” out-of-scope; cross-linked Discover spec; documented that ALS is not used in backlog ranking; linked draft enhancements spec. |
 | 2026-04-07 | Architectural table: backlog ranking described as **hybrid** (content + learned logistic + novelty + MMR), not TF-IDF-only; ALS note updated. |
+| 2026-04-07 | Must-have line: ranking described as hybrid; ALS note points to `sync_tasks.retrain_models_task` / `hybrid.retrain_models`. |

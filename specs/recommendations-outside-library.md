@@ -25,13 +25,13 @@ The current recommender only suggests games from the user's **own backlog** (gam
 - [x] UI clearly separates "From your library" (backlog) and "Discover" (outside library); user can pin or add discover items to a wishlist — only those are persisted; show a warning that discover recommendations are not saved unless the user pins/adds them.
 
 ### Out of scope
-- Collaborative filtering for discovery — same as backlog: **ALS is not used to rank Discover**; `generate_discover_recommendations()` uses `recommend_content()` only (see `recommender/hybrid.py`).
+- Collaborative filtering for discovery — same as backlog: **ALS is not blended into hybrid scores**; Discover uses **`generate_discover_recommendations()`** in `recommender/hybrid.py`: same **content + learned + novelty → MMR** pipeline as library (not TF-IDF-only).
 - Purchase links or store integration (display only; no "buy" flow).
 - Multi-user or social features.
 
 **Related specs**
 - `specs/recommendations.md` — backlog recommendations (owned, unplayed).
-- `specs/recommender-engine-enhancements.md` (`review`) — smarter ranking, labels, user taste controls.
+- `specs/recommender-engine-enhancements.md` (`evolving`) — product-facing ranking/label/taste priorities vs shipped code (see §1b).
 
 ---
 
@@ -144,3 +144,4 @@ The current recommender only suggests games from the user's **own backlog** (gam
 | 2026-03-13 | UI parity: removed "What to show" label; Discover cards match library cards (cover, developer, match + tooltip, genres, HLTB Story/Extra/100%, IGDB score, "Why you'd like this" via GET discover/explanation/{game_id}); platform icons (Steam + IGDB links) instead of "Not on Steam"; DiscoverItemRead + GameRead include full game object. |
 | 2026-03-14 | Spec marked as `done` — all phases implemented and shipped. Feature is live with catalog ingestion, discover recommendations API, wishlist functionality, and full UI integration. |
 | 2026-04-07 | Spec/code alignment: resolved API table (chosen `GET …/discover`); clarified ALS not used for Discover ranking; platform must-have reframed to links + note on no Steam-only filter; documented `/api/recommendations` prefix and `catalog_size`; cross-linked backlog + draft enhancements spec. |
+| 2026-04-07 | Out-of-scope: Discover uses full **hybrid + MMR** pipeline (not `recommend_content` only); enhancements spec status `evolving`. |

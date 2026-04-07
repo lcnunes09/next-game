@@ -10,7 +10,7 @@
 
 The current TF-IDF recommendation system is functional but lacks depth and trustworthiness. It only considers IGDB metadata (genres, themes, game modes) and treats all matches equally. Users have no way to express preferences beyond playtime, recommendations cluster around top-played genres, and there's no feedback mechanism to improve over time. For a system where recommendations are the core differentiator, this is insufficient.
 
-**What currently happens**: User gets 20 recommendations based purely on TF-IDF similarity to most-played games. No diversity, no personalization beyond playtime, no way to provide feedback, poor cold-start experience.
+**What historically shipped first**: TF-IDF similarity to most-played games. **As of 2026-Q1+**: hybrid ranking (content + logistic ranker + novelty), MMR diversity, explicit feedback, strength scores, Discover — see phase list below and `recommender-engine-enhancements.md` §1b.
 
 **What should happen**: User provides explicit preferences (questionnaire, reviews, taste description), system learns from their behavior with a personalized ranker, recommendations are diverse and transparent with clear explanations of why they were chosen, and the system improves continuously from feedback.
 
@@ -19,8 +19,9 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 ## 2. Requirements
 
 ### Must-have
-- [x] Event tracking infrastructure (Delivered → Viewed → Interacted → Outcome)
-- [x] Rich game feature store (Steam tags, popularity, sentiment, versioned embeddings)
+- [x] Event tracking infrastructure (Delivered → Viewed → Interacted)
+- [ ] **Outcome** events (played within N days, etc.) — **not implemented**; no `RecommendationOutcome` table (Phase 5).
+- [x] Rich game feature store (Steam tags, popularity, sentiment; **semantic metadata embeddings** on `Game` via `metadata_embedding` / `game_embeddings.py` — not the separate “Phase 0B feature_embedding columns” draft; those were not added)
 - [x] User preference collection (8-question questionnaire, game reviews, taste description)
 - [x] Basic onboarding flow (questionnaire + pick 5 games + optional taste description)
 - [x] Learned ranker baseline (logistic regression over user behavior + item features)
@@ -92,17 +93,11 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 
 ### Phase 0B — Embeddings (Optional)
 
-**Goal**: Add versioned embeddings to Game table. Only if Phase 0A goes smoothly.
+**Status**: **Not implemented as written.** Semantic coverage uses **`metadata_embedding`**, **`metadata_embedding_version`**, **`metadata_embedded_at`** on `Game` (see migration `0024_*`, `services/game_embeddings.py`) for diversity badges and similarity — different column names than this phase originally proposed.
 
-**Changes**:
-- `backend/models.py` — add `feature_embedding`, `embedding_model_name`, `embedding_version`, `embedding_source_fields`, `embedding_generated_at` to Game
-- `backend/services/embeddings.py` — enhance with versioning support
+**Goal** *(historical)*: Add versioned embeddings to Game table.
 
-**Test plan**:
-- Unit: embedding generation, versioning metadata
-- Integration: embeddings stored and retrieved correctly
-
-**Migration**: Yes — add 5 embedding columns to Game
+**If revisiting**: Align naming with existing `metadata_embedding*` columns rather than adding parallel `feature_embedding*` columns without a migration plan.
 
 ---
 
@@ -151,7 +146,7 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 - `backend/recommender/hybrid.py` — update to use versioned RankingWeights config ✅
 - `backend/models.py` — add `RankingConfig` table with `is_active`, `created_at`, `created_by`, `notes` ✅
 - `backend/recommender/validation.py` — new module for temporal split validation, metrics (nDCG@10, MRR, diversity) ✅
-- `backend/tasks/retrain_tasks.py` — update to train logistic ranker alongside TF-IDF (deferred to integration phase)
+- `backend/tasks/sync_tasks.py` — `retrain_models_task` calls `recommender.hybrid.retrain_models` (TF-IDF + ALS train/save in hybrid; logistic training path lives in offline/validation flows as applicable). There is **no** `tasks/retrain_tasks.py` in the repo.
 
 **Test plan**:
 - Unit: feature engineering, implicit score calculation, logistic regression training ✅
@@ -224,7 +219,7 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 **Changes**:
 - `backend/models.py` — add `RecommendationOutcome` table, `ModelPerformance` table
 - `backend/recommender/calibration.py` — new module for calibration curve fitting
-- `backend/tasks/retrain_tasks.py` — enhance with outcome-based feedback weighting, calibration, rollback safety
+- `backend/tasks/sync_tasks.py` (or dedicated task module) — enhance with outcome-based feedback weighting, calibration, rollback safety
 - `backend/api/recommendations.py` — add outcome measurement endpoint
 - `frontend/components/RecommendationCard.tsx` — rename "recommendation strength" → "confidence" after calibration
 
@@ -272,3 +267,4 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 |---|---|---|
 | 2026-03-14 | Initial draft based on multi-round feedback and constraint analysis | AI Agent |
 | 2026-04-07 | Reevaluation: Phase 4 marked **done** (rec_strength, API enrichment, RecommendationCard/DiscoverCard). Header status clarified. Cross-link: product-facing gaps (match label rename, hidden seeds) live in `recommender-engine-enhancements.md` §1b. | — |
+| 2026-04-07 | Validation pass: intro updated; Outcome tracking unshipped; Phase 0B superseded by `metadata_embedding`; `retrain_tasks.py` → `sync_tasks.py`; Phase 5 task path clarified. | — |
