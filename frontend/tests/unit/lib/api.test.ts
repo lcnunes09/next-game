@@ -17,7 +17,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest"
 import { http, HttpResponse } from "msw"
 import { setupServer } from "msw/node"
-
 import {
   getLibrary,
   updateUserGame,
@@ -31,6 +30,7 @@ import {
   ApiError,
 } from "@/lib/api"
 import type { UserGame, LibraryStats } from "@/types"
+import { mswDelete, mswGet, mswPatch, mswPost, mswPut } from "../../mocks/msw-handlers"
 
 // ── MSW server setup ──────────────────────────────────────────────────────────
 
@@ -81,142 +81,142 @@ function mockGame(overrides = {}): UserGame {
 
 const server = setupServer(
   // Library
-  http.get(`/api/proxy/library/${STEAM_ID}`, () =>
+  mswGet(`library/${STEAM_ID}`, () =>
     HttpResponse.json([mockGame()])
   ),
-  http.get(`/api/proxy/library/${STEAM_ID}/hidden`, () =>
+  mswGet(`library/${STEAM_ID}/hidden`, () =>
     HttpResponse.json([mockGame({ hidden: true })])
   ),
-  http.get(`/api/proxy/library/${STEAM_ID}/game/570`, () =>
+  mswGet(`library/${STEAM_ID}/game/570`, () =>
     HttpResponse.json(mockGame())
   ),
-  http.patch(`/api/proxy/library/${STEAM_ID}/game/570`, () =>
+  mswPatch(`library/${STEAM_ID}/game/570`, () =>
     HttpResponse.json(mockGame({ status: "playing" }))
   ),
-  http.post(`/api/proxy/library/${STEAM_ID}/sync`, () =>
+  mswPost(`library/${STEAM_ID}/sync`, () =>
     HttpResponse.json({ status: "syncing" })
   ),
-  http.get(`/api/proxy/library/${STEAM_ID}/sync-status`, () =>
+  mswGet(`library/${STEAM_ID}/sync-status`, () =>
     HttpResponse.json({ status: "complete", last_sync_at: "2026-01-01T00:00:00Z", game_count: 50 })
   ),
-  http.post(`/api/proxy/library/${STEAM_ID}/recalculate-statuses`, () =>
+  mswPost(`library/${STEAM_ID}/recalculate-statuses`, () =>
     HttpResponse.json({ updated: 3, total: 50 })
   ),
 
   // Stats
-  http.get(`/api/proxy/stats/${STEAM_ID}`, () =>
+  mswGet(`stats/${STEAM_ID}`, () =>
     HttpResponse.json({ total_games: 50, total_playtime_hours: 200 })
   ),
 
   // Users
-  http.delete(`/api/proxy/users/${STEAM_ID}`, () =>
+  mswDelete(`users/${STEAM_ID}`, () =>
     new HttpResponse(null, { status: 204 })
   ),
 
   // Recommendations
-  http.get(`/api/proxy/recommendations/${STEAM_ID}`, () =>
+  mswGet(`recommendations/${STEAM_ID}`, () =>
     HttpResponse.json([{ id: 1, steam_appid: 570, score: 0.9, generated_at: "2026-01-01T00:00:00Z" }])
   ),
-  http.post(`/api/proxy/recommendations/${STEAM_ID}/refresh`, () =>
+  mswPost(`recommendations/${STEAM_ID}/refresh`, () =>
     HttpResponse.json({ status: "queued" })
   ),
-  http.get(`/api/proxy/recommendations/${STEAM_ID}/refresh-status`, () =>
+  mswGet(`recommendations/${STEAM_ID}/refresh-status`, () =>
     HttpResponse.json({ running: false, igdb_enriched: 10, igdb_total: 20 })
   ),
-  http.get(`/api/proxy/recommendations/${STEAM_ID}/570/explanation`, () =>
+  mswGet(`recommendations/${STEAM_ID}/570/explanation`, () =>
     HttpResponse.json({ explanation: "Great game for you.", steam_appid: 570 })
   ),
 
   // LLM
-  http.post(`/api/proxy/llm/${STEAM_ID}/chat`, () =>
+  mswPost(`llm/${STEAM_ID}/chat`, () =>
     HttpResponse.json({ response: "Try Hollow Knight!" })
   ),
-  http.post(`/api/proxy/llm/${STEAM_ID}/mood`, () =>
+  mswPost(`llm/${STEAM_ID}/mood`, () =>
     HttpResponse.json({ response: "Based on your taste, try Hades." })
   ),
 
   // Chat sessions
-  http.get(`/api/proxy/chats/${STEAM_ID}`, () =>
+  mswGet(`chats/${STEAM_ID}`, () =>
     HttpResponse.json([{ id: "sess-1", title: "Gaming chat", messages: [], created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" }])
   ),
 
   // Catalog
-  http.get(`/api/proxy/catalog/${STEAM_ID}`, () =>
+  mswGet(`catalog/${STEAM_ID}`, () =>
     HttpResponse.json([mockGame(), mockGame({ id: 2 }), mockGame({ id: 3 })])
   ),
-  http.post(`/api/proxy/catalog/${STEAM_ID}/enrich/1`, () =>
+  mswPost(`catalog/${STEAM_ID}/enrich/1`, () =>
     HttpResponse.json({ status: "enriched", game_id: 1 })
   ),
 
   // Discover
-  http.get(`/api/proxy/recommendations/${STEAM_ID}/discover`, () =>
+  mswGet(`recommendations/${STEAM_ID}/discover`, () =>
     HttpResponse.json([
       { steam_appid: 570, name: "Dota 2", igdb_rating: 85.5 },
       { steam_appid: 730, name: "Counter-Strike 2", igdb_rating: 90.0 }
     ])
   ),
-  http.post(`/api/proxy/recommendations/${STEAM_ID}/discover/refresh`, () =>
+  mswPost(`recommendations/${STEAM_ID}/discover/refresh`, () =>
     HttpResponse.json({ status: "started", message: "Discover refresh queued" })
   ),
 
   // Wishlist
-  http.get(`/api/proxy/recommendations/${STEAM_ID}/discover/wishlist`, () =>
+  mswGet(`recommendations/${STEAM_ID}/discover/wishlist`, () =>
     HttpResponse.json([
       { steam_appid: 570, name: "Dota 2", igdb_rating: 85.5 },
       { steam_appid: 730, name: "Counter-Strike 2", igdb_rating: 90.0 }
     ])
   ),
-  http.post(`/api/proxy/recommendations/${STEAM_ID}/discover/wishlist/570`, () =>
+  mswPost(`recommendations/${STEAM_ID}/discover/wishlist/570`, () =>
     HttpResponse.json({ status: "added", game_id: 570 })
   ),
-  http.delete(`/api/proxy/recommendations/${STEAM_ID}/discover/wishlist/570`, () =>
+  mswDelete(`recommendations/${STEAM_ID}/discover/wishlist/570`, () =>
     HttpResponse.json({ status: "removed", game_id: 570 })
   ),
-  http.get(`/api/proxy/recommendations/${STEAM_ID}/discover/explanation/570`, () =>
+  mswGet(`recommendations/${STEAM_ID}/discover/explanation/570`, () =>
     HttpResponse.json({ explanation: "This game matches your taste profile.", game_id: 570 })
   ),
 
   // Dataset
-  http.get("/api/proxy/dataset/stats", () =>
+  mswGet("dataset/stats", () =>
     HttpResponse.json({ total_reviews: 500, library_reviews: 300, games_covered: 40, library_games: 50, training_pairs: 450 })
   ),
-  http.get("/api/proxy/dataset/model-status", () =>
+  mswGet("dataset/model-status", () =>
     HttpResponse.json({ configured: "openhermes", active: "openhermes", downloaded: true, status: "ready" })
   ),
-  http.post(`/api/proxy/dataset/${STEAM_ID}/pull-library`, () =>
+  mswPost(`dataset/${STEAM_ID}/pull-library`, () =>
     HttpResponse.json({ status: "running", total: 50, done: 0, errors: 0 })
   ),
-  http.post(`/api/proxy/dataset/${STEAM_ID}/cancel-pull`, () =>
+  mswPost(`dataset/${STEAM_ID}/cancel-pull`, () =>
     HttpResponse.json({ status: "cancelled" })
   ),
-  http.get(`/api/proxy/dataset/${STEAM_ID}/pull-status`, () =>
+  mswGet(`dataset/${STEAM_ID}/pull-status`, () =>
     HttpResponse.json({ status: "done", total: 50, done: 50, errors: 0 })
   ),
-  http.post("/api/proxy/dataset/embed", () =>
+  mswPost("dataset/embed", () =>
     HttpResponse.json({ status: "running", total: 200, done: 0, errors: 0 })
   ),
-  http.get("/api/proxy/dataset/embed-status", () =>
+  mswGet("dataset/embed-status", () =>
     HttpResponse.json({ status: "done", total: 200, done: 200, errors: 0 })
   ),
-  http.get("/api/proxy/dataset/search", () =>
+  mswGet("dataset/search", () =>
     HttpResponse.json([{ steam_appid: 570, game_name: "Dota 2", source: "library", review_count: 25, avg_playtime_hours: 120 }])
   ),
-  http.post("/api/proxy/dataset/expand", () =>
+  mswPost("dataset/expand", () =>
     HttpResponse.json({ status: "queued" })
   ),
-  http.get("/api/proxy/dataset/expand-status", () =>
+  mswGet("dataset/expand-status", () =>
     HttpResponse.json({ status: "done", total: 100, done: 100, errors: 0 })
   ),
 
-  http.put(`/api/proxy/chats/${STEAM_ID}/sess-1`, () =>
+  mswPut(`chats/${STEAM_ID}/sess-1`, () =>
     HttpResponse.json({ id: "sess-1", title: "Updated title", messages: [], created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-02T00:00:00Z" })
   ),
-  http.delete(`/api/proxy/chats/${STEAM_ID}/sess-1`, () =>
+  mswDelete(`chats/${STEAM_ID}/sess-1`, () =>
     new HttpResponse(null, { status: 204 })
   ),
 
   // Error endpoint
-  http.get("/api/proxy/error/404", () =>
+  mswGet("error/404", () =>
     new HttpResponse("Not found", { status: 404 })
   ),
 )
@@ -237,7 +237,7 @@ describe("getLibrary", () => {
 
   it("passes include_hidden param when set", async () => {
     server.use(
-      http.get(`/api/proxy/library/${STEAM_ID}`, ({ request }) => {
+      mswGet(`library/${STEAM_ID}`, ({ request }) => {
         const url = new URL(request.url)
         const includeHidden = url.searchParams.get("include_hidden")
         return HttpResponse.json([mockGame({ hidden: includeHidden === "true" })])
@@ -289,7 +289,7 @@ describe("getRecommendations", () => {
 
   it("passes limit query param", async () => {
     server.use(
-      http.get(`/api/proxy/recommendations/${STEAM_ID}`, ({ request }) => {
+      mswGet(`recommendations/${STEAM_ID}`, ({ request }) => {
         const url = new URL(request.url)
         const limit = url.searchParams.get("limit")
         return HttpResponse.json([{ id: 1, steam_appid: 570, score: 0.9, generated_at: "", _limit: limit }])
@@ -335,7 +335,7 @@ describe("deleteChatSession", () => {
 describe("ApiError", () => {
   it("throws ApiError carrying the HTTP status code on non-OK responses", async () => {
     server.use(
-      http.get(`/api/proxy/library/${STEAM_ID}`, () =>
+      mswGet(`library/${STEAM_ID}`, () =>
         new HttpResponse("User not found", { status: 404 })
       )
     )
@@ -418,7 +418,7 @@ describe("getExplanation", () => {
 
   it("appends ?refresh=1 when forceRefresh is true", async () => {
     server.use(
-      http.get(`/api/proxy/recommendations/${STEAM_ID}/570/explanation`, ({ request }) => {
+      mswGet(`recommendations/${STEAM_ID}/570/explanation`, ({ request }) => {
         const url = new URL(request.url)
         return HttpResponse.json({ explanation: "Fresh", steam_appid: 570, refresh: url.searchParams.get("refresh") })
       })

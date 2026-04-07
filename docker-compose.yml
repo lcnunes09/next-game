@@ -55,6 +55,9 @@ services:
       DATABASE_URL: postgresql://nextgame:nextgame@postgres:5432/nextgame
       REDIS_URL: redis://redis:6379/0
       OLLAMA_BASE_URL: http://ollama:11434
+      # Required by pydantic Settings; must exist on every recreate (stale celery
+      # containers used to miss this when only env_file + old container config).
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://frontend:3000}
     env_file:
       - .env
     volumes:
@@ -83,6 +86,9 @@ services:
       REDIS_URL: redis://redis:6379/0
       OLLAMA_BASE_URL: http://ollama:11434
       CELERYD_PREFETCH_MULTIPLIER: 1
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://frontend:3000}
+      # ForkPoolWorker must resolve top-level app modules (database, models, …)
+      PYTHONPATH: /app
     env_file:
       - .env
     volumes:
@@ -108,6 +114,8 @@ services:
     environment:
       DATABASE_URL: postgresql://nextgame:nextgame@postgres:5432/nextgame
       REDIS_URL: redis://redis:6379/0
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://frontend:3000}
+      PYTHONPATH: /app
     env_file:
       - .env
     volumes:

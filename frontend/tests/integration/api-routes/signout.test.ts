@@ -6,7 +6,7 @@
  * - POST deletes the ng_session cookie
  * - GET delegates to POST and produces the same result
  */
-import { describe, it, expect, vi } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
 vi.mock("@/lib/auth", () => ({
   sessionCookieOptions: vi.fn().mockReturnValue({
@@ -20,6 +20,17 @@ vi.mock("@/lib/auth", () => ({
 }))
 
 describe("Signout route", () => {
+  const originalNextAuthUrl = process.env.NEXTAUTH_URL
+
+  beforeEach(() => {
+    // Same as production: redirect uses NEXTAUTH_URL as the origin. CI has no .env.
+    process.env.NEXTAUTH_URL = "http://localhost:3000"
+  })
+
+  afterEach(() => {
+    process.env.NEXTAUTH_URL = originalNextAuthUrl
+  })
+
   it("POST redirects to /login", async () => {
     const { POST } = await import("../../../app/api/auth/signout/route")
     const res = await POST()

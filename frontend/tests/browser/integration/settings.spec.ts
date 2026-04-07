@@ -8,18 +8,11 @@
  * - Sign out link is reachable from the nav bar
  */
 import { test, expect } from "@playwright/test"
-import { mockApiRoutes } from "./helpers/mock-api"
+import { openWithMocks } from "../helpers/navigation"
 
 test.describe("Settings", () => {
   test.beforeEach(async ({ page }) => {
-    await mockApiRoutes(page)
-    await page.goto("/settings")
-    await page.waitForLoadState("domcontentloaded")
-  })
-
-  test("settings page renders without error", async ({ page }) => {
-    await expect(page.locator("body")).toBeVisible()
-    await expect(page.getByText(/500|error occurred|something went wrong/i)).not.toBeVisible()
+    await openWithMocks(page, "/settings")
   })
 
   test("profile section is visible", async ({ page }) => {

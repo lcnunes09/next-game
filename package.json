@@ -2,7 +2,7 @@
   "name": "next-game",
   "private": true,
   "scripts": {
-    "postinstall": "patch-package",
+    "postinstall": "patch-package && node scripts/link-frontend-hoisted-deps.mjs",
     "prepare": "husky",
     "lint": "npm run lint --workspace=frontend",
     "typecheck": "npm run typecheck --workspace=frontend",
@@ -15,8 +15,12 @@
     "test:frontend:playwright:report": "npm run playwright:report --workspace=frontend",
     "playwright:report": "npm run playwright:report --workspace=frontend",
     "test:backend": "cd backend && PYTHONPATH=. ../.venv/bin/python -m pytest tests/ -q",
+    "test:backend:unit": "cd backend && PYTHONPATH=. ../.venv/bin/python -m pytest tests/ -m 'not integration' -q",
+    "test:backend:integration": "cd backend && PYTHONPATH=. ../.venv/bin/python -m pytest tests/ -m integration -q",
     "test:backend:coverage": "cd backend && PYTHONPATH=. ../.venv/bin/python -m pytest tests/ --cov=. --cov-report=term-missing -q",
-    "test:all": "npm run test:backend && npm run test && npm run test:e2e"
+    "test:frontend": "cd frontend && npm run test",
+    "test:frontend:coverage": "cd frontend && npm run test:coverage",
+    "test:all": "npm run test:backend && npm run test:frontend && npm run test:e2e"
   },
   "devDependencies": {
     "husky": "^9.1.7",
@@ -29,7 +33,7 @@
       "bash -c 'cd frontend && npx vitest run --changed'"
     ],
     "backend/**/*.py": [
-      "bash -c 'cd backend && PYTHONPATH=. ../.venv/bin/python -m pytest tests/ -x -q'"
+      "bash -c 'cd backend && PYTHONPATH=. ../.venv/bin/python -m pytest tests/ -x -q -n auto'"
     ]
   },
   "workspaces": [

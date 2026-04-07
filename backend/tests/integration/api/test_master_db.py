@@ -9,7 +9,7 @@ import sys
 
 async def test_get_master_db_status_idle(client: AsyncClient, db, redis_client):
     """Test GET /api/master-db/status returns idle when no ingestion running."""
-    with patch("api.master_db.redis.from_url", return_value=redis_client):
+    with patch("api.master_db.safe_redis_from_url", return_value=redis_client):
         response = await client.get("/api/master-db/status")
         assert response.status_code == 200
         data = response.json()
@@ -23,7 +23,7 @@ async def test_get_master_db_status_in_progress(client, db, redis_client):
     # Set progress in Redis: batch:total:count
     redis_client.setex("master_db_progress", 3600, "5:30:2500")
     
-    with patch("api.master_db.redis.from_url", return_value=redis_client):
+    with patch("api.master_db.safe_redis_from_url", return_value=redis_client):
         response = await client.get("/api/master-db/status")
         assert response.status_code == 200
         data = response.json()
@@ -39,7 +39,7 @@ async def test_get_master_db_status_complete(client, db, redis_client):
     """Test GET /api/master-db/status returns complete when ingestion done."""
     redis_client.setex("master_db_progress", 3600, "complete")
     
-    with patch("api.master_db.redis.from_url", return_value=redis_client):
+    with patch("api.master_db.safe_redis_from_url", return_value=redis_client):
         response = await client.get("/api/master-db/status")
         assert response.status_code == 200
         data = response.json()
@@ -47,11 +47,23 @@ async def test_get_master_db_status_complete(client, db, redis_client):
         assert data["progress"] is None
 
 
+async def test_get_master_db_status_unknown_on_malformed_progress(client, db, redis_client):
+    """Non-numeric batch progress falls through to status unknown."""
+    redis_client.setex("master_db_progress", 3600, "not:valid:numbers")
+
+    with patch("api.master_db.safe_redis_from_url", return_value=redis_client):
+        response = await client.get("/api/master-db/status")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "unknown"
+    assert data["progress"] is None
+
+
 async def test_get_master_db_status_failed(client, db, redis_client):
     """Test GET /api/master-db/status returns failed when last ingestion failed."""
     redis_client.setex("master_db_progress", 3600, "failed")
     
-    with patch("api.master_db.redis.from_url", return_value=redis_client):
+    with patch("api.master_db.safe_redis_from_url", return_value=redis_client):
         response = await client.get("/api/master-db/status")
         assert response.status_code == 200
         data = response.json()
@@ -73,7 +85,7 @@ async def test_start_master_db_ingestion(client, db, redis_client):
     sys.modules['tasks.sync_tasks'] = mock_sync_tasks
     
     try:
-        with patch("api.master_db.redis.from_url", return_value=redis_client):
+        with patch("api.master_db.safe_redis_from_url", return_value=redis_client):
             response = await client.post("/api/master-db/start")
             assert response.status_code == 200
             data = response.json()
@@ -98,7 +110,7 @@ async def test_start_master_db_ingestion_already_running(client, db, redis_clien
     redis_client.setex("master_db_progress", 3600, "5:30:2500")
     
     try:
-        with patch("api.master_db.redis.from_url", return_value=redis_client):
+        with patch("api.master_db.safe_redis_from_url", return_value=redis_client):
             response = await client.post("/api/master-db/start")
             assert response.status_code == 200
             data = response.json()
@@ -124,7 +136,7 @@ async def test_start_master_db_ingestion_resume_after_failed(client, db, redis_c
     redis_client.setex("master_db_progress", 3600, "failed")
     
     try:
-        with patch("api.master_db.redis.from_url", return_value=redis_client):
+        with patch("api.master_db.safe_redis_from_url", return_value=redis_client):
             response = await client.post("/api/master-db/start")
             assert response.status_code == 200
             data = response.json()
@@ -142,7 +154,7 @@ async def test_cancel_master_db_ingestion(client, db, redis_client):
     redis_client.setex("master_db_progress", 3600, "5:30:2500")
     redis_client.setex("master_db_last_batch", 3600, "4")
     
-    with patch("api.master_db.redis.from_url", return_value=redis_client):
+    with patch("api.master_db.safe_redis_from_url", return_value=redis_client):
         response = await client.post("/api/master-db/cancel")
         assert response.status_code == 200
         data = response.json()
@@ -174,7 +186,7 @@ async def test_master_db_status_with_games(client, db, redis_client):
         db.add(game)
     db.commit()
     
-    with patch("api.master_db.redis.from_url", return_value=redis_client):
+    with patch("api.master_db.safe_redis_from_url", return_value=redis_client):
         response = await client.get("/api/master-db/status")
         assert response.status_code == 200
         data = response.json()

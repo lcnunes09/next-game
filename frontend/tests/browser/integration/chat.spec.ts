@@ -7,18 +7,11 @@
  * - New chat button is visible
  */
 import { test, expect } from "@playwright/test"
-import { mockApiRoutes } from "./helpers/mock-api"
+import { openWithMocks } from "../helpers/navigation"
 
 test.describe("AI Gaming Chat", () => {
   test.beforeEach(async ({ page }) => {
-    await mockApiRoutes(page)
-    await page.goto("/chat")
-    await page.waitForLoadState("domcontentloaded")
-  })
-
-  test("chat page renders without error", async ({ page }) => {
-    await expect(page.locator("body")).toBeVisible()
-    await expect(page.getByText(/500|error occurred|something went wrong/i)).not.toBeVisible()
+    await openWithMocks(page, "/chat")
   })
 
   test("chat text input is visible", async ({ page }) => {

@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats, DiscoverItem, WishlistItem } from "@/types"
+import type { UserGame, Recommendation, LibraryStats, DiscoverItem, WishlistItem, RecommendationFeedback } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
 
@@ -9,7 +9,7 @@ export class ApiError extends Error {
   }
 }
 
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const strippedPath = path.startsWith("/api/") ? path.slice(5) : path.replace(/^\//, "")
   const res = await fetch(`${PROXY_BASE}/${strippedPath}`, {
     ...init,
@@ -23,7 +23,19 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (res.status === 204) return undefined as T
-  return res.json() as Promise<T>
+  
+  const text = await res.text()
+  if (!text || text.trim() === "") {
+    console.error(`[apiFetch] Empty response from ${path}`)
+    return undefined as T
+  }
+  
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    console.error(`[apiFetch] JSON parse error for ${path}:`, text.substring(0, 200))
+    throw new Error(`Failed to parse JSON response from ${path}`)
+  }
 }
 
 // ── Library ───────────────────────────────────────────────────────────────────
@@ -138,6 +150,23 @@ export function refreshRecommendations(steamId: string): Promise<{ status: strin
 
 export function getRefreshStatus(steamId: string): Promise<{ running: boolean; igdb_enriched: number; igdb_total: number }> {
   return apiFetch<{ running: boolean; igdb_enriched: number; igdb_total: number }>(`/api/recommendations/${steamId}/refresh-status`)
+}
+
+export interface EmbeddingStats {
+  library: {
+    total: number
+    embedded: number
+    coverage: number
+  }
+  recommendations: {
+    total: number
+    embedded: number
+    coverage: number
+  }
+}
+
+export function getEmbeddingStats(steamId: string): Promise<EmbeddingStats> {
+  return apiFetch<EmbeddingStats>(`/api/recommendations/${steamId}/embedding-stats`)
 }
 
 export function getExplanation(
@@ -356,3 +385,149 @@ export const getCatalogGames = (
 export const enrichCatalogGame = (steamId: string, gameId: number): Promise<{ status: string; game_id: number }> => {
   return apiFetch(`/api/catalog/${steamId}/enrich/${gameId}`, { method: "POST" })
 }
+
+// ── Profile & Reviews (Phase 1) ───────────────────────────────────────────────
+
+export interface UserProfile {
+  id: number
+  user_id: number
+  questionnaire_responses: string | null
+  taste_description: string | null
+  questionnaire_completed_at: string | null
+  exploration_preference: number
+  created_at: string
+  updated_at: string
+}
+
+export interface UserReview {
+  id: number
+  user_id: number
+  game_id: number
+  review_text: string
+  rating: number | null
+  would_recommend: boolean | null
+  created_at: string
+  updated_at: string
+  game?: {
+    id: number
+    steam_appid: number
+    name: string
+    header_image?: string
+  }
+}
+
+export interface UserGameFeedback {
+  id: number
+  user_id: number
+  game_id: number
+  feedback_type: string
+  created_at: string
+}
+
+export const getProfile = (steamId: string): Promise<UserProfile> =>
+  apiFetch(`/api/profile/${steamId}`)
+
+export const updateProfile = (steamId: string, data: { questionnaire_responses?: string; taste_description?: string; exploration_preference?: number }): Promise<UserProfile> =>
+  apiFetch(`/api/profile/${steamId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  })
+
+export interface QuestionnaireQuestion {
+  id: string
+  text: string
+  type: "single_choice" | "multiple_choice" | "scale"
+  options?: string[]
+  min_value?: number
+  max_value?: number
+}
+
+export const getQuestionnaire = (): Promise<{ questions: QuestionnaireQuestion[] }> =>
+  apiFetch("/api/profile/questionnaire")
+
+export const submitQuestionnaire = (steamId: string, responses: Record<string, string | number | string[]>): Promise<UserProfile> =>
+  apiFetch(`/api/profile/${steamId}/questionnaire`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(responses),
+  })
+
+export const submitFeedback = (steamId: string, gameId: number, feedbackType: string): Promise<UserGameFeedback> =>
+  apiFetch(`/api/profile/${steamId}/feedback`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ game_id: gameId, feedback_type: feedbackType }),
+  })
+
+export const getUserReviews = (steamId: string): Promise<UserReview[]> =>
+  apiFetch(`/api/reviews/${steamId}`)
+
+export const getReviewForGame = (steamId: string, gameId: number): Promise<UserReview> =>
+  apiFetch(`/api/reviews/${steamId}/game/${gameId}`)
+
+export const createReview = (steamId: string, data: { game_id: number; review_text: string; rating?: number; would_recommend?: boolean }): Promise<UserReview> =>
+  apiFetch(`/api/reviews/${steamId}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  })
+
+export const updateReview = (steamId: string, gameId: number, data: { review_text?: string; rating?: number; would_recommend?: boolean }): Promise<UserReview> =>
+  apiFetch(`/api/reviews/${steamId}/game/${gameId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  })
+
+export const deleteReview = (steamId: string, gameId: number): Promise<{ status: string; game_id: number }> =>
+  apiFetch(`/api/reviews/${steamId}/game/${gameId}`, { method: "DELETE" })
+
+
+// --- Recommendation Feedback (Phase 0A-v2) ---
+
+export interface FeedbackStats {
+  liked_genres: Array<{ genre: string; count: number }>
+  disliked_genres: Array<{ genre: string; count: number }>
+  liked_developers: Array<{ developer: string; count: number }>
+  disliked_developers: Array<{ developer: string; count: number }>
+  avg_liked_length?: number
+  total_likes: number
+  total_dislikes: number
+}
+
+export const giveFeedback = (
+  steamId: string,
+  gameId: number,
+  feedbackType: "like" | "dislike" | "dismiss",
+  recommendationId?: number,
+  rankPosition?: number
+): Promise<RecommendationFeedback> =>
+  apiFetch(`/api/recommendations/${steamId}/feedback`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      game_id: gameId,
+      feedback_type: feedbackType,
+      recommendation_id: recommendationId,
+      rank_position: rankPosition,
+    }),
+  })
+
+export const removeFeedback = (steamId: string, gameId: number): Promise<void> =>
+  apiFetch(`/api/recommendations/${steamId}/feedback/${gameId}`, { method: "DELETE" })
+
+export const getFeedbackHistory = (
+  steamId: string,
+  type?: "like" | "dislike",
+  includeRemoved: boolean = false
+): Promise<RecommendationFeedback[]> => {
+  const params = new URLSearchParams()
+  if (type) params.set("type", type)
+  if (includeRemoved) params.set("include_removed", "true")
+  const query = params.toString() ? `?${params.toString()}` : ""
+  return apiFetch(`/api/recommendations/${steamId}/feedback${query}`)
+}
+
+export const getFeedbackStats = (steamId: string): Promise<FeedbackStats> =>
+  apiFetch(`/api/recommendations/${steamId}/feedback/stats`)

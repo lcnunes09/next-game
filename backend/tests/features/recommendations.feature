@@ -38,5 +38,5 @@ Feature: Game Recommendations
     Then the response status is 404
 
   Scenario: Unknown user recommendations returns 404
-    When I request recommendations for steam_id "99999999999"
+    When I request recommendations for an unknown steam user
     Then the response status is 404

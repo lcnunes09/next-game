@@ -10,7 +10,7 @@ Tests cover:
 import pytest
 from httpx import AsyncClient
 
-from tests.conftest import make_user
+from tests.conftest import UNKNOWN_STEAM_ID, make_user
 
 
 STEAM_ID = "76561198000000001"
@@ -26,8 +26,9 @@ class TestListSessions:
         assert response.json() == []
 
     async def test_returns_404_for_unknown_user(self, client: AsyncClient):
-        response = await client.get("/api/chats/99999999")
+        response = await client.get(f"/api/chats/{UNKNOWN_STEAM_ID}")
         assert response.status_code == 404
+        assert response.json()["detail"] == "User not found"
 
     async def test_lists_sessions_ordered_by_updated_desc(self, client: AsyncClient, db):
         make_user(db, steam_id=STEAM_ID)

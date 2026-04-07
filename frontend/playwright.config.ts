@@ -225,5 +225,8 @@ export default defineConfig({
         url: "http://localhost:3000",
         reuseExistingServer: true,
         timeout: 120_000,
+        // Playwright sets NODE_OPTIONS for the test runner (e.g. playwright-env.cjs).
+        // The Next dev server inherits it and breaks `node --require dotenv/config`.
+        env: { ...process.env, NODE_OPTIONS: "" },
       },
 })

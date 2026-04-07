@@ -1,0 +1,205 @@
+/**
+ * Unit tests for FeedbackHistoryTab component
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest"
+import { render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import React from "react"
+import FeedbackHistoryTab from "@/components/FeedbackHistoryTab"
+import type { RecommendationFeedback } from "@/types"
+
+vi.mock("next/image", () => ({
+  default: (props: { src: string; alt: string }) => React.createElement("img", props),
+}))
+
+vi.mock("sonner", () => ({
+  toast: {
+    success: vi.fn(),
+    error: vi.fn(),
+  },
+}))
+
+const mockGetFeedbackHistory = vi.fn()
+const mockRemoveFeedback = vi.fn()
+
+vi.mock("@/lib/api", () => ({
+  getFeedbackHistory: (...args: unknown[]) => mockGetFeedbackHistory(...args),
+  removeFeedback: (...args: unknown[]) => mockRemoveFeedback(...args),
+}))
+
+vi.mock("@/components/ui/button", () => ({
+  Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props}>{children}</button>,
+}))
+
+vi.mock("@/components/ui/skeleton", () => ({
+  Skeleton: ({ className }: { className?: string }) => <div data-testid="skeleton" className={className}>Loading...</div>,
+}))
+
+const mockFeedbacks: RecommendationFeedback[] = [
+  {
+    id: 1,
+    user_id: 1,
+    game_id: 10,
+    recommendation_id: null,
+    feedback_type: "like",
+    model_version: null,
+    rank_position: null,
+    created_at: "2024-03-15T10:00:00Z",
+    removed_at: null,
+    game: {
+      id: 10,
+      steam_appid: 1234,
+      igdb_id: null,
+      name: "Game 1",
+      header_image: "https://example.com/game1.jpg",
+      capsule_image: null,
+      description: null,
+      genres: [],
+      themes: [],
+      game_modes: [],
+      player_perspectives: [],
+      developer: null,
+      publisher: null,
+      release_year: null,
+      igdb_rating: null,
+      igdb_rating_count: null,
+      igdb_aggregated_rating: null,
+      hltb_main: null,
+      hltb_extra: null,
+      hltb_completionist: null,
+      igdb_enriched_at: null,
+      hltb_enriched_at: null,
+    },
+  },
+  {
+    id: 2,
+    user_id: 1,
+    game_id: 20,
+    recommendation_id: null,
+    feedback_type: "dislike",
+    model_version: null,
+    rank_position: null,
+    created_at: "2024-03-15T11:00:00Z",
+    removed_at: null,
+    game: {
+      id: 20,
+      steam_appid: 5678,
+      igdb_id: null,
+      name: "Game 2",
+      header_image: "https://example.com/game2.jpg",
+      capsule_image: null,
+      description: null,
+      genres: [],
+      themes: [],
+      game_modes: [],
+      player_perspectives: [],
+      developer: null,
+      publisher: null,
+      release_year: null,
+      igdb_rating: null,
+      igdb_rating_count: null,
+      igdb_aggregated_rating: null,
+      hltb_main: null,
+      hltb_extra: null,
+      hltb_completionist: null,
+      igdb_enriched_at: null,
+      hltb_enriched_at: null,
+    },
+  },
+]
+
+describe("FeedbackHistoryTab", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockGetFeedbackHistory.mockResolvedValue(mockFeedbacks)
+    mockRemoveFeedback.mockResolvedValue({ status: "removed" })
+  })
+
+  it("shows loading skeletons initially", () => {
+    render(<FeedbackHistoryTab steamId="76561198000000001" />)
+    expect(screen.getAllByTestId("skeleton").length).toBeGreaterThan(0)
+  })
+
+  it("loads and displays feedback history", async () => {
+    render(<FeedbackHistoryTab steamId="76561198000000001" />)
+    
+    await waitFor(() => {
+      expect(mockGetFeedbackHistory).toHaveBeenCalledWith("76561198000000001")
+    })
+    
+    await waitFor(() => {
+      expect(screen.getByText("Game 1")).toBeInTheDocument()
+      expect(screen.getByText("Game 2")).toBeInTheDocument()
+    })
+  })
+
+  it("displays filter buttons with counts", async () => {
+    render(<FeedbackHistoryTab steamId="76561198000000001" />)
+    
+    await waitFor(() => {
+      const allButtons = screen.getAllByText(/All \(2\)/i)
+      const likesButtons = screen.getAllByText(/Likes \(1\)/i)
+      const dislikesButtons = screen.getAllByText(/Dislikes \(1\)/i)
+      expect(allButtons.length).toBeGreaterThan(0)
+      expect(likesButtons.length).toBeGreaterThan(0)
+      expect(dislikesButtons.length).toBeGreaterThan(0)
+    })
+  })
+
+  it("filters feedback by type", async () => {
+    const user = userEvent.setup()
+    render(<FeedbackHistoryTab steamId="76561198000000001" />)
+    
+    await waitFor(() => {
+      expect(screen.getByText("Game 1")).toBeInTheDocument()
+    })
+    
+    // Click Likes filter
+    const likesButtons = screen.getAllByText(/Likes \(1\)/i)
+    await user.click(likesButtons[0])
+    
+    await waitFor(() => {
+      expect(screen.getByText("Game 1")).toBeInTheDocument()
+      expect(screen.queryByText("Game 2")).not.toBeInTheDocument()
+    })
+  })
+
+  it("removes feedback when remove button is clicked", async () => {
+    const user = userEvent.setup()
+    render(<FeedbackHistoryTab steamId="76561198000000001" />)
+    
+    await waitFor(() => {
+      expect(screen.getByText("Game 1")).toBeInTheDocument()
+    })
+    
+    const removeButtons = screen.getAllByRole("button", { name: /remove/i })
+    await user.click(removeButtons[0])
+    
+    await waitFor(() => {
+      expect(mockRemoveFeedback).toHaveBeenCalledWith("76561198000000001", 10)
+    })
+  })
+
+  it("shows empty state when no feedback exists", async () => {
+    mockGetFeedbackHistory.mockResolvedValue([])
+    render(<FeedbackHistoryTab steamId="76561198000000001" />)
+    
+    await waitFor(() => {
+      expect(screen.getByText(/No feedback yet/i)).toBeInTheDocument()
+    })
+  })
+
+  it("handles API error gracefully", async () => {
+    mockGetFeedbackHistory.mockRejectedValue(new Error("API Error"))
+    render(<FeedbackHistoryTab steamId="76561198000000001" />)
+    
+    await waitFor(() => {
+      expect(mockGetFeedbackHistory).toHaveBeenCalled()
+    })
+    
+    // Should show empty state after error
+    await waitFor(() => {
+      expect(screen.getByText(/no feedback yet/i)).toBeInTheDocument()
+    })
+  })
+})

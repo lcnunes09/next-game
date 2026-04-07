@@ -122,7 +122,9 @@ async def enrich_catalog_game(
     db: Session = Depends(get_db)
 ):
     """
-    Trigger HLTB enrichment for a catalog game when user opens it.
+    Trigger enrichment for a catalog game when user opens it.
+    - Fetches Steam appid from IGDB if missing
+    - Enriches HLTB times if missing
     Runs synchronously and returns immediately after enrichment.
     """
     user = get_user_or_404(steam_id, db)
@@ -131,22 +133,51 @@ async def enrich_catalog_game(
     if not game:
         return {"status": "not_found", "game_id": game_id}
     
-    # Skip if already enriched
-    if game.hltb_enriched_at:
-        return {"status": "already_enriched", "game_id": game_id}
+    enriched_steam = False
+    enriched_hltb = False
     
-    # Enrich immediately (it's fast enough - typically 1-3 seconds)
-    from api.hltb import enrich_game_hltb
+    # 1. Fetch Steam appid from IGDB if missing
+    if not game.steam_appid and game.igdb_id:
+        logger.info(f"Fetching Steam appid for game_id={game_id} ({game.name}) from IGDB")
+        try:
+            from api.igdb import igdb_query
+            query = f"fields external_games.uid,external_games.category; where id = {game.igdb_id};"
+            results = await igdb_query("games", query)
+            
+            if results and len(results) > 0:
+                igdb_game = results[0]
+                from services.igdb_catalog import _extract_steam_appid
+                steam_appid = _extract_steam_appid(igdb_game)
+                
+                if steam_appid:
+                    game.steam_appid = steam_appid
+                    db.commit()
+                    enriched_steam = True
+                    logger.info(f"✅ Added Steam appid {steam_appid} for game_id={game_id} ({game.name})")
+                else:
+                    logger.info(f"⚠️ No Steam appid found in IGDB for game_id={game_id} ({game.name})")
+        except Exception as e:
+            logger.error(f"❌ Failed to fetch Steam appid for game_id={game_id}: {e}")
     
-    logger.info(f"Starting HLTB enrichment for game_id={game_id} ({game.name})")
-    try:
-        success = await enrich_game_hltb(game, db)
-        if success:
-            logger.info(f"✅ HLTB enrichment completed for game_id={game_id} ({game.name})")
-            return {"status": "enriched", "game_id": game_id}
-        else:
-            logger.warning(f"⚠️ HLTB enrichment returned no data for game_id={game_id} ({game.name})")
-            return {"status": "no_data", "game_id": game_id}
-    except Exception as e:
-        logger.error(f"❌ HLTB enrichment failed for game_id={game_id}: {e}")
-        return {"status": "error", "game_id": game_id, "error": str(e)}
+    # 2. Enrich HLTB if missing
+    if not game.hltb_enriched_at:
+        from api.hltb import enrich_game_hltb
+        
+        logger.info(f"Starting HLTB enrichment for game_id={game_id} ({game.name})")
+        try:
+            success = await enrich_game_hltb(game, db)
+            if success:
+                enriched_hltb = True
+                logger.info(f"✅ HLTB enrichment completed for game_id={game_id} ({game.name})")
+            else:
+                logger.warning(f"⚠️ HLTB enrichment returned no data for game_id={game_id} ({game.name})")
+        except Exception as e:
+            logger.error(f"❌ HLTB enrichment failed for game_id={game_id}: {e}")
+    
+    return {
+        "status": "enriched" if (enriched_steam or enriched_hltb) else "already_enriched",
+        "game_id": game_id,
+        "enriched_steam": enriched_steam,
+        "enriched_hltb": enriched_hltb,
+        "steam_appid": game.steam_appid
+    }

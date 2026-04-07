@@ -7,7 +7,7 @@ from pytest_bdd import given, when, then, scenarios, parsers
 from httpx import Client
 from datetime import datetime, timezone
 
-from tests.conftest import make_user, make_game, make_user_game
+from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
 
 scenarios("../features/recommendations.feature")
 
@@ -61,6 +61,11 @@ def recommendation_has_explanation(appid, text, db, context):
 @when(parsers.parse('I request recommendations for steam_id "{steam_id}"'))
 def request_recommendations(steam_id, sync_client: Client, context):
     context["response"] = sync_client.get(f"/api/recommendations/{steam_id}")
+
+
+@when("I request recommendations for an unknown steam user")
+def request_recommendations_unknown_user(sync_client: Client, context):
+    context["response"] = sync_client.get(f"/api/recommendations/{UNKNOWN_STEAM_ID}")
 
 
 @when(parsers.parse('I request an explanation for steam_appid {appid:d} for steam_id "{steam_id}"'))

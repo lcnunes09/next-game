@@ -15,10 +15,11 @@ from models import Base
 
 target_metadata = Base.metadata
 
-# Override URL from environment if set
+# DATABASE_URL is required — no fallback
 database_url = os.environ.get("DATABASE_URL")
-if database_url:
-    config.set_main_option("sqlalchemy.url", database_url)
+if not database_url:
+    raise SystemExit("DATABASE_URL is required for migrations. Set it in .env.")
+config.set_main_option("sqlalchemy.url", database_url)
 
 
 def run_migrations_offline() -> None:

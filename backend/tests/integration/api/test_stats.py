@@ -13,15 +13,16 @@ import pytest
 from unittest.mock import patch, MagicMock
 from httpx import AsyncClient
 
-from tests.conftest import make_user, make_game, make_user_game
+from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
 
 
 STEAM_ID = "76561198000000001"
 
 
 async def test_stats_returns_404_for_unknown_user(client: AsyncClient):
-    response = await client.get("/api/stats/99999999")
+    response = await client.get(f"/api/stats/{UNKNOWN_STEAM_ID}")
     assert response.status_code == 404
+    assert response.json()["detail"] == "User not found"
 
 
 async def test_stats_returns_stats_for_user_with_library(client: AsyncClient, db):
@@ -185,3 +186,63 @@ async def test_stats_get_redis_returns_none_on_import_error():
         result = _get_redis()
 
     assert result is None
+
+
+async def test_stats_falls_back_when_redis_get_raises(client: AsyncClient, db):
+    """Cache read failure should not break stats — recompute from DB."""
+    user = make_user(db, steam_id=STEAM_ID)
+    game = make_game(db, steam_appid=570)
+    make_user_game(db, user, game, playtime_minutes=60)
+
+    mock_rc = MagicMock()
+    mock_rc.get.side_effect = ConnectionError("redis read failed")
+
+    with patch("api.stats._get_redis", return_value=mock_rc):
+        response = await client.get(f"/api/stats/{STEAM_ID}")
+
+    assert response.status_code == 200
+    assert response.json()["total_games"] == 1
+
+
+async def test_stats_falls_back_when_cache_json_invalid(client: AsyncClient, db):
+    mock_rc = MagicMock()
+    mock_rc.get.return_value = "not-valid-json{{{"
+
+    with patch("api.stats._get_redis", return_value=mock_rc):
+        response = await client.get(f"/api/stats/{STEAM_ID}")
+
+    assert response.status_code == 404
+
+
+async def test_stats_writes_cache_after_compute(client: AsyncClient, db):
+    user = make_user(db, steam_id=STEAM_ID)
+    game = make_game(db, steam_appid=570)
+    make_user_game(db, user, game, playtime_minutes=60)
+
+    mock_rc = MagicMock()
+    mock_rc.get.return_value = None
+
+    with patch("api.stats._get_redis", return_value=mock_rc):
+        response = await client.get(f"/api/stats/{STEAM_ID}")
+
+    assert response.status_code == 200
+    mock_rc.setex.assert_called_once()
+    args, _kw = mock_rc.setex.call_args
+    assert args[0] == "stats:v5:76561198000000001"
+    assert args[1] == 300
+
+
+def test_get_redis_returns_none_when_settings_breaks():
+    with patch("config.get_settings", side_effect=RuntimeError("no settings")):
+        from api.stats import _get_redis
+
+        assert _get_redis() is None
+
+
+def test_invalidate_swallows_redis_delete_error():
+    mock_rc = MagicMock()
+    mock_rc.delete.side_effect = ConnectionError("down")
+    with patch("api.stats._get_redis", return_value=mock_rc):
+        from api.stats import _invalidate
+
+        _invalidate("76561198000000001")

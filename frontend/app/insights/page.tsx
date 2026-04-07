@@ -1,0 +1,75 @@
+"use client"
+
+import { useState, useEffect } from "react"
+import { Lightbulb } from "lucide-react"
+import { NavBar } from "@/components/NavBar"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Skeleton } from "@/components/ui/skeleton"
+import { getSession } from "@/lib/session"
+import type { SessionData } from "@/lib/session"
+import FeedbackHistoryTab from "@/components/FeedbackHistoryTab"
+import LearnedPreferencesTab from "@/components/LearnedPreferencesTab"
+import HowItWorksTab from "@/components/HowItWorksTab"
+
+export default function InsightsPage() {
+  const [session, setSession] = useState<SessionData | null>(null)
+  const [activeTab, setActiveTab] = useState("feedback")
+
+  useEffect(() => {
+    getSession().then(setSession)
+  }, [])
+
+  if (!session) {
+    return (
+      <div className="container mx-auto px-4 py-8 max-w-7xl">
+        <div className="space-y-4">
+          <Skeleton className="h-12 w-64" />
+          <Skeleton className="h-6 w-96" />
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-64 w-full" />
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <>
+      <NavBar session={session} />
+      <div className="container mx-auto px-4 py-8 max-w-7xl">
+        {/* Page Header */}
+        <div className="mb-8">
+          <div className="flex items-center gap-3 mb-2">
+            <Lightbulb className="h-8 w-8 text-purple-500" />
+            <h1 className="text-4xl font-bold font-heading text-gradient">
+              Insights
+            </h1>
+          </div>
+          <p className="text-text-secondary">
+            Understand how your recommendations work and what the system has learned about your taste
+          </p>
+        </div>
+
+        {/* Tabs */}
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+          <TabsList className="grid w-full grid-cols-3 mb-8">
+            <TabsTrigger value="feedback">Feedback History</TabsTrigger>
+            <TabsTrigger value="learned">What I&apos;ve Learned</TabsTrigger>
+            <TabsTrigger value="how">How It Works</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="feedback" className="space-y-6">
+            <FeedbackHistoryTab steamId={session.steamId} />
+          </TabsContent>
+
+          <TabsContent value="learned" className="space-y-6">
+            <LearnedPreferencesTab steamId={session.steamId} />
+          </TabsContent>
+
+          <TabsContent value="how" className="space-y-6">
+            <HowItWorksTab />
+          </TabsContent>
+        </Tabs>
+      </div>
+    </>
+  )
+}

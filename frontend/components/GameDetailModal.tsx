@@ -2,7 +2,7 @@
 
 import Image from "next/image"
 import { useState, useEffect } from "react"
-import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, Info } from "lucide-react"
+import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -13,14 +13,18 @@ import type { UserGame, GameStatus } from "@/types"
 import { updateUserGame } from "@/lib/api"
 
 interface GameDetailModalProps {
-  userGame: UserGame | null
+  userGame?: UserGame | null  // Optional - for library games
+  game?: import("@/types").Game | null  // Optional - for recommendation games
   steamId: string
   open: boolean
   onOpenChange: (open: boolean) => void
   onUpdate?: (updated: UserGame) => void
 }
 
-export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdate }: GameDetailModalProps) {
+export function GameDetailModal({ userGame, game: gameOnly, steamId, open, onOpenChange, onUpdate }: GameDetailModalProps) {
+  const [game, setGame] = useState(userGame?.game || gameOnly)
+  const isLibraryGame = !!userGame
+  
   const [saving, setSaving] = useState(false)
   const [localStatus, setLocalStatus] = useState<GameStatus>(userGame?.status ?? "backlog")
   const [statusLocked, setStatusLocked] = useState(userGame?.status_locked ?? false)
@@ -38,14 +42,36 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
       setLocalFavorite(userGame.is_favorite)
       setHoverRating(0)
       setShowRarityInfo(false)
+      setGame(userGame.game)
+    } else if (gameOnly && open) {
+      setGame(gameOnly)
     }
-  }, [userGame?.id, open, userGame])
+  }, [userGame?.id, open, userGame, gameOnly])
 
-  if (!userGame) return null
-  const { game } = userGame
+  // Trigger enrichment when modal opens for a game missing Steam appid
+  useEffect(() => {
+    if (!open || !game || game.steam_appid || !game.id) return
+    
+    // Trigger background enrichment to fetch Steam appid from IGDB
+    import("@/lib/api").then(({ apiFetch }) => {
+      apiFetch<{ steam_appid?: number | null }>(`/api/catalog/${steamId}/enrich/${game.id}`, { method: "POST" })
+        .then((result) => {
+          if (result.steam_appid) {
+            // Update the local game state with the new Steam appid
+            setGame(prev => prev ? { ...prev, steam_appid: result.steam_appid ?? null } : prev)
+          }
+        })
+        .catch(() => {
+          // Silent fail - enrichment is opportunistic
+        })
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, game?.id, game?.steam_appid, steamId])
+
+  if (!game) return null
 
   const achievementPct =
-    userGame.achievement_count > 0
+    userGame && userGame.achievement_count > 0
       ? Math.round((userGame.achievement_unlocked / userGame.achievement_count) * 100)
       : 0
 
@@ -66,7 +92,7 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
   }
 
   async function handleSave() {
-    if (!userGame || game.steam_appid == null) return
+    if (!userGame || !game || game.steam_appid == null) return
     setSaving(true)
     try {
       const updated = await updateUserGame(steamId, game.steam_appid, {
@@ -82,7 +108,7 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
   }
 
   async function toggleHidden() {
-    if (!userGame || game.steam_appid == null) return
+    if (!userGame || !game || game.steam_appid == null) return
     setSaving(true)
     try {
       const updated = await updateUserGame(steamId, game.steam_appid, {
@@ -137,30 +163,22 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
                   {g}
                 </span>
               ))}
-              {game.game_modes?.slice(0, 2).map((m) => (
-                <Badge key={m} variant="secondary">{m}</Badge>
-              ))}
             </div>
           </DialogHeader>
 
           {/* Stats */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
-            <StatBox icon={Clock} label="Played" value={formatPlaytime(userGame.playtime_minutes)} />
+            {isLibraryGame && userGame && (
+              <StatBox icon={Clock} label="Played" value={formatPlaytime(userGame.playtime_minutes)} />
+            )}
             <StatBox icon={Gamepad2} label="Main Story" value={game.hltb_main ? formatHltb(game.hltb_main) : "—"} color="green" />
-            <StatBox icon={Gamepad2} label="100%" value={game.hltb_completionist ? formatHltb(game.hltb_completionist) : "—"} />
+            <StatBox icon={Gamepad2} label="Main + Extra" value={game.hltb_extra ? formatHltb(game.hltb_extra) : "—"} color="green" />
+            <StatBox icon={Gamepad2} label="Completionist" value={game.hltb_completionist ? formatHltb(game.hltb_completionist) : "—"} />
             <StatBox icon={Star} label="IGDB" value={game.igdb_rating ? formatRating(game.igdb_rating) : "—"} color="yellow" />
           </div>
 
-          {/* HLTB / IGDB data missing hint */}
-          {(!game.hltb_main && !game.igdb_rating) && (
-            <div className="mb-4 flex items-center gap-2 rounded-lg bg-bg-elevated px-3 py-2 text-xs text-text-muted">
-              <Info className="h-3.5 w-3.5 shrink-0" />
-              Game metadata (HLTB, IGDB rating) loads in the background after your first sync. Check back shortly.
-            </div>
-          )}
-
-          {/* Achievements */}
-          {userGame.achievement_count > 0 && (
+          {/* Achievements - Library only */}
+          {isLibraryGame && userGame && userGame.achievement_count > 0 && (
             <div className="mb-4 rounded-lg bg-bg-elevated p-3">
               <div className="flex items-center justify-between mb-2 text-sm">
                 <span className="flex items-center gap-1.5 text-text-secondary">
@@ -193,26 +211,104 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
           </div>
 
           {game.description && (
-            <p className="mb-4 text-sm text-text-secondary line-clamp-3 leading-relaxed">
+            <p className="mb-4 text-sm text-text-secondary leading-relaxed">
               {game.description}
             </p>
           )}
 
-          {/* Status selector */}
-          <div className="mb-4">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs text-text-muted font-medium uppercase tracking-wide">Status</span>
-              {statusLocked && (
-                <button
-                  onClick={handleResetStatus}
-                  className="flex items-center gap-1 text-xs text-text-muted hover:text-text-secondary transition-colors"
-                  title="Reset to auto-detected"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  Reset to auto
-                </button>
-              )}
+          {/* Themes */}
+          {game.themes && game.themes.length > 0 && (
+            <div className="mb-4">
+              <div className="flex items-center gap-2 mb-2">
+                <Map className="h-4 w-4 text-text-muted" />
+                <span className="text-xs text-text-muted font-medium uppercase tracking-wide">Themes</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {game.themes.map((theme) => (
+                  <Badge key={theme} variant="outline" className="text-xs">
+                    {theme}
+                  </Badge>
+                ))}
+              </div>
             </div>
+          )}
+
+          {/* Game Modes */}
+          {game.game_modes && game.game_modes.length > 0 && (
+            <div className="mb-4">
+              <div className="flex items-center gap-2 mb-2">
+                <Monitor className="h-4 w-4 text-text-muted" />
+                <span className="text-xs text-text-muted font-medium uppercase tracking-wide">Game Modes</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {game.game_modes.map((mode) => (
+                  <Badge key={mode} variant="outline" className="text-xs">
+                    {mode}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Perspectives */}
+          {game.player_perspectives && game.player_perspectives.length > 0 && (
+            <div className="mb-4">
+              <div className="flex items-center gap-2 mb-2">
+                <Users className="h-4 w-4 text-text-muted" />
+                <span className="text-xs text-text-muted font-medium uppercase tracking-wide">Perspectives</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {game.player_perspectives.map((perspective) => (
+                  <Badge key={perspective} variant="outline" className="text-xs">
+                    {perspective}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* External Links */}
+          <div className="mb-4 flex flex-wrap gap-2">
+            {game.steam_appid && (
+              <a
+                href={`https://store.steampowered.com/app/${game.steam_appid}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs text-text-secondary hover:text-text-primary bg-bg-elevated hover:bg-bg-elevated/80 transition-colors border border-bg-border"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                View on Steam
+              </a>
+            )}
+            {game.igdb_id && game.name && (
+              <a
+                href={`https://www.igdb.com/games/${game.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs text-text-secondary hover:text-text-primary bg-bg-elevated hover:bg-bg-elevated/80 transition-colors border border-bg-border"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                View on IGDB
+              </a>
+            )}
+          </div>
+
+          {/* Status selector - Library only */}
+          {isLibraryGame && (
+            <div className="mb-4">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs text-text-muted font-medium uppercase tracking-wide">Status</span>
+                {statusLocked && (
+                  <button
+                    onClick={handleResetStatus}
+                    className="flex items-center gap-1 text-xs text-text-muted hover:text-text-secondary transition-colors"
+                    title="Reset to auto-detected"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Reset to auto
+                  </button>
+                )}
+              </div>
             <div className="flex flex-wrap gap-1.5">
               {STATUS_CONFIG.map(({ value, label, modalClass }) => {
                 const isSelected = localStatus === value
@@ -238,10 +334,12 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
                 Auto-detected from Steam. Click a status to override.
               </p>
             )}
-          </div>
+            </div>
+          )}
 
-          {/* Rating + actions */}
-          <div className="flex items-center gap-2 border-t border-bg-border pt-4">
+          {/* Rating + actions - Library only */}
+          {isLibraryGame && (
+            <div className="flex items-center gap-2 border-t border-bg-border pt-4">
             {/* Star rating — highlights full sequence up to hovered/selected position */}
             <div
               className="flex items-center gap-0.5"
@@ -294,7 +392,8 @@ export function GameDetailModal({ userGame, steamId, open, onOpenChange, onUpdat
                 {saving ? "Saving…" : "Save"}
               </Button>
             </div>
-          </div>
+            </div>
+          )}
         </div>
       </DialogContent>
     </Dialog>

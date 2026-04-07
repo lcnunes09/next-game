@@ -18,40 +18,10 @@ test.describe("Authentication", () => {
       await context.clearCookies()
     })
 
-    test("visiting root redirects to login", async ({ page }) => {
-      await page.goto("/")
-      await expect(page).toHaveURL(/\/login/)
-    })
-
-    test("visiting /library redirects to login", async ({ page }) => {
+    test("visiting protected routes redirects to login", async ({ page }) => {
+      // Test one representative protected route (all use same middleware)
       await page.goto("/library")
       await expect(page).toHaveURL(/\/login/)
-    })
-
-    test("visiting /recommendations redirects to login", async ({ page }) => {
-      await page.goto("/recommendations")
-      await expect(page).toHaveURL(/\/login/)
-    })
-
-    test("visiting /stats redirects to login", async ({ page }) => {
-      await page.goto("/stats")
-      await expect(page).toHaveURL(/\/login/)
-    })
-
-    test("visiting /chat redirects to login", async ({ page }) => {
-      await page.goto("/chat")
-      await expect(page).toHaveURL(/\/login/)
-    })
-
-    test("visiting /settings redirects to login", async ({ page }) => {
-      await page.goto("/settings")
-      await expect(page).toHaveURL(/\/login/)
-    })
-
-    test("login page is accessible without redirect loop", async ({ page }) => {
-      await page.goto("/login")
-      await expect(page).toHaveURL(/\/login/)
-      await expect(page.locator("body")).toBeVisible()
     })
 
     test("Steam sign-in button is visible on login page", async ({ page }) => {

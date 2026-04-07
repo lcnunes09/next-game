@@ -1,0 +1,68 @@
+/**
+ * Unit tests for HowItWorksTab component
+ */
+import { describe, it, expect } from "vitest"
+import { render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import HowItWorksTab from "@/components/HowItWorksTab"
+
+describe("HowItWorksTab", () => {
+  it("renders the main heading", () => {
+    render(<HowItWorksTab />)
+    expect(screen.getByText("How Your Recommendations Work")).toBeInTheDocument()
+  })
+
+  it("shows technical details toggle button", () => {
+    render(<HowItWorksTab />)
+    expect(screen.getByRole("button", { name: /show technical details/i })).toBeInTheDocument()
+  })
+
+  it("toggles technical details when button is clicked", async () => {
+    const user = userEvent.setup()
+    render(<HowItWorksTab />)
+    
+    const toggleButton = screen.getByRole("button", { name: /show technical details/i })
+    
+    // Initially hidden - check for specific technical content
+    expect(screen.queryByText(/StandardScaler/i)).not.toBeInTheDocument()
+    
+    // Click to show
+    await user.click(toggleButton)
+    expect(screen.getByText(/StandardScaler/i)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /hide technical details/i })).toBeInTheDocument()
+    
+    // Click to hide
+    const hideButton = screen.getByRole("button", { name: /hide technical details/i })
+    await user.click(hideButton)
+    expect(screen.queryByText(/StandardScaler/i)).not.toBeInTheDocument()
+  })
+
+  it("displays match score explanation", () => {
+    render(<HowItWorksTab />)
+    expect(screen.getByText(/Match Score/i)).toBeInTheDocument()
+    expect(screen.getByText(/Does this play like my favorites/i)).toBeInTheDocument()
+  })
+
+  it("displays strength score explanation", () => {
+    render(<HowItWorksTab />)
+    expect(screen.getByText(/Strength Score/i)).toBeInTheDocument()
+    expect(screen.getByText(/How confident are we this is good/i)).toBeInTheDocument()
+  })
+
+  it("displays diversity badges information", () => {
+    render(<HowItWorksTab />)
+    expect(screen.getByText(/Diversity Badges/i)).toBeInTheDocument()
+    const familiarElements = screen.getAllByText(/Familiar/i)
+    const newTerritoryElements = screen.getAllByText(/New territory/i)
+    const hiddenGemElements = screen.getAllByText(/Hidden gem/i)
+    expect(familiarElements.length).toBeGreaterThan(0)
+    expect(newTerritoryElements.length).toBeGreaterThan(0)
+    expect(hiddenGemElements.length).toBeGreaterThan(0)
+  })
+
+  it("displays action impact table", () => {
+    render(<HowItWorksTab />)
+    expect(screen.getAllByText(/Like a recommendation/i).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/\+5/i).length).toBeGreaterThan(0)
+  })
+})

@@ -321,6 +321,8 @@ This prevents a chain of dependent, unreviewed PRs that are hard to untangle.
 
 ### PR title and body format
 
+GitHub loads `.github/PULL_REQUEST_TEMPLATE.md` when you open a PR — **always fill it in** (summary, verify steps, migration/retraining). Never open or leave a PR with an empty description.
+
 ```
 Title: [area] Short description
        e.g.  [recommendations] Add HLTB times to recommendation cards
@@ -745,12 +747,16 @@ cd backend
 source .venv/bin/activate
 
 python -m pytest tests/                                        # full suite
-python -m pytest tests/unit/                                   # unit only
-python -m pytest tests/integration/                            # integration only
+python -m pytest tests/unit/                                   # unit package only
+python -m pytest tests/integration/                            # integration package only
+python -m pytest tests/ -m "not integration"                   # exclude marker (same as unit tree today)
+python -m pytest tests/ -m integration                         # marker: FastAPI + BDD under tests/integration/
 python -m pytest tests/ --cov=. --cov-report=term-missing     # with coverage
 python -m pytest tests/ -x                                     # stop on first failure
 python -m pytest tests/ -k "library"                          # filter by name
 ```
+
+From repo root: `npm run test:backend:unit` and `npm run test:backend:integration` wrap the `-m` filters above.
 
 Backend tests use **in-memory SQLite** with `StaticPool` — no running database required.
 

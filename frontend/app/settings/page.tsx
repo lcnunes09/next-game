@@ -22,6 +22,8 @@ import {
   getDatasetStats, getModelStatus, pullLibraryReviews, cancelPullLibrary, getPullStatus,
   expandDataset, getExpandStatus, searchDataset, getDatasetExportUrl,
   triggerEmbed, getEmbedStatus, type EmbedStatus,
+  getProfile, updateProfile, type UserProfile, getQuestionnaire, submitQuestionnaire,
+  type QuestionnaireQuestion,
 } from "@/lib/api"
 import type {
   DatasetStats, DatasetPullStatus, ModelStatus, GameSearchResult,
@@ -221,9 +223,48 @@ export default function SettingsPage() {
   const [searchResults, setSearchResults] = useState<GameSearchResult[]>([])
   const [searching, setSearching] = useState(false)
   const [showPullLog, setShowPullLog] = useState(false)
+  
+  // Phase 1: Taste Profile state
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null)
+  const [editingTaste, setEditingTaste] = useState(false)
+  const [tasteDescription, setTasteDescription] = useState("")
+  const [savingTaste, setSavingTaste] = useState(false)
+  const [showQuestionnaireView, setShowQuestionnaireView] = useState(false)
+  
+  // Phase 3: Exploration preference state
+  const [explorationPreference, setExplorationPreference] = useState(50) // 0-100, maps to 0.0-1.0
+  const [savingExploration, setSavingExploration] = useState(false)
+  const [editingQuestionnaire, setEditingQuestionnaire] = useState(false)
+  const [questions, setQuestions] = useState<QuestionnaireQuestion[]>([])
+  const [questionnaireResponses, setQuestionnaireResponses] = useState<Record<string, string | number | string[]>>({})
 
   useEffect(() => {
-    getSession().then((s) => { if (s) setSession(s) })
+    getSession().then((s) => { 
+      if (s) {
+        setSession(s)
+        // Load user profile
+        getProfile(s.steamId).then(profile => {
+          setUserProfile(profile)
+          setTasteDescription(profile.taste_description || "")
+          setExplorationPreference(Math.round((profile.exploration_preference || 0.5) * 100))
+          
+          // Parse questionnaire responses if they exist
+          if (profile.questionnaire_responses) {
+            try {
+              const parsed = JSON.parse(profile.questionnaire_responses)
+              setQuestionnaireResponses(parsed)
+            } catch {
+              // Invalid JSON, ignore
+            }
+          }
+        }).catch(() => {})
+        
+        // Load questionnaire definition
+        getQuestionnaire().then(data => {
+          setQuestions(data.questions)
+        }).catch(() => {})
+      }
+    })
     setVisibleStatuses(loadVisibleStatuses())
   }, [])
 
@@ -346,6 +387,75 @@ export default function SettingsPage() {
     }
   }
 
+  async function handleSaveTaste() {
+    if (!session) return
+    setSavingTaste(true)
+    try {
+      const updated = await updateProfile(session.steamId, { taste_description: tasteDescription })
+      setUserProfile(updated)
+      setEditingTaste(false)
+    } catch (error) {
+      console.error("Failed to save taste description:", error)
+      alert("Failed to save. Please try again.")
+    } finally {
+      setSavingTaste(false)
+    }
+  }
+
+  async function handleSaveExploration(value: number) {
+    if (!session) return
+    setSavingExploration(true)
+    try {
+      const updated = await updateProfile(session.steamId, { exploration_preference: value / 100 })
+      setUserProfile(updated)
+    } catch (error) {
+      console.error("Failed to save exploration preference:", error)
+      alert("Failed to save. Please try again.")
+    } finally {
+      setSavingExploration(false)
+    }
+  }
+
+  function handleQuestionResponse(questionId: string, value: string | number | string[]) {
+    setQuestionnaireResponses(prev => ({ ...prev, [questionId]: value }))
+  }
+
+  function toggleMultipleChoice(questionId: string, option: string) {
+    setQuestionnaireResponses(prev => {
+      const current = (prev[questionId] as string[]) || []
+      const updated = current.includes(option)
+        ? current.filter((o: string) => o !== option)
+        : [...current, option]
+      return { ...prev, [questionId]: updated }
+    })
+  }
+
+  async function handleSaveQuestionnaire() {
+    if (!session) return
+    setSavingTaste(true)
+    try {
+      const updated = await submitQuestionnaire(session.steamId, questionnaireResponses)
+      setUserProfile(updated)
+      setEditingQuestionnaire(false)
+    } catch (error) {
+      console.error("Failed to save questionnaire:", error)
+      alert("Failed to save. Please try again.")
+    } finally {
+      setSavingTaste(false)
+    }
+  }
+
+  function getAnswerDisplay(question: QuestionnaireQuestion): string {
+    const answer = questionnaireResponses[question.id]
+    if (answer === undefined || answer === null) return "—"
+    
+    if (question.type === "multiple_choice" && Array.isArray(answer)) {
+      return answer.join(", ")
+    }
+    
+    return String(answer)
+  }
+
   const TABS = [
     { id: "profile" as const, label: "Profile" },
     { id: "hidden" as const, label: "Hidden Games" },
@@ -438,6 +548,324 @@ export default function SettingsPage() {
                   Sign out
                 </Button>
               </div>
+            </section>
+
+            {/* Taste Profile */}
+            <section className="rounded-xl border border-bg-border bg-bg-surface p-6 space-y-6">
+              <div>
+                <h2 className="text-sm font-medium text-text-muted uppercase tracking-wide mb-2">
+                  Taste Profile & Recommendations
+                </h2>
+                <p className="text-sm text-text-muted">
+                  Your gaming preferences help power personalized recommendations.
+                </p>
+              </div>
+              
+              {/* Link to Insights page */}
+              <div className="rounded-lg border border-bg-border bg-bg-elevated/30 p-4">
+                <div className="flex items-center gap-2 mb-2">
+                  <Brain className="h-4 w-4 text-purple-400" />
+                  <h3 className="text-sm font-medium text-text-primary">
+                    How Your Recommendations Work
+                  </h3>
+                </div>
+                <p className="text-xs text-text-secondary mb-3">
+                  Want to understand how the recommendation system works, what actions impact your recommendations, 
+                  and what the system has learned about your taste?
+                </p>
+                <button
+                  onClick={() => router.push("/insights")}
+                  className="text-xs text-purple-400 hover:text-purple-300 underline"
+                >
+                  Visit the Insights page →
+                </button>
+              </div>
+
+              {userProfile ? (
+                <div className="space-y-6">
+                  {/* Questionnaire Section */}
+                  {userProfile.questionnaire_completed_at && (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2 text-xs text-green-400">
+                          <CheckCircle className="h-3 w-3" />
+                          Questionnaire completed on {new Date(userProfile.questionnaire_completed_at).toLocaleDateString()}
+                        </div>
+                        <button
+                          onClick={() => setShowQuestionnaireView(!showQuestionnaireView)}
+                          className="text-xs text-purple-400 hover:text-purple-300 flex items-center gap-1"
+                        >
+                          {showQuestionnaireView ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                          {showQuestionnaireView ? "Hide" : "View"} Responses
+                        </button>
+                      </div>
+
+                      {showQuestionnaireView && (
+                        <div className="bg-bg-base border border-bg-border rounded-lg p-4 space-y-4">
+                          {editingQuestionnaire ? (
+                            <div className="space-y-6">
+                              {questions.map((q, idx) => (
+                                <div key={q.id} className="space-y-2">
+                                  <label className="block text-xs font-medium text-text-primary">
+                                    {idx + 1}. {q.text}
+                                  </label>
+
+                                  {q.type === "single_choice" && (
+                                    <div className="space-y-1.5">
+                                      {q.options?.map(option => (
+                                        <button
+                                          key={option}
+                                          type="button"
+                                          onClick={() => handleQuestionResponse(q.id, option)}
+                                          className={cn(
+                                            "w-full text-left px-3 py-2 rounded text-xs border transition-all",
+                                            questionnaireResponses[q.id] === option
+                                              ? "border-purple-500 bg-purple-500/10 text-text-primary"
+                                              : "border-bg-border bg-bg-elevated hover:border-purple-500/50 text-text-secondary"
+                                          )}
+                                        >
+                                          {option}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+
+                                  {q.type === "multiple_choice" && (
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                      {q.options?.map(option => {
+                                        const selected = ((questionnaireResponses[q.id] as string[]) || []).includes(option)
+                                        return (
+                                          <button
+                                            key={option}
+                                            type="button"
+                                            onClick={() => toggleMultipleChoice(q.id, option)}
+                                            className={cn(
+                                              "px-3 py-2 rounded text-xs border transition-all",
+                                              selected
+                                                ? "border-purple-500 bg-purple-500/10 text-text-primary"
+                                                : "border-bg-border bg-bg-elevated hover:border-purple-500/50 text-text-secondary"
+                                            )}
+                                          >
+                                            {option}
+                                          </button>
+                                        )
+                                      })}
+                                    </div>
+                                  )}
+
+                                  {q.type === "scale" && (
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-xs text-text-muted">Not important</span>
+                                      <div className="flex gap-1">
+                                        {Array.from({ length: q.max_value! - q.min_value! + 1 }, (_, i) => i + q.min_value!).map(val => (
+                                          <button
+                                            key={val}
+                                            type="button"
+                                            onClick={() => handleQuestionResponse(q.id, val)}
+                                            className={cn(
+                                              "w-8 h-8 rounded-full text-xs border transition-all",
+                                              questionnaireResponses[q.id] === val
+                                                ? "border-purple-500 bg-purple-500 text-white"
+                                                : "border-bg-border bg-bg-elevated hover:border-purple-500/50 text-text-secondary"
+                                            )}
+                                          >
+                                            {val}
+                                          </button>
+                                        ))}
+                                      </div>
+                                      <span className="text-xs text-text-muted">Very important</span>
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+
+                              <div className="flex justify-end gap-2 pt-2 border-t border-bg-border">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => {
+                                    if (userProfile.questionnaire_responses) {
+                                      try {
+                                        const parsed = JSON.parse(userProfile.questionnaire_responses)
+                                        setQuestionnaireResponses(parsed)
+                                      } catch {
+                                        // ignore
+                                      }
+                                    }
+                                    setEditingQuestionnaire(false)
+                                  }}
+                                  disabled={savingTaste}
+                                >
+                                  Cancel
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  onClick={handleSaveQuestionnaire}
+                                  disabled={savingTaste}
+                                  className="bg-purple-600 hover:bg-purple-700"
+                                >
+                                  {savingTaste ? "Saving..." : "Save Changes"}
+                                </Button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="space-y-3">
+                              {questions.map((q, idx) => (
+                                <div key={q.id} className="flex items-start gap-3">
+                                  <span className="text-xs text-text-muted shrink-0">{idx + 1}.</span>
+                                  <div className="flex-1 min-w-0">
+                                    <p className="text-xs font-medium text-text-primary mb-1">{q.text}</p>
+                                    <p className="text-xs text-text-secondary">{getAnswerDisplay(q)}</p>
+                                  </div>
+                                </div>
+                              ))}
+                              <div className="flex justify-end pt-2 border-t border-bg-border">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => setEditingQuestionnaire(true)}
+                                >
+                                  Edit Responses
+                                </Button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Taste Description */}
+                  <div className="space-y-3">
+                    <h3 className="text-xs font-medium text-text-muted uppercase tracking-wide">
+                      Taste Description
+                    </h3>
+                    {editingTaste ? (
+                      <div className="space-y-3">
+                        <textarea
+                          value={tasteDescription}
+                          onChange={(e) => setTasteDescription(e.target.value)}
+                          placeholder="Example: I love immersive RPGs with deep stories and meaningful choices. I prefer single-player experiences where I can take my time exploring..."
+                          maxLength={500}
+                          className="w-full h-32 px-4 py-3 bg-bg-base border border-bg-border rounded-lg text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-purple-500 resize-none"
+                        />
+                        <div className="flex items-center justify-between">
+                          <p className="text-xs text-text-muted">
+                            {tasteDescription.length}/500 characters
+                          </p>
+                          <div className="flex gap-2">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setTasteDescription(userProfile.taste_description || "")
+                                setEditingTaste(false)
+                              }}
+                              disabled={savingTaste}
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              size="sm"
+                              onClick={handleSaveTaste}
+                              disabled={savingTaste}
+                              className="bg-purple-600 hover:bg-purple-700"
+                            >
+                              {savingTaste ? "Saving..." : "Save"}
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {userProfile.taste_description ? (
+                          <p className="text-sm text-text-secondary bg-bg-base px-4 py-3 rounded-lg border border-bg-border">
+                            {userProfile.taste_description}
+                          </p>
+                        ) : (
+                          <p className="text-sm text-text-muted italic">
+                            No taste description yet. Add one to help improve your recommendations.
+                          </p>
+                        )}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setEditingTaste(true)}
+                        >
+                          {userProfile.taste_description ? "Edit" : "Add"} Description
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Exploration Preference */}
+                  <div className="space-y-3">
+                    <h3 className="text-xs font-medium text-text-muted uppercase tracking-wide">
+                      Recommendation Diversity
+                    </h3>
+                    <p className="text-xs text-text-muted">
+                      Controls variety in your recommendation list. Does not affect individual game similarity badges (those reflect semantic similarity to your taste profile).
+                    </p>
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-text-muted">More Diverse</span>
+                        <span className="text-text-primary font-medium">{explorationPreference}%</span>
+                        <span className="text-text-muted">More Relevant</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="5"
+                        value={explorationPreference}
+                        onChange={(e) => {
+                          const value = parseInt(e.target.value)
+                          setExplorationPreference(value)
+                        }}
+                        aria-label="Exploration preference: balance between diverse and relevant recommendations"
+                        onMouseUp={(e) => {
+                          const value = parseInt((e.target as HTMLInputElement).value)
+                          handleSaveExploration(value)
+                        }}
+                        onTouchEnd={(e) => {
+                          const value = parseInt((e.target as HTMLInputElement).value)
+                          handleSaveExploration(value)
+                        }}
+                        disabled={savingExploration}
+                        className="w-full h-2 bg-bg-base rounded-lg appearance-none cursor-pointer
+                          [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 
+                          [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-purple-500 
+                          [&::-webkit-slider-thumb]:cursor-pointer [&::-webkit-slider-thumb]:transition-all
+                          [&::-webkit-slider-thumb]:hover:bg-purple-400 [&::-webkit-slider-thumb]:hover:scale-110
+                          [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full 
+                          [&::-moz-range-thumb]:bg-purple-500 [&::-moz-range-thumb]:border-0 
+                          [&::-moz-range-thumb]:cursor-pointer [&::-moz-range-thumb]:transition-all
+                          [&::-moz-range-thumb]:hover:bg-purple-400 [&::-moz-range-thumb]:hover:scale-110
+                          disabled:opacity-50 disabled:cursor-not-allowed"
+                      />
+                      <div className="flex items-start gap-2 text-xs text-text-muted bg-bg-base border border-bg-border rounded-lg p-3">
+                        <Brain className="h-4 w-4 shrink-0 mt-0.5 text-purple-400" />
+                        <div className="space-y-1.5">
+                          <p>
+                            {explorationPreference < 33 ? (
+                              <span>Prioritizing <strong className="text-text-primary">diverse</strong> list composition — maximizes genre variety in your top 20.</span>
+                            ) : explorationPreference > 66 ? (
+                              <span>Prioritizing <strong className="text-text-primary">highest-scoring</strong> games — may include similar titles if they rank well.</span>
+                            ) : (
+                              <span>Balanced mode — mixing top matches with variety.</span>
+                            )}
+                          </p>
+                          <p className="text-[10px] text-text-muted/80 border-t border-bg-border pt-1.5">
+                            <strong>Note:</strong> Similarity badges (Familiar, New territory, Hidden gem) are based on each game&apos;s semantic match to your taste profile and are independent of this slider.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <Skeleton className="h-24 w-full" />
+              )}
             </section>
 
             {/* Game statuses */}

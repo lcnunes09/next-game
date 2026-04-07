@@ -24,7 +24,8 @@ from httpx import AsyncClient, ASGITransport
 
 # ── Environment variables BEFORE any app import ──────────────────────────────
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
-os.environ["REDIS_URL"] = "redis://localhost:1/0"  # unreachable — tests must not use the cache
+os.environ["REDIS_URL"] = "redis://invalid-redis:1/0"  # unreachable — tests must not use the cache
+os.environ["OLLAMA_BASE_URL"] = "http://test-ollama:11434"  # stubbed, not used
 os.environ["API_SECRET_KEY"] = "test-api-secret-key-for-nextgame-suite-32chars!!"
 os.environ["AUTH_SECRET"] = "test-auth-secret-must-be-32-chars!!"
 os.environ["STEAM_API_KEY"] = "fake-steam-key"
@@ -51,7 +52,13 @@ _stub("sentence_transformers", SentenceTransformer=MagicMock)
 _stub("howlongtobeatpy", HowLongToBeat=MagicMock, HowLongToBeatEntry=MagicMock)
 _impl = _stub("implicit", als=None)
 _impl.als = _stub("implicit.als", AlternatingLeastSquares=MagicMock)
-_stub("celery", Celery=MagicMock)
+# Celery stub: return value must have .conf.update and .conf.beat_schedule for tasks to load
+_mock_celery = MagicMock()
+_mock_celery.conf = MagicMock()
+_mock_celery.conf.update = MagicMock()
+_mock_celery.conf.beat_schedule = {}
+_stub("celery", Celery=MagicMock(return_value=_mock_celery))
+_stub("celery.schedules", crontab=MagicMock())
 
 # ── SQLite in-memory engine — StaticPool so all sessions share one connection ─
 # Without StaticPool, SQLite in-memory creates a new database per connection,
@@ -91,6 +98,18 @@ from main import app
 get_db = _fake_db.get_db
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """Cap Hypothesis examples so property tests do not dominate suite time."""
+    from hypothesis import settings as hyp_settings
+
+    hyp_settings.register_profile(
+        "nextgame",
+        max_examples=int(os.environ.get("HYPOTHESIS_MAX_EXAMPLES", "30")),
+        deadline=None,
+    )
+    hyp_settings.load_profile("nextgame")
+
+
 # ── Fixtures ──────────────────────────────────────────────────────────────────
 
 @pytest.fixture(scope="session", autouse=True)
@@ -113,14 +132,23 @@ async def clean_db():
        returned instead of fresh DB data, causing spurious failures.
        REDIS_URL is pointed at an unreachable port so the cache is skipped
        entirely during tests, but we also flush defensively here."""
-    try:
-        import redis as _redis
-        _rc = _redis.from_url("redis://localhost:6379/0", socket_connect_timeout=1, decode_responses=True)
-        keys = list(_rc.keys("stats:v*") or [])
-        if keys:
-            _rc.delete(*keys)
-    except Exception:
-        pass
+    # Tests set REDIS_URL to an unreachable host so the app skips Redis. Do not
+    # open a real client here: resolving e.g. "invalid-redis" can take ~10s per
+    # test on some systems (WSL/DNS), multiplying suite time by thousands of tests.
+    _redis_url = os.environ.get("REDIS_URL", "")
+    if "invalid-redis" not in _redis_url:
+        try:
+            import redis as _redis
+            _rc = _redis.from_url(
+                _redis_url,
+                socket_connect_timeout=1,
+                decode_responses=True,
+            )
+            keys = list(_rc.keys("stats:v*") or [])
+            if keys:
+                _rc.delete(*keys)
+        except Exception:
+            pass
     with test_engine.begin() as conn:
         conn.execute(text("PRAGMA foreign_keys = OFF"))
         for table in reversed(Base.metadata.sorted_tables):
@@ -185,6 +213,13 @@ def sync_client():
 
 # ── Data helpers ──────────────────────────────────────────────────────────────
 
+# Steam ID no helper creates unless explicitly passed — use for unknown-user 404 API tests
+UNKNOWN_STEAM_ID = "99999999999999999"
+
+# Steam store appid no helper creates by default — use for "game not in DB" style tests
+UNKNOWN_STEAM_APPID = 99999999
+
+
 def make_user(db: Session, steam_id: str = "76561198000000001", name: str = "TestUser"):
     from models import User
     user = User(steam_id=steam_id, display_name=name, avatar_url="", profile_url="")
@@ -203,9 +238,16 @@ def make_game(
     game_modes: list | None = None,
     igdb_rating: float | None = 85.0,
     igdb_id: int | None = None,
+    igdb_enriched_at=True,  # True = use now(), None = explicitly unenriched
+    hltb_enriched_at=None,
+    hltb_main: float | None = None,
+    **kwargs,
 ):
     from models import Game
     from datetime import datetime, timezone
+    if igdb_enriched_at is True:
+        igdb_enriched_at = datetime.now(timezone.utc)
+    # else: use as-is (None = unenriched, or caller passed a specific datetime)
     game = Game(
         steam_appid=steam_appid,
         igdb_id=igdb_id,
@@ -215,7 +257,10 @@ def make_game(
         game_modes=game_modes or ["Multiplayer"],
         developer="Valve",
         igdb_rating=igdb_rating,
-        igdb_enriched_at=datetime.now(timezone.utc),
+        igdb_enriched_at=igdb_enriched_at,
+        hltb_enriched_at=hltb_enriched_at,
+        hltb_main=hltb_main,
+        **kwargs,
     )
     db.add(game)
     db.commit()
@@ -249,6 +294,49 @@ def make_user_game(
     db.commit()
     db.refresh(ug)
     return ug
+
+
+def make_recommendation_delivered(
+    db: Session,
+    user,
+    game,
+    *,
+    rank_position: int = 1,
+    recommendation_batch_id: str | None = None,
+    model_version: str = "tfidf_v1",
+    ranking_config_version: str = "baseline_v1",
+):
+    """Insert a RecommendationDelivered row (tracking API tests)."""
+    import uuid
+
+    from models import RecommendationDelivered
+
+    batch = recommendation_batch_id or f"test-batch-{uuid.uuid4().hex[:12]}"
+    row = RecommendationDelivered(
+        user_id=user.id,
+        game_id=game.id,
+        rank_position=rank_position,
+        recommendation_batch_id=batch,
+        model_version=model_version,
+        ranking_config_version=ranking_config_version,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def pytest_collection_modifyitems(config, items):
+    """Tag everything under tests/integration/ for `pytest -m integration` / `-m 'not integration'`."""
+    for item in items:
+        path = getattr(item, "path", None)
+        if path is None:
+            continue
+        parts = path.as_posix().split("/")
+        if "integration" in parts:
+            i = parts.index("integration")
+            if i >= 1 and parts[i - 1] == "tests":
+                item.add_marker(pytest.mark.integration)
 
 
 @pytest.fixture
