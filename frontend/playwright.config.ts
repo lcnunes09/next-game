@@ -1,3 +1,4 @@
+import "./playwright-env.cjs"
 import { defineConfig, devices } from "@playwright/test"
 import * as dotenv from "dotenv"
 import * as path from "path"

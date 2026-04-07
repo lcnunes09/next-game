@@ -1,3 +1,5 @@
+import "../../../playwright-env.cjs"
+
 /**
  * Playwright global setup — runs once before the test suite starts.
  *
