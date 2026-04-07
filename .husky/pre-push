@@ -1,6 +1,5 @@
-#!/bin/sh
-. "$(dirname "$0")/_/husky.sh"
-cd "$(git rev-parse --show-toplevel)"
+#!/usr/bin/env sh
+cd "$(git rev-parse --show-toplevel)" || exit 1
 
 # Full gate (lint, unit, backend, e2e, a11y) so CI doesn't fail after opening a PR.
 # E2E and a11y require the app running: cd frontend && npm run dev (then push from another terminal).
