@@ -246,35 +246,45 @@ async def test_feedback_stats_empty(client: AsyncClient, db: Session):
 
 
 @pytest.mark.asyncio
-async def test_give_feedback_404_unknown_user(client: AsyncClient, db: Session):
+async def test_give_feedback_creates_user_when_missing(client: AsyncClient, db: Session):
+    """Session bootstrap: POST feedback succeeds once a Game row exists."""
+    from models import User
+
+    assert db.query(User).filter(User.steam_id == UNKNOWN_STEAM_ID).first() is None
     game = make_game(db, steam_appid=570)
     response = await client.post(
         f"/api/recommendations/{UNKNOWN_STEAM_ID}/feedback",
         json={"game_id": game.id, "feedback_type": "like"},
     )
-    assert response.status_code == 404
-    assert response.json()["detail"] == "User not found"
+    assert response.status_code == 200
+    assert db.query(User).filter(User.steam_id == UNKNOWN_STEAM_ID).first() is not None
 
 
 @pytest.mark.asyncio
-async def test_remove_feedback_404_unknown_user(client: AsyncClient, db: Session):
+async def test_remove_feedback_404_when_no_row_for_user(client: AsyncClient, db: Session):
+    """User is bootstrapped; removing non-existent feedback still 404."""
     game = make_game(db, steam_appid=571)
     response = await client.delete(
         f"/api/recommendations/{UNKNOWN_STEAM_ID}/feedback/{game.id}",
     )
     assert response.status_code == 404
-    assert response.json()["detail"] == "User not found"
+    assert response.json()["detail"] == "Feedback not found"
 
 
 @pytest.mark.asyncio
-async def test_get_feedback_history_404_unknown_user(client: AsyncClient):
+async def test_get_feedback_history_empty_before_sync(client: AsyncClient, db: Session):
+    from models import User
+
+    assert db.query(User).filter(User.steam_id == UNKNOWN_STEAM_ID).first() is None
     response = await client.get(f"/api/recommendations/{UNKNOWN_STEAM_ID}/feedback")
-    assert response.status_code == 404
-    assert response.json()["detail"] == "User not found"
+    assert response.status_code == 200
+    assert response.json() == []
 
 
 @pytest.mark.asyncio
-async def test_get_feedback_stats_404_unknown_user(client: AsyncClient):
+async def test_get_feedback_stats_empty_before_sync(client: AsyncClient):
     response = await client.get(f"/api/recommendations/{UNKNOWN_STEAM_ID}/feedback/stats")
-    assert response.status_code == 404
-    assert response.json()["detail"] == "User not found"
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total_likes"] == 0
+    assert data["total_dislikes"] == 0

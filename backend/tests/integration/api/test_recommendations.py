@@ -37,10 +37,13 @@ def _make_recommendation(db, user, game, score=0.85):
 
 @pytest.mark.asyncio
 class TestGetRecommendations:
-    async def test_returns_404_for_unknown_user(self, client: AsyncClient):
+    async def test_returns_empty_list_before_first_sync(self, client: AsyncClient, db):
+        from models import User
+
+        assert db.query(User).filter(User.steam_id == UNKNOWN_STEAM_ID).first() is None
         response = await client.get(f"/api/recommendations/{UNKNOWN_STEAM_ID}")
-        assert response.status_code == 404
-        assert response.json()["detail"] == "User not found"
+        assert response.status_code == 200
+        assert response.json() == []
 
     async def test_returns_empty_list_for_user_with_no_recs(self, client: AsyncClient, db):
         make_user(db, steam_id=STEAM_ID)
@@ -81,10 +84,14 @@ class TestGetRecommendations:
 
 @pytest.mark.asyncio
 class TestDiscoverRecommendations:
-    async def test_discover_returns_404_for_unknown_user(self, client: AsyncClient):
-        response = await client.get(f"/api/recommendations/{UNKNOWN_STEAM_ID}/discover")
-        assert response.status_code == 404
-        assert response.json()["detail"] == "User not found"
+    async def test_discover_returns_200_empty_when_no_seeds(self, client: AsyncClient, db):
+        from models import User
+
+        assert db.query(User).filter(User.steam_id == UNKNOWN_STEAM_ID).first() is None
+        with patch("recommender.hybrid.generate_discover_recommendations", return_value=[]):
+            response = await client.get(f"/api/recommendations/{UNKNOWN_STEAM_ID}/discover")
+        assert response.status_code == 200
+        assert response.json() == []
 
     async def test_discover_returns_200_and_list(self, client: AsyncClient, db):
         user = make_user(db, steam_id=STEAM_ID)
@@ -174,10 +181,10 @@ class TestExplanation:
         assert response.status_code == 404
         assert response.json()["detail"] == "Recommendation not found"
 
-    async def test_returns_404_when_user_not_found(self, client: AsyncClient):
+    async def test_returns_404_when_no_recommendation_for_that_appid(self, client: AsyncClient):
         response = await client.get(f"/api/recommendations/{UNKNOWN_STEAM_ID}/570/explanation")
         assert response.status_code == 404
-        assert response.json()["detail"] == "User not found"
+        assert response.json()["detail"] == "Recommendation not found"
 
     async def test_refresh_flag_clears_cached_explanation(self, client: AsyncClient, db):
         user = make_user(db, steam_id=STEAM_ID)
@@ -329,10 +336,10 @@ class TestDiscoverExplanation:
 
 @pytest.mark.asyncio
 class TestWishlistEdgeCases:
-    async def test_wishlist_404_unknown_user(self, client: AsyncClient):
+    async def test_wishlist_empty_before_sync(self, client: AsyncClient):
         response = await client.get(f"/api/recommendations/{UNKNOWN_STEAM_ID}/discover/wishlist")
-        assert response.status_code == 404
-        assert response.json()["detail"] == "User not found"
+        assert response.status_code == 200
+        assert response.json() == []
 
     async def test_remove_wishlist_404_when_not_present(self, client: AsyncClient, db):
         make_user(db, steam_id=STEAM_ID)
@@ -370,10 +377,12 @@ class TestEmbeddingStats:
         assert "coverage" in data["library"]
         assert "coverage" in data["recommendations"]
 
-    async def test_embedding_stats_404_unknown_user(self, client: AsyncClient):
+    async def test_embedding_stats_zero_coverage_before_sync(self, client: AsyncClient):
         response = await client.get(f"/api/recommendations/{UNKNOWN_STEAM_ID}/embedding-stats")
-        assert response.status_code == 404
-        assert response.json()["detail"] == "User not found"
+        assert response.status_code == 200
+        data = response.json()
+        assert data["library"]["total"] == 0
+        assert data["recommendations"]["total"] == 0
 
 
 STEAM_ID_DISMISS_FIXTURE = "76561198000000099"

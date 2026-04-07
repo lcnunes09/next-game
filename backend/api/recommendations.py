@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from database import get_db
+from api.steam import get_or_create_user_for_session
 from models import User, Recommendation, UserWishlist, Game, RecommendationDelivered, RecommendationViewed, RecommendationInteracted, UserGame, UserProfile, RecommendationFeedback
 from schemas import (
     RecommendationRead,
@@ -30,9 +31,7 @@ _refreshing: set[str] = set()
 
 @router.get("/{steam_id}", response_model=list[RecommendationRead])
 def get_recommendations(steam_id: str, limit: int = 20, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user = get_or_create_user_for_session(db, steam_id)
 
     # Get dismissed game IDs to filter them out
     dismissed_game_ids = (
@@ -134,9 +133,7 @@ def get_recommendations(steam_id: str, limit: int = 20, db: Session = Depends(ge
 @router.post("/{steam_id}/discover/refresh")
 def refresh_discover(steam_id: str, db: Session = Depends(get_db)):
     """Queue catalog ingest and HLTB enrichment so discover tab gets covers and playtimes. Idempotent."""
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user = get_or_create_user_for_session(db, steam_id)
     try:
         from tasks.sync_tasks import ingest_catalog_task, enrich_hltb_task
         ingest_catalog_task.delay()
@@ -152,9 +149,7 @@ def get_discover_recommendations(steam_id: str, limit: int = 20, db: Session = D
     """Recommendations from the catalog (games not in the user's library). Live only — not persisted."""
     from recommender.hybrid import generate_discover_recommendations
 
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user = get_or_create_user_for_session(db, steam_id)
 
     recs = generate_discover_recommendations(user, db, n=limit)
     
@@ -215,9 +210,7 @@ def get_discover_recommendations(steam_id: str, limit: int = 20, db: Session = D
 @router.get("/{steam_id}/discover/explanation/{game_id}")
 def get_discover_explanation(steam_id: str, game_id: int, refresh: int = 0, db: Session = Depends(get_db)):
     """Generate 'Why you'd like this' for a discover game (by game_id). Works for catalog-only games (no Steam)."""
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user = get_or_create_user_for_session(db, steam_id)
     game = db.query(Game).filter(Game.id == game_id).first()
     if not game:
         raise HTTPException(status_code=404, detail="Game not found")
@@ -278,9 +271,7 @@ def get_wishlist(steam_id: str, db: Session = Depends(get_db)):
     """List discover games the user has pinned to their wishlist (same payload shape as discover, with scores)."""
     from recommender.hybrid import score_wishlist_discover_games
 
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user = get_or_create_user_for_session(db, steam_id)
     rows = (
         db.query(UserWishlist)
         .options(joinedload(UserWishlist.game))
@@ -337,9 +328,7 @@ def get_wishlist(steam_id: str, db: Session = Depends(get_db)):
 @router.post("/{steam_id}/discover/wishlist/{game_id}")
 def add_to_wishlist(steam_id: str, game_id: int, db: Session = Depends(get_db)):
     """Pin a discover game to the user's wishlist."""
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user = get_or_create_user_for_session(db, steam_id)
     game = db.query(Game).filter(Game.id == game_id).first()
     if not game:
         raise HTTPException(status_code=404, detail="Game not found")
@@ -355,9 +344,7 @@ def add_to_wishlist(steam_id: str, game_id: int, db: Session = Depends(get_db)):
 @router.delete("/{steam_id}/discover/wishlist/{game_id}")
 def remove_from_wishlist(steam_id: str, game_id: int, db: Session = Depends(get_db)):
     """Remove a game from the user's wishlist."""
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user = get_or_create_user_for_session(db, steam_id)
     deleted = db.query(UserWishlist).filter(UserWishlist.user_id == user.id, UserWishlist.game_id == game_id).delete()
     db.commit()
     if not deleted:
@@ -371,9 +358,7 @@ def refresh_recommendations(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user = get_or_create_user_for_session(db, steam_id)
 
     if steam_id in _refreshing:
         return {"status": "already_running", "steam_id": steam_id}
@@ -385,9 +370,7 @@ def refresh_recommendations(
 @router.get("/{steam_id}/embedding-stats")
 def get_embedding_stats(steam_id: str, db: Session = Depends(get_db)):
     """Get embedding coverage statistics for the user's library and recommendations."""
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user = get_or_create_user_for_session(db, steam_id)
     
     # Library games (owned/played)
     library_total = db.query(Game).join(UserGame, UserGame.game_id == Game.id).filter(UserGame.user_id == user.id).count()
@@ -436,14 +419,12 @@ def refresh_status(steam_id: str, db: Session = Depends(get_db)):
 def _refresh_bg(steam_id: str) -> None:
     import asyncio
     from database import SessionLocal
-    from models import User, Game
+    from models import Game
 
     _refreshing.add(steam_id)
     db = SessionLocal()
     try:
-        user = db.query(User).filter(User.steam_id == steam_id).first()
-        if not user:
-            return
+        user = get_or_create_user_for_session(db, steam_id)
 
         # Step 1: Enrich unenriched games with IGDB before training the content model
         unenriched = db.query(Game).filter(Game.igdb_enriched_at.is_(None)).limit(60).all()
@@ -525,9 +506,7 @@ def log_viewed_event(steam_id: str, payload: RecommendationViewedCreate, db: Ses
     Log that a recommendation card entered the viewport for ≥500ms.
     Idempotent: only logs once per delivered_id (UniqueConstraint).
     """
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user = get_or_create_user_for_session(db, steam_id)
     
     # Check if delivered_id exists
     delivered = db.query(RecommendationDelivered).filter(RecommendationDelivered.id == payload.delivered_id).first()
@@ -556,9 +535,7 @@ def log_interacted_event(steam_id: str, payload: RecommendationInteractedCreate,
     Log user interaction with a recommendation card.
     Interaction types: click, dismiss, save.
     """
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user = get_or_create_user_for_session(db, steam_id)
     
     # Check if delivered_id exists
     delivered = db.query(RecommendationDelivered).filter(RecommendationDelivered.id == payload.delivered_id).first()
@@ -586,9 +563,7 @@ def log_interacted_event(steam_id: str, payload: RecommendationInteractedCreate,
 
 @router.get("/{steam_id}/{steam_appid}/explanation")
 def get_explanation(steam_id: str, steam_appid: int, refresh: int = 0, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user = get_or_create_user_for_session(db, steam_id)
 
     rec = (
         db.query(Recommendation)
@@ -678,9 +653,7 @@ def give_feedback(
     Give or update explicit feedback (like/dislike) on a recommendation.
     If feedback already exists for this user+game, update it.
     """
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user = get_or_create_user_for_session(db, steam_id)
     
     # Validate feedback_type
     if feedback.feedback_type not in ['like', 'dislike', 'dismiss']:
@@ -741,9 +714,7 @@ def remove_feedback(
     Remove (soft delete) feedback for a game.
     Sets removed_at timestamp instead of hard deleting.
     """
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user = get_or_create_user_for_session(db, steam_id)
     
     feedback = db.query(RecommendationFeedback).filter(
         RecommendationFeedback.user_id == user.id,
@@ -772,9 +743,7 @@ def get_feedback_history(
     Get user's feedback history.
     Optionally filter by type and include/exclude removed feedback.
     """
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user = get_or_create_user_for_session(db, steam_id)
     
     query = db.query(RecommendationFeedback).options(
         joinedload(RecommendationFeedback.game)
@@ -796,9 +765,7 @@ def get_feedback_stats(steam_id: str, db: Session = Depends(get_db)):
     Get aggregated statistics from user's feedback history.
     Shows learned preferences: genres, developers, game length.
     """
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user = get_or_create_user_for_session(db, steam_id)
     
     # Get active feedback (not removed)
     likes = db.query(RecommendationFeedback).options(

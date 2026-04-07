@@ -47,6 +47,7 @@ Feature: Game Library Management
     When I update steam_appid 620 for steam_id "76561198000000001" with personal_rating 11
     Then the response status is 422
 
-  Scenario: Requesting library for unknown user returns 404
+  Scenario: Requesting library before first sync returns empty list
     When I request the library for an unknown steam user
-    Then the response status is 404
+    Then the response status is 200
+    And the response is an empty list

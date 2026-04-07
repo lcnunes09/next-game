@@ -11,7 +11,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import User, UserProfile, UserGameFeedback, Game
+from api.steam import get_or_create_user_for_session
+from models import UserProfile, UserGameFeedback, Game
 from schemas import (
     UserProfileRead,
     UserProfileUpdate,
@@ -33,10 +34,8 @@ def get_questionnaire_definition():
 @router.get("/{steam_id}", response_model=UserProfileRead)
 def get_profile(steam_id: str, db: Session = Depends(get_db)):
     """Get user's taste profile."""
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    
+    user = get_or_create_user_for_session(db, steam_id)
+
     profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
     if not profile:
         # Create empty profile if it doesn't exist
@@ -51,10 +50,8 @@ def get_profile(steam_id: str, db: Session = Depends(get_db)):
 @router.patch("/{steam_id}", response_model=UserProfileRead)
 def update_profile(steam_id: str, payload: UserProfileUpdate, db: Session = Depends(get_db)):
     """Update user's taste profile."""
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    
+    user = get_or_create_user_for_session(db, steam_id)
+
     profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
     if not profile:
         profile = UserProfile(user_id=user.id)
@@ -93,10 +90,8 @@ def submit_questionnaire(steam_id: str, responses: dict, db: Session = Depends(g
     Submit questionnaire responses.
     Expected format: {"question_id": "answer", ...}
     """
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    
+    user = get_or_create_user_for_session(db, steam_id)
+
     # Validate responses structure
     if not isinstance(responses, dict):
         raise HTTPException(status_code=400, detail="Responses must be a dictionary")
@@ -128,10 +123,8 @@ def submit_feedback(steam_id: str, payload: UserGameFeedbackCreate, db: Session 
     Submit explicit feedback for a game.
     Feedback types: thumbs_up, thumbs_down, dismiss, save
     """
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    
+    user = get_or_create_user_for_session(db, steam_id)
+
     # Check if game exists
     game = db.query(Game).filter(Game.id == payload.game_id).first()
     if not game:
@@ -173,10 +166,8 @@ def submit_feedback(steam_id: str, payload: UserGameFeedbackCreate, db: Session 
 @router.get("/{steam_id}/feedback", response_model=list[UserGameFeedbackRead])
 def get_all_feedback(steam_id: str, db: Session = Depends(get_db)):
     """Get all feedback submitted by the user."""
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    
+    user = get_or_create_user_for_session(db, steam_id)
+
     feedback = (
         db.query(UserGameFeedback)
         .filter(UserGameFeedback.user_id == user.id)

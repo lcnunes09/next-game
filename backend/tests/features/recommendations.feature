@@ -37,6 +37,7 @@ Feature: Game Recommendations
     When I request an explanation for steam_appid 99999 for steam_id "76561198000000001"
     Then the response status is 404
 
-  Scenario: Unknown user recommendations returns 404
+  Scenario: Recommendations before first sync returns empty list
     When I request recommendations for an unknown steam user
-    Then the response status is 404
+    Then the response status is 200
+    And the response is an empty list
