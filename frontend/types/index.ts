@@ -120,13 +120,8 @@ export interface DiscoverItem {
   game?: Game | null
 }
 
-/** Pinned discover game (persisted in wishlist). */
-export interface WishlistItem {
-  game_id: number
-  steam_appid: number | null
-  name: string | null
-  header_image: string | null
-}
+/** Pinned discover game (persisted in wishlist). Same shape as discover rows, including scores and nested `game`. */
+export type WishlistItem = DiscoverItem
 
 export interface RecommendationFeedback {
   id: number
