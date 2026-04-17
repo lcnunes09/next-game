@@ -164,20 +164,21 @@ async def test_get_recommendations_logs_delivered_events(client: AsyncClient, db
 
 
 @pytest.mark.asyncio
-async def test_log_viewed_unknown_user_404(client: AsyncClient):
+async def test_log_viewed_unknown_delivered_id_after_user_bootstrap(client: AsyncClient):
+    """User row is created; invalid delivered_id still 404."""
     response = await client.post(
         f"/api/recommendations/{UNKNOWN_STEAM_ID}/tracking/viewed",
         json={"delivered_id": 1},
     )
     assert response.status_code == 404
-    assert response.json()["detail"] == "User not found"
+    assert response.json()["detail"] == "Delivered event not found"
 
 
 @pytest.mark.asyncio
-async def test_log_interacted_unknown_user_404(client: AsyncClient):
+async def test_log_interacted_unknown_delivered_id_after_user_bootstrap(client: AsyncClient):
     response = await client.post(
         f"/api/recommendations/{UNKNOWN_STEAM_ID}/tracking/interacted",
         json={"delivered_id": 1, "interaction_type": "click"},
     )
     assert response.status_code == 404
-    assert response.json()["detail"] == "User not found"
+    assert response.json()["detail"] == "Delivered event not found"

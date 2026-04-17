@@ -18,6 +18,7 @@ import pytest
 from unittest.mock import patch, AsyncMock
 from httpx import AsyncClient
 
+from models import User
 from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
 
 
@@ -86,10 +87,12 @@ class TestGetLibrary:
         names = [g["game"]["name"] for g in response.json()]
         assert "Hidden" in names
 
-    async def test_returns_404_for_unknown_user(self, client: AsyncClient):
+    async def test_returns_empty_list_before_first_sync(self, client: AsyncClient, db):
+        assert db.query(User).filter(User.steam_id == UNKNOWN_STEAM_ID).first() is None
         response = await client.get(f"/api/library/{UNKNOWN_STEAM_ID}")
-        assert response.status_code == 404
-        assert response.json()["detail"] == "User not found. Please sync library first."
+        assert response.status_code == 200
+        assert response.json() == []
+        assert db.query(User).filter(User.steam_id == UNKNOWN_STEAM_ID).first() is not None
 
     async def test_pagination_with_limit(self, client: AsyncClient, db):
         user = make_user(db, steam_id=STEAM_ID)

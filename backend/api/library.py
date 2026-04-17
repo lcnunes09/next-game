@@ -9,7 +9,7 @@ from typing import Optional
 from database import get_db
 from models import User, UserGame, Game
 from schemas import UserGameRead, UserGameUpdate, VALID_STATUSES
-from api.steam import compute_auto_status
+from api.steam import compute_auto_status, get_or_create_user_for_session
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -72,10 +72,11 @@ def _set_library_sync_error(steam_id: str, detail: str) -> None:
 
 
 def get_user_or_404(steam_id: str, db: Session) -> User:
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found. Please sync library first.")
-    return user
+    """Resolve the Steam user for library routes.
+
+    Creates a minimal User row if none exists yet (session authenticated before first sync).
+    """
+    return get_or_create_user_for_session(db, steam_id)
 
 
 def _base_library_query(user: User, db: Session, include_hidden: bool = False):

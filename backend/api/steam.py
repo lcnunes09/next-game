@@ -183,6 +183,24 @@ def upsert_user(db: Session, steam_id: str, profile: dict) -> User:
     return user
 
 
+def get_or_create_user_for_session(db: Session, steam_id: str) -> User:
+    """Ensure a User row exists for proxied session requests before library sync completes.
+
+    The Next.js proxy only forwards requests for a valid session; the steam_id in the URL
+    matches the logged-in account. No external APIs are called.
+    """
+    user = db.query(User).filter(User.steam_id == steam_id).first()
+    if user:
+        return user
+    user = User(steam_id=steam_id)
+    user.display_name = f"User {steam_id[-6:]}"
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    logger.info("Created minimal User row for session steam_id=%s (pre-sync)", steam_id)
+    return user
+
+
 def upsert_game(db: Session, steam_game: dict) -> Game:
     appid = steam_game["appid"]
     game = db.query(Game).filter(Game.steam_appid == appid).first()
