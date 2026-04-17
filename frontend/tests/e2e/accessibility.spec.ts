@@ -55,7 +55,7 @@ async function runAxe(page: import("@playwright/test").Page): Promise<AxeResult>
 
 /** Rec list replaces skeletons only after GET /recommendations completes — wait before axe. */
 async function waitForRecommendationsContent(page: import("@playwright/test").Page) {
-  await page.getByLabel(/Match: \d+%/).first().waitFor({ state: "visible", timeout: 15_000 })
+  await page.getByLabel(/Taste fit: \d+%/).first().waitFor({ state: "visible", timeout: 15_000 })
 }
 
 /** Stats heading is immediate; StatCards mount only after GET /stats — wait before axe. */
