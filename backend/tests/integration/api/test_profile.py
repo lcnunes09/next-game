@@ -23,6 +23,7 @@ async def test_get_profile_creates_if_not_exists(client: AsyncClient, db: Sessio
     assert data["user_id"] == user.id
     assert data["questionnaire_responses"] is None
     assert data["taste_description"] is None
+    assert data["taste_recency_emphasis"] == 0.0
 
 
 @pytest.mark.asyncio
@@ -223,6 +224,22 @@ async def test_get_all_feedback(client: AsyncClient, db: Session):
     assert len(feedback_list) == 2
     feedback_types = {f["feedback_type"] for f in feedback_list}
     assert feedback_types == {"thumbs_up", "save"}
+
+
+@pytest.mark.asyncio
+async def test_patch_taste_recency_emphasis(client: AsyncClient, db: Session):
+    """Test updating taste_recency_emphasis (0–1)."""
+    user = make_user(db, steam_id="76561198000000010")
+    await client.get(f"/api/profile/{user.steam_id}")
+    response = await client.patch(
+        f"/api/profile/{user.steam_id}",
+        json={"taste_recency_emphasis": 0.45},
+    )
+    assert response.status_code == 200
+    assert response.json()["taste_recency_emphasis"] == 0.45
+    profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    assert profile is not None
+    assert profile.taste_recency_emphasis == 0.45
 
 
 @pytest.mark.asyncio

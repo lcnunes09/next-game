@@ -231,6 +231,7 @@ class UserProfileUpdate(BaseModel):
     questionnaire_responses: Optional[str] = None
     taste_description: Optional[str] = None
     exploration_preference: Optional[float] = None
+    taste_recency_emphasis: Optional[float] = None
 
 class UserProfileRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -240,6 +241,7 @@ class UserProfileRead(BaseModel):
     taste_description: Optional[str] = None
     questionnaire_completed_at: Optional[datetime] = None
     exploration_preference: float = 0.5
+    taste_recency_emphasis: float = 0.0
     created_at: datetime
     updated_at: datetime
 

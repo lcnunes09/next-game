@@ -6,6 +6,8 @@ import json
 from datetime import datetime, timezone, timedelta
 from recommender.features import (
     calculate_implicit_score,
+    blend_taste_signal,
+    recency_factor,
     extract_user_genre_preferences,
     extract_user_theme_preferences,
     calculate_genre_match_score,
@@ -216,3 +218,31 @@ def test_build_feature_vector():
     assert "hltb_main" in features
     
     assert all(isinstance(v, (int, float)) for v in features.values())
+
+
+def test_blend_taste_signal_emphasis_zero_matches_implicit():
+    implicit = calculate_implicit_score(
+        playtime_minutes=120,
+        is_favorite=False,
+        personal_rating=7,
+        status="playing",
+        achievement_progress=0.5,
+    )
+    now = datetime.now(timezone.utc)
+    blended = blend_taste_signal(implicit, now - timedelta(days=1), 0.0)
+    assert blended == implicit
+
+
+def test_recency_factor_recent_higher_than_old():
+    now = datetime(2026, 4, 7, 12, 0, 0, tzinfo=timezone.utc)
+    recent = now - timedelta(days=3)
+    old = now - timedelta(days=400)
+    assert recency_factor(recent, now) > recency_factor(old, now)
+
+
+def test_blend_taste_signal_emphasis_one_uses_recency():
+    implicit = 5.0
+    now = datetime(2026, 4, 7, 12, 0, 0, tzinfo=timezone.utc)
+    last = now - timedelta(days=2)
+    blended = blend_taste_signal(implicit, last, 1.0, now=now)
+    assert abs(blended - recency_factor(last, now) * 15.0) < 1e-6

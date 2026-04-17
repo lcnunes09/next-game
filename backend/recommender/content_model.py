@@ -121,3 +121,37 @@ def recommend_content(
             break
 
     return results
+
+
+def similarity_scores_for_ids(
+    liked_game_internal_ids: list[int],
+    target_game_ids: list[int],
+) -> dict[int, float]:
+    """
+    Cosine similarity of the taste profile (mean TF-IDF of liked games) to each
+    target game row in the content model. Targets not present in the model are omitted.
+    """
+    vectorizer, tfidf_matrix, meta = load_content_model()
+    if vectorizer is None or not target_game_ids:
+        return {}
+
+    game_id_idx = meta["game_id_idx"]
+    valid_indices = [game_id_idx[gid] for gid in liked_game_internal_ids if gid in game_id_idx]
+    if not valid_indices:
+        return {}
+
+    liked_vectors = tfidf_matrix[valid_indices]
+    if sp.issparse(liked_vectors):
+        taste_profile = np.asarray(liked_vectors.mean(axis=0))
+    else:
+        taste_profile = np.mean(liked_vectors, axis=0, keepdims=True)
+
+    sims = cosine_similarity(taste_profile, tfidf_matrix).flatten()
+
+    out: dict[int, float] = {}
+    for gid in target_game_ids:
+        if gid not in game_id_idx:
+            continue
+        idx = game_id_idx[gid]
+        out[gid] = float(sims[idx])
+    return out
