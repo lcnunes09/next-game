@@ -20,6 +20,7 @@ from recommender.hybrid import (
     generate_recommendations,
     save_recommendations,
     retrain_models,
+    score_wishlist_discover_games,
     MIN_PLAYTIME_SEED,
     HIGH_RATING_THRESHOLD,
 )
@@ -73,6 +74,39 @@ class TestGetSeedGameIds:
         user = make_user(db)
         game = make_game(db, steam_appid=8)
         make_user_game(db, user, game, playtime_minutes=0)
+        seeds = get_seed_game_ids(user, db)
+        assert seeds == []
+
+    def test_hidden_played_game_excluded_from_seeds(self, db: Session):
+        user = make_user(db)
+        visible = make_game(db, steam_appid=801)
+        hidden = make_game(db, steam_appid=802)
+        make_user_game(db, user, visible, playtime_minutes=MIN_PLAYTIME_SEED + 10)
+        make_user_game(db, user, hidden, playtime_minutes=MIN_PLAYTIME_SEED + 500, hidden=True)
+        seeds = get_seed_game_ids(user, db)
+        assert visible.id in seeds
+        assert hidden.id not in seeds
+
+    def test_hidden_high_rated_game_excluded_from_seeds(self, db: Session):
+        user = make_user(db)
+        anchor = make_game(db, steam_appid=810)
+        rated_hidden = make_game(db, steam_appid=811)
+        make_user_game(db, user, anchor, playtime_minutes=MIN_PLAYTIME_SEED + 1)
+        make_user_game(
+            db,
+            user,
+            rated_hidden,
+            playtime_minutes=0,
+            personal_rating=HIGH_RATING_THRESHOLD,
+            hidden=True,
+        )
+        seeds = get_seed_game_ids(user, db)
+        assert rated_hidden.id not in seeds
+
+    def test_fallback_excludes_hidden_when_only_hidden_has_playtime(self, db: Session):
+        user = make_user(db)
+        g = make_game(db, steam_appid=820)
+        make_user_game(db, user, g, playtime_minutes=5, hidden=True)
         seeds = get_seed_game_ids(user, db)
         assert seeds == []
 
@@ -308,6 +342,18 @@ class TestGetDiscoverCandidateGameIds:
         candidates = get_discover_candidate_game_ids(user, db)
         assert candidates == set()
 
+    def test_excludes_wishlisted_catalog_games(self, db: Session):
+        from models import UserWishlist
+
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, igdb_rating=90.0)
+        make_user_game(db, user, seed, playtime_minutes=60)
+        catalog = make_game(db, steam_appid=None, igdb_id=88888, name="Wishlisted Catalog", igdb_rating=88.0)
+        db.add(UserWishlist(user_id=user.id, game_id=catalog.id))
+        db.commit()
+        candidates = get_discover_candidate_game_ids(user, db)
+        assert catalog.id not in candidates
+
 
 class TestGenerateDiscoverRecommendations:
     def test_returns_list_respecting_n(self, db: Session):
@@ -329,3 +375,33 @@ class TestGenerateDiscoverRecommendations:
         with patch("recommender.hybrid.get_discover_candidate_game_ids", return_value={1, 2, 3}):
             recs = generate_discover_recommendations(user, db, n=20)
         assert recs == []
+
+
+class TestScoreWishlistDiscoverGames:
+    def test_returns_row_per_wishlist_game_with_igdb_fallback(self, db: Session):
+        user = make_user(db)
+        seed_game = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed_game, playtime_minutes=60)
+        catalog_game = make_game(
+            db,
+            steam_appid=None,
+            igdb_id=100,
+            name="Wishlist Me",
+            genres=["RPG", "Adventure", "Indie"],
+            igdb_rating=80.0,
+        )
+        with patch("recommender.hybrid.load_content_model", return_value=(None, None, None)):
+            with patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})):
+                out = score_wishlist_discover_games(user, db, [catalog_game.id])
+        assert len(out) == 1
+        assert out[0]["game_id"] == catalog_game.id
+        assert out[0]["name"] == "Wishlist Me"
+        assert out[0]["content_score"] == round(80.0 / 100, 4)
+        assert out[0]["using_learned_ranker"] is False
+
+    def test_returns_empty_when_no_seeds(self, db: Session):
+        user = make_user(db)
+        g = make_game(db, steam_appid=None, igdb_id=1, igdb_rating=70.0)
+        with patch("recommender.hybrid.load_content_model", return_value=(None, None, None)):
+            out = score_wishlist_discover_games(user, db, [g.id])
+        assert out == []

@@ -325,21 +325,25 @@ export function RecommendationCard({ rec, steamId, index = 0, initialFeedback, o
             )}
           </div>
 
-          {/* Match row */}
+          {/* Taste fit row (library backlog similarity — not a guarantee) */}
           <div className="flex items-center gap-1.5 text-xs">
             <Sparkles className="h-3 w-3 text-purple-400 shrink-0" />
-            <span className="text-text-muted">Match</span>
-            <InfoTooltip ariaLabel="About match score">
-              <p className="font-medium text-purple-400 mb-1">Match Score</p>
-              <p className="italic text-text-muted mb-2">&quot;Does this play like my favorites?&quot;</p>
-              <p>Looks at this game&apos;s genres, themes, and play style, then compares them to your most-played games. Higher % means it plays more like games you&apos;ve already put hours into.</p>
+            <span className="text-text-muted">Taste fit</span>
+            <InfoTooltip ariaLabel="About taste fit score">
+              <p className="font-medium text-purple-400 mb-1">Taste fit</p>
+              <p className="italic text-text-muted mb-2">&quot;How close is this to games I actually play?&quot;</p>
+              <p>
+                Ranks this backlog title against your taste (from play history and settings), using genres, themes, and
+                play style — not a promise you&apos;ll love it. Higher % means it&apos;s more like games you&apos;ve put
+                time into.
+              </p>
               {(rec.using_learned_ranker === false || rec.using_learned_ranker === null) && (
                 <p className="mt-2 text-amber-400/90 text-[10px] border-t border-bg-border pt-1.5">
                   <strong>Note:</strong> Using content-based ranking. The learned ranker will be available once you&apos;ve played more games and provided feedback.
                 </p>
               )}
             </InfoTooltip>
-            <Progress value={matchPct} color="purple" className="flex-1 max-w-[80px]" aria-label={`Match: ${matchPct}%`} />
+            <Progress value={matchPct} color="purple" className="flex-1 max-w-[80px]" aria-label={`Taste fit: ${matchPct}%`} />
             <span className="font-medium text-purple-300">{matchPct}%</span>
             {(rec.using_learned_ranker === false || rec.using_learned_ranker === null) && (
               <span className="ml-1 text-[9px] uppercase tracking-wider text-amber-400/70 font-medium" title="Using content-based fallback">

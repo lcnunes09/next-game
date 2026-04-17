@@ -120,7 +120,10 @@ class TestWishlist:
         response_list = await client.get(f"/api/recommendations/{STEAM_ID}/discover/wishlist")
         assert response_list.status_code == 200
         assert len(response_list.json()) == 1
-        assert response_list.json()[0]["game_id"] == game.id
+        row = response_list.json()[0]
+        assert row["game_id"] == game.id
+        assert "game" in row and row["game"]["name"] == "Wishlist Game"
+        assert "score" in row and "content_score" in row
         response_remove = await client.delete(f"/api/recommendations/{STEAM_ID}/discover/wishlist/{game.id}")
         assert response_remove.status_code == 200
         assert (await client.get(f"/api/recommendations/{STEAM_ID}/discover/wishlist")).json() == []

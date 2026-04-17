@@ -11,11 +11,18 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from config import get_settings
-from models import User, UserGame, Game, Recommendation, RankingConfig, UserProfile, RecommendationFeedback
-from recommender.content_model import recommend_content, train_content_model, save_content_model
+from models import User, UserGame, Game, Recommendation, RankingConfig, UserProfile, RecommendationFeedback, UserWishlist
+from recommender.content_model import (
+    load_content_model,
+    recommend_content,
+    similarity_scores_for_ids,
+    train_content_model,
+    save_content_model,
+)
 from recommender.als_model import train_als, save_als_model
 from recommender.features import (
     calculate_implicit_score,
+    blend_taste_signal,
     extract_user_genre_preferences,
     extract_user_theme_preferences,
     build_feature_vector,
@@ -92,11 +99,20 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
     Returns:
         Dict with genre_prefs, theme_prefs, questionnaire_responses
     """
-    # Get all played games with implicit scores
+    user_profile_row = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    recency_emphasis = (
+        user_profile_row.taste_recency_emphasis if user_profile_row else 0.0
+    )
+
+    # Played games only; hidden titles must not influence inferred taste (spec)
     played_games_rows = (
         db.query(UserGame)
         .options(joinedload(UserGame.game))
-        .filter(UserGame.user_id == user.id, UserGame.playtime_minutes > 0)
+        .filter(
+            UserGame.user_id == user.id,
+            UserGame.playtime_minutes > 0,
+            UserGame.hidden.is_(False),
+        )
         .all()
     )
     
@@ -116,10 +132,13 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
             status=ug.status,
             achievement_progress=ug.achievement_score or 0.0,
         )
+        taste_weight = blend_taste_signal(
+            implicit_score, ug.last_played, recency_emphasis
+        )
         played_games.append({
             "genres": ug.game.genres or [],
             "themes": ug.game.themes or [],
-            "implicit_score": implicit_score,
+            "implicit_score": taste_weight,
         })
         
         # Track genre exposure and playtime
@@ -174,9 +193,9 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
         len(played_games),
     )
     
-    # Get questionnaire responses
-    user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
-    questionnaire_responses = user_profile.questionnaire_responses if user_profile else None
+    questionnaire_responses = (
+        user_profile_row.questionnaire_responses if user_profile_row else None
+    )
     
     return {
         "genre_prefs": genre_prefs,
@@ -197,6 +216,8 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
 def get_seed_game_ids(user: User, db: Session) -> list[int]:
     """
     Games that express the user's taste profile.
+    Hidden games are excluded — they must not influence recommendations (spec).
+
     Includes:
       - Games with meaningful playtime (played and presumably enjoyed)
       - Games rated ≥ HIGH_RATING_THRESHOLD, even if paused/abandoned
@@ -204,7 +225,11 @@ def get_seed_game_ids(user: User, db: Session) -> list[int]:
     """
     played_rows = (
         db.query(UserGame)
-        .filter(UserGame.user_id == user.id, UserGame.playtime_minutes >= MIN_PLAYTIME_SEED)
+        .filter(
+            UserGame.user_id == user.id,
+            UserGame.playtime_minutes >= MIN_PLAYTIME_SEED,
+            UserGame.hidden.is_(False),
+        )
         .order_by(UserGame.playtime_minutes.desc())
         .limit(30)
         .all()
@@ -217,6 +242,7 @@ def get_seed_game_ids(user: User, db: Session) -> list[int]:
         .filter(
             UserGame.user_id == user.id,
             UserGame.personal_rating >= HIGH_RATING_THRESHOLD,
+            UserGame.hidden.is_(False),
         )
         .all()
     )
@@ -224,9 +250,11 @@ def get_seed_game_ids(user: User, db: Session) -> list[int]:
         seed_ids.add(ug.game_id)
 
     if not seed_ids:
-        # Last resort: any touched game
+        # Last resort: any touched non-hidden game
         rows = db.query(UserGame).filter(
-            UserGame.user_id == user.id, UserGame.playtime_minutes > 0
+            UserGame.user_id == user.id,
+            UserGame.playtime_minutes > 0,
+            UserGame.hidden.is_(False),
         ).all()
         seed_ids = {ug.game_id for ug in rows}
 
@@ -268,7 +296,7 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
     Games to consider for discover: not in the user's library, IGDB-enriched,
     capped to catalog size (top by igdb_rating).
     Filters out DLC (category != 0), adult content (Erotic theme), games with insufficient
-    metadata, and games the user has dismissed.
+    metadata, games the user has dismissed, and games already on the discover wishlist.
     """
     settings = get_settings()
 
@@ -282,6 +310,11 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
             RecommendationFeedback.removed_at.is_(None),
         )
         .all()
+    }
+
+    wishlist_ids = {
+        row[0]
+        for row in db.query(UserWishlist.game_id).filter(UserWishlist.user_id == user.id).all()
     }
 
     # Get candidates (IGDB-enriched, not in library, not DLC, not dismissed)
@@ -299,12 +332,13 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
         .all()
     )
 
-    # Filter out games with no genres (insufficient metadata), erotic content, or dismissed
+    # Filter out games with no genres (insufficient metadata), erotic content, dismissed, or wishlisted
     return {
         g.id for g in candidates
         if g.genres and len(g.genres) > 0  # Has genres
         and not (g.themes and "Erotic" in g.themes)  # Not erotic
         and g.id not in dismissed_ids  # Not dismissed by user
+        and g.id not in wishlist_ids  # Already pinned on wishlist — shown there only
     }
 
 
@@ -516,6 +550,112 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
         using_learned_ranker,
         exploration_preference,
     )
+    return results
+
+
+def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) -> list[dict]:
+    """
+    Discover-style scores and badges for fixed catalog game IDs (wishlist).
+    Same dict shape as generate_discover_recommendations rows. Preserves game_ids order.
+    """
+    if not game_ids:
+        return []
+    seed_ids_list = get_seed_game_ids(user, db)
+    if not seed_ids_list:
+        return []
+
+    games = db.query(Game).filter(Game.id.in_(game_ids)).all()
+    games_by_id = {g.id: g for g in games}
+
+    weights = get_active_ranking_config(db)
+
+    vectorizer, _, _ = load_content_model()
+    sim_dict = similarity_scores_for_ids(seed_ids_list, game_ids) if vectorizer is not None else {}
+
+    content_scores: dict[int, float] = {}
+    for gid in game_ids:
+        g = games_by_id.get(gid)
+        if not g:
+            continue
+        if vectorizer is not None and gid in sim_dict:
+            content_scores[gid] = sim_dict[gid]
+        else:
+            content_scores[gid] = round((g.igdb_rating or 50) / 100, 4)
+
+    model_path = Path("models/logistic_ranker_v1.pkl")
+    ranker_model, feature_names, ranker_metadata = load_ranker_model(str(model_path))
+    using_learned_ranker = ranker_model is not None
+    user_profile_dict = build_user_profile_dict(user, db)
+
+    candidate_games = [games_by_id[gid] for gid in game_ids if gid in games_by_id]
+    learned_scores: dict[int, float] = {}
+    if using_learned_ranker:
+        candidates_for_ranking = []
+        for game in candidate_games:
+            candidate_dict = {
+                "genres": game.genres or [],
+                "themes": game.themes or [],
+                "game_modes": game.game_modes or [],
+                "popularity_score": game.popularity_score or 0.0,
+                "review_sentiment_score": game.review_sentiment_score or 0.0,
+                "igdb_rating": game.igdb_rating or 0.0,
+                "hltb_main": game.hltb_main or 0.0,
+            }
+            features = build_feature_vector(user_profile_dict, candidate_dict)
+            candidates_for_ranking.append({"game_id": game.id, "features": features})
+        learned_results = predict_scores(ranker_model, feature_names, candidates_for_ranking)
+        learned_scores = {r["game_id"]: r["learned_score"] for r in learned_results}
+
+    user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    user_taste_embedding = user_profile_dict.get("taste_embedding")
+
+    results: list[dict] = []
+    for gid in game_ids:
+        game = games_by_id.get(gid)
+        if not game:
+            continue
+        content_score = content_scores.get(gid, 0.0)
+        learned_score = learned_scores.get(gid, content_score)
+        novelty_score = 1.0 - (game.popularity_score or 0.5)
+        if using_learned_ranker:
+            hybrid_score = (
+                weights.content * content_score
+                + weights.learned * learned_score
+                + weights.novelty * novelty_score
+            )
+        else:
+            hybrid_score = content_score
+
+        candidate_embedding = get_game_embedding(game) if game else None
+        if candidate_embedding is None and game:
+            candidate_embedding = embed_game_metadata(game)
+        diversity_badge, diversity_score = calculate_diversity_badge_multifactor(
+            candidate_embedding=candidate_embedding,
+            user_taste_embedding=user_taste_embedding,
+            candidate_genres=game.genres or [],
+            candidate_themes=game.themes or [],
+            user_genre_playcounts=user_profile_dict.get("genre_playcounts", {}),
+            user_genre_playtimes=user_profile_dict.get("genre_playtimes", {}),
+            user_themes_played=user_profile_dict.get("themes_played", set()),
+            total_played_games=user_profile_dict.get("total_played_games", 0),
+            total_playtime=user_profile_dict.get("total_playtime", 0.0),
+        )
+        results.append(
+            {
+                "game_id": game.id,
+                "steam_appid": game.steam_appid,
+                "name": game.name,
+                "header_image": game.header_image,
+                "score": round(hybrid_score, 4),
+                "als_score": 0.0,
+                "content_score": round(content_score, 4),
+                "learned_score": round(learned_score, 4),
+                "using_learned_ranker": using_learned_ranker,
+                "diversity_badge": diversity_badge,
+                "diversity_score": round(diversity_score, 4) if diversity_score is not None else None,
+            }
+        )
+
     return results
 
 

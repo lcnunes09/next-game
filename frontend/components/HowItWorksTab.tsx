@@ -24,14 +24,15 @@ export default function HowItWorksTab() {
 
         <div className="space-y-4 text-sm text-text-secondary">
           <div>
-            <p className="font-medium text-text-primary mb-2">📊 Match vs Strength — What&apos;s the Difference?</p>
+            <p className="font-medium text-text-primary mb-2">📊 Taste fit vs Strength — What&apos;s the Difference?</p>
             <div className="space-y-3 bg-bg-base/50 p-4 rounded-lg border border-bg-border">
               <div>
-                <p className="font-medium text-purple-400">✨ Match Score</p>
-                <p className="mt-0.5 italic text-text-muted">&quot;Does this play like my favorites?&quot;</p>
+                <p className="font-medium text-purple-400">✨ Taste fit</p>
+                <p className="mt-0.5 italic text-text-muted">&quot;How close is this to games I actually play?&quot;</p>
                 <p className="mt-1">
-                  Measures <strong>similarity</strong> to games you&apos;ve already played and loved.
-                  High match = plays like your favorites. Based on genres, themes, and gameplay style.
+                  Measures <strong>similarity</strong> to games you&apos;ve already put time into, based on
+                  genres, themes, and play style. High taste fit = plays like what you reach for — not a
+                  promise you&apos;ll love it.
                 </p>
               </div>
               <div>
@@ -39,13 +40,14 @@ export default function HowItWorksTab() {
                 <p className="mt-0.5 italic text-text-muted">&quot;How confident are we this is good?&quot;</p>
                 <p className="mt-1">
                   Measures <strong>confidence</strong> in the recommendation based on multiple quality signals:
-                  match + ratings + popularity + review sentiment + length fit.
-                  High strength = we&apos;re confident you&apos;ll like this, even if it&apos;s not an exact match.
+                  taste fit + ratings + popularity + review sentiment + length fit.
+                  High strength = we&apos;re confident you&apos;ll like this, even if it&apos;s not an exact match
+                  to your existing library.
                 </p>
               </div>
               <div className="pt-2 border-t border-bg-border">
                 <p className="text-text-muted italic">
-                  <strong>Example:</strong> A game might have 65% match (somewhat similar) but 85% strength
+                  <strong>Example:</strong> A game might have 65% taste fit (somewhat similar) but 85% strength
                   (highly rated, popular, positive reviews, good length) — meaning it&apos;s worth trying
                   even though it&apos;s not exactly like your favorites.
                 </p>

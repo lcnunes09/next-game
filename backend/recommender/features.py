@@ -5,7 +5,7 @@ Extracts user preferences and calculates game-level features for ranking.
 import json
 import math
 import logging
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from typing import Optional
 import numpy as np
 
@@ -74,6 +74,43 @@ def calculate_implicit_score(
         score += 1.0
     
     return round(score, 2)
+
+
+def recency_factor(last_played: Optional[datetime], now: Optional[datetime] = None) -> float:
+    """
+    Map last_played to [0, 1], higher when the game was played more recently.
+    Used when blending with implicit (playtime-based) taste signals.
+    """
+    if now is None:
+        now = datetime.now(timezone.utc)
+    if last_played is None:
+        return 0.0
+    if last_played.tzinfo is None:
+        last_played = last_played.replace(tzinfo=timezone.utc)
+    delta = now - last_played
+    days = max(0.0, delta.total_seconds() / 86400.0)
+    # ~45-day half-life: recent plays dominate when recency emphasis is high
+    return float(math.exp(-days / 45.0))
+
+
+def blend_taste_signal(
+    implicit_score: float,
+    last_played: Optional[datetime],
+    recency_emphasis: float,
+    now: Optional[datetime] = None,
+) -> float:
+    """
+    Combine implicit (hours/ratings/status) score with recency of last session.
+
+    recency_emphasis 0 → identical to legacy (implicit only).
+    recency_emphasis 1 → weight mostly from recency_factor scaled to implicit magnitude.
+    """
+    if recency_emphasis <= 0.0:
+        return implicit_score
+    rc = recency_factor(last_played, now)
+    recency_signal = rc * 15.0
+    alpha = max(0.0, min(1.0, recency_emphasis))
+    return (1.0 - alpha) * implicit_score + alpha * recency_signal
 
 
 def extract_user_genre_preferences(played_games: list[dict]) -> dict[str, float]:

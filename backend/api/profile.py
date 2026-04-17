@@ -77,7 +77,10 @@ def update_profile(steam_id: str, payload: UserProfileUpdate, db: Session = Depe
     if payload.exploration_preference is not None:
         # Clamp to valid range [0.0, 1.0]
         profile.exploration_preference = max(0.0, min(1.0, payload.exploration_preference))
-    
+
+    if payload.taste_recency_emphasis is not None:
+        profile.taste_recency_emphasis = max(0.0, min(1.0, payload.taste_recency_emphasis))
+
     profile.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(profile)

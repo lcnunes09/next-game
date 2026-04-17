@@ -280,6 +280,8 @@ class UserProfile(Base):
     taste_description = Column(Text, nullable=True)
     questionnaire_completed_at = Column(DateTime, nullable=True)
     exploration_preference = Column(Float, default=0.5, nullable=False)
+    # 0 = taste signals use playtime/implicit only (default); 1 = emphasize recently played games.
+    taste_recency_emphasis = Column(Float, default=0.0, nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 

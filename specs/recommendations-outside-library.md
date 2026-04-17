@@ -1,8 +1,8 @@
 # Spec: Recommendations Outside User's Library (Discover)
 
-> **Status**: `done`
+> **Status**: `evolving` — core Discover shipped in 2026-03; wishlist UX promoted to a first-class scored tab in 2026-04.
 > **Area**: `full-stack`
-> **Last updated**: 2026-04-07
+> **Last updated**: 2026-04-16
 
 ---
 
@@ -145,3 +145,4 @@ The current recommender only suggests games from the user's **own backlog** (gam
 | 2026-03-14 | Spec marked as `done` — all phases implemented and shipped. Feature is live with catalog ingestion, discover recommendations API, wishlist functionality, and full UI integration. |
 | 2026-04-07 | Spec/code alignment: resolved API table (chosen `GET …/discover`); clarified ALS not used for Discover ranking; platform must-have reframed to links + note on no Steam-only filter; documented `/api/recommendations` prefix and `catalog_size`; cross-linked backlog + draft enhancements spec. |
 | 2026-04-07 | Out-of-scope: Discover uses full **hybrid + MMR** pipeline (not `recommend_content` only); enhancements spec status `evolving`. |
+| 2026-04-16 | **Wishlist promoted to scored tab** (spec `evolving`). Three-way tabs in `/recommendations`: *Library*, *Discover*, *Wishlist*. `GET /{steam_id}/discover/wishlist` now returns the same `DiscoverItemRead` payload shape as Discover (full `game`, Taste-fit score, strength, diversity badge) via a new `score_wishlist_discover_games()` helper in `recommender/hybrid.py`. Wishlisted games are also excluded from the main Discover candidate set (`get_discover_candidate_game_ids`) to avoid duplication between tabs. Refresh button on the Discover/Wishlist tabs triggers the catalog Celery job and reloads both lists. `DiscoverCard` gained `hideTasteMetrics` (unused here but supports no-score cases). Frontend type alias: `WishlistItem = DiscoverItem`. |

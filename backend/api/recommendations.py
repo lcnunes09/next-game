@@ -12,7 +12,6 @@ from models import User, Recommendation, UserWishlist, Game, RecommendationDeliv
 from schemas import (
     RecommendationRead,
     DiscoverItemRead,
-    WishlistItemRead,
     GameRead,
     RecommendationViewedCreate,
     RecommendationInteractedCreate,
@@ -274,9 +273,11 @@ def get_discover_explanation(steam_id: str, game_id: int, refresh: int = 0, db: 
     return {"explanation": explanation, "game_id": game_id}
 
 
-@router.get("/{steam_id}/discover/wishlist", response_model=list[WishlistItemRead])
+@router.get("/{steam_id}/discover/wishlist", response_model=list[DiscoverItemRead])
 def get_wishlist(steam_id: str, db: Session = Depends(get_db)):
-    """List discover games the user has pinned to their wishlist."""
+    """List discover games the user has pinned to their wishlist (same payload shape as discover, with scores)."""
+    from recommender.hybrid import score_wishlist_discover_games
+
     user = db.query(User).filter(User.steam_id == steam_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -284,12 +285,53 @@ def get_wishlist(steam_id: str, db: Session = Depends(get_db)):
         db.query(UserWishlist)
         .options(joinedload(UserWishlist.game))
         .filter(UserWishlist.user_id == user.id)
+        .order_by(UserWishlist.created_at.desc())
         .all()
     )
-    return [
-        WishlistItemRead(game_id=w.game_id, steam_appid=w.game.steam_appid, name=w.game.name, header_image=w.game.header_image)
-        for w in rows
-    ]
+    game_ids = [w.game_id for w in rows]
+    scored = score_wishlist_discover_games(user, db, game_ids)
+    rec_by_id = {r["game_id"]: r for r in scored}
+
+    user_avg_playtime_minutes = db.query(func.avg(UserGame.playtime_minutes)).filter(
+        UserGame.user_id == user.id,
+        UserGame.playtime_minutes > 0,
+    ).scalar()
+    user_avg_playtime_hours = float(user_avg_playtime_minutes) / 60.0 if user_avg_playtime_minutes else None
+
+    out: list[DiscoverItemRead] = []
+    for w in rows:
+        game = w.game
+        if not game:
+            continue
+        r = rec_by_id.get(w.game_id)
+        if r is None:
+            r = {
+                "game_id": game.id,
+                "steam_appid": game.steam_appid,
+                "name": game.name,
+                "header_image": game.header_image,
+                "score": 0.0,
+                "als_score": 0.0,
+                "content_score": 0.0,
+                "learned_score": None,
+                "using_learned_ranker": None,
+                "diversity_badge": None,
+                "diversity_score": None,
+            }
+        strength_score, strength_factors_obj = calculate_strength_score(
+            learned_score=r.get("learned_score"),
+            content_score=r.get("content_score", 0.0),
+            questionnaire_match=None,
+            igdb_rating=game.igdb_rating,
+            popularity_score=game.popularity_score,
+            sentiment_score=None,
+            hltb_main=game.hltb_main,
+            user_avg_playtime=user_avg_playtime_hours,
+        )
+        strength_factors_dict = format_strength_factors(strength_factors_obj)
+        r = {**r, "strength_score": strength_score, "strength_factors": strength_factors_dict}
+        out.append(DiscoverItemRead(**r, game=GameRead.model_validate(game) if game else None))
+    return out
 
 
 @router.post("/{steam_id}/discover/wishlist/{game_id}")

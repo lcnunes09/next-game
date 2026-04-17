@@ -231,6 +231,10 @@ export default function SettingsPage() {
   const [savingTaste, setSavingTaste] = useState(false)
   const [showQuestionnaireView, setShowQuestionnaireView] = useState(false)
   
+  // Taste: time spent vs recently played (maps to UserProfile.taste_recency_emphasis 0–1)
+  const [tasteRecencyEmphasis, setTasteRecencyEmphasis] = useState(0)
+  const [savingTasteRecency, setSavingTasteRecency] = useState(false)
+
   // Phase 3: Exploration preference state
   const [explorationPreference, setExplorationPreference] = useState(50) // 0-100, maps to 0.0-1.0
   const [savingExploration, setSavingExploration] = useState(false)
@@ -247,6 +251,7 @@ export default function SettingsPage() {
           setUserProfile(profile)
           setTasteDescription(profile.taste_description || "")
           setExplorationPreference(Math.round((profile.exploration_preference || 0.5) * 100))
+          setTasteRecencyEmphasis(Math.round((profile.taste_recency_emphasis ?? 0) * 100))
           
           // Parse questionnaire responses if they exist
           if (profile.questionnaire_responses) {
@@ -413,6 +418,22 @@ export default function SettingsPage() {
       alert("Failed to save. Please try again.")
     } finally {
       setSavingExploration(false)
+    }
+  }
+
+  async function handleSaveTasteRecency(value: number) {
+    if (!session) return
+    setSavingTasteRecency(true)
+    try {
+      const updated = await updateProfile(session.steamId, {
+        taste_recency_emphasis: value / 100,
+      })
+      setUserProfile(updated)
+    } catch (error) {
+      console.error("Failed to save taste recency preference:", error)
+      alert("Failed to save. Please try again.")
+    } finally {
+      setSavingTasteRecency(false)
     }
   }
 
@@ -796,6 +817,59 @@ export default function SettingsPage() {
                         </Button>
                       </div>
                     )}
+                  </div>
+
+                  {/* Time spent vs recent play (taste signal blend) */}
+                  <div className="space-y-3">
+                    <h3 className="text-xs font-medium text-text-muted uppercase tracking-wide">
+                      Taste: hours vs recent play
+                    </h3>
+                    <p className="text-xs text-text-muted">
+                      How much recommendations weigh <strong>total time and ratings</strong> in your library versus
+                      games you&apos;ve played <strong>recently</strong>. Does not change diversity of the list (see
+                      below).
+                    </p>
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-text-muted">More weight on hours played</span>
+                        <span className="text-text-primary font-medium">{tasteRecencyEmphasis}%</span>
+                        <span className="text-text-muted">More weight on recent play</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="5"
+                        value={tasteRecencyEmphasis}
+                        onChange={(e) => {
+                          setTasteRecencyEmphasis(parseInt(e.target.value))
+                        }}
+                        aria-label="Balance total playtime versus recently played games for taste inference"
+                        onMouseUp={(e) => {
+                          const value = parseInt((e.target as HTMLInputElement).value)
+                          handleSaveTasteRecency(value)
+                        }}
+                        onTouchEnd={(e) => {
+                          const value = parseInt((e.target as HTMLInputElement).value)
+                          handleSaveTasteRecency(value)
+                        }}
+                        disabled={savingTasteRecency}
+                        className="w-full h-2 bg-bg-base rounded-lg appearance-none cursor-pointer
+                          [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 
+                          [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-teal-500 
+                          [&::-webkit-slider-thumb]:cursor-pointer [&::-webkit-slider-thumb]:transition-all
+                          [&::-webkit-slider-thumb]:hover:bg-teal-400 [&::-webkit-slider-thumb]:hover:scale-110
+                          [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full 
+                          [&::-moz-range-thumb]:bg-teal-500 [&::-moz-range-thumb]:border-0 
+                          [&::-moz-range-thumb]:cursor-pointer [&::-moz-range-thumb]:transition-all
+                          [&::-moz-range-thumb]:hover:bg-teal-400 [&::-moz-range-thumb]:hover:scale-110
+                          disabled:opacity-50 disabled:cursor-not-allowed"
+                      />
+                      <p className="text-[10px] text-text-muted/90 bg-bg-base border border-bg-border rounded-lg p-2">
+                        Default emphasizes total playtime (0%). Raise only if you want sessions from the last weeks to
+                        count more than lifetime hours when inferring genres and themes.
+                      </p>
+                    </div>
                   </div>
 
                   {/* Exploration Preference */}

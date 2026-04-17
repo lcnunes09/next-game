@@ -152,6 +152,15 @@ describe("DiscoverCard", () => {
       expect(screen.getByText("85%")).toBeInTheDocument()
     })
 
+    it("hides taste fit row when hideTasteMetrics is true (wishlist-only rows have no scores)", () => {
+      const itemZeroScore = { ...mockItem, score: 0, using_learned_ranker: null }
+      render(
+        <DiscoverCard item={itemZeroScore} steamId="76561198000000001" hideTasteMetrics />,
+      )
+      expect(screen.queryByText("Taste fit")).not.toBeInTheDocument()
+      expect(screen.queryByText("Basic")).not.toBeInTheDocument()
+    })
+
     it("renders game cover image when provided", () => {
       render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
       const image = screen.getByRole("img", { name: "Elden Ring" })
@@ -878,9 +887,9 @@ describe("DiscoverCard", () => {
       expect(infoButtons.length).toBeGreaterThan(0)
       await user.click(infoButtons[0])
 
-      // Tooltip should appear with "Match Score" text
+      // Tooltip should appear with "Taste fit" heading text
       await waitFor(() => {
-        expect(screen.getByText("Match Score")).toBeInTheDocument()
+        expect(screen.getAllByText("Taste fit").length).toBeGreaterThan(0)
       })
     })
 
@@ -891,14 +900,14 @@ describe("DiscoverCard", () => {
       await user.click(infoButtons[0])
 
       await waitFor(() => {
-        expect(screen.getByText("Match Score")).toBeInTheDocument()
+        expect(screen.getAllByText("Taste fit").length).toBeGreaterThan(0)
       })
 
       // Click outside to close tooltip
       await user.click(container)
 
       await waitFor(() => {
-        expect(screen.queryByText("Match Score")).not.toBeInTheDocument()
+        expect(screen.queryByText(/how close is this to games/i)).not.toBeInTheDocument()
       })
     })
   })

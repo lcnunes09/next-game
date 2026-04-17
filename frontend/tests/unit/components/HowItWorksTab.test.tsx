@@ -37,10 +37,10 @@ describe("HowItWorksTab", () => {
     expect(screen.queryByText(/StandardScaler/i)).not.toBeInTheDocument()
   })
 
-  it("displays match score explanation", () => {
+  it("displays taste fit explanation", () => {
     render(<HowItWorksTab />)
-    expect(screen.getByText(/Match Score/i)).toBeInTheDocument()
-    expect(screen.getByText(/Does this play like my favorites/i)).toBeInTheDocument()
+    expect(screen.getAllByText(/Taste fit/i).length).toBeGreaterThan(0)
+    expect(screen.getByText(/How close is this to games I actually play/i)).toBeInTheDocument()
   })
 
   it("displays strength score explanation", () => {

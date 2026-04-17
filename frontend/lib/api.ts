@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats, DiscoverItem, WishlistItem, RecommendationFeedback } from "@/types"
+import type { UserGame, Recommendation, LibraryStats, DiscoverItem, RecommendationFeedback } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
 
@@ -126,8 +126,8 @@ export function refreshDiscover(steamId: string): Promise<{ status: string; mess
   )
 }
 
-export function getWishlist(steamId: string): Promise<WishlistItem[]> {
-  return apiFetch<WishlistItem[]>(`/api/recommendations/${steamId}/discover/wishlist`)
+export function getWishlist(steamId: string): Promise<DiscoverItem[]> {
+  return apiFetch<DiscoverItem[]>(`/api/recommendations/${steamId}/discover/wishlist`)
 }
 
 export function addToWishlist(steamId: string, gameId: number): Promise<{ status: string; game_id: number }> {
@@ -395,6 +395,8 @@ export interface UserProfile {
   taste_description: string | null
   questionnaire_completed_at: string | null
   exploration_preference: number
+  /** 0–1: blend toward recently played games vs total time/ratings in taste signals */
+  taste_recency_emphasis: number
   created_at: string
   updated_at: string
 }
@@ -427,7 +429,15 @@ export interface UserGameFeedback {
 export const getProfile = (steamId: string): Promise<UserProfile> =>
   apiFetch(`/api/profile/${steamId}`)
 
-export const updateProfile = (steamId: string, data: { questionnaire_responses?: string; taste_description?: string; exploration_preference?: number }): Promise<UserProfile> =>
+export const updateProfile = (
+  steamId: string,
+  data: {
+    questionnaire_responses?: string
+    taste_description?: string
+    exploration_preference?: number
+    taste_recency_emphasis?: number
+  }
+): Promise<UserProfile> =>
   apiFetch(`/api/profile/${steamId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
