@@ -7,9 +7,10 @@ import { GameDetailModal } from "@/components/GameDetailModal"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
-import { Search, Database, Loader2 } from "lucide-react"
+import { Search, Database, Loader2, ArrowRight } from "lucide-react"
+import Link from "next/link"
 import { getSession } from "@/lib/session"
-import { getCatalogGames, enrichCatalogGame } from "@/lib/api"
+import { getCatalogGames, enrichCatalogGame, getMasterDbStatus } from "@/lib/api"
 import type { UserGame } from "@/types"
 
 interface Session {
@@ -31,11 +32,19 @@ export default function CatalogPage() {
   const [selectedGame, setSelectedGame] = useState<UserGame | null>(null)
   const [loadTime, setLoadTime] = useState<number | null>(null)
   const [searchTime, setSearchTime] = useState<number | null>(null)
-  const [totalCatalogGames] = useState(9392) // From master DB ingestion
+  // Real size of the master database. Never hardcode this: claiming games exist
+  // when the DB is empty makes a correct empty state look like a bug.
+  const [totalCatalogGames, setTotalCatalogGames] = useState<number | null>(null)
   const [enrichingGameId, setEnrichingGameId] = useState<number | null>(null)
 
   useEffect(() => {
     getSession().then(setSession)
+  }, [])
+
+  useEffect(() => {
+    getMasterDbStatus()
+      .then((s) => setTotalCatalogGames(s.total_games))
+      .catch(() => setTotalCatalogGames(null))
   }, [])
 
   // Debounce search input (300ms delay)
@@ -203,8 +212,10 @@ export default function CatalogPage() {
             </h1>
           </div>
           <p className="text-text-secondary">
-            {totalCatalogGames.toLocaleString()} curated games from all platforms
-            {uniqueGames.length > 0 && uniqueGames.length < totalCatalogGames && (
+            {totalCatalogGames === null
+              ? "Games from all platforms, outside your library"
+              : `${totalCatalogGames.toLocaleString()} games in the master database`}
+            {totalCatalogGames !== null && uniqueGames.length > 0 && uniqueGames.length < totalCatalogGames && (
               <> | <span className="text-purple-400">{uniqueGames.length.toLocaleString()} loaded</span></>
             )}
           </p>
@@ -241,9 +252,27 @@ export default function CatalogPage() {
         ) : uniqueGames.length === 0 ? (
           <div className="text-center py-12">
             <Database className="h-12 w-12 text-text-muted mx-auto mb-4" />
-            <p className="text-text-muted">
-              {debouncedSearch ? "No games found matching your search" : "No games in catalog"}
-            </p>
+            {debouncedSearch ? (
+              <p className="text-text-muted">No games found matching your search</p>
+            ) : (
+              <div className="mx-auto max-w-md">
+                <p className="text-text-primary font-medium mb-1">
+                  The master database hasn&apos;t been built yet
+                </p>
+                <p className="text-sm text-text-muted mb-5">
+                  The catalog shows games outside your library, so it needs a one-off
+                  import of curated games from IGDB. It takes about 3-4 minutes and
+                  only has to run once.
+                </p>
+                <Link
+                  href="/settings?tab=master-db"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-purple-500"
+                >
+                  Build the catalog
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+            )}
           </div>
         ) : (
           <>

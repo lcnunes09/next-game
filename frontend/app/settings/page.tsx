@@ -1,6 +1,7 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { Suspense, useEffect, useState } from "react"
+import { useSearchParams } from "next/navigation"
 import { AlertTriangle } from "lucide-react"
 import { NavBar } from "@/components/NavBar"
 import { cn } from "@/lib/utils"
@@ -23,14 +24,22 @@ const TABS = [
 
 type TabId = (typeof TABS)[number]["id"]
 
+const TAB_IDS = TABS.map((t) => t.id) as readonly string[]
+
+function isTabId(value: string | null): value is TabId {
+  return !!value && TAB_IDS.includes(value)
+}
+
 /**
  * Settings shell: owns the session and the active tab only. Each tab keeps its
  * own state and loads its own data when mounted, so switching tabs cannot
  * re-render the others.
  */
-export default function SettingsPage() {
+function SettingsContent() {
+  // ?tab=<id> lets other pages deep-link straight to the relevant tab
+  const requestedTab = useSearchParams().get("tab")
   const [session, setSession] = useState<SessionData | null>(null)
-  const [activeTab, setActiveTab] = useState<TabId>("profile")
+  const [activeTab, setActiveTab] = useState<TabId>(isTabId(requestedTab) ? requestedTab : "profile")
 
   useEffect(() => {
     getSession().then(setSession)
@@ -86,5 +95,17 @@ export default function SettingsPage() {
         {activeTab === "ai-dataset" && <AiDatasetTab session={session} />}
       </main>
     </div>
+  )
+}
+
+/**
+ * useSearchParams() opts a component out of static prerendering, so it has to
+ * sit behind a Suspense boundary or `next build` fails on this route.
+ */
+export default function SettingsPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-bg-base" />}>
+      <SettingsContent />
+    </Suspense>
   )
 }
