@@ -1,11 +1,48 @@
-import { Gamepad2, Sparkles, Library, Trophy } from "lucide-react"
+import { Gamepad2, Sparkles, Library, Trophy, AlertTriangle } from "lucide-react"
 
-export default function LoginPage({
-  searchParams: _searchParams,
+/**
+ * Why a sign-in attempt bounced back here. Each entry says what went wrong and
+ * what to do about it — a setup problem should never look like "login failed".
+ */
+const SIGN_IN_ERRORS: Record<string, { title: string; detail: string }> = {
+  steam_key_missing: {
+    title: "Steam API key not set",
+    detail:
+      "Add STEAM_API_KEY to your .env file, then run `docker compose up -d --force-recreate`. " +
+      "A plain restart will not pick up .env changes. Generate a key at steamcommunity.com/dev/apikey.",
+  },
+  steam_key_invalid: {
+    title: "Steam rejected the API key",
+    detail:
+      "STEAM_API_KEY is set but Steam refused it. Check the value in your .env file for typos, then run " +
+      "`docker compose up -d --force-recreate` so the containers pick up the change.",
+  },
+  steam_unavailable: {
+    title: "Couldn't reach Steam",
+    detail: "Steam's API didn't respond. This is usually temporary — wait a moment and try again.",
+  },
+  steam_profile_unavailable: {
+    title: "Couldn't read your Steam profile",
+    detail: "Steam returned no profile for your account. Make sure your profile is public, then try again.",
+  },
+  verification_failed: {
+    title: "Steam sign-in couldn't be verified",
+    detail: "Steam did not confirm the sign-in. Please try again.",
+  },
+  invalid_id: {
+    title: "Steam returned an unexpected account ID",
+    detail: "The sign-in response was malformed. Please try again.",
+  },
+}
+
+export default async function LoginPage({
+  searchParams,
 }: {
   searchParams: Promise<{ error?: string }>
 }) {
-  void _searchParams
+  const { error } = await searchParams
+  const signInError = error ? SIGN_IN_ERRORS[error] : undefined
+
   return (
     <main className="relative min-h-screen overflow-hidden bg-bg-base flex items-center justify-center">
       {/* Background effects */}
@@ -40,6 +77,22 @@ export default function LoginPage({
             </div>
           ))}
         </div>
+
+        {/* Sign-in error */}
+        {signInError && (
+          <div
+            role="alert"
+            className="mb-4 rounded-xl border border-amber-600/30 bg-amber-600/10 p-4"
+          >
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+              <div>
+                <p className="text-sm font-medium text-amber-200">{signInError.title}</p>
+                <p className="mt-1 text-xs text-amber-200/70">{signInError.detail}</p>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Login card */}
         <div className="rounded-2xl border border-bg-border bg-bg-card p-6 shadow-card">

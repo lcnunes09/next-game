@@ -7,6 +7,8 @@
  * - Sets ng_session cookie on successful auth
  * - Redirects to /library on success
  * - Extracts SteamID correctly from OpenID claimed_id
+ * - Refuses to sign in (with a specific reason) when the Steam profile cannot
+ *   be resolved — no fabricated fallback identity
  */
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
@@ -126,7 +128,9 @@ describe("Steam auth callback", () => {
     mockFetch
       .mockResolvedValueOnce({ text: vi.fn().mockResolvedValue("is_valid:true"), ok: true })
       .mockResolvedValueOnce({
-        json: vi.fn().mockResolvedValue({ response: { players: [] } }),
+        json: vi.fn().mockResolvedValue({
+          response: { players: [{ personaname: "TestPlayer", avatarfull: "" }] },
+        }),
         ok: true,
       })
       .mockResolvedValueOnce({ ok: true })
@@ -141,45 +145,86 @@ describe("Steam auth callback", () => {
     )
   })
 
-  it("uses fallback name 'User {last6}' when STEAM_API_KEY is not set", async () => {
+  it("redirects with steam_key_missing when STEAM_API_KEY is not set", async () => {
     delete process.env.STEAM_API_KEY
     const { createSessionToken } = await import("@/lib/auth")
-    mockFetch
-      .mockResolvedValueOnce({ text: vi.fn().mockResolvedValue("is_valid:true"), ok: true })
-      // No profile fetch should happen when apiKey is empty
-      .mockResolvedValueOnce({ ok: true }) // background sync
+    mockFetch.mockResolvedValueOnce({ text: vi.fn().mockResolvedValue("is_valid:true"), ok: true })
 
     const { GET } = await import("../../../app/api/auth/steam/callback/route")
     const req = new NextRequest(
       makeCallbackUrl("https://steamcommunity.com/openid/id/76561198000000001")
     )
-    await GET(req)
+    const res = await GET(req)
 
-    // createSessionToken should have been called with the fallback name
-    expect(createSessionToken).toHaveBeenCalledWith(
-      expect.objectContaining({ name: expect.stringContaining("000001") })
-    )
+    expect(res.headers.get("location")).toContain("/login?error=steam_key_missing")
+    // No fabricated identity: sign-in must not complete
+    expect(createSessionToken).not.toHaveBeenCalled()
   })
 
-  it("uses fallback name when Steam profile fetch returns no players", async () => {
+  it("treats a .env.example placeholder key as unset", async () => {
+    process.env.STEAM_API_KEY = "your_steam_api_key_here"
+    const { createSessionToken } = await import("@/lib/auth")
+    mockFetch.mockResolvedValueOnce({ text: vi.fn().mockResolvedValue("is_valid:true"), ok: true })
+
+    const { GET } = await import("../../../app/api/auth/steam/callback/route")
+    const req = new NextRequest(
+      makeCallbackUrl("https://steamcommunity.com/openid/id/76561198000000001")
+    )
+    const res = await GET(req)
+
+    expect(res.headers.get("location")).toContain("/login?error=steam_key_missing")
+    expect(createSessionToken).not.toHaveBeenCalled()
+  })
+
+  it("redirects with steam_key_invalid when Steam rejects the key", async () => {
     const { createSessionToken } = await import("@/lib/auth")
     mockFetch
       .mockResolvedValueOnce({ text: vi.fn().mockResolvedValue("is_valid:true"), ok: true })
-      // Profile fetch returns empty players array
+      // A bad key answers 403 with an HTML body — .json() would throw here
+      .mockResolvedValueOnce({ ok: false, status: 403 })
+
+    const { GET } = await import("../../../app/api/auth/steam/callback/route")
+    const req = new NextRequest(
+      makeCallbackUrl("https://steamcommunity.com/openid/id/76561198000000001")
+    )
+    const res = await GET(req)
+
+    expect(res.headers.get("location")).toContain("/login?error=steam_key_invalid")
+    expect(createSessionToken).not.toHaveBeenCalled()
+  })
+
+  it("redirects with steam_unavailable when the Steam API request throws", async () => {
+    const { createSessionToken } = await import("@/lib/auth")
+    mockFetch
+      .mockResolvedValueOnce({ text: vi.fn().mockResolvedValue("is_valid:true"), ok: true })
+      .mockRejectedValueOnce(new Error("ECONNREFUSED"))
+
+    const { GET } = await import("../../../app/api/auth/steam/callback/route")
+    const req = new NextRequest(
+      makeCallbackUrl("https://steamcommunity.com/openid/id/76561198000000001")
+    )
+    const res = await GET(req)
+
+    expect(res.headers.get("location")).toContain("/login?error=steam_unavailable")
+    expect(createSessionToken).not.toHaveBeenCalled()
+  })
+
+  it("redirects with steam_profile_unavailable when Steam returns no players", async () => {
+    const { createSessionToken } = await import("@/lib/auth")
+    mockFetch
+      .mockResolvedValueOnce({ text: vi.fn().mockResolvedValue("is_valid:true"), ok: true })
       .mockResolvedValueOnce({
         json: vi.fn().mockResolvedValue({ response: { players: [] } }),
         ok: true,
       })
-      .mockResolvedValueOnce({ ok: true })
 
     const { GET } = await import("../../../app/api/auth/steam/callback/route")
     const req = new NextRequest(
       makeCallbackUrl("https://steamcommunity.com/openid/id/76561198000000001")
     )
-    await GET(req)
+    const res = await GET(req)
 
-    expect(createSessionToken).toHaveBeenCalledWith(
-      expect.objectContaining({ name: expect.stringMatching(/User/) })
-    )
+    expect(res.headers.get("location")).toContain("/login?error=steam_profile_unavailable")
+    expect(createSessionToken).not.toHaveBeenCalled()
   })
 })
