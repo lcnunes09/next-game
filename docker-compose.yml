@@ -80,7 +80,7 @@ services:
       - .env
     volumes:
       - ./backend:/app
-      - model_data:/app/models
+      - model_data:/app/model_artifacts
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3); exit(0 if r.getcode()==200 else 1)"]
       interval: 15s
@@ -100,7 +100,7 @@ services:
       - .env
     volumes:
       - ./backend:/app
-      - model_data:/app/models
+      - model_data:/app/model_artifacts
     deploy:
       resources:
         limits:

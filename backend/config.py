@@ -32,8 +32,9 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "mistral:7b"
 
-    # Models path (for serialized recommender models)
-    models_dir: str = "models"
+    # Serialized recommender artifacts. Deliberately NOT "models": that would
+    # collide with models.py (the SQLAlchemy models module) on the import path.
+    models_dir: str = "model_artifacts"
 
     # CORS — comma-separated browser origins (public frontend URL(s); include Docker hostname for compose)
     cors_allow_origins: str = Field(
