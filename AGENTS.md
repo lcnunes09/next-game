@@ -686,7 +686,7 @@ Which status tabs are visible in the library is persisted to `localStorage` via 
 4. **Fallback** — if content model not yet trained, sort candidates by IGDB rating.
 5. **Output** — top 20 results saved to `recommendations` table.
 
-The content model is serialised to `backend/models/` directory (mounted as Docker volume `model_data`). If the model file is missing, the fallback kicks in automatically.
+The content model is serialised to `backend/model_artifacts/` directory (mounted as Docker volume `model_data`). If the model file is missing, the fallback kicks in automatically.
 
 ### RAG pipeline (`backend/services/rag.py`, `services/embeddings.py`)
 
@@ -839,7 +839,6 @@ All variables are documented in `.env.example`. Key ones:
 | Variable | Notes |
 |---|---|
 | `STEAM_API_KEY` | Steam Web API key |
-| `STEAM_USER_ID` | 64-bit SteamID (the single supported user) |
 | `IGDB_CLIENT_ID` / `IGDB_CLIENT_SECRET` | Twitch developer credentials |
 | `AUTH_SECRET` | JWT signing secret (≥ 32 chars) |
 | `API_SECRET_KEY` | Shared Bearer token between Next.js proxy and FastAPI |
@@ -869,7 +868,7 @@ All variables are documented in `.env.example`. Key ones:
 
 - **`status_locked`**: When a user manually sets `paused` or `abandoned`, `status_locked` is set to `true`. The sync routine must never overwrite a locked status.
 - **IGDB arrays**: `genres`, `themes`, `game_modes`, `player_perspectives` are `ARRAY(String)` columns in PostgreSQL. SQLite (used in tests) doesn't support native arrays — the test `conftest.py` handles this with JSON conversion. Do not remove that handling.
-- **Model path**: The serialised TF-IDF model is saved to `backend/models/` (Docker volume `model_data`). If this volume doesn't exist, recommendations fall back to IGDB-rating order. This is expected on first run.
+- **Model path**: The serialised TF-IDF model is saved to `backend/model_artifacts/` (Docker volume `model_data`). If this volume doesn't exist, recommendations fall back to IGDB-rating order. This is expected on first run.
 - **Ollama model fallback**: `_resolve_model()` in `ollama_client.py` checks available models at call time. If `openhermes` is not downloaded yet, it transparently tries `mistral:7b`. If neither is present, the API returns a graceful error string (not an exception).
 - **Proxy path stripping**: `apiFetch()` in `api.ts` strips a leading `/api/` prefix before prepending `/api/proxy/`. Pass paths as `/api/library/...` or `library/...` — both work.
 - **Chat sessions dual-storage**: Sessions are stored in `localStorage` for immediate offline access and synced to PostgreSQL. When loading, DB wins; `localStorage` is a fallback only.

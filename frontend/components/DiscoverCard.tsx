@@ -1,7 +1,7 @@
 "use client"
 
 import Image from "next/image"
-import { useState, useRef, useEffect } from "react"
+import { useState } from "react"
 import { motion } from "framer-motion"
 import {
   Sparkles,
@@ -12,7 +12,6 @@ import {
   Star,
   ExternalLink,
   RefreshCw,
-  Info,
   Heart,
   Gamepad2,
   Target,
@@ -26,12 +25,14 @@ import {
 } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
 import { Button } from "@/components/ui/button"
-import { addToWishlist, removeFromWishlist, getDiscoverExplanation, giveFeedback, removeFeedback } from "@/lib/api"
+import { getDiscoverExplanation, giveFeedback, addToWishlist, removeFromWishlist } from "@/lib/api"
 import { cn, formatHltb, scoreToPercent, genreColors } from "@/lib/utils"
 import type { DiscoverItem as DiscoverItemType } from "@/types"
 import { SimpleMarkdown } from "@/components/SimpleMarkdown"
 import { toast } from "sonner"
 import { GameDetailModal } from "@/components/GameDetailModal"
+import { InfoTooltip } from "@/components/InfoTooltip"
+import { useRecommendationActions } from "@/lib/hooks/useRecommendationActions"
 import type { RecommendationFeedback } from "@/types"
 
 interface DiscoverCardProps {
@@ -47,38 +48,6 @@ interface DiscoverCardProps {
   onDismiss?: (gameId: number) => void
 }
 
-function InfoTooltip({ children }: { children: React.ReactNode }) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!open) return
-    function close(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener("mousedown", close)
-    return () => document.removeEventListener("mousedown", close)
-  }, [open])
-
-  return (
-    <div className="relative inline-flex" ref={ref}>
-      <button
-        type="button"
-        aria-label="More information"
-        onClick={() => setOpen((v) => !v)}
-        className="text-text-muted hover:text-purple-400 transition-colors"
-      >
-        <Info className="h-3 w-3" />
-      </button>
-      {open && (
-        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-56 rounded-lg border border-bg-border bg-bg-elevated p-2.5 text-xs text-text-secondary shadow-xl z-200">
-          {children}
-          <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-px border-4 border-transparent border-t-bg-border" />
-        </div>
-      )}
-    </div>
-  )
-}
 
 export function DiscoverCard({
   item,
@@ -102,30 +71,22 @@ export function DiscoverCard({
   const steamAppid = item.steam_appid ?? game?.steam_appid ?? null
   const igdbId = game?.igdb_id ?? null
   
-  // Feedback state - initialized from prop
-  const [liked, setLiked] = useState(initialFeedback?.feedback_type === "like")
-  const [disliked, setDisliked] = useState(initialFeedback?.feedback_type === "dislike")
-  const [wishlisted, setWishlisted] = useState(isInWishlist)
-  const [feedbackLoading, setFeedbackLoading] = useState(false)
-  
+  // Like / dislike / wishlist — shared with RecommendationCard
+  const {
+    liked, disliked, wishlisted, loading: feedbackLoading,
+    handleLike, handleDislike, handleWishlist,
+  } = useRecommendationActions({
+    steamId,
+    gameId: item.game_id,
+    index,
+    initialFeedback,
+    initialWishlisted: isInWishlist,
+    onFeedbackChange,
+    onWishlistChange,
+  })
+
   // Game details modal
   const [showDetailsModal, setShowDetailsModal] = useState(false)
-  
-  // Update state when initialFeedback prop changes
-  useEffect(() => {
-    if (initialFeedback) {
-      setLiked(initialFeedback.feedback_type === "like")
-      setDisliked(initialFeedback.feedback_type === "dislike")
-    } else {
-      setLiked(false)
-      setDisliked(false)
-    }
-  }, [initialFeedback])
-  
-  // Sync wishlist state with prop
-  useEffect(() => {
-    setWishlisted(isInWishlist)
-  }, [isInWishlist])
   
   async function loadExplanation(forceRefresh = false) {
     if (explanation && !forceRefresh) {
@@ -145,112 +106,8 @@ export function DiscoverCard({
     }
   }
   
-  async function handleLike() {
-    if (feedbackLoading) return
-    setFeedbackLoading(true)
-    
-    if (liked) {
-      try {
-        await removeFeedback(steamId, item.game_id)
-        setLiked(false)
-        toast.success("Like removed")
-        onFeedbackChange?.(item.game_id, null)
-      } catch (err) {
-        console.error("Failed to remove like:", err)
-        toast.error("Failed to remove like")
-      }
-    } else {
-      try {
-        const feedback = await giveFeedback(steamId, item.game_id, "like", undefined, index)
-        setLiked(true)
-        setDisliked(false)
-        toast.success("Liked! We'll recommend more like this.", {
-          action: {
-            label: "Undo",
-            onClick: async () => {
-              await removeFeedback(steamId, item.game_id)
-              setLiked(false)
-              onFeedbackChange?.(item.game_id, null)
-            }
-          }
-        })
-        onFeedbackChange?.(item.game_id, feedback)
-      } catch (err) {
-        console.error("Failed to like:", err)
-        toast.error("Failed to save feedback")
-      }
-    }
-    
-    setFeedbackLoading(false)
-  }
   
-  async function handleDislike() {
-    if (feedbackLoading) return
-    setFeedbackLoading(true)
-    
-    if (disliked) {
-      try {
-        await removeFeedback(steamId, item.game_id)
-        setDisliked(false)
-        toast.success("Dislike removed")
-        onFeedbackChange?.(item.game_id, null)
-      } catch (err) {
-        console.error("Failed to remove dislike:", err)
-        toast.error("Failed to remove dislike")
-      }
-    } else {
-      try {
-        const feedback = await giveFeedback(steamId, item.game_id, "dislike", undefined, index)
-        setDisliked(true)
-        setLiked(false)
-        toast.success("Disliked. We'll recommend less like this.", {
-          action: {
-            label: "Undo",
-            onClick: async () => {
-              await removeFeedback(steamId, item.game_id)
-              setDisliked(false)
-              onFeedbackChange?.(item.game_id, null)
-            }
-          }
-        })
-        onFeedbackChange?.(item.game_id, feedback)
-      } catch (err) {
-        console.error("Failed to dislike:", err)
-        toast.error("Failed to save feedback")
-      }
-    }
-    
-    setFeedbackLoading(false)
-  }
   
-  async function handleWishlist() {
-    if (feedbackLoading) return
-    setFeedbackLoading(true)
-    
-    if (wishlisted) {
-      try {
-        await removeFromWishlist(steamId, item.game_id)
-        setWishlisted(false)
-        toast.success("Removed from wishlist")
-        onWishlistChange?.()
-      } catch (err) {
-        console.error("Failed to remove from wishlist:", err)
-        toast.error("Failed to update wishlist")
-      }
-    } else {
-      try {
-        await addToWishlist(steamId, item.game_id)
-        setWishlisted(true)
-        toast.success("Added to wishlist")
-        onWishlistChange?.()
-      } catch (err) {
-        console.error("Failed to add to wishlist:", err)
-        toast.error("Failed to update wishlist")
-      }
-    }
-    
-    setFeedbackLoading(false)
-  }
 
   async function handleWishlistToggle() {
     if (!onWishlistChange) return

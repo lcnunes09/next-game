@@ -297,7 +297,7 @@ async def _sync_library_bg(steam_id: str) -> None:
             logger.warning("Sync skipped: Steam profile not found for %s", steam_id)
             _set_library_sync_error(
                 steam_id,
-                "Steam profile not found or private. Confirm STEAM_USER_ID matches your account and profile visibility.",
+                "Steam profile not found. Make sure your Steam profile is set to public, then sync again.",
             )
             return
 

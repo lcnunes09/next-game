@@ -41,13 +41,13 @@ A user with hundreds of Steam games has no signal for what to play next from the
 | Decision | Option A | Option B | Chosen | Reason |
 |---|---|---|---|---|
 | Recommendation scope | Own backlog only | External catalog | A | Surfacing owned games is more actionable and privacy-friendly |
-| Similarity signal | TF-IDF on IGDB metadata | ALS + learned hybrid | **Hybrid** | **Content:** TF-IDF (`recommend_content`) vs seeds; **learned:** logistic ranker when `models/logistic_ranker_v1.pkl` exists; **novelty:** from game metadata. Combined with weights from `RankingConfig`. **ALS** may still be trained but is **not** blended into the hybrid score the way content/learned are — see `recommender/hybrid.py`. |
+| Similarity signal | TF-IDF on IGDB metadata | ALS + learned hybrid | **Hybrid** | **Content:** TF-IDF (`recommend_content`) vs seeds; **learned:** logistic ranker when `model_artifacts/logistic_ranker_v1.pkl` exists; **novelty:** from game metadata. Combined with weights from `RankingConfig`. **ALS** may still be trained but is **not** blended into the hybrid score the way content/learned are — see `recommender/hybrid.py`. |
 | AI grounding | Base model knowledge | RAG from Steam reviews | RAG | Base model already knows games; RAG adds personalisation via taste-matched real player quotes |
 | Explanation trigger | Pre-generated at refresh | On-demand per card | Hybrid | Explanation is cached in `recommendations.explanation_text`; `?refresh=1` forces regeneration |
 | Enrichment timing | Blocking on sync | Background task | Background | Keeps sync fast; IGDB/HLTB enrichment runs as a FastAPI `BackgroundTask` |
 
 **Constraints:**
-- Content model is serialised to `backend/models/` (Docker volume `model_data`). First run has no model file — the IGDB-rating fallback handles this transparently.
+- Content model is serialised to `backend/model_artifacts/` (Docker volume `model_data`). First run has no model file — the IGDB-rating fallback handles this transparently.
 - Embeddings for RAG are stored as raw `float32` BYTEA in `game_reviews.embedding`. Cosine similarity is computed in Python, not in the DB.
 
 ---

@@ -288,7 +288,7 @@ Periodic tasks:
 ### Environment Variables
 
 See `.env.example` for full list. Critical ones:
-- `STEAM_API_KEY`, `STEAM_USER_ID` — Steam integration
+- `STEAM_API_KEY` — Steam integration (the user's own SteamID comes from the signed-in account, not config)
 - `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET` — IGDB metadata
 - `AUTH_SECRET`, `API_SECRET_KEY` — security secrets
 - `BACKEND_URL` — server-side URL to FastAPI (never exposed to browser)

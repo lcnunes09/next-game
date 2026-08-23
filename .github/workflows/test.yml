@@ -115,11 +115,9 @@ jobs:
           DATABASE_URL: "sqlite:///:memory:"
           REDIS_URL: "redis://invalid-redis:1/0"
           OLLAMA_BASE_URL: "http://test-ollama:11434"
-          CORS_ORIGINS: "http://test"
           OLLAMA_MODEL: "openhermes"
           CATALOG_SIZE: "5000"
           STEAM_API_KEY: "fake"
-          STEAM_USER_ID: "76561198000000001"
           IGDB_CLIENT_ID: "fake"
           IGDB_CLIENT_SECRET: "fake"
 

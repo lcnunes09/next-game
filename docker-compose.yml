@@ -1,3 +1,26 @@
+# ── Shared backend service definition ────────────────────────────────────────
+# backend, celery and celery-beat all run the same image with the same config;
+# only the command (and a couple of extras) differ.
+x-backend-build: &backend-build
+  context: ./backend
+  dockerfile: Dockerfile
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql://nextgame:nextgame@postgres:5432/nextgame
+  REDIS_URL: redis://redis:6379/0
+  OLLAMA_BASE_URL: http://ollama:11434
+  # Maps to Settings.cors_allow_origins. The name must match exactly: Settings
+  # uses extra="ignore", so a misspelled var is dropped without any warning.
+  CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:3000,http://frontend:3000}
+  # ForkPoolWorker must resolve top-level app modules (database, models, …)
+  PYTHONPATH: /app
+
+x-backend-depends: &backend-depends
+  postgres:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -33,7 +56,9 @@ services:
     image: ollama/ollama:latest
     restart: unless-stopped
     ports:
-      - "11434:11434"
+      # Host 11434 may already be taken by another local Ollama; in-compose
+      # traffic uses http://ollama:11434 regardless of this host mapping.
+      - "${OLLAMA_HOST_PORT:-11435}:11434"
     volumes:
       - ollama_data:/root/.ollama
     deploy:
@@ -45,88 +70,61 @@ services:
               capabilities: [gpu]
 
   backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    build: *backend-build
     restart: unless-stopped
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: postgresql://nextgame:nextgame@postgres:5432/nextgame
-      REDIS_URL: redis://redis:6379/0
-      OLLAMA_BASE_URL: http://ollama:11434
-      # Required by pydantic Settings; must exist on every recreate (stale celery
-      # containers used to miss this when only env_file + old container config).
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://frontend:3000}
+      <<: *backend-env
     env_file:
       - .env
     volumes:
       - ./backend:/app
-      - model_data:/app/models
+      - model_data:/app/model_artifacts
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3); exit(0 if r.getcode()==200 else 1)"]
       interval: 15s
       timeout: 5s
       retries: 3
       start_period: 30s
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+    depends_on: *backend-depends
 
   celery:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    build: *backend-build
     command: celery -A tasks.celery_app worker --loglevel=info --concurrency=2 --max-tasks-per-child=50
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://nextgame:nextgame@postgres:5432/nextgame
-      REDIS_URL: redis://redis:6379/0
-      OLLAMA_BASE_URL: http://ollama:11434
+      <<: *backend-env
       CELERYD_PREFETCH_MULTIPLIER: 1
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://frontend:3000}
-      # ForkPoolWorker must resolve top-level app modules (database, models, …)
-      PYTHONPATH: /app
     env_file:
       - .env
     volumes:
       - ./backend:/app
-      - model_data:/app/models
+      - model_data:/app/model_artifacts
     deploy:
       resources:
         limits:
           cpus: '1.0'
           memory: 1G
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+    depends_on: *backend-depends
 
   celery-beat:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    build: *backend-build
     command: celery -A tasks.celery_app beat --loglevel=info
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://nextgame:nextgame@postgres:5432/nextgame
-      REDIS_URL: redis://redis:6379/0
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://frontend:3000}
-      PYTHONPATH: /app
+      <<: *backend-env
     env_file:
       - .env
     volumes:
       - ./backend:/app
-    depends_on:
-      - redis
+    depends_on: *backend-depends
 
   frontend:
     build:
-      context: ./frontend
-      dockerfile: Dockerfile
+      # frontend/Dockerfile expects the repo root as context (single package-lock.json + patches/)
+      context: .
+      dockerfile: frontend/Dockerfile
     restart: unless-stopped
     ports:
       - "3000:3000"

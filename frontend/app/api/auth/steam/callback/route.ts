@@ -18,12 +18,61 @@ async function verifySteamOpenID(searchParams: URLSearchParams): Promise<boolean
   return text.includes("is_valid:true")
 }
 
-async function fetchSteamProfile(steamId: string, apiKey: string) {
+/** Values still carrying the .env.example placeholder text count as unset. */
+function isConfigured(value: string | undefined): value is string {
+  const v = value?.trim()
+  return !!v && !v.startsWith("your_")
+}
+
+type ProfileFailure =
+  | "steam_key_missing"
+  | "steam_key_invalid"
+  | "steam_unavailable"
+  | "steam_profile_unavailable"
+
+type ProfileResult =
+  | { ok: true; name: string; avatar: string }
+  | { ok: false; error: ProfileFailure }
+
+/**
+ * Resolve the signed-in user's display name and avatar from the Steam Web API.
+ *
+ * Every failure is reported as a specific reason so the login page can tell the
+ * user what to fix. We deliberately do NOT invent a fallback identity: a made-up
+ * name would hide a misconfigured STEAM_API_KEY until library sync failed too.
+ */
+async function resolveSteamProfile(steamId: string): Promise<ProfileResult> {
+  const apiKey = process.env.STEAM_API_KEY
+  if (!isConfigured(apiKey)) return { ok: false, error: "steam_key_missing" }
+
   const url = `https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=${apiKey}&steamids=${steamId}&format=json`
-  const res = await fetch(url)
-  const data = await res.json()
-  const players = data?.response?.players
-  return players?.[0] ?? null
+
+  let res: Response
+  try {
+    res = await fetch(url)
+  } catch (err) {
+    console.error("[Steam Callback] Steam API unreachable:", err)
+    return { ok: false, error: "steam_unavailable" }
+  }
+
+  // An invalid key returns 403 with an HTML body — never valid JSON.
+  if (res.status === 401 || res.status === 403) {
+    return { ok: false, error: "steam_key_invalid" }
+  }
+  if (!res.ok) {
+    console.error(`[Steam Callback] Steam API returned HTTP ${res.status}`)
+    return { ok: false, error: "steam_unavailable" }
+  }
+
+  try {
+    const data = await res.json()
+    const profile = data?.response?.players?.[0]
+    if (!profile?.personaname) return { ok: false, error: "steam_profile_unavailable" }
+    return { ok: true, name: profile.personaname, avatar: profile.avatarfull ?? "" }
+  } catch (err) {
+    console.error("[Steam Callback] Steam API returned an unreadable body:", err)
+    return { ok: false, error: "steam_unavailable" }
+  }
 }
 
 export async function GET(request: NextRequest) {
@@ -48,18 +97,13 @@ export async function GET(request: NextRequest) {
 
   const steamId = match[1]
   console.log("[Steam Callback] Steam ID:", steamId)
-  const apiKey = process.env.STEAM_API_KEY ?? ""
 
-  let name = `User ${steamId.slice(-6)}`
-  let avatar = ""
-
-  if (apiKey) {
-    const profile = await fetchSteamProfile(steamId, apiKey)
-    if (profile) {
-      name = profile.personaname ?? name
-      avatar = profile.avatarfull ?? ""
-    }
+  const profile = await resolveSteamProfile(steamId)
+  if (!profile.ok) {
+    console.error(`[Steam Callback] ${profile.error} — cannot complete sign-in`)
+    return NextResponse.redirect(new URL(`/login?error=${profile.error}`, request.url))
   }
+  const { name, avatar } = profile
 
   console.log("[Steam Callback] Creating session token for:", name)
   const token = await createSessionToken({ steamId, name, avatar })

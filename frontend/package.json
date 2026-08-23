@@ -15,7 +15,7 @@
   },
   "scripts": {
     "dev": "NODE_ENV=development DOTENV_CONFIG_PATH=../.env node --require dotenv/config ../node_modules/.bin/next dev --webpack",
-    "build": "next build",
+    "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",

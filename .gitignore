@@ -27,9 +27,9 @@ backend/**/*.pyd
 backend/.venv/
 backend/venv/
 backend/.env
-backend/models/*.joblib
-backend/models/*.pkl
-backend/models/*.bin
+backend/model_artifacts/*.joblib
+backend/model_artifacts/*.pkl
+backend/model_artifacts/*.bin
 
 # ─────────────────────────────────────────────────────────────
 # LLM training artifacts

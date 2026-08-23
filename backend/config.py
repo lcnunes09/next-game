@@ -7,9 +7,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    # Steam — required; no empty defaults (see .env.example)
+    # Steam — required; no empty defaults (see .env.example).
+    # The user's own SteamID is NOT configured: it comes from the signed-in
+    # account in the database (see tasks.sync_tasks.resolve_scheduled_steam_id).
     steam_api_key: str = Field(..., min_length=1)
-    steam_user_id: str = Field(..., min_length=1)
 
     # IGDB
     igdb_client_id: str = Field(..., min_length=1)
@@ -32,8 +33,9 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "mistral:7b"
 
-    # Models path (for serialized recommender models)
-    models_dir: str = "models"
+    # Serialized recommender artifacts. Deliberately NOT "models": that would
+    # collide with models.py (the SQLAlchemy models module) on the import path.
+    models_dir: str = "model_artifacts"
 
     # CORS — comma-separated browser origins (public frontend URL(s); include Docker hostname for compose)
     cors_allow_origins: str = Field(

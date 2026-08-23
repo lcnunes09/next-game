@@ -34,6 +34,9 @@ from services.game_embeddings import get_game_embedding, embed_game_metadata
 
 logger = logging.getLogger(__name__)
 
+settings = get_settings()
+RANKER_MODEL_PATH = Path(settings.models_dir) / "logistic_ranker_v1.pkl"
+
 
 @dataclass(frozen=True)
 class RankingWeights:
@@ -342,342 +345,136 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
     }
 
 
-def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> list[dict]:
+# ── Shared scoring pieces ────────────────────────────────────────────────────
+# The library ("what should I play from my backlog") and discover ("what should
+# I buy next") pools differ only in which candidate games they draw from. Every
+# scoring step below is common to both, and to the wishlist scorer.
+
+
+def _candidate_feature_dict(game: Game) -> dict:
+    """Candidate-side inputs for the learned ranker's feature vector."""
+    return {
+        "genres": game.genres or [],
+        "themes": game.themes or [],
+        "game_modes": game.game_modes or [],
+        "popularity_score": game.popularity_score or 0.0,
+        "review_sentiment_score": game.review_sentiment_score or 0.0,
+        "igdb_rating": game.igdb_rating or 0.0,
+        "hltb_main": game.hltb_main or 0.0,
+    }
+
+
+def _predict_learned_scores(
+    games: list[Game],
+    user_profile_dict: dict,
+    ranker_model,
+    feature_names,
+) -> dict[int, float]:
+    """Learned-ranker score per game id. Empty dict when no model is loaded."""
+    if ranker_model is None:
+        return {}
+    candidates_for_ranking = [
+        {
+            "game_id": game.id,
+            "features": build_feature_vector(user_profile_dict, _candidate_feature_dict(game)),
+        }
+        for game in games
+    ]
+    learned_results = predict_scores(ranker_model, feature_names, candidates_for_ranking)
+    return {r["game_id"]: r["learned_score"] for r in learned_results}
+
+
+def _hybrid_score(
+    weights: RankingWeights,
+    using_learned_ranker: bool,
+    content_score: float,
+    learned_score: float,
+    novelty_score: float,
+) -> float:
+    """Weighted blend. Without a learned ranker the content score stands alone."""
+    if not using_learned_ranker:
+        return content_score
+    return (
+        weights.content * content_score
+        + weights.learned * learned_score
+        + weights.novelty * novelty_score
+    )
+
+
+def _diversity_badge_for(game: Game, user_taste_embedding, user_profile_dict: dict):
+    """Multi-factor diversity badge for one candidate. Returns (badge, score)."""
+    candidate_embedding = get_game_embedding(game)
+    if candidate_embedding is None:
+        # Embed on the fly — don't save, to avoid transaction issues during generation
+        candidate_embedding = embed_game_metadata(game)
+    return calculate_diversity_badge_multifactor(
+        candidate_embedding=candidate_embedding,
+        user_taste_embedding=user_taste_embedding,
+        candidate_genres=game.genres or [],
+        candidate_themes=game.themes or [],
+        user_genre_playcounts=user_profile_dict.get("genre_playcounts", {}),
+        user_genre_playtimes=user_profile_dict.get("genre_playtimes", {}),
+        user_themes_played=user_profile_dict.get("themes_played", set()),
+        total_played_games=user_profile_dict.get("total_played_games", 0),
+        total_playtime=user_profile_dict.get("total_playtime", 0.0),
+    )
+
+
+def _result_row(
+    game: Game,
+    score: float,
+    content_score: float,
+    learned_score: float,
+    using_learned_ranker: bool,
+    diversity_badge,
+    diversity_score,
+) -> dict:
+    """The row shape every recommendation endpoint returns."""
+    return {
+        "game_id": game.id,
+        "steam_appid": game.steam_appid,
+        "name": game.name,
+        "header_image": game.header_image,
+        "score": round(score, 4),
+        "als_score": 0.0,
+        "content_score": round(content_score, 4),
+        "learned_score": round(learned_score, 4),
+        "using_learned_ranker": using_learned_ranker,
+        "diversity_badge": diversity_badge,
+        "diversity_score": round(diversity_score, 4) if diversity_score is not None else None,
+    }
+
+
+def _generate_ranked_recommendations(
+    user: User,
+    db: Session,
+    n: int,
+    context: str,
+    resolve_candidate_ids,
+) -> list[dict]:
     """
-    Returns up to n discover recommendations (games not in the user's library),
-    ranked by hybrid scoring (content + learned + novelty). Live only — not persisted.
+    The hybrid ranking pipeline, shared by the library and discover pools.
+
+    `context` ("library" or "discover") selects nothing but the log wording;
+    `resolve_candidate_ids(seed_ids)` supplies the candidate pool. Scoring, MMR
+    reranking and diversity badges are identical for both.
     """
     seed_ids_list = get_seed_game_ids(user, db)
     if not seed_ids_list:
-        logger.info("No played games for user %s — cannot generate discover recommendations", user.steam_id)
-        return []
-    seed_ids = set(seed_ids_list)
-
-    candidate_ids = get_discover_candidate_game_ids(user, db)
-    if not candidate_ids:
-        logger.info("No discover candidates for user %s", user.steam_id)
-        return []
-
-    # Get ranking weights
-    weights = get_active_ranking_config(db)
-
-    content_results = recommend_content(
-        seed_ids_list,
-        n=n * 3,  # Get more candidates for reranking
-        include_only_ids=candidate_ids,
-    )
-
-    used_igdb_fallback = False
-    if not content_results:
-        used_igdb_fallback = True
-        logger.warning(
-            "[recommender] ranker_fallback=igdb_rating context=discover steam_id=%s "
-            "reason=content_model_missing_or_no_overlap seeds=%d candidates=%d",
+        logger.info(
+            "No played games for user %s — cannot generate %s recommendations",
             user.steam_id,
-            len(seed_ids_list),
-            len(candidate_ids),
+            context,
         )
-        fallback_games = (
-            db.query(Game)
-            .filter(Game.id.in_(candidate_ids))
-            .order_by(Game.igdb_rating.desc().nullslast())
-            .limit(n * 3)
-            .all()
-        )
-        content_results = [(g.id, round((g.igdb_rating or 50) / 100, 4)) for g in fallback_games]
-    
-    # Build content score map
-    content_scores = {gid: score for gid, score in content_results}
-    
-    # Try to load learned ranker model
-    model_path = Path("models/logistic_ranker_v1.pkl")
-    ranker_model, feature_names, ranker_metadata = load_ranker_model(str(model_path))
-    using_learned_ranker = ranker_model is not None
-    
-    # Build user profile for feature engineering
-    user_profile_dict = build_user_profile_dict(user, db)
-    
-    # Get candidate games with metadata
-    candidate_games = (
-        db.query(Game)
-        .filter(Game.id.in_([gid for gid, _ in content_results]))
-        .all()
-    )
-    
-    # Build feature vectors and predict learned scores
-    learned_scores = {}
-    if using_learned_ranker:
-        candidates_for_ranking = []
-        for game in candidate_games:
-            candidate_dict = {
-                "genres": game.genres or [],
-                "themes": game.themes or [],
-                "game_modes": game.game_modes or [],
-                "popularity_score": game.popularity_score or 0.0,
-                "review_sentiment_score": game.review_sentiment_score or 0.0,
-                "igdb_rating": game.igdb_rating or 0.0,
-                "hltb_main": game.hltb_main or 0.0,
-            }
-            features = build_feature_vector(user_profile_dict, candidate_dict)
-            candidates_for_ranking.append({
-                "game_id": game.id,
-                "features": features,
-            })
-        
-        # Predict scores
-        learned_results = predict_scores(ranker_model, feature_names, candidates_for_ranking)
-        learned_scores = {r["game_id"]: r["learned_score"] for r in learned_results}
-    
-    # Combine scores using ranking weights
-    final_scores = []
-    for game in candidate_games:
-        content_score = content_scores.get(game.id, 0.0)
-        learned_score = learned_scores.get(game.id, content_score)  # Fallback to content
-        novelty_score = 1.0 - (game.popularity_score or 0.5)  # Less popular = more novel
-        
-        # Weighted combination
-        if using_learned_ranker:
-            hybrid_score = (
-                weights.content * content_score +
-                weights.learned * learned_score +
-                weights.novelty * novelty_score
-            )
-        else:
-            # If no learned ranker, use content score only
-            hybrid_score = content_score
-        
-        final_scores.append((game.id, hybrid_score, content_score, learned_score))
-    
-    # Sort by hybrid score
-    final_scores.sort(key=lambda x: x[1], reverse=True)
-
-    # Get user's exploration preference (λ parameter for MMR)
-    user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
-    exploration_preference = user_profile.exploration_preference if user_profile else 0.5
-    
-    # Prepare candidates for MMR reranking
-    mmr_candidates = []
-    for gid, hybrid_score, content_score, learned_score in final_scores:
-        game = db.query(Game).filter(Game.id == gid).first()
-        if game:
-            mmr_candidates.append({
-                "game_id": gid,
-                "steam_appid": game.steam_appid,
-                "name": game.name,
-                "header_image": game.header_image,
-                "score": hybrid_score,
-                "genres": game.genres or [],
-                "themes": game.themes or [],
-                "als_score": 0.0,
-                "content_score": content_score,
-                "learned_score": learned_score,
-                "using_learned_ranker": using_learned_ranker,
-            })
-    
-    # Apply MMR diversity reranking
-    reranked = mmr_rerank(
-        mmr_candidates,
-        lambda_param=exploration_preference,
-        top_k=n,
-        genre_key="genres",
-        score_key="score",
-    )
-    
-    # Extract user's taste embedding for semantic diversity badges
-    user_taste_embedding = user_profile_dict.get("taste_embedding")
-    
-    logger.info(
-        "Generating semantic diversity badges (discover) for user %s: λ=%.2f, has_taste_embedding=%s",
-        user.steam_id,
-        exploration_preference,
-        user_taste_embedding is not None,
-    )
-    
-    # Build final results with semantic diversity badges
-    results = []
-    for idx, item in enumerate(reranked):
-        game = db.query(Game).filter(Game.id == item["game_id"]).first()
-        
-        # Get or create game embedding
-        candidate_embedding = get_game_embedding(game) if game else None
-        if candidate_embedding is None and game:
-            # Try to embed on-the-fly (don't save to avoid transaction issues during generation)
-            candidate_embedding = embed_game_metadata(game)
-        
-        # Use multi-factor diversity scoring
-        diversity_badge, diversity_score = calculate_diversity_badge_multifactor(
-            candidate_embedding=candidate_embedding,
-            user_taste_embedding=user_taste_embedding,
-            candidate_genres=game.genres or [] if game else [],
-            candidate_themes=game.themes or [] if game else [],
-            user_genre_playcounts=user_profile_dict.get("genre_playcounts", {}),
-            user_genre_playtimes=user_profile_dict.get("genre_playtimes", {}),
-            user_themes_played=user_profile_dict.get("themes_played", set()),
-            total_played_games=user_profile_dict.get("total_played_games", 0),
-            total_playtime=user_profile_dict.get("total_playtime", 0.0),
-        )
-        
-        if idx == 0:
-            logger.info(
-                "First discover recommendation: game='%s', badge='%s', score=%.3f",
-                item["name"],
-                diversity_badge,
-                diversity_score if diversity_score is not None else 0.0,
-            )
-        
-        results.append({
-            "game_id": item["game_id"],
-            "steam_appid": item["steam_appid"],
-            "name": item["name"],
-            "header_image": item["header_image"],
-            "score": round(item["score"], 4),
-            "als_score": 0.0,
-            "content_score": round(item["content_score"], 4),
-            "learned_score": round(item["learned_score"], 4),
-            "using_learned_ranker": item["using_learned_ranker"],
-            "diversity_badge": diversity_badge,
-            "diversity_score": round(diversity_score, 4) if diversity_score is not None else None,
-        })
-
-    ranker = "igdb_rating_fallback" if used_igdb_fallback else "content_similarity"
-    logger.info(
-        "Generated %d discover recommendations for %s (ranker=%s, seeds=%d, candidates=%d, learned_ranker=%s, λ=%.2f)",
-        len(results),
-        user.steam_id,
-        ranker,
-        len(seed_ids_list),
-        len(candidate_ids),
-        using_learned_ranker,
-        exploration_preference,
-    )
-    return results
-
-
-def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) -> list[dict]:
-    """
-    Discover-style scores and badges for fixed catalog game IDs (wishlist).
-    Same dict shape as generate_discover_recommendations rows. Preserves game_ids order.
-    """
-    if not game_ids:
-        return []
-    seed_ids_list = get_seed_game_ids(user, db)
-    if not seed_ids_list:
         return []
 
-    games = db.query(Game).filter(Game.id.in_(game_ids)).all()
-    games_by_id = {g.id: g for g in games}
-
-    weights = get_active_ranking_config(db)
-
-    vectorizer, _, _ = load_content_model()
-    sim_dict = similarity_scores_for_ids(seed_ids_list, game_ids) if vectorizer is not None else {}
-
-    content_scores: dict[int, float] = {}
-    for gid in game_ids:
-        g = games_by_id.get(gid)
-        if not g:
-            continue
-        if vectorizer is not None and gid in sim_dict:
-            content_scores[gid] = sim_dict[gid]
-        else:
-            content_scores[gid] = round((g.igdb_rating or 50) / 100, 4)
-
-    model_path = Path("models/logistic_ranker_v1.pkl")
-    ranker_model, feature_names, ranker_metadata = load_ranker_model(str(model_path))
-    using_learned_ranker = ranker_model is not None
-    user_profile_dict = build_user_profile_dict(user, db)
-
-    candidate_games = [games_by_id[gid] for gid in game_ids if gid in games_by_id]
-    learned_scores: dict[int, float] = {}
-    if using_learned_ranker:
-        candidates_for_ranking = []
-        for game in candidate_games:
-            candidate_dict = {
-                "genres": game.genres or [],
-                "themes": game.themes or [],
-                "game_modes": game.game_modes or [],
-                "popularity_score": game.popularity_score or 0.0,
-                "review_sentiment_score": game.review_sentiment_score or 0.0,
-                "igdb_rating": game.igdb_rating or 0.0,
-                "hltb_main": game.hltb_main or 0.0,
-            }
-            features = build_feature_vector(user_profile_dict, candidate_dict)
-            candidates_for_ranking.append({"game_id": game.id, "features": features})
-        learned_results = predict_scores(ranker_model, feature_names, candidates_for_ranking)
-        learned_scores = {r["game_id"]: r["learned_score"] for r in learned_results}
-
-    user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
-    user_taste_embedding = user_profile_dict.get("taste_embedding")
-
-    results: list[dict] = []
-    for gid in game_ids:
-        game = games_by_id.get(gid)
-        if not game:
-            continue
-        content_score = content_scores.get(gid, 0.0)
-        learned_score = learned_scores.get(gid, content_score)
-        novelty_score = 1.0 - (game.popularity_score or 0.5)
-        if using_learned_ranker:
-            hybrid_score = (
-                weights.content * content_score
-                + weights.learned * learned_score
-                + weights.novelty * novelty_score
-            )
-        else:
-            hybrid_score = content_score
-
-        candidate_embedding = get_game_embedding(game) if game else None
-        if candidate_embedding is None and game:
-            candidate_embedding = embed_game_metadata(game)
-        diversity_badge, diversity_score = calculate_diversity_badge_multifactor(
-            candidate_embedding=candidate_embedding,
-            user_taste_embedding=user_taste_embedding,
-            candidate_genres=game.genres or [],
-            candidate_themes=game.themes or [],
-            user_genre_playcounts=user_profile_dict.get("genre_playcounts", {}),
-            user_genre_playtimes=user_profile_dict.get("genre_playtimes", {}),
-            user_themes_played=user_profile_dict.get("themes_played", set()),
-            total_played_games=user_profile_dict.get("total_played_games", 0),
-            total_playtime=user_profile_dict.get("total_playtime", 0.0),
-        )
-        results.append(
-            {
-                "game_id": game.id,
-                "steam_appid": game.steam_appid,
-                "name": game.name,
-                "header_image": game.header_image,
-                "score": round(hybrid_score, 4),
-                "als_score": 0.0,
-                "content_score": round(content_score, 4),
-                "learned_score": round(learned_score, 4),
-                "using_learned_ranker": using_learned_ranker,
-                "diversity_badge": diversity_badge,
-                "diversity_score": round(diversity_score, 4) if diversity_score is not None else None,
-            }
-        )
-
-    return results
-
-
-def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]:
-    """
-    Returns up to n recommendations from the user's own backlog,
-    ranked by hybrid scoring (content + learned + novelty).
-    """
-    seed_ids_list = get_seed_game_ids(user, db)
-    if not seed_ids_list:
-        logger.info("No played games for user %s — cannot generate recommendations", user.steam_id)
-        return []
-    seed_ids = set(seed_ids_list)
-
-    candidate_ids = get_candidate_game_ids(user, db, seed_ids)
+    candidate_ids = resolve_candidate_ids(set(seed_ids_list))
     if not candidate_ids:
-        logger.info("No backlog games for user %s — nothing to recommend", user.steam_id)
+        logger.info("No %s candidates for user %s — nothing to recommend", context, user.steam_id)
         return []
 
-    # Get ranking weights
     weights = get_active_ranking_config(db)
-    
+
     # Content-based similarity (requires trained model + IGDB data)
     content_results = recommend_content(
         seed_ids_list,
@@ -689,8 +486,9 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
     if not content_results:
         used_igdb_fallback = True
         logger.warning(
-            "[recommender] ranker_fallback=igdb_rating context=library steam_id=%s "
+            "[recommender] ranker_fallback=igdb_rating context=%s steam_id=%s "
             "reason=content_model_missing_or_no_overlap seeds=%d candidates=%d",
+            context,
             user.steam_id,
             len(seed_ids_list),
             len(candidate_ids),
@@ -703,97 +501,55 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
             .all()
         )
         content_results = [(g.id, round((g.igdb_rating or 50) / 100, 4)) for g in fallback_games]
-    
-    # Build content score map
+
     content_scores = {gid: score for gid, score in content_results}
-    
-    # Try to load learned ranker model
-    model_path = Path("models/logistic_ranker_v1.pkl")
-    ranker_model, feature_names, ranker_metadata = load_ranker_model(str(model_path))
+
+    ranker_model, feature_names, _ = load_ranker_model(str(RANKER_MODEL_PATH))
     using_learned_ranker = ranker_model is not None
-    
-    # Build user profile for feature engineering
     user_profile_dict = build_user_profile_dict(user, db)
-    
-    # Get candidate games with metadata
-    candidate_games = (
-        db.query(Game)
-        .filter(Game.id.in_([gid for gid, _ in content_results]))
-        .all()
+
+    candidate_games = db.query(Game).filter(Game.id.in_(list(content_scores))).all()
+    games_by_id = {game.id: game for game in candidate_games}
+
+    learned_scores = _predict_learned_scores(
+        candidate_games, user_profile_dict, ranker_model, feature_names
     )
-    
-    # Build feature vectors and predict learned scores
-    learned_scores = {}
-    if using_learned_ranker:
-        candidates_for_ranking = []
-        for game in candidate_games:
-            candidate_dict = {
-                "genres": game.genres or [],
-                "themes": game.themes or [],
-                "game_modes": game.game_modes or [],
-                "popularity_score": game.popularity_score or 0.0,
-                "review_sentiment_score": game.review_sentiment_score or 0.0,
-                "igdb_rating": game.igdb_rating or 0.0,
-                "hltb_main": game.hltb_main or 0.0,
-            }
-            features = build_feature_vector(user_profile_dict, candidate_dict)
-            candidates_for_ranking.append({
-                "game_id": game.id,
-                "features": features,
-            })
-        
-        # Predict scores
-        learned_results = predict_scores(ranker_model, feature_names, candidates_for_ranking)
-        learned_scores = {r["game_id"]: r["learned_score"] for r in learned_results}
-    
-    # Combine scores using ranking weights
-    final_scores = []
+
+    scored = []
     for game in candidate_games:
         content_score = content_scores.get(game.id, 0.0)
         learned_score = learned_scores.get(game.id, content_score)  # Fallback to content
         novelty_score = 1.0 - (game.popularity_score or 0.5)  # Less popular = more novel
-        
-        # Weighted combination
-        if using_learned_ranker:
-            hybrid_score = (
-                weights.content * content_score +
-                weights.learned * learned_score +
-                weights.novelty * novelty_score
-            )
-        else:
-            # If no learned ranker, use content score only
-            hybrid_score = content_score
-        
-        final_scores.append((game.id, hybrid_score, content_score, learned_score))
-    
-    # Sort by hybrid score
-    final_scores.sort(key=lambda x: x[1], reverse=True)
-    
-    # Get user's exploration preference (λ parameter for MMR)
+        scored.append((
+            game.id,
+            _hybrid_score(weights, using_learned_ranker, content_score, learned_score, novelty_score),
+            content_score,
+            learned_score,
+        ))
+
+    scored.sort(key=lambda x: x[1], reverse=True)
+
+    # λ = exploration_preference (0.0 = pure diversity, 1.0 = pure relevance)
     user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
     exploration_preference = user_profile.exploration_preference if user_profile else 0.5
-    
-    # Prepare candidates for MMR reranking
-    mmr_candidates = []
-    for gid, hybrid_score, content_score, learned_score in final_scores:
-        game = db.query(Game).filter(Game.id == gid).first()
-        if game:
-            mmr_candidates.append({
-                "game_id": gid,
-                "steam_appid": game.steam_appid,
-                "name": game.name,
-                "header_image": game.header_image,
-                "score": hybrid_score,
-                "genres": game.genres or [],
-                "themes": game.themes or [],
-                "als_score": 0.0,
-                "content_score": content_score,
-                "learned_score": learned_score,
-                "using_learned_ranker": using_learned_ranker,
-            })
-    
-    # Apply MMR diversity reranking
-    # λ = exploration_preference (0.0 = pure diversity, 1.0 = pure relevance)
+
+    mmr_candidates = [
+        {
+            "game_id": gid,
+            "steam_appid": games_by_id[gid].steam_appid,
+            "name": games_by_id[gid].name,
+            "header_image": games_by_id[gid].header_image,
+            "score": hybrid_score,
+            "genres": games_by_id[gid].genres or [],
+            "themes": games_by_id[gid].themes or [],
+            "als_score": 0.0,
+            "content_score": content_score,
+            "learned_score": learned_score,
+            "using_learned_ranker": using_learned_ranker,
+        }
+        for gid, hybrid_score, content_score, learned_score in scored
+    ]
+
     reranked = mmr_rerank(
         mmr_candidates,
         lambda_param=exploration_preference,
@@ -801,67 +557,47 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
         genre_key="genres",
         score_key="score",
     )
-    
-    # Extract user's taste embedding for semantic diversity badges
+
     user_taste_embedding = user_profile_dict.get("taste_embedding")
-    
     logger.info(
-        "Generating semantic diversity badges for user %s: λ=%.2f, has_taste_embedding=%s",
+        "Generating semantic diversity badges (%s) for user %s: λ=%.2f, has_taste_embedding=%s",
+        context,
         user.steam_id,
         exploration_preference,
         user_taste_embedding is not None,
     )
-    
-    # Build final results with semantic diversity badges
+
     results = []
     for idx, item in enumerate(reranked):
-        game = db.query(Game).filter(Game.id == item["game_id"]).first()
-        
-        # Get or create game embedding
-        candidate_embedding = get_game_embedding(game) if game else None
-        if candidate_embedding is None and game:
-            # Try to embed on-the-fly (don't save to avoid transaction issues during generation)
-            candidate_embedding = embed_game_metadata(game)
-        
-        # Use multi-factor diversity scoring
-        diversity_badge, diversity_score = calculate_diversity_badge_multifactor(
-            candidate_embedding=candidate_embedding,
-            user_taste_embedding=user_taste_embedding,
-            candidate_genres=game.genres or [] if game else [],
-            candidate_themes=game.themes or [] if game else [],
-            user_genre_playcounts=user_profile_dict.get("genre_playcounts", {}),
-            user_genre_playtimes=user_profile_dict.get("genre_playtimes", {}),
-            user_themes_played=user_profile_dict.get("themes_played", set()),
-            total_played_games=user_profile_dict.get("total_played_games", 0),
-            total_playtime=user_profile_dict.get("total_playtime", 0.0),
+        game = games_by_id[item["game_id"]]
+        diversity_badge, diversity_score = _diversity_badge_for(
+            game, user_taste_embedding, user_profile_dict
         )
-        
+
         if idx == 0:
             logger.info(
-                "First recommendation: game='%s', badge='%s', score=%.3f",
+                "First %s recommendation: game='%s', badge='%s', score=%.3f",
+                context,
                 item["name"],
                 diversity_badge,
                 diversity_score if diversity_score is not None else 0.0,
             )
-        
-        results.append({
-            "game_id": item["game_id"],
-            "steam_appid": item["steam_appid"],
-            "name": item["name"],
-            "header_image": item["header_image"],
-            "score": round(item["score"], 4),
-            "als_score": 0.0,
-            "content_score": round(item["content_score"], 4),
-            "learned_score": round(item["learned_score"], 4),
-            "using_learned_ranker": item["using_learned_ranker"],
-            "diversity_badge": diversity_badge,
-            "diversity_score": round(diversity_score, 4) if diversity_score is not None else None,
-        })
+
+        results.append(_result_row(
+            game,
+            item["score"],
+            item["content_score"],
+            item["learned_score"],
+            item["using_learned_ranker"],
+            diversity_badge,
+            diversity_score,
+        ))
 
     ranker = "igdb_rating_fallback" if used_igdb_fallback else "content_similarity"
     logger.info(
-        "Generated %d recommendations for %s (ranker=%s, seeds=%d, candidates=%d, learned_ranker=%s, λ=%.2f)",
+        "Generated %d %s recommendations for %s (ranker=%s, seeds=%d, candidates=%d, learned_ranker=%s, λ=%.2f)",
         len(results),
+        context,
         user.steam_id,
         ranker,
         len(seed_ids_list),
@@ -869,6 +605,96 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
         using_learned_ranker,
         exploration_preference,
     )
+    return results
+
+
+def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> list[dict]:
+    """
+    Returns up to n discover recommendations (games not in the user's library),
+    ranked by hybrid scoring (content + learned + novelty). Live only — not persisted.
+    """
+    return _generate_ranked_recommendations(
+        user,
+        db,
+        n,
+        context="discover",
+        resolve_candidate_ids=lambda seed_ids: get_discover_candidate_game_ids(user, db),
+    )
+
+
+def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]:
+    """
+    Returns up to n recommendations from the user's own backlog,
+    ranked by hybrid scoring (content + learned + novelty).
+    """
+    return _generate_ranked_recommendations(
+        user,
+        db,
+        n,
+        context="library",
+        resolve_candidate_ids=lambda seed_ids: get_candidate_game_ids(user, db, seed_ids),
+    )
+
+
+def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) -> list[dict]:
+    """
+    Discover-style scores and badges for fixed catalog game IDs (wishlist).
+    Same dict shape as generate_discover_recommendations rows. Preserves game_ids order.
+
+    Unlike the pooled generators there is no candidate selection or MMR step —
+    the caller fixes both the set and the order — but the scoring is the same.
+    """
+    if not game_ids:
+        return []
+    seed_ids_list = get_seed_game_ids(user, db)
+    if not seed_ids_list:
+        return []
+
+    games_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(game_ids)).all()}
+    weights = get_active_ranking_config(db)
+
+    vectorizer, _, _ = load_content_model()
+    sim_dict = similarity_scores_for_ids(seed_ids_list, game_ids) if vectorizer is not None else {}
+
+    content_scores: dict[int, float] = {}
+    for gid in game_ids:
+        game = games_by_id.get(gid)
+        if not game:
+            continue
+        if vectorizer is not None and gid in sim_dict:
+            content_scores[gid] = sim_dict[gid]
+        else:
+            content_scores[gid] = round((game.igdb_rating or 50) / 100, 4)
+
+    ranker_model, feature_names, _ = load_ranker_model(str(RANKER_MODEL_PATH))
+    using_learned_ranker = ranker_model is not None
+    user_profile_dict = build_user_profile_dict(user, db)
+
+    candidate_games = [games_by_id[gid] for gid in game_ids if gid in games_by_id]
+    learned_scores = _predict_learned_scores(
+        candidate_games, user_profile_dict, ranker_model, feature_names
+    )
+
+    user_taste_embedding = user_profile_dict.get("taste_embedding")
+
+    results: list[dict] = []
+    for game in candidate_games:
+        content_score = content_scores.get(game.id, 0.0)
+        learned_score = learned_scores.get(game.id, content_score)
+        novelty_score = 1.0 - (game.popularity_score or 0.5)
+        diversity_badge, diversity_score = _diversity_badge_for(
+            game, user_taste_embedding, user_profile_dict
+        )
+        results.append(_result_row(
+            game,
+            _hybrid_score(weights, using_learned_ranker, content_score, learned_score, novelty_score),
+            content_score,
+            learned_score,
+            using_learned_ranker,
+            diversity_badge,
+            diversity_score,
+        ))
+
     return results
 
 
@@ -1047,8 +873,7 @@ def retrain_models(db: Session):
                 model, feature_names, metrics = train_logistic_ranker(training_examples)
                 if model:
                     # Use generic model name for single-user app
-                    model_path = Path("models") / "logistic_ranker_v1.pkl"
-                    save_ranker_model(model, feature_names, metrics, str(model_path))
+                    save_ranker_model(model, feature_names, metrics, str(RANKER_MODEL_PATH))
                     logger.info("Learned ranker trained for user %s: %d examples, %s", 
                                user.steam_id, len(training_examples), metrics)
                 else:

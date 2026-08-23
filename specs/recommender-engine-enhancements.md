@@ -24,7 +24,7 @@ Use this as the source of truth for **what is already shipped** relative to this
 
 | Area | Shipped behaviour | Spec gap (if any) |
 |------|-------------------|---------------------|
-| **Ranking** | Hybrid **content + learned (logistic ranker when `models/logistic_ranker_v1.pkl` exists) + novelty**, weights from `RankingConfig` (`recommender/hybrid.py`). TF-IDF / IGDB fallback unchanged when content model missing. | ALS still not blended into list scores (see `recommendations.md`). |
+| **Ranking** | Hybrid **content + learned (logistic ranker when `model_artifacts/logistic_ranker_v1.pkl` exists) + novelty**, weights from `RankingConfig` (`recommender/hybrid.py`). TF-IDF / IGDB fallback unchanged when content model missing. | ALS still not blended into list scores (see `recommendations.md`). |
 | **Variety vs similarity** | **`UserProfile.exploration_preference`** (0–1) persisted; **Settings → Taste Profile** slider; drives **MMR** (`mmr_rerank`) after hybrid scoring for **library** and **Discover**. | Matches §5 “similar vs variety” — **done**. |
 | **Diversity badges** | **Familiar / New territory / Hidden gem** via semantic + genre/playtime/theme factors (`diversity.py`); **independent** of MMR λ (copy in Settings explains this). | Aligns with nice-to-have. |
 | **Match label** | UI now labels the score as **“Taste fit”** on both library and Discover cards (`RecommendationCard`, `DiscoverCard`); tooltip copy clarifies it is not a guarantee. | §5 rename — **done (2026-04-16)**. |
@@ -127,7 +127,7 @@ Phases stay **one milestone per PR** (repo convention).
 
 *For builders; product decisions live in §2–5.*
 
-- **Ranking stack:** `recommender/hybrid.py` — TF-IDF content scores (or IGDB fallback), optional **logistic ranker** (`models/logistic_ranker_v1.pkl`), **novelty** term, then **MMR** with `exploration_preference`. Discover uses the same pipeline with catalog candidates. **ALS** is trained in some deployments but **not** fused into persisted `Recommendation.score` the way content/learned are — see `recommendations.md`.
+- **Ranking stack:** `recommender/hybrid.py` — TF-IDF content scores (or IGDB fallback), optional **logistic ranker** (`model_artifacts/logistic_ranker_v1.pkl`), **novelty** term, then **MMR** with `exploration_preference`. Discover uses the same pipeline with catalog candidates. **ALS** is trained in some deployments but **not** fused into persisted `Recommendation.score` the way content/learned are — see `recommendations.md`.
 - **Explanations:** RAG + Ollama are **not** the ranker; §5 independence still holds.
 - **Hidden games:** Both **candidates** *and* **seeds/profile** now respect `UserGame.hidden` (filters in `get_seed_game_ids()` and `build_user_profile_dict()` as of 2026-04-16). The hidden-but-played edge case no longer leaks into inferred taste.
 - **Recency vs playtime:** Settings → Taste → “Hours vs recent play” persists to `UserProfile.taste_recency_emphasis` (0–1). `build_user_profile_dict()` calls `features.blend_taste_signal(implicit, last_played, emphasis)` which interpolates between the legacy implicit score and a 45-day half-life recency factor. `emphasis=0` preserves historical behaviour exactly.
