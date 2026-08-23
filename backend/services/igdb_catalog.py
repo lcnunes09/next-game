@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, select
 
 from config import get_settings
 from models import Game
@@ -181,14 +181,20 @@ async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
 
 def _cleanup_unwanted_games(db: Session) -> int:
     """
-    Delete DLC, expansions, and adult content games from the database.
+    Delete DLC, expansions, and adult content from the *catalog*.
     Returns number of games deleted.
+
+    Games in someone's library are never touched. They are owned data, not
+    catalog filler: a Steam import starts with no genres until IGDB enrichment
+    runs, so the "insufficient metadata" rule below would otherwise delete a
+    freshly synced library — and its user_games rows with it.
     """
     from models import UserGame, Recommendation
-    
-    # Fetch all games and filter in Python (SQLite doesn't support array_length)
-    all_games = db.query(Game).all()
-    
+
+    # Fetch catalog games and filter in Python (SQLite doesn't support array_length)
+    owned_game_ids = select(UserGame.game_id).distinct()
+    all_games = db.query(Game).filter(~Game.id.in_(owned_game_ids)).all()
+
     unwanted_ids = []
     for g in all_games:
         # DLC/expansions (category != 0)
