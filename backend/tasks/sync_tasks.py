@@ -11,10 +11,28 @@ import logging
 import time
 import logging
 from tasks.celery_app import celery_app
-from config import get_settings
 
-settings = get_settings()
 logger = logging.getLogger(__name__)
+
+
+def resolve_scheduled_steam_id() -> str | None:
+    """
+    Whose library the scheduled sync should refresh.
+
+    NextGame is single-user and the account row is created the first time you
+    sign in through Steam, so the database is the only source of truth. There is
+    deliberately no configured default: if nobody has signed in there is nothing
+    to sync, and inventing an ID would sync an account that does not exist.
+    """
+    from database import SessionLocal
+    from models import User
+
+    db = SessionLocal()
+    try:
+        user = db.query(User).order_by(User.id).first()
+        return user.steam_id if user else None
+    finally:
+        db.close()
 
 
 def run_async(coro):
@@ -30,7 +48,13 @@ def run_async(coro):
 
 @celery_app.task(name="tasks.sync_tasks.sync_library_task", bind=True, max_retries=3)
 def sync_library_task(self, steam_id: str = None):
-    """Sync Steam library for a user (or default from env)."""
+    """
+    Sync a Steam library.
+
+    Called with an explicit ``steam_id`` from the API, and without one from the
+    nightly beat schedule — in which case the signed-in account is read from the
+    database (see :func:`resolve_scheduled_steam_id`).
+    """
     from sqlalchemy.orm import joinedload
     from database import SessionLocal
     from models import User, UserGame
@@ -41,9 +65,16 @@ def sync_library_task(self, steam_id: str = None):
     )
     from datetime import datetime, timezone
 
-    target_steam_id = steam_id or settings.steam_user_id
+    target_steam_id = steam_id or resolve_scheduled_steam_id()
     if not target_steam_id:
-        return {"error": "No steam_id provided"}
+        logger.error(
+            "Scheduled library sync skipped: no account in the database. "
+            "Sign in through Steam once so NextGame knows whose library to sync."
+        )
+        return {
+            "error": "no_account",
+            "detail": "No account has signed in yet — nothing to sync.",
+        }
 
     db = SessionLocal()
     own_sync = False

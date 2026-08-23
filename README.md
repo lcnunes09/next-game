@@ -50,18 +50,13 @@ Your personal gaming companion that connects to your Steam library and helps you
 
 ### 1. Get Your API Keys
 
-You'll need three free API keys:
+You'll need two free API keys:
 
 **Steam Web API Key**
 1. Visit [steamcommunity.com/dev/apikey](https://steamcommunity.com/dev/apikey)
 2. Sign in with Steam
 3. Enter any domain name (e.g., `localhost`)
 4. Copy your API key
-
-**Steam User ID**
-1. Visit [steamid.io](https://steamid.io)
-2. Enter your Steam profile URL
-3. Copy your **steamID64** (17-digit number)
 
 **IGDB API Credentials** (for game metadata)
 1. Visit [dev.twitch.tv/console](https://dev.twitch.tv/console/apps)
@@ -87,7 +82,6 @@ Edit `.env` and fill in your API keys:
 ```bash
 # Your Steam credentials
 STEAM_API_KEY=your_steam_api_key_here
-STEAM_USER_ID=your_17_digit_steam_id_here
 
 # IGDB credentials (from Twitch)
 IGDB_CLIENT_ID=your_twitch_client_id_here
@@ -153,7 +147,6 @@ All configuration is in the `.env` file at the root of the project.
 | Variable | Required | Description | Example |
 |----------|----------|-------------|---------|
 | `STEAM_API_KEY` | ✅ | Your Steam Web API key | `A1B2C3D4E5F6...` |
-| `STEAM_USER_ID` | ✅ | Your 64-bit SteamID | `76561198012345678` |
 | `IGDB_CLIENT_ID` | ✅ | Twitch developer client ID | `abc123xyz...` |
 | `IGDB_CLIENT_SECRET` | ✅ | Twitch developer client secret | `def456uvw...` |
 | `AUTH_SECRET` | ✅ | Random 32+ character secret | Generate with `openssl rand -hex 32` |
@@ -220,11 +213,11 @@ Your game library, ratings, and chat history are preserved in Docker volumes.
 
 ### Can't sign in with Steam
 - Make sure your Steam profile is **public** (at least temporarily)
-- Check that `STEAM_API_KEY` and `STEAM_USER_ID` are correct in `.env`
+- Check that `STEAM_API_KEY` is correct in `.env` (the login page names the exact problem)
+- **After editing `.env`, run `docker compose up -d --force-recreate`** — Compose bakes `env_file` values in when a container is created, so `docker compose restart` will keep using the old values
 - Clear your browser cookies and try again
 
 ### Library not syncing
-- Verify your `STEAM_USER_ID` is your **64-bit SteamID** (17 digits), not your profile name
 - Check that your Steam profile is public
 - Look at the logs: `docker compose logs backend`
 

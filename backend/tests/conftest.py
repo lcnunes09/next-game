@@ -29,7 +29,6 @@ os.environ["OLLAMA_BASE_URL"] = "http://test-ollama:11434"  # stubbed, not used
 os.environ["API_SECRET_KEY"] = "test-api-secret-key-for-nextgame-suite-32chars!!"
 os.environ["AUTH_SECRET"] = "test-auth-secret-must-be-32-chars!!"
 os.environ["STEAM_API_KEY"] = "fake-steam-key"
-os.environ["STEAM_USER_ID"] = "76561198000000001"
 os.environ["IGDB_CLIENT_ID"] = "fake-igdb-id"
 os.environ["IGDB_CLIENT_SECRET"] = "fake-igdb-secret"
 

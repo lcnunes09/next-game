@@ -84,7 +84,6 @@ jobs:
         env:
           DATABASE_URL: "sqlite:///:memory:"
           REDIS_URL: "redis://localhost:6379/0"
-          STEAM_USER_ID: "76561198000000001"
 
   e2e:
     name: "E2E — Playwright (Chromium)"

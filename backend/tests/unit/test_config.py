@@ -9,7 +9,6 @@ from config import Settings
 def _minimal_settings(**overrides: Any) -> Settings:
     base: dict[str, Any] = {
         "steam_api_key": "k",
-        "steam_user_id": "76561198000000001",
         "igdb_client_id": "id",
         "igdb_client_secret": "secret",
         "auth_secret": "a" * 32,

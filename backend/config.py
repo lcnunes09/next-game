@@ -7,9 +7,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    # Steam — required; no empty defaults (see .env.example)
+    # Steam — required; no empty defaults (see .env.example).
+    # The user's own SteamID is NOT configured: it comes from the signed-in
+    # account in the database (see tasks.sync_tasks.resolve_scheduled_steam_id).
     steam_api_key: str = Field(..., min_length=1)
-    steam_user_id: str = Field(..., min_length=1)
 
     # IGDB
     igdb_client_id: str = Field(..., min_length=1)
