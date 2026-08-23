@@ -61,7 +61,9 @@ describe("MasterDatabaseSection", () => {
     })
 
     expect(screen.getByText(/2,500 games added/i)).toBeInTheDocument()
-    expect(screen.getByText(/20.0% complete/i)).toBeInTheDocument()
+    expect(screen.getByText("20.0%")).toBeInTheDocument()
+    // The bar must expose progress to assistive tech, not just paint pixels
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "20")
     expect(screen.getByRole("button", { name: /cancel/i })).toBeInTheDocument()
   })
 
@@ -190,9 +192,10 @@ describe("MasterDatabaseSection", () => {
     })
   })
 
-  it("shows error message when already running", async () => {
+  it("picks up an already-running ingestion instead of showing a dead end", async () => {
     const user = userEvent.setup()
-    vi.mocked(api.getMasterDbStatus).mockResolvedValue({
+    // Stale first read: the panel thinks nothing is running…
+    vi.mocked(api.getMasterDbStatus).mockResolvedValueOnce({
       total_games: 0,
       status: "idle",
       progress: null,
@@ -201,6 +204,17 @@ describe("MasterDatabaseSection", () => {
       status: "already_running",
       message: "Ingestion is already running",
     })
+    // …but a run is in fact under way, and the refresh after Start must reveal it.
+    vi.mocked(api.getMasterDbStatus).mockResolvedValue({
+      total_games: 3000,
+      status: "in_progress",
+      progress: {
+        current_batch: 6,
+        total_batches: 30,
+        games_ingested: 2500,
+        percentage: 20.0,
+      },
+    })
 
     render(<MasterDatabaseSection />)
 
@@ -208,12 +222,14 @@ describe("MasterDatabaseSection", () => {
       expect(screen.getByRole("button", { name: /start/i })).toBeInTheDocument()
     })
 
-    const startButton = screen.getByRole("button", { name: /start/i })
-    await user.click(startButton)
+    await user.click(screen.getByRole("button", { name: /start/i }))
 
+    // Live progress must appear — this is what previously stayed frozen
     await waitFor(() => {
-      expect(screen.getByText(/ingestion is already running/i)).toBeInTheDocument()
+      expect(screen.getByText(/ingesting batch 6\/30/i)).toBeInTheDocument()
     })
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "20")
+    expect(screen.getByText(/already running/i)).toBeInTheDocument()
   })
 
   // Note: Polling tests removed due to timing complexity in test environment

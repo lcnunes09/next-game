@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Database, Loader2, CheckCircle2, AlertTriangle, Play, XCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -10,34 +10,62 @@ import {
   type MasterDbStatus,
 } from "@/lib/api"
 
+/** Poll cadence: responsive while ingesting, relaxed when there is nothing to watch. */
+const POLL_RUNNING_MS = 2000
+const POLL_IDLE_MS = 8000
+
+function formatDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.round(ms / 1000))
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`
+}
+
 export function MasterDatabaseSection() {
   const [status, setStatus] = useState<MasterDbStatus | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Load initial status
-  useEffect(() => {
-    loadStatus()
-  }, [])
+  // Live timer + throughput estimate, derived from what we actually observe
+  const [elapsedMs, setElapsedMs] = useState(0)
+  const runStartedAt = useRef<number | null>(null)
+  const firstSample = useRef<{ at: number; percentage: number } | null>(null)
+  const [etaMs, setEtaMs] = useState<number | null>(null)
 
-  // Poll while in progress
-  useEffect(() => {
-    if (status?.status !== "in_progress") return
-    
-    const interval = setInterval(() => {
-      loadStatus()
-    }, 3000)
-    
-    return () => clearInterval(interval)
-  }, [status?.status])
+  const runningRef = useRef(false)
 
-  async function loadStatus() {
+  const loadStatus = useCallback(async () => {
     try {
       const s = await getMasterDbStatus()
       setStatus(s)
+      runningRef.current = s.status === "in_progress"
       setError(null)
+
+      if (s.status === "in_progress") {
+        const now = Date.now()
+        if (runStartedAt.current === null) runStartedAt.current = now
+        const percentage = s.progress?.percentage ?? 0
+
+        // Estimate from the rate we have measured, not from a guessed total —
+        // we may have started watching midway through a run.
+        if (firstSample.current === null) {
+          firstSample.current = { at: now, percentage }
+        } else {
+          const gained = percentage - firstSample.current.percentage
+          const took = now - firstSample.current.at
+          if (gained > 0 && took > 0) {
+            setEtaMs(((100 - percentage) / gained) * took)
+          }
+        }
+      } else {
+        runStartedAt.current = null
+        firstSample.current = null
+        setEtaMs(null)
+      }
+      return s
     } catch (err) {
       console.error("Failed to load master DB status:", err)
+      runningRef.current = false
       setError(err instanceof Error ? err.message : "Failed to load status")
       // Set a fallback status so UI doesn't hang
       setStatus({
@@ -45,8 +73,41 @@ export function MasterDatabaseSection() {
         status: "unknown",
         progress: null,
       })
+      return null
     }
-  }
+  }, [])
+
+  // Poll for as long as the panel is mounted. Gating this on the last known
+  // status is what previously let the panel freeze on a stale snapshot: if that
+  // snapshot said "idle", polling never started and nothing ever corrected it.
+  useEffect(() => {
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout>
+
+    const tick = async () => {
+      await loadStatus()
+      if (cancelled) return
+      timer = setTimeout(tick, runningRef.current ? POLL_RUNNING_MS : POLL_IDLE_MS)
+    }
+    tick()
+
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [loadStatus])
+
+  // Tick the elapsed clock every second so the panel visibly advances between polls
+  useEffect(() => {
+    if (status?.status !== "in_progress") {
+      setElapsedMs(0)
+      return
+    }
+    const id = setInterval(() => {
+      setElapsedMs(runStartedAt.current ? Date.now() - runStartedAt.current : 0)
+    }, 1000)
+    return () => clearInterval(id)
+  }, [status?.status])
 
   async function handleStart() {
     setLoading(true)
@@ -55,11 +116,11 @@ export function MasterDatabaseSection() {
     try {
       const result = await startMasterDbIngestion()
       
+      // Refresh either way — "already running" is still a live run we should
+      // start showing progress for, not an error to sit on.
+      await loadStatus()
       if (result.status === "already_running") {
-        setError("Ingestion is already running")
-      } else {
-        // Immediately reload status
-        await loadStatus()
+        setError("Ingestion was already running — showing its progress below.")
       }
     } catch {
       setError("Failed to start ingestion")
@@ -109,7 +170,7 @@ export function MasterDatabaseSection() {
               Master Game Database
             </h3>
             <p className="text-sm text-text-muted mt-1">
-              Curated collection of ~5,500 high-quality games from all platforms for discover recommendations
+              Curated collection of high-quality games from all platforms (up to ~10,000) for discover recommendations
             </p>
           </div>
         </div>
@@ -131,7 +192,10 @@ export function MasterDatabaseSection() {
                 <div className="flex items-center gap-2 text-sm">
                   {isRunning && (
                     <>
-                      <Loader2 className="h-4 w-4 animate-spin text-blue-400" />
+                      <span className="relative flex h-2.5 w-2.5 shrink-0">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75" />
+                        <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-blue-500" />
+                      </span>
                       <span className="text-text-primary font-medium">
                         Ingesting batch {status.progress?.current_batch}/{status.progress?.total_batches}
                       </span>
@@ -160,7 +224,7 @@ export function MasterDatabaseSection() {
                     <>
                       <AlertTriangle className="h-4 w-4 text-amber-400" />
                       <span className="text-text-primary">
-                        Master database is empty. Click Start to begin ingesting ~5,500 curated games (takes ~3-4 minutes).
+                        Master database is empty. Click Start to begin importing curated games from IGDB (takes ~3-4 minutes).
                       </span>
                     </>
                   )}
@@ -168,7 +232,7 @@ export function MasterDatabaseSection() {
                     <>
                       <AlertTriangle className="h-4 w-4 text-amber-400" />
                       <span className="text-text-primary">
-                        Ingestion incomplete ({status.total_games.toLocaleString()}/~5,500 games). Click Resume to continue.
+                        Ingestion incomplete ({status.total_games.toLocaleString()} games so far). Click Resume to continue.
                       </span>
                     </>
                   )}
@@ -184,16 +248,33 @@ export function MasterDatabaseSection() {
 
                 {/* Progress bar */}
                 {isRunning && status.progress && (
-                  <div className="space-y-1">
-                    <div className="h-2 w-full rounded-full bg-bg-elevated overflow-hidden">
+                  <div className="space-y-1.5">
+                    <div
+                      className="h-2 w-full rounded-full bg-bg-elevated overflow-hidden"
+                      role="progressbar"
+                      aria-valuenow={Math.round(percentage)}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-label="Master database ingestion progress"
+                    >
                       <div
-                        className="h-full bg-blue-500 transition-all duration-500"
-                        style={{ width: `${percentage}%` }}
-                      />
+                        className="relative h-full bg-blue-500 transition-all duration-500 ease-out"
+                        style={{ width: `${Math.max(percentage, 2)}%` }}
+                      >
+                        {/* Keeps moving between polls, so a slow batch never looks stalled */}
+                        <div className="absolute inset-0 animate-pulse bg-linear-to-r from-transparent via-white/30 to-transparent" />
+                      </div>
                     </div>
-                    <p className="text-xs text-text-muted">
-                      {percentage.toFixed(1)}% complete — ingestion can be paused and resumed at any time
-                    </p>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted">
+                      <span className="font-medium text-blue-300 tabular-nums">
+                        {percentage.toFixed(1)}%
+                      </span>
+                      <span className="tabular-nums">{formatDuration(elapsedMs)} elapsed</span>
+                      {etaMs !== null && etaMs > 0 && (
+                        <span className="tabular-nums">~{formatDuration(etaMs)} left</span>
+                      )}
+                      <span>can be paused and resumed at any time</span>
+                    </div>
                   </div>
                 )}
 
@@ -245,7 +326,7 @@ export function MasterDatabaseSection() {
           <div className="space-y-1 text-xs text-blue-200/80">
             <p className="font-medium text-blue-300">About the Master Database</p>
             <ul className="space-y-0.5 list-disc list-inside">
-              <li>~5,500 curated games from all platforms (Steam, PlayStation, Xbox, Nintendo, PC)</li>
+              <li>Up to ~10,000 curated games from all platforms (Steam, PlayStation, Xbox, Nintendo, PC)</li>
               <li>Quality filters: rating ≥60, rating_count ≥10, must have cover image</li>
               <li>Excludes adult content (no erotic themes)</li>
               <li>Ingestion takes ~3-4 minutes and can be paused/resumed at any time</li>

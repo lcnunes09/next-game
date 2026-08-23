@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Search, Database, Loader2, ArrowRight } from "lucide-react"
 import Link from "next/link"
 import { getSession } from "@/lib/session"
-import { getCatalogGames, enrichCatalogGame, getMasterDbStatus } from "@/lib/api"
+import { getCatalogGames, enrichCatalogGame, getMasterDbStatus, type MasterDbStatus } from "@/lib/api"
 import type { UserGame } from "@/types"
 
 interface Session {
@@ -35,16 +35,46 @@ export default function CatalogPage() {
   // Real size of the master database. Never hardcode this: claiming games exist
   // when the DB is empty makes a correct empty state look like a bug.
   const [totalCatalogGames, setTotalCatalogGames] = useState<number | null>(null)
+  const [ingestion, setIngestion] = useState<MasterDbStatus | null>(null)
+  // Bumped when an ingestion finishes, to pull the freshly imported games in
+  const [reloadKey, setReloadKey] = useState(0)
   const [enrichingGameId, setEnrichingGameId] = useState<number | null>(null)
 
   useEffect(() => {
     getSession().then(setSession)
   }, [])
 
+  // Watch the master-database import from here too, so progress is visible
+  // without having to sit on the settings page.
   useEffect(() => {
-    getMasterDbStatus()
-      .then((s) => setTotalCatalogGames(s.total_games))
-      .catch(() => setTotalCatalogGames(null))
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout>
+    let wasRunning = false
+
+    const tick = async () => {
+      try {
+        const s = await getMasterDbStatus()
+        if (cancelled) return
+        setIngestion(s)
+        setTotalCatalogGames(s.total_games)
+
+        const isRunning = s.status === "in_progress"
+        if (wasRunning && !isRunning) setReloadKey((k) => k + 1) // just finished
+        wasRunning = isRunning
+
+        timer = setTimeout(tick, isRunning ? 2000 : 15000)
+      } catch {
+        if (cancelled) return
+        setTotalCatalogGames(null)
+        timer = setTimeout(tick, 15000)
+      }
+    }
+    tick()
+
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
   }, [])
 
   // Debounce search input (300ms delay)
@@ -142,7 +172,7 @@ export default function CatalogPage() {
       })
       .finally(() => setLoading(false))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.steamId, debouncedSearch])
+  }, [session?.steamId, debouncedSearch, reloadKey])
 
   // Load more games
   const loadMore = useCallback(async () => {
@@ -220,6 +250,44 @@ export default function CatalogPage() {
             )}
           </p>
         </div>
+
+        {/* Live ingestion progress */}
+        {ingestion?.status === "in_progress" && (
+          <div className="mb-6 rounded-xl border border-blue-500/30 bg-blue-500/10 p-4">
+            <div className="flex items-center gap-2.5 mb-2">
+              <span className="relative flex h-2.5 w-2.5 shrink-0">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75" />
+                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-blue-500" />
+              </span>
+              <p className="text-sm font-medium text-text-primary">
+                Building the catalog — batch {ingestion.progress?.current_batch}/
+                {ingestion.progress?.total_batches}
+              </p>
+              <span className="text-sm tabular-nums text-blue-300">
+                {(ingestion.progress?.percentage ?? 0).toFixed(0)}%
+              </span>
+            </div>
+            <div
+              className="h-2 w-full overflow-hidden rounded-full bg-bg-elevated"
+              role="progressbar"
+              aria-valuenow={Math.round(ingestion.progress?.percentage ?? 0)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Catalog import progress"
+            >
+              <div
+                className="relative h-full bg-blue-500 transition-all duration-500 ease-out"
+                style={{ width: `${Math.max(ingestion.progress?.percentage ?? 0, 2)}%` }}
+              >
+                <div className="absolute inset-0 animate-pulse bg-linear-to-r from-transparent via-white/30 to-transparent" />
+              </div>
+            </div>
+            <p className="mt-2 text-xs text-text-muted">
+              {ingestion.progress?.games_ingested.toLocaleString()} games imported so far — this page
+              fills in automatically when the import finishes.
+            </p>
+          </div>
+        )}
 
         {/* Search */}
         <div className="mb-6">
