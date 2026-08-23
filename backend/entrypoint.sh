@@ -17,8 +17,14 @@ with engine.connect() as conn:
     av_exists = conn.execute(text("SELECT to_regclass('alembic_version')")).scalar()
 
     if av_exists is None:
-        print("No alembic_version table — stamping at 0001 (legacy DB bootstrap)")
-        subprocess.run(["alembic", "stamp", "0001"], check=True)
+        # Only a legacy DB (tables created by SQLAlchemy before Alembic existed)
+        # should be stamped. A fresh, empty DB must run 0001 to create the tables.
+        legacy = conn.execute(text("SELECT to_regclass('user_games')")).scalar()
+        if legacy is None:
+            print("Empty database — running all migrations from base")
+        else:
+            print("No alembic_version table — stamping at 0001 (legacy DB bootstrap)")
+            subprocess.run(["alembic", "stamp", "0001"], check=True)
     else:
         # Read current revision
         row = conn.execute(text("SELECT version_num FROM alembic_version")).fetchone()

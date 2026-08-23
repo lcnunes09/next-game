@@ -33,7 +33,9 @@ services:
     image: ollama/ollama:latest
     restart: unless-stopped
     ports:
-      - "11434:11434"
+      # Host 11434 may already be taken by another local Ollama; in-compose
+      # traffic uses http://ollama:11434 regardless of this host mapping.
+      - "${OLLAMA_HOST_PORT:-11435}:11434"
     volumes:
       - ollama_data:/root/.ollama
     deploy:
@@ -125,8 +127,9 @@ services:
 
   frontend:
     build:
-      context: ./frontend
-      dockerfile: Dockerfile
+      # frontend/Dockerfile expects the repo root as context (single package-lock.json + patches/)
+      context: .
+      dockerfile: frontend/Dockerfile
     restart: unless-stopped
     ports:
       - "3000:3000"
