@@ -16,7 +16,7 @@ redis>=5.0.0
 celery[redis]>=5.4.0
 
 # HTTP client
-httpx>=0.27.0
+httpx>=0.28.1
 
 # HowLongToBeat scraper
 howlongtobeatpy>=1.0.0
