@@ -7,8 +7,6 @@ from recommender.diversity import (
     jaccard_similarity,
     compute_genre_similarity,
     mmr_rerank,
-    calculate_diversity_badge,
-    calculate_diversity_badge_semantic,
     cosine_similarity_vectors,
 )
 
@@ -162,123 +160,6 @@ class TestMMRRerank:
         assert result[1]["name"] == "B"
 
 
-class TestCalculateDiversityBadge:
-    def test_familiar_high_overlap(self):
-        candidate_genres = ["Action", "RPG", "Adventure"]
-        candidate_themes = ["Fantasy"]
-        user_top_genres = ["Action", "RPG", "Strategy"]
-        user_top_themes = ["Fantasy", "Sci-fi"]
-        # Combined tags: candidate={Action, RPG, Adventure, Fantasy}, user={Action, RPG, Strategy, Fantasy, Sci-fi}
-        # Jaccard = 3/6 = 0.5 → Familiar (>= 0.4)
-        badge = calculate_diversity_badge(
-            candidate_genres, candidate_themes, user_top_genres, user_top_themes,
-            similarity_threshold_familiar=0.4, similarity_threshold_new=0.15
-        )
-        assert badge == "Familiar"
-
-    def test_hidden_gem_low_overlap(self):
-        candidate_genres = ["Puzzle", "Indie"]
-        candidate_themes = ["Horror"]
-        user_top_genres = ["Action", "RPG", "Strategy"]
-        user_top_themes = ["Fantasy", "Sci-fi"]
-        # Combined tags: candidate={Puzzle, Indie, Horror}, user={Action, RPG, Strategy, Fantasy, Sci-fi}
-        # Jaccard = 0/8 = 0.0 → Hidden gem (<= 0.15)
-        badge = calculate_diversity_badge(
-            candidate_genres, candidate_themes, user_top_genres, user_top_themes,
-            similarity_threshold_familiar=0.4, similarity_threshold_new=0.15
-        )
-        assert badge == "Hidden gem"
-
-    def test_new_territory_moderate_overlap(self):
-        candidate_genres = ["Action", "Puzzle"]
-        candidate_themes = ["Fantasy"]
-        user_top_genres = ["Action", "RPG", "Strategy"]
-        user_top_themes = ["Fantasy", "Sci-fi"]
-        # Combined tags: candidate={Action, Puzzle, Fantasy}, user={Action, RPG, Strategy, Fantasy, Sci-fi}
-        # Jaccard = 2/6 ≈ 0.33 → New territory (between 0.15 and 0.4)
-        badge = calculate_diversity_badge(
-            candidate_genres, candidate_themes, user_top_genres, user_top_themes,
-            similarity_threshold_familiar=0.4, similarity_threshold_new=0.15
-        )
-        assert badge == "New territory"
-
-    def test_empty_candidate_tags(self):
-        badge = calculate_diversity_badge([], [], ["Action", "RPG"], ["Fantasy"])
-        assert badge == "New territory"
-
-    def test_empty_user_tags(self):
-        badge = calculate_diversity_badge(["Action"], ["Fantasy"], [], [])
-        # Jaccard = 0.0 → Hidden gem
-        assert badge == "Hidden gem"
-
-    def test_both_empty(self):
-        badge = calculate_diversity_badge([], [], [], [])
-        assert badge == "New territory"
-
-    def test_threshold_boundary_familiar(self):
-        # Exactly at threshold (0.4)
-        candidate_genres = ["Action", "RPG"]
-        candidate_themes = []
-        user_top_genres = ["Action", "RPG", "Strategy", "Puzzle", "Indie"]
-        user_top_themes = []
-        # Jaccard = 2/5 = 0.4 → Familiar (>= 0.4)
-        badge = calculate_diversity_badge(
-            candidate_genres, candidate_themes, user_top_genres, user_top_themes,
-            similarity_threshold_familiar=0.4, similarity_threshold_new=0.15
-        )
-        assert badge == "Familiar"
-
-    def test_threshold_boundary_hidden_gem(self):
-        # Exactly at threshold (0.15)
-        candidate_genres = ["Action"]
-        candidate_themes = []
-        user_top_genres = ["Action", "RPG", "Strategy", "Puzzle", "Indie", "Shooter"]
-        user_top_themes = []
-        # Jaccard = 1/6 ≈ 0.167 → New territory (> 0.15)
-        badge = calculate_diversity_badge(
-            candidate_genres, candidate_themes, user_top_genres, user_top_themes,
-            similarity_threshold_familiar=0.4, similarity_threshold_new=0.15
-        )
-        assert badge == "New territory"
-        
-        # Just below threshold
-        candidate_genres = ["Action"]
-        candidate_themes = []
-        user_top_genres = ["Action", "RPG", "Strategy", "Puzzle", "Indie", "Shooter", "Fighting"]
-        user_top_themes = []
-        # Jaccard = 1/7 ≈ 0.143 → Hidden gem (<= 0.15)
-        badge = calculate_diversity_badge(
-            candidate_genres, candidate_themes, user_top_genres, user_top_themes,
-            similarity_threshold_familiar=0.4, similarity_threshold_new=0.15
-        )
-        assert badge == "Hidden gem"
-    
-    def test_themes_boost_similarity(self):
-        # Themes can push a game from Hidden gem to New territory
-        candidate_genres = ["Puzzle"]
-        candidate_themes = ["Fantasy", "Action"]
-        user_top_genres = ["RPG", "Strategy", "Shooter"]
-        user_top_themes = ["Fantasy", "Sci-fi"]
-        # Without themes: Jaccard = 0/4 = 0.0 → Hidden gem
-        # With themes: candidate={Puzzle, Fantasy, Action}, user={RPG, Strategy, Shooter, Fantasy, Sci-fi}
-        # Jaccard = 1/7 ≈ 0.143 → Hidden gem (but closer to threshold)
-        badge = calculate_diversity_badge(
-            candidate_genres, candidate_themes, user_top_genres, user_top_themes,
-            similarity_threshold_familiar=0.4, similarity_threshold_new=0.15
-        )
-        assert badge == "Hidden gem"
-        
-        # With more theme overlap
-        candidate_themes_more = ["Fantasy", "Sci-fi"]
-        # candidate={Puzzle, Fantasy, Sci-fi}, user={RPG, Strategy, Shooter, Fantasy, Sci-fi}
-        # Jaccard = 2/6 ≈ 0.33 → New territory
-        badge = calculate_diversity_badge(
-            candidate_genres, candidate_themes_more, user_top_genres, user_top_themes,
-            similarity_threshold_familiar=0.4, similarity_threshold_new=0.15
-        )
-        assert badge == "New territory"
-
-
 class TestCosineSimilarityVectors:
     def test_identical_vectors(self):
         vec_a = np.array([1.0, 0.0, 0.0])
@@ -305,72 +186,6 @@ class TestCosineSimilarityVectors:
         vec_a = np.array([1.0, 0.0, 0.0])
         vec_b = np.array([0.0, 0.0, 0.0])
         assert cosine_similarity_vectors(vec_a, vec_b) == 0.0
-
-
-class TestCalculateDiversityBadgeSemantic:
-    def test_familiar_high_similarity(self):
-        # Similar embeddings (cosine ~0.95)
-        candidate = np.array([0.8, 0.6, 0.0])
-        user_taste = np.array([0.9, 0.5, 0.1])
-        badge, score = calculate_diversity_badge_semantic(candidate, user_taste)
-        assert badge == "Familiar"
-        assert score is not None
-        assert score > 0.6
-
-    def test_hidden_gem_low_similarity(self):
-        # Orthogonal embeddings (cosine ~0.0)
-        candidate = np.array([1.0, 0.0, 0.0])
-        user_taste = np.array([0.0, 1.0, 0.0])
-        badge, score = calculate_diversity_badge_semantic(candidate, user_taste)
-        assert badge == "Hidden gem"
-        assert score is not None
-        assert score < 0.3
-
-    def test_new_territory_moderate_similarity(self):
-        # Moderate similarity (cosine ~0.5)
-        candidate = np.array([0.7, 0.7, 0.0])
-        user_taste = np.array([0.7, 0.0, 0.7])
-        badge, score = calculate_diversity_badge_semantic(candidate, user_taste)
-        assert badge == "New territory"
-        assert score is not None
-        assert 0.3 <= score <= 0.6
-
-    def test_insufficient_data_no_candidate_embedding(self):
-        user_taste = np.array([1.0, 0.0, 0.0])
-        badge, score = calculate_diversity_badge_semantic(None, user_taste)
-        assert badge == "Insufficient data"
-        assert score is None
-
-    def test_insufficient_data_no_user_embedding(self):
-        candidate = np.array([1.0, 0.0, 0.0])
-        badge, score = calculate_diversity_badge_semantic(candidate, None)
-        assert badge == "Insufficient data"
-        assert score is None
-
-    def test_insufficient_data_both_none(self):
-        badge, score = calculate_diversity_badge_semantic(None, None)
-        assert badge == "Insufficient data"
-        assert score is None
-
-    def test_threshold_boundary_familiar(self):
-        # Exactly at threshold (0.6)
-        # cos(53.13°) ≈ 0.6
-        candidate = np.array([0.6, 0.8, 0.0])
-        user_taste = np.array([1.0, 0.0, 0.0])
-        badge, score = calculate_diversity_badge_semantic(candidate, user_taste)
-        assert badge == "Familiar"
-        assert score is not None
-        assert score >= 0.6
-
-    def test_threshold_boundary_hidden_gem(self):
-        # Just below threshold (< 0.3)
-        # Use nearly orthogonal vectors
-        candidate = np.array([0.2, 0.98, 0.0])
-        user_taste = np.array([1.0, 0.0, 0.0])
-        badge, score = calculate_diversity_badge_semantic(candidate, user_taste)
-        assert badge == "Hidden gem"
-        assert score is not None
-        assert score < 0.3
 
 
 class TestMultiFactorDiversityScoring:
