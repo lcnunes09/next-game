@@ -423,6 +423,13 @@ class PlatformAccount(Base):
     avatar_url = Column(String(500))
     profile_url = Column(String(500))
 
+    # OAuth credentials for platforms that need per-user authorisation. Steam
+    # does not (one server-side API key plus a public SteamID); Xbox and
+    # PlayStation do. Holds the serialised token set, refresh token included,
+    # so a background sync can run without the user signing in again.
+    oauth_token = Column(Text, nullable=True)
+    oauth_expires_at = Column(DateTime, nullable=True)
+
     # Sync state is per-account: one platform failing must not mark the others stale.
     linked_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     last_sync_at = Column(DateTime, nullable=True)
