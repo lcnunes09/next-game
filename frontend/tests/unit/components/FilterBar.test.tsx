@@ -14,19 +14,33 @@ import { describe, it, expect, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { FilterBar, type FilterState } from "@/components/FilterBar"
+import { PLATFORM_CONFIG, type PlatformConfig } from "@/lib/platforms"
 
 const defaultFilters: FilterState = {
   search: "",
   status: "",
   sort_by: "last_played",
   favorites_only: false,
+  platform: "",
 }
 
-function renderFilterBar(overrides: Partial<FilterState> = {}, onChange = vi.fn(), total = 42) {
+function renderFilterBar(
+  overrides: Partial<FilterState> = {},
+  onChange = vi.fn(),
+  total = 42,
+  platforms: PlatformConfig[] = [],
+) {
   const filters = { ...defaultFilters, ...overrides }
   return {
     onChange,
-    ...render(<FilterBar filters={filters} onChange={onChange} totalCount={total} />),
+    ...render(
+      <FilterBar
+        filters={filters}
+        onChange={onChange}
+        totalCount={total}
+        availablePlatforms={platforms}
+      />,
+    ),
   }
 }
 
@@ -114,5 +128,70 @@ describe("FilterBar", () => {
     const select = screen.getByRole("combobox")
     await userEvent.selectOptions(select, "name")
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ sort_by: "name" }))
+  })
+
+  describe("the platform filter", () => {
+    const steamAndXbox = PLATFORM_CONFIG.filter((p) => p.value !== "playstation")
+
+    it("is hidden when only one platform is linked", () => {
+      // A row with a single choice is not a choice.
+      renderFilterBar({}, vi.fn(), 42, [PLATFORM_CONFIG[0]])
+
+      expect(screen.queryByText("Platform")).not.toBeInTheDocument()
+    })
+
+    it("is hidden when no platforms are known", () => {
+      renderFilterBar()
+
+      expect(screen.queryByText("Platform")).not.toBeInTheDocument()
+    })
+
+    it("offers each linked platform once two exist", () => {
+      renderFilterBar({}, vi.fn(), 42, steamAndXbox)
+
+      expect(screen.getByText("Platform")).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Steam" })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Xbox" })).toBeInTheDocument()
+    })
+
+    it("reports the chosen platform", async () => {
+      const user = userEvent.setup()
+      const { onChange } = renderFilterBar({}, vi.fn(), 42, steamAndXbox)
+
+      await user.click(screen.getByRole("button", { name: "Xbox" }))
+
+      expect(onChange).toHaveBeenCalledWith(
+        expect.objectContaining({ platform: "xbox" }),
+      )
+    })
+
+    it("clears back to every platform", async () => {
+      const user = userEvent.setup()
+      const { onChange } = renderFilterBar({ platform: "xbox" }, vi.fn(), 42, steamAndXbox)
+
+      await user.click(screen.getByRole("button", { name: "All platforms" }))
+
+      expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ platform: "" }))
+    })
+
+    it("marks the active platform for assistive tech", () => {
+      renderFilterBar({ platform: "xbox" }, vi.fn(), 42, steamAndXbox)
+
+      expect(screen.getByRole("button", { name: "Xbox" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      )
+      expect(screen.getByRole("button", { name: "Steam" })).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      )
+    })
+
+    it("does not collide with the status row's All button", () => {
+      renderFilterBar({}, vi.fn(), 42, steamAndXbox)
+
+      expect(screen.getByRole("button", { name: "All platforms" })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "All" })).toBeInTheDocument()
+    })
   })
 })

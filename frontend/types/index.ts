@@ -42,6 +42,8 @@ export interface UserGame {
   last_played: string | null
   /** Catalog rows only: the game is already in this user's library. */
   in_library?: boolean
+  /** Platforms this entry has evidence from. Absent on routes that omit it. */
+  platforms?: string[]
   game: Game
 }
 
