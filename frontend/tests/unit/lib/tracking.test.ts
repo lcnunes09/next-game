@@ -21,10 +21,10 @@ describe("tracking", () => {
 
   describe("logRecommendationViewed", () => {
     it("sends viewed event to API", async () => {
-      await logRecommendationViewed("76561198000000001", 123)
+      await logRecommendationViewed(123)
       
       expect(mockApiFetch).toHaveBeenCalledWith(
-        "/recommendations/76561198000000001/tracking/viewed",
+        "/recommendations/tracking/viewed",
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -37,7 +37,7 @@ describe("tracking", () => {
       mockApiFetch.mockRejectedValue(new Error("API Error"))
       const consoleWarnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
       
-      await logRecommendationViewed("76561198000000001", 123)
+      await logRecommendationViewed(123)
       
       expect(consoleWarnSpy).toHaveBeenCalledWith(
         "Failed to log RecommendationViewed:",
@@ -50,10 +50,10 @@ describe("tracking", () => {
 
   describe("logRecommendationInteracted", () => {
     it("sends click interaction to API", async () => {
-      await logRecommendationInteracted("76561198000000001", 123, "click")
+      await logRecommendationInteracted(123, "click")
       
       expect(mockApiFetch).toHaveBeenCalledWith(
-        "/recommendations/76561198000000001/tracking/interacted",
+        "/recommendations/tracking/interacted",
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -66,10 +66,10 @@ describe("tracking", () => {
     })
 
     it("sends dismiss interaction to API", async () => {
-      await logRecommendationInteracted("76561198000000001", 123, "dismiss")
+      await logRecommendationInteracted(123, "dismiss")
       
       expect(mockApiFetch).toHaveBeenCalledWith(
-        "/recommendations/76561198000000001/tracking/interacted",
+        "/recommendations/tracking/interacted",
         expect.objectContaining({
           body: JSON.stringify({
             delivered_id: 123,
@@ -80,10 +80,10 @@ describe("tracking", () => {
     })
 
     it("sends save interaction to API", async () => {
-      await logRecommendationInteracted("76561198000000001", 123, "save")
+      await logRecommendationInteracted(123, "save")
       
       expect(mockApiFetch).toHaveBeenCalledWith(
-        "/recommendations/76561198000000001/tracking/interacted",
+        "/recommendations/tracking/interacted",
         expect.objectContaining({
           body: JSON.stringify({
             delivered_id: 123,
@@ -97,7 +97,7 @@ describe("tracking", () => {
       mockApiFetch.mockRejectedValue(new Error("API Error"))
       const consoleWarnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
       
-      await logRecommendationInteracted("76561198000000001", 123, "click")
+      await logRecommendationInteracted(123, "click")
       
       expect(consoleWarnSpy).toHaveBeenCalledWith(
         "Failed to log RecommendationInteracted:",

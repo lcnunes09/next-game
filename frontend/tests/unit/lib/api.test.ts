@@ -34,7 +34,6 @@ import { mswDelete, mswGet, mswPatch, mswPost, mswPut } from "../../mocks/msw-ha
 
 // ── MSW server setup ──────────────────────────────────────────────────────────
 
-const STEAM_ID = "76561198000000001"
 
 function mockGame(overrides = {}): UserGame {
   return {
@@ -81,86 +80,86 @@ function mockGame(overrides = {}): UserGame {
 
 const server = setupServer(
   // Library
-  mswGet(`library/${STEAM_ID}`, () =>
+  mswGet(`library`, () =>
     HttpResponse.json([mockGame()])
   ),
-  mswGet(`library/${STEAM_ID}/hidden`, () =>
+  mswGet(`library/hidden`, () =>
     HttpResponse.json([mockGame({ hidden: true })])
   ),
-  mswGet(`library/${STEAM_ID}/game/570`, () =>
+  mswGet(`library/game/570`, () =>
     HttpResponse.json(mockGame())
   ),
-  mswPatch(`library/${STEAM_ID}/game/570`, () =>
+  mswPatch(`library/game/570`, () =>
     HttpResponse.json(mockGame({ status: "playing" }))
   ),
-  mswPost(`library/${STEAM_ID}/sync`, () =>
+  mswPost(`library/sync`, () =>
     HttpResponse.json({ status: "syncing" })
   ),
-  mswGet(`library/${STEAM_ID}/sync-status`, () =>
+  mswGet(`library/sync-status`, () =>
     HttpResponse.json({ status: "complete", last_sync_at: "2026-01-01T00:00:00Z", game_count: 50 })
   ),
-  mswPost(`library/${STEAM_ID}/recalculate-statuses`, () =>
+  mswPost(`library/recalculate-statuses`, () =>
     HttpResponse.json({ updated: 3, total: 50 })
   ),
 
   // Stats
-  mswGet(`stats/${STEAM_ID}`, () =>
+  mswGet(`stats`, () =>
     HttpResponse.json({ total_games: 50, total_playtime_hours: 200 })
   ),
 
   // Users
-  mswDelete(`users/${STEAM_ID}`, () =>
+  mswDelete(`users`, () =>
     new HttpResponse(null, { status: 204 })
   ),
 
   // Recommendations
-  mswGet(`recommendations/${STEAM_ID}`, () =>
+  mswGet(`recommendations`, () =>
     HttpResponse.json([{ id: 1, steam_appid: 570, score: 0.9, generated_at: "2026-01-01T00:00:00Z" }])
   ),
-  mswPost(`recommendations/${STEAM_ID}/refresh`, () =>
+  mswPost(`recommendations/refresh`, () =>
     HttpResponse.json({ status: "queued" })
   ),
-  mswGet(`recommendations/${STEAM_ID}/refresh-status`, () =>
+  mswGet(`recommendations/refresh-status`, () =>
     HttpResponse.json({ running: false, igdb_enriched: 10, igdb_total: 20 })
   ),
-  mswGet(`recommendations/${STEAM_ID}/570/explanation`, () =>
+  mswGet(`recommendations/570/explanation`, () =>
     HttpResponse.json({ explanation: "Great game for you.", steam_appid: 570 })
   ),
 
   // LLM
-  mswPost(`llm/${STEAM_ID}/chat`, () =>
+  mswPost(`llm/chat`, () =>
     HttpResponse.json({ response: "Try Hollow Knight!" })
   ),
-  mswPost(`llm/${STEAM_ID}/mood`, () =>
+  mswPost(`llm/mood`, () =>
     HttpResponse.json({ response: "Based on your taste, try Hades." })
   ),
 
   // Chat sessions
-  mswGet(`chats/${STEAM_ID}`, () =>
+  mswGet(`chats`, () =>
     HttpResponse.json([{ id: "sess-1", title: "Gaming chat", messages: [], created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" }])
   ),
 
   // Catalog
-  mswGet(`catalog/${STEAM_ID}`, () =>
+  mswGet(`catalog`, () =>
     HttpResponse.json([mockGame(), mockGame({ id: 2 }), mockGame({ id: 3 })])
   ),
-  mswPost(`catalog/${STEAM_ID}/enrich/1`, () =>
+  mswPost(`catalog/enrich/1`, () =>
     HttpResponse.json({ status: "enriched", game_id: 1 })
   ),
 
   // Discover
-  mswGet(`recommendations/${STEAM_ID}/discover`, () =>
+  mswGet(`recommendations/discover`, () =>
     HttpResponse.json([
       { steam_appid: 570, name: "Dota 2", igdb_rating: 85.5 },
       { steam_appid: 730, name: "Counter-Strike 2", igdb_rating: 90.0 }
     ])
   ),
-  mswPost(`recommendations/${STEAM_ID}/discover/refresh`, () =>
+  mswPost(`recommendations/discover/refresh`, () =>
     HttpResponse.json({ status: "started", message: "Discover refresh queued" })
   ),
 
   // Wishlist (DiscoverItem-shaped)
-  mswGet(`recommendations/${STEAM_ID}/discover/wishlist`, () =>
+  mswGet(`recommendations/discover/wishlist`, () =>
     HttpResponse.json([
       {
         game_id: 1,
@@ -242,13 +241,13 @@ const server = setupServer(
       },
     ])
   ),
-  mswPost(`recommendations/${STEAM_ID}/discover/wishlist/570`, () =>
+  mswPost(`recommendations/discover/wishlist/570`, () =>
     HttpResponse.json({ status: "added", game_id: 570 })
   ),
-  mswDelete(`recommendations/${STEAM_ID}/discover/wishlist/570`, () =>
+  mswDelete(`recommendations/discover/wishlist/570`, () =>
     HttpResponse.json({ status: "removed", game_id: 570 })
   ),
-  mswGet(`recommendations/${STEAM_ID}/discover/explanation/570`, () =>
+  mswGet(`recommendations/discover/explanation/570`, () =>
     HttpResponse.json({ explanation: "This game matches your taste profile.", game_id: 570 })
   ),
 
@@ -259,13 +258,13 @@ const server = setupServer(
   mswGet("dataset/model-status", () =>
     HttpResponse.json({ configured: "openhermes", active: "openhermes", downloaded: true, status: "ready" })
   ),
-  mswPost(`dataset/${STEAM_ID}/pull-library`, () =>
+  mswPost(`dataset/pull-library`, () =>
     HttpResponse.json({ status: "running", total: 50, done: 0, errors: 0 })
   ),
-  mswPost(`dataset/${STEAM_ID}/cancel-pull`, () =>
+  mswPost(`dataset/cancel-pull`, () =>
     HttpResponse.json({ status: "cancelled" })
   ),
-  mswGet(`dataset/${STEAM_ID}/pull-status`, () =>
+  mswGet(`dataset/pull-status`, () =>
     HttpResponse.json({ status: "done", total: 50, done: 50, errors: 0 })
   ),
   mswPost("dataset/embed", () =>
@@ -284,10 +283,10 @@ const server = setupServer(
     HttpResponse.json({ status: "done", total: 100, done: 100, errors: 0 })
   ),
 
-  mswPut(`chats/${STEAM_ID}/sess-1`, () =>
+  mswPut(`chats/sess-1`, () =>
     HttpResponse.json({ id: "sess-1", title: "Updated title", messages: [], created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-02T00:00:00Z" })
   ),
-  mswDelete(`chats/${STEAM_ID}/sess-1`, () =>
+  mswDelete(`chats/sess-1`, () =>
     new HttpResponse(null, { status: 204 })
   ),
 
@@ -306,93 +305,93 @@ afterAll(() => server.close())
 
 describe("getLibrary", () => {
   it("returns array of user games", async () => {
-    const result = await getLibrary(STEAM_ID)
+    const result = await getLibrary()
     expect(Array.isArray(result)).toBe(true)
     expect(result[0].game.name).toBe("Dota 2")
   })
 
   it("passes include_hidden param when set", async () => {
     server.use(
-      mswGet(`library/${STEAM_ID}`, ({ request }) => {
+      mswGet(`library`, ({ request }) => {
         const url = new URL(request.url)
         const includeHidden = url.searchParams.get("include_hidden")
         return HttpResponse.json([mockGame({ hidden: includeHidden === "true" })])
       })
     )
-    const result = await getLibrary(STEAM_ID, { includeHidden: true })
+    const result = await getLibrary({ includeHidden: true })
     expect(result[0].hidden).toBe(true)
   })
 })
 
 describe("updateUserGame", () => {
   it("returns updated game reflecting the patched fields", async () => {
-    const result = await updateUserGame(STEAM_ID, 570, { status: "playing" })
+    const result = await updateUserGame(570, { status: "playing" })
     expect(result.status).toBe("playing")
   })
 })
 
 describe("triggerSync", () => {
   it("returns pending status when sync is triggered", async () => {
-    const result = await triggerSync(STEAM_ID)
+    const result = await triggerSync()
     expect(result.status).toBe("syncing")
   })
 
   it("appends force=true when opts.force is set", async () => {
     let captured = ""
     server.use(
-      http.post("*/api/proxy/library/*/sync", ({ request }) => {
+      http.post("*/api/proxy/library/sync", ({ request }) => {
         captured = request.url
         return HttpResponse.json({ status: "syncing" })
       })
     )
-    await triggerSync(STEAM_ID, { force: true })
+    await triggerSync({ force: true })
     expect(captured).toContain("force=true")
   })
 })
 
 describe("getStats", () => {
   it("returns stats object", async () => {
-    const result = await getStats(STEAM_ID) as Partial<LibraryStats>
+    const result = await getStats() as Partial<LibraryStats>
     expect(result.total_games).toBe(50)
   })
 })
 
 describe("getRecommendations", () => {
   it("returns recommendations array", async () => {
-    const result = await getRecommendations(STEAM_ID)
+    const result = await getRecommendations()
     expect(result[0].score).toBe(0.9)
   })
 
   it("passes limit query param", async () => {
     server.use(
-      mswGet(`recommendations/${STEAM_ID}`, ({ request }) => {
+      mswGet(`recommendations`, ({ request }) => {
         const url = new URL(request.url)
         const limit = url.searchParams.get("limit")
         return HttpResponse.json([{ id: 1, steam_appid: 570, score: 0.9, generated_at: "", _limit: limit }])
       })
     )
-    const result = await getRecommendations(STEAM_ID, 5) as unknown as Array<Record<string, unknown>>
+    const result = await getRecommendations(5) as unknown as Array<Record<string, unknown>>
     expect(result[0]._limit).toBe("5")
   })
 })
 
 describe("sendChat", () => {
   it("sends message and returns response text", async () => {
-    const result = await sendChat(STEAM_ID, "What should I play?")
+    const result = await sendChat("What should I play?")
     expect(result.response).toBe("Try Hollow Knight!")
   })
 })
 
 describe("loadChatSessions", () => {
   it("returns list of sessions", async () => {
-    const sessions = await loadChatSessions(STEAM_ID)
+    const sessions = await loadChatSessions()
     expect(sessions[0].title).toBe("Gaming chat")
   })
 })
 
 describe("saveChatSession", () => {
   it("returns the session with updated fields after save", async () => {
-    const result = await saveChatSession(STEAM_ID, {
+    const result = await saveChatSession({
       id: "sess-1",
       title: "Updated title",
       messages: [],
@@ -403,7 +402,7 @@ describe("saveChatSession", () => {
 
 describe("deleteChatSession", () => {
   it("returns undefined when session is successfully deleted", async () => {
-    const result = await deleteChatSession(STEAM_ID, "sess-1")
+    const result = await deleteChatSession("sess-1")
     expect(result).toBeUndefined()
   })
 })
@@ -411,11 +410,11 @@ describe("deleteChatSession", () => {
 describe("ApiError", () => {
   it("throws ApiError carrying the HTTP status code on non-OK responses", async () => {
     server.use(
-      mswGet(`library/${STEAM_ID}`, () =>
+      mswGet(`library`, () =>
         new HttpResponse("User not found", { status: 404 })
       )
     )
-    await expect(getLibrary(STEAM_ID)).rejects.toSatisfy(
+    await expect(getLibrary()).rejects.toSatisfy(
       (err) => err instanceof ApiError && (err as ApiError).status === 404
     )
   })
@@ -426,7 +425,7 @@ describe("ApiError", () => {
 describe("getHiddenGames", () => {
   it("returns the list of hidden games for the user", async () => {
     const { getHiddenGames } = await import("@/lib/api")
-    const result = await getHiddenGames(STEAM_ID)
+    const result = await getHiddenGames()
     expect(result[0].hidden).toBe(true)
   })
 })
@@ -434,7 +433,7 @@ describe("getHiddenGames", () => {
 describe("getUserGame", () => {
   it("returns a single game by steam_appid", async () => {
     const { getUserGame } = await import("@/lib/api")
-    const result = await getUserGame(STEAM_ID, 570)
+    const result = await getUserGame(570)
     expect(result.game.steam_appid).toBe(570)
   })
 })
@@ -442,7 +441,7 @@ describe("getUserGame", () => {
 describe("getSyncStatus", () => {
   it("returns the current sync status object", async () => {
     const { getSyncStatus } = await import("@/lib/api")
-    const result = await getSyncStatus(STEAM_ID)
+    const result = await getSyncStatus()
     expect(result.status).toBe("complete")
     expect(result.game_count).toBe(50)
   })
@@ -451,7 +450,7 @@ describe("getSyncStatus", () => {
 describe("recalculateStatuses", () => {
   it("returns updated and total counts after recalculation", async () => {
     const { recalculateStatuses } = await import("@/lib/api")
-    const result = await recalculateStatuses(STEAM_ID)
+    const result = await recalculateStatuses()
     expect(result.updated).toBe(3)
     expect(result.total).toBe(50)
   })
@@ -460,7 +459,7 @@ describe("recalculateStatuses", () => {
 describe("deleteAccount", () => {
   it("returns undefined on successful account deletion (204)", async () => {
     const { deleteAccount } = await import("@/lib/api")
-    const result = await deleteAccount(STEAM_ID)
+    const result = await deleteAccount()
     expect(result).toBeUndefined()
   })
 })
@@ -470,7 +469,7 @@ describe("deleteAccount", () => {
 describe("refreshRecommendations", () => {
   it("returns queued status when refresh is triggered", async () => {
     const { refreshRecommendations } = await import("@/lib/api")
-    const result = await refreshRecommendations(STEAM_ID)
+    const result = await refreshRecommendations()
     expect(result.status).toBe("queued")
   })
 })
@@ -478,7 +477,7 @@ describe("refreshRecommendations", () => {
 describe("getRefreshStatus", () => {
   it("returns the current recommendation refresh status", async () => {
     const { getRefreshStatus } = await import("@/lib/api")
-    const result = await getRefreshStatus(STEAM_ID)
+    const result = await getRefreshStatus()
     expect(result.running).toBe(false)
     expect(result.igdb_total).toBe(20)
   })
@@ -487,20 +486,20 @@ describe("getRefreshStatus", () => {
 describe("getExplanation", () => {
   it("returns explanation text for a recommendation", async () => {
     const { getExplanation } = await import("@/lib/api")
-    const result = await getExplanation(STEAM_ID, 570)
+    const result = await getExplanation(570)
     expect(result.explanation).toBe("Great game for you.")
     expect(result.steam_appid).toBe(570)
   })
 
   it("appends ?refresh=1 when forceRefresh is true", async () => {
     server.use(
-      mswGet(`recommendations/${STEAM_ID}/570/explanation`, ({ request }) => {
+      mswGet(`recommendations/570/explanation`, ({ request }) => {
         const url = new URL(request.url)
         return HttpResponse.json({ explanation: "Fresh", steam_appid: 570, refresh: url.searchParams.get("refresh") })
       })
     )
     const { getExplanation } = await import("@/lib/api")
-    const result = await getExplanation(STEAM_ID, 570, true) as unknown as Record<string, unknown>
+    const result = await getExplanation(570, true) as unknown as Record<string, unknown>
     expect(result.refresh).toBe("1")
   })
 })
@@ -510,7 +509,7 @@ describe("getExplanation", () => {
 describe("moodSearch", () => {
   it("returns AI response to a natural-language mood query", async () => {
     const { moodSearch } = await import("@/lib/api")
-    const result = await moodSearch(STEAM_ID, "something relaxing")
+    const result = await moodSearch("something relaxing")
     expect(result.response).toContain("Hades")
   })
 })
@@ -538,7 +537,7 @@ describe("getModelStatus", () => {
 describe("pullLibraryReviews", () => {
   it("returns running status when pull is started", async () => {
     const { pullLibraryReviews } = await import("@/lib/api")
-    const result = await pullLibraryReviews(STEAM_ID)
+    const result = await pullLibraryReviews()
     expect(result.status).toBe("running")
   })
 })
@@ -546,7 +545,7 @@ describe("pullLibraryReviews", () => {
 describe("cancelPullLibrary", () => {
   it("returns cancelled status when pull is stopped", async () => {
     const { cancelPullLibrary } = await import("@/lib/api")
-    const result = await cancelPullLibrary(STEAM_ID)
+    const result = await cancelPullLibrary()
     expect(result.status).toBe("cancelled")
   })
 })
@@ -554,7 +553,7 @@ describe("cancelPullLibrary", () => {
 describe("getPullStatus", () => {
   it("returns the current pull job progress", async () => {
     const { getPullStatus } = await import("@/lib/api")
-    const result = await getPullStatus(STEAM_ID)
+    const result = await getPullStatus()
     expect(result.status).toBe("done")
     expect(result.done).toBe(50)
   })
@@ -600,19 +599,19 @@ describe("getDatasetExportUrl", () => {
 describe("getCatalogGames", () => {
   it("fetches catalog games with default params", async () => {
     const { getCatalogGames } = await import("@/lib/api")
-    const result = await getCatalogGames(STEAM_ID)
+    const result = await getCatalogGames()
     expect(result).toHaveLength(3)
   })
 
   it("passes search query parameter", async () => {
     const { getCatalogGames } = await import("@/lib/api")
-    const result = await getCatalogGames(STEAM_ID, { search: "Dota" })
+    const result = await getCatalogGames({ search: "Dota" })
     expect(result).toHaveLength(3)
   })
 
   it("passes offset and limit parameters", async () => {
     const { getCatalogGames } = await import("@/lib/api")
-    const result = await getCatalogGames(STEAM_ID, { offset: 20, limit: 50 })
+    const result = await getCatalogGames({ offset: 20, limit: 50 })
     expect(result).toHaveLength(3)
   })
 })
@@ -620,7 +619,7 @@ describe("getCatalogGames", () => {
 describe("enrichCatalogGame", () => {
   it("enriches a catalog game with HLTB data", async () => {
     const { enrichCatalogGame } = await import("@/lib/api")
-    const result = await enrichCatalogGame(STEAM_ID, 1)
+    const result = await enrichCatalogGame(1)
     expect(result.status).toBe("enriched")
     expect(result.game_id).toBe(1)
   })
@@ -629,14 +628,14 @@ describe("enrichCatalogGame", () => {
 describe("getDiscoverRecommendations", () => {
   it("fetches discover recommendations with default limit", async () => {
     const { getDiscoverRecommendations } = await import("@/lib/api")
-    const result = await getDiscoverRecommendations(STEAM_ID)
+    const result = await getDiscoverRecommendations()
     expect(result).toHaveLength(2)
     expect(result[0].steam_appid).toBe(570)
   })
 
   it("passes custom limit parameter", async () => {
     const { getDiscoverRecommendations } = await import("@/lib/api")
-    const result = await getDiscoverRecommendations(STEAM_ID, 50)
+    const result = await getDiscoverRecommendations(50)
     expect(result).toHaveLength(2)
   })
 })
@@ -644,7 +643,7 @@ describe("getDiscoverRecommendations", () => {
 describe("refreshDiscover", () => {
   it("triggers discover recommendations refresh", async () => {
     const { refreshDiscover } = await import("@/lib/api")
-    const result = await refreshDiscover(STEAM_ID)
+    const result = await refreshDiscover()
     expect(result.status).toBe("started")
     expect(result.message).toBeTruthy()
   })
@@ -653,7 +652,7 @@ describe("refreshDiscover", () => {
 describe("getWishlist", () => {
   it("fetches user wishlist", async () => {
     const { getWishlist } = await import("@/lib/api")
-    const result = await getWishlist(STEAM_ID)
+    const result = await getWishlist()
     expect(result).toHaveLength(2)
     expect(result[0].steam_appid).toBe(570)
   })
@@ -662,7 +661,7 @@ describe("getWishlist", () => {
 describe("addToWishlist", () => {
   it("adds a game to wishlist", async () => {
     const { addToWishlist } = await import("@/lib/api")
-    const result = await addToWishlist(STEAM_ID, 570)
+    const result = await addToWishlist(570)
     expect(result.status).toBe("added")
     expect(result.game_id).toBe(570)
   })
@@ -671,7 +670,7 @@ describe("addToWishlist", () => {
 describe("removeFromWishlist", () => {
   it("removes a game from wishlist", async () => {
     const { removeFromWishlist } = await import("@/lib/api")
-    const result = await removeFromWishlist(STEAM_ID, 570)
+    const result = await removeFromWishlist(570)
     expect(result.status).toBe("removed")
     expect(result.game_id).toBe(570)
   })
@@ -680,7 +679,7 @@ describe("removeFromWishlist", () => {
 describe("getDiscoverExplanation", () => {
   it("fetches explanation for a discover recommendation", async () => {
     const { getDiscoverExplanation } = await import("@/lib/api")
-    const result = await getDiscoverExplanation(STEAM_ID, 570)
+    const result = await getDiscoverExplanation(570)
     expect(result.explanation).toBe("This game matches your taste profile.")
   })
 })

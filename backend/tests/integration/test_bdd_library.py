@@ -11,7 +11,7 @@ import pytest
 from pytest_bdd import given, when, then, scenarios, parsers
 from httpx import Client
 
-from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
+from tests.conftest import DEFAULT_STEAM_ID, UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
 
 scenarios("../features/library.feature")
 
@@ -25,8 +25,10 @@ def context():
 
 @given(parsers.parse('a user with steam_id "{steam_id}" exists in the system'))
 def user_exists(steam_id, db, context):
-    context["user"] = make_user(db, steam_id=steam_id)
-    context["steam_id"] = steam_id
+    # The id in the feature file is descriptive only: identity now comes from
+    # the session headers the client fixture sends, not from the URL.
+    context["user"] = make_user(db, steam_id=DEFAULT_STEAM_ID)
+    context["steam_id"] = DEFAULT_STEAM_ID
 
 
 @given(parsers.parse('the user has a game "{name}" with steam_appid {appid:d}'))
@@ -46,23 +48,23 @@ def user_has_hidden_game(name, appid, db, context):
 
 @when(parsers.parse('I request the library for steam_id "{steam_id}"'))
 def request_library(steam_id, sync_client: Client, context):
-    context["response"] = sync_client.get(f"/api/library/{steam_id}")
+    context["response"] = sync_client.get(f"/api/library")
 
 
 @when("I request the library for an unknown steam user")
 def request_library_unknown_user(sync_client: Client, context):
-    context["response"] = sync_client.get(f"/api/library/{UNKNOWN_STEAM_ID}")
+    context["response"] = sync_client.get(f"/api/library")
 
 
 @when(parsers.parse('I request the library for steam_id "{steam_id}" with include_hidden=true'))
 def request_library_with_hidden(steam_id, sync_client: Client, context):
-    context["response"] = sync_client.get(f"/api/library/{steam_id}?include_hidden=true")
+    context["response"] = sync_client.get(f"/api/library?include_hidden=true")
 
 
 @when(parsers.parse('I update steam_appid {appid:d} for steam_id "{steam_id}" with status "{status}"'))
 def update_game_status(appid, steam_id, status, sync_client: Client, context):
     context["response"] = sync_client.patch(
-        f"/api/library/{steam_id}/game/{appid}",
+        f"/api/library/game/{appid}",
         json={"status": status}
     )
 
@@ -70,7 +72,7 @@ def update_game_status(appid, steam_id, status, sync_client: Client, context):
 @when(parsers.parse('I update steam_appid {appid:d} for steam_id "{steam_id}" with personal_rating {rating:d}'))
 def update_game_rating(appid, steam_id, rating, sync_client: Client, context):
     context["response"] = sync_client.patch(
-        f"/api/library/{steam_id}/game/{appid}",
+        f"/api/library/game/{appid}",
         json={"personal_rating": rating}
     )
 

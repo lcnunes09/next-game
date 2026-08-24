@@ -27,7 +27,7 @@ async def test_api_requires_auth():
     try:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as unauth:
-            response = await unauth.get("/api/library/76561198010384944")
+            response = await unauth.get("/api/library")
         assert response.status_code == 401
     finally:
         app.dependency_overrides.clear()
@@ -41,7 +41,7 @@ async def test_database_connection(client: AsyncClient):
     
     # Try to fetch library (tests DB connection)
     response = await client.get(
-        "/api/library/76561198010384944",
+        "/api/library",
         headers=headers
     )
     # Should return 200 or 404, not 500
@@ -64,7 +64,7 @@ async def test_api_with_valid_auth(client: AsyncClient):
     headers = {"Authorization": f"Bearer {settings.api_secret_key}"}
     
     response = await client.get(
-        "/api/library/76561198010384944",
+        "/api/library",
         headers=headers
     )
     # Should return 200 or 404, not 401/403

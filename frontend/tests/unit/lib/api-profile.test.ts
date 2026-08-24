@@ -14,7 +14,6 @@ import {
 } from "@/lib/api"
 import { mswDelete, mswGet, mswPatch, mswPost } from "../../mocks/msw-handlers"
 
-const STEAM_ID = "76561198000000001"
 
 const server = setupServer()
 
@@ -35,12 +34,12 @@ describe("Profile API", () => {
     }
 
     server.use(
-      mswGet(`profile/${STEAM_ID}`, () => {
+      mswGet(`profile`, () => {
         return HttpResponse.json(mockProfile)
       })
     )
 
-    const result = await getProfile(STEAM_ID)
+    const result = await getProfile()
     expect(result).toEqual(mockProfile)
   })
 
@@ -56,12 +55,12 @@ describe("Profile API", () => {
     }
 
     server.use(
-      mswPatch(`profile/${STEAM_ID}`, () => {
+      mswPatch(`profile`, () => {
         return HttpResponse.json(updated)
       })
     )
 
-    const result = await updateProfile(STEAM_ID, { taste_description: "I love RPGs" })
+    const result = await updateProfile({ taste_description: "I love RPGs" })
     expect(result).toEqual(updated)
   })
 
@@ -91,12 +90,12 @@ describe("Profile API", () => {
     }
 
     server.use(
-      mswPost(`profile/${STEAM_ID}/questionnaire`, () => {
+      mswPost(`profile/questionnaire`, () => {
         return HttpResponse.json(mockProfile)
       })
     )
 
-    const result = await submitQuestionnaire(STEAM_ID, responses)
+    const result = await submitQuestionnaire(responses)
     expect(result).toEqual(mockProfile)
   })
 
@@ -110,12 +109,12 @@ describe("Profile API", () => {
     }
 
     server.use(
-      mswPost(`profile/${STEAM_ID}/feedback`, () => {
+      mswPost(`profile/feedback`, () => {
         return HttpResponse.json(mockFeedback)
       })
     )
 
-    const result = await submitFeedback(STEAM_ID, 570, "thumbs_up")
+    const result = await submitFeedback(570, "thumbs_up")
     expect(result).toEqual(mockFeedback)
   })
 })
@@ -136,12 +135,12 @@ describe("Reviews API", () => {
     ]
 
     server.use(
-      mswGet(`reviews/${STEAM_ID}`, () => {
+      mswGet(`reviews`, () => {
         return HttpResponse.json(mockReviews)
       })
     )
 
-    const result = await getUserReviews(STEAM_ID)
+    const result = await getUserReviews()
     expect(result).toEqual(mockReviews)
   })
 
@@ -158,12 +157,12 @@ describe("Reviews API", () => {
     }
 
     server.use(
-      mswPost(`reviews/${STEAM_ID}`, () => {
+      mswPost(`reviews`, () => {
         return HttpResponse.json(mockReview)
       })
     )
 
-    const result = await createReview(STEAM_ID, {
+    const result = await createReview({
       game_id: 570,
       review_text: "Amazing!",
       rating: 10,
@@ -185,23 +184,23 @@ describe("Reviews API", () => {
     }
 
     server.use(
-      mswPatch(`reviews/${STEAM_ID}/game/570`, () => {
+      mswPatch(`reviews/game/570`, () => {
         return HttpResponse.json(mockReview)
       })
     )
 
-    const result = await updateReview(STEAM_ID, 570, { review_text: "Updated review" })
+    const result = await updateReview(570, { review_text: "Updated review" })
     expect(result).toEqual(mockReview)
   })
 
   it("deleteReview sends DELETE request", async () => {
     server.use(
-      mswDelete(`reviews/${STEAM_ID}/game/570`, () => {
+      mswDelete(`reviews/game/570`, () => {
         return HttpResponse.json({ status: "deleted", game_id: 570 })
       })
     )
 
-    const result = await deleteReview(STEAM_ID, 570)
+    const result = await deleteReview(570)
     expect(result).toEqual({ status: "deleted", game_id: 570 })
   })
 })

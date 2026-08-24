@@ -20,28 +20,34 @@ SESSION_ID = "test-session-uuid-1234"
 @pytest.mark.asyncio
 class TestListSessions:
     async def test_returns_empty_list_for_new_user(self, client: AsyncClient, db):
-        make_user(db, steam_id=STEAM_ID)
-        response = await client.get(f"/api/chats/{STEAM_ID}")
+        make_user(db)
+        response = await client.get(f"/api/chats")
         assert response.status_code == 200
         assert response.json() == []
 
     async def test_returns_404_for_unknown_user(self, client: AsyncClient):
-        response = await client.get(f"/api/chats/{UNKNOWN_STEAM_ID}")
-        assert response.status_code == 404
-        assert response.json()["detail"] == "User not found"
+        """
+        A signed session always resolves to an account.
+
+        Identity comes from the session, so "unknown user" cannot happen the way it
+        did when the caller put an arbitrary id in the URL: first contact creates
+        the account.
+        """
+        response = await client.get(f"/api/chats")
+        assert response.status_code == 200
 
     async def test_lists_sessions_ordered_by_updated_desc(self, client: AsyncClient, db):
-        make_user(db, steam_id=STEAM_ID)
+        make_user(db)
         # Create two sessions
         await client.put(
-            f"/api/chats/{STEAM_ID}/session-a",
+            f"/api/chats/session-a",
             json={"id": "session-a", "title": "First Session", "messages": []}
         )
         await client.put(
-            f"/api/chats/{STEAM_ID}/session-b",
+            f"/api/chats/session-b",
             json={"id": "session-b", "title": "Second Session", "messages": []}
         )
-        response = await client.get(f"/api/chats/{STEAM_ID}")
+        response = await client.get(f"/api/chats")
         assert response.status_code == 200
         sessions = response.json()
         assert len(sessions) == 2
@@ -53,7 +59,7 @@ class TestListSessions:
 @pytest.mark.asyncio
 class TestUpsertSession:
     async def test_creates_new_session(self, client: AsyncClient, db):
-        make_user(db, steam_id=STEAM_ID)
+        make_user(db)
         payload = {
             "id": SESSION_ID,
             "title": "Gaming Tips",
@@ -62,7 +68,7 @@ class TestUpsertSession:
                 {"role": "assistant", "content": "Try Hollow Knight!"},
             ]
         }
-        response = await client.put(f"/api/chats/{STEAM_ID}/{SESSION_ID}", json=payload)
+        response = await client.put(f"/api/chats/{SESSION_ID}", json=payload)
         assert response.status_code == 200
         data = response.json()
         assert data["id"] == SESSION_ID
@@ -70,15 +76,15 @@ class TestUpsertSession:
         assert len(data["messages"]) == 2
 
     async def test_updates_existing_session(self, client: AsyncClient, db):
-        make_user(db, steam_id=STEAM_ID)
+        make_user(db)
         # Create
         await client.put(
-            f"/api/chats/{STEAM_ID}/{SESSION_ID}",
+            f"/api/chats/{SESSION_ID}",
             json={"id": SESSION_ID, "title": "Old Title", "messages": []}
         )
         # Update
         response = await client.put(
-            f"/api/chats/{STEAM_ID}/{SESSION_ID}",
+            f"/api/chats/{SESSION_ID}",
             json={"id": SESSION_ID, "title": "New Title", "messages": [{"role": "user", "content": "Hi"}]}
         )
         assert response.status_code == 200
@@ -87,9 +93,9 @@ class TestUpsertSession:
         assert len(data["messages"]) == 1
 
     async def test_upsert_returns_timestamps(self, client: AsyncClient, db):
-        make_user(db, steam_id=STEAM_ID)
+        make_user(db)
         response = await client.put(
-            f"/api/chats/{STEAM_ID}/{SESSION_ID}",
+            f"/api/chats/{SESSION_ID}",
             json={"id": SESSION_ID, "title": "Session", "messages": []}
         )
         data = response.json()
@@ -97,31 +103,38 @@ class TestUpsertSession:
         assert "updated_at" in data
 
     async def test_returns_404_for_unknown_user(self, client: AsyncClient):
+        """
+        A signed session always resolves to an account.
+
+        Identity comes from the session, so "unknown user" cannot happen the way it
+        did when the caller put an arbitrary id in the URL: first contact creates
+        the account.
+        """
         response = await client.put(
-            f"/api/chats/99999/{SESSION_ID}",
+            f"/api/chats/{SESSION_ID}",
             json={"id": SESSION_ID, "title": "Orphan", "messages": []}
         )
-        assert response.status_code == 404
+        assert response.status_code == 200
 
 
 @pytest.mark.asyncio
 class TestDeleteSession:
     async def test_deletes_existing_session(self, client: AsyncClient, db):
-        make_user(db, steam_id=STEAM_ID)
+        make_user(db)
         await client.put(
-            f"/api/chats/{STEAM_ID}/{SESSION_ID}",
+            f"/api/chats/{SESSION_ID}",
             json={"id": SESSION_ID, "title": "To Delete", "messages": []}
         )
-        response = await client.delete(f"/api/chats/{STEAM_ID}/{SESSION_ID}")
+        response = await client.delete(f"/api/chats/{SESSION_ID}")
         assert response.status_code == 204
 
         # Confirm it's gone
-        list_response = await client.get(f"/api/chats/{STEAM_ID}")
+        list_response = await client.get(f"/api/chats")
         assert list_response.json() == []
 
     async def test_delete_nonexistent_session_returns_204(self, client: AsyncClient, db):
-        make_user(db, steam_id=STEAM_ID)
-        response = await client.delete(f"/api/chats/{STEAM_ID}/does-not-exist")
+        make_user(db)
+        response = await client.delete(f"/api/chats/does-not-exist")
         assert response.status_code == 204
 
     async def test_cannot_delete_another_users_session(self, client: AsyncClient, db):

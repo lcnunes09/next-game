@@ -16,7 +16,11 @@ from main import app
 from database import get_db
 
 _API_KEY = os.environ.get("API_SECRET_KEY", "test-api-secret-key-for-nextgame-suite-32chars!!")
-_AUTH = {"Authorization": f"Bearer {_API_KEY}"}
+_AUTH = {
+    "Authorization": f"Bearer {_API_KEY}",
+    "X-NextGame-Platform": "steam",
+    "X-NextGame-Platform-User-Id": "76561198000000001",
+}
 from models import Base, User, Game
 
 
@@ -140,7 +144,7 @@ class TestCatalogEnrichment:
         mock_enrich_hltb.side_effect = mock_enrich
         
         response = client.post(
-            f"/api/catalog/{test_user.steam_id}/enrich/{game_without_hltb.id}",
+            f"/api/catalog/enrich/{game_without_hltb.id}",
             headers=_AUTH
         )
         
@@ -157,7 +161,7 @@ class TestCatalogEnrichment:
     def test_skip_enrichment_when_already_enriched(self, mock_enrich_hltb, client, test_user, game_with_hltb):
         """Should NOT enrich HLTB data when game already has it."""
         response = client.post(
-            f"/api/catalog/{test_user.steam_id}/enrich/{game_with_hltb.id}",
+            f"/api/catalog/enrich/{game_with_hltb.id}",
             headers=_AUTH
         )
         
@@ -193,7 +197,7 @@ class TestCatalogEnrichment:
         mock_enrich_hltb.side_effect = mock_enrich
         
         response = client.post(
-            f"/api/catalog/{test_user.steam_id}/enrich/{game_without_steam_appid.id}",
+            f"/api/catalog/enrich/{game_without_steam_appid.id}",
             headers=_AUTH
         )
         
@@ -210,7 +214,7 @@ class TestCatalogEnrichment:
     def test_skip_steam_enrichment_when_already_present(self, mock_igdb_query, client, test_user, game_with_hltb):
         """Should NOT fetch Steam appid when game already has it."""
         response = client.post(
-            f"/api/catalog/{test_user.steam_id}/enrich/{game_with_hltb.id}",
+            f"/api/catalog/enrich/{game_with_hltb.id}",
             headers=_AUTH
         )
         
@@ -224,7 +228,7 @@ class TestCatalogEnrichment:
     def test_enrich_nonexistent_game(self, client, test_user):
         """Should return not_found for nonexistent game."""
         response = client.post(
-            f"/api/catalog/{test_user.steam_id}/enrich/99999",
+            f"/api/catalog/enrich/99999",
             headers=_AUTH
         )
         
@@ -236,7 +240,7 @@ class TestCatalogEnrichment:
     def test_enrich_requires_authentication(self, client, test_user, game_without_hltb):
         """Should require API key authentication."""
         response = client.post(
-            f"/api/catalog/{test_user.steam_id}/enrich/{game_without_hltb.id}"
+            f"/api/catalog/enrich/{game_without_hltb.id}"
         )
         
         assert response.status_code == 401

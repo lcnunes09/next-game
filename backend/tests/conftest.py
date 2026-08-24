@@ -109,6 +109,9 @@ def pytest_configure(config: pytest.Config) -> None:
     hyp_settings.load_profile("nextgame")
 
 
+DEFAULT_STEAM_ID = "76561198000000001"
+
+
 # ── Fixtures ──────────────────────────────────────────────────────────────────
 
 @pytest.fixture(scope="session", autouse=True)
@@ -186,7 +189,12 @@ async def client() -> AsyncClient:
     async with AsyncClient(
         transport=transport,
         base_url="http://test",
-        headers={"Authorization": "Bearer test-api-secret-key-for-nextgame-suite-32chars!!"},
+        headers={
+            "Authorization": "Bearer test-api-secret-key-for-nextgame-suite-32chars!!",
+            # Identity now arrives in headers, the way the Next.js proxy sends it
+            "X-NextGame-Platform": "steam",
+            "X-NextGame-Platform-User-Id": DEFAULT_STEAM_ID,
+        },
     ) as ac:
         yield ac
     app.dependency_overrides.clear()
@@ -204,7 +212,11 @@ def sync_client():
     with TestClient(
         app,
         base_url="http://test",
-        headers={"Authorization": "Bearer test-api-secret-key-for-nextgame-suite-32chars!!"},
+        headers={
+            "Authorization": "Bearer test-api-secret-key-for-nextgame-suite-32chars!!",
+            "X-NextGame-Platform": "steam",
+            "X-NextGame-Platform-User-Id": DEFAULT_STEAM_ID,
+        },
     ) as c:
         yield c
     app.dependency_overrides.clear()
@@ -219,7 +231,15 @@ UNKNOWN_STEAM_ID = "99999999999999999"
 UNKNOWN_STEAM_APPID = 99999999
 
 
-def make_user(db: Session, steam_id: str = "76561198000000001", name: str = "TestUser"):
+def as_platform_user(platform_user_id: str, platform: str = "steam") -> dict:
+    """Headers that make a request act as a different account."""
+    return {
+        "X-NextGame-Platform": platform,
+        "X-NextGame-Platform-User-Id": platform_user_id,
+    }
+
+
+def make_user(db: Session, steam_id: str = DEFAULT_STEAM_ID, name: str = "TestUser"):
     """A user with their Steam account linked — the shape upsert_user() produces."""
     from models import User
     import platforms

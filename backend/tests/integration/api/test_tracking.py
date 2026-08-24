@@ -18,14 +18,14 @@ from tests.conftest import (
 @pytest.mark.asyncio
 async def test_log_viewed_event(client: AsyncClient, db: Session):
     """Test logging a RecommendationViewed event."""
-    user = make_user(db, steam_id="76561198000000001")
+    user = make_user(db)
     game = make_game(db, steam_appid=570, name="Dota 2")
     delivered = make_recommendation_delivered(
         db, user, game, recommendation_batch_id="test-batch-123"
     )
 
     response = await client.post(
-        f"/api/recommendations/{user.steam_id}/tracking/viewed",
+        f"/api/recommendations/tracking/viewed",
         json={"delivered_id": delivered.id},
     )
     assert response.status_code == 200
@@ -43,20 +43,20 @@ async def test_log_viewed_event(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_log_viewed_event_idempotent(client: AsyncClient, db: Session):
     """Viewed events are idempotent (only logged once per delivered_id)."""
-    user = make_user(db, steam_id="76561198000000002")
+    user = make_user(db)
     game = make_game(db, steam_appid=730, name="CS:GO")
     delivered = make_recommendation_delivered(
         db, user, game, recommendation_batch_id="test-batch-456"
     )
 
     response1 = await client.post(
-        f"/api/recommendations/{user.steam_id}/tracking/viewed",
+        f"/api/recommendations/tracking/viewed",
         json={"delivered_id": delivered.id},
     )
     assert response1.status_code == 200
 
     response2 = await client.post(
-        f"/api/recommendations/{user.steam_id}/tracking/viewed",
+        f"/api/recommendations/tracking/viewed",
         json={"delivered_id": delivered.id},
     )
     assert response2.status_code == 200
@@ -71,14 +71,14 @@ async def test_log_viewed_event_idempotent(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_log_interacted_event_click(client: AsyncClient, db: Session):
     """Log RecommendationInteracted with type 'click'."""
-    user = make_user(db, steam_id="76561198000000003")
+    user = make_user(db)
     game = make_game(db, steam_appid=440, name="TF2")
     delivered = make_recommendation_delivered(
         db, user, game, recommendation_batch_id="test-batch-789"
     )
 
     response = await client.post(
-        f"/api/recommendations/{user.steam_id}/tracking/interacted",
+        f"/api/recommendations/tracking/interacted",
         json={"delivered_id": delivered.id, "interaction_type": "click"},
     )
     assert response.status_code == 200
@@ -96,14 +96,14 @@ async def test_log_interacted_event_click(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_log_interacted_event_invalid_type(client: AsyncClient, db: Session):
     """Invalid interaction_type is rejected."""
-    user = make_user(db, steam_id="76561198000000004")
+    user = make_user(db)
     game = make_game(db, steam_appid=271590, name="GTA V")
     delivered = make_recommendation_delivered(
         db, user, game, recommendation_batch_id="test-batch-invalid"
     )
 
     response = await client.post(
-        f"/api/recommendations/{user.steam_id}/tracking/interacted",
+        f"/api/recommendations/tracking/interacted",
         json={"delivered_id": delivered.id, "interaction_type": "invalid_type"},
     )
     assert response.status_code == 400
@@ -123,9 +123,9 @@ async def test_tracking_404_when_delivered_event_missing(
     client: AsyncClient, db: Session, path_suffix: str, payload: dict
 ):
     """Viewed and interacted reject unknown delivered_id with the same error shape."""
-    user = make_user(db, steam_id="76561198000000005")
+    user = make_user(db)
     response = await client.post(
-        f"/api/recommendations/{user.steam_id}/tracking/{path_suffix}",
+        f"/api/recommendations/tracking/{path_suffix}",
         json=payload,
     )
     assert response.status_code == 404
@@ -137,7 +137,7 @@ async def test_get_recommendations_logs_delivered_events(client: AsyncClient, db
     """GET /recommendations logs Delivered rows for each returned recommendation."""
     from datetime import datetime, timezone
 
-    user = make_user(db, steam_id="76561198000000006")
+    user = make_user(db)
     game = make_game(db, steam_appid=570, name="Dota 2")
     rec = Recommendation(
         user_id=user.id,
@@ -152,7 +152,7 @@ async def test_get_recommendations_logs_delivered_events(client: AsyncClient, db
     db.add(rec)
     db.commit()
 
-    response = await client.get(f"/api/recommendations/{user.steam_id}")
+    response = await client.get(f"/api/recommendations")
     assert response.status_code == 200
     recs = response.json()
     assert len(recs) == 1
@@ -167,7 +167,7 @@ async def test_get_recommendations_logs_delivered_events(client: AsyncClient, db
 async def test_log_viewed_unknown_delivered_id_after_user_bootstrap(client: AsyncClient):
     """User row is created; invalid delivered_id still 404."""
     response = await client.post(
-        f"/api/recommendations/{UNKNOWN_STEAM_ID}/tracking/viewed",
+        f"/api/recommendations/tracking/viewed",
         json={"delivered_id": 1},
     )
     assert response.status_code == 404
@@ -177,7 +177,7 @@ async def test_log_viewed_unknown_delivered_id_after_user_bootstrap(client: Asyn
 @pytest.mark.asyncio
 async def test_log_interacted_unknown_delivered_id_after_user_bootstrap(client: AsyncClient):
     response = await client.post(
-        f"/api/recommendations/{UNKNOWN_STEAM_ID}/tracking/interacted",
+        f"/api/recommendations/tracking/interacted",
         json={"delivered_id": 1, "interaction_type": "click"},
     )
     assert response.status_code == 404

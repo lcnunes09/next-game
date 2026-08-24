@@ -19,24 +19,31 @@ from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_gam
 STEAM_ID = "76561198000000001"
 
 
-async def test_stats_returns_404_for_unknown_user(client: AsyncClient):
-    response = await client.get(f"/api/stats/{UNKNOWN_STEAM_ID}")
-    assert response.status_code == 404
-    assert response.json()["detail"] == "User not found"
+async def test_bootstraps_account_on_first_request(client: AsyncClient):
+    """
+    A signed session always resolves to an account.
+
+    Identity comes from the session now, so "unknown user" cannot happen the way
+    it did when the caller put an arbitrary id in the URL. First contact creates
+    the account and returns empty stats.
+    """
+    response = await client.get(f"/api/stats")
+    assert response.status_code == 200
+    assert response.json()["total_games"] == 0
 
 
 async def test_stats_returns_stats_for_user_with_library(client: AsyncClient, db):
-    user = make_user(db, steam_id=STEAM_ID)
+    user = make_user(db)
     game = make_game(db, steam_appid=570, name="Dota 2")
     make_user_game(db, user, game, playtime_minutes=600, status="played")
-    response = await client.get(f"/api/stats/{STEAM_ID}")
+    response = await client.get(f"/api/stats")
     assert response.status_code == 200
     stats = response.json()
     assert stats["total_games"] == 1
 
 
 async def test_stats_status_counts_accurate(client: AsyncClient, db):
-    user = make_user(db, steam_id=STEAM_ID)
+    user = make_user(db)
     games_data = [
         (1, "backlog",   0),
         (2, "playing",   60),
@@ -48,7 +55,7 @@ async def test_stats_status_counts_accurate(client: AsyncClient, db):
         game = make_game(db, steam_appid=appid)
         make_user_game(db, user, game, playtime_minutes=playtime, status=status)
 
-    response = await client.get(f"/api/stats/{STEAM_ID}")
+    response = await client.get(f"/api/stats")
     assert response.status_code == 200
     stats = response.json()
     assert stats["backlog_count"] == 1
@@ -65,31 +72,31 @@ async def test_stats_status_counts_accurate(client: AsyncClient, db):
 
 
 async def test_stats_total_playtime_in_hours(client: AsyncClient, db):
-    user = make_user(db, steam_id=STEAM_ID)
+    user = make_user(db)
     game = make_game(db, steam_appid=570)
     make_user_game(db, user, game, playtime_minutes=120)  # 2 hours
-    response = await client.get(f"/api/stats/{STEAM_ID}")
+    response = await client.get(f"/api/stats")
     assert response.status_code == 200
     stats = response.json()
     assert stats["total_playtime_hours"] == 2.0
 
 
 async def test_stats_returns_top_played_list(client: AsyncClient, db):
-    user = make_user(db, steam_id=STEAM_ID)
+    user = make_user(db)
     for i in range(7):
         game = make_game(db, steam_appid=100 + i, name=f"Game {i}")
         make_user_game(db, user, game, playtime_minutes=(i + 1) * 60)
-    response = await client.get(f"/api/stats/{STEAM_ID}")
+    response = await client.get(f"/api/stats")
     assert response.status_code == 200
     top_played = response.json()["top_played"]
     assert len(top_played) <= 5
 
 
 async def test_stats_top_genres_populated_from_igdb_data(client: AsyncClient, db):
-    user = make_user(db, steam_id=STEAM_ID)
+    user = make_user(db)
     game = make_game(db, steam_appid=570, genres=["Action", "RPG"])
     make_user_game(db, user, game)
-    response = await client.get(f"/api/stats/{STEAM_ID}")
+    response = await client.get(f"/api/stats")
     assert response.status_code == 200
     top_genres = response.json()["top_genres"]
     genre_names = [g["genre"] for g in top_genres]
@@ -98,14 +105,14 @@ async def test_stats_top_genres_populated_from_igdb_data(client: AsyncClient, db
 
 async def test_stats_graceful_when_redis_unavailable(client: AsyncClient, db):
     """Redis is not running in the test env — should not raise, just skip cache."""
-    user = make_user(db, steam_id=STEAM_ID)
-    response = await client.get(f"/api/stats/{STEAM_ID}")
+    user = make_user(db)
+    response = await client.get(f"/api/stats")
     assert response.status_code == 200
 
 
 async def test_stats_empty_library_returns_zeros(client: AsyncClient, db):
-    make_user(db, steam_id=STEAM_ID)
-    response = await client.get(f"/api/stats/{STEAM_ID}")
+    make_user(db)
+    response = await client.get(f"/api/stats")
     assert response.status_code == 200
     stats = response.json()
     assert stats["total_games"] == 0
@@ -115,7 +122,7 @@ async def test_stats_empty_library_returns_zeros(client: AsyncClient, db):
 
 async def test_avg_achievement_completion_only_includes_played_games(client: AsyncClient, db):
     """Mean completion excludes never-opened titles (0 playtime), matching Steam-style intent."""
-    user = make_user(db, steam_id=STEAM_ID)
+    user = make_user(db)
     g_never = make_game(db, steam_appid=101, name="Never opened")
     g_played = make_game(db, steam_appid=102, name="Played")
     ug_never = make_user_game(db, user, g_never, playtime_minutes=0, status="backlog")
@@ -128,14 +135,14 @@ async def test_avg_achievement_completion_only_includes_played_games(client: Asy
     ug_played.achievement_score = 100.0
     db.commit()
 
-    response = await client.get(f"/api/stats/{STEAM_ID}")
+    response = await client.get(f"/api/stats")
     assert response.status_code == 200
     assert response.json()["avg_achievement_completion"] == 100.0
 
 
 async def test_stats_served_from_redis_cache_when_available(client: AsyncClient, db):
     """When Redis has a cached result, the endpoint returns it directly (lines 46-47)."""
-    user = make_user(db, steam_id=STEAM_ID)
+    user = make_user(db)
 
     cached_stats = {
         "total_games": 42,
@@ -165,7 +172,7 @@ async def test_stats_served_from_redis_cache_when_available(client: AsyncClient,
     mock_rc.get.return_value = json.dumps(cached_stats)
 
     with patch("api.stats._get_redis", return_value=mock_rc):
-        response = await client.get(f"/api/stats/{STEAM_ID}")
+        response = await client.get(f"/api/stats")
 
     assert response.status_code == 200
     assert response.json()["total_games"] == 42
@@ -190,7 +197,7 @@ async def test_stats_get_redis_returns_none_on_import_error():
 
 async def test_stats_falls_back_when_redis_get_raises(client: AsyncClient, db):
     """Cache read failure should not break stats — recompute from DB."""
-    user = make_user(db, steam_id=STEAM_ID)
+    user = make_user(db)
     game = make_game(db, steam_appid=570)
     make_user_game(db, user, game, playtime_minutes=60)
 
@@ -198,24 +205,26 @@ async def test_stats_falls_back_when_redis_get_raises(client: AsyncClient, db):
     mock_rc.get.side_effect = ConnectionError("redis read failed")
 
     with patch("api.stats._get_redis", return_value=mock_rc):
-        response = await client.get(f"/api/stats/{STEAM_ID}")
+        response = await client.get(f"/api/stats")
 
     assert response.status_code == 200
     assert response.json()["total_games"] == 1
 
 
 async def test_stats_falls_back_when_cache_json_invalid(client: AsyncClient, db):
+    """Unreadable cache must fall through to a fresh computation, not an error."""
     mock_rc = MagicMock()
     mock_rc.get.return_value = "not-valid-json{{{"
 
     with patch("api.stats._get_redis", return_value=mock_rc):
-        response = await client.get(f"/api/stats/{STEAM_ID}")
+        response = await client.get(f"/api/stats")
 
-    assert response.status_code == 404
+    assert response.status_code == 200
+    assert response.json()["total_games"] == 0
 
 
 async def test_stats_writes_cache_after_compute(client: AsyncClient, db):
-    user = make_user(db, steam_id=STEAM_ID)
+    user = make_user(db)
     game = make_game(db, steam_appid=570)
     make_user_game(db, user, game, playtime_minutes=60)
 
@@ -223,12 +232,12 @@ async def test_stats_writes_cache_after_compute(client: AsyncClient, db):
     mock_rc.get.return_value = None
 
     with patch("api.stats._get_redis", return_value=mock_rc):
-        response = await client.get(f"/api/stats/{STEAM_ID}")
+        response = await client.get(f"/api/stats")
 
     assert response.status_code == 200
     mock_rc.setex.assert_called_once()
     args, _kw = mock_rc.setex.call_args
-    assert args[0] == "stats:v5:76561198000000001"
+    assert args[0] == f"stats:v6:{user.id}"
     assert args[1] == 300
 
 
@@ -245,4 +254,4 @@ def test_invalidate_swallows_redis_delete_error():
     with patch("api.stats._get_redis", return_value=mock_rc):
         from api.stats import _invalidate
 
-        _invalidate("76561198000000001")
+        _invalidate(1)

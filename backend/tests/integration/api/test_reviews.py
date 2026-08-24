@@ -13,9 +13,9 @@ from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game
 @pytest.mark.asyncio
 async def test_get_reviews_empty(client: AsyncClient, db: Session):
     """Test getting reviews when user has none."""
-    user = make_user(db, steam_id="76561198000000001")
+    user = make_user(db)
     
-    response = await client.get(f"/api/reviews/{user.steam_id}")
+    response = await client.get(f"/api/reviews")
     assert response.status_code == 200
     assert response.json() == []
 
@@ -23,7 +23,7 @@ async def test_get_reviews_empty(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_create_review(client: AsyncClient, db: Session):
     """Test creating a new review."""
-    user = make_user(db, steam_id="76561198000000002")
+    user = make_user(db)
     game = make_game(db, steam_appid=570, name="Dota 2")
     
     payload = {
@@ -33,7 +33,7 @@ async def test_create_review(client: AsyncClient, db: Session):
         "would_recommend": True,
     }
     
-    response = await client.post(f"/api/reviews/{user.steam_id}", json=payload)
+    response = await client.post(f"/api/reviews", json=payload)
     assert response.status_code == 200
     
     data = response.json()
@@ -47,7 +47,7 @@ async def test_create_review(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_create_review_duplicate_fails(client: AsyncClient, db: Session):
     """Test that creating duplicate review fails."""
-    user = make_user(db, steam_id="76561198000000003")
+    user = make_user(db)
     game = make_game(db, steam_appid=730, name="CS:GO")
     
     payload = {
@@ -57,11 +57,11 @@ async def test_create_review_duplicate_fails(client: AsyncClient, db: Session):
     }
     
     # First review succeeds
-    response1 = await client.post(f"/api/reviews/{user.steam_id}", json=payload)
+    response1 = await client.post(f"/api/reviews", json=payload)
     assert response1.status_code == 200
     
     # Second review fails
-    response2 = await client.post(f"/api/reviews/{user.steam_id}", json=payload)
+    response2 = await client.post(f"/api/reviews", json=payload)
     assert response2.status_code == 400
     assert "already exists" in response2.json()["detail"]
 
@@ -71,10 +71,10 @@ async def test_create_review_duplicate_fails(client: AsyncClient, db: Session):
 async def test_create_review_rejects_out_of_range_rating(
     client: AsyncClient, db: Session, invalid_rating: int
 ):
-    user = make_user(db, steam_id="76561198000000004")
+    user = make_user(db)
     game = make_game(db, steam_appid=440, name="TF2")
     response = await client.post(
-        f"/api/reviews/{user.steam_id}",
+        f"/api/reviews",
         json={
             "game_id": game.id,
             "review_text": "Test review",
@@ -88,7 +88,7 @@ async def test_create_review_rejects_out_of_range_rating(
 @pytest.mark.asyncio
 async def test_get_review_for_game(client: AsyncClient, db: Session):
     """Test getting a specific review."""
-    user = make_user(db, steam_id="76561198000000005")
+    user = make_user(db)
     game = make_game(db, steam_appid=271590, name="GTA V")
     
     # Create review
@@ -103,7 +103,7 @@ async def test_get_review_for_game(client: AsyncClient, db: Session):
     db.commit()
     
     # Get review
-    response = await client.get(f"/api/reviews/{user.steam_id}/game/{game.id}")
+    response = await client.get(f"/api/reviews/game/{game.id}")
     assert response.status_code == 200
     
     data = response.json()
@@ -114,7 +114,7 @@ async def test_get_review_for_game(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_update_review(client: AsyncClient, db: Session):
     """Test updating an existing review."""
-    user = make_user(db, steam_id="76561198000000006")
+    user = make_user(db)
     game = make_game(db, steam_appid=292030, name="Witcher 3")
     
     # Create review
@@ -135,7 +135,7 @@ async def test_update_review(client: AsyncClient, db: Session):
     }
     
     response = await client.patch(
-        f"/api/reviews/{user.steam_id}/game/{game.id}",
+        f"/api/reviews/game/{game.id}",
         json=update_payload
     )
     assert response.status_code == 200
@@ -149,7 +149,7 @@ async def test_update_review(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_delete_review(client: AsyncClient, db: Session):
     """Test deleting a review."""
-    user = make_user(db, steam_id="76561198000000007")
+    user = make_user(db)
     game = make_game(db, steam_appid=220, name="Half-Life 2")
     
     # Create review
@@ -163,7 +163,7 @@ async def test_delete_review(client: AsyncClient, db: Session):
     db.commit()
     
     # Delete review
-    response = await client.delete(f"/api/reviews/{user.steam_id}/game/{game.id}")
+    response = await client.delete(f"/api/reviews/game/{game.id}")
     assert response.status_code == 200
     assert response.json()["status"] == "deleted"
     
@@ -178,7 +178,7 @@ async def test_delete_review(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_get_all_reviews(client: AsyncClient, db: Session):
     """Test getting all reviews for a user."""
-    user = make_user(db, steam_id="76561198000000008")
+    user = make_user(db)
     game1 = make_game(db, steam_appid=400, name="Portal")
     game2 = make_game(db, steam_appid=620, name="Portal 2")
     
@@ -199,7 +199,7 @@ async def test_get_all_reviews(client: AsyncClient, db: Session):
     db.commit()
     
     # Get all reviews
-    response = await client.get(f"/api/reviews/{user.steam_id}")
+    response = await client.get(f"/api/reviews")
     assert response.status_code == 200
     
     reviews = response.json()
@@ -210,43 +210,40 @@ async def test_get_all_reviews(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_review_not_found(client: AsyncClient, db: Session):
     """Test 404 when review doesn't exist."""
-    user = make_user(db, steam_id="76561198000000009")
+    user = make_user(db)
     
-    response = await client.get(f"/api/reviews/{user.steam_id}/game/99999")
+    response = await client.get(f"/api/reviews/game/99999")
     assert response.status_code == 404
     assert response.json()["detail"] == "Review not found"
 
 
 @pytest.mark.asyncio
 async def test_get_reviews_404_unknown_user(client: AsyncClient):
-    response = await client.get(f"/api/reviews/{UNKNOWN_STEAM_ID}")
-    assert response.status_code == 404
-    assert response.json()["detail"] == "User not found"
+    response = await client.get(f"/api/reviews")
+    assert response.status_code == 200
 
 
 @pytest.mark.asyncio
-async def test_get_review_for_game_404_unknown_user(client: AsyncClient):
-    response = await client.get(f"/api/reviews/{UNKNOWN_STEAM_ID}/game/1")
+async def test_get_review_for_game_404_when_no_review(client: AsyncClient):
+    response = await client.get(f"/api/reviews/game/1")
     assert response.status_code == 404
-    assert response.json()["detail"] == "User not found"
 
 
 @pytest.mark.asyncio
 async def test_create_review_404_unknown_user(client: AsyncClient, db: Session):
     game = make_game(db, steam_appid=1, name="G")
     response = await client.post(
-        f"/api/reviews/{UNKNOWN_STEAM_ID}",
+        f"/api/reviews",
         json={"game_id": game.id, "review_text": "x", "rating": 5},
     )
-    assert response.status_code == 404
-    assert response.json()["detail"] == "User not found"
+    assert response.status_code == 200
 
 
 @pytest.mark.asyncio
 async def test_create_review_404_unknown_game(client: AsyncClient, db: Session):
-    user = make_user(db, steam_id="76561198000000010")
+    user = make_user(db)
     response = await client.post(
-        f"/api/reviews/{user.steam_id}",
+        f"/api/reviews",
         json={"game_id": 999999, "review_text": "x", "rating": 5},
     )
     assert response.status_code == 404
@@ -254,23 +251,22 @@ async def test_create_review_404_unknown_game(client: AsyncClient, db: Session):
 
 
 @pytest.mark.asyncio
-async def test_update_review_404_unknown_user(client: AsyncClient, db: Session):
-    user = make_user(db, steam_id="76561198000000012")
+async def test_update_review_404_when_no_review(client: AsyncClient, db: Session):
+    user = make_user(db)
     game = make_game(db, steam_appid=3, name="G3")
     response = await client.patch(
-        f"/api/reviews/{UNKNOWN_STEAM_ID}/game/{game.id}",
+        f"/api/reviews/game/{game.id}",
         json={"review_text": "y"},
     )
     assert response.status_code == 404
-    assert response.json()["detail"] == "User not found"
 
 
 @pytest.mark.asyncio
 async def test_update_review_404_no_review(client: AsyncClient, db: Session):
-    user = make_user(db, steam_id="76561198000000013")
+    user = make_user(db)
     game = make_game(db, steam_appid=4, name="G4")
     response = await client.patch(
-        f"/api/reviews/{user.steam_id}/game/{game.id}",
+        f"/api/reviews/game/{game.id}",
         json={"review_text": "y"},
     )
     assert response.status_code == 404
@@ -279,7 +275,7 @@ async def test_update_review_404_no_review(client: AsyncClient, db: Session):
 
 @pytest.mark.asyncio
 async def test_update_review_invalid_rating(client: AsyncClient, db: Session):
-    user = make_user(db, steam_id="76561198000000014")
+    user = make_user(db)
     game = make_game(db, steam_appid=5, name="G5")
     db.add(
         UserReview(
@@ -291,7 +287,7 @@ async def test_update_review_invalid_rating(client: AsyncClient, db: Session):
     )
     db.commit()
     response = await client.patch(
-        f"/api/reviews/{user.steam_id}/game/{game.id}",
+        f"/api/reviews/game/{game.id}",
         json={"rating": 11},
     )
     assert response.status_code == 400
@@ -299,20 +295,19 @@ async def test_update_review_invalid_rating(client: AsyncClient, db: Session):
 
 
 @pytest.mark.asyncio
-async def test_delete_review_404_unknown_user(client: AsyncClient, db: Session):
-    user = make_user(db, steam_id="76561198000000015")
+async def test_delete_review_404_when_no_review(client: AsyncClient, db: Session):
+    user = make_user(db)
     game = make_game(db, steam_appid=6, name="G6")
     response = await client.delete(
-        f"/api/reviews/{UNKNOWN_STEAM_ID}/game/{game.id}",
+        f"/api/reviews/game/{game.id}",
     )
     assert response.status_code == 404
-    assert response.json()["detail"] == "User not found"
 
 
 @pytest.mark.asyncio
 async def test_delete_review_404_no_review(client: AsyncClient, db: Session):
-    user = make_user(db, steam_id="76561198000000016")
+    user = make_user(db)
     game = make_game(db, steam_appid=7, name="G7")
-    response = await client.delete(f"/api/reviews/{user.steam_id}/game/{game.id}")
+    response = await client.delete(f"/api/reviews/game/{game.id}")
     assert response.status_code == 404
     assert response.json()["detail"] == "Review not found"

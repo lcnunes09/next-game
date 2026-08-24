@@ -32,23 +32,30 @@ from tests.conftest import UNKNOWN_STEAM_ID
 @pytest.mark.asyncio
 class TestPullLibraryReviews:
     async def test_returns_error_when_user_not_found(self, client: AsyncClient):
-        response = await client.post(f"/api/dataset/{UNKNOWN_STEAM_ID}/pull-library")
+        """
+        A signed session always resolves to an account.
+
+        Identity comes from the session, so "unknown user" cannot happen the way it
+        did when the caller put an arbitrary id in the URL: first contact creates
+        the account.
+        """
+        response = await client.post(f"/api/dataset/pull-library")
         assert response.status_code == 200
-        data = response.json()
-        assert data["error"] == "User not found"
+        # No library to pull from yet, but the account itself is valid.
+        assert "error" not in response.json()
 
     async def test_returns_already_running_when_job_in_progress(self, client: AsyncClient, db: Session):
         from tests.conftest import make_user, make_game, make_user_game
         from api.dataset import _pull_jobs
         
-        user = make_user(db, steam_id="76561198000000001")
+        user = make_user(db)
         game = make_game(db, steam_appid=570, name="Dota 2")
         make_user_game(db, user, game)
         
         # Simulate job already running
         _pull_jobs["76561198000000001"] = {"status": "running", "total": 10, "done": 5}
         
-        response = await client.post("/api/dataset/76561198000000001/pull-library")
+        response = await client.post("/api/dataset/pull-library")
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "already_running"
@@ -61,7 +68,7 @@ class TestPullLibraryReviews:
     async def test_returns_nothing_new_when_all_games_covered(self, client: AsyncClient, db: Session):
         from tests.conftest import make_user, make_game, make_user_game
         
-        user = make_user(db, steam_id="76561198000000001")
+        user = make_user(db)
         game = make_game(db, steam_appid=570, name="Dota 2")
         make_user_game(db, user, game)
         
@@ -79,7 +86,7 @@ class TestPullLibraryReviews:
         ))
         db.commit()
         
-        response = await client.post("/api/dataset/76561198000000001/pull-library")
+        response = await client.post("/api/dataset/pull-library")
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "nothing_new"
@@ -90,14 +97,14 @@ class TestPullLibraryReviews:
         from tests.conftest import make_user, make_game, make_user_game
         from api.dataset import _pull_jobs
         
-        user = make_user(db, steam_id="76561198000000001")
+        user = make_user(db)
         game1 = make_game(db, steam_appid=570, name="Dota 2")
         game2 = make_game(db, steam_appid=730, name="CS2")
         make_user_game(db, user, game1)
         make_user_game(db, user, game2)
         
         with patch("starlette.background.BackgroundTasks.add_task", lambda self, fn, *args, **kwargs: None):
-            response = await client.post("/api/dataset/76561198000000001/pull-library")
+            response = await client.post("/api/dataset/pull-library")
         
         assert response.status_code == 200
         data = response.json()
@@ -116,7 +123,7 @@ class TestPullLibraryReviews:
         from tests.conftest import make_user, make_game, make_user_game
         from api.dataset import _pull_jobs
         
-        user = make_user(db, steam_id="76561198000000001")
+        user = make_user(db)
         game = make_game(db, steam_appid=570, name="Dota 2")
         make_user_game(db, user, game)
         
@@ -134,7 +141,7 @@ class TestPullLibraryReviews:
         ))
         db.commit()
         
-        response = await client.post("/api/dataset/76561198000000001/pull-library?force=true")
+        response = await client.post("/api/dataset/pull-library?force=true")
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "started"
@@ -148,7 +155,7 @@ class TestPullLibraryReviews:
 @pytest.mark.asyncio
 class TestCancelPull:
     async def test_returns_not_running_when_no_job_exists(self, client: AsyncClient):
-        response = await client.post("/api/dataset/76561198000000001/cancel-pull")
+        response = await client.post("/api/dataset/cancel-pull")
         assert response.status_code == 200
         assert response.json()["status"] == "not_running"
 
@@ -157,7 +164,7 @@ class TestCancelPull:
         
         _pull_jobs["76561198000000001"] = {"status": "running", "total": 10, "done": 5, "cancel": False}
         
-        response = await client.post("/api/dataset/76561198000000001/cancel-pull")
+        response = await client.post("/api/dataset/cancel-pull")
         assert response.status_code == 200
         assert response.json()["status"] == "cancelling"
         assert _pull_jobs["76561198000000001"]["cancel"] is True
@@ -169,7 +176,7 @@ class TestCancelPull:
 @pytest.mark.asyncio
 class TestPullStatus:
     async def test_returns_idle_when_no_job_exists(self, client: AsyncClient):
-        response = await client.get("/api/dataset/76561198000000001/pull-status")
+        response = await client.get("/api/dataset/pull-status")
         assert response.status_code == 200
         assert response.json()["status"] == "idle"
 
@@ -184,7 +191,7 @@ class TestPullStatus:
             "skipped": 2,
         }
         
-        response = await client.get("/api/dataset/76561198000000001/pull-status")
+        response = await client.get("/api/dataset/pull-status")
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "running"
@@ -288,7 +295,7 @@ class TestDatasetStats:
     async def test_returns_correct_stats_with_reviews(self, client: AsyncClient, db: Session):
         from tests.conftest import make_user, make_game, make_user_game
         
-        user = make_user(db, steam_id="76561198000000001")
+        user = make_user(db)
         game1 = make_game(db, steam_appid=570, name="Dota 2")
         game2 = make_game(db, steam_appid=730, name="CS2")
         make_user_game(db, user, game1)

@@ -137,6 +137,13 @@ class TestFetchIGDBGame:
             assert game_data["name"] == "Portal 2"
 
     async def test_returns_none_when_game_not_found(self):
+        """
+        A signed session always resolves to an account.
+
+        Identity comes from the session, so "unknown user" cannot happen the way it
+        did when the caller put an arbitrary id in the URL: first contact creates
+        the account.
+        """
         from api.igdb import fetch_igdb_game
         
         with patch("api.igdb.igdb_query", return_value=[]):
@@ -331,6 +338,13 @@ class TestEnrichGameEndpoint:
                 assert data["steam_appid"] == 570
 
     async def test_returns_404_when_game_not_found(self, client: AsyncClient):
+        """
+        A signed session always resolves to an account.
+
+        Identity comes from the session, so "unknown user" cannot happen the way it
+        did when the caller put an arbitrary id in the URL: first contact creates
+        the account.
+        """
         response = await client.post("/internal/igdb/enrich/999999")
         assert response.status_code == 404
         assert "not found" in response.json()["detail"].lower()
