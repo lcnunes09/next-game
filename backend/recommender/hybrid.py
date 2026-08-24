@@ -702,10 +702,9 @@ def save_recommendations(user: User, db: Session, recs: list[dict]):
     """Persist recommendations to DB, replacing previous ones."""
     db.query(Recommendation).filter(Recommendation.user_id == user.id).delete()
     for rec in recs:
-        game = db.query(Game).filter(Game.steam_appid == rec["steam_appid"]).first()
         r = Recommendation(
             user_id=user.id,
-            game_id=game.id if game else None,
+            game_id=rec.get("game_id"),
             steam_appid=rec["steam_appid"],
             name=rec["name"],
             header_image=rec["header_image"],

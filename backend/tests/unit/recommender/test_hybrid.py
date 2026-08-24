@@ -269,6 +269,56 @@ class TestSaveRecommendations:
         assert len(saved) == 1
         assert saved[0].steam_appid == 302
 
+    def test_saves_a_recommendation_for_a_game_with_no_steam_appid(self, db: Session):
+        """Xbox and PSN games have no Steam appid at all — a recommendation
+        for one of those used to violate a NOT NULL constraint on
+        steam_appid and roll back the entire batch (not just this row)."""
+        from models import Recommendation
+        user = make_user(db)
+        game = make_game(db, steam_appid=None, name="An Xbox Exclusive")
+
+        recs = [{
+            "game_id": game.id,
+            "steam_appid": None,
+            "name": "An Xbox Exclusive",
+            "header_image": None,
+            "score": 0.6,
+            "als_score": 0.0,
+            "content_score": 0.6,
+        }]
+
+        save_recommendations(user, db, recs)
+        saved = db.query(Recommendation).filter(Recommendation.user_id == user.id).all()
+        assert len(saved) == 1
+        assert saved[0].steam_appid is None
+        assert saved[0].game_id == game.id
+
+    def test_attributes_a_null_appid_recommendation_to_the_right_game(self, db: Session):
+        """Regression: save_recommendations used to re-look-up the Game row
+        by `Game.steam_appid == rec["steam_appid"]`, which for None becomes
+        an `IS NULL` filter — matching *some* null-appid game, not
+        necessarily the one the recommendation was generated for. It must
+        use the game_id already carried on the rec instead."""
+        from models import Recommendation
+        user = make_user(db)
+        decoy = make_game(db, steam_appid=None, name="A Different Null-Appid Game")
+        target = make_game(db, steam_appid=None, name="The Actual Recommended Game")
+
+        recs = [{
+            "game_id": target.id,
+            "steam_appid": None,
+            "name": target.name,
+            "header_image": None,
+            "score": 0.6,
+            "als_score": 0.0,
+            "content_score": 0.6,
+        }]
+
+        save_recommendations(user, db, recs)
+        saved = db.query(Recommendation).filter(Recommendation.user_id == user.id).one()
+        assert saved.game_id == target.id
+        assert saved.game_id != decoy.id
+
 
 class TestRetrainModels:
     def test_logs_warning_when_no_igdb_enriched_games(self, db: Session):

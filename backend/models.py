@@ -197,7 +197,11 @@ class Recommendation(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     game_id = Column(Integer, ForeignKey("games.id"), nullable=True)
-    steam_appid = Column(Integer, nullable=False, index=True)
+    # Nullable: a recommended game can come from Xbox or PSN, which have no
+    # Steam appid at all — this column used to be every game's only identity
+    # before game_id existed, and stayed NOT NULL after multi-platform games
+    # joined the recommendable pool.
+    steam_appid = Column(Integer, nullable=True, index=True)
     name = Column(String(200))
     header_image = Column(String(500))
 
