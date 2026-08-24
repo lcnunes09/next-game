@@ -11,7 +11,8 @@ import platforms
 from services import sync_state
 from models import User, UserGame, Game
 from schemas import UserGameRead, UserGameUpdate, VALID_STATUSES
-from api.steam import compute_auto_status, get_or_create_user_for_session
+from api.steam import get_or_create_user_for_session
+from services.library_rollup import compute_auto_status
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
