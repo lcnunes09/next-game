@@ -214,7 +214,7 @@ export default function LibraryPage() {
     stopPolling()
     pollRef.current = setInterval(async () => {
       try {
-        const s = await getSyncStatus(steamId)
+        const s = await getSyncStatus()
         if (s.status === "error" && s.error) {
           stopPolling()
           setSyncFailureMessage(s.error)
@@ -242,9 +242,9 @@ export default function LibraryPage() {
     setPageState("loading")
     try {
       const [gamesData, statsData, syncStatus] = await Promise.all([
-        getLibrary(steamId, { limit: 500 }),
-        getStats(steamId).catch(() => null),
-        getSyncStatus(steamId).catch(() => null),
+        getLibrary({ limit: 500 }),
+        getStats().catch(() => null),
+        getSyncStatus().catch(() => null),
       ])
       setAllGames(gamesData)
       setStats(statsData)
@@ -259,7 +259,7 @@ export default function LibraryPage() {
       if (err instanceof ApiError && err.status === 404) {
         setPageState("syncing")
         setSyncMessage("Starting your first Steam library sync…")
-        try { await triggerSync(steamId) } catch { /* already syncing */ }
+        try { await triggerSync() } catch { /* already syncing */ }
         startPolling()
       } else {
         setPageState("error")
@@ -272,7 +272,7 @@ export default function LibraryPage() {
     setManualSyncing(true)
     setSyncFailureMessage(null)
     try {
-      await triggerSync(steamId, { force: true })
+      await triggerSync({ force: true })
       setPageState("syncing")
       setSyncMessage("Re-syncing your library with Steam…")
       startPolling()
@@ -292,7 +292,7 @@ export default function LibraryPage() {
     if (!steamId) return
     setRecalculating(true)
     try {
-      await recalculateStatuses(steamId)
+      await recalculateStatuses()
       // Reload library to reflect updated statuses
       await loadLibrary()
     } finally {
@@ -482,7 +482,6 @@ export default function LibraryPage() {
                           <GameCard
                             key={ug.id}
                             userGame={ug}
-                            steamId={steamId}
                             priority={vRow.index < priorityVirtualRows}
                             onClick={() => { setSelectedGame(ug); setModalOpen(true) }}
                             onFavoriteToggle={(updated) => handleGameUpdate(updated)}
@@ -500,7 +499,6 @@ export default function LibraryPage() {
 
       <GameDetailModal
         userGame={selectedGame}
-        steamId={steamId}
         open={modalOpen}
         onOpenChange={setModalOpen}
         onUpdate={handleGameUpdate}

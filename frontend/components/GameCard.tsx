@@ -9,7 +9,6 @@ import type { UserGame } from "@/types"
 interface GameCardProps {
   userGame: UserGame
   onClick?: () => void
-  steamId?: string
   onFavoriteToggle?: (updated: UserGame) => void
   hideBadge?: boolean
   usePortraitCover?: boolean
@@ -20,7 +19,6 @@ interface GameCardProps {
 export function GameCard({
   userGame,
   onClick,
-  steamId,
   onFavoriteToggle,
   hideBadge,
   usePortraitCover,
@@ -34,10 +32,10 @@ export function GameCard({
 
   async function handleFavorite(e: React.MouseEvent) {
     e.stopPropagation()
-    if (!steamId || !onFavoriteToggle || game.steam_appid == null) return
+    if (!onFavoriteToggle || game.steam_appid == null) return
     try {
       const { updateUserGame } = await import("@/lib/api")
-      const updated = await updateUserGame(steamId, game.steam_appid, { is_favorite: !is_favorite })
+      const updated = await updateUserGame(game.steam_appid, { is_favorite: !is_favorite })
       onFavoriteToggle(updated)
     } catch {
       // silent — not critical
@@ -83,7 +81,7 @@ export function GameCard({
         )}
 
         {/* Favorite button — bottom-left, visible on hover or when active */}
-        {(steamId && onFavoriteToggle) && (
+        {onFavoriteToggle && (
           <button
             onClick={handleFavorite}
             title={is_favorite ? "Remove from favorites" : "Add to favorites"}

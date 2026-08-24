@@ -12,11 +12,10 @@ import { apiFetch } from "./api"
  * Idempotent: backend only logs once per delivered_id.
  */
 export async function logRecommendationViewed(
-  steamId: string,
   deliveredId: number
 ): Promise<void> {
   try {
-    await apiFetch(`/recommendations/${steamId}/tracking/viewed`, {
+    await apiFetch(`/recommendations/tracking/viewed`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ delivered_id: deliveredId }),
@@ -31,12 +30,11 @@ export async function logRecommendationViewed(
  * Interaction types: "click", "dismiss", "save".
  */
 export async function logRecommendationInteracted(
-  steamId: string,
   deliveredId: number,
   interactionType: "click" | "dismiss" | "save"
 ): Promise<void> {
   try {
-    await apiFetch(`/recommendations/${steamId}/tracking/interacted`, {
+    await apiFetch(`/recommendations/tracking/interacted`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -56,7 +54,6 @@ export async function logRecommendationInteracted(
  * @istanbul ignore next - Complex IntersectionObserver integration tested in E2E
  */
 export function useViewportTracking(
-  steamId: string,
   deliveredId: number | null,
   onViewed?: () => void
 ) {
@@ -74,7 +71,7 @@ export function useViewportTracking(
             // Start 500ms timer
             timeoutRef.current = setTimeout(() => {
               setHasBeenViewed(true)
-              logRecommendationViewed(steamId, deliveredId)
+              logRecommendationViewed(deliveredId)
               if (onViewed) onViewed()
             }, 500)
           } else {
@@ -97,7 +94,7 @@ export function useViewportTracking(
       if (timeoutRef.current) clearTimeout(timeoutRef.current)
       observer.disconnect()
     }
-  }, [steamId, deliveredId, hasBeenViewed, onViewed])
+  }, [deliveredId, hasBeenViewed, onViewed])
 
   return { elementRef, hasBeenViewed }
 }

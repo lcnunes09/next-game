@@ -100,7 +100,7 @@ export default function CatalogPage() {
       
       try {
         // Refetch just the first page to check if this game got enriched
-        const freshGames = await getCatalogGames(session.steamId, {
+        const freshGames = await getCatalogGames({
           search: currentSearch,
           limit: currentLimit,
           offset: 0
@@ -138,7 +138,7 @@ export default function CatalogPage() {
     setHasMore(true)
     
     const startTime = performance.now()
-    getCatalogGames(session.steamId, { 
+    getCatalogGames({ 
       search: debouncedSearch, 
       limit: ITEMS_PER_PAGE, 
       offset: 0 
@@ -180,7 +180,7 @@ export default function CatalogPage() {
     
     setLoadingMore(true)
     try {
-      const newGames = await getCatalogGames(session.steamId, {
+      const newGames = await getCatalogGames({
         search: debouncedSearch,
         limit: ITEMS_PER_PAGE,
         offset: games.length
@@ -355,11 +355,11 @@ export default function CatalogPage() {
                     if (session?.steamId && !game.game.hltb_enriched_at) {
                       setEnrichingGameId(game.game.id)
                       try {
-                        const response = await enrichCatalogGame(session.steamId, game.game.id)
+                        const response = await enrichCatalogGame(game.game.id)
                         
                         if (response.status === "enriched" || response.status === "already_enriched") {
                           // Immediately refetch this specific game to get updated HLTB data
-                          const freshGames = await getCatalogGames(session.steamId, {
+                          const freshGames = await getCatalogGames({
                             search: debouncedSearch,
                             limit: games.length,
                             offset: 0
@@ -417,14 +417,13 @@ export default function CatalogPage() {
 
         <GameDetailModal
           userGame={selectedGame}
-          steamId={session?.steamId || ""}
           open={!!selectedGame}
           onOpenChange={(open) => {
             if (!open) {
               setSelectedGame(null)
               // Refetch catalog to get any newly enriched HLTB data
               if (session?.steamId) {
-                getCatalogGames(session.steamId, {
+                getCatalogGames({
                   search: debouncedSearch,
                   limit: games.length, // Refetch all currently loaded games
                   offset: 0

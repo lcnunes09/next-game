@@ -180,7 +180,7 @@ export default function StatsPage() {
 
   useEffect(() => {
     if (!steamId) return
-    getStats(steamId).then(setStats).catch(() => null).finally(() => setLoading(false))
+    getStats().then(setStats).catch(() => null).finally(() => setLoading(false))
   }, [steamId])
 
   return (

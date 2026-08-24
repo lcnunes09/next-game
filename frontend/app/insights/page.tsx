@@ -58,11 +58,11 @@ export default function InsightsPage() {
           </TabsList>
 
           <TabsContent value="feedback" className="space-y-6">
-            <FeedbackHistoryTab steamId={session.steamId} />
+            <FeedbackHistoryTab />
           </TabsContent>
 
           <TabsContent value="learned" className="space-y-6">
-            <LearnedPreferencesTab steamId={session.steamId} />
+            <LearnedPreferencesTab />
           </TabsContent>
 
           <TabsContent value="how" className="space-y-6">

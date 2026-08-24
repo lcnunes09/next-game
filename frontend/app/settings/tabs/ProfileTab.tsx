@@ -47,7 +47,7 @@ export function ProfileTab({ session }: { session: SessionData | null }) {
   // Load the profile + questionnaire definition once a session is available.
   useEffect(() => {
     if (!session?.steamId) return
-    getProfile(session.steamId).then(profile => {
+    getProfile().then(profile => {
       setUserProfile(profile)
       setTasteDescription(profile.taste_description || "")
       setExplorationPreference(Math.round((profile.exploration_preference || 0.5) * 100))
@@ -73,7 +73,7 @@ export function ProfileTab({ session }: { session: SessionData | null }) {
     if (!session) return
     setDeleting(true)
     try {
-      await deleteAccount(session.steamId)
+      await deleteAccount()
       clearSessionCache()
       router.push("/api/auth/signout")
     } catch {
@@ -87,7 +87,7 @@ export function ProfileTab({ session }: { session: SessionData | null }) {
     setRecalculating(true)
     setRecalcResult(null)
     try {
-      const result = await recalculateStatuses(session.steamId)
+      const result = await recalculateStatuses()
       setRecalcResult(result)
     } finally {
       setRecalculating(false)
@@ -98,7 +98,7 @@ export function ProfileTab({ session }: { session: SessionData | null }) {
     if (!session) return
     setSavingTaste(true)
     try {
-      const updated = await updateProfile(session.steamId, { taste_description: tasteDescription })
+      const updated = await updateProfile({ taste_description: tasteDescription })
       setUserProfile(updated)
       setEditingTaste(false)
     } catch (error) {
@@ -113,7 +113,7 @@ export function ProfileTab({ session }: { session: SessionData | null }) {
     if (!session) return
     setSavingExploration(true)
     try {
-      const updated = await updateProfile(session.steamId, { exploration_preference: value / 100 })
+      const updated = await updateProfile({ exploration_preference: value / 100 })
       setUserProfile(updated)
     } catch (error) {
       console.error("Failed to save exploration preference:", error)
@@ -127,7 +127,7 @@ export function ProfileTab({ session }: { session: SessionData | null }) {
     if (!session) return
     setSavingTasteRecency(true)
     try {
-      const updated = await updateProfile(session.steamId, {
+      const updated = await updateProfile({
         taste_recency_emphasis: value / 100,
       })
       setUserProfile(updated)
@@ -157,7 +157,7 @@ export function ProfileTab({ session }: { session: SessionData | null }) {
     if (!session) return
     setSavingTaste(true)
     try {
-      const updated = await submitQuestionnaire(session.steamId, questionnaireResponses)
+      const updated = await submitQuestionnaire(questionnaireResponses)
       setUserProfile(updated)
       setEditingQuestionnaire(false)
     } catch (error) {

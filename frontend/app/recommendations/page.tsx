@@ -77,7 +77,7 @@ export default function RecommendationsPage() {
       // Enrich in batches to avoid overwhelming the API
       for (const rec of needsEnrichment) {
         try {
-          await enrichCatalogGame(steamId, rec.game!.id)
+          await enrichCatalogGame(rec.game!.id)
         } catch {
           // Silently fail for individual games
         }
@@ -85,7 +85,7 @@ export default function RecommendationsPage() {
       
       // Refresh recommendations to show updated HLTB data
       try {
-        const updated = await getRecommendations(steamId, 20)
+        const updated = await getRecommendations(20)
         setRecs(updated)
       } catch {
         // Silently fail refresh
@@ -110,7 +110,7 @@ export default function RecommendationsPage() {
       // Enrich in batches
       for (const item of needsEnrichment) {
         try {
-          await enrichCatalogGame(steamId, item.game!.id)
+          await enrichCatalogGame(item.game!.id)
         } catch {
           // Silently fail for individual games
         }
@@ -118,7 +118,7 @@ export default function RecommendationsPage() {
       
       // Refresh discover + wishlist to show updated HLTB data
       try {
-        const [updated, wl] = await Promise.all([getDiscoverRecommendations(steamId, 20), getWishlist(steamId)])
+        const [updated, wl] = await Promise.all([getDiscoverRecommendations(20), getWishlist()])
         const wishlistIds = new Set(wl.map((w) => w.game_id))
         setDiscoverItems(updated.filter((d) => !wishlistIds.has(d.game_id)))
         setWishlist(wl)
@@ -138,12 +138,12 @@ export default function RecommendationsPage() {
 
       // Check if user needs onboarding
       try {
-        const profile = await getProfile(s.steamId)
+        const profile = await getProfile()
         const needsOnboarding = !profile.questionnaire_completed_at
         
         if (needsOnboarding) {
           // Load library for game selection step
-          const library = await getLibrary(s.steamId)
+          const library = await getLibrary()
           setUserGames(library)
           setShowOnboarding(true)
           setLoading(false)
@@ -157,8 +157,8 @@ export default function RecommendationsPage() {
       setLoading(true)
       try {
         const [existing, feedbacks] = await Promise.all([
-          getRecommendations(s.steamId, 20),
-          getFeedbackHistory(s.steamId)
+          getRecommendations(20),
+          getFeedbackHistory()
         ])
         // Build feedback map and filter out dismissed (defense in depth: backend should already filter)
         const map = new Map<number, RecommendationFeedback>()
@@ -182,7 +182,7 @@ export default function RecommendationsPage() {
 
       // Check enrichment status on mount and warn if games are unenriched
       try {
-        const status = await getRefreshStatus(s.steamId)
+        const status = await getRefreshStatus()
         if (!status.running && status.igdb_total > 0 && status.igdb_enriched < status.igdb_total) {
           const missing = status.igdb_total - status.igdb_enriched
           setBanner({
@@ -203,11 +203,11 @@ export default function RecommendationsPage() {
     
     try {
       // Submit questionnaire
-      await submitQuestionnaire(steamId, data.questionnaireResponses)
+      await submitQuestionnaire(data.questionnaireResponses)
       
       // Update taste description if provided
       if (data.tasteDescription.trim()) {
-        await updateProfile(steamId, { taste_description: data.tasteDescription })
+        await updateProfile({ taste_description: data.tasteDescription })
       }
       
       // Mark selected games as favorites
@@ -219,8 +219,8 @@ export default function RecommendationsPage() {
       setLoading(true)
       try {
         const [existing, feedbacks] = await Promise.all([
-          getRecommendations(steamId, 20),
-          getFeedbackHistory(steamId)
+          getRecommendations(20),
+          getFeedbackHistory()
         ])
         const dismissedIds = new Set(feedbacks.filter(f => !f.removed_at && f.feedback_type === "dismiss").map(f => f.game_id))
         const map = new Map<number, RecommendationFeedback>()
@@ -249,7 +249,7 @@ export default function RecommendationsPage() {
   useEffect(() => {
     if ((activeTab !== "discover" && activeTab !== "wishlist") || !steamId) return
     setLoadingDiscover(true)
-    Promise.all([getDiscoverRecommendations(steamId, 20), getWishlist(steamId), getFeedbackHistory(steamId)])
+    Promise.all([getDiscoverRecommendations(20), getWishlist(), getFeedbackHistory()])
       .then(([discover, list, feedbacks]) => {
         const dismissedIds = new Set(feedbacks.filter(f => !f.removed_at && f.feedback_type === "dismiss").map(f => f.game_id))
         const wishlistIds = new Set(list.map((w) => w.game_id))
@@ -282,12 +282,12 @@ export default function RecommendationsPage() {
       .finally(() => setLoadingDiscover(false))
   }, [activeTab, steamId])
 
-  function startPolling(id: string) {
+  function startPolling() {
     if (pollRef.current) clearInterval(pollRef.current)
 
     pollRef.current = setInterval(async () => {
       try {
-        const { running, igdb_enriched, igdb_total } = await getRefreshStatus(id)
+        const { running, igdb_enriched, igdb_total } = await getRefreshStatus()
 
         if (running) {
           if (igdb_enriched < igdb_total) {
@@ -302,7 +302,7 @@ export default function RecommendationsPage() {
         clearInterval(pollRef.current!)
         pollRef.current = null
 
-        const fresh = await getRecommendations(id, 20)
+        const fresh = await getRecommendations(20)
         setRecs(fresh)
         setRefreshing(false)
 
@@ -317,8 +317,8 @@ export default function RecommendationsPage() {
           // All enriched but still no recs → try one more time automatically
           setBanner({ type: "info", message: "Finalising recommendations…" })
           try {
-            await refreshRecommendations(id)
-            startPolling(id)
+            await refreshRecommendations()
+            startPolling()
           } catch {
             setBanner({ type: "warn", message: "Couldn't generate recommendations. Make sure you have unplayed games in your backlog." })
             setRefreshing(false)
@@ -338,8 +338,8 @@ export default function RecommendationsPage() {
       setRefreshing(true)
       setBanner({ type: "info", message: "Refreshing library recommendations…" })
       try {
-        await refreshRecommendations(steamId)
-        startPolling(steamId)
+        await refreshRecommendations()
+        startPolling()
       } catch {
         setRefreshing(false)
         setBanner({ type: "error", message: "Couldn't start. Please try again." })
@@ -352,7 +352,7 @@ export default function RecommendationsPage() {
       setDiscoverRefreshing(true)
       const onWishlistTab = activeTab === "wishlist"
       try {
-        await refreshDiscover(steamId)
+        await refreshDiscover()
         setBanner({
           type: "info",
           message: onWishlistTab
@@ -363,9 +363,9 @@ export default function RecommendationsPage() {
         setTimeout(async () => {
           try {
             const [discover, list, feedbacks] = await Promise.all([
-              getDiscoverRecommendations(steamId, 20),
-              getWishlist(steamId),
-              getFeedbackHistory(steamId),
+              getDiscoverRecommendations(20),
+              getWishlist(),
+              getFeedbackHistory(),
             ])
             const dismissedIds = new Set(
               feedbacks.filter((f) => !f.removed_at && f.feedback_type === "dismiss").map((f) => f.game_id),
@@ -409,7 +409,7 @@ export default function RecommendationsPage() {
     setMoodLoading(true)
     setMoodResult("")
     try {
-      const { response } = await moodSearch(steamId, moodQuery)
+      const { response } = await moodSearch(moodQuery)
       setMoodResult(response)
     } catch {
       setMoodResult("The AI assistant is unavailable right now. Try again in a moment.")
@@ -435,7 +435,6 @@ export default function RecommendationsPage() {
           isOpen={showOnboarding}
           onClose={() => setShowOnboarding(false)}
           onComplete={handleOnboardingComplete}
-          steamId={steamId}
           userGames={userGames}
         />
       )}
@@ -648,8 +647,7 @@ export default function RecommendationsPage() {
                 {recs.map((rec, i) => (
                   <RecommendationCard 
                     key={rec.id} 
-                    rec={rec} 
-                    steamId={steamId} 
+                    rec={rec}  
                     index={i} 
                     fromLibrary={true}
                     initialFeedback={feedbackMap.get(rec.game_id)}
@@ -691,7 +689,6 @@ export default function RecommendationsPage() {
                   <DiscoverCard
                     key={item.game_id}
                     item={item}
-                    steamId={steamId}
                     index={i}
                     isInWishlist={wishlist.some((w) => w.game_id === item.game_id)}
                     initialFeedback={feedbackMap.get(item.game_id)}
@@ -707,7 +704,7 @@ export default function RecommendationsPage() {
                       })
                     }}
                     onWishlistChange={() => {
-                      getWishlist(steamId).then(setWishlist).catch(() => {})
+                      getWishlist().then(setWishlist).catch(() => {})
                     }}
                     onDismiss={(gameId) => {
                       setDiscoverItems((prev) => prev.filter((d) => d.game_id !== gameId))
@@ -740,7 +737,6 @@ export default function RecommendationsPage() {
                   <DiscoverCard
                     key={w.game_id}
                     item={w}
-                    steamId={steamId}
                     index={i}
                     isInWishlist
                     initialFeedback={feedbackMap.get(w.game_id)}
@@ -756,7 +752,7 @@ export default function RecommendationsPage() {
                       })
                     }}
                     onWishlistChange={() => {
-                      getWishlist(steamId).then(setWishlist).catch(() => {})
+                      getWishlist().then(setWishlist).catch(() => {})
                     }}
                   />
                 ))}

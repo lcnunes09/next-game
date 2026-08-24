@@ -4,11 +4,8 @@ import { useState, useEffect } from "react"
 import { getFeedbackStats, type FeedbackStats } from "@/lib/api"
 import { ThumbsUp, ThumbsDown, Clock } from "lucide-react"
 
-interface LearnedPreferencesTabProps {
-  steamId: string
-}
 
-export default function LearnedPreferencesTab({ steamId }: LearnedPreferencesTabProps) {
+export default function LearnedPreferencesTab() {
   const [stats, setStats] = useState<FeedbackStats | null>(null)
   const [loading, setLoading] = useState(true)
 
@@ -16,7 +13,7 @@ export default function LearnedPreferencesTab({ steamId }: LearnedPreferencesTab
     const loadStats = async () => {
       setLoading(true)
       try {
-        const data = await getFeedbackStats(steamId)
+        const data = await getFeedbackStats()
         setStats(data)
       } catch (err) {
         console.error("Failed to load feedback stats:", err)
@@ -25,7 +22,7 @@ export default function LearnedPreferencesTab({ steamId }: LearnedPreferencesTab
       }
     }
     loadStats()
-  }, [steamId])
+  }, [])
 
   if (loading) {
     return <div className="text-center text-text-secondary py-8">Loading preferences...</div>

@@ -40,39 +40,37 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
 
 // ── Library ───────────────────────────────────────────────────────────────────
 
-export function getLibrary(steamId: string, opts: { includeHidden?: boolean; limit?: number } = {}): Promise<UserGame[]> {
+export function getLibrary(opts: { includeHidden?: boolean; limit?: number } = {}): Promise<UserGame[]> {
   const params = new URLSearchParams()
   if (opts.includeHidden) params.set("include_hidden", "true")
   if (opts.limit) params.set("limit", String(opts.limit))
   const qs = params.toString()
-  return apiFetch<UserGame[]>(`/api/library/${steamId}${qs ? `?${qs}` : ""}`)
+  return apiFetch<UserGame[]>(`/api/library${qs ? `?${qs}` : ""}`)
 }
 
-export function getHiddenGames(steamId: string): Promise<UserGame[]> {
-  return apiFetch<UserGame[]>(`/api/library/${steamId}/hidden`)
+export function getHiddenGames(): Promise<UserGame[]> {
+  return apiFetch<UserGame[]>(`/api/library/hidden`)
 }
 
-export function getUserGame(steamId: string, appId: number): Promise<UserGame> {
-  return apiFetch<UserGame>(`/api/library/${steamId}/game/${appId}`)
+export function getUserGame(appId: number): Promise<UserGame> {
+  return apiFetch<UserGame>(`/api/library/game/${appId}`)
 }
 
 export function updateUserGame(
-  steamId: string,
-  appId: number,
+    appId: number,
   data: { status?: string; personal_rating?: number; notes?: string; hidden?: boolean; is_favorite?: boolean }
 ): Promise<UserGame> {
-  return apiFetch<UserGame>(`/api/library/${steamId}/game/${appId}`, {
+  return apiFetch<UserGame>(`/api/library/game/${appId}`, {
     method: "PATCH",
     body: JSON.stringify(data),
   })
 }
 
 export function triggerSync(
-  steamId: string,
-  opts?: { force?: boolean }
+    opts?: { force?: boolean }
 ): Promise<{ status: string }> {
   const q = opts?.force ? "?force=true" : ""
-  return apiFetch<{ status: string }>(`/api/library/${steamId}/sync${q}`, { method: "POST" })
+  return apiFetch<{ status: string }>(`/api/library/sync${q}`, { method: "POST" })
 }
 
 export interface SyncStatus {
@@ -84,72 +82,72 @@ export interface SyncStatus {
   error?: string
 }
 
-export function getSyncStatus(steamId: string): Promise<SyncStatus> {
-  return apiFetch<SyncStatus>(`/api/library/${steamId}/sync-status`)
+export function getSyncStatus(): Promise<SyncStatus> {
+  return apiFetch<SyncStatus>(`/api/library/sync-status`)
 }
 
-export function recalculateStatuses(steamId: string): Promise<{ updated: number; total: number }> {
+export function recalculateStatuses(): Promise<{ updated: number; total: number }> {
   return apiFetch<{ updated: number; total: number }>(
-    `/api/library/${steamId}/recalculate-statuses`,
+    `/api/library/recalculate-statuses`,
     { method: "POST" }
   )
 }
 
 // ── Stats ─────────────────────────────────────────────────────────────────────
 
-export function getStats(steamId: string): Promise<LibraryStats> {
-  return apiFetch<LibraryStats>(`/api/stats/${steamId}`)
+export function getStats(): Promise<LibraryStats> {
+  return apiFetch<LibraryStats>(`/api/stats`)
 }
 
 // ── Users ─────────────────────────────────────────────────────────────────────
 
-export function deleteAccount(steamId: string): Promise<void> {
-  return apiFetch<void>(`/api/users/${steamId}`, { method: "DELETE" })
+export function deleteAccount(): Promise<void> {
+  return apiFetch<void>(`/api/users`, { method: "DELETE" })
 }
 
 // ── Recommendations ───────────────────────────────────────────────────────────
 
-export function getRecommendations(steamId: string, limit = 20): Promise<Recommendation[]> {
-  return apiFetch<Recommendation[]>(`/api/recommendations/${steamId}?limit=${limit}`)
+export function getRecommendations(limit = 20): Promise<Recommendation[]> {
+  return apiFetch<Recommendation[]>(`/api/recommendations?limit=${limit}`)
 }
 
 // ── Discover (recommendations outside library) ─────────────────────────────────
 
-export function getDiscoverRecommendations(steamId: string, limit = 20): Promise<DiscoverItem[]> {
-  return apiFetch<DiscoverItem[]>(`/api/recommendations/${steamId}/discover?limit=${limit}`)
+export function getDiscoverRecommendations(limit = 20): Promise<DiscoverItem[]> {
+  return apiFetch<DiscoverItem[]>(`/api/recommendations/discover?limit=${limit}`)
 }
 
-export function refreshDiscover(steamId: string): Promise<{ status: string; message: string }> {
+export function refreshDiscover(): Promise<{ status: string; message: string }> {
   return apiFetch<{ status: string; message: string }>(
-    `/api/recommendations/${steamId}/discover/refresh`,
+    `/api/recommendations/discover/refresh`,
     { method: "POST" }
   )
 }
 
-export function getWishlist(steamId: string): Promise<DiscoverItem[]> {
-  return apiFetch<DiscoverItem[]>(`/api/recommendations/${steamId}/discover/wishlist`)
+export function getWishlist(): Promise<DiscoverItem[]> {
+  return apiFetch<DiscoverItem[]>(`/api/recommendations/discover/wishlist`)
 }
 
-export function addToWishlist(steamId: string, gameId: number): Promise<{ status: string; game_id: number }> {
+export function addToWishlist(gameId: number): Promise<{ status: string; game_id: number }> {
   return apiFetch<{ status: string; game_id: number }>(
-    `/api/recommendations/${steamId}/discover/wishlist/${gameId}`,
+    `/api/recommendations/discover/wishlist/${gameId}`,
     { method: "POST" }
   )
 }
 
-export function removeFromWishlist(steamId: string, gameId: number): Promise<{ status: string; game_id: number }> {
+export function removeFromWishlist(gameId: number): Promise<{ status: string; game_id: number }> {
   return apiFetch<{ status: string; game_id: number }>(
-    `/api/recommendations/${steamId}/discover/wishlist/${gameId}`,
+    `/api/recommendations/discover/wishlist/${gameId}`,
     { method: "DELETE" }
   )
 }
 
-export function refreshRecommendations(steamId: string): Promise<{ status: string }> {
-  return apiFetch<{ status: string }>(`/api/recommendations/${steamId}/refresh`, { method: "POST" })
+export function refreshRecommendations(): Promise<{ status: string }> {
+  return apiFetch<{ status: string }>(`/api/recommendations/refresh`, { method: "POST" })
 }
 
-export function getRefreshStatus(steamId: string): Promise<{ running: boolean; igdb_enriched: number; igdb_total: number }> {
-  return apiFetch<{ running: boolean; igdb_enriched: number; igdb_total: number }>(`/api/recommendations/${steamId}/refresh-status`)
+export function getRefreshStatus(): Promise<{ running: boolean; igdb_enriched: number; igdb_total: number }> {
+  return apiFetch<{ running: boolean; igdb_enriched: number; igdb_total: number }>(`/api/recommendations/refresh-status`)
 }
 
 export interface EmbeddingStats {
@@ -165,43 +163,40 @@ export interface EmbeddingStats {
   }
 }
 
-export function getEmbeddingStats(steamId: string): Promise<EmbeddingStats> {
-  return apiFetch<EmbeddingStats>(`/api/recommendations/${steamId}/embedding-stats`)
+export function getEmbeddingStats(): Promise<EmbeddingStats> {
+  return apiFetch<EmbeddingStats>(`/api/recommendations/embedding-stats`)
 }
 
 export function getExplanation(
-  steamId: string,
-  appId: number,
+    appId: number,
   forceRefresh = false
 ): Promise<{ explanation: string; steam_appid: number }> {
-  const url = `/api/recommendations/${steamId}/${appId}/explanation${forceRefresh ? "?refresh=1" : ""}`
+  const url = `/api/recommendations/${appId}/explanation${forceRefresh ? "?refresh=1" : ""}`
   return apiFetch(url)
 }
 
 export function getDiscoverExplanation(
-  steamId: string,
-  gameId: number,
+    gameId: number,
   forceRefresh = false
 ): Promise<{ explanation: string; game_id: number }> {
-  const url = `/api/recommendations/${steamId}/discover/explanation/${gameId}${forceRefresh ? "?refresh=1" : ""}`
+  const url = `/api/recommendations/discover/explanation/${gameId}${forceRefresh ? "?refresh=1" : ""}`
   return apiFetch(url)
 }
 
 // ── LLM ───────────────────────────────────────────────────────────────────────
 
 export function sendChat(
-  steamId: string,
-  message: string,
+    message: string,
   context_game_ids?: number[]
 ): Promise<{ response: string }> {
-  return apiFetch(`/api/llm/${steamId}/chat`, {
+  return apiFetch(`/api/llm/chat`, {
     method: "POST",
     body: JSON.stringify({ message, context_game_ids }),
   })
 }
 
-export function moodSearch(steamId: string, query: string): Promise<{ response: string }> {
-  return apiFetch(`/api/llm/${steamId}/mood`, {
+export function moodSearch(query: string): Promise<{ response: string }> {
+  return apiFetch(`/api/llm/mood`, {
     method: "POST",
     body: JSON.stringify({ message: query }),
   })
@@ -217,22 +212,21 @@ export interface RemoteChatSession {
   updated_at: string
 }
 
-export function loadChatSessions(steamId: string): Promise<RemoteChatSession[]> {
-  return apiFetch<RemoteChatSession[]>(`/api/chats/${steamId}`)
+export function loadChatSessions(): Promise<RemoteChatSession[]> {
+  return apiFetch<RemoteChatSession[]>(`/api/chats`)
 }
 
 export function saveChatSession(
-  steamId: string,
-  session: { id: string; title: string; messages: Array<{ role: string; content: string }> }
+    session: { id: string; title: string; messages: Array<{ role: string; content: string }> }
 ): Promise<RemoteChatSession> {
-  return apiFetch<RemoteChatSession>(`/api/chats/${steamId}/${session.id}`, {
+  return apiFetch<RemoteChatSession>(`/api/chats/${session.id}`, {
     method: "PUT",
     body: JSON.stringify(session),
   })
 }
 
-export function deleteChatSession(steamId: string, sessionId: string): Promise<void> {
-  return apiFetch<void>(`/api/chats/${steamId}/${sessionId}`, { method: "DELETE" })
+export function deleteChatSession(sessionId: string): Promise<void> {
+  return apiFetch<void>(`/api/chats/${sessionId}`, { method: "DELETE" })
 }
 
 // ── Dataset ───────────────────────────────────────────────────────────────────
@@ -295,14 +289,14 @@ export const getDatasetStats = (): Promise<DatasetStats> =>
 export const getModelStatus = (): Promise<ModelStatus> =>
   apiFetch("/api/dataset/model-status")
 
-export const pullLibraryReviews = (steamId: string, force = false): Promise<DatasetPullStatus> =>
-  apiFetch(`/api/dataset/${steamId}/pull-library?force=${force}`, { method: "POST" })
+export const pullLibraryReviews = (force = false): Promise<DatasetPullStatus> =>
+  apiFetch(`/api/dataset/pull-library?force=${force}`, { method: "POST" })
 
-export const cancelPullLibrary = (steamId: string): Promise<{ status: string }> =>
-  apiFetch(`/api/dataset/${steamId}/cancel-pull`, { method: "POST" })
+export const cancelPullLibrary = (): Promise<{ status: string }> =>
+  apiFetch(`/api/dataset/cancel-pull`, { method: "POST" })
 
-export const getPullStatus = (steamId: string): Promise<DatasetPullStatus> =>
-  apiFetch(`/api/dataset/${steamId}/pull-status`)
+export const getPullStatus = (): Promise<DatasetPullStatus> =>
+  apiFetch(`/api/dataset/pull-status`)
 
 export const expandDataset = (limit = 100): Promise<{ status: string }> =>
   apiFetch(`/api/dataset/expand?limit=${limit}`, { method: "POST" })
@@ -371,19 +365,18 @@ export const cancelMasterDbIngestion = (): Promise<{ status: string; message: st
 // ── Catalog ───────────────────────────────────────────────────────────────────
 
 export const getCatalogGames = (
-  steamId: string, 
-  opts: { search?: string; limit?: number; offset?: number } = {}
+    opts: { search?: string; limit?: number; offset?: number } = {}
 ): Promise<UserGame[]> => {
   const params = new URLSearchParams()
   if (opts.search) params.set("search", opts.search)
   if (opts.limit) params.set("limit", String(opts.limit))
   if (opts.offset) params.set("offset", String(opts.offset))
   const qs = params.toString()
-  return apiFetch<UserGame[]>(`/api/catalog/${steamId}${qs ? `?${qs}` : ""}`)
+  return apiFetch<UserGame[]>(`/api/catalog${qs ? `?${qs}` : ""}`)
 }
 
-export const enrichCatalogGame = (steamId: string, gameId: number): Promise<{ status: string; game_id: number }> => {
-  return apiFetch(`/api/catalog/${steamId}/enrich/${gameId}`, { method: "POST" })
+export const enrichCatalogGame = (gameId: number): Promise<{ status: string; game_id: number }> => {
+  return apiFetch(`/api/catalog/enrich/${gameId}`, { method: "POST" })
 }
 
 // ── Profile & Reviews (Phase 1) ───────────────────────────────────────────────
@@ -426,19 +419,18 @@ export interface UserGameFeedback {
   created_at: string
 }
 
-export const getProfile = (steamId: string): Promise<UserProfile> =>
-  apiFetch(`/api/profile/${steamId}`)
+export const getProfile = (): Promise<UserProfile> =>
+  apiFetch(`/api/profile`)
 
 export const updateProfile = (
-  steamId: string,
-  data: {
+    data: {
     questionnaire_responses?: string
     taste_description?: string
     exploration_preference?: number
     taste_recency_emphasis?: number
   }
 ): Promise<UserProfile> =>
-  apiFetch(`/api/profile/${steamId}`, {
+  apiFetch(`/api/profile`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
@@ -456,42 +448,42 @@ export interface QuestionnaireQuestion {
 export const getQuestionnaire = (): Promise<{ questions: QuestionnaireQuestion[] }> =>
   apiFetch("/api/profile/questionnaire")
 
-export const submitQuestionnaire = (steamId: string, responses: Record<string, string | number | string[]>): Promise<UserProfile> =>
-  apiFetch(`/api/profile/${steamId}/questionnaire`, {
+export const submitQuestionnaire = (responses: Record<string, string | number | string[]>): Promise<UserProfile> =>
+  apiFetch(`/api/profile/questionnaire`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(responses),
   })
 
-export const submitFeedback = (steamId: string, gameId: number, feedbackType: string): Promise<UserGameFeedback> =>
-  apiFetch(`/api/profile/${steamId}/feedback`, {
+export const submitFeedback = (gameId: number, feedbackType: string): Promise<UserGameFeedback> =>
+  apiFetch(`/api/profile/feedback`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ game_id: gameId, feedback_type: feedbackType }),
   })
 
-export const getUserReviews = (steamId: string): Promise<UserReview[]> =>
-  apiFetch(`/api/reviews/${steamId}`)
+export const getUserReviews = (): Promise<UserReview[]> =>
+  apiFetch(`/api/reviews`)
 
-export const getReviewForGame = (steamId: string, gameId: number): Promise<UserReview> =>
-  apiFetch(`/api/reviews/${steamId}/game/${gameId}`)
+export const getReviewForGame = (gameId: number): Promise<UserReview> =>
+  apiFetch(`/api/reviews/game/${gameId}`)
 
-export const createReview = (steamId: string, data: { game_id: number; review_text: string; rating?: number; would_recommend?: boolean }): Promise<UserReview> =>
-  apiFetch(`/api/reviews/${steamId}`, {
+export const createReview = (data: { game_id: number; review_text: string; rating?: number; would_recommend?: boolean }): Promise<UserReview> =>
+  apiFetch(`/api/reviews`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
   })
 
-export const updateReview = (steamId: string, gameId: number, data: { review_text?: string; rating?: number; would_recommend?: boolean }): Promise<UserReview> =>
-  apiFetch(`/api/reviews/${steamId}/game/${gameId}`, {
+export const updateReview = (gameId: number, data: { review_text?: string; rating?: number; would_recommend?: boolean }): Promise<UserReview> =>
+  apiFetch(`/api/reviews/game/${gameId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
   })
 
-export const deleteReview = (steamId: string, gameId: number): Promise<{ status: string; game_id: number }> =>
-  apiFetch(`/api/reviews/${steamId}/game/${gameId}`, { method: "DELETE" })
+export const deleteReview = (gameId: number): Promise<{ status: string; game_id: number }> =>
+  apiFetch(`/api/reviews/game/${gameId}`, { method: "DELETE" })
 
 
 // --- Recommendation Feedback (Phase 0A-v2) ---
@@ -507,13 +499,12 @@ export interface FeedbackStats {
 }
 
 export const giveFeedback = (
-  steamId: string,
-  gameId: number,
+    gameId: number,
   feedbackType: "like" | "dislike" | "dismiss",
   recommendationId?: number,
   rankPosition?: number
 ): Promise<RecommendationFeedback> =>
-  apiFetch(`/api/recommendations/${steamId}/feedback`, {
+  apiFetch(`/api/recommendations/feedback`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -524,20 +515,19 @@ export const giveFeedback = (
     }),
   })
 
-export const removeFeedback = (steamId: string, gameId: number): Promise<void> =>
-  apiFetch(`/api/recommendations/${steamId}/feedback/${gameId}`, { method: "DELETE" })
+export const removeFeedback = (gameId: number): Promise<void> =>
+  apiFetch(`/api/recommendations/feedback/${gameId}`, { method: "DELETE" })
 
 export const getFeedbackHistory = (
-  steamId: string,
-  type?: "like" | "dislike",
+    type?: "like" | "dislike",
   includeRemoved: boolean = false
 ): Promise<RecommendationFeedback[]> => {
   const params = new URLSearchParams()
   if (type) params.set("type", type)
   if (includeRemoved) params.set("include_removed", "true")
   const query = params.toString() ? `?${params.toString()}` : ""
-  return apiFetch(`/api/recommendations/${steamId}/feedback${query}`)
+  return apiFetch(`/api/recommendations/feedback${query}`)
 }
 
-export const getFeedbackStats = (steamId: string): Promise<FeedbackStats> =>
-  apiFetch(`/api/recommendations/${steamId}/feedback/stats`)
+export const getFeedbackStats = (): Promise<FeedbackStats> =>
+  apiFetch(`/api/recommendations/feedback/stats`)

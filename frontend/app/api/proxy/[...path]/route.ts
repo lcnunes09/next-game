@@ -29,6 +29,11 @@ async function proxy(request: NextRequest, { params }: { params: Promise<{ path:
   const headers = new Headers()
   headers.set("Authorization", `Bearer ${getApiSecretKey()}`)
   headers.set("Content-Type", "application/json")
+  // Identity comes from the signed session, never from the path the browser
+  // asked for — otherwise any client could request someone else's library and
+  // this proxy would attach the API secret to it.
+  headers.set("X-NextGame-Platform", "steam")
+  headers.set("X-NextGame-Platform-User-Id", session.steamId)
 
   const body =
     request.method !== "GET" && request.method !== "HEAD"

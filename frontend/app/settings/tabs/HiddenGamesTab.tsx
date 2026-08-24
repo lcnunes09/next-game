@@ -18,7 +18,7 @@ export function HiddenGamesTab({ session }: { session: SessionData | null }) {
 
   useEffect(() => {
     if (!session?.steamId) return
-    getHiddenGames(session.steamId)
+    getHiddenGames()
       .then(setHiddenGames)
       .catch(() => {})
       .finally(() => setLoadingHidden(false))
@@ -26,7 +26,7 @@ export function HiddenGamesTab({ session }: { session: SessionData | null }) {
 
   async function handleUnhide(appId: number) {
     if (!session) return
-    await updateUserGame(session.steamId, appId, { hidden: false })
+    await updateUserGame(appId, { hidden: false })
     setHiddenGames((prev) => prev.filter((g) => g.game.steam_appid !== appId))
   }
 
