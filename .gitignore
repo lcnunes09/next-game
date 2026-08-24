@@ -87,3 +87,8 @@ node_modules/
 # ─────────────────────────────────────────────────────────────
 *.tar.gz
 *.zip
+
+# Phase-00 Xbox spike — local measurement tooling, deliberately untracked.
+# tokens.json grants access to a Microsoft account, and steam_games.json is an
+# export of the owner's library, so the whole folder stays out of git.
+scripts/xbox-spike/
