@@ -6,7 +6,7 @@ recommender learns from them, and nothing errors. So the cases that matter most
 here are the ones that must be *refused*.
 """
 from services import igdb_match
-from services.igdb_match import MIN_CONFIDENCE, best_match, normalise, search_term, similarity
+from services.igdb_match import EXACT, MIN_CONFIDENCE, best_match, normalise, search_term, similarity
 
 
 def _candidate(name: str, year: int | None = None) -> dict:
@@ -33,6 +33,17 @@ def test_accents_are_folded():
 def test_edition_noise_is_dropped():
     assert normalise("Forza Horizon 5 Premium Edition") == "forza horizon 5"
     assert normalise("The Witcher 3 Game of the Year Edition") == "witcher 3"
+
+
+def test_psns_trophy_list_suffix_is_dropped():
+    """
+    Confirmed on a real account: PSN lists a game's own trophy list as a
+    separate catalog entry named "<Game> Trophy Set" — not a real second
+    product, and without this the internal title_stats<->trophy_titles join
+    in psn.fetch_library() never connects the two, leaving one entry with
+    playtime and no trophies and a second with trophies and no playtime.
+    """
+    assert normalise("Risk of Rain 2 Trophy Set") == normalise("Risk of Rain 2")
 
 
 def test_a_title_that_is_only_an_article_survives():
@@ -115,3 +126,77 @@ def test_search_term_keeps_punctuation_igdb_tolerates():
 
 def test_search_term_removes_quotes_that_would_break_the_query():
     assert '"' not in search_term('Some "Quoted" Game')
+
+
+# ── Trailing platform-name noise ────────────────────────────────────────────
+# Verified live: IGDB returns 0 candidates for "It Takes Two PS4 & PS5" while
+# "It Takes Two" alone finds it — the same failure mode as trademark symbols,
+# just a different source (a PSN cross-buy suffix, not a symbol).
+
+def test_a_psn_cross_buy_suffix_is_stripped_from_the_search_term():
+    assert search_term("It Takes Two  PS4™ & PS5™") == "It Takes Two"
+
+
+def test_a_bracketed_platform_suffix_is_stripped_too():
+    assert search_term("God of War Ragnarök (PS5)") == "God of War Ragnarök"
+
+
+def test_a_leading_platform_word_that_is_part_of_the_real_title_survives():
+    """The regression this guards against: a naive strip-anywhere rule would
+    eat "PC" from a title that legitimately starts with it."""
+    assert search_term("PC Building Simulator") == "PC Building Simulator"
+    assert normalise("PC Building Simulator") == "pc building simulator"
+
+
+def test_the_suffix_strip_also_applies_to_normalise():
+    assert normalise("It Takes Two  PS4™ & PS5™") == normalise("It Takes Two")
+
+
+def test_stripping_the_suffix_turns_a_fuzzy_match_into_an_exact_one():
+    """0.9 before this fix — comfortably over MIN_CONFIDENCE, but a guessed
+    match rather than a confident one."""
+    assert similarity("It Takes Two  PS4™ & PS5™", "It Takes Two") == EXACT
+
+
+def test_a_platform_name_that_is_the_whole_title_does_not_normalise_to_nothing():
+    """Defensive: no real game is literally titled "PS5", but the fallback
+    that keeps normalise() from ever returning an empty string is tested
+    elsewhere for articles — this is the platform-suffix path's version."""
+    assert search_term("PS5") == "PS5"
+
+
+# ── Cover image extraction ──────────────────────────────────────────────────
+# Shared between catalog ingestion and library enrichment. The enrichment path
+# (Xbox/PlayStation titles matched by name) never extracted this before — a
+# confidently-matched non-Steam game could sit with no cover at all even
+# though IGDB had one, because nothing ever asked for it.
+
+class TestCoverImageUrl:
+    def test_a_dict_shaped_cover_upgrades_thumb_to_cover_big(self):
+        from services.igdb_match import cover_image_url
+
+        cover = {"url": "//images.igdb.com/igdb/image/upload/t_thumb/abc123.jpg"}
+        assert cover_image_url(cover) == "https://images.igdb.com/igdb/image/upload/t_cover_big/abc123.jpg"
+
+    def test_a_protocol_relative_url_gets_https_added(self):
+        from services.igdb_match import cover_image_url
+
+        cover = {"url": "//images.igdb.com/igdb/image/upload/t_cover_big/xyz.jpg"}
+        assert cover_image_url(cover).startswith("https://")
+
+    def test_an_id_only_cover_resolves_through_the_map(self):
+        from services.igdb_match import cover_image_url
+
+        assert cover_image_url(42, cover_map={42: "abc123"}) == \
+            "https://images.igdb.com/igdb/image/upload/t_cover_big/abc123.jpg"
+
+    def test_an_id_only_cover_with_no_map_entry_is_none(self):
+        from services.igdb_match import cover_image_url
+
+        assert cover_image_url(42, cover_map={}) is None
+
+    def test_no_cover_is_none_not_an_error(self):
+        from services.igdb_match import cover_image_url
+
+        assert cover_image_url(None) is None
+        assert cover_image_url({}) is None

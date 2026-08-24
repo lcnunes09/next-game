@@ -12,13 +12,13 @@ from sqlalchemy import func, select
 
 from config import get_settings
 from models import Game
+from services.igdb_match import cover_image_url
 
 logger = logging.getLogger(__name__)
 
 # IGDB rate limit: 4 requests/sec — we throttle between batches
 BATCH_SIZE = 500
 STEAM_EXTERNAL_CATEGORY = 1  # IGDB external_games category for Steam
-IGDB_COVER_URL_TEMPLATE = "https://images.igdb.com/igdb/image/upload/t_cover_big/{image_id}.jpg"
 
 
 def _extract_steam_appid(igdb_game: dict) -> Optional[int]:
@@ -54,16 +54,7 @@ def _parse_catalog_game(igdb_game: dict, cover_map: Optional[dict] = None) -> di
     if release_ts:
         release_year = datetime.fromtimestamp(release_ts, tz=timezone.utc).year
 
-    header_image = None
-    cover = igdb_game.get("cover")
-    if isinstance(cover, dict) and cover.get("url"):
-        url = cover["url"] if cover["url"].startswith("http") else f"https:{cover['url']}"
-        # Replace t_thumb with t_cover_big for better quality (264x352 vs 90x128)
-        header_image = url.replace("/t_thumb/", "/t_cover_big/")
-    elif isinstance(cover, int) and cover_map and cover in cover_map:
-        image_id = cover_map.get(cover)
-        if image_id:
-            header_image = IGDB_COVER_URL_TEMPLATE.format(image_id=image_id)
+    header_image = cover_image_url(igdb_game.get("cover"), cover_map)
 
     # Extract age ratings (to filter adult content)
     age_ratings = []
