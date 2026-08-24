@@ -7,7 +7,7 @@ from pytest_bdd import given, when, then, scenarios, parsers
 from httpx import Client
 from datetime import datetime, timezone
 
-from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
+from tests.conftest import DEFAULT_STEAM_ID, UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
 
 scenarios("../features/recommendations.feature")
 
@@ -21,8 +21,10 @@ def context():
 
 @given(parsers.parse('a user with steam_id "{steam_id}" exists in the system'))
 def user_exists(steam_id, db, context):
-    context["user"] = make_user(db, steam_id=steam_id)
-    context["steam_id"] = steam_id
+    # The id in the feature file is descriptive only: identity now comes from
+    # the session headers the client fixture sends, not from the URL.
+    context["user"] = make_user(db, steam_id=DEFAULT_STEAM_ID)
+    context["steam_id"] = DEFAULT_STEAM_ID
 
 
 @given(parsers.parse("the user has a stored recommendation for steam_appid {appid:d} with score {score:f}"))
@@ -60,17 +62,17 @@ def recommendation_has_explanation(appid, text, db, context):
 
 @when(parsers.parse('I request recommendations for steam_id "{steam_id}"'))
 def request_recommendations(steam_id, sync_client: Client, context):
-    context["response"] = sync_client.get(f"/api/recommendations/{steam_id}")
+    context["response"] = sync_client.get(f"/api/recommendations")
 
 
 @when("I request recommendations for an unknown steam user")
 def request_recommendations_unknown_user(sync_client: Client, context):
-    context["response"] = sync_client.get(f"/api/recommendations/{UNKNOWN_STEAM_ID}")
+    context["response"] = sync_client.get(f"/api/recommendations")
 
 
 @when(parsers.parse('I request an explanation for steam_appid {appid:d} for steam_id "{steam_id}"'))
 def request_explanation(appid, steam_id, sync_client: Client, context):
-    context["response"] = sync_client.get(f"/api/recommendations/{steam_id}/{appid}/explanation")
+    context["response"] = sync_client.get(f"/api/recommendations/{appid}/explanation")
 
 
 # ── Then steps ────────────────────────────────────────────────────────────────

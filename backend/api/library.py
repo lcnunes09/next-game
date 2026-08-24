@@ -7,11 +7,11 @@ from sqlalchemy.orm import Session, joinedload
 from typing import Optional
 
 from database import get_db
+from api.deps import current_user, current_steam_id
 import platforms
 from services import sync_state
 from models import User, UserGame, Game
 from schemas import UserGameRead, UserGameUpdate, VALID_STATUSES
-from api.steam import get_or_create_user_for_session
 from services.library_rollup import compute_auto_status
 
 router = APIRouter()
@@ -19,14 +19,6 @@ logger = logging.getLogger(__name__)
 
 def _ensure_aware_utc(dt: datetime) -> datetime:
     return sync_state.ensure_aware_utc(dt)
-
-
-def get_user_or_404(steam_id: str, db: Session) -> User:
-    """Resolve the Steam user for library routes.
-
-    Creates a minimal User row if none exists yet (session authenticated before first sync).
-    """
-    return get_or_create_user_for_session(db, steam_id)
 
 
 def _base_library_query(user: User, db: Session, include_hidden: bool = False):
@@ -40,22 +32,20 @@ def _base_library_query(user: User, db: Session, include_hidden: bool = False):
     return q
 
 
-@router.get("/{steam_id}", response_model=list[UserGameRead])
+@router.get("", response_model=list[UserGameRead])
 def get_library(
-    steam_id: str,
+    user: User = Depends(current_user),
     include_hidden: bool = False,
     limit: int = Query(500, le=500),
     offset: int = 0,
     db: Session = Depends(get_db),
 ):
-    user = get_user_or_404(steam_id, db)
     query = _base_library_query(user, db, include_hidden)
     return query.offset(offset).limit(limit).all()
 
 
-@router.get("/{steam_id}/hidden", response_model=list[UserGameRead])
-def get_hidden_games(steam_id: str, db: Session = Depends(get_db)):
-    user = get_user_or_404(steam_id, db)
+@router.get("/hidden", response_model=list[UserGameRead])
+def get_hidden_games(user: User = Depends(current_user), db: Session = Depends(get_db)):
     return (
         db.query(UserGame)
         .options(joinedload(UserGame.game))
@@ -65,9 +55,8 @@ def get_hidden_games(steam_id: str, db: Session = Depends(get_db)):
     )
 
 
-@router.get("/{steam_id}/game/{steam_appid}", response_model=UserGameRead)
-def get_user_game(steam_id: str, steam_appid: int, db: Session = Depends(get_db)):
-    user = get_user_or_404(steam_id, db)
+@router.get("/game/{steam_appid}", response_model=UserGameRead)
+def get_user_game(steam_appid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     ug = (
         db.query(UserGame)
         .options(joinedload(UserGame.game))
@@ -80,14 +69,13 @@ def get_user_game(steam_id: str, steam_appid: int, db: Session = Depends(get_db)
     return ug
 
 
-@router.patch("/{steam_id}/game/{steam_appid}", response_model=UserGameRead)
+@router.patch("/game/{steam_appid}", response_model=UserGameRead)
 def update_user_game(
-    steam_id: str,
     steam_appid: int,
     update: UserGameUpdate,
+    user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    user = get_user_or_404(steam_id, db)
     ug = (
         db.query(UserGame)
         .options(joinedload(UserGame.game))
@@ -123,13 +111,12 @@ def update_user_game(
     return ug
 
 
-@router.post("/{steam_id}/recalculate-statuses")
-def recalculate_statuses(steam_id: str, db: Session = Depends(get_db)):
+@router.post("/recalculate-statuses")
+def recalculate_statuses(user: User = Depends(current_user), db: Session = Depends(get_db)):
     """
     Re-apply the auto-status logic to all non-locked user_games using existing
     playtime/achievement data — no Steam API calls required.
     """
-    user = get_user_or_404(steam_id, db)
 
     games = (
         db.query(UserGame)
@@ -154,13 +141,13 @@ def recalculate_statuses(steam_id: str, db: Session = Depends(get_db)):
     db.commit()
 
     from api.stats import _invalidate
-    _invalidate(steam_id)
+    _invalidate(user.id)
 
     return {"updated": updated, "total": len(games)}
 
 
-@router.get("/{steam_id}/sync-status")
-def get_sync_status(steam_id: str, db: Session = Depends(get_db)):
+@router.get("/sync-status")
+def get_sync_status(steam_id: str = Depends(current_steam_id), db: Session = Depends(get_db)):
     user = db.query(User).filter(User.steam_id == steam_id).first()
     if not user:
         return {"status": "not_started"}
@@ -191,10 +178,10 @@ def get_sync_status(steam_id: str, db: Session = Depends(get_db)):
     return {"status": "complete", "last_sync_at": last_sync, "game_count": game_count}
 
 
-@router.post("/{steam_id}/sync", status_code=202)
+@router.post("/sync", status_code=202)
 async def trigger_sync(
-    steam_id: str,
     background_tasks: BackgroundTasks,
+    steam_id: str = Depends(current_steam_id),
     db: Session = Depends(get_db),
     force: bool = Query(False, description="Bypass 5-minute cooldown (manual Sync)"),
 ):
@@ -318,7 +305,7 @@ async def _sync_library_bg(steam_id: str) -> None:
 
         # Bust the stats cache so the next page load reflects fresh data
         from api.stats import _invalidate
-        _invalidate(steam_id)
+        _invalidate(user.id)
 
         try:
             await _enrich_batch(db)

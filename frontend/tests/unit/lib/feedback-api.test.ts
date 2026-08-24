@@ -12,7 +12,6 @@ import {
   postRecommendationsFeedback,
 } from "../../mocks/msw-handlers"
 
-const STEAM_ID = "12345"
 const server = setupServer()
 
 beforeAll(() => server.listen())
@@ -22,7 +21,7 @@ afterAll(() => server.close())
 describe("giveFeedback", () => {
   it("should send like feedback", async () => {
     server.use(
-      postRecommendationsFeedback(STEAM_ID, async ({ request }) => {
+      postRecommendationsFeedback(async ({ request }) => {
         const body = await request.json()
         expect(body).toEqual({
           game_id: 100,
@@ -40,14 +39,14 @@ describe("giveFeedback", () => {
       })
     )
 
-    const result = await giveFeedback(STEAM_ID, 100, "like", 5, 0)
+    const result = await giveFeedback(100, "like", 5, 0)
     expect(result.feedback_type).toBe("like")
     expect(result.game_id).toBe(100)
   })
 
   it("should send dislike feedback", async () => {
     server.use(
-      postRecommendationsFeedback(STEAM_ID, async ({ request }) => {
+      postRecommendationsFeedback(async ({ request }) => {
         const body = await request.json()
         expect(body).toEqual({
           game_id: 200,
@@ -65,7 +64,7 @@ describe("giveFeedback", () => {
       })
     )
 
-    const result = await giveFeedback(STEAM_ID, 200, "dislike")
+    const result = await giveFeedback(200, "dislike")
     expect(result.feedback_type).toBe("dislike")
   })
 })
@@ -73,19 +72,19 @@ describe("giveFeedback", () => {
 describe("removeFeedback", () => {
   it("should remove feedback", async () => {
     server.use(
-      deleteRecommendationsFeedback(STEAM_ID, 100, () => {
+      deleteRecommendationsFeedback(100, () => {
         return new HttpResponse(null, { status: 204 })
       })
     )
 
-    await expect(removeFeedback(STEAM_ID, 100)).resolves.toBeUndefined()
+    await expect(removeFeedback(100)).resolves.toBeUndefined()
   })
 })
 
 describe("getFeedbackHistory", () => {
   it("should fetch all feedback", async () => {
     server.use(
-      getRecommendationsFeedback(STEAM_ID, () => {
+      getRecommendationsFeedback(() => {
         return HttpResponse.json([
           {
             id: 1,
@@ -105,7 +104,7 @@ describe("getFeedbackHistory", () => {
       })
     )
 
-    const result = await getFeedbackHistory(STEAM_ID)
+    const result = await getFeedbackHistory()
     expect(result).toHaveLength(2)
     expect(result[0].feedback_type).toBe("like")
     expect(result[1].feedback_type).toBe("dislike")
@@ -113,7 +112,7 @@ describe("getFeedbackHistory", () => {
 
   it("should filter by type", async () => {
     server.use(
-      getRecommendationsFeedback(STEAM_ID, ({ request }) => {
+      getRecommendationsFeedback(({ request }) => {
         const url = new URL(request.url)
         const type = url.searchParams.get("type")
         expect(type).toBe("like")
@@ -130,7 +129,7 @@ describe("getFeedbackHistory", () => {
       })
     )
 
-    const result = await getFeedbackHistory(STEAM_ID, "like")
+    const result = await getFeedbackHistory("like")
     expect(result).toHaveLength(1)
     expect(result[0].feedback_type).toBe("like")
   })
@@ -139,7 +138,7 @@ describe("getFeedbackHistory", () => {
 describe("getFeedbackStats", () => {
   it("should fetch aggregated stats", async () => {
     server.use(
-      getRecommendationsFeedbackStats(STEAM_ID, () => {
+      getRecommendationsFeedbackStats(() => {
         return HttpResponse.json({
           liked_genres: [
             { genre: "RPG", count: 5 },
@@ -155,7 +154,7 @@ describe("getFeedbackStats", () => {
       })
     )
 
-    const result = await getFeedbackStats(STEAM_ID)
+    const result = await getFeedbackStats()
     expect(result.total_likes).toBe(8)
     expect(result.total_dislikes).toBe(2)
     expect(result.liked_genres).toHaveLength(2)

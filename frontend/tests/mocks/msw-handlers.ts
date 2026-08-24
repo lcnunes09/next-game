@@ -2,7 +2,7 @@
  * Shared MSW helpers for `/api/proxy/*` (see lib/api.ts → apiFetch).
  *
  * Use path suffix only (no `/api/proxy` prefix), e.g. `mswGet("library/:id", ...)`
- * or `mswGet(\`library/${steamId}\`, ...)`.
+ * or `mswGet(\`library\`, ...)`.
  */
 import { http, type HttpResponseResolver } from "msw"
 
@@ -47,35 +47,31 @@ export function mswDelete(
   return http.delete(mswProxyPath(pathSuffix), resolver)
 }
 
-/** POST /api/proxy/recommendations/:steamId/feedback */
+/** POST /api/proxy/recommendations/feedback */
 export function postRecommendationsFeedback(
-  steamId: string,
   resolver: HttpResponseResolver
 ): ReturnType<typeof http.post> {
-  return mswPost(`recommendations/${steamId}/feedback`, resolver)
+  return mswPost(`recommendations/feedback`, resolver)
 }
 
-/** DELETE /api/proxy/recommendations/:steamId/feedback/:gameId */
+/** DELETE /api/proxy/recommendations/feedback/:gameId */
 export function deleteRecommendationsFeedback(
-  steamId: string,
   gameId: number,
   resolver: HttpResponseResolver
 ): ReturnType<typeof http.delete> {
-  return mswDelete(`recommendations/${steamId}/feedback/${gameId}`, resolver)
+  return mswDelete(`recommendations/feedback/${gameId}`, resolver)
 }
 
-/** GET /api/proxy/recommendations/:steamId/feedback */
+/** GET /api/proxy/recommendations/feedback */
 export function getRecommendationsFeedback(
-  steamId: string,
   resolver: HttpResponseResolver
 ): ReturnType<typeof http.get> {
-  return mswGet(`recommendations/${steamId}/feedback`, resolver)
+  return mswGet(`recommendations/feedback`, resolver)
 }
 
-/** GET /api/proxy/recommendations/:steamId/feedback/stats */
+/** GET /api/proxy/recommendations/feedback/stats */
 export function getRecommendationsFeedbackStats(
-  steamId: string,
   resolver: HttpResponseResolver
 ): ReturnType<typeof http.get> {
-  return mswGet(`recommendations/${steamId}/feedback/stats`, resolver)
+  return mswGet(`recommendations/feedback/stats`, resolver)
 }

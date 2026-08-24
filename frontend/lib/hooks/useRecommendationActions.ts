@@ -6,7 +6,6 @@ import { giveFeedback, removeFeedback, addToWishlist, removeFromWishlist } from 
 import type { RecommendationFeedback } from "@/types"
 
 interface UseRecommendationActionsOptions {
-  steamId: string
   gameId: number
   /** Position in the list — recorded alongside the feedback event. */
   index: number
@@ -26,7 +25,6 @@ interface UseRecommendationActionsOptions {
  * time, and each is a toggle: firing it again undoes it.
  */
 export function useRecommendationActions({
-  steamId,
   gameId,
   index,
   recommendationId,
@@ -61,7 +59,7 @@ export function useRecommendationActions({
 
     if (liked) {
       try {
-        await removeFeedback(steamId, gameId)
+        await removeFeedback(gameId)
         setLiked(false)
         toast.success("Like removed")
         onFeedbackChange?.(gameId, null)
@@ -71,14 +69,14 @@ export function useRecommendationActions({
       }
     } else {
       try {
-        const feedback = await giveFeedback(steamId, gameId, "like", recommendationId, index)
+        const feedback = await giveFeedback(gameId, "like", recommendationId, index)
         setLiked(true)
         setDisliked(false)
         toast.success("Liked! We'll recommend more like this.", {
           action: {
             label: "Undo",
             onClick: async () => {
-              await removeFeedback(steamId, gameId)
+              await removeFeedback(gameId)
               setLiked(false)
               onFeedbackChange?.(gameId, null)
             },
@@ -100,7 +98,7 @@ export function useRecommendationActions({
 
     if (disliked) {
       try {
-        await removeFeedback(steamId, gameId)
+        await removeFeedback(gameId)
         setDisliked(false)
         toast.success("Dislike removed")
         onFeedbackChange?.(gameId, null)
@@ -110,14 +108,14 @@ export function useRecommendationActions({
       }
     } else {
       try {
-        const feedback = await giveFeedback(steamId, gameId, "dislike", recommendationId, index)
+        const feedback = await giveFeedback(gameId, "dislike", recommendationId, index)
         setDisliked(true)
         setLiked(false)
         toast.success("Disliked. We'll recommend less like this.", {
           action: {
             label: "Undo",
             onClick: async () => {
-              await removeFeedback(steamId, gameId)
+              await removeFeedback(gameId)
               setDisliked(false)
               onFeedbackChange?.(gameId, null)
             },
@@ -139,7 +137,7 @@ export function useRecommendationActions({
 
     if (wishlisted) {
       try {
-        await removeFromWishlist(steamId, gameId)
+        await removeFromWishlist(gameId)
         setWishlisted(false)
         toast.success("Removed from wishlist")
         onWishlistChange?.()
@@ -149,7 +147,7 @@ export function useRecommendationActions({
       }
     } else {
       try {
-        await addToWishlist(steamId, gameId)
+        await addToWishlist(gameId)
         setWishlisted(true)
         toast.success("Added to wishlist")
         onWishlistChange?.()

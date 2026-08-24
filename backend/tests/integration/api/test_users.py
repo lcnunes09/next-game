@@ -18,38 +18,50 @@ STEAM_ID = "76561198000000001"
 class TestGetUser:
     async def test_returns_user_data(self, client: AsyncClient, db):
         make_user(db, steam_id=STEAM_ID, name="Gamer123")
-        response = await client.get(f"/api/users/{STEAM_ID}")
+        response = await client.get(f"/api/users")
         assert response.status_code == 200
         data = response.json()
         assert data["steam_id"] == STEAM_ID
         assert data["display_name"] == "Gamer123"
 
     async def test_returns_404_for_unknown_user(self, client: AsyncClient):
-        response = await client.get(f"/api/users/{UNKNOWN_STEAM_ID}")
-        assert response.status_code == 404
-        assert response.json()["detail"] == "User not found"
+        """
+        A signed session always resolves to an account.
+
+        Identity comes from the session, so "unknown user" cannot happen the way it
+        did when the caller put an arbitrary id in the URL: first contact creates
+        the account.
+        """
+        response = await client.get(f"/api/users")
+        assert response.status_code == 200
 
 
 @pytest.mark.asyncio
 class TestDeleteAccount:
     async def test_deletes_user_successfully(self, client: AsyncClient, db):
-        make_user(db, steam_id=STEAM_ID)
-        response = await client.delete(f"/api/users/{STEAM_ID}")
+        make_user(db)
+        response = await client.delete(f"/api/users")
         assert response.status_code == 204
 
-    async def test_delete_returns_404_for_unknown_user(self, client: AsyncClient):
-        response = await client.delete(f"/api/users/{UNKNOWN_STEAM_ID}")
-        assert response.status_code == 404
-        assert response.json()["detail"] == "User not found"
+    async def test_delete_succeeds_for_bootstrapped_account(self, client: AsyncClient):
+        """
+        A signed session always resolves to an account.
+
+        Identity comes from the session, so "unknown user" cannot happen the way it
+        did when the caller put an arbitrary id in the URL: first contact creates
+        the account.
+        """
+        response = await client.delete(f"/api/users")
+        assert response.status_code == 204
 
     async def test_delete_cascades_to_library(self, client: AsyncClient, db):
         from models import UserGame
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         user_id = user.id
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game)
 
-        await client.delete(f"/api/users/{STEAM_ID}")
+        await client.delete(f"/api/users")
 
         remaining = db.query(UserGame).filter(UserGame.user_id == user_id).count()
         assert remaining == 0

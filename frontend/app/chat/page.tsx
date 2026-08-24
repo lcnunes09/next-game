@@ -73,7 +73,7 @@ export default function ChatPage() {
       // Try to load from DB first; fall back to localStorage
       setSyncing(true)
       try {
-        const remote = await loadChatSessions(s.steamId)
+        const remote = await loadChatSessions()
         if (remote.length > 0) {
           const sessions: ChatSession[] = remote.map((r) => ({
             id: r.id,
@@ -94,7 +94,7 @@ export default function ChatPage() {
             setActiveId(local[0].id)
             // Upload local sessions to DB
             for (const sess of local) {
-              await saveChatSession(s.steamId, sess).catch(() => null)
+              await saveChatSession(sess).catch(() => null)
             }
           } else {
             const fresh = newSession()
@@ -137,7 +137,7 @@ export default function ChatPage() {
     if (!steamId || offline) return
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
     saveTimerRef.current = setTimeout(() => {
-      saveChatSession(steamId, session).catch(() => setOffline(true))
+      saveChatSession(session).catch(() => setOffline(true))
     }, 800)
   }, [steamId, offline])
 
@@ -153,7 +153,7 @@ export default function ChatPage() {
     setActiveId(fresh.id)
     setInput("")
     if (steamId && !offline) {
-      saveChatSession(steamId, fresh).catch(() => setOffline(true))
+      saveChatSession(fresh).catch(() => setOffline(true))
     }
   }
 
@@ -168,14 +168,14 @@ export default function ChatPage() {
     if (updated.length === 0) {
       const fresh = newSession()
       updated.push(fresh)
-      if (steamId && !offline) saveChatSession(steamId, fresh).catch(() => null)
+      if (steamId && !offline) saveChatSession(fresh).catch(() => null)
     }
     setChatSessions(updated)
     lsSave(updated)
     if (activeId === id) setActiveId(updated[0].id)
     setDeleteConfirmId(null)
     if (steamId && !offline) {
-      deleteChatSession(steamId, id).catch(() => null)
+      deleteChatSession(id).catch(() => null)
     }
   }
 
@@ -206,7 +206,7 @@ export default function ChatPage() {
     setLoading(true)
 
     try {
-      const { response } = await sendChat(steamId, text)
+      const { response } = await sendChat(text)
       updateSession(activeId, [...newMessages, { role: "assistant", content: response }])
     } catch {
       updateSession(activeId, [

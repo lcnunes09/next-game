@@ -37,7 +37,6 @@ import type { RecommendationFeedback } from "@/types"
 
 interface DiscoverCardProps {
   item: DiscoverItemType
-  steamId: string
   index?: number
   isInWishlist?: boolean
   /** Wishlist-only rows have no discover scores — hide taste/strength UI instead of showing 0% */
@@ -51,7 +50,6 @@ interface DiscoverCardProps {
 
 export function DiscoverCard({
   item,
-  steamId,
   index = 0,
   isInWishlist = false,
   hideTasteMetrics = false,
@@ -76,7 +74,6 @@ export function DiscoverCard({
     liked, disliked, wishlisted, loading: feedbackLoading,
     handleLike, handleDislike, handleWishlist,
   } = useRecommendationActions({
-    steamId,
     gameId: item.game_id,
     index,
     initialFeedback,
@@ -97,7 +94,7 @@ export function DiscoverCard({
     setLoadingExplanation(true)
     if (forceRefresh) setExplanation("")
     try {
-      const data = await getDiscoverExplanation(steamId, item.game_id, forceRefresh)
+      const data = await getDiscoverExplanation(item.game_id, forceRefresh)
       setExplanation(data.explanation)
     } catch {
       setExplanation("Unable to generate explanation right now.")
@@ -113,9 +110,9 @@ export function DiscoverCard({
     if (!onWishlistChange) return
     try {
       if (isInWishlist) {
-        await removeFromWishlist(steamId, item.game_id)
+        await removeFromWishlist(item.game_id)
       } else {
-        await addToWishlist(steamId, item.game_id)
+        await addToWishlist(item.game_id)
       }
       onWishlistChange()
     } catch {
@@ -413,7 +410,7 @@ export function DiscoverCard({
             <button
               onClick={async () => {
                 try {
-                  const feedback = await giveFeedback(steamId, item.game_id, "dismiss")
+                  const feedback = await giveFeedback(item.game_id, "dismiss")
                   onFeedbackChange?.(item.game_id, feedback)
                   onDismiss(item.game_id)
                   toast.success("Recommendation dismissed")
@@ -481,7 +478,6 @@ export function DiscoverCard({
       {game && showDetailsModal && (
         <GameDetailModal
           game={game}
-          steamId={steamId}
           open={showDetailsModal}
           onOpenChange={setShowDetailsModal}
         />

@@ -214,7 +214,7 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
     getDatasetStats().then(setDatasetStats).catch(() => {})
     getModelStatus().then(setModelStatus).catch(() => {})
     // Resume polling if a pull was running before a page refresh
-    getPullStatus(session.steamId).then(s => {
+    getPullStatus().then(s => {
       if (s && s.status === "running") setPullStatus(s)
     }).catch(() => {})
   }, [session?.steamId])
@@ -224,7 +224,7 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
     if (!session?.steamId) return
     if (pullStatus?.status !== "running") return
     const id = setInterval(async () => {
-      const s = await getPullStatus(session.steamId).catch(() => null)
+      const s = await getPullStatus().catch(() => null)
       if (s) setPullStatus(s)
       if (s?.status !== "running") {
         clearInterval(id)
@@ -250,7 +250,7 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
   async function handlePullLibrary(force = false) {
     if (!session?.steamId) return
     setShowPullLog(false)
-    const res = await pullLibraryReviews(session.steamId, force).catch(() => null)
+    const res = await pullLibraryReviews(force).catch(() => null)
     if (!res) return
     if (res.status === "nothing_new") {
       setPullStatus(res)
@@ -261,7 +261,7 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
 
   async function handleCancelPull() {
     if (!session?.steamId) return
-    await cancelPullLibrary(session.steamId).catch(() => null)
+    await cancelPullLibrary().catch(() => null)
     // Status will update on next poll cycle
   }
 

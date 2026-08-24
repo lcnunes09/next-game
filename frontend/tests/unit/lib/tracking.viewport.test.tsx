@@ -15,15 +15,13 @@ vi.mock("@/lib/api", () => ({
 let ioCallback: IntersectionObserverCallback | undefined
 
 function TestTracked({
-  steamId,
   deliveredId,
   onViewed,
 }: {
-  steamId: string
   deliveredId: number | null
   onViewed?: () => void
 }) {
-  const { elementRef } = useViewportTracking(steamId, deliveredId, onViewed)
+  const { elementRef } = useViewportTracking(deliveredId, onViewed)
   return (
     <div ref={elementRef} data-testid="tracked">
       card
@@ -63,7 +61,7 @@ describe("useViewportTracking", () => {
   })
 
   it("posts viewed after 500ms intersecting", async () => {
-    render(<TestTracked steamId="76561198000000001" deliveredId={42} />)
+    render(<TestTracked deliveredId={42} />)
 
     const el = document.querySelector("[data-testid=\"tracked\"]")
     expect(el).toBeTruthy()
@@ -81,13 +79,13 @@ describe("useViewportTracking", () => {
     })
 
     expect(mockApiFetch).toHaveBeenCalledWith(
-      "/recommendations/76561198000000001/tracking/viewed",
+      "/recommendations/tracking/viewed",
       expect.objectContaining({ method: "POST" })
     )
   })
 
   it("does not post viewed if element leaves viewport before 500ms", async () => {
-    render(<TestTracked steamId="76561198000000001" deliveredId={99} />)
+    render(<TestTracked deliveredId={99} />)
     const el = document.querySelector("[data-testid=\"tracked\"]")!
 
     await act(async () => {
@@ -115,7 +113,6 @@ describe("useViewportTracking", () => {
     const onViewed = vi.fn()
     render(
       <TestTracked
-        steamId="76561198000000001"
         deliveredId={7}
         onViewed={onViewed}
       />
@@ -137,7 +134,7 @@ describe("useViewportTracking", () => {
   })
 
   it("no-ops when deliveredId is null", async () => {
-    render(<TestTracked steamId="76561198000000001" deliveredId={null} />)
+    render(<TestTracked deliveredId={null} />)
     expect(ioCallback).toBeUndefined()
     vi.advanceTimersByTime(1000)
     expect(mockApiFetch).not.toHaveBeenCalled()

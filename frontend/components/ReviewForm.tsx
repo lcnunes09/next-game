@@ -8,14 +8,13 @@ import { createReview, updateReview, getReviewForGame } from "@/lib/api"
 import type { UserReview } from "@/lib/api"
 
 interface ReviewFormProps {
-  steamId: string
   gameId: number
   gameName: string
   onSuccess?: () => void
   onCancel?: () => void
 }
 
-export function ReviewForm({ steamId, gameId, gameName, onSuccess, onCancel }: ReviewFormProps) {
+export function ReviewForm({ gameId, gameName, onSuccess, onCancel }: ReviewFormProps) {
   const [reviewText, setReviewText] = useState("")
   const [rating, setRating] = useState<number | null>(null)
   const [wouldRecommend, setWouldRecommend] = useState<boolean | null>(null)
@@ -26,7 +25,7 @@ export function ReviewForm({ steamId, gameId, gameName, onSuccess, onCancel }: R
   useEffect(() => {
     async function loadExistingReview() {
       try {
-        const review = await getReviewForGame(steamId, gameId)
+        const review = await getReviewForGame(gameId)
         setExistingReview(review)
         setReviewText(review.review_text)
         setRating(review.rating)
@@ -39,7 +38,7 @@ export function ReviewForm({ steamId, gameId, gameName, onSuccess, onCancel }: R
     }
     
     loadExistingReview()
-  }, [steamId, gameId])
+  }, [gameId])
 
   async function handleSubmit() {
     if (!reviewText.trim()) {
@@ -57,9 +56,9 @@ export function ReviewForm({ steamId, gameId, gameName, onSuccess, onCancel }: R
       }
 
       if (existingReview) {
-        await updateReview(steamId, gameId, data)
+        await updateReview(gameId, data)
       } else {
-        await createReview(steamId, data)
+        await createReview(data)
       }
 
       if (onSuccess) onSuccess()

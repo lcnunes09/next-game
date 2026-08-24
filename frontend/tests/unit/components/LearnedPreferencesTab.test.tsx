@@ -36,15 +36,15 @@ describe("LearnedPreferencesTab", () => {
   })
 
   it("shows loading state initially", () => {
-    render(<LearnedPreferencesTab steamId="76561198000000001" />)
+    render(<LearnedPreferencesTab />)
     expect(screen.getByText(/Loading preferences/i)).toBeInTheDocument()
   })
 
   it("loads and displays feedback stats", async () => {
-    render(<LearnedPreferencesTab steamId="76561198000000001" />)
+    render(<LearnedPreferencesTab />)
     
     await waitFor(() => {
-      expect(mockGetFeedbackStats).toHaveBeenCalledWith("76561198000000001")
+      expect(mockGetFeedbackStats).toHaveBeenCalledWith()
     })
     
     await waitFor(() => {
@@ -56,7 +56,7 @@ describe("LearnedPreferencesTab", () => {
   })
 
   it("displays top liked genres", async () => {
-    render(<LearnedPreferencesTab steamId="76561198000000001" />)
+    render(<LearnedPreferencesTab />)
     
     await waitFor(() => {
       expect(screen.getByText("RPG")).toBeInTheDocument()
@@ -65,7 +65,7 @@ describe("LearnedPreferencesTab", () => {
   })
 
   it("displays top disliked genres", async () => {
-    render(<LearnedPreferencesTab steamId="76561198000000001" />)
+    render(<LearnedPreferencesTab />)
     
     await waitFor(() => {
       expect(screen.getByText("Sports")).toBeInTheDocument()
@@ -82,7 +82,7 @@ describe("LearnedPreferencesTab", () => {
       disliked_developers: [],
     })
     
-    render(<LearnedPreferencesTab steamId="76561198000000001" />)
+    render(<LearnedPreferencesTab />)
     
     await waitFor(() => {
       expect(screen.getByText(/No feedback data yet/i)).toBeInTheDocument()
@@ -91,7 +91,7 @@ describe("LearnedPreferencesTab", () => {
 
   it("handles API error gracefully", async () => {
     mockGetFeedbackStats.mockRejectedValue(new Error("API Error"))
-    render(<LearnedPreferencesTab steamId="76561198000000001" />)
+    render(<LearnedPreferencesTab />)
     
     await waitFor(() => {
       expect(mockGetFeedbackStats).toHaveBeenCalled()

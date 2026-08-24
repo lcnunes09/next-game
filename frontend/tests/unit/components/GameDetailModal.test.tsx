@@ -83,7 +83,6 @@ function renderModal(userGame: UserGame | null, open = true) {
   render(
     <GameDetailModal
       userGame={userGame}
-      steamId="76561198000000001"
       open={open}
       onOpenChange={onOpenChange}
       onUpdate={onUpdate}
@@ -101,7 +100,6 @@ describe("GameDetailModal", () => {
     const { container } = render(
       <GameDetailModal
         userGame={null}
-        steamId="123"
         open={true}
         onOpenChange={vi.fn()}
       />
@@ -170,9 +168,7 @@ describe("GameDetailModal", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save" }))
 
     await waitFor(() => {
-      expect(updateUserGame).toHaveBeenCalledWith(
-        "76561198000000001",
-        570,
+      expect(updateUserGame).toHaveBeenCalledWith(570,
         expect.objectContaining({ status: "playing" })
       )
       expect(onOpenChange).toHaveBeenCalledWith(false)
@@ -206,9 +202,7 @@ describe("GameDetailModal", () => {
     await userEvent.click(screen.getByTitle("Hide from library"))
 
     await waitFor(() => {
-      expect(updateUserGame).toHaveBeenCalledWith(
-        "76561198000000001",
-        570,
+      expect(updateUserGame).toHaveBeenCalledWith(570,
         expect.objectContaining({ hidden: true })
       )
       expect(onOpenChange).toHaveBeenCalledWith(false)
@@ -223,9 +217,7 @@ describe("GameDetailModal", () => {
     await userEvent.click(screen.getByTitle("Show in library"))
 
     await waitFor(() => {
-      expect(updateUserGame).toHaveBeenCalledWith(
-        "76561198000000001",
-        570,
+      expect(updateUserGame).toHaveBeenCalledWith(570,
         expect.objectContaining({ hidden: false })
       )
     })

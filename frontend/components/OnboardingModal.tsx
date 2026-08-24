@@ -11,7 +11,6 @@ interface OnboardingModalProps {
   isOpen: boolean
   onClose: () => void
   onComplete: (data: OnboardingData) => void
-  steamId: string
   userGames: UserGame[]
 }
 

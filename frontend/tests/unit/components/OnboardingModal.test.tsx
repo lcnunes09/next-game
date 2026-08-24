@@ -91,7 +91,6 @@ describe("OnboardingModal", () => {
         isOpen={true}
         onClose={() => {}}
         onComplete={() => {}}
-        steamId="76561198000000001"
         userGames={mockUserGames}
       />
     )
@@ -107,7 +106,6 @@ describe("OnboardingModal", () => {
         isOpen={true}
         onClose={() => {}}
         onComplete={() => {}}
-        steamId="76561198000000001"
         userGames={mockUserGames}
       />
     )
@@ -123,7 +121,6 @@ describe("OnboardingModal", () => {
         isOpen={true}
         onClose={() => {}}
         onComplete={() => {}}
-        steamId="76561198000000001"
         userGames={mockUserGames}
       />
     )
@@ -140,7 +137,6 @@ describe("OnboardingModal", () => {
         isOpen={true}
         onClose={() => {}}
         onComplete={() => {}}
-        steamId="76561198000000001"
         userGames={mockUserGames}
       />
     )
@@ -162,7 +158,6 @@ describe("OnboardingModal", () => {
         isOpen={true}
         onClose={() => {}}
         onComplete={() => {}}
-        steamId="76561198000000001"
         userGames={mockUserGames}
       />
     )
@@ -190,7 +185,6 @@ describe("OnboardingModal", () => {
         isOpen={true}
         onClose={() => { closeCalled = true }}
         onComplete={() => {}}
-        steamId="76561198000000001"
         userGames={mockUserGames}
       />
     )
@@ -209,7 +203,6 @@ describe("OnboardingModal", () => {
         isOpen={false}
         onClose={() => {}}
         onComplete={() => {}}
-        steamId="76561198000000001"
         userGames={mockUserGames}
       />
     )
@@ -224,7 +217,6 @@ describe("OnboardingModal", () => {
         isOpen={true}
         onClose={() => {}}
         onComplete={() => {}}
-        steamId="76561198000000001"
         userGames={mockUserGames}
       />
     )
@@ -251,7 +243,6 @@ describe("OnboardingModal", () => {
         isOpen={true}
         onClose={() => {}}
         onComplete={() => {}}
-        steamId="76561198000000001"
         userGames={mockUserGames}
       />
     )
@@ -279,7 +270,6 @@ describe("OnboardingModal", () => {
         isOpen={true}
         onClose={() => {}}
         onComplete={onComplete}
-        steamId="76561198000000001"
         userGames={mockUserGames}
       />
     )
@@ -313,7 +303,6 @@ describe("OnboardingModal", () => {
         isOpen={true}
         onClose={() => {}}
         onComplete={() => {}}
-        steamId="76561198000000001"
         userGames={mockUserGames}
       />
     )

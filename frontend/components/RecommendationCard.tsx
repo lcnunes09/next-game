@@ -20,7 +20,6 @@ const PRIORITY_IMAGE_COUNT = 3
 
 interface RecommendationCardProps {
   rec: Recommendation
-  steamId: string
   index?: number
   initialFeedback?: RecommendationFeedback
   onFeedbackChange?: (gameId: number, feedback: RecommendationFeedback | null) => void
@@ -29,7 +28,7 @@ interface RecommendationCardProps {
 }
 
 
-export function RecommendationCard({ rec, steamId, index = 0, initialFeedback, onFeedbackChange, fromLibrary = false, onDismiss }: RecommendationCardProps) {
+export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedbackChange, fromLibrary = false, onDismiss }: RecommendationCardProps) {
   const [expanded, setExpanded] = useState(false)
   const [explanation, setExplanation] = useState(rec.explanation_text ?? "")
   const [loadingExplanation, setLoadingExplanation] = useState(false)
@@ -40,7 +39,6 @@ export function RecommendationCard({ rec, steamId, index = 0, initialFeedback, o
     liked, disliked, wishlisted, loading: feedbackLoading,
     handleLike, handleDislike, handleWishlist,
   } = useRecommendationActions({
-    steamId,
     gameId: rec.game_id,
     index,
     recommendationId: rec.id,
@@ -63,7 +61,7 @@ export function RecommendationCard({ rec, steamId, index = 0, initialFeedback, o
     setLoadingExplanation(true)
     if (forceRefresh) setExplanation("")
     try {
-      const data = await getExplanation(steamId, rec.steam_appid, forceRefresh)
+      const data = await getExplanation(rec.steam_appid, forceRefresh)
       setExplanation(data.explanation)
     } catch {
       setExplanation("Unable to generate explanation right now.")
@@ -343,7 +341,7 @@ export function RecommendationCard({ rec, steamId, index = 0, initialFeedback, o
             <button
               onClick={async () => {
                 try {
-                  const feedback = await giveFeedback(steamId, rec.game_id, "dismiss", rec.id, index)
+                  const feedback = await giveFeedback(rec.game_id, "dismiss", rec.id, index)
                   onFeedbackChange?.(rec.game_id, feedback)
                   onDismiss(rec.game_id)
                   toast.success("Recommendation dismissed")
@@ -402,7 +400,6 @@ export function RecommendationCard({ rec, steamId, index = 0, initialFeedback, o
       {game && showDetailsModal && (
         <GameDetailModal
           game={game}
-          steamId={steamId}
           open={showDetailsModal}
           onOpenChange={setShowDetailsModal}
         />

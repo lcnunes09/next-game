@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from database import get_db
+from api.deps import current_steam_id
 from api.steam import get_or_create_user_for_session
 from models import UserProfile, UserGameFeedback, Game
 from schemas import (
@@ -31,8 +32,8 @@ def get_questionnaire_definition():
     return {"questions": get_questionnaire()}
 
 
-@router.get("/{steam_id}", response_model=UserProfileRead)
-def get_profile(steam_id: str, db: Session = Depends(get_db)):
+@router.get("", response_model=UserProfileRead)
+def get_profile(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """Get user's taste profile."""
     user = get_or_create_user_for_session(db, steam_id)
 
@@ -47,8 +48,8 @@ def get_profile(steam_id: str, db: Session = Depends(get_db)):
     return profile
 
 
-@router.patch("/{steam_id}", response_model=UserProfileRead)
-def update_profile(steam_id: str, payload: UserProfileUpdate, db: Session = Depends(get_db)):
+@router.patch("", response_model=UserProfileRead)
+def update_profile(payload: UserProfileUpdate, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """Update user's taste profile."""
     user = get_or_create_user_for_session(db, steam_id)
 
@@ -84,8 +85,8 @@ def update_profile(steam_id: str, payload: UserProfileUpdate, db: Session = Depe
     return profile
 
 
-@router.post("/{steam_id}/questionnaire", response_model=UserProfileRead)
-def submit_questionnaire(steam_id: str, responses: dict, db: Session = Depends(get_db)):
+@router.post("/questionnaire", response_model=UserProfileRead)
+def submit_questionnaire(responses: dict, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """
     Submit questionnaire responses.
     Expected format: {"question_id": "answer", ...}
@@ -117,8 +118,8 @@ def submit_questionnaire(steam_id: str, responses: dict, db: Session = Depends(g
     return profile
 
 
-@router.post("/{steam_id}/feedback", response_model=UserGameFeedbackRead)
-def submit_feedback(steam_id: str, payload: UserGameFeedbackCreate, db: Session = Depends(get_db)):
+@router.post("/feedback", response_model=UserGameFeedbackRead)
+def submit_feedback(payload: UserGameFeedbackCreate, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """
     Submit explicit feedback for a game.
     Feedback types: thumbs_up, thumbs_down, dismiss, save
@@ -163,8 +164,8 @@ def submit_feedback(steam_id: str, payload: UserGameFeedbackCreate, db: Session 
         return feedback
 
 
-@router.get("/{steam_id}/feedback", response_model=list[UserGameFeedbackRead])
-def get_all_feedback(steam_id: str, db: Session = Depends(get_db)):
+@router.get("/feedback", response_model=list[UserGameFeedbackRead])
+def get_all_feedback(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """Get all feedback submitted by the user."""
     user = get_or_create_user_for_session(db, steam_id)
 

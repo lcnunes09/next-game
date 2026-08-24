@@ -148,7 +148,6 @@ describe("GameCard", () => {
     render(
       <GameCard
         userGame={makeUserGame()}
-        steamId="76561198000000001"
         onFavoriteToggle={vi.fn()}
       />
     )
@@ -166,7 +165,6 @@ describe("GameCard", () => {
     render(
       <GameCard
         userGame={makeUserGame()}
-        steamId="76561198000000001"
         onFavoriteToggle={onFavoriteToggle}
       />
     )

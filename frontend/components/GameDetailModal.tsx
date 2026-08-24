@@ -15,13 +15,12 @@ import { updateUserGame } from "@/lib/api"
 interface GameDetailModalProps {
   userGame?: UserGame | null  // Optional - for library games
   game?: import("@/types").Game | null  // Optional - for recommendation games
-  steamId: string
   open: boolean
   onOpenChange: (open: boolean) => void
   onUpdate?: (updated: UserGame) => void
 }
 
-export function GameDetailModal({ userGame, game: gameOnly, steamId, open, onOpenChange, onUpdate }: GameDetailModalProps) {
+export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, onUpdate }: GameDetailModalProps) {
   const [game, setGame] = useState(userGame?.game || gameOnly)
   const isLibraryGame = !!userGame
   
@@ -54,7 +53,7 @@ export function GameDetailModal({ userGame, game: gameOnly, steamId, open, onOpe
     
     // Trigger background enrichment to fetch Steam appid from IGDB
     import("@/lib/api").then(({ apiFetch }) => {
-      apiFetch<{ steam_appid?: number | null }>(`/api/catalog/${steamId}/enrich/${game.id}`, { method: "POST" })
+      apiFetch<{ steam_appid?: number | null }>(`/api/catalog/enrich/${game.id}`, { method: "POST" })
         .then((result) => {
           if (result.steam_appid) {
             // Update the local game state with the new Steam appid
@@ -66,7 +65,7 @@ export function GameDetailModal({ userGame, game: gameOnly, steamId, open, onOpe
         })
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, game?.id, game?.steam_appid, steamId])
+  }, [open, game?.id, game?.steam_appid])
 
   if (!game) return null
 
@@ -95,7 +94,7 @@ export function GameDetailModal({ userGame, game: gameOnly, steamId, open, onOpe
     if (!userGame || !game || game.steam_appid == null) return
     setSaving(true)
     try {
-      const updated = await updateUserGame(steamId, game.steam_appid, {
+      const updated = await updateUserGame(game.steam_appid, {
         status: localStatus,
         personal_rating: localRating || undefined,
         is_favorite: localFavorite,
@@ -111,7 +110,7 @@ export function GameDetailModal({ userGame, game: gameOnly, steamId, open, onOpe
     if (!userGame || !game || game.steam_appid == null) return
     setSaving(true)
     try {
-      const updated = await updateUserGame(steamId, game.steam_appid, {
+      const updated = await updateUserGame(game.steam_appid, {
         hidden: !userGame.hidden,
       })
       onUpdate?.(updated)

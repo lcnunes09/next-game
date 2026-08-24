@@ -19,7 +19,7 @@ from unittest.mock import patch, AsyncMock
 from httpx import AsyncClient
 
 from models import User
-from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game, steam_account
+from tests.conftest import DEFAULT_STEAM_ID, UNKNOWN_STEAM_ID, make_user, make_game, make_user_game, steam_account
 
 
 STEAM_ID = "76561198000000001"
@@ -43,55 +43,56 @@ class TestHealthCheck:
 @pytest.mark.asyncio
 class TestGetLibrary:
     async def test_returns_empty_list_for_new_user(self, client: AsyncClient, db):
-        make_user(db, steam_id=STEAM_ID)
-        response = await client.get(f"/api/library/{STEAM_ID}")
+        make_user(db)
+        response = await client.get(f"/api/library")
         assert response.status_code == 200
         assert response.json() == []
 
     async def test_returns_library_games(self, client: AsyncClient, db):
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         game = make_game(db, steam_appid=570, name="Dota 2")
         make_user_game(db, user, game)
-        response = await client.get(f"/api/library/{STEAM_ID}")
+        response = await client.get(f"/api/library")
         assert response.status_code == 200
         data = response.json()
         assert len(data) == 1
         assert data[0]["game"]["name"] == "Dota 2"
 
     async def test_excludes_hidden_games_by_default(self, client: AsyncClient, db):
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         visible_game = make_game(db, steam_appid=100, name="Visible")
         hidden_game = make_game(db, steam_appid=200, name="Hidden")
         make_user_game(db, user, visible_game, hidden=False)
         make_user_game(db, user, hidden_game, hidden=True)
-        response = await client.get(f"/api/library/{STEAM_ID}")
+        response = await client.get(f"/api/library")
         assert response.status_code == 200
         names = [g["game"]["name"] for g in response.json()]
         assert "Visible" in names
         assert "Hidden" not in names
 
     async def test_includes_hidden_games_when_requested(self, client: AsyncClient, db):
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         hidden_game = make_game(db, steam_appid=200, name="Hidden")
         make_user_game(db, user, hidden_game, hidden=True)
-        response = await client.get(f"/api/library/{STEAM_ID}?include_hidden=true")
+        response = await client.get(f"/api/library?include_hidden=true")
         assert response.status_code == 200
         names = [g["game"]["name"] for g in response.json()]
         assert "Hidden" in names
 
     async def test_returns_empty_list_before_first_sync(self, client: AsyncClient, db):
-        assert db.query(User).filter(User.steam_id == UNKNOWN_STEAM_ID).first() is None
-        response = await client.get(f"/api/library/{UNKNOWN_STEAM_ID}")
+        assert db.query(User).filter(User.steam_id == DEFAULT_STEAM_ID).first() is None
+        response = await client.get(f"/api/library")
         assert response.status_code == 200
         assert response.json() == []
-        assert db.query(User).filter(User.steam_id == UNKNOWN_STEAM_ID).first() is not None
+        # first contact creates the account behind the session
+        assert db.query(User).filter(User.steam_id == DEFAULT_STEAM_ID).first() is not None
 
     async def test_pagination_with_limit(self, client: AsyncClient, db):
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         for i in range(5):
             game = make_game(db, steam_appid=1000 + i, name=f"Game {i}")
             make_user_game(db, user, game)
-        response = await client.get(f"/api/library/{STEAM_ID}?limit=3")
+        response = await client.get(f"/api/library?limit=3")
         assert response.status_code == 200
         assert len(response.json()) == 3
 
@@ -99,19 +100,19 @@ class TestGetLibrary:
 @pytest.mark.asyncio
 class TestGetHiddenGames:
     async def test_returns_only_hidden_games(self, client: AsyncClient, db):
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         visible = make_game(db, steam_appid=1, name="Visible")
         hidden = make_game(db, steam_appid=2, name="Hidden")
         make_user_game(db, user, visible, hidden=False)
         make_user_game(db, user, hidden, hidden=True)
-        response = await client.get(f"/api/library/{STEAM_ID}/hidden")
+        response = await client.get(f"/api/library/hidden")
         assert response.status_code == 200
         names = [g["game"]["name"] for g in response.json()]
         assert names == ["Hidden"]
 
     async def test_returns_empty_when_no_hidden_games(self, client: AsyncClient, db):
-        make_user(db, steam_id=STEAM_ID)
-        response = await client.get(f"/api/library/{STEAM_ID}/hidden")
+        make_user(db)
+        response = await client.get(f"/api/library/hidden")
         assert response.status_code == 200
         assert response.json() == []
 
@@ -119,27 +120,27 @@ class TestGetHiddenGames:
 @pytest.mark.asyncio
 class TestGetUserGame:
     async def test_returns_specific_game(self, client: AsyncClient, db):
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         game = make_game(db, steam_appid=730, name="CS2")
         make_user_game(db, user, game)
-        response = await client.get(f"/api/library/{STEAM_ID}/game/730")
+        response = await client.get(f"/api/library/game/730")
         assert response.status_code == 200
         assert response.json()["game"]["name"] == "CS2"
 
     async def test_returns_404_for_missing_game(self, client: AsyncClient, db):
-        make_user(db, steam_id=STEAM_ID)
-        response = await client.get(f"/api/library/{STEAM_ID}/game/99999")
+        make_user(db)
+        response = await client.get(f"/api/library/game/99999")
         assert response.status_code == 404
 
 
 @pytest.mark.asyncio
 class TestUpdateUserGame:
     async def test_update_status_to_playing(self, client: AsyncClient, db):
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game, status="backlog")
         response = await client.patch(
-            f"/api/library/{STEAM_ID}/game/570",
+            f"/api/library/game/570",
             json={"status": "playing"}
         )
         assert response.status_code == 200
@@ -148,83 +149,83 @@ class TestUpdateUserGame:
         assert data["status_locked"] is True
 
     async def test_update_personal_rating(self, client: AsyncClient, db):
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game)
         response = await client.patch(
-            f"/api/library/{STEAM_ID}/game/570",
+            f"/api/library/game/570",
             json={"personal_rating": 8}
         )
         assert response.status_code == 200
         assert response.json()["personal_rating"] == 8
 
     async def test_invalid_rating_above_10_returns_422(self, client: AsyncClient, db):
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game)
         response = await client.patch(
-            f"/api/library/{STEAM_ID}/game/570",
+            f"/api/library/game/570",
             json={"personal_rating": 11}
         )
         assert response.status_code == 422
 
     async def test_invalid_rating_below_1_returns_422(self, client: AsyncClient, db):
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game)
         response = await client.patch(
-            f"/api/library/{STEAM_ID}/game/570",
+            f"/api/library/game/570",
             json={"personal_rating": 0}
         )
         assert response.status_code == 422
 
     async def test_invalid_status_returns_422(self, client: AsyncClient, db):
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game)
         response = await client.patch(
-            f"/api/library/{STEAM_ID}/game/570",
+            f"/api/library/game/570",
             json={"status": "napping"}
         )
         assert response.status_code == 422
 
     async def test_hide_game(self, client: AsyncClient, db):
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game)
         response = await client.patch(
-            f"/api/library/{STEAM_ID}/game/570",
+            f"/api/library/game/570",
             json={"hidden": True}
         )
         assert response.status_code == 200
         assert response.json()["hidden"] is True
 
     async def test_toggle_favorite(self, client: AsyncClient, db):
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game, is_favorite=False)
         response = await client.patch(
-            f"/api/library/{STEAM_ID}/game/570",
+            f"/api/library/game/570",
             json={"is_favorite": True}
         )
         assert response.status_code == 200
         assert response.json()["is_favorite"] is True
 
     async def test_update_notes(self, client: AsyncClient, db):
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game)
         response = await client.patch(
-            f"/api/library/{STEAM_ID}/game/570",
+            f"/api/library/game/570",
             json={"notes": "My personal thoughts on this game."}
         )
         assert response.status_code == 200
         assert response.json()["notes"] == "My personal thoughts on this game."
 
     async def test_update_game_not_in_library_returns_404(self, client: AsyncClient, db):
-        make_user(db, steam_id=STEAM_ID)
+        make_user(db)
         response = await client.patch(
-            f"/api/library/{STEAM_ID}/game/99999",
+            f"/api/library/game/99999",
             json={"status": "playing"},
         )
         assert response.status_code == 404
@@ -275,7 +276,7 @@ class TestRecalculateStatuses:
     ):
         from datetime import datetime, timezone
 
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         game = make_game(db, steam_appid=appid)
         ug = make_user_game(
             db, user, game, playtime_minutes=playtime_minutes, status=wrong_status, status_locked=False
@@ -287,7 +288,7 @@ class TestRecalculateStatuses:
             ug.last_played = datetime(2024, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
         db.commit()
 
-        response = await client.post(f"/api/library/{STEAM_ID}/recalculate-statuses")
+        response = await client.post(f"/api/library/recalculate-statuses")
         assert response.status_code == 200
         body = response.json()
         assert body["updated"] == expect_updated
@@ -296,10 +297,10 @@ class TestRecalculateStatuses:
 
     async def test_locked_status_not_overwritten(self, client: AsyncClient, db):
         from models import UserGame
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game, playtime_minutes=0, status="paused", status_locked=True)
-        await client.post(f"/api/library/{STEAM_ID}/recalculate-statuses")
+        await client.post(f"/api/library/recalculate-statuses")
         # Check DB directly
         ug = db.query(UserGame).filter(UserGame.user_id == user.id).first()
         assert ug.status == "paused"
@@ -308,34 +309,42 @@ class TestRecalculateStatuses:
 @pytest.mark.asyncio
 class TestSyncStatus:
     async def test_returns_not_started_for_unknown_user(self, client: AsyncClient):
-        response = await client.get("/api/library/99999/sync-status")
+        """
+        A signed session always resolves to an account.
+
+        Identity comes from the session, so "unknown user" cannot happen the way it
+        did when the caller put an arbitrary id in the URL: first contact creates
+        the account.
+        """
+        response = await client.get("/api/library/sync-status")
         assert response.status_code == 200
-        assert response.json()["status"] == "not_started"
+        # The account is created on contact but has never synced.
+        assert response.json()["status"] == "syncing"
 
     async def test_returns_syncing_when_user_has_no_last_sync_at(self, client: AsyncClient, db):
-        make_user(db, steam_id=STEAM_ID)
-        response = await client.get(f"/api/library/{STEAM_ID}/sync-status")
+        make_user(db)
+        response = await client.get(f"/api/library/sync-status")
         assert response.status_code == 200
         assert response.json()["status"] == "syncing"
 
     async def test_returns_complete_after_sync(self, client: AsyncClient, db):
         from datetime import datetime, timezone
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         steam_account(db, STEAM_ID).last_sync_at = datetime.now(timezone.utc)
         steam_account(db, STEAM_ID).sync_started_at = None
         db.commit()
-        response = await client.get(f"/api/library/{STEAM_ID}/sync-status")
+        response = await client.get(f"/api/library/sync-status")
         assert response.status_code == 200
         assert response.json()["status"] == "complete"
 
     async def test_returns_syncing_when_library_sync_in_progress(self, client: AsyncClient, db):
         from datetime import datetime, timezone
 
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         steam_account(db, STEAM_ID).last_sync_at = datetime.now(timezone.utc)
         steam_account(db, STEAM_ID).sync_started_at = datetime.now(timezone.utc)
         db.commit()
-        response = await client.get(f"/api/library/{STEAM_ID}/sync-status")
+        response = await client.get(f"/api/library/sync-status")
         assert response.status_code == 200
         body = response.json()
         assert body["status"] == "syncing"
@@ -345,11 +354,11 @@ class TestSyncStatus:
         """Stale started-at is cleared so a crashed sync does not block forever."""
         from datetime import datetime, timedelta, timezone
 
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         steam_account(db, STEAM_ID).last_sync_at = datetime.now(timezone.utc)
         steam_account(db, STEAM_ID).sync_started_at = datetime.now(timezone.utc) - timedelta(minutes=91)
         db.commit()
-        response = await client.get(f"/api/library/{STEAM_ID}/sync-status")
+        response = await client.get(f"/api/library/sync-status")
         assert response.status_code == 200
         assert response.json()["status"] == "complete"
         assert steam_account(db, STEAM_ID).sync_started_at is None
@@ -357,12 +366,12 @@ class TestSyncStatus:
     async def test_returns_error_when_last_sync_failed(self, client: AsyncClient, db):
         from datetime import datetime, timezone
 
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         steam_account(db, STEAM_ID).last_sync_at = datetime.now(timezone.utc)
         steam_account(db, STEAM_ID).sync_started_at = None
         steam_account(db, STEAM_ID).sync_last_error = "Library sync failed. Check logs."
         db.commit()
-        response = await client.get(f"/api/library/{STEAM_ID}/sync-status")
+        response = await client.get(f"/api/library/sync-status")
         assert response.status_code == 200
         body = response.json()
         assert body["status"] == "error"
@@ -377,14 +386,14 @@ class TestTriggerSync:
         from main import app
         transport = ASGITransport(app=app)
         async with PureClient(transport=transport, base_url="http://test") as unauthenticated:
-            response = await unauthenticated.post(f"/api/library/{STEAM_ID}/sync")
+            response = await unauthenticated.post(f"/api/library/sync")
         assert response.status_code == 401
 
     async def test_sync_returns_202(self, client: AsyncClient, db):
         from unittest.mock import patch
 
         with patch("api.library._sync_library_bg", new=_noop_sync_clear_flag):
-            response = await client.post(f"/api/library/{STEAM_ID}/sync")
+            response = await client.post(f"/api/library/sync")
         await _noop_sync_clear_flag(STEAM_ID)
         # Either 202 (new sync) or 200 (recently synced)
         assert response.status_code in (200, 202)
@@ -393,15 +402,15 @@ class TestTriggerSync:
         from unittest.mock import patch
 
         with patch("api.library._sync_library_bg", new=_noop_sync_clear_flag):
-            response = await client.post(f"/api/library/99000000999/sync")
-        await _noop_sync_clear_flag("99000000999")
+            response = await client.post(f"/api/library/sync")
+        await _noop_sync_clear_flag(DEFAULT_STEAM_ID)
         assert response.status_code in (200, 202)
         body = response.json()
-        assert body["steam_id"] == "99000000999"
+        assert body["steam_id"] == DEFAULT_STEAM_ID
 
     async def test_recently_synced_user_returns_status(self, client: AsyncClient, db):
         from datetime import datetime, timezone
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         steam_account(db, STEAM_ID).last_sync_at = datetime.now(timezone.utc)
         db.commit()
 
@@ -411,7 +420,7 @@ class TestTriggerSync:
         ):
             mock_dt.now.return_value = datetime.now(timezone.utc)
             mock_dt.timezone = timezone
-            response = await client.post(f"/api/library/{STEAM_ID}/sync")
+            response = await client.post(f"/api/library/sync")
         await _noop_sync_clear_flag(STEAM_ID)
         assert response.status_code in (200, 202)
         assert response.json()["status"] == "recently_synced"
@@ -420,11 +429,11 @@ class TestTriggerSync:
         from datetime import datetime, timedelta, timezone
         from unittest.mock import patch
 
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         steam_account(db, STEAM_ID).last_sync_at = datetime.now(timezone.utc) - timedelta(minutes=1)
         db.commit()
         with patch("api.library._sync_library_bg", new=_noop_sync_clear_flag):
-            response = await client.post(f"/api/library/{STEAM_ID}/sync?force=true")
+            response = await client.post(f"/api/library/sync?force=true")
         await _noop_sync_clear_flag(STEAM_ID)
         assert response.status_code == 202
         assert response.json()["status"] == "syncing"
@@ -433,13 +442,13 @@ class TestTriggerSync:
         """PostgreSQL returns naive last_sync_at; mixing with aware UTC must not 500."""
         from datetime import datetime, timedelta, timezone
 
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         aware = datetime.now(timezone.utc) - timedelta(minutes=1)
         steam_account(db, STEAM_ID).last_sync_at = aware.replace(tzinfo=None)
         db.commit()
 
         with patch("api.library._sync_library_bg", new=_noop_sync_clear_flag):
-            response = await client.post(f"/api/library/{STEAM_ID}/sync")
+            response = await client.post(f"/api/library/sync")
         await _noop_sync_clear_flag(STEAM_ID)
         # Route uses status_code=202 for all successful POST bodies
         assert response.status_code == 202
@@ -449,6 +458,13 @@ class TestTriggerSync:
 @pytest.mark.asyncio
 class TestSyncLibraryBackground:
     async def test_bg_sync_skipped_when_profile_not_found(self, db):
+        """
+        A signed session always resolves to an account.
+
+        Identity comes from the session, so "unknown user" cannot happen the way it
+        did when the caller put an arbitrary id in the URL: first contact creates
+        the account.
+        """
         from unittest.mock import AsyncMock, patch
         from api.library import _sync_library_bg
         from models import User

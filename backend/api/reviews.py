@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, joinedload
 
 from database import get_db
+from api.deps import current_steam_id
 from models import User, Game, UserReview
 from schemas import UserReviewCreate, UserReviewUpdate, UserReviewRead
 
@@ -16,8 +17,8 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-@router.get("/{steam_id}", response_model=list[UserReviewRead])
-def get_user_reviews(steam_id: str, db: Session = Depends(get_db)):
+@router.get("", response_model=list[UserReviewRead])
+def get_user_reviews(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """Get all reviews written by the user."""
     user = db.query(User).filter(User.steam_id == steam_id).first()
     if not user:
@@ -33,8 +34,8 @@ def get_user_reviews(steam_id: str, db: Session = Depends(get_db)):
     return reviews
 
 
-@router.get("/{steam_id}/game/{game_id}", response_model=UserReviewRead)
-def get_review_for_game(steam_id: str, game_id: int, db: Session = Depends(get_db)):
+@router.get("/game/{game_id}", response_model=UserReviewRead)
+def get_review_for_game(game_id: int, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """Get user's review for a specific game."""
     user = db.query(User).filter(User.steam_id == steam_id).first()
     if not user:
@@ -52,8 +53,8 @@ def get_review_for_game(steam_id: str, game_id: int, db: Session = Depends(get_d
     return review
 
 
-@router.post("/{steam_id}", response_model=UserReviewRead)
-def create_review(steam_id: str, payload: UserReviewCreate, db: Session = Depends(get_db)):
+@router.post("", response_model=UserReviewRead)
+def create_review(payload: UserReviewCreate, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """Create a new review for a game."""
     user = db.query(User).filter(User.steam_id == steam_id).first()
     if not user:
@@ -97,8 +98,8 @@ def create_review(steam_id: str, payload: UserReviewCreate, db: Session = Depend
     return review
 
 
-@router.patch("/{steam_id}/game/{game_id}", response_model=UserReviewRead)
-def update_review(steam_id: str, game_id: int, payload: UserReviewUpdate, db: Session = Depends(get_db)):
+@router.patch("/game/{game_id}", response_model=UserReviewRead)
+def update_review(game_id: int, payload: UserReviewUpdate, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """Update an existing review."""
     user = db.query(User).filter(User.steam_id == steam_id).first()
     if not user:
@@ -134,8 +135,8 @@ def update_review(steam_id: str, game_id: int, payload: UserReviewUpdate, db: Se
     return review
 
 
-@router.delete("/{steam_id}/game/{game_id}")
-def delete_review(steam_id: str, game_id: int, db: Session = Depends(get_db)):
+@router.delete("/game/{game_id}")
+def delete_review(game_id: int, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """Delete a review."""
     user = db.query(User).filter(User.steam_id == steam_id).first()
     if not user:

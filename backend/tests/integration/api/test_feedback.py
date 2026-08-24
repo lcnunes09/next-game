@@ -5,17 +5,17 @@ import pytest
 from httpx import AsyncClient
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
-from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game
+from tests.conftest import DEFAULT_STEAM_ID, UNKNOWN_STEAM_ID, make_user, make_game
 
 
 @pytest.mark.asyncio
 async def test_give_feedback_like(client: AsyncClient, db: Session):
     """Test giving a like feedback on a recommendation."""
-    user = make_user(db, steam_id="12345", name="TestUser")
+    user = make_user(db, name="TestUser")
     game = make_game(db, steam_appid=570, name="Dota 2", genres=["MOBA", "Strategy"])
     
     response = await client.post(
-        f"/api/recommendations/{user.steam_id}/feedback",
+        f"/api/recommendations/feedback",
         json={
             "game_id": game.id,
             "feedback_type": "like",
@@ -34,11 +34,11 @@ async def test_give_feedback_like(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_give_feedback_dislike(client: AsyncClient, db: Session):
     """Test giving a dislike feedback on a recommendation."""
-    user = make_user(db, steam_id="12345")
+    user = make_user(db)
     game = make_game(db, steam_appid=570)
     
     response = await client.post(
-        f"/api/recommendations/{user.steam_id}/feedback",
+        f"/api/recommendations/feedback",
         json={
             "game_id": game.id,
             "feedback_type": "dislike",
@@ -53,11 +53,11 @@ async def test_give_feedback_dislike(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_give_feedback_invalid_type(client: AsyncClient, db: Session):
     """Test that invalid feedback types are rejected."""
-    user = make_user(db, steam_id="12345")
+    user = make_user(db)
     game = make_game(db, steam_appid=570)
     
     response = await client.post(
-        f"/api/recommendations/{user.steam_id}/feedback",
+        f"/api/recommendations/feedback",
         json={
             "game_id": game.id,
             "feedback_type": "invalid",
@@ -71,10 +71,10 @@ async def test_give_feedback_invalid_type(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_give_feedback_nonexistent_game(client: AsyncClient, db: Session):
     """Test that feedback on nonexistent game returns 404."""
-    user = make_user(db, steam_id="12345")
+    user = make_user(db)
     
     response = await client.post(
-        f"/api/recommendations/{user.steam_id}/feedback",
+        f"/api/recommendations/feedback",
         json={
             "game_id": 99999,
             "feedback_type": "like",
@@ -88,12 +88,12 @@ async def test_give_feedback_nonexistent_game(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_update_existing_feedback(client: AsyncClient, db: Session):
     """Test that giving feedback twice updates the existing record."""
-    user = make_user(db, steam_id="12345")
+    user = make_user(db)
     game = make_game(db, steam_appid=570)
     
     # First feedback: like
     response1 = await client.post(
-        f"/api/recommendations/{user.steam_id}/feedback",
+        f"/api/recommendations/feedback",
         json={"game_id": game.id, "feedback_type": "like"}
     )
     assert response1.status_code == 200
@@ -101,7 +101,7 @@ async def test_update_existing_feedback(client: AsyncClient, db: Session):
     
     # Second feedback: dislike (should update, not create new)
     response2 = await client.post(
-        f"/api/recommendations/{user.steam_id}/feedback",
+        f"/api/recommendations/feedback",
         json={"game_id": game.id, "feedback_type": "dislike"}
     )
     assert response2.status_code == 200
@@ -112,23 +112,23 @@ async def test_update_existing_feedback(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_remove_feedback(client: AsyncClient, db: Session):
     """Test soft-deleting feedback."""
-    user = make_user(db, steam_id="12345")
+    user = make_user(db)
     game = make_game(db, steam_appid=570)
     
     # Give feedback
     await client.post(
-        f"/api/recommendations/{user.steam_id}/feedback",
+        f"/api/recommendations/feedback",
         json={"game_id": game.id, "feedback_type": "like"}
     )
     
     # Remove it
     response = await client.delete(
-        f"/api/recommendations/{user.steam_id}/feedback/{game.id}"
+        f"/api/recommendations/feedback/{game.id}"
     )
     assert response.status_code == 204
     
     # Verify it's not in active feedback
-    history = await client.get(f"/api/recommendations/{user.steam_id}/feedback")
+    history = await client.get(f"/api/recommendations/feedback")
     assert history.status_code == 200
     assert len(history.json()) == 0
 
@@ -136,11 +136,11 @@ async def test_remove_feedback(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_remove_nonexistent_feedback(client: AsyncClient, db: Session):
     """Test that removing nonexistent feedback returns 404."""
-    user = make_user(db, steam_id="12345")
+    user = make_user(db)
     game = make_game(db, steam_appid=570)
     
     response = await client.delete(
-        f"/api/recommendations/{user.steam_id}/feedback/{game.id}"
+        f"/api/recommendations/feedback/{game.id}"
     )
     
     assert response.status_code == 404
@@ -149,22 +149,22 @@ async def test_remove_nonexistent_feedback(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_get_feedback_history_all(client: AsyncClient, db: Session):
     """Test getting all feedback history."""
-    user = make_user(db, steam_id="12345")
+    user = make_user(db)
     game1 = make_game(db, steam_appid=570, name="Dota 2")
     game2 = make_game(db, steam_appid=730, name="CS:GO")
     
     # Give some feedback
     await client.post(
-        f"/api/recommendations/{user.steam_id}/feedback",
+        f"/api/recommendations/feedback",
         json={"game_id": game1.id, "feedback_type": "like"}
     )
     await client.post(
-        f"/api/recommendations/{user.steam_id}/feedback",
+        f"/api/recommendations/feedback",
         json={"game_id": game2.id, "feedback_type": "dislike"}
     )
     
     # Get history
-    response = await client.get(f"/api/recommendations/{user.steam_id}/feedback")
+    response = await client.get(f"/api/recommendations/feedback")
     assert response.status_code == 200
     data = response.json()
     assert len(data) == 2
@@ -173,29 +173,29 @@ async def test_get_feedback_history_all(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_get_feedback_history_filtered_by_type(client: AsyncClient, db: Session):
     """Test filtering feedback history by type."""
-    user = make_user(db, steam_id="12345")
+    user = make_user(db)
     game1 = make_game(db, steam_appid=570, name="Dota 2")
     game2 = make_game(db, steam_appid=730, name="CS:GO")
     
     # Give mixed feedback
     await client.post(
-        f"/api/recommendations/{user.steam_id}/feedback",
+        f"/api/recommendations/feedback",
         json={"game_id": game1.id, "feedback_type": "like"}
     )
     await client.post(
-        f"/api/recommendations/{user.steam_id}/feedback",
+        f"/api/recommendations/feedback",
         json={"game_id": game2.id, "feedback_type": "dislike"}
     )
     
     # Get only likes
-    response = await client.get(f"/api/recommendations/{user.steam_id}/feedback?type=like")
+    response = await client.get(f"/api/recommendations/feedback?type=like")
     assert response.status_code == 200
     data = response.json()
     assert len(data) == 1
     assert data[0]["feedback_type"] == "like"
     
     # Get only dislikes
-    response = await client.get(f"/api/recommendations/{user.steam_id}/feedback?type=dislike")
+    response = await client.get(f"/api/recommendations/feedback?type=dislike")
     assert response.status_code == 200
     data = response.json()
     assert len(data) == 1
@@ -205,22 +205,22 @@ async def test_get_feedback_history_filtered_by_type(client: AsyncClient, db: Se
 @pytest.mark.asyncio
 async def test_get_feedback_stats(client: AsyncClient, db: Session):
     """Test getting aggregated feedback statistics."""
-    user = make_user(db, steam_id="12345")
+    user = make_user(db)
     game1 = make_game(db, steam_appid=570, name="Dota 2", genres=["MOBA", "Strategy"])
     game2 = make_game(db, steam_appid=730, name="CS:GO", genres=["Shooter", "Action"])
     
     # Give feedback
     await client.post(
-        f"/api/recommendations/{user.steam_id}/feedback",
+        f"/api/recommendations/feedback",
         json={"game_id": game1.id, "feedback_type": "like"}
     )
     await client.post(
-        f"/api/recommendations/{user.steam_id}/feedback",
+        f"/api/recommendations/feedback",
         json={"game_id": game2.id, "feedback_type": "dislike"}
     )
     
     # Get stats
-    response = await client.get(f"/api/recommendations/{user.steam_id}/feedback/stats")
+    response = await client.get(f"/api/recommendations/feedback/stats")
     assert response.status_code == 200
     data = response.json()
     
@@ -233,9 +233,9 @@ async def test_get_feedback_stats(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_feedback_stats_empty(client: AsyncClient, db: Session):
     """Test feedback stats with no feedback."""
-    user = make_user(db, steam_id="12345")
+    user = make_user(db)
     
-    response = await client.get(f"/api/recommendations/{user.steam_id}/feedback/stats")
+    response = await client.get(f"/api/recommendations/feedback/stats")
     assert response.status_code == 200
     data = response.json()
     
@@ -250,14 +250,14 @@ async def test_give_feedback_creates_user_when_missing(client: AsyncClient, db: 
     """Session bootstrap: POST feedback succeeds once a Game row exists."""
     from models import User
 
-    assert db.query(User).filter(User.steam_id == UNKNOWN_STEAM_ID).first() is None
+    assert db.query(User).filter(User.steam_id == DEFAULT_STEAM_ID).first() is None
     game = make_game(db, steam_appid=570)
     response = await client.post(
-        f"/api/recommendations/{UNKNOWN_STEAM_ID}/feedback",
+        f"/api/recommendations/feedback",
         json={"game_id": game.id, "feedback_type": "like"},
     )
     assert response.status_code == 200
-    assert db.query(User).filter(User.steam_id == UNKNOWN_STEAM_ID).first() is not None
+    assert db.query(User).filter(User.steam_id == DEFAULT_STEAM_ID).first() is not None
 
 
 @pytest.mark.asyncio
@@ -265,7 +265,7 @@ async def test_remove_feedback_404_when_no_row_for_user(client: AsyncClient, db:
     """User is bootstrapped; removing non-existent feedback still 404."""
     game = make_game(db, steam_appid=571)
     response = await client.delete(
-        f"/api/recommendations/{UNKNOWN_STEAM_ID}/feedback/{game.id}",
+        f"/api/recommendations/feedback/{game.id}",
     )
     assert response.status_code == 404
     assert response.json()["detail"] == "Feedback not found"
@@ -275,15 +275,15 @@ async def test_remove_feedback_404_when_no_row_for_user(client: AsyncClient, db:
 async def test_get_feedback_history_empty_before_sync(client: AsyncClient, db: Session):
     from models import User
 
-    assert db.query(User).filter(User.steam_id == UNKNOWN_STEAM_ID).first() is None
-    response = await client.get(f"/api/recommendations/{UNKNOWN_STEAM_ID}/feedback")
+    assert db.query(User).filter(User.steam_id == DEFAULT_STEAM_ID).first() is None
+    response = await client.get(f"/api/recommendations/feedback")
     assert response.status_code == 200
     assert response.json() == []
 
 
 @pytest.mark.asyncio
 async def test_get_feedback_stats_empty_before_sync(client: AsyncClient):
-    response = await client.get(f"/api/recommendations/{UNKNOWN_STEAM_ID}/feedback/stats")
+    response = await client.get(f"/api/recommendations/feedback/stats")
     assert response.status_code == 200
     data = response.json()
     assert data["total_likes"] == 0

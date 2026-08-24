@@ -108,50 +108,50 @@ describe("RecommendationCard", () => {
   })
 
   it("renders game name", () => {
-    render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+    render(<RecommendationCard rec={makeRec()} />)
     expect(screen.getAllByText("Hollow Knight").length).toBeGreaterThan(0)
   })
 
   it("shows match percentage from score", () => {
-    render(<RecommendationCard rec={makeRec({ score: 0.87 })} steamId="76561198000000001" />)
+    render(<RecommendationCard rec={makeRec({ score: 0.87 })} />)
     expect(screen.getByText("87%")).toBeInTheDocument()
   })
 
   it("shows HLTB main story time", () => {
-    render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+    render(<RecommendationCard rec={makeRec()} />)
     expect(screen.getByText(/26\.0h/)).toBeInTheDocument()
   })
 
   it("shows HLTB extra time", () => {
-    render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+    render(<RecommendationCard rec={makeRec()} />)
     expect(screen.getByText(/40\.0h/)).toBeInTheDocument()
   })
 
   it("shows HLTB completionist time", () => {
-    render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+    render(<RecommendationCard rec={makeRec()} />)
     expect(screen.getByText(/55\.0h/)).toBeInTheDocument()
   })
 
   it("shows IGDB rating", () => {
-    render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+    render(<RecommendationCard rec={makeRec()} />)
     // Component renders Math.round(igdb_rating) — just "90", not "90/100"
     expect(screen.getByText("90")).toBeInTheDocument()
   })
 
   it("shows genres", () => {
-    render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+    render(<RecommendationCard rec={makeRec()} />)
     expect(screen.getByText("Platform")).toBeInTheDocument()
     expect(screen.getByText("Adventure")).toBeInTheDocument()
   })
 
   it("renders Why you'd like this button", () => {
-    render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+    render(<RecommendationCard rec={makeRec()} />)
     expect(screen.getByText(/Why you'd like this/i)).toBeInTheDocument()
   })
 
   it("shows pre-loaded explanation text after expanding", async () => {
     const rec = makeRec({ explanation_text: "This game matches your taste." })
-    render(<RecommendationCard rec={rec} steamId="76561198000000001" />)
+    render(<RecommendationCard rec={rec} />)
     // Explanation panel starts collapsed; clicking the button expands it
     // When explanation_text is already set, the toggle just flips expanded state
     await user.click(screen.getByText(/Why you'd like this/i))
@@ -164,7 +164,7 @@ describe("RecommendationCard", () => {
       steam_appid: 570,
     })
 
-    render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+    render(<RecommendationCard rec={makeRec()} />)
     await user.click(screen.getByText(/Why you'd like this/i))
 
     await waitFor(() => {
@@ -177,7 +177,7 @@ describe("RecommendationCard", () => {
       // Never resolves - keeps loading state active
     }))
 
-    render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+    render(<RecommendationCard rec={makeRec()} />)
     await user.click(screen.getByText(/Why you'd like this/i))
 
     // During fetch, some loading indicator should appear
@@ -189,7 +189,7 @@ describe("RecommendationCard", () => {
   it("shows fallback error message when explanation fetch fails", async () => {
     mockGetExplanation.mockRejectedValue(new Error("Network error"))
 
-    render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+    render(<RecommendationCard rec={makeRec()} />)
     await user.click(screen.getByText(/Why you'd like this/i))
 
     await waitFor(() => {
@@ -203,7 +203,7 @@ describe("RecommendationCard", () => {
       steam_appid: 570,
     })
 
-    render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+    render(<RecommendationCard rec={makeRec()} />)
     await user.click(screen.getByText(/Why you'd like this/i))
 
     await waitFor(() => {
@@ -217,7 +217,7 @@ describe("RecommendationCard", () => {
       steam_appid: 570,
     })
 
-    render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+    render(<RecommendationCard rec={makeRec()} />)
     await user.click(screen.getByText(/Why you'd like this/i))
 
     await waitFor(() => screen.getByText("Regenerate"))
@@ -229,7 +229,7 @@ describe("RecommendationCard", () => {
     await user.click(screen.getByText("Regenerate"))
 
     await waitFor(() => {
-      expect(mockGetExplanation).toHaveBeenLastCalledWith("76561198000000001", 570, true)
+      expect(mockGetExplanation).toHaveBeenLastCalledWith(570, true)
     })
   })
 
@@ -237,7 +237,6 @@ describe("RecommendationCard", () => {
     render(
       <RecommendationCard
         rec={makeRec({ using_learned_ranker: false, learned_score: null })}
-        steamId="76561198000000001"
       />
     )
     expect(screen.getByText("Basic")).toBeInTheDocument()
@@ -247,7 +246,6 @@ describe("RecommendationCard", () => {
     render(
       <RecommendationCard
         rec={makeRec({ using_learned_ranker: null, learned_score: null })}
-        steamId="76561198000000001"
       />
     )
     expect(screen.getByText("Basic")).toBeInTheDocument()
@@ -257,7 +255,6 @@ describe("RecommendationCard", () => {
     render(
       <RecommendationCard
         rec={makeRec({ using_learned_ranker: true, learned_score: 0.75 })}
-        steamId="76561198000000001"
       />
     )
     expect(screen.queryByText("Basic")).not.toBeInTheDocument()
@@ -271,7 +268,6 @@ describe("RecommendationCard", () => {
           header_image: null,
           game: { ...g, header_image: null },
         })}
-        steamId="76561198000000001"
       />
     )
     expect(screen.getByText("🎮")).toBeInTheDocument()
@@ -284,7 +280,6 @@ describe("RecommendationCard", () => {
           name: null,
           game: null,
         })}
-        steamId="76561198000000001"
       />
     )
     expect(screen.getByRole("heading", { level: 3, name: "App 570" })).toBeInTheDocument()
@@ -297,7 +292,6 @@ describe("RecommendationCard", () => {
           strength_score: 72,
           strength_factors: { "Genre overlap": "+2", "Critique signal": "-1" },
         })}
-        steamId="76561198000000001"
       />
     )
     const progresses = screen.getAllByTestId("progress")
@@ -314,7 +308,7 @@ describe("RecommendationCard", () => {
 
   describe("Feedback - Like/Dislike", () => {
     it("renders like and dislike buttons with accessible state", () => {
-      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      render(<RecommendationCard rec={makeRec()} />)
       const likeButton = screen.getByRole("button", { name: "Like" })
       const dislikeButton = screen.getByRole("button", { name: "Dislike" })
       expect(likeButton).toHaveAttribute("aria-pressed", "false")
@@ -322,38 +316,38 @@ describe("RecommendationCard", () => {
     })
 
     it("shows like button as pressed when initialFeedback is like", () => {
-      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" initialFeedback={mockFeedback} />)
+      render(<RecommendationCard rec={makeRec()} initialFeedback={mockFeedback} />)
       const likeButton = screen.getByRole("button", { name: "Like" })
       expect(likeButton).toHaveAttribute("aria-pressed", "true")
     })
 
     it("calls giveFeedback when like button is clicked", async () => {
-      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" index={0} />)
+      render(<RecommendationCard rec={makeRec()} index={0} />)
       
       const likeButton = screen.getByRole("button", { name: "Like" })
       await user.click(likeButton)
       
       await waitFor(() => {
-        expect(mockGiveFeedback).toHaveBeenCalledWith("76561198000000001", 1, "like", 1, 0)
+        expect(mockGiveFeedback).toHaveBeenCalledWith(1, "like", 1, 0)
       })
       expect(likeButton).toHaveAttribute("aria-pressed", "true")
     })
 
     it("calls removeFeedback when like button is clicked again", async () => {
-      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" initialFeedback={mockFeedback} />)
+      render(<RecommendationCard rec={makeRec()} initialFeedback={mockFeedback} />)
       
       const likeButton = screen.getByRole("button", { name: "Like" })
       await user.click(likeButton)
       
       await waitFor(() => {
-        expect(mockRemoveFeedback).toHaveBeenCalledWith("76561198000000001", 1)
+        expect(mockRemoveFeedback).toHaveBeenCalledWith(1)
       })
       expect(likeButton).toHaveAttribute("aria-pressed", "false")
     })
 
     it("removes dislike when like is clicked", async () => {
       const dislikeFeedback = { ...mockFeedback, feedback_type: "dislike" as const }
-      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" initialFeedback={dislikeFeedback} />)
+      render(<RecommendationCard rec={makeRec()} initialFeedback={dislikeFeedback} />)
       
       const likeButton = screen.getByRole("button", { name: "Like" })
       const dislikeButton = screen.getByRole("button", { name: "Dislike" })
@@ -367,13 +361,13 @@ describe("RecommendationCard", () => {
     })
 
     it("calls giveFeedback when dislike button is clicked", async () => {
-      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" index={0} />)
+      render(<RecommendationCard rec={makeRec()} index={0} />)
       
       const dislikeButton = screen.getByRole("button", { name: "Dislike" })
       await user.click(dislikeButton)
       
       await waitFor(() => {
-        expect(mockGiveFeedback).toHaveBeenCalledWith("76561198000000001", 1, "dislike", 1, 0)
+        expect(mockGiveFeedback).toHaveBeenCalledWith(1, "dislike", 1, 0)
       })
       expect(dislikeButton).toHaveAttribute("aria-pressed", "true")
     })
@@ -381,7 +375,7 @@ describe("RecommendationCard", () => {
     it("handles feedback API error gracefully", async () => {
       mockGiveFeedback.mockRejectedValueOnce(new Error("API Error"))
       
-      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      render(<RecommendationCard rec={makeRec()} />)
       
       const likeButton = screen.getByRole("button", { name: "Like" })
       await user.click(likeButton)
@@ -394,48 +388,48 @@ describe("RecommendationCard", () => {
 
   describe("Wishlist Integration", () => {
     it("renders wishlist button", () => {
-      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      render(<RecommendationCard rec={makeRec()} />)
       expect(screen.getByRole("button", { name: "Wishlist" })).toBeInTheDocument()
     })
 
     it("hides wishlist button when fromLibrary is true", () => {
-      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" fromLibrary={true} />)
+      render(<RecommendationCard rec={makeRec()} fromLibrary={true} />)
       expect(screen.queryByRole("button", { name: "Wishlist" })).not.toBeInTheDocument()
     })
 
     it("calls addToWishlist when wishlist button is clicked", async () => {
-      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      render(<RecommendationCard rec={makeRec()} />)
       
       const wishlistBtn = screen.getByRole("button", { name: "Wishlist" })
       await user.click(wishlistBtn)
       
       await waitFor(() => {
-        expect(mockAddToWishlist).toHaveBeenCalledWith("76561198000000001", 1)
+        expect(mockAddToWishlist).toHaveBeenCalledWith(1)
       })
     })
 
     it("calls removeFromWishlist when wishlist button is clicked twice", async () => {
-      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      render(<RecommendationCard rec={makeRec()} />)
       
       const wishlistBtn = screen.getByRole("button", { name: "Wishlist" })
       
       // First click - add to wishlist
       await user.click(wishlistBtn)
       await waitFor(() => {
-        expect(mockAddToWishlist).toHaveBeenCalledWith("76561198000000001", 1)
+        expect(mockAddToWishlist).toHaveBeenCalledWith(1)
       })
       
       // Second click - remove from wishlist
       await user.click(wishlistBtn)
       await waitFor(() => {
-        expect(mockRemoveFromWishlist).toHaveBeenCalledWith("76561198000000001", 1)
+        expect(mockRemoveFromWishlist).toHaveBeenCalledWith(1)
       })
     })
   })
 
   describe("Game Detail Modal", () => {
     it("opens game detail modal when More Details button is clicked", async () => {
-      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      render(<RecommendationCard rec={makeRec()} />)
       
       const moreDetailsButtons = screen.getAllByRole("button", { name: /more details/i })
       await user.click(moreDetailsButtons[0])
@@ -446,7 +440,7 @@ describe("RecommendationCard", () => {
     })
 
     it("closes game detail modal when close is triggered", async () => {
-      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      render(<RecommendationCard rec={makeRec()} />)
       
       const moreDetailsButtons = screen.getAllByRole("button", { name: /more details/i })
       await user.click(moreDetailsButtons[0])
@@ -467,7 +461,7 @@ describe("RecommendationCard", () => {
   describe("Dismiss Functionality", () => {
     it("calls onDismiss when dismiss button is clicked", async () => {
       const onDismiss = vi.fn()
-      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" onDismiss={onDismiss} />)
+      render(<RecommendationCard rec={makeRec()} onDismiss={onDismiss} />)
       
       const dismissButton = screen.getByRole("button", { name: /dismiss/i })
       await user.click(dismissButton)
@@ -478,12 +472,12 @@ describe("RecommendationCard", () => {
 
   describe("Diversity Badges", () => {
     it("displays diversity badge when present", () => {
-      render(<RecommendationCard rec={makeRec({ diversity_badge: "Hidden gem", diversity_score: 0.92 })} steamId="76561198000000001" />)
+      render(<RecommendationCard rec={makeRec({ diversity_badge: "Hidden gem", diversity_score: 0.92 })} />)
       expect(screen.getByText("92%")).toBeInTheDocument()
     })
 
     it("does not display diversity badge when not present", () => {
-      const { container } = render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      const { container } = render(<RecommendationCard rec={makeRec()} />)
       // Should not have the diversity badge
       expect(container.querySelector('[class*="diversity"]')).not.toBeInTheDocument()
     })
@@ -491,14 +485,14 @@ describe("RecommendationCard", () => {
 
   describe("Accessibility", () => {
     it("has proper ARIA labels on feedback buttons", () => {
-      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      render(<RecommendationCard rec={makeRec()} />)
       
       expect(screen.getByRole("button", { name: "Like" })).toHaveAttribute("aria-pressed")
       expect(screen.getByRole("button", { name: "Dislike" })).toHaveAttribute("aria-pressed")
     })
 
     it("maintains focus management when interacting with buttons", async () => {
-      render(<RecommendationCard rec={makeRec()} steamId="76561198000000001" />)
+      render(<RecommendationCard rec={makeRec()} />)
       
       const likeButton = screen.getByRole("button", { name: "Like" })
       await user.click(likeButton)

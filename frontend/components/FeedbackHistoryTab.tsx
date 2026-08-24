@@ -9,11 +9,8 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "sonner"
 
-interface FeedbackHistoryTabProps {
-  steamId: string
-}
 
-export default function FeedbackHistoryTab({ steamId }: FeedbackHistoryTabProps) {
+export default function FeedbackHistoryTab() {
   const [allFeedbacks, setAllFeedbacks] = useState<RecommendationFeedback[]>([])
   const [filter, setFilter] = useState<"all" | "like" | "dislike">("all")
   const [loading, setLoading] = useState(true)
@@ -22,7 +19,7 @@ export default function FeedbackHistoryTab({ steamId }: FeedbackHistoryTabProps)
   const loadFeedback = useCallback(async () => {
     setLoading(true)
     try {
-      const data = await getFeedbackHistory(steamId)
+      const data = await getFeedbackHistory()
       setAllFeedbacks(data)
     } catch (err) {
       console.error("Failed to load feedback:", err)
@@ -30,7 +27,7 @@ export default function FeedbackHistoryTab({ steamId }: FeedbackHistoryTabProps)
     } finally {
       setLoading(false)
     }
-  }, [steamId])
+  }, [])
 
   useEffect(() => {
     loadFeedback()
@@ -51,14 +48,14 @@ export default function FeedbackHistoryTab({ steamId }: FeedbackHistoryTabProps)
 
   const handleRemove = useCallback(async (gameId: number) => {
     try {
-      await removeFeedback(steamId, gameId)
+      await removeFeedback(gameId)
       setAllFeedbacks(prev => prev.filter(fb => fb.game_id !== gameId))
       toast.success("Feedback removed")
     } catch (err) {
       console.error("Failed to remove feedback:", err)
       toast.error("Failed to remove feedback")
     }
-  }, [steamId])
+  }, [])
 
   if (loading) {
     return (

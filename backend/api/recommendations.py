@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from database import get_db
+from api.deps import current_steam_id
 from api.steam import get_or_create_user_for_session
 from models import User, Recommendation, UserWishlist, Game, RecommendationDelivered, RecommendationViewed, RecommendationInteracted, UserGame, UserProfile, RecommendationFeedback
 from schemas import (
@@ -29,8 +30,8 @@ logger = logging.getLogger(__name__)
 _refreshing: set[str] = set()
 
 
-@router.get("/{steam_id}", response_model=list[RecommendationRead])
-def get_recommendations(steam_id: str, limit: int = 20, db: Session = Depends(get_db)):
+@router.get("", response_model=list[RecommendationRead])
+def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     user = get_or_create_user_for_session(db, steam_id)
 
     # Get dismissed game IDs to filter them out
@@ -130,8 +131,8 @@ def get_recommendations(steam_id: str, limit: int = 20, db: Session = Depends(ge
     return enriched_recs
 
 
-@router.post("/{steam_id}/discover/refresh")
-def refresh_discover(steam_id: str, db: Session = Depends(get_db)):
+@router.post("/discover/refresh")
+def refresh_discover(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """Queue catalog ingest and HLTB enrichment so discover tab gets covers and playtimes. Idempotent."""
     user = get_or_create_user_for_session(db, steam_id)
     try:
@@ -144,8 +145,8 @@ def refresh_discover(steam_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=503, detail="Could not queue refresh. Is Celery running?")
 
 
-@router.get("/{steam_id}/discover", response_model=list[DiscoverItemRead])
-def get_discover_recommendations(steam_id: str, limit: int = 20, db: Session = Depends(get_db)):
+@router.get("/discover", response_model=list[DiscoverItemRead])
+def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """Recommendations from the catalog (games not in the user's library). Live only — not persisted."""
     from recommender.hybrid import generate_discover_recommendations
 
@@ -207,8 +208,8 @@ def get_discover_recommendations(steam_id: str, limit: int = 20, db: Session = D
     return out
 
 
-@router.get("/{steam_id}/discover/explanation/{game_id}")
-def get_discover_explanation(steam_id: str, game_id: int, refresh: int = 0, db: Session = Depends(get_db)):
+@router.get("/discover/explanation/{game_id}")
+def get_discover_explanation(game_id: int, refresh: int = 0, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """Generate 'Why you'd like this' for a discover game (by game_id). Works for catalog-only games (no Steam)."""
     user = get_or_create_user_for_session(db, steam_id)
     game = db.query(Game).filter(Game.id == game_id).first()
@@ -266,8 +267,8 @@ def get_discover_explanation(steam_id: str, game_id: int, refresh: int = 0, db: 
     return {"explanation": explanation, "game_id": game_id}
 
 
-@router.get("/{steam_id}/discover/wishlist", response_model=list[DiscoverItemRead])
-def get_wishlist(steam_id: str, db: Session = Depends(get_db)):
+@router.get("/discover/wishlist", response_model=list[DiscoverItemRead])
+def get_wishlist(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """List discover games the user has pinned to their wishlist (same payload shape as discover, with scores)."""
     from recommender.hybrid import score_wishlist_discover_games
 
@@ -325,8 +326,8 @@ def get_wishlist(steam_id: str, db: Session = Depends(get_db)):
     return out
 
 
-@router.post("/{steam_id}/discover/wishlist/{game_id}")
-def add_to_wishlist(steam_id: str, game_id: int, db: Session = Depends(get_db)):
+@router.post("/discover/wishlist/{game_id}")
+def add_to_wishlist(game_id: int, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """Pin a discover game to the user's wishlist."""
     user = get_or_create_user_for_session(db, steam_id)
     game = db.query(Game).filter(Game.id == game_id).first()
@@ -341,8 +342,8 @@ def add_to_wishlist(steam_id: str, game_id: int, db: Session = Depends(get_db)):
     return {"status": "added", "game_id": game_id}
 
 
-@router.delete("/{steam_id}/discover/wishlist/{game_id}")
-def remove_from_wishlist(steam_id: str, game_id: int, db: Session = Depends(get_db)):
+@router.delete("/discover/wishlist/{game_id}")
+def remove_from_wishlist(game_id: int, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """Remove a game from the user's wishlist."""
     user = get_or_create_user_for_session(db, steam_id)
     deleted = db.query(UserWishlist).filter(UserWishlist.user_id == user.id, UserWishlist.game_id == game_id).delete()
@@ -352,11 +353,11 @@ def remove_from_wishlist(steam_id: str, game_id: int, db: Session = Depends(get_
     return {"status": "removed", "game_id": game_id}
 
 
-@router.post("/{steam_id}/refresh")
+@router.post("/refresh")
 def refresh_recommendations(
-    steam_id: str,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
+    steam_id: str = Depends(current_steam_id),
 ):
     user = get_or_create_user_for_session(db, steam_id)
 
@@ -367,8 +368,8 @@ def refresh_recommendations(
     return {"status": "queued", "steam_id": steam_id}
 
 
-@router.get("/{steam_id}/embedding-stats")
-def get_embedding_stats(steam_id: str, db: Session = Depends(get_db)):
+@router.get("/embedding-stats")
+def get_embedding_stats(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """Get embedding coverage statistics for the user's library and recommendations."""
     user = get_or_create_user_for_session(db, steam_id)
     
@@ -404,8 +405,8 @@ def get_embedding_stats(steam_id: str, db: Session = Depends(get_db)):
     }
 
 
-@router.get("/{steam_id}/refresh-status")
-def refresh_status(steam_id: str, db: Session = Depends(get_db)):
+@router.get("/refresh-status")
+def refresh_status(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     from models import Game
     igdb_enriched = db.query(Game).filter(Game.igdb_enriched_at.isnot(None)).count()
     igdb_total    = db.query(Game).count()
@@ -500,8 +501,8 @@ def _refresh_bg(steam_id: str) -> None:
         db.close()
 
 
-@router.post("/{steam_id}/tracking/viewed")
-def log_viewed_event(steam_id: str, payload: RecommendationViewedCreate, db: Session = Depends(get_db)):
+@router.post("/tracking/viewed")
+def log_viewed_event(payload: RecommendationViewedCreate, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """
     Log that a recommendation card entered the viewport for ≥500ms.
     Idempotent: only logs once per delivered_id (UniqueConstraint).
@@ -529,8 +530,8 @@ def log_viewed_event(steam_id: str, payload: RecommendationViewedCreate, db: Ses
         raise HTTPException(status_code=500, detail="Failed to log viewed event")
 
 
-@router.post("/{steam_id}/tracking/interacted")
-def log_interacted_event(steam_id: str, payload: RecommendationInteractedCreate, db: Session = Depends(get_db)):
+@router.post("/tracking/interacted")
+def log_interacted_event(payload: RecommendationInteractedCreate, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """
     Log user interaction with a recommendation card.
     Interaction types: click, dismiss, save.
@@ -561,8 +562,8 @@ def log_interacted_event(steam_id: str, payload: RecommendationInteractedCreate,
         raise HTTPException(status_code=500, detail="Failed to log interacted event")
 
 
-@router.get("/{steam_id}/{steam_appid}/explanation")
-def get_explanation(steam_id: str, steam_appid: int, refresh: int = 0, db: Session = Depends(get_db)):
+@router.get("/{steam_appid}/explanation")
+def get_explanation(steam_appid: int, refresh: int = 0, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     user = get_or_create_user_for_session(db, steam_id)
 
     rec = (
@@ -643,11 +644,11 @@ def get_explanation(steam_id: str, steam_appid: int, refresh: int = 0, db: Sessi
 
 # --- Explicit Feedback Endpoints (Phase 0A-v2) ---
 
-@router.post("/{steam_id}/feedback", response_model=RecommendationFeedbackRead)
+@router.post("/feedback", response_model=RecommendationFeedbackRead)
 def give_feedback(
-    steam_id: str,
     feedback: RecommendationFeedbackCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    steam_id: str = Depends(current_steam_id),
 ):
     """
     Give or update explicit feedback (like/dislike) on a recommendation.
@@ -704,11 +705,11 @@ def give_feedback(
     return new_feedback
 
 
-@router.delete("/{steam_id}/feedback/{game_id}", status_code=204)
+@router.delete("/feedback/{game_id}", status_code=204)
 def remove_feedback(
-    steam_id: str,
     game_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    steam_id: str = Depends(current_steam_id),
 ):
     """
     Remove (soft delete) feedback for a game.
@@ -732,12 +733,13 @@ def remove_feedback(
     return None
 
 
-@router.get("/{steam_id}/feedback", response_model=list[RecommendationFeedbackRead])
+@router.get("/feedback", response_model=list[RecommendationFeedbackRead])
 def get_feedback_history(
-    steam_id: str,
-    type: Optional[str] = None,  # 'like' | 'dislike' | None (all)
+    type: Optional[str] = None,
+    # 'like' | 'dislike' | None (all)
     include_removed: bool = False,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    steam_id: str = Depends(current_steam_id),
 ):
     """
     Get user's feedback history.
@@ -759,8 +761,8 @@ def get_feedback_history(
     return feedbacks
 
 
-@router.get("/{steam_id}/feedback/stats", response_model=FeedbackStatsRead)
-def get_feedback_stats(steam_id: str, db: Session = Depends(get_db)):
+@router.get("/feedback/stats", response_model=FeedbackStatsRead)
+def get_feedback_stats(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """
     Get aggregated statistics from user's feedback history.
     Shows learned preferences: genres, developers, game length.

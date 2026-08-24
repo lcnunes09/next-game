@@ -6,7 +6,6 @@ import { setupServer } from "msw/node"
 import { ReviewForm } from "@/components/ReviewForm"
 import { mswGet, mswPost } from "../../mocks/msw-handlers"
 
-const STEAM_ID = "76561198000000001"
 const GAME_ID = 570
 
 const server = setupServer()
@@ -20,14 +19,13 @@ describe("ReviewForm", () => {
 
   it("renders form for new review", async () => {
     server.use(
-      mswGet(`reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
+      mswGet(`reviews/game/${GAME_ID}`, () => {
         return new HttpResponse(null, { status: 404 })
       })
     )
 
     render(
       <ReviewForm
-        steamId={STEAM_ID}
         gameId={GAME_ID}
         gameName="Dota 2"
       />
@@ -51,14 +49,13 @@ describe("ReviewForm", () => {
     }
 
     server.use(
-      mswGet(`reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
+      mswGet(`reviews/game/${GAME_ID}`, () => {
         return HttpResponse.json(existingReview)
       })
     )
 
     render(
       <ReviewForm
-        steamId={STEAM_ID}
         gameId={GAME_ID}
         gameName="Dota 2"
       />
@@ -73,14 +70,13 @@ describe("ReviewForm", () => {
 
   it("allows selecting rating", async () => {
     server.use(
-      mswGet(`reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
+      mswGet(`reviews/game/${GAME_ID}`, () => {
         return new HttpResponse(null, { status: 404 })
       })
     )
 
     render(
       <ReviewForm
-        steamId={STEAM_ID}
         gameId={GAME_ID}
         gameName="Dota 2"
       />
@@ -98,14 +94,13 @@ describe("ReviewForm", () => {
 
   it("allows selecting would recommend", async () => {
     server.use(
-      mswGet(`reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
+      mswGet(`reviews/game/${GAME_ID}`, () => {
         return new HttpResponse(null, { status: 404 })
       })
     )
 
     render(
       <ReviewForm
-        steamId={STEAM_ID}
         gameId={GAME_ID}
         gameName="Dota 2"
       />
@@ -123,10 +118,10 @@ describe("ReviewForm", () => {
 
   it("submits new review", async () => {
     server.use(
-      mswGet(`reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
+      mswGet(`reviews/game/${GAME_ID}`, () => {
         return new HttpResponse(null, { status: 404 })
       }),
-      mswPost(`reviews/${STEAM_ID}`, () => {
+      mswPost(`reviews`, () => {
         return HttpResponse.json({ id: 1, review_text: "Amazing game!", rating: 10 })
       })
     )
@@ -135,7 +130,6 @@ describe("ReviewForm", () => {
 
     render(
       <ReviewForm
-        steamId={STEAM_ID}
         gameId={GAME_ID}
         gameName="Dota 2"
         onSuccess={() => { successCalled = true }}
@@ -159,7 +153,7 @@ describe("ReviewForm", () => {
 
   it("calls onCancel when cancel button is clicked", async () => {
     server.use(
-      mswGet(`reviews/${STEAM_ID}/game/${GAME_ID}`, () => {
+      mswGet(`reviews/game/${GAME_ID}`, () => {
         return new HttpResponse(null, { status: 404 })
       })
     )
@@ -168,7 +162,6 @@ describe("ReviewForm", () => {
 
     render(
       <ReviewForm
-        steamId={STEAM_ID}
         gameId={GAME_ID}
         gameName="Dota 2"
         onCancel={() => { cancelCalled = true }}

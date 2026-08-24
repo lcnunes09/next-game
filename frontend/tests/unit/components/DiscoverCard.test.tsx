@@ -147,7 +147,7 @@ describe("DiscoverCard", () => {
 
   describe("Basic Rendering", () => {
     it("renders game name and match percentage", () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" index={0} />)
+      render(<DiscoverCard item={mockItem} index={0} />)
       expect(screen.getByText("Elden Ring")).toBeInTheDocument()
       expect(screen.getByText("85%")).toBeInTheDocument()
     })
@@ -155,14 +155,14 @@ describe("DiscoverCard", () => {
     it("hides taste fit row when hideTasteMetrics is true (wishlist-only rows have no scores)", () => {
       const itemZeroScore = { ...mockItem, score: 0, using_learned_ranker: null }
       render(
-        <DiscoverCard item={itemZeroScore} steamId="76561198000000001" hideTasteMetrics />,
+        <DiscoverCard item={itemZeroScore} hideTasteMetrics />,
       )
       expect(screen.queryByText("Taste fit")).not.toBeInTheDocument()
       expect(screen.queryByText("Basic")).not.toBeInTheDocument()
     })
 
     it("renders game cover image when provided", () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
       const image = screen.getByRole("img", { name: "Elden Ring" })
       expect(image).toBeInTheDocument()
       expect(image).toHaveAttribute("src", mockItem.header_image)
@@ -170,12 +170,12 @@ describe("DiscoverCard", () => {
 
     it("renders fallback icon when no image provided", () => {
       const itemNoImage = { ...mockItem, header_image: null, game: { ...mockItem.game!, header_image: null } }
-      render(<DiscoverCard item={itemNoImage} steamId="76561198000000001" />)
+      render(<DiscoverCard item={itemNoImage} />)
       expect(screen.getByText("🎮")).toBeInTheDocument()
     })
 
     it("renders Steam link when steam_appid is set", () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
       const link = screen.getByRole("link", { name: /view elden ring on steam/i })
       expect(link).toHaveAttribute("href", "https://store.steampowered.com/app/1245620")
       expect(link).toHaveAttribute("target", "_blank")
@@ -183,23 +183,23 @@ describe("DiscoverCard", () => {
     })
 
     it("does not render Steam link when steam_appid is null", () => {
-      render(<DiscoverCard item={mockItemNoSteam} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItemNoSteam} />)
       expect(screen.queryByRole("link", { name: /view.*on steam/i })).not.toBeInTheDocument()
     })
 
     it("displays IGDB rating when available", () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
       expect(screen.getByText("93")).toBeInTheDocument()
     })
 
     it("displays HLTB times when available", () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
       expect(screen.getByText("53.0h")).toBeInTheDocument() // Main story
       expect(screen.getByText("133.0h")).toBeInTheDocument() // Completionist
     })
 
     it("displays genres when available", () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
       expect(screen.getByText("RPG")).toBeInTheDocument()
       expect(screen.getByText("Action")).toBeInTheDocument()
     })
@@ -207,7 +207,7 @@ describe("DiscoverCard", () => {
 
   describe("Feedback - Like Button", () => {
     it("renders like button with accessible state", () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
       const likeButton = screen.getByRole("button", { name: "Like" })
       expect(likeButton).toBeInTheDocument()
       expect(likeButton).toHaveAttribute("aria-pressed", "false")
@@ -217,7 +217,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={mockItem}
-          steamId="76561198000000001"
           initialFeedback={mockFeedback}
         />
       )
@@ -226,13 +225,13 @@ describe("DiscoverCard", () => {
     })
 
     it("calls giveFeedback when like button is clicked", async () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" index={0} />)
+      render(<DiscoverCard item={mockItem} index={0} />)
 
       const likeButton = screen.getByRole("button", { name: "Like" })
       await user.click(likeButton)
 
       await waitFor(() => {
-        expect(mockGiveFeedback).toHaveBeenCalledWith("76561198000000001", 10, "like", undefined, 0)
+        expect(mockGiveFeedback).toHaveBeenCalledWith(10, "like", undefined, 0)
       })
       expect(likeButton).toHaveAttribute("aria-pressed", "true")
     })
@@ -241,7 +240,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={mockItem}
-          steamId="76561198000000001"
           initialFeedback={mockFeedback}
         />
       )
@@ -250,7 +248,7 @@ describe("DiscoverCard", () => {
       await user.click(likeButton)
 
       await waitFor(() => {
-        expect(mockRemoveFeedback).toHaveBeenCalledWith("76561198000000001", 10)
+        expect(mockRemoveFeedback).toHaveBeenCalledWith(10)
       })
       expect(likeButton).toHaveAttribute("aria-pressed", "false")
     })
@@ -260,7 +258,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={mockItem}
-          steamId="76561198000000001"
           onFeedbackChange={onFeedbackChange}
         />
       )
@@ -278,7 +275,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={mockItem}
-          steamId="76561198000000001"
           initialFeedback={dislikeFeedback}
         />
       )
@@ -297,7 +293,7 @@ describe("DiscoverCard", () => {
     it("handles API error gracefully when liking", async () => {
       mockGiveFeedback.mockRejectedValueOnce(new Error("API Error"))
 
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
 
       const likeButton = screen.getByRole("button", { name: "Like" })
       await user.click(likeButton)
@@ -312,7 +308,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={mockItem}
-          steamId="76561198000000001"
           onFeedbackChange={onFeedbackChange}
         />
       )
@@ -337,7 +332,7 @@ describe("DiscoverCard", () => {
       await undoOnClick?.()
 
       await waitFor(() => {
-        expect(mockRemoveFeedback).toHaveBeenCalledWith("76561198000000001", 10)
+        expect(mockRemoveFeedback).toHaveBeenCalledWith(10)
         expect(onFeedbackChange).toHaveBeenCalledWith(10, null)
       })
       expect(likeButton).toHaveAttribute("aria-pressed", "false")
@@ -349,7 +344,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={mockItem}
-          steamId="76561198000000001"
           initialFeedback={mockFeedback}
         />
       )
@@ -366,7 +360,7 @@ describe("DiscoverCard", () => {
 
   describe("Feedback - Dislike Button", () => {
     it("renders dislike button with accessible state", () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
       const dislikeButton = screen.getByRole("button", { name: "Dislike" })
       expect(dislikeButton).toBeInTheDocument()
       expect(dislikeButton).toHaveAttribute("aria-pressed", "false")
@@ -377,7 +371,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={mockItem}
-          steamId="76561198000000001"
           initialFeedback={dislikeFeedback}
         />
       )
@@ -386,13 +379,13 @@ describe("DiscoverCard", () => {
     })
 
     it("calls giveFeedback when dislike button is clicked", async () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" index={0} />)
+      render(<DiscoverCard item={mockItem} index={0} />)
 
       const dislikeButton = screen.getByRole("button", { name: "Dislike" })
       await user.click(dislikeButton)
 
       await waitFor(() => {
-        expect(mockGiveFeedback).toHaveBeenCalledWith("76561198000000001", 10, "dislike", undefined, 0)
+        expect(mockGiveFeedback).toHaveBeenCalledWith(10, "dislike", undefined, 0)
       })
       expect(dislikeButton).toHaveAttribute("aria-pressed", "true")
     })
@@ -401,7 +394,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={mockItem}
-          steamId="76561198000000001"
           initialFeedback={mockFeedback}
         />
       )
@@ -422,7 +414,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={mockItem}
-          steamId="76561198000000001"
           onFeedbackChange={onFeedbackChange}
         />
       )
@@ -447,7 +438,7 @@ describe("DiscoverCard", () => {
       await undoOnClick?.()
 
       await waitFor(() => {
-        expect(mockRemoveFeedback).toHaveBeenCalledWith("76561198000000001", 10)
+        expect(mockRemoveFeedback).toHaveBeenCalledWith(10)
         expect(onFeedbackChange).toHaveBeenCalledWith(10, null)
       })
     })
@@ -458,7 +449,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={mockItem}
-          steamId="76561198000000001"
           initialFeedback={dislikeFeedback}
         />
       )
@@ -475,12 +465,12 @@ describe("DiscoverCard", () => {
 
   describe("Wishlist Integration", () => {
     it("renders wishlist button", () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" isInWishlist={false} />)
+      render(<DiscoverCard item={mockItem} isInWishlist={false} />)
       expect(screen.getByRole("button", { name: "Wishlist" })).toBeInTheDocument()
     })
 
     it("shows wishlist button as active when item is in wishlist", () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" isInWishlist={true} />)
+      render(<DiscoverCard item={mockItem} isInWishlist={true} />)
       const wishlistButton = screen.getByRole("button", { name: "Wishlist" })
       expect(wishlistButton).toHaveClass(/bg-pink-500/)
     })
@@ -490,7 +480,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={mockItem}
-          steamId="76561198000000001"
           isInWishlist={false}
           onWishlistChange={onWishlistChange}
         />
@@ -500,7 +489,7 @@ describe("DiscoverCard", () => {
       await user.click(wishlistBtn)
 
       await waitFor(() => {
-        expect(mockAddToWishlist).toHaveBeenCalledWith("76561198000000001", 10)
+        expect(mockAddToWishlist).toHaveBeenCalledWith(10)
       })
     })
 
@@ -509,7 +498,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={mockItem}
-          steamId="76561198000000001"
           isInWishlist={true}
           onWishlistChange={onWishlistChange}
         />
@@ -519,14 +507,14 @@ describe("DiscoverCard", () => {
       await user.click(wishlistBtn)
 
       await waitFor(() => {
-        expect(mockRemoveFromWishlist).toHaveBeenCalledWith("76561198000000001", 10)
+        expect(mockRemoveFromWishlist).toHaveBeenCalledWith(10)
       })
     })
 
     it("handles wishlist API error gracefully", async () => {
       mockAddToWishlist.mockRejectedValueOnce(new Error("API Error"))
 
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" isInWishlist={false} />)
+      render(<DiscoverCard item={mockItem} isInWishlist={false} />)
 
       const wishlistBtn = screen.getByRole("button", { name: "Wishlist" })
       await user.click(wishlistBtn)
@@ -539,7 +527,7 @@ describe("DiscoverCard", () => {
     it("handles removeFromWishlist API error gracefully", async () => {
       mockRemoveFromWishlist.mockRejectedValueOnce(new Error("API Error"))
 
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" isInWishlist={true} />)
+      render(<DiscoverCard item={mockItem} isInWishlist={true} />)
 
       const wishlistBtn = screen.getByRole("button", { name: "Wishlist" })
       await user.click(wishlistBtn)
@@ -557,7 +545,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={mockItem}
-          steamId="76561198000000001"
           isInWishlist={false}
           onWishlistChange={onWishlistChange}
         />
@@ -567,7 +554,7 @@ describe("DiscoverCard", () => {
       await user.click(headerHeart)
 
       await waitFor(() => {
-        expect(mockAddToWishlist).toHaveBeenCalledWith("76561198000000001", 10)
+        expect(mockAddToWishlist).toHaveBeenCalledWith(10)
         expect(onWishlistChange).toHaveBeenCalled()
       })
     })
@@ -577,7 +564,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={mockItem}
-          steamId="76561198000000001"
           isInWishlist={true}
           onWishlistChange={onWishlistChange}
         />
@@ -587,7 +573,7 @@ describe("DiscoverCard", () => {
       await user.click(headerHeart)
 
       await waitFor(() => {
-        expect(mockRemoveFromWishlist).toHaveBeenCalledWith("76561198000000001", 10)
+        expect(mockRemoveFromWishlist).toHaveBeenCalledWith(10)
         expect(onWishlistChange).toHaveBeenCalled()
       })
     })
@@ -598,7 +584,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={mockItem}
-          steamId="76561198000000001"
           isInWishlist={false}
           onWishlistChange={vi.fn()}
         />
@@ -620,7 +605,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={mockItem}
-          steamId="76561198000000001"
           onDismiss={onDismiss}
           onFeedbackChange={onFeedbackChange}
         />
@@ -630,7 +614,7 @@ describe("DiscoverCard", () => {
       await user.click(dismissBtn)
 
       await waitFor(() => {
-        expect(mockGiveFeedback).toHaveBeenCalledWith("76561198000000001", 10, "dismiss")
+        expect(mockGiveFeedback).toHaveBeenCalledWith(10, "dismiss")
         expect(onDismiss).toHaveBeenCalledWith(10)
         expect(onFeedbackChange).toHaveBeenCalledWith(10, mockFeedback)
         expect(mockToastSuccess).toHaveBeenCalledWith("Recommendation dismissed")
@@ -643,7 +627,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={mockItem}
-          steamId="76561198000000001"
           onDismiss={vi.fn()}
         />
       )
@@ -659,13 +642,13 @@ describe("DiscoverCard", () => {
 
   describe("Explanation Loading", () => {
     it("loads and displays explanation when button is clicked", async () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
 
       const explButton = screen.getByRole("button", { name: /why you'd like this/i })
       await user.click(explButton)
 
       await waitFor(() => {
-        expect(mockGetDiscoverExplanation).toHaveBeenCalledWith("76561198000000001", 10, false)
+        expect(mockGetDiscoverExplanation).toHaveBeenCalledWith(10, false)
       })
 
       await waitFor(() => {
@@ -674,7 +657,7 @@ describe("DiscoverCard", () => {
     })
 
     it("toggles explanation visibility on subsequent clicks", async () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
 
       const explButton = screen.getByRole("button", { name: /why you'd like this/i })
 
@@ -704,7 +687,7 @@ describe("DiscoverCard", () => {
         // Never resolves - keeps loading state active
       }))
 
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
 
       const explButton = screen.getByRole("button", { name: /why you'd like this/i })
       await user.click(explButton)
@@ -718,7 +701,7 @@ describe("DiscoverCard", () => {
     it("handles explanation API error gracefully", async () => {
       mockGetDiscoverExplanation.mockRejectedValueOnce(new Error("API Error"))
 
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
 
       const explButton = screen.getByRole("button", { name: /why you'd like this/i })
       await user.click(explButton)
@@ -729,7 +712,7 @@ describe("DiscoverCard", () => {
     })
 
     it("calls getDiscoverExplanation with forceRefresh when Regenerate is clicked", async () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
 
       const explButton = screen.getByRole("button", { name: /why you'd like this/i })
       await user.click(explButton)
@@ -742,14 +725,14 @@ describe("DiscoverCard", () => {
       await user.click(regenerateBtn)
 
       await waitFor(() => {
-        expect(mockGetDiscoverExplanation).toHaveBeenLastCalledWith("76561198000000001", 10, true)
+        expect(mockGetDiscoverExplanation).toHaveBeenLastCalledWith(10, true)
       })
     })
   })
 
   describe("Diversity Badges", () => {
     it("displays diversity badge when present", () => {
-      render(<DiscoverCard item={mockItemWithDiversity} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItemWithDiversity} />)
       // Badge shows score percentage
       expect(screen.getByText("92%")).toBeInTheDocument()
     })
@@ -758,7 +741,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={{ ...mockItem, diversity_badge: "Familiar", diversity_score: 0.7 }}
-          steamId="76561198000000001"
         />
       )
       expect(screen.getByText("70%")).toBeInTheDocument()
@@ -768,7 +750,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={{ ...mockItem, diversity_badge: "New territory", diversity_score: 0.5 }}
-          steamId="76561198000000001"
         />
       )
       expect(screen.getByText("50%")).toBeInTheDocument()
@@ -778,14 +759,13 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={{ ...mockItem, diversity_badge: "Insufficient data", diversity_score: null }}
-          steamId="76561198000000001"
         />
       )
       expect(screen.getByText("Elden Ring")).toBeInTheDocument()
     })
 
     it("does not display diversity badge when not present", () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
       // Should not have the diversity badge container
       const card = screen.getByText("Elden Ring").closest("div")
       expect(card).toBeInTheDocument()
@@ -803,7 +783,7 @@ describe("DiscoverCard", () => {
           "Genre match": "8",
         },
       }
-      render(<DiscoverCard item={itemWithStrength} steamId="76561198000000001" />)
+      render(<DiscoverCard item={itemWithStrength} />)
 
       expect(screen.getByText("78%")).toBeInTheDocument()
 
@@ -826,7 +806,6 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={{ ...mockItem, using_learned_ranker: false }}
-          steamId="76561198000000001"
         />
       )
       expect(screen.getByText("Basic")).toBeInTheDocument()
@@ -836,21 +815,20 @@ describe("DiscoverCard", () => {
       render(
         <DiscoverCard
           item={{ ...mockItem, using_learned_ranker: null }}
-          steamId="76561198000000001"
         />
       )
       expect(screen.getByText("Basic")).toBeInTheDocument()
     })
 
     it("does not show 'Basic' badge when using_learned_ranker is true", () => {
-      render(<DiscoverCard item={mockItemWithLearnedRanker} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItemWithLearnedRanker} />)
       expect(screen.queryByText("Basic")).not.toBeInTheDocument()
     })
   })
 
   describe("Game Detail Modal", () => {
     it("opens game detail modal when More Details button is clicked", async () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
 
       const moreDetailsButtons = screen.getAllByRole("button", { name: /more details/i })
       await user.click(moreDetailsButtons[0])
@@ -861,7 +839,7 @@ describe("DiscoverCard", () => {
     })
 
     it("closes game detail modal when close is triggered", async () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
 
       const moreDetailsButtons = screen.getAllByRole("button", { name: /more details/i })
       await user.click(moreDetailsButtons[0])
@@ -881,7 +859,7 @@ describe("DiscoverCard", () => {
 
   describe("InfoTooltip Component", () => {
     it("shows tooltip when info icon is clicked", async () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
 
       const infoButtons = screen.getAllByRole("button", { name: /more information/i })
       expect(infoButtons.length).toBeGreaterThan(0)
@@ -894,7 +872,7 @@ describe("DiscoverCard", () => {
     })
 
     it("closes tooltip when clicking outside", async () => {
-      const { container } = render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      const { container } = render(<DiscoverCard item={mockItem} />)
 
       const infoButtons = screen.getAllByRole("button", { name: /more information/i })
       await user.click(infoButtons[0])
@@ -914,14 +892,14 @@ describe("DiscoverCard", () => {
 
   describe("Accessibility", () => {
     it("has proper ARIA labels on feedback buttons", () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
 
       expect(screen.getByRole("button", { name: "Like" })).toHaveAttribute("aria-pressed")
       expect(screen.getByRole("button", { name: "Dislike" })).toHaveAttribute("aria-pressed")
     })
 
     it("has proper ARIA labels on info buttons", () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
 
       const infoButtons = screen.getAllByRole("button", { name: /more information/i })
       expect(infoButtons.length).toBeGreaterThan(0)
@@ -931,7 +909,7 @@ describe("DiscoverCard", () => {
     })
 
     it("maintains focus management when interacting with buttons", async () => {
-      render(<DiscoverCard item={mockItem} steamId="76561198000000001" />)
+      render(<DiscoverCard item={mockItem} />)
 
       const likeButton = screen.getByRole("button", { name: "Like" })
       await user.click(likeButton)

@@ -116,15 +116,15 @@ describe("FeedbackHistoryTab", () => {
   })
 
   it("shows loading skeletons initially", () => {
-    render(<FeedbackHistoryTab steamId="76561198000000001" />)
+    render(<FeedbackHistoryTab />)
     expect(screen.getAllByTestId("skeleton").length).toBeGreaterThan(0)
   })
 
   it("loads and displays feedback history", async () => {
-    render(<FeedbackHistoryTab steamId="76561198000000001" />)
+    render(<FeedbackHistoryTab />)
     
     await waitFor(() => {
-      expect(mockGetFeedbackHistory).toHaveBeenCalledWith("76561198000000001")
+      expect(mockGetFeedbackHistory).toHaveBeenCalledWith()
     })
     
     await waitFor(() => {
@@ -134,7 +134,7 @@ describe("FeedbackHistoryTab", () => {
   })
 
   it("displays filter buttons with counts", async () => {
-    render(<FeedbackHistoryTab steamId="76561198000000001" />)
+    render(<FeedbackHistoryTab />)
     
     await waitFor(() => {
       const allButtons = screen.getAllByText(/All \(2\)/i)
@@ -148,7 +148,7 @@ describe("FeedbackHistoryTab", () => {
 
   it("filters feedback by type", async () => {
     const user = userEvent.setup()
-    render(<FeedbackHistoryTab steamId="76561198000000001" />)
+    render(<FeedbackHistoryTab />)
     
     await waitFor(() => {
       expect(screen.getByText("Game 1")).toBeInTheDocument()
@@ -166,7 +166,7 @@ describe("FeedbackHistoryTab", () => {
 
   it("removes feedback when remove button is clicked", async () => {
     const user = userEvent.setup()
-    render(<FeedbackHistoryTab steamId="76561198000000001" />)
+    render(<FeedbackHistoryTab />)
     
     await waitFor(() => {
       expect(screen.getByText("Game 1")).toBeInTheDocument()
@@ -176,13 +176,13 @@ describe("FeedbackHistoryTab", () => {
     await user.click(removeButtons[0])
     
     await waitFor(() => {
-      expect(mockRemoveFeedback).toHaveBeenCalledWith("76561198000000001", 10)
+      expect(mockRemoveFeedback).toHaveBeenCalledWith(10)
     })
   })
 
   it("shows empty state when no feedback exists", async () => {
     mockGetFeedbackHistory.mockResolvedValue([])
-    render(<FeedbackHistoryTab steamId="76561198000000001" />)
+    render(<FeedbackHistoryTab />)
     
     await waitFor(() => {
       expect(screen.getByText(/No feedback yet/i)).toBeInTheDocument()
@@ -191,7 +191,7 @@ describe("FeedbackHistoryTab", () => {
 
   it("handles API error gracefully", async () => {
     mockGetFeedbackHistory.mockRejectedValue(new Error("API Error"))
-    render(<FeedbackHistoryTab steamId="76561198000000001" />)
+    render(<FeedbackHistoryTab />)
     
     await waitFor(() => {
       expect(mockGetFeedbackHistory).toHaveBeenCalled()

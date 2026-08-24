@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, distinct
 
 from database import get_db
+from api.deps import current_steam_id
 from models import User, Game, UserGame, GameReview
 from services.steam_reviews import fetch_reviews, build_training_pair, SteamRateLimitError
 from config import get_settings
@@ -36,12 +37,12 @@ _pull_jobs: dict[str, dict] = {}  # steam_id → {status, total, done, errors}
 
 # ── Pull library reviews ─────────────────────────────────────────────────────
 
-@router.post("/{steam_id}/pull-library")
+@router.post("/pull-library")
 def pull_library_reviews(
-    steam_id: str,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     force: bool = False,
+    steam_id: str = Depends(current_steam_id),
 ):
     user = db.query(User).filter(User.steam_id == steam_id).first()
     if not user:
@@ -89,8 +90,8 @@ def pull_library_reviews(
     return {"status": "started", "total": len(games), "skipped": skipped}
 
 
-@router.post("/{steam_id}/cancel-pull")
-def cancel_pull(steam_id: str):
+@router.post("/cancel-pull")
+def cancel_pull(steam_id: str = Depends(current_steam_id)):
     job = _pull_jobs.get(steam_id)
     if not job or job.get("status") != "running":
         return {"status": "not_running"}
@@ -98,8 +99,8 @@ def cancel_pull(steam_id: str):
     return {"status": "cancelling"}
 
 
-@router.get("/{steam_id}/pull-status")
-def pull_status(steam_id: str):
+@router.get("/pull-status")
+def pull_status(steam_id: str = Depends(current_steam_id)):
     return _pull_jobs.get(steam_id, {"status": "idle"})
 
 

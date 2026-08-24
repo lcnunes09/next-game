@@ -133,7 +133,7 @@ class TestComputeAutoStatus:
 class TestUpsertUserGame:
     def test_creates_new_user_game(self, db):
         from models import UserGame
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         game = make_game(db, steam_appid=570)
         steam_game = {"appid": 570, "playtime_forever": 0, "playtime_2weeks": 0}
         achievements = {"total": 0, "unlocked": 0, "score": 0.0}
@@ -168,13 +168,13 @@ class TestUpsertUserGame:
         self, db, steam_game: dict, achievements: dict, expected_status: str
     ):
         """Wiring: GetOwnedGames row + achievement payload → same outcome as compute_auto_status."""
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         game = make_game(db, steam_appid=steam_game["appid"])
         ug = upsert_user_game(db, user, game, steam_game, achievements)
         assert ug.status == expected_status
 
     def test_locked_status_not_overwritten(self, db):
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         game = make_game(db, steam_appid=570)
         existing_ug = make_user_game(db, user, game, status="abandoned", status_locked=True)
 
@@ -185,7 +185,7 @@ class TestUpsertUserGame:
 
     def test_sets_last_played_from_rtime(self, db):
         from datetime import datetime
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         game = make_game(db, steam_appid=570)
         steam_game = {"appid": 570, "playtime_forever": 60, "rtime_last_played": 1700000000}
         achievements = {"total": 0, "unlocked": 0, "score": 0.0}
@@ -199,7 +199,7 @@ class TestUpsertUserGame:
         Achievements live on the platform source now, so this seeds them the way
         a real sync would — by syncing once with them — then syncs again without.
         """
-        user = make_user(db, steam_id=STEAM_ID)
+        user = make_user(db)
         game = make_game(db, steam_appid=570)
 
         upsert_user_game(
@@ -262,6 +262,13 @@ class TestFetchPlayerSummary:
 
     @respx.mock
     async def test_returns_none_when_player_not_found(self):
+        """
+        A signed session always resolves to an account.
+
+        Identity comes from the session, so "unknown user" cannot happen the way it
+        did when the caller put an arbitrary id in the URL: first contact creates
+        the account.
+        """
         url = f"{STEAM_API_BASE}/ISteamUser/GetPlayerSummaries/v0002/"
         respx.get(url).mock(return_value=httpx.Response(200, json={"response": {"players": []}}))
         profile = await fetch_player_summary(STEAM_ID)
