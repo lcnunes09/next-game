@@ -15,6 +15,7 @@ import respx
 import httpx
 from unittest.mock import patch, AsyncMock
 
+from services import sync_state
 from tests.conftest import make_user, make_game, make_user_game
 from api.steam import (
     upsert_user,
@@ -38,9 +39,9 @@ class TestUpsertUser:
         from models import User
         profile = {"personaname": "NewGamer", "avatarfull": "http://img", "profileurl": "http://profile"}
         user = upsert_user(db, STEAM_ID, profile)
-        assert user.steam_id == STEAM_ID
+        assert sync_state.steam_id_for(db, user) == STEAM_ID
         assert user.display_name == "NewGamer"
-        assert db.query(User).filter(User.steam_id == STEAM_ID).count() == 1
+        assert sync_state.get_by_identity(db, "steam", STEAM_ID) is not None
 
     def test_updates_existing_user(self, db):
         existing = make_user(db, steam_id=STEAM_ID, name="OldName")

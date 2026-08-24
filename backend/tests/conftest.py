@@ -245,7 +245,7 @@ def make_user(db: Session, steam_id: str = DEFAULT_STEAM_ID, name: str = "TestUs
     import platforms
     from services import sync_state
 
-    user = User(steam_id=steam_id, display_name=name, avatar_url="", profile_url="")
+    user = User(display_name=name, avatar_url="", profile_url="")
     db.add(user)
     db.flush()
     sync_state.ensure_account(db, user, platforms.STEAM, steam_id, display_name=name)

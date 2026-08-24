@@ -7,6 +7,7 @@ there is no configured SteamID to fall back to, by design.
 """
 from models import User
 from tasks.sync_tasks import resolve_scheduled_steam_id
+from tests.conftest import make_user
 
 
 def test_returns_none_when_no_account_exists(db):
@@ -14,17 +15,15 @@ def test_returns_none_when_no_account_exists(db):
 
 
 def test_returns_the_signed_in_account(db):
-    db.add(User(steam_id="76561198010384944", display_name="Player"))
-    db.commit()
+    make_user(db, steam_id="76561198010384944", name="Player")
 
     assert resolve_scheduled_steam_id() == "76561198010384944"
 
 
 def test_returns_the_first_account_when_several_exist(db):
     """Single-user app; if extra rows ever appear, pick deterministically."""
-    db.add(User(steam_id="76561198000000001", display_name="First"))
-    db.add(User(steam_id="76561198000000002", display_name="Second"))
-    db.commit()
+    make_user(db, steam_id="76561198000000001", name="First")
+    make_user(db, steam_id="76561198000000002", name="Second")
 
     assert resolve_scheduled_steam_id() == "76561198000000001"
 

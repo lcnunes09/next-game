@@ -122,7 +122,7 @@ const server = setupServer(
   mswGet(`recommendations/refresh-status`, () =>
     HttpResponse.json({ running: false, igdb_enriched: 10, igdb_total: 20 })
   ),
-  mswGet(`recommendations/570/explanation`, () =>
+  mswGet(`recommendations/game/570/explanation`, () =>
     HttpResponse.json({ explanation: "Great game for you.", steam_appid: 570 })
   ),
 
@@ -493,7 +493,7 @@ describe("getExplanation", () => {
 
   it("appends ?refresh=1 when forceRefresh is true", async () => {
     server.use(
-      mswGet(`recommendations/570/explanation`, ({ request }) => {
+      mswGet(`recommendations/game/570/explanation`, ({ request }) => {
         const url = new URL(request.url)
         return HttpResponse.json({ explanation: "Fresh", steam_appid: 570, refresh: url.searchParams.get("refresh") })
       })

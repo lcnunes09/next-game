@@ -18,7 +18,7 @@ def _game(db, name, **kwargs):
 
 
 def test_keeps_library_games_that_have_no_genres(db):
-    user = User(steam_id="76561198010384944")
+    user = User()
     db.add(user)
     db.flush()
 
@@ -35,7 +35,7 @@ def test_keeps_library_games_that_have_no_genres(db):
 
 def test_keeps_library_dlc(db):
     """Owning it is what matters — not whether the catalog would want it."""
-    user = User(steam_id="76561198010384944")
+    user = User()
     db.add(user)
     db.flush()
 
