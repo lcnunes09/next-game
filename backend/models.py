@@ -1,6 +1,6 @@
 from sqlalchemy import (
     Column, Integer, String, Float, Text, DateTime, Boolean,
-    ForeignKey, UniqueConstraint, Index, ARRAY, LargeBinary, JSON
+    ForeignKey, UniqueConstraint, Index, ARRAY, LargeBinary, JSON, text
 )
 from sqlalchemy.orm import DeclarativeBase, relationship
 from datetime import datetime, timezone
@@ -34,9 +34,25 @@ class User(Base):
 class Game(Base):
     __tablename__ = "games"
 
+    # Declared here rather than only in the migration so the test database
+    # enforces them too: a merge that let two rows hold one steam_appid for the
+    # duration of a flush passed every test and then failed in production.
+    __table_args__ = (
+        Index(
+            "ix_games_steam_appid", "steam_appid", unique=True,
+            postgresql_where=text("steam_appid IS NOT NULL"),
+            sqlite_where=text("steam_appid IS NOT NULL"),
+        ),
+        Index(
+            "ix_games_igdb_id", "igdb_id", unique=True,
+            postgresql_where=text("igdb_id IS NOT NULL"),
+            sqlite_where=text("igdb_id IS NOT NULL"),
+        ),
+    )
+
     id = Column(Integer, primary_key=True, index=True)
-    steam_appid = Column(Integer, nullable=True, index=True)  # nullable for catalog-only (IGDB) games; unique when not null (see migration)
-    igdb_id = Column(Integer, nullable=True, index=True)  # unique when not null for catalog games (see migration)
+    steam_appid = Column(Integer, nullable=True)  # nullable for catalog-only (IGDB) games
+    igdb_id = Column(Integer, nullable=True)  # nullable for Steam games not yet matched
     name = Column(String(200), nullable=False)
     header_image = Column(String(500))
     capsule_image = Column(String(500))

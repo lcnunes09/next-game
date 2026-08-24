@@ -12,6 +12,7 @@ is repointed at the winner, and anything the user created by hand takes
 precedence over anything a sync produced.
 """
 import logging
+from typing import Optional
 
 from sqlalchemy.orm import Session
 
@@ -26,10 +27,77 @@ from models import (
 
 logger = logging.getLogger(__name__)
 
+#: Columns the database only lets one row hold at a time (partial unique
+#: indexes). They have to be released by the loser before the winner takes them.
+_UNIQUE_FIELDS = ("steam_appid", "igdb_id")
+
 #: Tables that reference a game and have no per-user uniqueness to reconcile —
 #: their rows can simply be repointed.
 _SIMPLE_TABLES = ("recommendation_delivered", "recommendation_feedback",
                   "user_game_feedback", "user_review")
+
+
+def conflicts(db: Session, loser: Game, winner: Game) -> Optional[str]:
+    """
+    Why these two rows must not be folded together, or None if they may be.
+
+    A merge always costs one library entry, which is right when the two rows
+    are one game and wrong when they are two. The signal that they are two is
+    the platform itself: if Steam lists both under different app ids, you own
+    two things, however alike IGDB thinks the names are.
+
+    This is not hypothetical. Enriching a library merged "Ori and the Blind
+    Forest" into "Ori and the Blind Forest: Definitive Edition" — the edition
+    suffix is stripped as noise, so the names matched exactly — and merged
+    "Life is Strange 2" into a row that wrongly carried its IGDB id. Both were
+    games the user owned, and both silently disappeared.
+    """
+    for platform in _shared_platforms(db, loser, winner):
+        loser_ids = _platform_ids(db, loser, platform)
+        winner_ids = _platform_ids(db, winner, platform)
+        if loser_ids and winner_ids and loser_ids != winner_ids:
+            return (
+                f"owned separately on {platform}: "
+                f"{sorted(loser_ids)} and {sorted(winner_ids)}"
+            )
+    return None
+
+
+def _shared_platforms(db: Session, loser: Game, winner: Game) -> set:
+    """Platforms on which *both* rows are in someone's library."""
+    return _owned_platforms(db, loser) & _owned_platforms(db, winner)
+
+
+def _owned_platforms(db: Session, game: Game) -> set:
+    rows = (
+        db.query(UserGameSource.platform)
+        .join(UserGame, UserGame.id == UserGameSource.user_game_id)
+        .filter(UserGame.game_id == game.id)
+        .all()
+    )
+    return {platform for (platform,) in rows}
+
+
+def _platform_ids(db: Session, game: Game, platform: str) -> set:
+    """
+    Every id this platform uses for this game, from both places one can live.
+
+    UserGameSource is the one that matters: the Steam sync records the app id
+    there and never touches game_platform_refs, so a guard that read only the
+    refs table saw nothing for a freshly synced game and let the merge through.
+    """
+    sources = (
+        db.query(UserGameSource.platform_game_id)
+        .join(UserGame, UserGame.id == UserGameSource.user_game_id)
+        .filter(UserGame.game_id == game.id, UserGameSource.platform == platform)
+        .all()
+    )
+    refs = (
+        db.query(GamePlatformRef.platform_game_id)
+        .filter_by(game_id=game.id, platform=platform)
+        .all()
+    )
+    return {value for (value,) in list(sources) + list(refs) if value}
 
 
 def merge(db: Session, loser: Game, winner: Game) -> Game:
@@ -47,7 +115,7 @@ def merge(db: Session, loser: Game, winner: Game) -> Game:
     _merge_recommendations(db, loser, winner)
     _merge_wishlist(db, loser, winner)
     _repoint_simple_tables(db, loser, winner)
-    _fill_gaps(loser, winner)
+    _fill_gaps(db, loser, winner)
 
     db.delete(loser)
     db.flush()
@@ -56,15 +124,18 @@ def merge(db: Session, loser: Game, winner: Game) -> Game:
 
 
 def _merge_platform_refs(db: Session, loser: Game, winner: Game) -> None:
-    """Move each platform id across, unless the winner already has one."""
-    existing = {
-        r.platform for r in db.query(GamePlatformRef).filter_by(game_id=winner.id).all()
-    }
+    """
+    Move every platform id across.
+
+    All of them: the refs table is unique on (platform, platform_game_id), not
+    on (game_id, platform), so one game may legitimately hold two Steam app ids
+    — a base game and its definitive edition, say. Dropping the loser's ref
+    "because the winner already has one for that platform" deleted a real
+    ownership record, and the next sync then saw the app id as missing and
+    rebuilt the duplicate row the merge had just removed.
+    """
     for ref in db.query(GamePlatformRef).filter_by(game_id=loser.id).all():
-        if ref.platform in existing:
-            db.delete(ref)
-        else:
-            ref.game_id = winner.id
+        ref.game_id = winner.id
     db.flush()
 
 
@@ -149,12 +220,38 @@ def _repoint_simple_tables(db: Session, loser: Game, winner: Game) -> None:
     db.flush()
 
 
-def _fill_gaps(loser: Game, winner: Game) -> None:
+def _fill_gaps(db: Session, loser: Game, winner: Game) -> None:
     """Take anything the winner is missing — never overwrite what it has."""
+    for field in _UNIQUE_FIELDS:
+        _hand_over_unique(db, loser, winner, field)
+
     for field in (
-        "steam_appid", "header_image", "capsule_image", "description",
+        "header_image", "capsule_image", "description",
         "developer", "publisher", "release_year", "hltb_main", "hltb_extra",
         "hltb_completionist", "hltb_enriched_at", "steam_tags",
     ):
         if not getattr(winner, field, None) and getattr(loser, field, None):
             setattr(winner, field, getattr(loser, field))
+
+
+def _hand_over_unique(db: Session, loser: Game, winner: Game, field: str) -> None:
+    """
+    Move a value the database only lets one row hold.
+
+    The loser has to let go first. Assigning to the winner and deleting the
+    loser in one flush leaves both rows holding the value while the UPDATE
+    runs — SQLAlchemy emits UPDATEs before DELETEs — and the partial unique
+    index rejects it. That is what killed the hourly enrichment batch:
+    "Into the Breach" existed as both a Steam library row and a catalog row,
+    and the merge raised UniqueViolation on ix_games_steam_appid.
+    """
+    value = getattr(loser, field, None)
+    if value is None:
+        return
+
+    setattr(loser, field, None)
+    db.flush()
+
+    if not getattr(winner, field, None):
+        setattr(winner, field, value)
+        db.flush()

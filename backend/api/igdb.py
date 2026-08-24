@@ -226,13 +226,32 @@ async def enrich_game(game: Game, db: Session) -> bool:
         if igdb_data.get("id")
         else None
     )
-    if existing is not None:
+
+    # ...unless the platform says they are two games. Merging then deletes a
+    # library entry for something you own, which is worse than holding a
+    # duplicate: "Ori and the Blind Forest" and its Definitive Edition are two
+    # Steam purchases whose names are identical once edition noise is stripped.
+    blocked = game_merge.conflicts(db, loser=game, winner=existing) if existing else None
+
+    if existing is not None and blocked is None:
         logger.info(
             "IGDB: %r already exists as game %s — merging", game.name, existing.id
         )
         game = game_merge.merge(db, loser=game, winner=existing)
 
     parsed = parse_igdb_data(igdb_data)
+    if blocked is not None:
+        logger.warning(
+            "IGDB: %r matches game %s but %s — keeping both, metadata only",
+            game.name, existing.id, blocked,
+        )
+        # The id belongs to the row that already holds it; taking it here would
+        # violate the unique index and lose the whole batch to a poisoned
+        # session. The descriptive metadata is still worth having.
+        parsed.pop("igdb_id", None)
+        method = "conflict"
+        game.igdb_match_method = method
+
     for key, value in parsed.items():
         # Never overwrite good data with nothing: a fuzzy match that omits
         # genres should not strip the ones the platform supplied.

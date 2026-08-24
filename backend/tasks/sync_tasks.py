@@ -263,32 +263,63 @@ def sync_xbox_library_task(self, user_id: int = None):
             pass
 
 
+IGDB_ENRICH_BATCH = 50  # games per run
+
+
+def enrich_pending_games(db, batch_size: int = IGDB_ENRICH_BATCH) -> dict:
+    """
+    Match the next batch of unenriched games to IGDB.
+
+    Library games go first. The catalog arrives from IGDB already enriched, so
+    anything still waiting is a game someone owns — and an owned game with no
+    genres is invisible to the recommender and is exactly what the catalog
+    cleanup used to delete.
+
+    Kept separate from the Celery task so it can be called and tested directly.
+    """
+    from sqlalchemy import select
+
+    from models import Game, UserGame
+    from api.igdb import enrich_game
+
+    # Every game awaiting enrichment, not only the Steam ones. The old filter
+    # meant an Xbox title could never be enriched at all.
+    owned = select(UserGame.game_id).distinct().scalar_subquery()
+    games = (
+        db.query(Game)
+        .filter(Game.igdb_enriched_at.is_(None))
+        .order_by(Game.id.in_(owned).desc(), Game.id)
+        .limit(batch_size)
+        .all()
+    )
+
+    enriched = 0
+    failed = 0
+    for game in games:
+        name = game.name
+        try:
+            if run_async(enrich_game(game, db)):
+                enriched += 1
+        except Exception:
+            # A failed flush poisons the session. Without this rollback every
+            # remaining game raises PendingRollbackError, and one bad row costs
+            # the whole run — which is how 181 library games sat unenriched
+            # while this task ran every hour.
+            db.rollback()
+            failed += 1
+            logger.exception("IGDB enrichment failed for %r", name)
+
+    return {"processed": len(games), "enriched": enriched, "failed": failed}
+
+
 @celery_app.task(name="tasks.sync_tasks.enrich_igdb_task", bind=True, max_retries=3)
-def enrich_igdb_task(self):
+def enrich_igdb_task(self, batch_size: int = IGDB_ENRICH_BATCH):
     """Enrich unenriched games with IGDB metadata."""
     from database import SessionLocal
-    from models import Game
-    from api.igdb import enrich_game
 
     db = SessionLocal()
     try:
-        # Every game awaiting enrichment, not only the Steam ones. The old
-        # filter meant an Xbox title could never be enriched at all, and a game
-        # with no genres is exactly what the catalog cleanup deletes.
-        games = (
-            db.query(Game)
-            .filter(Game.igdb_enriched_at.is_(None))
-            .limit(50)
-            .all()
-        )
-        results = []
-        for game in games:
-            try:
-                success = run_async(enrich_game(game, db))
-                results.append({"game_id": game.id, "name": game.name, "success": success})
-            except Exception:
-                results.append({"appid": game.steam_appid, "success": False})
-        return {"enriched": len(results)}
+        return enrich_pending_games(db, batch_size)
     finally:
         db.close()
 

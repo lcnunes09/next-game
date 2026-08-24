@@ -329,6 +329,119 @@ class TestEnrichGame:
 
 
 @pytest.mark.asyncio
+class TestEnrichmentRefusesToDestroyLibraryEntries:
+    """
+    An IGDB match that lands on a game you already own is normally folded
+    together. When both rows are things Steam lists separately, folding them
+    deletes a library entry — which is what took "Ori and the Blind Forest" and
+    "Life is Strange 2" out of a 212-game library during a backfill.
+    """
+
+    async def _owned_steam_game(self, db, user, name, appid):
+        import platforms
+        from models import Game, GamePlatformRef, UserGame
+        from services import library_rollup
+
+        game = Game(name=name, steam_appid=appid)
+        db.add(game)
+        db.flush()
+        db.add(GamePlatformRef(game_id=game.id, platform=platforms.STEAM,
+                               platform_game_id=str(appid)))
+        entry = UserGame(user_id=user.id, game_id=game.id)
+        db.add(entry)
+        db.flush()
+        library_rollup.upsert_source(db, entry, platforms.STEAM, playtime_minutes=60)
+        db.commit()
+        return game
+
+    async def test_both_games_survive(self, db: Session):
+        from api.igdb import enrich_game
+        from models import Game, UserGame
+        from tests.conftest import make_user
+
+        user = make_user(db)
+        definitive = await self._owned_steam_game(
+            db, user, "Ori and the Blind Forest: Definitive Edition", 387290
+        )
+        definitive.igdb_id = 19456
+        db.commit()
+        base = await self._owned_steam_game(db, user, "Ori and the Blind Forest", 261570)
+
+        # IGDB resolves the base game to the definitive edition's record.
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=19456):
+            with patch("api.igdb.fetch_igdb_game", return_value={
+                "id": 19456,
+                "name": "Ori and the Blind Forest: Definitive Edition",
+                "genres": [{"name": "Platform"}],
+            }):
+                await enrich_game(base, db)
+
+        assert db.query(Game).count() == 2
+        assert db.query(UserGame).count() == 2
+
+    async def test_the_steam_app_id_is_kept(self, db: Session):
+        """Losing it made the next sync rebuild the row it had just removed."""
+        from api.igdb import enrich_game
+        from models import GamePlatformRef
+        from tests.conftest import make_user
+
+        user = make_user(db)
+        definitive = await self._owned_steam_game(
+            db, user, "Ori and the Blind Forest: Definitive Edition", 387290
+        )
+        definitive.igdb_id = 19456
+        db.commit()
+        base = await self._owned_steam_game(db, user, "Ori and the Blind Forest", 261570)
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=19456):
+            with patch("api.igdb.fetch_igdb_game", return_value={"id": 19456, "name": "Ori"}):
+                await enrich_game(base, db)
+
+        ids = {r.platform_game_id for r in db.query(GamePlatformRef).all()}
+        assert ids == {"387290", "261570"}
+
+    async def test_the_refusal_is_recorded_on_the_game(self, db: Session):
+        from api.igdb import enrich_game
+        from tests.conftest import make_user
+
+        user = make_user(db)
+        definitive = await self._owned_steam_game(
+            db, user, "Ori and the Blind Forest: Definitive Edition", 387290
+        )
+        definitive.igdb_id = 19456
+        db.commit()
+        base = await self._owned_steam_game(db, user, "Ori and the Blind Forest", 261570)
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=19456):
+            with patch("api.igdb.fetch_igdb_game", return_value={
+                "id": 19456, "name": "Ori", "genres": [{"name": "Platform"}],
+            }):
+                await enrich_game(base, db)
+
+        assert base.igdb_match_method == "conflict"
+        # The id belongs to the row already holding it — taking it would break
+        # the unique index — but the descriptive metadata is still applied.
+        assert base.igdb_id is None
+        assert base.genres == ["Platform"]
+
+    async def test_an_unowned_duplicate_is_still_merged(self, db: Session):
+        """The guard must not stop the deduplication it was added alongside."""
+        from api.igdb import enrich_game
+        from models import Game
+        from tests.conftest import make_game, make_user
+
+        user = make_user(db)
+        make_game(db, steam_appid=None, name="Hades", igdb_id=113112)
+        owned = await self._owned_steam_game(db, user, "Hades", 1145360)
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=113112):
+            with patch("api.igdb.fetch_igdb_game", return_value={"id": 113112, "name": "Hades"}):
+                await enrich_game(owned, db)
+
+        assert db.query(Game).count() == 1
+
+
+@pytest.mark.asyncio
 class TestEnrichGameEndpoint:
     async def test_enriches_game_successfully(self, client: AsyncClient, db: Session):
         from tests.conftest import make_game
