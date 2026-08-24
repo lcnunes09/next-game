@@ -273,7 +273,9 @@ describe("RecommendationCard", () => {
     expect(screen.getByText("🎮")).toBeInTheDocument()
   })
 
-  it("falls back title to App {steam_appid} when name and game are absent", () => {
+  it("falls back title to Game {game_id} when name and game are absent", () => {
+    // game_id, not steam_appid — a Xbox/PSN recommendation has no Steam
+    // appid at all, so game_id is the only identifier guaranteed present.
     render(
       <RecommendationCard
         rec={makeRec({
@@ -282,7 +284,19 @@ describe("RecommendationCard", () => {
         })}
       />
     )
-    expect(screen.getByRole("heading", { level: 3, name: "App 570" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { level: 3, name: "Game 1" })).toBeInTheDocument()
+  })
+
+  it("hides the Steam link when the recommendation has no Steam appid", () => {
+    render(
+      <RecommendationCard
+        rec={makeRec({
+          steam_appid: null,
+          game: null,
+        })}
+      />
+    )
+    expect(screen.queryByRole("link", { name: /view .* on steam/i })).not.toBeInTheDocument()
   })
 
   it("renders strength row and factor breakdown in tooltip", async () => {

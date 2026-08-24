@@ -84,7 +84,7 @@ class RecommendationRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     game_id: int
-    steam_appid: int
+    steam_appid: Optional[int] = None  # Xbox/PSN games have no Steam appid at all
     name: Optional[str] = None
     header_image: Optional[str] = None
     score: float = 0.0

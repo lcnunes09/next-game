@@ -282,7 +282,13 @@ export default function RecommendationsPage() {
       .finally(() => setLoadingDiscover(false))
   }, [activeTab, steamId])
 
-  function startPolling() {
+  /** Caps the auto-retry below at one extra attempt — without this, a refresh
+   * that always ends in zero recs (e.g. a save failing server-side) retried
+   * itself every 2s forever, stuck showing "Finalising recommendations…"
+   * indefinitely instead of ever surfacing a real error. */
+  const MAX_AUTO_RETRIES = 1
+
+  function startPolling(autoRetryCount = 0) {
     if (pollRef.current) clearInterval(pollRef.current)
 
     pollRef.current = setInterval(async () => {
@@ -313,16 +319,22 @@ export default function RecommendationsPage() {
             type: "error",
             message: "Game metadata couldn't be fetched — check your IGDB credentials in .env, then try again.",
           })
-        } else {
+        } else if (autoRetryCount < MAX_AUTO_RETRIES) {
           // All enriched but still no recs → try one more time automatically
           setBanner({ type: "info", message: "Finalising recommendations…" })
           try {
             await refreshRecommendations()
-            startPolling()
+            startPolling(autoRetryCount + 1)
           } catch {
             setBanner({ type: "warn", message: "Couldn't generate recommendations. Make sure you have unplayed games in your backlog." })
             setRefreshing(false)
           }
+        } else {
+          setBanner({
+            type: "error",
+            message: "Couldn't generate recommendations after retrying. Please try again later.",
+          })
+          setRefreshing(false)
         }
       } catch {
         // transient — keep polling

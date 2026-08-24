@@ -64,6 +64,24 @@ class TestGetRecommendations:
         assert recs[0]["steam_appid"] == 570
         assert recs[0]["score"] == pytest.approx(0.9, abs=0.001)
 
+    async def test_returns_a_recommendation_with_no_steam_appid(self, client: AsyncClient, db):
+        """Xbox/PSN games have no Steam appid at all. RecommendationRead used
+        to require steam_appid as a non-optional int, so a recommendation for
+        one of these games 500'd on serialization — the GET the frontend
+        polls after every refresh, so this silently broke recommendations
+        for any account with non-Steam games in its backlog."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=None, name="An Xbox Exclusive")
+        _make_recommendation(db, user, game, score=0.7)
+
+        response = await client.get(f"/api/recommendations")
+
+        assert response.status_code == 200
+        recs = response.json()
+        assert len(recs) == 1
+        assert recs[0]["steam_appid"] is None
+        assert recs[0]["name"] == "An Xbox Exclusive"
+
     async def test_recommendations_ordered_by_score_desc(self, client: AsyncClient, db):
         user = make_user(db)
         games_scores = [(100, 0.6), (200, 0.9), (300, 0.75)]
