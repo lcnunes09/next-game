@@ -19,10 +19,8 @@ class User(Base):
     avatar_url = Column(String(500))
     profile_url = Column(String(500))
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    last_sync_at = Column(DateTime, nullable=True)
-    # Non-null while a library sync is running; cleared on completion (or when considered stale).
-    library_sync_started_at = Column(DateTime, nullable=True)
-    library_sync_last_error = Column(Text, nullable=True)
+    # Sync state lives on PlatformAccount — see services/sync_state.py. It is
+    # per-account by necessity: one platform failing must not mark another stale.
 
     user_games = relationship("UserGame", back_populates="user", cascade="all, delete-orphan")
     recommendations = relationship("Recommendation", back_populates="user", cascade="all, delete-orphan")
@@ -396,6 +394,7 @@ class RankingConfig(Base):
 
     def __repr__(self):
         return f"<RankingConfig(version={self.version}, active={self.is_active})>"
+
 
 # ── Multi-platform ────────────────────────────────────────────────────────────
 # Steam was the only platform for a long time, so its identifiers sit directly on

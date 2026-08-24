@@ -19,6 +19,8 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from models import User, Game, UserGame
+import platforms
+from services import sync_state
 from config import get_settings
 
 settings = get_settings()
@@ -174,10 +176,18 @@ def upsert_user(db: Session, steam_id: str, profile: dict) -> User:
     if not user:
         user = User(steam_id=steam_id)
         db.add(user)
+        db.flush()
 
     user.display_name = profile.get("personaname", "")
     user.avatar_url = profile.get("avatarfull", "")
     user.profile_url = profile.get("profileurl", "")
+
+    sync_state.ensure_account(
+        db, user, platforms.STEAM, steam_id,
+        display_name=user.display_name,
+        avatar_url=user.avatar_url,
+        profile_url=user.profile_url,
+    )
     db.commit()
     db.refresh(user)
     return user
@@ -193,8 +203,11 @@ def get_or_create_user_for_session(db: Session, steam_id: str) -> User:
     if user:
         return user
     user = User(steam_id=steam_id)
-    user.display_name = f"User {steam_id[-6:]}"
+    # No display name: the first sync fills it from the Steam profile. Inventing
+    # one here would show a fabricated identity until then.
     db.add(user)
+    db.flush()
+    sync_state.ensure_account(db, user, platforms.STEAM, steam_id)
     db.commit()
     db.refresh(user)
     logger.info("Created minimal User row for session steam_id=%s (pre-sync)", steam_id)

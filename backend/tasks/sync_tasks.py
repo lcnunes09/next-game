@@ -58,7 +58,8 @@ def sync_library_task(self, steam_id: str = None):
     from sqlalchemy.orm import joinedload
     from database import SessionLocal
     from models import User, UserGame
-    from api.library import _clear_library_sync_flag, _is_sync_stale
+    from services import sync_state
+    import platforms
     from api.steam import (
         fetch_owned_games, fetch_player_summary, fetch_achievements,
         upsert_user, upsert_game, upsert_user_game,
@@ -85,17 +86,14 @@ def sync_library_task(self, steam_id: str = None):
 
         user = upsert_user(db, target_steam_id, profile)
         now = datetime.now(timezone.utc)
-        locked = db.query(User).filter(User.id == user.id).with_for_update().one()
-        if locked.library_sync_started_at is not None:
-            if _is_sync_stale(locked, now):
-                locked.library_sync_started_at = None
-                db.flush()
-            else:
-                return {"skipped": "sync_already_in_progress"}
-        locked.library_sync_started_at = now
+        # Claim the sync on the account row, so a lock held here cannot block
+        # another platform's sync for the same user.
+        account = sync_state.ensure_account(db, user, platforms.STEAM, target_steam_id)
+        if account.sync_started_at is not None and not sync_state.is_stale(account, now):
+            return {"skipped": "sync_already_in_progress"}
+        account.sync_started_at = now
         db.commit()
         own_sync = True
-        user = locked
 
         games_raw = run_async(fetch_owned_games(target_steam_id))
 
@@ -147,7 +145,8 @@ def sync_library_task(self, steam_id: str = None):
                 ach_skipped += 1
             upsert_user_game(db, user, game, sg, ach)
 
-        user.last_sync_at = datetime.now(timezone.utc)
+        account.last_sync_at = datetime.now(timezone.utc)
+        account.sync_last_error = None
         db.commit()
         logger.info(
             "Celery sync complete for %s — %d games; achievement API: %d ok, %d skipped (fetches: %d)",
@@ -167,10 +166,10 @@ def sync_library_task(self, steam_id: str = None):
     finally:
         if own_sync:
             try:
-                _clear_library_sync_flag(target_steam_id)
+                sync_state.clear_steam_started(target_steam_id)
             except Exception:
                 logger.exception(
-                    "Failed to clear library_sync_started_at after Celery sync for %s",
+                    "Failed to release the sync claim after Celery sync for %s",
                     target_steam_id,
                 )
         try:
