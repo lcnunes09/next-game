@@ -19,6 +19,9 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from models import User, Game, UserGame
+import platforms
+from services import sync_state
+from services.library_rollup import compute_auto_status, recompute, upsert_source
 from config import get_settings
 
 settings = get_settings()
@@ -174,10 +177,18 @@ def upsert_user(db: Session, steam_id: str, profile: dict) -> User:
     if not user:
         user = User(steam_id=steam_id)
         db.add(user)
+        db.flush()
 
     user.display_name = profile.get("personaname", "")
     user.avatar_url = profile.get("avatarfull", "")
     user.profile_url = profile.get("profileurl", "")
+
+    sync_state.ensure_account(
+        db, user, platforms.STEAM, steam_id,
+        display_name=user.display_name,
+        avatar_url=user.avatar_url,
+        profile_url=user.profile_url,
+    )
     db.commit()
     db.refresh(user)
     return user
@@ -193,8 +204,11 @@ def get_or_create_user_for_session(db: Session, steam_id: str) -> User:
     if user:
         return user
     user = User(steam_id=steam_id)
-    user.display_name = f"User {steam_id[-6:]}"
+    # No display name: the first sync fills it from the Steam profile. Inventing
+    # one here would show a fabricated identity until then.
     db.add(user)
+    db.flush()
+    sync_state.ensure_account(db, user, platforms.STEAM, steam_id)
     db.commit()
     db.refresh(user)
     logger.info("Created minimal User row for session steam_id=%s (pre-sync)", steam_id)
@@ -220,31 +234,6 @@ def upsert_game(db: Session, steam_game: dict) -> Game:
     return game
 
 
-def compute_auto_status(
-    minutes: int,
-    ach_total: int,
-    ach_unlocked: int,
-    ach_score: float,
-    *,
-    has_last_played_signal: bool,
-) -> str:
-    """
-    Derive backlog | playing | played from Steam playtime, achievements, and last-played.
-
-    When playtime_forever is 0, Steam may still report achievements or rtime_last_played
-    (offline play, Deck, sync lag). In that case we must not classify the game as backlog.
-    """
-    if minutes > 0:
-        if ach_total > 0 and ach_score == 100.0:
-            return "played"
-        return "playing"
-    if not (has_last_played_signal or ach_unlocked > 0):
-        return "backlog"
-    if ach_total > 0 and ach_score == 100.0:
-        return "played"
-    return "playing"
-
-
 def upsert_user_game(
     db: Session,
     user: User,
@@ -261,36 +250,30 @@ def upsert_user_game(
         ug = UserGame(user_id=user.id, game_id=game.id)
         db.add(ug)
 
-    ug.playtime_minutes = steam_game.get("playtime_forever", 0)
-    ug.playtime_2weeks = steam_game.get("playtime_2weeks", 0)
-    if achievements is not None:
-        ug.achievement_count = achievements["total"]
-        ug.achievement_unlocked = achievements["unlocked"]
-        ug.achievement_score = achievements["score"]
-
-    # Auto-assign status from Steam data unless the user has manually overridden it.
-    # paused/abandoned are never auto-assigned — they can only be set by the user.
-    if not ug.status_locked:
-        ach_total = achievements["total"] if achievements is not None else (ug.achievement_count or 0)
-        ach_unlocked = achievements["unlocked"] if achievements is not None else (ug.achievement_unlocked or 0)
-        ach_score = float(
-            achievements["score"] if achievements is not None else (ug.achievement_score or 0.0)
-        )
-        ug.status = compute_auto_status(
-            ug.playtime_minutes or 0,
-            int(ach_total),
-            int(ach_unlocked),
-            ach_score,
-            has_last_played_signal=bool(steam_game.get("rtime_last_played")),
-        )
+    db.flush()  # a new UserGame needs its id before a source can point at it
 
     rtime = steam_game.get("rtime_last_played")
     if rtime:
-        ug.last_played = datetime.fromtimestamp(rtime, tz=timezone.utc)
-    elif steam_game.get("_from_recent_api"):
-        # Game came from GetRecentlyPlayedGames (no rtime_last_played field)
-        if not ug.last_played:
-            ug.last_played = datetime.now(timezone.utc)
+        last_played = datetime.fromtimestamp(rtime, tz=timezone.utc)
+    elif steam_game.get("_from_recent_api") and not ug.last_played:
+        # From GetRecentlyPlayedGames, which carries no rtime_last_played
+        last_played = datetime.now(timezone.utc)
+    else:
+        last_played = None
+
+    upsert_source(
+        db,
+        ug,
+        platforms.STEAM,
+        platform_game_id=str(game.steam_appid) if game.steam_appid else None,
+        playtime_minutes=steam_game.get("playtime_forever", 0),
+        last_played=last_played,
+        achievements_unlocked=achievements["unlocked"] if achievements is not None else None,
+        achievements_total=achievements["total"] if achievements is not None else None,
+        completion_pct=float(achievements["score"]) if achievements is not None else None,
+        platform_extra={"playtime_2weeks": steam_game.get("playtime_2weeks", 0)},
+    )
+    recompute(db, ug)
 
     db.commit()
     db.refresh(ug)

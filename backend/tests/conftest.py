@@ -126,7 +126,7 @@ async def clean_db():
     Two things must be cleared:
     1. DB rows — so no data from a previous test bleeds through.
     2. Redis stats cache — the stats endpoint caches results under
-       'stats:v5:<steam_id>' (and legacy 'stats:v4:*'). If a real Redis server is reachable (common in
+       'stats:v5:<steam_id>'. If a real Redis server is reachable (common in
        local dev environments) stale cache entries from a previous test are
        returned instead of fresh DB data, causing spurious failures.
        REDIS_URL is pointed at an unreachable port so the cache is skipped
@@ -220,12 +220,25 @@ UNKNOWN_STEAM_APPID = 99999999
 
 
 def make_user(db: Session, steam_id: str = "76561198000000001", name: str = "TestUser"):
+    """A user with their Steam account linked — the shape upsert_user() produces."""
     from models import User
+    import platforms
+    from services import sync_state
+
     user = User(steam_id=steam_id, display_name=name, avatar_url="", profile_url="")
     db.add(user)
+    db.flush()
+    sync_state.ensure_account(db, user, platforms.STEAM, steam_id, display_name=name)
     db.commit()
     db.refresh(user)
     return user
+
+
+def steam_account(db: Session, steam_id: str = "76561198000000001"):
+    """The Steam PlatformAccount for a user — where sync state lives."""
+    import platforms
+    from services import sync_state
+    return sync_state.get_by_identity(db, platforms.STEAM, steam_id)
 
 
 def make_game(

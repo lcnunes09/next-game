@@ -1,10 +1,11 @@
 #!/bin/sh
 set -e
 
-# Align Alembic when the DB predates migrations, then apply pending revisions.
 # Schema is owned by Alembic only — do not use Base.metadata.create_all() in main.py.
+# Report where the database stands before migrating, so a surprising jump is
+# visible in the logs rather than silent.
 python - <<'EOF'
-import os, subprocess
+import os
 from sqlalchemy import create_engine, text
 
 db_url = os.environ.get("DATABASE_URL", "")
@@ -13,23 +14,11 @@ if not db_url:
 
 engine = create_engine(db_url)
 with engine.connect() as conn:
-    # Check if alembic_version table exists
-    av_exists = conn.execute(text("SELECT to_regclass('alembic_version')")).scalar()
-
-    if av_exists is None:
-        # Only a legacy DB (tables created by SQLAlchemy before Alembic existed)
-        # should be stamped. A fresh, empty DB must run 0001 to create the tables.
-        legacy = conn.execute(text("SELECT to_regclass('user_games')")).scalar()
-        if legacy is None:
-            print("Empty database — running all migrations from base")
-        else:
-            print("No alembic_version table — stamping at 0001 (legacy DB bootstrap)")
-            subprocess.run(["alembic", "stamp", "0001"], check=True)
+    if conn.execute(text("SELECT to_regclass('alembic_version')")).scalar() is None:
+        print("Empty database — running all migrations from base")
     else:
-        # Read current revision
         row = conn.execute(text("SELECT version_num FROM alembic_version")).fetchone()
-        current = row[0] if row else None
-        print(f"Current Alembic revision: {current}")
+        print(f"Current Alembic revision: {row[0] if row else None}")
 EOF
 
 # Run all pending migrations (idempotent — skips already-applied ones)

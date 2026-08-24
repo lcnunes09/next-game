@@ -1,0 +1,146 @@
+"""
+Turning per-platform evidence into one library entry.
+
+``user_game_sources`` is the source of truth: each platform writes what it knows
+about a game there. The aggregate columns on ``user_games`` — playtime,
+achievements, status — are **derived** from those rows by :func:`recompute` and
+must never be written directly. That keeps one fact in one place while leaving
+the recommender free to read ``user_games`` in bulk, which is what it does in 66
+places.
+"""
+import logging
+from datetime import datetime, timezone
+from typing import Optional
+
+from sqlalchemy.orm import Session
+
+from models import UserGame, UserGameSource
+
+logger = logging.getLogger(__name__)
+
+
+def compute_auto_status(
+    minutes: int,
+    ach_total: int,
+    ach_unlocked: int,
+    ach_score: float,
+    *,
+    has_last_played_signal: bool,
+) -> str:
+    """
+    Derive backlog | playing | played from playtime, achievements and last-played.
+
+    Zero playtime does not mean untouched. Steam reports 0 for offline and Deck
+    play, and some Xbox titles expose no playtime at all — in both cases a
+    last-played timestamp or an unlocked achievement proves the game was played.
+    """
+    if minutes > 0:
+        if ach_total > 0 and ach_score == 100.0:
+            return "played"
+        return "playing"
+    if not (has_last_played_signal or ach_unlocked > 0):
+        return "backlog"
+    if ach_total > 0 and ach_score == 100.0:
+        return "played"
+    return "playing"
+
+
+def upsert_source(
+    db: Session,
+    user_game: UserGame,
+    platform: str,
+    *,
+    platform_game_id: Optional[str] = None,
+    playtime_minutes: Optional[int] = None,
+    last_played: Optional[datetime] = None,
+    achievements_unlocked: Optional[int] = None,
+    achievements_total: Optional[int] = None,
+    completion_pct: Optional[float] = None,
+    points_earned: Optional[int] = None,
+    points_total: Optional[int] = None,
+    platform_extra: Optional[dict] = None,
+) -> UserGameSource:
+    """Record what one platform knows about one of the user's games."""
+    source = (
+        db.query(UserGameSource)
+        .filter(
+            UserGameSource.user_game_id == user_game.id,
+            UserGameSource.platform == platform,
+        )
+        .first()
+    )
+    if source is None:
+        source = UserGameSource(user_game_id=user_game.id, platform=platform)
+        db.add(source)
+
+    if platform_game_id is not None:
+        source.platform_game_id = platform_game_id
+    if playtime_minutes is not None:
+        source.playtime_minutes = playtime_minutes
+    if last_played is not None:
+        source.last_played = last_played
+    if achievements_unlocked is not None:
+        source.achievements_unlocked = achievements_unlocked
+    if achievements_total is not None:
+        source.achievements_total = achievements_total
+    if completion_pct is not None:
+        source.completion_pct = completion_pct
+    if points_earned is not None:
+        source.points_earned = points_earned
+    if points_total is not None:
+        source.points_total = points_total
+    if platform_extra is not None:
+        source.platform_extra = {**(source.platform_extra or {}), **platform_extra}
+
+    source.synced_at = datetime.now(timezone.utc)
+    db.flush()
+    return source
+
+
+def recompute(db: Session, user_game: UserGame) -> UserGame:
+    """
+    Rebuild a library entry's aggregates from its sources.
+
+    Called after any source changes. Status is left alone when the user has set
+    it by hand — status_locked exists precisely so a sync cannot override that.
+    """
+    sources = (
+        db.query(UserGameSource)
+        .filter(UserGameSource.user_game_id == user_game.id)
+        .all()
+    )
+    if not sources:
+        return user_game
+
+    # A null playtime means "played, duration unknown" — it must not drag the
+    # total down, but it must not read as zero minutes played either.
+    known = [s.playtime_minutes for s in sources if s.playtime_minutes is not None]
+    user_game.playtime_minutes = sum(known) if known else 0
+
+    user_game.playtime_2weeks = sum(
+        int((s.platform_extra or {}).get("playtime_2weeks") or 0) for s in sources
+    )
+
+    last_played = [s.last_played for s in sources if s.last_played is not None]
+    user_game.last_played = max(last_played) if last_played else user_game.last_played
+
+    user_game.achievement_count = sum(s.achievements_total or 0 for s in sources)
+    user_game.achievement_unlocked = sum(s.achievements_unlocked or 0 for s in sources)
+
+    # Weight each platform's completion by how many achievements it contributes,
+    # so one source reproduces its own percentage exactly.
+    weighted = sum((s.completion_pct or 0.0) * (s.achievements_total or 0) for s in sources)
+    total = user_game.achievement_count
+    user_game.achievement_score = round(weighted / total, 4) if total else 0.0
+
+    if not user_game.status_locked:
+        user_game.status = compute_auto_status(
+            user_game.playtime_minutes or 0,
+            int(user_game.achievement_count or 0),
+            int(user_game.achievement_unlocked or 0),
+            float(user_game.achievement_score or 0.0),
+            has_last_played_signal=bool(user_game.last_played),
+        )
+
+    db.flush()
+    return user_game

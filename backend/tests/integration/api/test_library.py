@@ -19,25 +19,17 @@ from unittest.mock import patch, AsyncMock
 from httpx import AsyncClient
 
 from models import User
-from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
+from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game, steam_account
 
 
 STEAM_ID = "76561198000000001"
 
 
 async def _noop_sync_clear_flag(steam_id: str) -> None:
-    """Stand-in for _sync_library_bg when tests skip real Steam work; clears the in-progress flag."""
-    from database import SessionLocal
-    from models import User
+    """Stand-in for _sync_library_bg when tests skip real Steam work; releases the sync claim."""
+    from services import sync_state
 
-    db = SessionLocal()
-    try:
-        u = db.query(User).filter(User.steam_id == steam_id).first()
-        if u:
-            u.library_sync_started_at = None
-            db.commit()
-    finally:
-        db.close()
+    sync_state.clear_steam_started(steam_id)
 
 
 @pytest.mark.asyncio
@@ -329,8 +321,8 @@ class TestSyncStatus:
     async def test_returns_complete_after_sync(self, client: AsyncClient, db):
         from datetime import datetime, timezone
         user = make_user(db, steam_id=STEAM_ID)
-        user.last_sync_at = datetime.now(timezone.utc)
-        user.library_sync_started_at = None
+        steam_account(db, STEAM_ID).last_sync_at = datetime.now(timezone.utc)
+        steam_account(db, STEAM_ID).sync_started_at = None
         db.commit()
         response = await client.get(f"/api/library/{STEAM_ID}/sync-status")
         assert response.status_code == 200
@@ -340,8 +332,8 @@ class TestSyncStatus:
         from datetime import datetime, timezone
 
         user = make_user(db, steam_id=STEAM_ID)
-        user.last_sync_at = datetime.now(timezone.utc)
-        user.library_sync_started_at = datetime.now(timezone.utc)
+        steam_account(db, STEAM_ID).last_sync_at = datetime.now(timezone.utc)
+        steam_account(db, STEAM_ID).sync_started_at = datetime.now(timezone.utc)
         db.commit()
         response = await client.get(f"/api/library/{STEAM_ID}/sync-status")
         assert response.status_code == 200
@@ -349,27 +341,26 @@ class TestSyncStatus:
         assert body["status"] == "syncing"
         assert "game_count" in body
 
-    async def test_clears_stale_library_sync_started_at(self, client: AsyncClient, db):
+    async def test_clears_stale_sync_claim(self, client: AsyncClient, db):
         """Stale started-at is cleared so a crashed sync does not block forever."""
         from datetime import datetime, timedelta, timezone
 
         user = make_user(db, steam_id=STEAM_ID)
-        user.last_sync_at = datetime.now(timezone.utc)
-        user.library_sync_started_at = datetime.now(timezone.utc) - timedelta(minutes=91)
+        steam_account(db, STEAM_ID).last_sync_at = datetime.now(timezone.utc)
+        steam_account(db, STEAM_ID).sync_started_at = datetime.now(timezone.utc) - timedelta(minutes=91)
         db.commit()
         response = await client.get(f"/api/library/{STEAM_ID}/sync-status")
         assert response.status_code == 200
         assert response.json()["status"] == "complete"
-        db.refresh(user)
-        assert user.library_sync_started_at is None
+        assert steam_account(db, STEAM_ID).sync_started_at is None
 
     async def test_returns_error_when_last_sync_failed(self, client: AsyncClient, db):
         from datetime import datetime, timezone
 
         user = make_user(db, steam_id=STEAM_ID)
-        user.last_sync_at = datetime.now(timezone.utc)
-        user.library_sync_started_at = None
-        user.library_sync_last_error = "Library sync failed. Check logs."
+        steam_account(db, STEAM_ID).last_sync_at = datetime.now(timezone.utc)
+        steam_account(db, STEAM_ID).sync_started_at = None
+        steam_account(db, STEAM_ID).sync_last_error = "Library sync failed. Check logs."
         db.commit()
         response = await client.get(f"/api/library/{STEAM_ID}/sync-status")
         assert response.status_code == 200
@@ -411,7 +402,7 @@ class TestTriggerSync:
     async def test_recently_synced_user_returns_status(self, client: AsyncClient, db):
         from datetime import datetime, timezone
         user = make_user(db, steam_id=STEAM_ID)
-        user.last_sync_at = datetime.now(timezone.utc)
+        steam_account(db, STEAM_ID).last_sync_at = datetime.now(timezone.utc)
         db.commit()
 
         with (
@@ -430,7 +421,7 @@ class TestTriggerSync:
         from unittest.mock import patch
 
         user = make_user(db, steam_id=STEAM_ID)
-        user.last_sync_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        steam_account(db, STEAM_ID).last_sync_at = datetime.now(timezone.utc) - timedelta(minutes=1)
         db.commit()
         with patch("api.library._sync_library_bg", new=_noop_sync_clear_flag):
             response = await client.post(f"/api/library/{STEAM_ID}/sync?force=true")
@@ -444,7 +435,7 @@ class TestTriggerSync:
 
         user = make_user(db, steam_id=STEAM_ID)
         aware = datetime.now(timezone.utc) - timedelta(minutes=1)
-        user.last_sync_at = aware.replace(tzinfo=None)
+        steam_account(db, STEAM_ID).last_sync_at = aware.replace(tzinfo=None)
         db.commit()
 
         with patch("api.library._sync_library_bg", new=_noop_sync_clear_flag):

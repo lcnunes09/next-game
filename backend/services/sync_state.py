@@ -1,0 +1,145 @@
+"""
+Sync state for one linked platform account.
+
+This used to live on the users table as library_sync_started_at /
+library_sync_last_error / last_sync_at, which could only ever describe a single
+sync. With more than one platform that is wrong: a failing Xbox sync would make
+the Steam library look broken, and "last synced" would mean nothing in
+particular. State belongs to the account, so it lives on platform_accounts.
+"""
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from sqlalchemy.orm import Session
+
+import platforms
+from models import PlatformAccount, User
+
+logger = logging.getLogger(__name__)
+
+#: A sync that dies after claiming the lock would block every later run, so
+#: treat a claim older than this as abandoned.
+STALE_SYNC_MAX_AGE = timedelta(minutes=90)
+
+
+def ensure_aware_utc(dt: datetime) -> datetime:
+    """
+    Normalise to timezone-aware UTC.
+
+    PostgreSQL TIMESTAMP WITHOUT TIME ZONE reads back naive, and tests may patch
+    datetime.now to return naive UTC. Mixing naive and aware raises TypeError.
+    """
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def get_account(db: Session, user_id: int, platform: str) -> Optional[PlatformAccount]:
+    return (
+        db.query(PlatformAccount)
+        .filter(PlatformAccount.user_id == user_id, PlatformAccount.platform == platform)
+        .first()
+    )
+
+
+def get_by_identity(db: Session, platform: str, platform_user_id: str) -> Optional[PlatformAccount]:
+    return (
+        db.query(PlatformAccount)
+        .filter(
+            PlatformAccount.platform == platform,
+            PlatformAccount.platform_user_id == platform_user_id,
+        )
+        .first()
+    )
+
+
+def ensure_account(
+    db: Session,
+    user: User,
+    platform: str,
+    platform_user_id: str,
+    *,
+    display_name: Optional[str] = None,
+    avatar_url: Optional[str] = None,
+    profile_url: Optional[str] = None,
+) -> PlatformAccount:
+    """Create or update the link between a user and one platform account."""
+    account = get_account(db, user.id, platform)
+    if account is None:
+        account = PlatformAccount(
+            user_id=user.id, platform=platform, platform_user_id=platform_user_id
+        )
+        db.add(account)
+
+    account.platform_user_id = platform_user_id
+    if display_name is not None:
+        account.display_name = display_name
+    if avatar_url is not None:
+        account.avatar_url = avatar_url
+    if profile_url is not None:
+        account.profile_url = profile_url
+
+    db.flush()
+    return account
+
+
+def is_stale(account: PlatformAccount, now: datetime) -> bool:
+    if account is None or account.sync_started_at is None:
+        return False
+    started = ensure_aware_utc(account.sync_started_at)
+    return (ensure_aware_utc(now) - started) > STALE_SYNC_MAX_AGE
+
+
+def clear_started(platform: str, platform_user_id: str) -> None:
+    """
+    Release the sync claim, on its own session.
+
+    Called from background paths that may have failed partway, so it must not
+    depend on the caller's session still being usable.
+    """
+    from database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        account = get_by_identity(db, platform, platform_user_id)
+        if account:
+            account.sync_started_at = None
+            db.commit()
+    except Exception:
+        logger.exception("Failed to clear sync_started_at for %s:%s", platform, platform_user_id)
+    finally:
+        db.close()
+
+
+def set_error(platform: str, platform_user_id: str, detail: str) -> None:
+    """Persist a user-visible failure message, on its own session."""
+    from database import SessionLocal
+
+    safe = (detail or "Unknown error")[:500]
+    db = SessionLocal()
+    try:
+        account = get_by_identity(db, platform, platform_user_id)
+        if account:
+            account.sync_last_error = safe
+            db.commit()
+    except Exception:
+        logger.exception("Failed to persist sync_last_error for %s:%s", platform, platform_user_id)
+    finally:
+        db.close()
+
+
+# ── Steam convenience wrappers ────────────────────────────────────────────────
+# Steam is currently the only platform the sync paths handle, and they identify
+# a user by steamID64. These keep those call sites readable.
+
+def steam_account(db: Session, steam_id: str) -> Optional[PlatformAccount]:
+    return get_by_identity(db, platforms.STEAM, steam_id)
+
+
+def clear_steam_started(steam_id: str) -> None:
+    clear_started(platforms.STEAM, steam_id)
+
+
+def set_steam_error(steam_id: str, detail: str) -> None:
+    set_error(platforms.STEAM, steam_id, detail)

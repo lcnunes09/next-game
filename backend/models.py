@@ -1,6 +1,6 @@
 from sqlalchemy import (
     Column, Integer, String, Float, Text, DateTime, Boolean,
-    ForeignKey, UniqueConstraint, Index, ARRAY, LargeBinary
+    ForeignKey, UniqueConstraint, Index, ARRAY, LargeBinary, JSON
 )
 from sqlalchemy.orm import DeclarativeBase, relationship
 from datetime import datetime, timezone
@@ -19,16 +19,15 @@ class User(Base):
     avatar_url = Column(String(500))
     profile_url = Column(String(500))
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    last_sync_at = Column(DateTime, nullable=True)
-    # Non-null while a library sync is running; cleared on completion (or when considered stale).
-    library_sync_started_at = Column(DateTime, nullable=True)
-    library_sync_last_error = Column(Text, nullable=True)
+    # Sync state lives on PlatformAccount — see services/sync_state.py. It is
+    # per-account by necessity: one platform failing must not mark another stale.
 
     user_games = relationship("UserGame", back_populates="user", cascade="all, delete-orphan")
     recommendations = relationship("Recommendation", back_populates="user", cascade="all, delete-orphan")
     chat_sessions = relationship("ChatSession", back_populates="user", cascade="all, delete-orphan")
     wishlist = relationship("UserWishlist", back_populates="user", cascade="all, delete-orphan")
     profile = relationship("UserProfile", back_populates="user", uselist=False, cascade="all, delete-orphan")
+    platform_accounts = relationship("PlatformAccount", back_populates="user", cascade="all, delete-orphan")
 
 
 class Game(Base):
@@ -78,6 +77,7 @@ class Game(Base):
     user_games = relationship("UserGame", back_populates="game")
     recommendations = relationship("Recommendation", back_populates="game")
     wishlist = relationship("UserWishlist", back_populates="game")
+    platform_refs = relationship("GamePlatformRef", back_populates="game", cascade="all, delete-orphan")
 
 
 class UserGame(Base):
@@ -111,6 +111,7 @@ class UserGame(Base):
 
     user = relationship("User", back_populates="user_games")
     game = relationship("Game", back_populates="user_games")
+    sources = relationship("UserGameSource", back_populates="user_game", cascade="all, delete-orphan")
 
 
 class ChatSession(Base):
@@ -393,3 +394,111 @@ class RankingConfig(Base):
 
     def __repr__(self):
         return f"<RankingConfig(version={self.version}, active={self.is_active})>"
+
+
+# ── Multi-platform ────────────────────────────────────────────────────────────
+# Steam was the only platform for a long time, so its identifiers sit directly on
+# users and games. The tables below generalise that: a platform is a value, never
+# a column name, so adding PlayStation is a constant in platforms.py rather than
+# a schema change. The legacy Steam columns still exist and are still read — see
+# the 0027 migration, which backfills these from them.
+
+
+class PlatformAccount(Base):
+    """A linked account on one platform. One row per user per platform."""
+    __tablename__ = "platform_accounts"
+    __table_args__ = (
+        UniqueConstraint("user_id", "platform", name="uq_platform_account_user_platform"),
+        UniqueConstraint("platform", "platform_user_id", name="uq_platform_account_identity"),
+        Index("ix_platform_accounts_user_id", "user_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    platform = Column(String(20), nullable=False)      # platforms.STEAM | XBOX | PLAYSTATION
+    platform_user_id = Column(String(64), nullable=False)  # steamID64 / XUID / PSN account id
+
+    display_name = Column(String(100))
+    avatar_url = Column(String(500))
+    profile_url = Column(String(500))
+
+    # Sync state is per-account: one platform failing must not mark the others stale.
+    linked_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    last_sync_at = Column(DateTime, nullable=True)
+    sync_started_at = Column(DateTime, nullable=True)
+    sync_last_error = Column(Text, nullable=True)
+
+    user = relationship("User", back_populates="platform_accounts")
+
+    def __repr__(self):
+        return f"<PlatformAccount({self.platform}:{self.platform_user_id})>"
+
+
+class GamePlatformRef(Base):
+    """
+    A game's identifier on one platform — Steam appid, Xbox titleId, PSN title id.
+
+    Kept as a child table rather than a column per platform so that identifying a
+    game on a new service costs a row, not a migration.
+    """
+    __tablename__ = "game_platform_refs"
+    __table_args__ = (
+        UniqueConstraint("platform", "platform_game_id", name="uq_game_platform_ref_identity"),
+        Index("ix_game_platform_refs_game_id", "game_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    game_id = Column(Integer, ForeignKey("games.id", ondelete="CASCADE"), nullable=False)
+    platform = Column(String(20), nullable=False)
+    platform_game_id = Column(String(64), nullable=False)
+
+    game = relationship("Game", back_populates="platform_refs")
+
+    def __repr__(self):
+        return f"<GamePlatformRef({self.platform}:{self.platform_game_id})>"
+
+
+class UserGameSource(Base):
+    """
+    What one platform knows about one of the user's games.
+
+    A UserGame stays the single library entry; this holds the per-platform
+    evidence behind it, so a game owned twice does not become two cards.
+
+    playtime_minutes is deliberately nullable. Null means "played, duration
+    unknown" — some Xbox titles report no MinutesPlayed at all. Storing 0 there
+    would assert the game was never touched, and the recommender would learn it.
+    """
+    __tablename__ = "user_game_sources"
+    __table_args__ = (
+        UniqueConstraint("user_game_id", "platform", name="uq_user_game_source_platform"),
+        Index("ix_user_game_sources_user_game_id", "user_game_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_game_id = Column(Integer, ForeignKey("user_games.id", ondelete="CASCADE"), nullable=False)
+    platform = Column(String(20), nullable=False)
+    platform_game_id = Column(String(64), nullable=True)
+
+    playtime_minutes = Column(Integer, nullable=True)   # null != 0 — see docstring
+    last_played = Column(DateTime, nullable=True)
+
+    achievements_unlocked = Column(Integer, nullable=True)
+    achievements_total = Column(Integer, nullable=True)
+    completion_pct = Column(Float, nullable=True)
+
+    # The platform's own scoring: Xbox gamerscore, PlayStation trophy points.
+    # Null on Steam, which has no equivalent. See platforms.POINTS_LABELS.
+    points_earned = Column(Integer, nullable=True)
+    points_total = Column(Integer, nullable=True)
+
+    # Anything genuinely specific to one platform belongs here, not in a new
+    # column — that is what keeps this table platform-neutral.
+    platform_extra = Column(JSON, nullable=True)
+
+    synced_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    user_game = relationship("UserGame", back_populates="sources")
+
+    def __repr__(self):
+        return f"<UserGameSource({self.platform}, {self.playtime_minutes}m)>"

@@ -194,17 +194,22 @@ class TestUpsertUserGame:
         assert ug.last_played is not None
 
     def test_preserves_achievements_when_none(self, db):
-        """API failure / ambiguous Steam response must not zero out existing stats."""
+        """API failure / ambiguous Steam response must not zero out existing stats.
+
+        Achievements live on the platform source now, so this seeds them the way
+        a real sync would — by syncing once with them — then syncs again without.
+        """
         user = make_user(db, steam_id=STEAM_ID)
         game = make_game(db, steam_appid=570)
-        ug = make_user_game(db, user, game, playtime_minutes=60, status="playing")
-        ug.achievement_count = 40
-        ug.achievement_unlocked = 10
-        ug.achievement_score = 25.0
-        db.commit()
+
+        upsert_user_game(
+            db, user, game,
+            {"appid": 570, "playtime_forever": 60},
+            {"total": 40, "unlocked": 10, "score": 25.0},
+        )
 
         steam_game = {"appid": 570, "playtime_forever": 90}
-        upsert_user_game(db, user, game, steam_game, None)
+        ug = upsert_user_game(db, user, game, steam_game, None)
         db.refresh(ug)
         assert ug.achievement_count == 40
         assert ug.achievement_unlocked == 10
