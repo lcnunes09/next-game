@@ -4,15 +4,17 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import { AlertTriangle, CheckCircle2, Link2, Loader2, RefreshCw, Unlink } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 import {
-  getPlatforms, getXboxLinkUrl, getXboxSyncStatus, syncXbox, unlinkXbox,
-  type PlatformAccount, type XboxSyncStatus,
+  getPlatforms, getXboxLinkUrl, getPlatformSyncStatus, linkPlaystation, syncPlatform, unlinkPlatform,
+  type PlatformAccount, type PlatformSyncStatus,
 } from "@/lib/api"
 import { toast } from "sonner"
 
-/** What the Xbox callback reports back through the URL when it redirects here. */
+/** What the Xbox callback reports back through the URL when it redirects here.
+ * PlayStation has no equivalent — it links inline, with no redirect round-trip. */
 const LINK_RESULTS: Record<string, { ok: boolean; message: string }> = {
   linked: { ok: true, message: "Xbox account linked." },
   denied: { ok: false, message: "You declined the Xbox authorisation." },
@@ -20,6 +22,10 @@ const LINK_RESULTS: Record<string, { ok: boolean; message: string }> = {
   invalid: { ok: false, message: "That Xbox link request was incomplete. Start again." },
   unavailable: { ok: false, message: "Xbox isn't configured on this install." },
 }
+
+/** Platforms with a sync/unlink flow through /api/platforms/{platform}/... —
+ * Steam is linked implicitly by signing in and has no equivalent here. */
+const TOKEN_LINKED_PLATFORMS = new Set(["xbox", "playstation"])
 
 const POLL_SYNCING_MS = 2000
 const POLL_IDLE_MS = 15000
@@ -37,29 +43,30 @@ function relativeTime(iso: string | null | undefined): string {
 export function PlatformsTab() {
   const linkResult = useSearchParams().get("xbox")
   const [platforms, setPlatforms] = useState<PlatformAccount[] | null>(null)
-  const [xboxSync, setXboxSync] = useState<XboxSyncStatus | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [syncStatuses, setSyncStatuses] = useState<Record<string, PlatformSyncStatus>>({})
+  const [busyPlatform, setBusyPlatform] = useState<string | null>(null)
+  const [psnNpsso, setPsnNpsso] = useState("")
+  const [psnLinking, setPsnLinking] = useState(false)
   const syncingRef = useRef(false)
 
   const load = useCallback(async () => {
     const list = await getPlatforms().catch(() => null)
-    if (list) setPlatforms(list)
+    if (!list) return
+    setPlatforms(list)
 
-    const xbox = list?.find((p) => p.platform === "xbox")
-    if (xbox?.linked) {
-      const status = await getXboxSyncStatus().catch(() => null)
-      if (status) {
-        setXboxSync(status)
-        syncingRef.current = status.status === "syncing"
-      }
-    } else {
-      setXboxSync(null)
-      syncingRef.current = false
+    const linkedTokenPlatforms = list.filter((p) => TOKEN_LINKED_PLATFORMS.has(p.platform) && p.linked)
+    const entries = await Promise.all(
+      linkedTokenPlatforms.map(async (p) => [p.platform, await getPlatformSyncStatus(p.platform).catch(() => null)] as const)
+    )
+    const statuses: Record<string, PlatformSyncStatus> = {}
+    for (const [platform, status] of entries) {
+      if (status) statuses[platform] = status
     }
+    setSyncStatuses(statuses)
+    syncingRef.current = Object.values(statuses).some((s) => s.status === "syncing")
   }, [])
 
-  // Poll for as long as the tab is open — fast while a sync runs. Gating this
-  // on the last known status is what lets a panel freeze on a stale snapshot.
+  // Poll for as long as the tab is open — fast while any platform is syncing.
   useEffect(() => {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout>
@@ -84,42 +91,58 @@ export function PlatformsTab() {
     window.history.replaceState({}, "", "/settings?tab=platforms")
   }, [linkResult])
 
-  async function handleLink() {
-    setBusy(true)
+  async function handleXboxLink() {
+    setBusyPlatform("xbox")
     try {
       const { authorization_url } = await getXboxLinkUrl()
       window.location.href = authorization_url
     } catch {
       toast.error("Couldn't start the Xbox link. Check the server logs.")
-      setBusy(false)
+      setBusyPlatform(null)
     }
   }
 
-  async function handleSync() {
-    setBusy(true)
+  async function handlePlaystationLink(e: React.FormEvent) {
+    e.preventDefault()
+    if (!psnNpsso.trim()) return
+    setPsnLinking(true)
     try {
-      await syncXbox()
+      const result = await linkPlaystation(psnNpsso.trim())
+      setPsnNpsso("")
+      toast.success(result.display_name ? `PlayStation linked as ${result.display_name}.` : "PlayStation account linked.")
+      await load()
+    } catch {
+      toast.error("That code didn't work — it may be malformed or expired. Get a fresh one and try again.")
+    } finally {
+      setPsnLinking(false)
+    }
+  }
+
+  async function handleSync(platform: string) {
+    setBusyPlatform(platform)
+    try {
+      await syncPlatform(platform)
       syncingRef.current = true
-      setXboxSync((prev) => ({ ...(prev ?? { status: "syncing" }), status: "syncing" }))
-      toast.success("Xbox sync started.")
+      setSyncStatuses((prev) => ({ ...prev, [platform]: { ...(prev[platform] ?? { status: "syncing" }), status: "syncing" } }))
+      toast.success(`${platforms?.find((p) => p.platform === platform)?.label ?? platform} sync started.`)
       await load()
     } catch {
-      toast.error("Couldn't start the Xbox sync.")
+      toast.error("Couldn't start the sync.")
     } finally {
-      setBusy(false)
+      setBusyPlatform(null)
     }
   }
 
-  async function handleUnlink() {
-    setBusy(true)
+  async function handleUnlink(platform: string) {
+    setBusyPlatform(platform)
     try {
-      await unlinkXbox()
-      toast.success("Xbox account unlinked. Imported games were kept.")
+      await unlinkPlatform(platform)
+      toast.success("Account unlinked. Imported games were kept.")
       await load()
     } catch {
-      toast.error("Couldn't unlink the Xbox account.")
+      toast.error("Couldn't unlink the account.")
     } finally {
-      setBusy(false)
+      setBusyPlatform(null)
     }
   }
 
@@ -135,96 +158,147 @@ export function PlatformsTab() {
       </p>
 
       <div className="rounded-xl border border-bg-border bg-bg-surface divide-y divide-bg-border">
-        {platforms.map((platform) => (
-          <div key={platform.platform} className="flex items-start justify-between gap-4 px-5 py-4">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-medium text-text-primary">{platform.label}</span>
-                {platform.linked && (
-                  <span className="inline-flex items-center gap-1 text-xs text-green-400">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    Linked
-                  </span>
+        {platforms.map((platform) => {
+          const isTokenLinked = TOKEN_LINKED_PLATFORMS.has(platform.platform)
+          const sync = syncStatuses[platform.platform]
+          const busy = busyPlatform === platform.platform
+          // A linked account whose last sync failed most likely means the
+          // pasted code went stale — offering the paste form again, right
+          // next to the error, is the actual fix. Without this, the error
+          // said "link the account again" with no way to do that short of
+          // unlinking first.
+          const psnNeedsReconnect =
+            platform.platform === "playstation" && platform.linked && Boolean(platform.sync_last_error)
+
+          return (
+            <div key={platform.platform} className="flex items-start justify-between gap-4 px-5 py-4">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-text-primary">{platform.label}</span>
+                  {platform.linked && (
+                    <span className="inline-flex items-center gap-1 text-xs text-green-400">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Linked
+                    </span>
+                  )}
+                </div>
+
+                <p className="mt-1 text-sm text-text-muted">
+                  {platform.linked ? (
+                    <>
+                      {platform.display_name ?? "Connected"} · synced {relativeTime(platform.last_sync_at)}
+                      {sync?.game_count != null && <> · {sync.game_count} games</>}
+                    </>
+                  ) : platform.unavailable_reason === "not_implemented" ? (
+                    "Not supported yet."
+                  ) : platform.unavailable_reason === "not_configured" ? (
+                    "Needs XBOX_CLIENT_ID and XBOX_CLIENT_SECRET in your .env."
+                  ) : (
+                    "Not linked."
+                  )}
+                </p>
+
+                {sync?.status === "syncing" && (
+                  <p className="mt-2 inline-flex items-center gap-2 text-sm text-blue-300">
+                    <span className="relative flex h-2 w-2">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-blue-500" />
+                    </span>
+                    Importing your library…
+                  </p>
+                )}
+
+                {platform.sync_last_error && (
+                  <p className="mt-2 flex items-start gap-2 text-xs text-amber-300">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    {platform.sync_last_error}
+                  </p>
+                )}
+
+                {/* PlayStation has no redirect flow — the code is pasted in directly.
+                    Shown both before the first link and again whenever a stale code
+                    needs replacing — the error above says to do this; this is how. */}
+                {platform.platform === "playstation" && platform.available && (!platform.linked || psnNeedsReconnect) && (
+                  <form onSubmit={handlePlaystationLink} className="mt-3 flex flex-col gap-1.5 max-w-md">
+                    <div className="flex gap-2">
+                      <Input
+                        value={psnNpsso}
+                        onChange={(e) => setPsnNpsso(e.target.value)}
+                        placeholder="Paste your PlayStation code"
+                        type="password"
+                        disabled={psnLinking}
+                        className="text-sm"
+                      />
+                      <Button type="submit" size="sm" disabled={psnLinking || !psnNpsso.trim()} className="shrink-0 gap-1.5">
+                        {psnLinking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Link2 className="h-3.5 w-3.5" />}
+                        {psnNeedsReconnect ? "Reconnect" : "Link"}
+                      </Button>
+                    </div>
+                    <p className="text-xs text-text-muted">
+                      Sign in at{" "}
+                      <a href="https://www.playstation.com/" target="_blank" rel="noreferrer" className="underline">
+                        playstation.com
+                      </a>
+                      , then visit{" "}
+                      <a
+                        href="https://ca.account.sony.com/api/v1/ssocookie"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline"
+                      >
+                        this page
+                      </a>{" "}
+                      and copy the value after <code>&quot;npsso&quot;:</code>. It expires in about 10 days,
+                      so you&apos;ll paste a fresh one each time it does.
+                    </p>
+                  </form>
                 )}
               </div>
 
-              <p className="mt-1 text-sm text-text-muted">
-                {platform.linked ? (
-                  <>
-                    {platform.display_name ?? "Connected"} · synced {relativeTime(platform.last_sync_at)}
-                    {platform.platform === "xbox" && xboxSync?.game_count != null && (
-                      <> · {xboxSync.game_count} games</>
-                    )}
-                  </>
-                ) : platform.unavailable_reason === "not_implemented" ? (
-                  "Not supported yet."
-                ) : platform.unavailable_reason === "not_configured" ? (
-                  "Needs XBOX_CLIENT_ID and XBOX_CLIENT_SECRET in your .env."
-                ) : (
-                  "Not linked."
+              <div className="flex shrink-0 gap-2">
+                {platform.platform === "xbox" && platform.available && !platform.linked && (
+                  <Button size="sm" onClick={handleXboxLink} disabled={busy} className="gap-1.5">
+                    <Link2 className="h-3.5 w-3.5" />
+                    Link
+                  </Button>
                 )}
-              </p>
-
-              {platform.platform === "xbox" && xboxSync?.status === "syncing" && (
-                <p className="mt-2 inline-flex items-center gap-2 text-sm text-blue-300">
-                  <span className="relative flex h-2 w-2">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75" />
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-blue-500" />
-                  </span>
-                  Importing your library…
-                </p>
-              )}
-
-              {platform.sync_last_error && (
-                <p className="mt-2 flex items-start gap-2 text-xs text-amber-300">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  {platform.sync_last_error}
-                </p>
-              )}
+                {isTokenLinked && platform.linked && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleSync(platform.platform)}
+                      disabled={busy || sync?.status === "syncing"}
+                      className="gap-1.5"
+                    >
+                      <RefreshCw className={cn("h-3.5 w-3.5", sync?.status === "syncing" && "animate-spin")} />
+                      Sync
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleUnlink(platform.platform)}
+                      disabled={busy}
+                      className="gap-1.5 border-red-600/30 text-red-400 hover:bg-red-600/10"
+                    >
+                      <Unlink className="h-3.5 w-3.5" />
+                      Unlink
+                    </Button>
+                  </>
+                )}
+                {busy && isTokenLinked && (
+                  <Loader2 className="mt-2 h-4 w-4 animate-spin text-text-muted" />
+                )}
+              </div>
             </div>
-
-            <div className="flex shrink-0 gap-2">
-              {platform.platform === "xbox" && platform.available && !platform.linked && (
-                <Button size="sm" onClick={handleLink} disabled={busy} className="gap-1.5">
-                  <Link2 className="h-3.5 w-3.5" />
-                  Link
-                </Button>
-              )}
-              {platform.platform === "xbox" && platform.linked && (
-                <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={handleSync}
-                    disabled={busy || xboxSync?.status === "syncing"}
-                    className="gap-1.5"
-                  >
-                    <RefreshCw className={cn("h-3.5 w-3.5", xboxSync?.status === "syncing" && "animate-spin")} />
-                    Sync
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={handleUnlink}
-                    disabled={busy}
-                    className="gap-1.5 border-red-600/30 text-red-400 hover:bg-red-600/10"
-                  >
-                    <Unlink className="h-3.5 w-3.5" />
-                    Unlink
-                  </Button>
-                </>
-              )}
-              {busy && platform.platform === "xbox" && (
-                <Loader2 className="mt-2 h-4 w-4 animate-spin text-text-muted" />
-              )}
-            </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
 
       <p className="text-xs text-text-muted">
         Unlinking keeps the games already imported — only the connection and its
-        authorisation are removed.
+        authorisation are removed. Syncing only ever happens when you press Sync —
+        nothing runs on a schedule for Xbox or PlayStation.
       </p>
     </section>
   )
