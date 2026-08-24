@@ -531,3 +531,38 @@ export const getFeedbackHistory = (
 
 export const getFeedbackStats = (): Promise<FeedbackStats> =>
   apiFetch(`/api/recommendations/feedback/stats`)
+
+// ── Platforms ─────────────────────────────────────────────────────────────────
+
+export interface PlatformAccount {
+  platform: string
+  label: string
+  linked: boolean
+  display_name: string | null
+  last_sync_at: string | null
+  sync_last_error: string | null
+  available: boolean
+  unavailable_reason: "not_implemented" | "not_configured" | null
+}
+
+export interface XboxSyncStatus {
+  status: "not_linked" | "never_synced" | "syncing" | "complete" | "error"
+  game_count?: number
+  last_sync_at?: string | null
+  error?: string | null
+}
+
+export const getPlatforms = (): Promise<PlatformAccount[]> =>
+  apiFetch("/api/platforms")
+
+export const getXboxLinkUrl = (): Promise<{ authorization_url: string }> =>
+  apiFetch("/api/platforms/xbox/link")
+
+export const syncXbox = (): Promise<{ status: string }> =>
+  apiFetch("/api/platforms/xbox/sync", { method: "POST" })
+
+export const getXboxSyncStatus = (): Promise<XboxSyncStatus> =>
+  apiFetch("/api/platforms/xbox/sync-status")
+
+export const unlinkXbox = (): Promise<void> =>
+  apiFetch("/api/platforms/xbox", { method: "DELETE" })
