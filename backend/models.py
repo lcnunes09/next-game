@@ -101,6 +101,7 @@ class Game(Base):
     recommendations = relationship("Recommendation", back_populates="game")
     wishlist = relationship("UserWishlist", back_populates="game")
     platform_refs = relationship("GamePlatformRef", back_populates="game", cascade="all, delete-orphan")
+    subscription_entries = relationship("SubscriptionCatalogEntry", back_populates="game", cascade="all, delete-orphan")
 
 
 class UserGame(Base):
@@ -500,6 +501,39 @@ class GamePlatformRef(Base):
 
     def __repr__(self):
         return f"<GamePlatformRef({self.platform}:{self.platform_game_id})>"
+
+
+class SubscriptionCatalogEntry(Base):
+    """
+    A game's membership in a subscription catalog — Game Pass Console/PC/EA
+    Play, PlayStation Plus.
+
+    Deliberately its own table rather than a GamePlatformRef row: catalog
+    membership is time-varying (games enter and leave monthly) and a game can
+    hold several sources at once (an Xbox Ultimate subscriber gets Console,
+    PC and EA Play simultaneously), neither of which fits GamePlatformRef's
+    static one-row-per-identity shape. See subscriptions.py.
+
+    No removed_at / soft-delete: a sync simply upserts what it still finds and
+    deletes what it no longer does. Nothing downstream needs to know *when* a
+    title left a catalog, only that it's gone now.
+    """
+    __tablename__ = "subscription_catalog_entries"
+    __table_args__ = (
+        UniqueConstraint("game_id", "source", name="uq_subscription_catalog_entry"),
+        Index("ix_subscription_catalog_entries_source", "source"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    game_id = Column(Integer, ForeignKey("games.id", ondelete="CASCADE"), nullable=False)
+    source = Column(String(20), nullable=False)  # one of subscriptions.ALL
+    first_seen_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    last_seen_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    game = relationship("Game", back_populates="subscription_entries")
+
+    def __repr__(self):
+        return f"<SubscriptionCatalogEntry({self.source}:game_id={self.game_id})>"
 
 
 class UserGameSource(Base):

@@ -689,6 +689,25 @@ def ingest_catalog_task(self, limit: int = None):
         db.close()
 
 
+@celery_app.task(name="tasks.sync_tasks.sync_gamepass_catalog_task", bind=True, max_retries=2)
+def sync_gamepass_catalog_task(self):
+    """
+    Sync all three Game Pass catalogs (Console/PC/EA Play). Global, not
+    per-user — catalog.gamepass.com is public and unauthenticated, unlike
+    Xbox library sync. See services/gamepass_sync.py.
+    """
+    from database import SessionLocal
+    from services.gamepass_sync import sync_all
+
+    db = SessionLocal()
+    try:
+        return run_async(sync_all(db))
+    except Exception as exc:
+        raise self.retry(exc=exc, countdown=300)
+    finally:
+        db.close()
+
+
 @celery_app.task(name="tasks.sync_tasks.refresh_recommendations_task", bind=True, max_retries=3)
 def refresh_recommendations_task(self, steam_id: str):
     """Generate and save fresh recommendations for a user."""
