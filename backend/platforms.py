@@ -14,10 +14,8 @@ PLAYSTATION: Final = "playstation"
 
 ALL: Final[tuple[str, ...]] = (STEAM, XBOX, PLAYSTATION)
 
-#: Platforms with a working provider behind them. PlayStation is declared above
-#: so the schema and UI can anticipate it, but nothing can link it yet — saying
-#: otherwise would offer the user a button that cannot work.
-IMPLEMENTED: Final[tuple[str, ...]] = (STEAM, XBOX)
+#: Platforms with a working provider behind them.
+IMPLEMENTED: Final[tuple[str, ...]] = (STEAM, XBOX, PLAYSTATION)
 
 #: Human-readable labels for the UI.
 LABELS: Final[dict[str, str]] = {
