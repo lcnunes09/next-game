@@ -1,6 +1,6 @@
 from sqlalchemy import (
     Column, Integer, String, Float, Text, DateTime, Boolean,
-    ForeignKey, UniqueConstraint, Index, ARRAY, LargeBinary, JSON
+    ForeignKey, UniqueConstraint, Index, ARRAY, LargeBinary, JSON, text
 )
 from sqlalchemy.orm import DeclarativeBase, relationship
 from datetime import datetime, timezone
@@ -34,9 +34,25 @@ class User(Base):
 class Game(Base):
     __tablename__ = "games"
 
+    # Declared here rather than only in the migration so the test database
+    # enforces them too: a merge that let two rows hold one steam_appid for the
+    # duration of a flush passed every test and then failed in production.
+    __table_args__ = (
+        Index(
+            "ix_games_steam_appid", "steam_appid", unique=True,
+            postgresql_where=text("steam_appid IS NOT NULL"),
+            sqlite_where=text("steam_appid IS NOT NULL"),
+        ),
+        Index(
+            "ix_games_igdb_id", "igdb_id", unique=True,
+            postgresql_where=text("igdb_id IS NOT NULL"),
+            sqlite_where=text("igdb_id IS NOT NULL"),
+        ),
+    )
+
     id = Column(Integer, primary_key=True, index=True)
-    steam_appid = Column(Integer, nullable=True, index=True)  # nullable for catalog-only (IGDB) games; unique when not null (see migration)
-    igdb_id = Column(Integer, nullable=True, index=True)  # unique when not null for catalog games (see migration)
+    steam_appid = Column(Integer, nullable=True)  # nullable for catalog-only (IGDB) games
+    igdb_id = Column(Integer, nullable=True)  # nullable for Steam games not yet matched
     name = Column(String(200), nullable=False)
     header_image = Column(String(500))
     capsule_image = Column(String(500))
@@ -60,6 +76,12 @@ class Game(Base):
     hltb_main = Column(Float)
     hltb_extra = Column(Float)
     hltb_completionist = Column(Float)
+
+    # How this game was matched to its IGDB record. Steam games match by app id
+    # and are exact; anything else matches by name, where a wrong match is
+    # silent — see services/igdb_match.py.
+    igdb_match_confidence = Column(Float, nullable=True)
+    igdb_match_method = Column(String(20), nullable=True)  # steam_appid|name_exact|name_fuzzy|none
 
     # Enrichment timestamps
     igdb_enriched_at = Column(DateTime, nullable=True)
@@ -422,6 +444,13 @@ class PlatformAccount(Base):
     display_name = Column(String(100))
     avatar_url = Column(String(500))
     profile_url = Column(String(500))
+
+    # OAuth credentials for platforms that need per-user authorisation. Steam
+    # does not (one server-side API key plus a public SteamID); Xbox and
+    # PlayStation do. Holds the serialised token set, refresh token included,
+    # so a background sync can run without the user signing in again.
+    oauth_token = Column(Text, nullable=True)
+    oauth_expires_at = Column(DateTime, nullable=True)
 
     # Sync state is per-account: one platform failing must not mark the others stale.
     linked_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))

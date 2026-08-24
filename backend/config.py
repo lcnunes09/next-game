@@ -16,6 +16,21 @@ class Settings(BaseSettings):
     igdb_client_id: str = Field(..., min_length=1)
     igdb_client_secret: str = Field(..., min_length=1)
 
+    # Xbox — optional. NextGame must run fully on Steam alone: linking Xbox
+    # needs a Microsoft app registration, which is real setup friction and
+    # cannot be a precondition for using the app at all.
+    xbox_client_id: str | None = None
+    xbox_client_secret: str | None = None
+    xbox_redirect_uri: str = "http://localhost:8000/api/platforms/xbox/callback"
+
+    @property
+    def xbox_configured(self) -> bool:
+        """Both halves present, and neither still holding .env.example text."""
+        return all(
+            v and not v.startswith("your_")
+            for v in (self.xbox_client_id, self.xbox_client_secret)
+        )
+
     # Discover catalog (IGDB-sourced games for recommendations outside library)
     catalog_size: int = 5000  # max number of catalog games to ingest (top by rating)
 

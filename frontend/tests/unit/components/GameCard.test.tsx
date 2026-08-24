@@ -250,4 +250,29 @@ describe("GameCard - Catalog HLTB Enrichment Scenarios", () => {
     expect(newGameElements.length).toBeGreaterThan(0)
     expect(screen.getByText(/80\/100/)).toBeInTheDocument()
   })
+
+  describe("the already-in-library marker", () => {
+    it("marks a catalog row for a game the user owns", () => {
+      const game = makeUserGame({ status: "catalog", in_library: true })
+
+      render(<GameCard userGame={game} hideBadge onClick={() => {}} />)
+
+      expect(screen.getByText("In library")).toBeInTheDocument()
+    })
+
+    it("leaves an unowned catalog row unmarked", () => {
+      const game = makeUserGame({ status: "catalog", in_library: false })
+
+      render(<GameCard userGame={game} hideBadge onClick={() => {}} />)
+
+      expect(screen.queryByText("In library")).not.toBeInTheDocument()
+    })
+
+    it("does not mark library cards, where in_library is absent", () => {
+      // Every card on the library page would otherwise carry a redundant badge.
+      render(<GameCard userGame={makeUserGame()} onClick={() => {}} />)
+
+      expect(screen.queryByText("In library")).not.toBeInTheDocument()
+    })
+  })
 })

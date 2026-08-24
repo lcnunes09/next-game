@@ -12,9 +12,11 @@ import { ProfileTab } from "./tabs/ProfileTab"
 import { HiddenGamesTab } from "./tabs/HiddenGamesTab"
 import { CategoriesTab } from "./tabs/CategoriesTab"
 import { AiDatasetTab } from "./tabs/AiDatasetTab"
+import { PlatformsTab } from "./tabs/PlatformsTab"
 
 const TABS = [
   { id: "profile" as const, label: "Profile" },
+  { id: "platforms" as const, label: "Platforms" },
   { id: "hidden" as const, label: "Hidden Games" },
   { id: "categories" as const, label: "Categories" },
   { id: "performance" as const, label: "Performance" },
@@ -71,6 +73,7 @@ function SettingsContent() {
         </div>
 
         {activeTab === "profile" && <ProfileTab session={session} />}
+        {activeTab === "platforms" && <PlatformsTab />}
         {activeTab === "hidden" && <HiddenGamesTab session={session} />}
         {activeTab === "categories" && <CategoriesTab />}
         {activeTab === "performance" && (

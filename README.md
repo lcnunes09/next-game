@@ -118,7 +118,44 @@ docker compose exec ollama ollama pull openhermes
 2. Click **Sign in with Steam**
 3. Your library will sync automatically (takes 1-2 minutes for 100 games)
 
-### 5. Build Your Discover Catalog (Optional)
+### 5. Connect Your Xbox Account (Optional)
+
+NextGame runs fully on Steam alone. Linking Xbox brings in the games you've
+played there, with playtime and achievements, alongside your Steam library.
+
+It needs a Microsoft app registration, which is why it's optional:
+
+1. Go to [Azure → App registrations](https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade) → **New registration**
+2. **Supported account types**: *Personal Microsoft accounts only*
+3. **Redirect URI**: platform **Web**, exactly `http://localhost:8000/api/platforms/xbox/callback`
+4. **Certificates & secrets → New client secret**, then copy the **Value** column
+
+   > The table shows two columns and it catches almost everyone: the **Value**
+   > (~40 chars, usually contains `~`) is what you need. The **Secret ID** is a
+   > GUID and will not work. The Value is only shown once.
+
+Add both to `.env`, then recreate the services so they pick them up:
+
+```bash
+XBOX_CLIENT_ID=your_application_client_id
+XBOX_CLIENT_SECRET=your_client_secret_value
+```
+
+```bash
+docker compose up -d --force-recreate backend celery celery-beat
+```
+
+Then go to **Settings → Platforms → Link**, sign in with the Microsoft account
+your Xbox uses, and press **Sync**.
+
+**What comes across:** Xbox reports playtime for most titles and achievements
+for nearly all of them. Games the Xbox app merely detected running on Windows
+are skipped — those are usually Steam games you already own, and Xbox has no
+playtime for them.
+
+---
+
+### 6. Build Your Discover Catalog (Optional)
 
 To get game recommendations outside your library:
 
@@ -127,7 +164,7 @@ To get game recommendations outside your library:
 docker compose exec celery celery -A tasks.celery_app call tasks.sync_tasks.ingest_catalog_task
 ```
 
-### 6. Enable AI Explanations (Optional)
+### 7. Enable AI Explanations (Optional)
 
 For personalized AI-powered recommendation explanations:
 
@@ -149,6 +186,8 @@ All configuration is in the `.env` file at the root of the project.
 | `STEAM_API_KEY` | ✅ | Your Steam Web API key | `A1B2C3D4E5F6...` |
 | `IGDB_CLIENT_ID` | ✅ | Twitch developer client ID | `abc123xyz...` |
 | `IGDB_CLIENT_SECRET` | ✅ | Twitch developer client secret | `def456uvw...` |
+| `XBOX_CLIENT_ID` | — | Microsoft app id, for linking Xbox | `f894e6e3-...` |
+| `XBOX_CLIENT_SECRET` | — | Microsoft client secret **Value** | `Ab7Q~xK...` |
 | `AUTH_SECRET` | ✅ | Random 32+ character secret | Generate with `openssl rand -hex 32` |
 | `API_SECRET_KEY` | ✅ | Random 32+ character secret | Generate with `openssl rand -hex 32` |
 | `NEXTAUTH_URL` | ✅ | Your frontend URL | `http://localhost:3000` |

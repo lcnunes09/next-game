@@ -4,8 +4,8 @@ Catalog API endpoints - browse master game database.
 import logging
 import time
 from fastapi import APIRouter, Depends, Query, BackgroundTasks
-from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import and_
+from sqlalchemy.orm import Session
 from database import get_db
 from api.deps import current_user
 from models import Game, User, UserGame
@@ -24,94 +24,106 @@ def get_catalog(
     user: User = Depends(current_user),
 ):
     """
-    Get catalog games (games not in user's library) with pagination and search.
-    Returns games with UserGame-like structure but with default values.
-    Note: No response_model to allow flexible structure for catalog games.
+    Browse the master game database.
+
+    Games already in the library are *included* rather than filtered out, and
+    carry `in_library` plus their real library values. Hiding them made a game
+    you own indistinguishable from one the catalog has never heard of: searching
+    for it returned nothing at all, which reads as "not in the database".
     """
     start_time = time.time()
-    
-    # Get all games not in user's library (using select() to avoid SQLAlchemy warning)
-    library_game_ids_subquery = (
-        select(Game.id)
-        .join(UserGame)
-        .where(UserGame.user_id == user.id)
-        .scalar_subquery()
-    )
-    
-    # Base query
+
+    # Outer join rather than an exclusion, restricted to this user so another
+    # account's library can never decide what you see.
     query = (
-        db.query(Game)
-        .filter(~Game.id.in_(library_game_ids_subquery))
-        .options(joinedload(Game.user_games))
+        db.query(Game, UserGame)
+        .outerjoin(
+            UserGame,
+            and_(UserGame.game_id == Game.id, UserGame.user_id == user.id),
+        )
     )
-    
-    # Apply search filter if provided
+
     if search.strip():
-        search_term = f"%{search.lower()}%"
-        query = query.filter(Game.name.ilike(search_term))
-    
-    # Order and paginate
-    catalog_games = (
+        query = query.filter(Game.name.ilike(f"%{search.lower()}%"))
+
+    rows = (
         query
         .order_by(Game.release_year.desc().nullslast(), Game.igdb_rating.desc().nullslast())
         .limit(limit)
         .offset(offset)
         .all()
     )
-    
-    # Convert to UserGame-like structure for frontend compatibility
-    result = []
-    for game in catalog_games:
-        result.append({
-            "id": 0,  # No UserGame record (0 instead of None for frontend compatibility)
-            "user_id": user.id,
-            "game_id": game.id,
-            "steam_appid": game.steam_appid,
-            "name": game.name,
-            "header_image": game.header_image,
-            "playtime_minutes": 0,
-            "status": "catalog",
-            "status_locked": False,
-            "hidden": False,
-            "is_favorite": False,
-            "personal_rating": None,
-            "notes": None,
-            "last_played_at": None,
-            "achievements_total": 0,
-            "achievements_unlocked": 0,
-            "achievements_percentage": 0.0,
-            "game": {
-                "id": game.id,
-                "steam_appid": game.steam_appid,
-                "igdb_id": game.igdb_id,
-                "name": game.name,
-                "description": game.description,
-                "header_image": game.header_image,
-                "genres": game.genres or [],
-                "themes": game.themes or [],
-                "game_modes": game.game_modes or [],
-                "player_perspectives": game.player_perspectives or [],
-                "developer": game.developer,
-                "publisher": game.publisher,
-                "release_year": game.release_year,
-                "igdb_rating": game.igdb_rating,
-                "igdb_rating_count": game.igdb_rating_count,
-                "igdb_aggregated_rating": game.igdb_aggregated_rating,
-                "igdb_enriched_at": game.igdb_enriched_at.isoformat() if game.igdb_enriched_at else None,
-                "hltb_main": game.hltb_main,
-                "hltb_extra": game.hltb_extra,
-                "hltb_completionist": game.hltb_completionist,
-                "hltb_enriched_at": game.hltb_enriched_at.isoformat() if game.hltb_enriched_at else None,
-            }
-        })
-    
+
+    result = [_catalog_entry(game, entry, user) for game, entry in rows]
+
     elapsed = (time.time() - start_time) * 1000  # Convert to ms
     logger.info(
         f"Catalog query completed in {elapsed:.0f}ms: "
         f"search='{search}', limit={limit}, offset={offset}, results={len(result)}"
     )
-    
+
     return result
+
+
+def _catalog_entry(game: Game, entry: UserGame | None, user: User) -> dict:
+    """
+    One catalog row, shaped like a UserGame for the frontend.
+
+    An owned game reports its real status, playtime and rating; an unowned one
+    reports the neutral "catalog" defaults.
+    """
+    return {
+        # 0 rather than None when unowned — the frontend keys on a number here.
+        "id": entry.id if entry else 0,
+        "user_id": user.id,
+        "game_id": game.id,
+        "in_library": entry is not None,
+        "steam_appid": game.steam_appid,
+        "name": game.name,
+        "header_image": game.header_image,
+        "playtime_minutes": (entry.playtime_minutes or 0) if entry else 0,
+        "status": entry.status if entry else "catalog",
+        "status_locked": bool(entry.status_locked) if entry else False,
+        "hidden": bool(entry.hidden) if entry else False,
+        "is_favorite": bool(entry.is_favorite) if entry else False,
+        "personal_rating": entry.personal_rating if entry else None,
+        "notes": entry.notes if entry else None,
+        "last_played_at": entry.last_played.isoformat() if entry and entry.last_played else None,
+        "achievement_count": (entry.achievement_count or 0) if entry else 0,
+        "achievement_unlocked": (entry.achievement_unlocked or 0) if entry else 0,
+        "achievements_total": (entry.achievement_count or 0) if entry else 0,
+        "achievements_unlocked": (entry.achievement_unlocked or 0) if entry else 0,
+        "achievements_percentage": _achievement_pct(entry),
+        "game": {
+            "id": game.id,
+            "steam_appid": game.steam_appid,
+            "igdb_id": game.igdb_id,
+            "name": game.name,
+            "description": game.description,
+            "header_image": game.header_image,
+            "genres": game.genres or [],
+            "themes": game.themes or [],
+            "game_modes": game.game_modes or [],
+            "player_perspectives": game.player_perspectives or [],
+            "developer": game.developer,
+            "publisher": game.publisher,
+            "release_year": game.release_year,
+            "igdb_rating": game.igdb_rating,
+            "igdb_rating_count": game.igdb_rating_count,
+            "igdb_aggregated_rating": game.igdb_aggregated_rating,
+            "igdb_enriched_at": game.igdb_enriched_at.isoformat() if game.igdb_enriched_at else None,
+            "hltb_main": game.hltb_main,
+            "hltb_extra": game.hltb_extra,
+            "hltb_completionist": game.hltb_completionist,
+            "hltb_enriched_at": game.hltb_enriched_at.isoformat() if game.hltb_enriched_at else None,
+        },
+    }
+
+
+def _achievement_pct(entry: UserGame | None) -> float:
+    if not entry or not entry.achievement_count:
+        return 0.0
+    return round(100.0 * (entry.achievement_unlocked or 0) / entry.achievement_count, 1)
 
 
 @router.post("/enrich/{game_id}")

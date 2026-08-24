@@ -137,13 +137,6 @@ class TestFetchIGDBGame:
             assert game_data["name"] == "Portal 2"
 
     async def test_returns_none_when_game_not_found(self):
-        """
-        A signed session always resolves to an account.
-
-        Identity comes from the session, so "unknown user" cannot happen the way it
-        did when the caller put an arbitrary id in the URL: first contact creates
-        the account.
-        """
         from api.igdb import fetch_igdb_game
         
         with patch("api.igdb.igdb_query", return_value=[]):
@@ -152,38 +145,55 @@ class TestFetchIGDBGame:
 
 
 @pytest.mark.asyncio
-class TestSearchIGDBByName:
-    async def test_searches_by_name(self):
-        from api.igdb import search_igdb_by_name
-        
-        mock_data = {
-            "id": 1234,
-            "name": "Portal 2",
-            "summary": "A puzzle game",
-        }
-        
-        with patch("api.igdb.igdb_query", return_value=[mock_data]):
-            game_data = await search_igdb_by_name("Portal 2")
-            assert game_data is not None
-            assert game_data["name"] == "Portal 2"
+class TestSearchIGDBCandidates:
+    async def test_returns_every_candidate_for_scoring(self):
+        """
+        Several candidates come back, not one.
 
-    async def test_escapes_quotes_in_search_query(self):
-        from api.igdb import search_igdb_by_name
-        
+        IGDB's own ordering is not reliable — searching "Cocoon" returns "Jade
+        Cocoon: Story of the Tamamayu" first — so the caller scores them rather
+        than trusting the top hit.
+        """
+        from api.igdb import search_igdb_candidates
+
+        results = [{"id": 1, "name": "Jade Cocoon"}, {"id": 2, "name": "Cocoon"}]
+        with patch("api.igdb.igdb_query", return_value=results):
+            candidates = await search_igdb_candidates("Cocoon")
+            assert [c["name"] for c in candidates] == ["Jade Cocoon", "Cocoon"]
+
+    async def test_strips_symbols_that_make_igdb_return_nothing(self):
+        """
+        Trademark symbols make the search return zero results rather than
+        failing. Verified live: the same name with and without them returns 0
+        and 8 candidates respectively.
+        """
+        from api.igdb import search_igdb_candidates
+
         with patch("api.igdb.igdb_query") as mock_query:
             mock_query.return_value = []
-            await search_igdb_by_name('Game with "quotes"')
-            
-            # Verify query was called with escaped quotes
-            call_args = mock_query.call_args[0]
-            assert '\\"' in call_args[1]
+            await search_igdb_candidates("LEGO® Star Wars™: The Skywalker Saga")
 
-    async def test_returns_none_when_no_results(self):
-        from api.igdb import search_igdb_by_name
-        
+            query = mock_query.call_args[0][1]
+            assert "LEGO Star Wars: The Skywalker Saga" in query
+            assert "™" not in query and "®" not in query
+
+    async def test_quotes_cannot_break_the_query(self):
+        from api.igdb import search_igdb_candidates
+
+        with patch("api.igdb.igdb_query") as mock_query:
+            mock_query.return_value = []
+            await search_igdb_candidates('Game with "quotes"')
+
+            search_line = [
+                line for line in mock_query.call_args[0][1].split("\n") if "search" in line
+            ][0]
+            assert search_line.count('"') == 2  # only the ones wrapping the term
+
+    async def test_returns_an_empty_list_when_nothing_matches(self):
+        from api.igdb import search_igdb_candidates
+
         with patch("api.igdb.igdb_query", return_value=[]):
-            game_data = await search_igdb_by_name("Nonexistent Game")
-            assert game_data is None
+            assert await search_igdb_candidates("Nonexistent Game") == []
 
 
 class TestParseIGDBData:
@@ -293,11 +303,14 @@ class TestEnrichGame:
         }
         
         with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
-            with patch("api.igdb.search_igdb_by_name", return_value=mock_igdb_data):
+            with patch("api.igdb.search_igdb_candidates", return_value=[mock_igdb_data]):
                 success = await enrich_game(game, db)
-                
+
                 assert success is True
                 assert game.igdb_id == 5678
+                # a name match is recorded as such, never as an exact id lookup
+                assert game.igdb_match_method == "name_exact"
+                assert game.igdb_match_confidence == 1.0
 
     async def test_marks_enriched_when_no_data_found(self, db: Session):
         from tests.conftest import make_game
@@ -306,12 +319,126 @@ class TestEnrichGame:
         game = make_game(db, steam_appid=999999, name="Unknown Game", igdb_enriched_at=None)
         
         with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
-            with patch("api.igdb.search_igdb_by_name", return_value=None):
+            with patch("api.igdb.search_igdb_candidates", return_value=[]):
                 success = await enrich_game(game, db)
-                
+
                 assert success is False
                 assert game.igdb_enriched_at is not None
+                assert game.igdb_match_method == "none"
                 assert game.igdb_id is None
+
+
+@pytest.mark.asyncio
+class TestEnrichmentRefusesToDestroyLibraryEntries:
+    """
+    An IGDB match that lands on a game you already own is normally folded
+    together. When both rows are things Steam lists separately, folding them
+    deletes a library entry — which is what took "Ori and the Blind Forest" and
+    "Life is Strange 2" out of a 212-game library during a backfill.
+    """
+
+    async def _owned_steam_game(self, db, user, name, appid):
+        import platforms
+        from models import Game, GamePlatformRef, UserGame
+        from services import library_rollup
+
+        game = Game(name=name, steam_appid=appid)
+        db.add(game)
+        db.flush()
+        db.add(GamePlatformRef(game_id=game.id, platform=platforms.STEAM,
+                               platform_game_id=str(appid)))
+        entry = UserGame(user_id=user.id, game_id=game.id)
+        db.add(entry)
+        db.flush()
+        library_rollup.upsert_source(db, entry, platforms.STEAM, playtime_minutes=60)
+        db.commit()
+        return game
+
+    async def test_both_games_survive(self, db: Session):
+        from api.igdb import enrich_game
+        from models import Game, UserGame
+        from tests.conftest import make_user
+
+        user = make_user(db)
+        definitive = await self._owned_steam_game(
+            db, user, "Ori and the Blind Forest: Definitive Edition", 387290
+        )
+        definitive.igdb_id = 19456
+        db.commit()
+        base = await self._owned_steam_game(db, user, "Ori and the Blind Forest", 261570)
+
+        # IGDB resolves the base game to the definitive edition's record.
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=19456):
+            with patch("api.igdb.fetch_igdb_game", return_value={
+                "id": 19456,
+                "name": "Ori and the Blind Forest: Definitive Edition",
+                "genres": [{"name": "Platform"}],
+            }):
+                await enrich_game(base, db)
+
+        assert db.query(Game).count() == 2
+        assert db.query(UserGame).count() == 2
+
+    async def test_the_steam_app_id_is_kept(self, db: Session):
+        """Losing it made the next sync rebuild the row it had just removed."""
+        from api.igdb import enrich_game
+        from models import GamePlatformRef
+        from tests.conftest import make_user
+
+        user = make_user(db)
+        definitive = await self._owned_steam_game(
+            db, user, "Ori and the Blind Forest: Definitive Edition", 387290
+        )
+        definitive.igdb_id = 19456
+        db.commit()
+        base = await self._owned_steam_game(db, user, "Ori and the Blind Forest", 261570)
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=19456):
+            with patch("api.igdb.fetch_igdb_game", return_value={"id": 19456, "name": "Ori"}):
+                await enrich_game(base, db)
+
+        ids = {r.platform_game_id for r in db.query(GamePlatformRef).all()}
+        assert ids == {"387290", "261570"}
+
+    async def test_the_refusal_is_recorded_on_the_game(self, db: Session):
+        from api.igdb import enrich_game
+        from tests.conftest import make_user
+
+        user = make_user(db)
+        definitive = await self._owned_steam_game(
+            db, user, "Ori and the Blind Forest: Definitive Edition", 387290
+        )
+        definitive.igdb_id = 19456
+        db.commit()
+        base = await self._owned_steam_game(db, user, "Ori and the Blind Forest", 261570)
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=19456):
+            with patch("api.igdb.fetch_igdb_game", return_value={
+                "id": 19456, "name": "Ori", "genres": [{"name": "Platform"}],
+            }):
+                await enrich_game(base, db)
+
+        assert base.igdb_match_method == "conflict"
+        # The id belongs to the row already holding it — taking it would break
+        # the unique index — but the descriptive metadata is still applied.
+        assert base.igdb_id is None
+        assert base.genres == ["Platform"]
+
+    async def test_an_unowned_duplicate_is_still_merged(self, db: Session):
+        """The guard must not stop the deduplication it was added alongside."""
+        from api.igdb import enrich_game
+        from models import Game
+        from tests.conftest import make_game, make_user
+
+        user = make_user(db)
+        make_game(db, steam_appid=None, name="Hades", igdb_id=113112)
+        owned = await self._owned_steam_game(db, user, "Hades", 1145360)
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=113112):
+            with patch("api.igdb.fetch_igdb_game", return_value={"id": 113112, "name": "Hades"}):
+                await enrich_game(owned, db)
+
+        assert db.query(Game).count() == 1
 
 
 @pytest.mark.asyncio
@@ -338,13 +465,6 @@ class TestEnrichGameEndpoint:
                 assert data["steam_appid"] == 570
 
     async def test_returns_404_when_game_not_found(self, client: AsyncClient):
-        """
-        A signed session always resolves to an account.
-
-        Identity comes from the session, so "unknown user" cannot happen the way it
-        did when the caller put an arbitrary id in the URL: first contact creates
-        the account.
-        """
         response = await client.post("/internal/igdb/enrich/999999")
         assert response.status_code == 404
         assert "not found" in response.json()["detail"].lower()
@@ -355,7 +475,7 @@ class TestEnrichGameEndpoint:
         game = make_game(db, steam_appid=999999, name="Unknown", igdb_enriched_at=None)
         
         with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
-            with patch("api.igdb.search_igdb_by_name", return_value=None):
+            with patch("api.igdb.search_igdb_candidates", return_value=None):
                 response = await client.post("/internal/igdb/enrich/999999")
                 assert response.status_code == 200
                 data = response.json()

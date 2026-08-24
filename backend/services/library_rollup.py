@@ -97,6 +97,31 @@ def upsert_source(
     return source
 
 
+def _has_played_evidence(sources) -> bool:
+    """
+    Whether anything proves the user actually played this, not merely opened it.
+
+    A last-played timestamp is not proof on its own. Xbox stamps one the moment
+    a title is launched, and it is present on *every* title an account has ever
+    opened — on a real library, 24 of 24 — so treating it as evidence marks the
+    whole library as played and tells the recommender the user engaged with
+    games they bounced off in a minute.
+
+    Steam is different, and the difference is already in the data: it tracks
+    playtime reliably, so a *known* zero alongside a last-played date means a
+    short or offline session that really happened. An unknown (null) playtime
+    proves nothing either way.
+    """
+    for source in sources:
+        if (source.playtime_minutes or 0) > 0:
+            return True
+        if (source.achievements_unlocked or 0) > 0:
+            return True
+        if source.playtime_minutes == 0 and source.last_played is not None:
+            return True
+    return False
+
+
 def recompute(db: Session, user_game: UserGame) -> UserGame:
     """
     Rebuild a library entry's aggregates from its sources.
@@ -139,7 +164,7 @@ def recompute(db: Session, user_game: UserGame) -> UserGame:
             int(user_game.achievement_count or 0),
             int(user_game.achievement_unlocked or 0),
             float(user_game.achievement_score or 0.0),
-            has_last_played_signal=bool(user_game.last_played),
+            has_last_played_signal=_has_played_evidence(sources),
         )
 
     db.flush()
