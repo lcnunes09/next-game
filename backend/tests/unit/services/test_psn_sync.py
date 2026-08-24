@@ -1,0 +1,187 @@
+"""
+Importing a PlayStation library into the schema.
+
+Mirrors test_xbox_sync.py — the interesting cases are where PSN's shape
+differs from what Xbox needed: a title matched only by trophy data (no
+title_id at all), and PSN's points system (Bronze/Silver/Gold/Platinum)
+feeding the same points_earned/points_total columns Xbox's gamerscore does.
+"""
+from datetime import datetime, timezone
+
+import platforms
+from models import Game, GamePlatformRef, User, UserGame, UserGameSource
+from services import library_rollup, psn_sync
+from services.psn import PSNTitle
+from tests.conftest import make_user
+
+
+def _title(**kwargs) -> PSNTitle:
+    base = dict(title_id="PPSA00001_00", name="Bloodborne")
+    base.update(kwargs)
+    return PSNTitle(**base)
+
+
+def test_imports_a_title_as_a_library_entry(db):
+    user = make_user(db)
+    played = datetime(2026, 8, 20, tzinfo=timezone.utc)
+
+    psn_sync.upsert_title(db, user, _title(
+        playtime_minutes=2400, last_played=played,
+        trophies_unlocked=2, trophies_total=19,
+        points_earned=30, points_total=906,
+    ))
+    db.commit()
+
+    ug = db.query(UserGame).one()
+    source = db.query(UserGameSource).one()
+    assert ug.game.name == "Bloodborne"
+    assert source.platform == platforms.PLAYSTATION
+    assert source.playtime_minutes == 2400
+    assert source.points_earned == 30
+    assert source.points_total == 906
+
+
+def test_a_trophy_only_title_has_no_platform_ref(db):
+    """
+    A title with trophy progress but no title_stats match has no title_id at
+    all — there is nothing to key a GamePlatformRef on, and none should be
+    created rather than one with a garbage empty-string id.
+    """
+    user = make_user(db)
+
+    psn_sync.upsert_title(db, user, _title(title_id="", name="Crimson Desert", trophies_unlocked=1, trophies_total=10))
+    db.commit()
+
+    assert db.query(GamePlatformRef).count() == 0
+    assert db.query(UserGame).one().game.name == "Crimson Desert"
+
+
+def test_playtime_none_is_stored_as_none_not_zero(db):
+    """None means unknown, not "never played" — a stored 0 would tell the
+    recommender the game was never touched."""
+    user = make_user(db)
+
+    psn_sync.upsert_title(db, user, _title(playtime_minutes=None, trophies_unlocked=1, trophies_total=5))
+    db.commit()
+
+    assert db.query(UserGameSource).one().playtime_minutes is None
+
+
+def test_a_second_sync_finds_the_same_game_by_title_id(db):
+    """Re-syncing must update the existing row, not create a duplicate."""
+    user = make_user(db)
+    psn_sync.upsert_title(db, user, _title(playtime_minutes=100))
+    db.commit()
+
+    psn_sync.upsert_title(db, user, _title(playtime_minutes=200))
+    db.commit()
+
+    assert db.query(Game).count() == 1
+    assert db.query(UserGame).count() == 1
+    assert db.query(UserGameSource).one().playtime_minutes == 200
+
+
+def test_a_fully_platinumed_game_is_played_not_playing(db):
+    """The PSN equivalent of the Xbox plan's concrete check: full completion
+    must read as played, not playing."""
+    user = make_user(db)
+    played = datetime(2026, 8, 20, tzinfo=timezone.utc)
+
+    psn_sync.upsert_title(db, user, _title(
+        playtime_minutes=2400, last_played=played,
+        trophies_unlocked=19, trophies_total=19,
+        points_earned=906, points_total=906,
+    ))
+    db.commit()
+
+    assert db.query(UserGame).one().status == "played"
+
+
+class TestHeaderImageFallback:
+    """
+    IGDB's cover (via enrichment) is preferred when a confident match
+    exists; PSN's own image_url only fills a genuine gap, mirroring how
+    Xbox's display_image already behaves in xbox_sync.py.
+    """
+
+    def test_psns_own_image_fills_a_missing_header(self, db):
+        user = make_user(db)
+
+        psn_sync.upsert_title(db, user, _title(image_url="https://psn.example/cover.jpg"))
+        db.commit()
+
+        assert db.query(Game).one().header_image == "https://psn.example/cover.jpg"
+
+    def test_an_existing_header_image_is_not_replaced(self, db):
+        """Re-syncing must not clobber an image IGDB enrichment already set —
+        order of operations (enrich before or after sync) must not matter."""
+        user = make_user(db)
+        psn_sync.upsert_title(db, user, _title(title_id="1"))
+        db.query(Game).one().header_image = "https://images.igdb.com/existing-cover.jpg"
+        db.commit()
+
+        psn_sync.upsert_title(db, user, _title(title_id="1", image_url="https://psn.example/cover.jpg"))
+        db.commit()
+
+        assert db.query(Game).one().header_image == "https://images.igdb.com/existing-cover.jpg"
+
+    def test_no_psn_image_leaves_header_image_null_not_an_error(self, db):
+        user = make_user(db)
+
+        psn_sync.upsert_title(db, user, _title(image_url=None))
+        db.commit()
+
+        assert db.query(Game).one().header_image is None
+
+
+class TestImportLibrary:
+    def test_one_bad_title_does_not_abandon_the_rest(self, db, monkeypatch):
+        """Same savepoint reasoning as the Xbox import: a failed flush leaves
+        the session unusable for every title after it unless isolated."""
+        user = make_user(db)
+        good_a = _title(title_id="1", name="Good A")
+        bad = _title(title_id="2", name="Bad")
+        good_b = _title(title_id="3", name="Good B")
+
+        original = psn_sync.upsert_title
+
+        def flaky(db_, user_, title):
+            if title.name == "Bad":
+                raise RuntimeError("simulated failure")
+            return original(db_, user_, title)
+
+        monkeypatch.setattr(psn_sync, "upsert_title", flaky)
+
+        result = psn_sync.import_library(db, user, [good_a, bad, good_b])
+
+        assert result["imported"] == 2
+        assert result["failed"] == 1
+        assert db.query(Game).count() == 2
+
+    def test_counts_reflect_what_each_title_actually_had(self, db):
+        user = make_user(db)
+        titles = [
+            _title(title_id="1", name="Has Both", playtime_minutes=100, trophies_unlocked=3, trophies_total=10),
+            _title(title_id="2", name="Playtime Only", playtime_minutes=50, trophies_total=None),
+            _title(title_id="3", name="Trophies Only", playtime_minutes=None, trophies_unlocked=1, trophies_total=5),
+        ]
+
+        result = psn_sync.import_library(db, user, titles)
+
+        assert result["imported"] == 3
+        assert result["with_playtime"] == 2
+        assert result["with_trophies"] == 2
+
+    def test_trophies_total_without_a_matching_unlocked_count_does_not_crash(self, db):
+        """
+        _apply_trophies always sets both together, but the dataclass doesn't
+        enforce that — completion_pct crashed on this exact mismatch before
+        it checked trophies_unlocked as well as trophies_total.
+        """
+        user = make_user(db)
+        title = _title(trophies_total=5, trophies_unlocked=None)
+
+        result = psn_sync.import_library(db, user, [title])
+
+        assert result["imported"] == 1
+        assert result["failed"] == 0
