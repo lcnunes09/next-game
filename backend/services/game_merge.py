@@ -24,6 +24,7 @@ from models import (
     UserGameSource,
     UserWishlist,
 )
+from services import library_rollup
 
 logger = logging.getLogger(__name__)
 
@@ -167,6 +168,13 @@ def _merge_library_entries(db: Session, loser: Game, winner: Game) -> None:
             if clash is None:
                 source.user_game_id = surviving.id
             else:
+                # Both rows have a source for the same platform — not
+                # necessarily a real duplicate. Confirmed on a real account:
+                # PSN can list one game's playtime and its trophies as two
+                # separate entries that only converge here, after an IGDB
+                # match. Deleting the clash outright would silently drop
+                # whichever half arrived second on every future sync.
+                _fill_source_gaps(clash, source)
                 db.delete(source)
 
         # The losing entry still holds those sources in its ORM collection, and
@@ -185,6 +193,11 @@ def _merge_library_entries(db: Session, loser: Game, winner: Game) -> None:
 
         db.delete(losing_entry)
         db.flush()
+
+        # Combining sources can change what the aggregates should say — a
+        # playtime-only entry gaining trophies for the first time, say.
+        # recompute() already leaves a user-set status alone.
+        library_rollup.recompute(db, surviving)
 
 
 def _merge_recommendations(db: Session, loser: Game, winner: Game) -> None:
@@ -218,6 +231,25 @@ def _repoint_simple_tables(db: Session, loser: Game, winner: Game) -> None:
             {"winner": winner.id, "loser": loser.id},
         )
     db.flush()
+
+
+#: Fields two same-platform sources can disagree on when they represent one
+#: real game split across two catalog listings — playtime from one, trophies
+#: from the other, confirmed on a real account (PSN's own "Trophy Set" and
+#: bundle-SKU listings).
+_SOURCE_GAP_FIELDS = (
+    "platform_game_id", "playtime_minutes", "last_played",
+    "achievements_unlocked", "achievements_total", "completion_pct",
+    "points_earned", "points_total",
+)
+
+
+def _fill_source_gaps(target: UserGameSource, extra: UserGameSource) -> None:
+    """Take anything `target` is missing from `extra` — never overwrite what
+    it already has. `extra` is deleted by the caller right after this."""
+    for field in _SOURCE_GAP_FIELDS:
+        if getattr(target, field, None) is None and getattr(extra, field, None) is not None:
+            setattr(target, field, getattr(extra, field))
 
 
 def _fill_gaps(db: Session, loser: Game, winner: Game) -> None:
