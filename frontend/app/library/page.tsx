@@ -14,12 +14,14 @@ import type { UserGame, LibraryStats, GameStatus } from "@/types"
 import { getLibrary, getStats, triggerSync, getSyncStatus, recalculateStatuses, ApiError } from "@/lib/api"
 import { getSession } from "@/lib/session"
 import { loadVisibleStatuses } from "@/lib/statuses"
+import { availablePlatforms, platformsOf } from "@/lib/platforms"
 
 const DEFAULT_FILTERS: FilterState = {
   search: "",
   status: "",
   sort_by: "last_played",
   favorites_only: false,
+  platform: "",
 }
 
 type PageState = "loading" | "syncing" | "ready" | "error"
@@ -155,11 +157,20 @@ export default function LibraryPage() {
     const afterStatus = filters.status
       ? afterFavorites.filter((g) => g.status === filters.status)
       : afterFavorites
-    const afterSearch = filters.search.trim()
-      ? afterStatus.filter((g) => matchesSearch(g, filters.search))
+    // A game owned on two platforms matches either filter — it is one entry
+    // with two sources, and hiding it under "Xbox" would be a lie.
+    const afterPlatform = filters.platform
+      ? afterStatus.filter((g) => platformsOf(g).includes(filters.platform))
       : afterStatus
+    const afterSearch = filters.search.trim()
+      ? afterPlatform.filter((g) => matchesSearch(g, filters.search))
+      : afterPlatform
     return sortGames(afterSearch, filters.sort_by)
   }, [allGames, filters])
+
+  // From the whole library, not the filtered view: deriving these from
+  // visibleGames would make the tabs vanish the moment one was selected.
+  const platformChoices = useMemo(() => availablePlatforms(allGames), [allGames])
 
   const rows = useMemo<UserGame[][]>(() => {
     const result: UserGame[][] = []
@@ -436,6 +447,7 @@ export default function LibraryPage() {
               onChange={handleFilterChange}
               totalCount={visibleGames.length}
               visibleStatuses={visibleStatuses.length > 0 ? visibleStatuses : undefined}
+              availablePlatforms={platformChoices}
             />
 
             {/* Grid wrapper — fades smoothly on status-tab change */}

@@ -73,6 +73,8 @@ class UserGameRead(BaseModel):
     personal_rating: Optional[int] = None
     notes: Optional[str] = None
     last_played: Optional[datetime] = None
+    #: Which platforms this entry has evidence from — "steam", "xbox".
+    platforms: list[str] = []
     game: GameRead
 
 

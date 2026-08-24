@@ -136,6 +136,16 @@ class UserGame(Base):
     game = relationship("Game", back_populates="user_games")
     sources = relationship("UserGameSource", back_populates="user_game", cascade="all, delete-orphan")
 
+    @property
+    def platforms(self) -> list[str]:
+        """
+        Where this entry came from, for display and filtering.
+
+        Sorted so the order is stable between requests — an unstable list makes
+        a card's badges reshuffle on every poll.
+        """
+        return sorted({source.platform for source in self.sources})
+
 
 class ChatSession(Base):
     __tablename__ = "chat_sessions"

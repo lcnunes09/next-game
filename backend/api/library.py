@@ -24,7 +24,9 @@ def _ensure_aware_utc(dt: datetime) -> datetime:
 def _base_library_query(user: User, db: Session, include_hidden: bool = False):
     q = (
         db.query(UserGame)
-        .options(joinedload(UserGame.game))
+        # sources drive the platform badges; without eager loading each card
+        # costs its own query
+        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
         .filter(UserGame.user_id == user.id)
     )
     if not include_hidden:
@@ -48,7 +50,7 @@ def get_library(
 def get_hidden_games(user: User = Depends(current_user), db: Session = Depends(get_db)):
     return (
         db.query(UserGame)
-        .options(joinedload(UserGame.game))
+        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
         .filter(UserGame.user_id == user.id, UserGame.hidden.is_(True))
         .order_by(UserGame.playtime_minutes.desc())
         .all()
@@ -59,7 +61,7 @@ def get_hidden_games(user: User = Depends(current_user), db: Session = Depends(g
 def get_user_game(game_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     ug = (
         db.query(UserGame)
-        .options(joinedload(UserGame.game))
+        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
         .join(Game)
         .filter(UserGame.user_id == user.id, Game.id == game_id)
         .first()
@@ -78,7 +80,7 @@ def update_user_game(
 ):
     ug = (
         db.query(UserGame)
-        .options(joinedload(UserGame.game))
+        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
         .join(Game)
         .filter(UserGame.user_id == user.id, Game.id == game_id)
         .first()

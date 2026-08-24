@@ -275,4 +275,40 @@ describe("GameCard - Catalog HLTB Enrichment Scenarios", () => {
       expect(screen.queryByText("In library")).not.toBeInTheDocument()
     })
   })
+
+  describe("platform badges", () => {
+    it("shows which platform a game came from", () => {
+      render(<GameCard userGame={makeUserGame({ platforms: ["steam"] })} onClick={() => {}} />)
+
+      expect(screen.getByText("Steam")).toBeInTheDocument()
+    })
+
+    it("shows both for a game owned on two platforms", () => {
+      // One entry, two sources — without both badges it looks Steam-only.
+      render(<GameCard userGame={makeUserGame({ platforms: ["steam", "xbox"] })} onClick={() => {}} />)
+
+      expect(screen.getByText("Steam")).toBeInTheDocument()
+      expect(screen.getByText("Xbox")).toBeInTheDocument()
+    })
+
+    it("shows none when the entry has no sources", () => {
+      render(<GameCard userGame={makeUserGame({ platforms: [] })} onClick={() => {}} />)
+
+      expect(screen.queryByText("Steam")).not.toBeInTheDocument()
+      expect(screen.queryByText("Xbox")).not.toBeInTheDocument()
+    })
+
+    it("renders when the field is absent entirely", () => {
+      // Catalog rows and older routes omit it; the card must still draw.
+      render(<GameCard userGame={makeUserGame()} onClick={() => {}} />)
+
+      expect(screen.getAllByText("Dota 2").length).toBeGreaterThan(0)
+    })
+
+    it("ignores a platform it has no config for", () => {
+      render(<GameCard userGame={makeUserGame({ platforms: ["nintendo"] })} onClick={() => {}} />)
+
+      expect(screen.getAllByText("Dota 2").length).toBeGreaterThan(0)
+    })
+  })
 })

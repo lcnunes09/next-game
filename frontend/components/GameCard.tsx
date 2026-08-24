@@ -4,6 +4,7 @@ import Image from "next/image"
 import { Clock, Trophy, Star, Check } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { cn, formatPlaytime, formatHltb, getStatusLabel } from "@/lib/utils"
+import { platformConfig, platformsOf } from "@/lib/platforms"
 import type { UserGame } from "@/types"
 
 interface GameCardProps {
@@ -25,6 +26,7 @@ export function GameCard({
   priority = false,
 }: GameCardProps) {
   const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite, in_library } = userGame
+  const platforms = platformsOf(userGame)
 
   const achievementPct = achievement_count > 0
     ? Math.round((achievement_unlocked / achievement_count) * 100)
@@ -107,6 +109,30 @@ export function GameCard({
           >
             <Star className={cn("h-3.5 w-3.5", is_favorite ? "fill-yellow-400 text-yellow-400" : "text-white/70")} />
           </button>
+        )}
+
+        {/* Where this entry came from. A game owned on two platforms is one
+            entry with two sources, and without this it looks identical to a
+            single-platform one. */}
+        {platforms.length > 0 && (
+          <div className="absolute bottom-2 right-2 flex gap-1">
+            {platforms.map((platform) => {
+              const config = platformConfig(platform)
+              if (!config) return null
+              return (
+                <span
+                  key={platform}
+                  title={`In your ${config.label} library`}
+                  className={cn(
+                    "rounded border px-1.5 py-0.5 text-[10px] font-medium backdrop-blur-sm",
+                    config.badgeClass
+                  )}
+                >
+                  {config.short}
+                </span>
+              )
+            })}
+          </div>
         )}
 
         {/* Playing glow border */}

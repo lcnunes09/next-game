@@ -78,6 +78,7 @@ def _catalog_entry(game: Game, entry: UserGame | None, user: User) -> dict:
         "user_id": user.id,
         "game_id": game.id,
         "in_library": entry is not None,
+        "platforms": entry.platforms if entry else [],
         "steam_appid": game.steam_appid,
         "name": game.name,
         "header_image": game.header_image,
