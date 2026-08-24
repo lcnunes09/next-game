@@ -14,10 +14,8 @@ class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
-    # Not the identity — that is PlatformAccount. Kept because Steam-specific
-    # code (achievements, reviews, store lookups) needs the id, and null for an
-    # account linked only through another platform.
-    steam_id = Column(String(20), unique=True, nullable=True, index=True)
+    # No platform identifiers here: a user's id on any service lives on
+    # PlatformAccount. See services/sync_state.py.
     display_name = Column(String(100))
     avatar_url = Column(String(500))
     profile_url = Column(String(500))

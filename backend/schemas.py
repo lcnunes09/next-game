@@ -6,7 +6,8 @@ from datetime import datetime
 # ── User ──────────────────────────────────────────────────────
 
 class UserBase(BaseModel):
-    steam_id: str
+    # None for an account linked through another platform
+    steam_id: Optional[str] = None
     display_name: Optional[str] = None
     avatar_url: Optional[str] = None
 
