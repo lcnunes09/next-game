@@ -40,5 +40,8 @@ python-jose[cryptography]>=3.3.0
 # Xbox Live (optional platform) — handles the Microsoft OAuth2 + XSTS handshake
 xbox-webapi>=2.1.0
 
+# PlayStation Network (optional platform) — unofficial, npsso-based auth
+psnawp>=3.0.0
+
 # Utils
 python-dotenv>=1.0.0
