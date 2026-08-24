@@ -128,9 +128,16 @@ services:
     restart: unless-stopped
     ports:
       - "3000:3000"
-    env_file:
-      - .env
     environment:
+      # Only what the frontend's own Next.js routes actually read — confirmed
+      # by grepping app/ and lib/ directly, not assumed. `env_file: .env`
+      # previously handed this container the *entire* file, including
+      # XBOX_CLIENT_SECRET, IGDB_CLIENT_SECRET and DATABASE_URL — none of
+      # which any frontend code path reads.
+      AUTH_SECRET: ${AUTH_SECRET}
+      API_SECRET_KEY: ${API_SECRET_KEY}
+      STEAM_API_KEY: ${STEAM_API_KEY}
+      NEXTAUTH_URL: ${NEXTAUTH_URL}
       BACKEND_URL: http://backend:8000
     depends_on:
       - backend

@@ -135,3 +135,14 @@ jobs:
               with open(path, 'a') as f:
                   f.write('## Backend coverage\n\n| Lines | Branches |\n| {:.1f}% | {:.1f}% |\n'.format(lr, br))
           "
+
+  frontend-env-scope:
+    name: "Frontend — env stays scoped to what it reads"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check docker compose config
+        run: |
+          touch .env
+          ./scripts/check-frontend-env.sh
