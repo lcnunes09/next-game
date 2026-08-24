@@ -40,6 +40,8 @@ export interface UserGame {
   personal_rating: number | null
   notes: string | null
   last_played: string | null
+  /** Catalog rows only: the game is already in this user's library. */
+  in_library?: boolean
   game: Game
 }
 

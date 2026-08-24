@@ -11,6 +11,7 @@ import { Search, Database, Loader2, ArrowRight } from "lucide-react"
 import Link from "next/link"
 import { getSession } from "@/lib/session"
 import { getCatalogGames, enrichCatalogGame, getMasterDbStatus, type MasterDbStatus } from "@/lib/api"
+import { dedupeCatalogGames } from "@/lib/catalog"
 import type { UserGame } from "@/types"
 
 interface Session {
@@ -208,17 +209,7 @@ export default function CatalogPage() {
   }, [session?.steamId, debouncedSearch, games, loadingMore, hasMore, totalCatalogGames, loadTime, searchTime])
 
   // Deduplicate games (backend might return duplicates across pages)
-  const uniqueGames = useMemo(() => {
-    const seen = new Map<string, UserGame>()
-    for (const userGame of games) {
-      const key = userGame.game.name.toLowerCase().trim()
-      const existing = seen.get(key)
-      if (!existing || (userGame.game.steam_appid && !existing.game.steam_appid)) {
-        seen.set(key, userGame)
-      }
-    }
-    return Array.from(seen.values())
-  }, [games])
+  const uniqueGames = useMemo(() => dedupeCatalogGames(games), [games])
 
   if (!session) {
     return (
@@ -243,7 +234,7 @@ export default function CatalogPage() {
           </div>
           <p className="text-text-secondary">
             {totalCatalogGames === null
-              ? "Games from all platforms, outside your library"
+              ? "Games from all platforms, with the ones you own marked"
               : `${totalCatalogGames.toLocaleString()} games in the master database`}
             {totalCatalogGames !== null && uniqueGames.length > 0 && uniqueGames.length < totalCatalogGames && (
               <> | <span className="text-purple-400">{uniqueGames.length.toLocaleString()} loaded</span></>
@@ -328,8 +319,8 @@ export default function CatalogPage() {
                   The master database hasn&apos;t been built yet
                 </p>
                 <p className="text-sm text-text-muted mb-5">
-                  The catalog shows games outside your library, so it needs a one-off
-                  import of curated games from IGDB. It takes about 3-4 minutes and
+                  The catalog browses a curated set of games imported from IGDB,
+                  so it needs a one-off import. It takes about 3-4 minutes and
                   only has to run once.
                 </p>
                 <Link

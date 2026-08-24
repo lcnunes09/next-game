@@ -1,7 +1,7 @@
 "use client"
 
 import Image from "next/image"
-import { Clock, Trophy, Star } from "lucide-react"
+import { Clock, Trophy, Star, Check } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { cn, formatPlaytime, formatHltb, getStatusLabel } from "@/lib/utils"
 import type { UserGame } from "@/types"
@@ -24,7 +24,7 @@ export function GameCard({
   usePortraitCover,
   priority = false,
 }: GameCardProps) {
-  const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite } = userGame
+  const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite, in_library } = userGame
 
   const achievementPct = achievement_count > 0
     ? Math.round((achievement_unlocked / achievement_count) * 100)
@@ -69,6 +69,19 @@ export function GameCard({
           <div className="absolute inset-0 bg-linear-to-br from-purple-900/30 via-bg-elevated to-bg-elevated flex flex-col items-center justify-center gap-1">
             <span className="text-3xl opacity-40">🎮</span>
             <span className="text-[10px] text-text-muted opacity-60 px-2 text-center line-clamp-2">{game.name}</span>
+          </div>
+        )}
+
+        {/* Already owned — catalog rows only. Without this a game you own is
+            indistinguishable from one you don't, and the catalog looks like it
+            is offering you something new. */}
+        {in_library && (
+          <div
+            title="Already in your library"
+            className="absolute top-2 left-2 flex items-center gap-1 rounded-full bg-emerald-500/90 px-2 py-0.5 text-xs font-medium text-white backdrop-blur-sm"
+          >
+            <Check className="h-3 w-3" aria-hidden="true" />
+            In library
           </div>
         )}
 
