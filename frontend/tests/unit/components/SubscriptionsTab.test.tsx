@@ -12,9 +12,10 @@ import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { SubscriptionsTab } from "@/app/settings/tabs/SubscriptionsTab"
 import * as api from "@/lib/api"
-import type { UserProfile, PlatformAccount } from "@/lib/api"
+import type { UserProfile, PlatformAccount, PsPlusCatalogStatus } from "@/lib/api"
 
 vi.mock("@/lib/api")
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 function profile(overrides: Partial<UserProfile> = {}): UserProfile {
   return {
@@ -48,10 +49,15 @@ function platform(overrides: Partial<PlatformAccount> = {}): PlatformAccount {
   }
 }
 
+function catalogStatus(overrides: Partial<PsPlusCatalogStatus> = {}): PsPlusCatalogStatus {
+  return { game_count: 0, last_synced_at: null, ...overrides }
+}
+
 describe("SubscriptionsTab", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(api.getPlatforms).mockResolvedValue([platform()])
+    vi.mocked(api.getPsPlusCatalogStatus).mockResolvedValue(catalogStatus())
   })
 
   afterEach(() => {
@@ -136,5 +142,81 @@ describe("SubscriptionsTab", () => {
 
     await waitFor(() => expect(screen.getByText("PlayStation Plus")).toBeInTheDocument())
     expect(screen.queryByText("No PlayStation account linked")).not.toBeInTheDocument()
+  })
+
+  describe("PS Plus catalog sync", () => {
+    it("does not show a sync button when PSN is not linked", async () => {
+      vi.mocked(api.getProfile).mockResolvedValue(profile({ has_ps_plus: true }))
+      vi.mocked(api.getPlatforms).mockResolvedValue([platform({ linked: false })])
+
+      render(<SubscriptionsTab />)
+
+      await waitFor(() => expect(screen.getByText("No PlayStation account linked")).toBeInTheDocument())
+      expect(screen.queryByRole("button", { name: /sync catalog/i })).not.toBeInTheDocument()
+    })
+
+    it("shows a sync button once PS Plus is on and PSN is linked", async () => {
+      vi.mocked(api.getProfile).mockResolvedValue(profile({ has_ps_plus: true }))
+      vi.mocked(api.getPlatforms).mockResolvedValue([platform({ linked: true })])
+
+      render(<SubscriptionsTab />)
+
+      await waitFor(() => expect(screen.getByRole("button", { name: /sync catalog/i })).toBeInTheDocument())
+    })
+
+    it("shows the not-synced-yet hint before any sync has run", async () => {
+      vi.mocked(api.getProfile).mockResolvedValue(profile({ has_ps_plus: true }))
+      vi.mocked(api.getPlatforms).mockResolvedValue([platform({ linked: true })])
+      vi.mocked(api.getPsPlusCatalogStatus).mockResolvedValue(catalogStatus({ game_count: 0 }))
+
+      render(<SubscriptionsTab />)
+
+      await waitFor(() => expect(screen.getByText(/not synced yet/i)).toBeInTheDocument())
+    })
+
+    it("shows the game count and last-synced date once synced", async () => {
+      vi.mocked(api.getProfile).mockResolvedValue(profile({ has_ps_plus: true }))
+      vi.mocked(api.getPlatforms).mockResolvedValue([platform({ linked: true })])
+      vi.mocked(api.getPsPlusCatalogStatus).mockResolvedValue(
+        catalogStatus({ game_count: 210, last_synced_at: "2026-08-24T12:00:00Z" })
+      )
+
+      render(<SubscriptionsTab />)
+
+      await waitFor(() => expect(screen.getByText(/210 games/i)).toBeInTheDocument())
+    })
+
+    it("clicking sync calls syncPsPlusCatalog and refreshes the status", async () => {
+      const user = userEvent.setup()
+      vi.mocked(api.getProfile).mockResolvedValue(profile({ has_ps_plus: true }))
+      vi.mocked(api.getPlatforms).mockResolvedValue([platform({ linked: true })])
+      vi.mocked(api.getPsPlusCatalogStatus)
+        .mockResolvedValueOnce(catalogStatus({ game_count: 0 }))
+        .mockResolvedValueOnce(catalogStatus({ game_count: 210, last_synced_at: "2026-08-24T12:00:00Z" }))
+      vi.mocked(api.syncPsPlusCatalog).mockResolvedValue({ status: "synced", seen: 210, removed: 0 })
+
+      render(<SubscriptionsTab />)
+      await waitFor(() => expect(screen.getByRole("button", { name: /sync catalog/i })).toBeInTheDocument())
+
+      await user.click(screen.getByRole("button", { name: /sync catalog/i }))
+
+      expect(api.syncPsPlusCatalog).toHaveBeenCalledOnce()
+      await waitFor(() => expect(screen.getByText(/210 games/i)).toBeInTheDocument())
+    })
+
+    it("shows an error toast when the sync fails", async () => {
+      const { toast } = await import("sonner")
+      const user = userEvent.setup()
+      vi.mocked(api.getProfile).mockResolvedValue(profile({ has_ps_plus: true }))
+      vi.mocked(api.getPlatforms).mockResolvedValue([platform({ linked: true })])
+      vi.mocked(api.syncPsPlusCatalog).mockRejectedValue(new Error("expired"))
+
+      render(<SubscriptionsTab />)
+      await waitFor(() => expect(screen.getByRole("button", { name: /sync catalog/i })).toBeInTheDocument())
+
+      await user.click(screen.getByRole("button", { name: /sync catalog/i }))
+
+      await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    })
   })
 })

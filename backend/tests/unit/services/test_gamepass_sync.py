@@ -4,7 +4,10 @@ Unit tests for services/gamepass_sync.py.
 Network layer (catalog.gamepass.com, displaycatalog.mp.microsoft.com) is
 mocked via respx — nothing here makes a real call. See
 scripts/subscriptions-spike/gamepass.py for the confirmed-live shape these
-mocks are based on.
+mocks are based on. Matching/upsert logic itself (find-or-create, dedup,
+sweep) is shared with ps_plus_sync.py and covered in
+test_subscription_matching.py — this file only covers what's specific to
+Game Pass: the two-endpoint fetch and its own catalog shape.
 """
 from datetime import datetime, timedelta, timezone
 
@@ -16,52 +19,6 @@ import subscriptions
 from models import Game, SubscriptionCatalogEntry
 from services import gamepass_sync
 from tests.conftest import make_game
-
-
-# ── _find_or_create_game ───────────────────────────────────────────────────
-
-class TestFindOrCreateGame:
-    def test_creates_a_new_game_when_no_match_exists(self, db):
-        game = gamepass_sync._find_or_create_game(db, "A Brand New Title")
-        db.commit()
-        assert game.id is not None
-        assert game.name == "A Brand New Title"
-        assert db.query(Game).filter_by(name="A Brand New Title").count() == 1
-
-    def test_matches_an_existing_game_case_insensitively(self, db):
-        existing = make_game(db, steam_appid=999, name="Baldur's Gate 3")
-        found = gamepass_sync._find_or_create_game(db, "baldur's gate 3")
-        assert found.id == existing.id
-        assert db.query(Game).filter(Game.name.ilike("baldur's gate 3")).count() == 1
-
-
-# ── _upsert_entry ───────────────────────────────────────────────────────────
-
-class TestUpsertEntry:
-    def test_creates_a_new_entry(self, db):
-        game = make_game(db, steam_appid=1)
-        now = datetime.now(timezone.utc)
-        gamepass_sync._upsert_entry(db, game, subscriptions.GAMEPASS_CONSOLE, now)
-        db.commit()
-
-        entry = db.query(SubscriptionCatalogEntry).one()
-        assert entry.game_id == game.id
-        assert entry.source == subscriptions.GAMEPASS_CONSOLE
-        assert entry.last_seen_at.replace(tzinfo=timezone.utc) == now
-
-    def test_re_upserting_bumps_last_seen_instead_of_duplicating(self, db):
-        game = make_game(db, steam_appid=1)
-        first_run = datetime.now(timezone.utc) - timedelta(days=7)
-        gamepass_sync._upsert_entry(db, game, subscriptions.GAMEPASS_CONSOLE, first_run)
-        db.commit()
-
-        second_run = datetime.now(timezone.utc)
-        gamepass_sync._upsert_entry(db, game, subscriptions.GAMEPASS_CONSOLE, second_run)
-        db.commit()
-
-        entries = db.query(SubscriptionCatalogEntry).all()
-        assert len(entries) == 1
-        assert entries[0].last_seen_at.replace(tzinfo=timezone.utc) == second_run
 
 
 # ── sync_source (end-to-end, network mocked) ────────────────────────────────

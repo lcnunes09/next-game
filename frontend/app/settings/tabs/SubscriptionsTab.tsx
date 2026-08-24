@@ -1,9 +1,14 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { AlertTriangle } from "lucide-react"
+import { AlertTriangle, RefreshCw } from "lucide-react"
+import { toast } from "sonner"
 import { cn } from "@/lib/utils"
-import { getProfile, updateProfile, getPlatforms, type UserProfile } from "@/lib/api"
+import {
+  getProfile, updateProfile, getPlatforms,
+  syncPsPlusCatalog, getPsPlusCatalogStatus,
+  type UserProfile, type PsPlusCatalogStatus,
+} from "@/lib/api"
 import { Skeleton } from "@/components/ui/skeleton"
 
 const GAMEPASS_TIERS = [
@@ -22,13 +27,31 @@ export function SubscriptionsTab() {
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const [psnLinked, setPsnLinked] = useState<boolean | null>(null)
   const [saving, setSaving] = useState(false)
+  const [catalogStatus, setCatalogStatus] = useState<PsPlusCatalogStatus | null>(null)
+  const [syncingCatalog, setSyncingCatalog] = useState(false)
 
   useEffect(() => {
     getProfile().then(setProfile)
     getPlatforms().then((platforms) => {
-      setPsnLinked(platforms.some((p) => p.platform === "playstation" && p.linked))
+      const linked = platforms.some((p) => p.platform === "playstation" && p.linked)
+      setPsnLinked(linked)
+      if (linked) getPsPlusCatalogStatus().then(setCatalogStatus)
     })
   }, [])
+
+  async function handleSyncCatalog() {
+    setSyncingCatalog(true)
+    try {
+      const result = await syncPsPlusCatalog()
+      toast.success(`Synced — ${result.seen} games in your PS Plus catalog.`)
+      setCatalogStatus(await getPsPlusCatalogStatus())
+    } catch (error) {
+      console.error("Failed to sync PS Plus catalog:", error)
+      toast.error("Couldn't sync the PS Plus catalog. Your PlayStation session may have expired.")
+    } finally {
+      setSyncingCatalog(false)
+    }
+  }
 
   async function save(patch: Parameters<typeof updateProfile>[0]) {
     if (!profile) return
@@ -153,6 +176,32 @@ export function SubscriptionsTab() {
                 </p>
               </div>
             </div>
+          </div>
+        )}
+
+        {profile.has_ps_plus && psnLinked === true && (
+          <div className="flex items-center justify-between rounded-lg border border-bg-border bg-bg-elevated px-4 py-3">
+            <div className="text-xs text-text-muted">
+              {catalogStatus && catalogStatus.game_count > 0 ? (
+                <>
+                  <span className="text-text-secondary font-medium">{catalogStatus.game_count} games</span>
+                  {" "}in your catalog
+                  {catalogStatus.last_synced_at && (
+                    <> · last synced {new Date(catalogStatus.last_synced_at).toLocaleDateString()}</>
+                  )}
+                </>
+              ) : (
+                "Not synced yet — the catalog refreshes only when you ask, to avoid burning your PlayStation session's request budget."
+              )}
+            </div>
+            <button
+              onClick={handleSyncCatalog}
+              disabled={syncingCatalog}
+              className="inline-flex items-center gap-1.5 rounded-md border border-bg-border px-3 py-1.5 text-xs font-medium text-text-secondary hover:border-purple-600/50 hover:bg-bg-card transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={cn("h-3 w-3", syncingCatalog && "animate-spin")} />
+              {syncingCatalog ? "Syncing…" : "Sync catalog"}
+            </button>
           </div>
         )}
       </div>

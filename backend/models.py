@@ -520,19 +520,41 @@ class SubscriptionCatalogEntry(Base):
     PC and EA Play simultaneously), neither of which fits GamePlatformRef's
     static one-row-per-identity shape. See subscriptions.py.
 
+    user_id is nullable and means two different things depending on source:
+    Game Pass's catalog is genuinely global (the same for every subscriber in
+    a market), so those rows carry no user_id. PS Plus's catalog reflects
+    whatever tier the specific linked account's own npsso grants — a fact
+    about that account, not the world — so those rows are scoped to the
+    account's user_id. Two partial unique indexes enforce this per kind
+    rather than one constraint that would either double-count PS Plus rows
+    (if user_id were required) or let two users silently share Game Pass rows
+    incorrectly if this were ever a genuinely multi-tenant deployment
+    (if user_id were ignored).
+
     No removed_at / soft-delete: a sync simply upserts what it still finds and
     deletes what it no longer does. Nothing downstream needs to know *when* a
     title left a catalog, only that it's gone now.
     """
     __tablename__ = "subscription_catalog_entries"
     __table_args__ = (
-        UniqueConstraint("game_id", "source", name="uq_subscription_catalog_entry"),
+        Index(
+            "uq_subscription_catalog_entry_global", "game_id", "source", unique=True,
+            postgresql_where=text("user_id IS NULL"),
+            sqlite_where=text("user_id IS NULL"),
+        ),
+        Index(
+            "uq_subscription_catalog_entry_per_user", "game_id", "source", "user_id", unique=True,
+            postgresql_where=text("user_id IS NOT NULL"),
+            sqlite_where=text("user_id IS NOT NULL"),
+        ),
         Index("ix_subscription_catalog_entries_source", "source"),
     )
 
     id = Column(Integer, primary_key=True, index=True)
     game_id = Column(Integer, ForeignKey("games.id", ondelete="CASCADE"), nullable=False)
     source = Column(String(20), nullable=False)  # one of subscriptions.ALL
+    # Null for global sources (Game Pass); set for account-scoped ones (PS Plus).
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
     first_seen_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     last_seen_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
 

@@ -585,5 +585,19 @@ export const getPlatformSyncStatus = (platform: string): Promise<PlatformSyncSta
 export const syncPlatform = (platform: string): Promise<{ status: string }> =>
   apiFetch(`/api/platforms/${platform}/sync`, { method: "POST" })
 
+export interface PsPlusCatalogStatus {
+  game_count: number
+  last_synced_at: string | null
+}
+
+/** Separate from syncPlatform — PS Plus catalog sync (which subscription
+ * games are available) is a different kind of sync from library sync
+ * (which games are owned), manual-only and synchronous. */
+export const syncPsPlusCatalog = (): Promise<{ status: string; seen: number; removed: number }> =>
+  apiFetch("/api/platforms/playstation/sync-catalog", { method: "POST" })
+
+export const getPsPlusCatalogStatus = (): Promise<PsPlusCatalogStatus> =>
+  apiFetch("/api/platforms/playstation/catalog-status")
+
 export const unlinkPlatform = (platform: string): Promise<void> =>
   apiFetch(`/api/platforms/${platform}`, { method: "DELETE" })

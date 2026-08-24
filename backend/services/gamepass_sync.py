@@ -7,26 +7,17 @@ Microsoft app registration or OAuth needed, unlike xbox_sync.py's library
 sync. This is why the sync is global (one run covers every user), not
 per-account.
 
-Matching is deliberately shallow: look for an existing Game by exact
-(case-insensitive) name, and if nothing matches, create a bare row exactly
-like xbox_sync.upsert_game / psn_sync.upsert_game already do. IGDB metadata
-then arrives for free via the existing hourly enrich_igdb_task, which enriches
-any Game with igdb_enriched_at IS NULL regardless of where it came from — no
-need to call IGDB search here too. A same-titled row that turns out to be a
-different game (or an edition variant that should have stayed separate) is
-exactly what services/game_merge.py's conflict guard already exists to catch;
-sync-time matching doesn't need to be more precise than Xbox/PSN sync already
-is.
+Matching (find-or-create by name) is shared with ps_plus_sync.py — see
+services/subscription_matching.py for why it stays deliberately shallow.
 """
 import logging
 from datetime import datetime, timezone
 
 import httpx
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 import subscriptions
-from models import Game, SubscriptionCatalogEntry
+from services.subscription_matching import find_or_create_game, sweep_stale_entries, upsert_entry
 
 logger = logging.getLogger(__name__)
 
@@ -76,33 +67,6 @@ async def _resolve_titles(ids: list[str]) -> list[str]:
     return titles
 
 
-def _find_or_create_game(db: Session, title: str) -> Game:
-    game = db.query(Game).filter(func.lower(Game.name) == title.lower()).first()
-    if game:
-        return game
-    game = Game(name=title)
-    db.add(game)
-    db.flush()
-    return game
-
-
-def _upsert_entry(db: Session, game: Game, source: str, run_started_at: datetime) -> None:
-    entry = (
-        db.query(SubscriptionCatalogEntry)
-        .filter_by(game_id=game.id, source=source)
-        .first()
-    )
-    if entry:
-        entry.last_seen_at = run_started_at
-    else:
-        db.add(SubscriptionCatalogEntry(
-            game_id=game.id,
-            source=source,
-            first_seen_at=run_started_at,
-            last_seen_at=run_started_at,
-        ))
-
-
 async def sync_source(db: Session, source: str) -> dict:
     """Sync one Game Pass catalog (console/pc/eaPlay). Idempotent."""
     run_started_at = datetime.now(timezone.utc)
@@ -116,21 +80,14 @@ async def sync_source(db: Session, source: str) -> dict:
     # hits the unique constraint before the first insert has flushed.
     seen_game_ids: set[int] = set()
     for title in titles:
-        game = _find_or_create_game(db, title)
+        game = find_or_create_game(db, title)
         if game.id in seen_game_ids:
             continue
         seen_game_ids.add(game.id)
-        _upsert_entry(db, game, source, run_started_at)
+        upsert_entry(db, game, source, run_started_at)
     db.commit()
 
-    removed = (
-        db.query(SubscriptionCatalogEntry)
-        .filter(
-            SubscriptionCatalogEntry.source == source,
-            SubscriptionCatalogEntry.last_seen_at < run_started_at,
-        )
-        .delete(synchronize_session=False)
-    )
+    removed = sweep_stale_entries(db, source, run_started_at)
     db.commit()
 
     logger.info(
