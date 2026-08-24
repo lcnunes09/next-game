@@ -52,15 +52,15 @@ export function getHiddenGames(): Promise<UserGame[]> {
   return apiFetch<UserGame[]>(`/api/library/hidden`)
 }
 
-export function getUserGame(appId: number): Promise<UserGame> {
-  return apiFetch<UserGame>(`/api/library/game/${appId}`)
+export function getUserGame(gameId: number): Promise<UserGame> {
+  return apiFetch<UserGame>(`/api/library/game/${gameId}`)
 }
 
 export function updateUserGame(
-    appId: number,
+    gameId: number,
   data: { status?: string; personal_rating?: number; notes?: string; hidden?: boolean; is_favorite?: boolean }
 ): Promise<UserGame> {
-  return apiFetch<UserGame>(`/api/library/game/${appId}`, {
+  return apiFetch<UserGame>(`/api/library/game/${gameId}`, {
     method: "PATCH",
     body: JSON.stringify(data),
   })
@@ -168,10 +168,10 @@ export function getEmbeddingStats(): Promise<EmbeddingStats> {
 }
 
 export function getExplanation(
-    appId: number,
+    gameId: number,
   forceRefresh = false
 ): Promise<{ explanation: string; steam_appid: number }> {
-  const url = `/api/recommendations/${appId}/explanation${forceRefresh ? "?refresh=1" : ""}`
+  const url = `/api/recommendations/game/${gameId}/explanation${forceRefresh ? "?refresh=1" : ""}`
   return apiFetch(url)
 }
 

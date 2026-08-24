@@ -24,10 +24,10 @@ export function HiddenGamesTab({ session }: { session: SessionData | null }) {
       .finally(() => setLoadingHidden(false))
   }, [session?.steamId])
 
-  async function handleUnhide(appId: number) {
+  async function handleUnhide(gameId: number) {
     if (!session) return
-    await updateUserGame(appId, { hidden: false })
-    setHiddenGames((prev) => prev.filter((g) => g.game.steam_appid !== appId))
+    await updateUserGame(gameId, { hidden: false })
+    setHiddenGames((prev) => prev.filter((g) => g.game.id !== gameId))
   }
 
   return (
@@ -80,7 +80,7 @@ export function HiddenGamesTab({ session }: { session: SessionData | null }) {
 
               {ug.game.steam_appid != null && (
                 <button
-                  onClick={() => handleUnhide(ug.game.steam_appid!)}
+                  onClick={() => handleUnhide(ug.game.id)}
                   className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:text-green-400 hover:bg-green-600/10 border border-bg-border transition-colors shrink-0"
                 >
                   <Eye className="h-3.5 w-3.5" />
