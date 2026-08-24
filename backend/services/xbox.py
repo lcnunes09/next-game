@@ -1,0 +1,348 @@
+"""
+Reading an Xbox library.
+
+Microsoft publishes no consumer API for this — the official Xbox Services API is
+service-to-service and scoped to studios shipping a title. This uses the OAuth2
++ XSTS handshake that xbox-webapi implements, against the same endpoints the
+Xbox app itself calls. Unofficial, and it can break when Microsoft changes
+something, so every failure here must stay non-fatal: a broken Xbox sync must
+never take down Steam or the app.
+
+Three findings from the phase-00 spike are baked in below. Each produced
+confidently wrong data before it was understood, and none of them fail loudly:
+
+1. `Win32` in a title's `devices` means the Xbox app merely *noticed* a Windows
+   game running. It records a launch date but no playtime, and on a real account
+   every one of them was a Steam game the user already owned. Skipped entirely.
+
+2. titlehub's `achievement` decoration is empty for most titles — 4 of 35 on the
+   test account. The achievements service has the real data.
+
+3. That service pages at 32 records by default and the truncated response is
+   well-formed. A game with 46 achievements reports "32/32 = 100%". maxItems is
+   mandatory, not an optimisation.
+"""
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any, Optional
+
+from config import get_settings
+
+logger = logging.getLogger(__name__)
+settings = get_settings()
+
+ACHIEVEMENTS_URL = "https://achievements.xboxlive.com"
+
+#: Comfortably above the largest achievement list seen in the wild (Forza
+#: Horizon 5 has 164). Responses are still checked against pagingInfo.
+ACHIEVEMENT_PAGE_SIZE = 500
+
+#: Titles the Xbox app detected running on Windows rather than Xbox titles the
+#: user owns. See finding 1 above.
+DETECTED_WINDOWS_DEVICE = "Win32"
+
+
+class XboxNotConfigured(RuntimeError):
+    """No Microsoft app registration — Xbox is optional and simply unavailable."""
+
+
+class XboxAuthExpired(RuntimeError):
+    """The refresh token no longer works; the user must link the account again."""
+
+
+@dataclass
+class XboxTitle:
+    """One Xbox title, normalised into the shape user_game_sources expects."""
+
+    title_id: str
+    name: str
+    devices: list[str] = field(default_factory=list)
+    last_played: Optional[datetime] = None
+    playtime_minutes: Optional[int] = None
+    achievements_unlocked: Optional[int] = None
+    achievements_total: Optional[int] = None
+    gamerscore: Optional[int] = None
+    gamerscore_total: Optional[int] = None
+    genres: list[str] = field(default_factory=list)
+    release_year: Optional[int] = None
+    display_image: Optional[str] = None
+
+    @property
+    def completion_pct(self) -> Optional[float]:
+        if not self.achievements_total:
+            return None
+        return round(self.achievements_unlocked / self.achievements_total * 100, 2)
+
+    @property
+    def is_detected_windows_game(self) -> bool:
+        """True when the Xbox app merely saw this running on Windows."""
+        return DETECTED_WINDOWS_DEVICE in (self.devices or [])
+
+
+# ── Authentication ────────────────────────────────────────────────────────────
+
+
+def _auth_manager(session):
+    from xbox.webapi.authentication.manager import AuthenticationManager
+
+    return AuthenticationManager(
+        session,
+        settings.xbox_client_id,
+        settings.xbox_client_secret,
+        settings.xbox_redirect_uri,
+    )
+
+
+def authorization_url() -> str:
+    """Where to send the user to authorise NextGame against their account."""
+    require_configured()
+    from xbox.webapi.common.signed_session import SignedSession
+
+    # generate_authorization_url() only formats a URL; no request is made, so
+    # the session never has to be opened.
+    return _auth_manager(SignedSession()).generate_authorization_url()
+
+
+async def exchange_code(code: str) -> tuple[str, Optional[datetime]]:
+    """
+    Trade an authorisation code for a token set.
+
+    Returns the serialised tokens to store and when the access token expires.
+    The refresh token inside is what lets a background sync run later without
+    the user signing in again.
+    """
+    require_configured()
+    from xbox.webapi.common.signed_session import SignedSession
+
+    async with SignedSession() as session:
+        auth_mgr = _auth_manager(session)
+        await auth_mgr.request_tokens(code)
+        return auth_mgr.oauth.model_dump_json(), _expiry_of(auth_mgr.oauth)
+
+
+def _expiry_of(oauth) -> Optional[datetime]:
+    for attr in ("issued", "expires_in"):
+        if not hasattr(oauth, attr):
+            return None
+    try:
+        return oauth.issued + timedelta(seconds=int(oauth.expires_in))
+    except Exception:  # noqa: BLE001 — expiry is a nicety, not worth failing over
+        return None
+
+
+async def _with_client(oauth_token: str, work):
+    """
+    Run `work(client)` against an authenticated Xbox client.
+
+    Tokens are refreshed first and the refreshed set is returned alongside the
+    result, so the caller can persist it — Microsoft rotates refresh tokens, and
+    keeping a stale one means the next sync fails for no visible reason.
+    """
+    require_configured()
+    from xbox.webapi.api.client import XboxLiveClient
+    from xbox.webapi.authentication.models import OAuth2TokenResponse
+    from xbox.webapi.common.signed_session import SignedSession
+
+    async with SignedSession() as session:
+        auth_mgr = _auth_manager(session)
+        try:
+            auth_mgr.oauth = OAuth2TokenResponse.model_validate_json(oauth_token)
+            await auth_mgr.refresh_tokens()
+        except Exception as exc:  # noqa: BLE001
+            raise XboxAuthExpired(
+                "The Xbox authorisation is no longer valid. Link the account again."
+            ) from exc
+
+        client = XboxLiveClient(auth_mgr)
+        result = await work(client)
+        return result, auth_mgr.oauth.model_dump_json(), _expiry_of(auth_mgr.oauth)
+
+
+async def fetch_profile(oauth_token: str) -> tuple[dict, str, Optional[datetime]]:
+    """
+    The signed-in XUID and gamertag, for naming the linked account.
+
+    The gamertag is a nicety: if the profile call fails the link should still
+    succeed, because the XUID is the part that identifies the account.
+    """
+    async def work(client):
+        xuid = str(client.xuid)
+        return {"xuid": xuid, "gamertag": await _gamertag(client, xuid)}
+
+    return await _with_client(oauth_token, work)
+
+
+async def fetch_library(oauth_token: str) -> tuple[dict, str, Optional[datetime]]:
+    """
+    Every Xbox title the account has played, with playtime and achievements.
+
+    Windows-detected titles are dropped before any per-title request is made —
+    they carry no playtime and duplicate games the user already owns on Steam,
+    so fetching their achievements would be wasted calls as well as wrong data.
+    """
+    from xbox.webapi.api.provider.titlehub.models import TitleFields
+
+    async def work(client):
+        xuid = str(client.xuid)
+        gamertag = await _gamertag(client, xuid)
+        response = await client.titlehub.get_title_history(
+            xuid,
+            fields=[
+                TitleFields.ACHIEVEMENT,
+                TitleFields.DETAIL,
+                TitleFields.SERVICE_CONFIG_ID,
+                TitleFields.IMAGE,
+            ],
+            max_items=1000,
+        )
+        titles = playable_titles([parse_title(t) for t in response.titles])
+        logger.info("Xbox: %d playable title(s) after filtering", len(titles))
+
+        for title, raw in _pair(titles, response.titles):
+            await _decorate(client, xuid, title, raw)
+        return {"titles": titles, "gamertag": gamertag, "xuid": xuid}
+
+    return await _with_client(oauth_token, work)
+
+
+async def _gamertag(client, xuid: str) -> Optional[str]:
+    """Best-effort display name. A sync must not fail over a cosmetic lookup."""
+    try:
+        response = await client.profile.get_profile_by_xuid(xuid)
+        for user in response.profile_users:
+            for setting in user.settings:
+                if setting.id in ("Gamertag", "ModernGamertag"):
+                    return setting.value
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Xbox: gamertag lookup failed (%s)", type(exc).__name__)
+    return None
+
+
+def _pair(titles: list[XboxTitle], raws) -> list[tuple[XboxTitle, Any]]:
+    by_id = {str(getattr(r, "title_id", "")): r for r in raws}
+    return [(t, by_id.get(t.title_id)) for t in titles]
+
+
+async def _decorate(client, xuid: str, title: XboxTitle, raw) -> None:
+    """
+    Add playtime and achievements to one title.
+
+    Both are best-effort: a title that reports neither is still a game the user
+    played, and one failing lookup must not abandon the whole sync.
+    """
+    scid = getattr(raw, "service_config_id", None) if raw is not None else None
+
+    if scid:
+        try:
+            stats = await client.userstats.get_stats(xuid, scid)
+            title.playtime_minutes = _minutes_from(stats)
+        except Exception as exc:  # noqa: BLE001 — a title without the stat 404s
+            logger.debug("Xbox: no playtime for %s (%s)", title.name, type(exc).__name__)
+
+    try:
+        response = await client.session.get(
+            f"{ACHIEVEMENTS_URL}/users/xuid({xuid})/achievements",
+            params={"titleId": title.title_id, "maxItems": ACHIEVEMENT_PAGE_SIZE},
+            headers=client.achievements.HEADERS_GAME_PROGRESS,
+        )
+        counts = parse_achievements(response.json(), title.name)
+        if counts["achievements_total"]:
+            title.achievements_unlocked = counts["achievements_unlocked"]
+            title.achievements_total = counts["achievements_total"]
+            title.gamerscore = counts["gamerscore"]
+            title.gamerscore_total = counts["gamerscore_total"]
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Xbox: no achievements for %s (%s)", title.name, type(exc).__name__)
+
+
+def _minutes_from(stats) -> Optional[int]:
+    for group in getattr(stats, "statlistscollection", []) or []:
+        for stat in getattr(group, "stats", []) or []:
+            value = getattr(stat, "value", None)
+            if value not in (None, "", "0") and str(value).isdigit():
+                return int(value)
+    return None
+
+
+def require_configured() -> None:
+    if not settings.xbox_configured:
+        raise XboxNotConfigured(
+            "Xbox is not configured. Set XBOX_CLIENT_ID and XBOX_CLIENT_SECRET "
+            "to link an Xbox account; NextGame works without them."
+        )
+
+
+def _gamerscore(achievement: dict) -> int:
+    for reward in achievement.get("rewards") or []:
+        if reward.get("type") == "Gamerscore" and str(reward.get("value", "")).isdigit():
+            return int(reward["value"])
+    return 0
+
+
+def parse_achievements(payload: dict, title_name: str = "") -> dict[str, int]:
+    """
+    Turn an achievements response into unlocked/total counts.
+
+    Logs loudly when the response is short of what pagingInfo claims, because
+    that truncation is silent and produces a plausible wrong percentage.
+    """
+    achievements = payload.get("achievements") or []
+    claimed_total = (payload.get("pagingInfo") or {}).get("totalRecords", len(achievements))
+    if len(achievements) < claimed_total:
+        logger.warning(
+            "Xbox achievements truncated for %s: got %d of %d — raise maxItems",
+            title_name or "title",
+            len(achievements),
+            claimed_total,
+        )
+
+    unlocked = [a for a in achievements if a.get("progressState") == "Achieved"]
+    return {
+        "achievements_unlocked": len(unlocked),
+        "achievements_total": len(achievements),
+        "gamerscore": sum(_gamerscore(a) for a in unlocked),
+        "gamerscore_total": sum(_gamerscore(a) for a in achievements),
+    }
+
+
+def parse_title(raw: Any) -> XboxTitle:
+    """Normalise one titlehub entry. Accepts the pydantic model or a plain dict."""
+    def get(obj, name, default=None):
+        if isinstance(obj, dict):
+            return obj.get(name, default)
+        return getattr(obj, name, default)
+
+    history = get(raw, "title_history") or get(raw, "titleHistory")
+    detail = get(raw, "detail")
+    release = get(detail, "release_date") or get(detail, "releaseDate") if detail else None
+
+    return XboxTitle(
+        title_id=str(get(raw, "title_id") or get(raw, "titleId") or ""),
+        name=get(raw, "name") or "",
+        devices=list(get(raw, "devices") or []),
+        last_played=get(history, "last_time_played") or get(history, "lastTimePlayed") if history else None,
+        genres=list(get(detail, "genres") or []) if detail else [],
+        release_year=release.year if isinstance(release, datetime) else None,
+        display_image=get(raw, "display_image") or get(raw, "displayImage"),
+    )
+
+
+def playable_titles(titles: list[XboxTitle]) -> list[XboxTitle]:
+    """
+    Drop the Windows games the Xbox app merely detected.
+
+    On the test account this removed 11 titles, every one of which was already
+    in the user's Steam library with real playtime Steam knows and Xbox does
+    not. Keeping them would create duplicate entries with no playtime.
+    """
+    kept, dropped = [], []
+    for title in titles:
+        (dropped if title.is_detected_windows_game else kept).append(title)
+    if dropped:
+        logger.info(
+            "Xbox sync skipped %d Windows-detected title(s): %s",
+            len(dropped),
+            ", ".join(t.name for t in dropped[:5]),
+        )
+    return kept
