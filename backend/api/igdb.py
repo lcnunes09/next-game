@@ -11,7 +11,12 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from database import get_db
+import logging
+
 from models import Game
+from services import game_merge, igdb_match
+
+logger = logging.getLogger(__name__)
 from config import get_settings
 
 router = APIRouter()
@@ -99,8 +104,8 @@ async def fetch_igdb_game(igdb_id: int) -> Optional[dict]:
     return results[0] if results else None
 
 
-async def search_igdb_by_name(name: str) -> Optional[dict]:
-    escaped = name.replace('"', '\\"')
+async def search_igdb_candidates(name: str, limit: int = 8) -> list[dict]:
+    escaped = igdb_match.search_term(name)
     results = await igdb_query(
         "games",
         f"""
@@ -120,10 +125,10 @@ async def search_igdb_by_name(name: str) -> Optional[dict]:
           first_release_date,
           category,
           age_ratings.rating;
-        limit 1;
+        limit {limit};
         """,
     )
-    return results[0] if results else None
+    return results or []
 
 
 def parse_igdb_data(igdb_data: dict) -> dict:
@@ -172,24 +177,70 @@ def parse_igdb_data(igdb_data: dict) -> dict:
 
 
 async def enrich_game(game: Game, db: Session) -> bool:
-    """Fetch IGDB data for a game and save to DB. Returns True on success."""
-    igdb_id = await find_igdb_id_by_steam(game.steam_appid)
+    """
+    Fetch IGDB data for a game and save it. Returns True when matched.
 
-    if igdb_id:
-        igdb_data = await fetch_igdb_game(igdb_id)
-    else:
-        igdb_data = await search_igdb_by_name(game.name)
+    A Steam app id is an exact lookup. Without one — an Xbox title, say — the
+    only handle is the name, so candidates are scored and a weak best match is
+    refused. An unmatched game keeps the metadata it already has, which for an
+    Xbox title means the genres Xbox itself supplied: coarser than IGDB's, but
+    correct, and enough to keep it out of the catalog cleanup.
+    """
+    igdb_data = None
+    confidence = 0.0
+    method = "none"
+
+    if game.steam_appid:
+        igdb_id = await find_igdb_id_by_steam(game.steam_appid)
+        if igdb_id:
+            igdb_data = await fetch_igdb_game(igdb_id)
+            if igdb_data:
+                confidence, method = 1.0, "steam_appid"
+
+    if igdb_data is None:
+        candidates = await search_igdb_candidates(game.name)
+        igdb_data, confidence, method = igdb_match.best_match(
+            game.name, candidates, release_year=game.release_year
+        )
+
+    game.igdb_match_confidence = confidence
+    game.igdb_match_method = method
 
     if not igdb_data:
+        # Stamped as attempted either way, so the task does not retry it every
+        # hour; the method records that nothing was confident enough.
         game.igdb_enriched_at = datetime.now(timezone.utc)
         db.commit()
+        logger.info(
+            "IGDB: no confident match for %r (best %.2f)", game.name, confidence
+        )
         return False
+
+    # The match may point at a game we already hold — an Xbox title that is
+    # also sitting in the discover catalog. Two rows for one game means the
+    # catalog keeps offering you something you own, so fold them together.
+    existing = (
+        db.query(Game)
+        .filter(Game.igdb_id == igdb_data.get("id"), Game.id != game.id)
+        .first()
+        if igdb_data.get("id")
+        else None
+    )
+    if existing is not None:
+        logger.info(
+            "IGDB: %r already exists as game %s — merging", game.name, existing.id
+        )
+        game = game_merge.merge(db, loser=game, winner=existing)
 
     parsed = parse_igdb_data(igdb_data)
     for key, value in parsed.items():
-        setattr(game, key, value)
+        # Never overwrite good data with nothing: a fuzzy match that omits
+        # genres should not strip the ones the platform supplied.
+        if value or getattr(game, key, None) in (None, [], ""):
+            setattr(game, key, value)
     game.igdb_enriched_at = datetime.now(timezone.utc)
     db.commit()
+    logger.info("IGDB: matched %r via %s (%.2f)", game.name, method, confidence)
     return True
 
 

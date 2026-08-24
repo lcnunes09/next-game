@@ -61,6 +61,12 @@ class Game(Base):
     hltb_extra = Column(Float)
     hltb_completionist = Column(Float)
 
+    # How this game was matched to its IGDB record. Steam games match by app id
+    # and are exact; anything else matches by name, where a wrong match is
+    # silent — see services/igdb_match.py.
+    igdb_match_confidence = Column(Float, nullable=True)
+    igdb_match_method = Column(String(20), nullable=True)  # steam_appid|name_exact|name_fuzzy|none
+
     # Enrichment timestamps
     igdb_enriched_at = Column(DateTime, nullable=True)
     hltb_enriched_at = Column(DateTime, nullable=True)

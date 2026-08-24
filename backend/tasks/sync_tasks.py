@@ -272,9 +272,12 @@ def enrich_igdb_task(self):
 
     db = SessionLocal()
     try:
+        # Every game awaiting enrichment, not only the Steam ones. The old
+        # filter meant an Xbox title could never be enriched at all, and a game
+        # with no genres is exactly what the catalog cleanup deletes.
         games = (
             db.query(Game)
-            .filter(Game.igdb_enriched_at.is_(None), Game.steam_appid.isnot(None))
+            .filter(Game.igdb_enriched_at.is_(None))
             .limit(50)
             .all()
         )
@@ -282,7 +285,7 @@ def enrich_igdb_task(self):
         for game in games:
             try:
                 success = run_async(enrich_game(game, db))
-                results.append({"appid": game.steam_appid, "success": success})
+                results.append({"game_id": game.id, "name": game.name, "success": success})
             except Exception:
                 results.append({"appid": game.steam_appid, "success": False})
         return {"enriched": len(results)}

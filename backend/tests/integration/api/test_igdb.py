@@ -137,13 +137,6 @@ class TestFetchIGDBGame:
             assert game_data["name"] == "Portal 2"
 
     async def test_returns_none_when_game_not_found(self):
-        """
-        A signed session always resolves to an account.
-
-        Identity comes from the session, so "unknown user" cannot happen the way it
-        did when the caller put an arbitrary id in the URL: first contact creates
-        the account.
-        """
         from api.igdb import fetch_igdb_game
         
         with patch("api.igdb.igdb_query", return_value=[]):
@@ -152,38 +145,55 @@ class TestFetchIGDBGame:
 
 
 @pytest.mark.asyncio
-class TestSearchIGDBByName:
-    async def test_searches_by_name(self):
-        from api.igdb import search_igdb_by_name
-        
-        mock_data = {
-            "id": 1234,
-            "name": "Portal 2",
-            "summary": "A puzzle game",
-        }
-        
-        with patch("api.igdb.igdb_query", return_value=[mock_data]):
-            game_data = await search_igdb_by_name("Portal 2")
-            assert game_data is not None
-            assert game_data["name"] == "Portal 2"
+class TestSearchIGDBCandidates:
+    async def test_returns_every_candidate_for_scoring(self):
+        """
+        Several candidates come back, not one.
 
-    async def test_escapes_quotes_in_search_query(self):
-        from api.igdb import search_igdb_by_name
-        
+        IGDB's own ordering is not reliable — searching "Cocoon" returns "Jade
+        Cocoon: Story of the Tamamayu" first — so the caller scores them rather
+        than trusting the top hit.
+        """
+        from api.igdb import search_igdb_candidates
+
+        results = [{"id": 1, "name": "Jade Cocoon"}, {"id": 2, "name": "Cocoon"}]
+        with patch("api.igdb.igdb_query", return_value=results):
+            candidates = await search_igdb_candidates("Cocoon")
+            assert [c["name"] for c in candidates] == ["Jade Cocoon", "Cocoon"]
+
+    async def test_strips_symbols_that_make_igdb_return_nothing(self):
+        """
+        Trademark symbols make the search return zero results rather than
+        failing. Verified live: the same name with and without them returns 0
+        and 8 candidates respectively.
+        """
+        from api.igdb import search_igdb_candidates
+
         with patch("api.igdb.igdb_query") as mock_query:
             mock_query.return_value = []
-            await search_igdb_by_name('Game with "quotes"')
-            
-            # Verify query was called with escaped quotes
-            call_args = mock_query.call_args[0]
-            assert '\\"' in call_args[1]
+            await search_igdb_candidates("LEGO® Star Wars™: The Skywalker Saga")
 
-    async def test_returns_none_when_no_results(self):
-        from api.igdb import search_igdb_by_name
-        
+            query = mock_query.call_args[0][1]
+            assert "LEGO Star Wars: The Skywalker Saga" in query
+            assert "™" not in query and "®" not in query
+
+    async def test_quotes_cannot_break_the_query(self):
+        from api.igdb import search_igdb_candidates
+
+        with patch("api.igdb.igdb_query") as mock_query:
+            mock_query.return_value = []
+            await search_igdb_candidates('Game with "quotes"')
+
+            search_line = [
+                line for line in mock_query.call_args[0][1].split("\n") if "search" in line
+            ][0]
+            assert search_line.count('"') == 2  # only the ones wrapping the term
+
+    async def test_returns_an_empty_list_when_nothing_matches(self):
+        from api.igdb import search_igdb_candidates
+
         with patch("api.igdb.igdb_query", return_value=[]):
-            game_data = await search_igdb_by_name("Nonexistent Game")
-            assert game_data is None
+            assert await search_igdb_candidates("Nonexistent Game") == []
 
 
 class TestParseIGDBData:
@@ -293,11 +303,14 @@ class TestEnrichGame:
         }
         
         with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
-            with patch("api.igdb.search_igdb_by_name", return_value=mock_igdb_data):
+            with patch("api.igdb.search_igdb_candidates", return_value=[mock_igdb_data]):
                 success = await enrich_game(game, db)
-                
+
                 assert success is True
                 assert game.igdb_id == 5678
+                # a name match is recorded as such, never as an exact id lookup
+                assert game.igdb_match_method == "name_exact"
+                assert game.igdb_match_confidence == 1.0
 
     async def test_marks_enriched_when_no_data_found(self, db: Session):
         from tests.conftest import make_game
@@ -306,11 +319,12 @@ class TestEnrichGame:
         game = make_game(db, steam_appid=999999, name="Unknown Game", igdb_enriched_at=None)
         
         with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
-            with patch("api.igdb.search_igdb_by_name", return_value=None):
+            with patch("api.igdb.search_igdb_candidates", return_value=[]):
                 success = await enrich_game(game, db)
-                
+
                 assert success is False
                 assert game.igdb_enriched_at is not None
+                assert game.igdb_match_method == "none"
                 assert game.igdb_id is None
 
 
@@ -338,13 +352,6 @@ class TestEnrichGameEndpoint:
                 assert data["steam_appid"] == 570
 
     async def test_returns_404_when_game_not_found(self, client: AsyncClient):
-        """
-        A signed session always resolves to an account.
-
-        Identity comes from the session, so "unknown user" cannot happen the way it
-        did when the caller put an arbitrary id in the URL: first contact creates
-        the account.
-        """
         response = await client.post("/internal/igdb/enrich/999999")
         assert response.status_code == 404
         assert "not found" in response.json()["detail"].lower()
@@ -355,7 +362,7 @@ class TestEnrichGameEndpoint:
         game = make_game(db, steam_appid=999999, name="Unknown", igdb_enriched_at=None)
         
         with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
-            with patch("api.igdb.search_igdb_by_name", return_value=None):
+            with patch("api.igdb.search_igdb_candidates", return_value=None):
                 response = await client.post("/internal/igdb/enrich/999999")
                 assert response.status_code == 200
                 data = response.json()
