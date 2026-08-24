@@ -545,7 +545,7 @@ export interface PlatformAccount {
   unavailable_reason: "not_implemented" | "not_configured" | null
 }
 
-export interface XboxSyncStatus {
+export interface PlatformSyncStatus {
   status: "not_linked" | "never_synced" | "syncing" | "complete" | "error"
   game_count?: number
   last_sync_at?: string | null
@@ -558,11 +558,25 @@ export const getPlatforms = (): Promise<PlatformAccount[]> =>
 export const getXboxLinkUrl = (): Promise<{ authorization_url: string }> =>
   apiFetch("/api/platforms/xbox/link")
 
-export const syncXbox = (): Promise<{ status: string }> =>
-  apiFetch("/api/platforms/xbox/sync", { method: "POST" })
+/**
+ * Exchange a pasted npsso for a working PlayStation link.
+ *
+ * Unlike Xbox there's no redirect — PSN has no OAuth authorization URL to
+ * send the user to, so the credential is pasted directly into a form and
+ * sent here once. The backend exchanges it immediately; nothing about it is
+ * ever stored client-side or echoed back in a response.
+ */
+export const linkPlaystation = (npsso: string): Promise<{ status: string; display_name: string | null }> =>
+  apiFetch("/api/platforms/playstation/link", {
+    method: "POST",
+    body: JSON.stringify({ npsso }),
+  })
 
-export const getXboxSyncStatus = (): Promise<XboxSyncStatus> =>
-  apiFetch("/api/platforms/xbox/sync-status")
+export const getPlatformSyncStatus = (platform: string): Promise<PlatformSyncStatus> =>
+  apiFetch(`/api/platforms/${platform}/sync-status`)
 
-export const unlinkXbox = (): Promise<void> =>
-  apiFetch("/api/platforms/xbox", { method: "DELETE" })
+export const syncPlatform = (platform: string): Promise<{ status: string }> =>
+  apiFetch(`/api/platforms/${platform}/sync`, { method: "POST" })
+
+export const unlinkPlatform = (platform: string): Promise<void> =>
+  apiFetch(`/api/platforms/${platform}`, { method: "DELETE" })

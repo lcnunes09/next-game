@@ -83,7 +83,7 @@ async def fetch_igdb_game(igdb_id: int) -> Optional[dict]:
         "games",
         f"""
         fields
-          id, name, summary,
+          id, name, summary, cover.url,
           genres.name,
           themes.name,
           game_modes.name,
@@ -111,7 +111,7 @@ async def search_igdb_candidates(name: str, limit: int = 8) -> list[dict]:
         f"""
         search "{escaped}";
         fields
-          id, name, summary,
+          id, name, summary, cover.url,
           genres.name,
           themes.name,
           game_modes.name,
@@ -161,6 +161,7 @@ def parse_igdb_data(igdb_data: dict) -> dict:
     return {
         "igdb_id": igdb_data.get("id"),
         "description": igdb_data.get("summary"),
+        "header_image": igdb_match.cover_image_url(igdb_data.get("cover")),
         "genres": genres,
         "themes": themes,
         "game_modes": game_modes,
@@ -253,6 +254,14 @@ async def enrich_game(game: Game, db: Session) -> bool:
         game.igdb_match_method = method
 
     for key, value in parsed.items():
+        if key == "header_image":
+            # Steam's header is a wide banner; IGDB's cover is a portrait box
+            # art — visually different shapes, not interchangeable. Fill a gap
+            # only, never replace an existing image regardless of source, the
+            # same rule Xbox's own sync already follows for its own image.
+            if value and not game.header_image:
+                game.header_image = value
+            continue
         # Never overwrite good data with nothing: a fuzzy match that omits
         # genres should not strip the ones the platform supplied.
         if value or getattr(game, key, None) in (None, [], ""):

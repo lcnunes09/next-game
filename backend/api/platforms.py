@@ -1,13 +1,20 @@
 """
 Linking and unlinking platform accounts.
 
-Steam is linked implicitly by signing in. Xbox is not: it needs the user to
-authorise NextGame against their Microsoft account, and the resulting refresh
-token has to live somewhere a background sync can reach it.
+Steam is linked implicitly by signing in. Xbox and PlayStation are not: both
+need per-user authorisation, and the resulting credential has to live
+somewhere a later sync can reach it. But the two differ in how that
+authorisation actually starts — Xbox redirects the user's browser to
+Microsoft and comes back via a signed `state`; PlayStation has no OAuth
+authorization URL at all, so the user pastes an npsso value directly into a
+form, which this API exchanges immediately.
 
-The OAuth exchange happens here rather than in the Next.js layer so the Xbox
-client secret and the refresh token stay on the backend. The browser only ever
-sees a redirect.
+`sync` / `sync-status` / `unlink` don't care which of the two they're
+operating on — they're generalised to `/api/platforms/{platform}/...` rather
+than duplicated per platform, the way `/xbox/sync` and a hypothetical
+`/playstation/sync` would otherwise drift the moment one got a bugfix the
+other didn't. Only the link-initiation step stays platform-specific, because
+that's the one part that genuinely differs.
 """
 import hashlib
 import hmac
@@ -15,7 +22,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -25,7 +32,7 @@ from config import get_settings
 from database import get_db
 from models import User
 from models import PlatformAccount, UserGame, UserGameSource
-from services import sync_state, xbox
+from services import psn, sync_state, xbox
 
 router = APIRouter()
 
@@ -40,6 +47,12 @@ settings = get_settings()
 #: How long a link attempt stays valid. Long enough to sign in to Microsoft,
 #: short enough that a leaked URL is not useful later.
 STATE_TTL = timedelta(minutes=15)
+
+#: Platforms reachable through the generalised sync/sync-status/unlink routes.
+#: Steam is deliberately excluded — it has no PlatformAccount-based OAuth
+#: token, its sync lives entirely in api/library.py, and it's linked by
+#: signing in rather than by anything this router does.
+_TOKEN_LINKED_PLATFORMS = (platforms.XBOX, platforms.PLAYSTATION)
 
 
 def _sign_state(user_id: int) -> str:
@@ -76,6 +89,23 @@ def _verify_state(state: str) -> Optional[int]:
     return int(user_id_raw)
 
 
+def _require_token_linked_platform(platform: str) -> None:
+    if platform not in _TOKEN_LINKED_PLATFORMS:
+        raise HTTPException(
+            status_code=404,
+            detail=f"{platform!r} has no link/sync/unlink flow here.",
+        )
+
+
+def _sync_task_for(platform: str):
+    from tasks.sync_tasks import sync_psn_library_task, sync_xbox_library_task
+
+    return {
+        platforms.XBOX: sync_xbox_library_task,
+        platforms.PLAYSTATION: sync_psn_library_task,
+    }[platform]
+
+
 @router.get("")
 def list_platforms(user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Every platform NextGame supports, and whether this user has linked it."""
@@ -86,6 +116,13 @@ def list_platforms(user: User = Depends(current_user), db: Session = Depends(get
     out = []
     for name in platforms.ALL:
         account = linked.get(name)
+        # Two separate reasons a platform may be unavailable: no provider
+        # written yet, or (Xbox only) no Microsoft app registration.
+        # PlayStation needs no app-level config — an npsso is a per-user
+        # credential, not something the install as a whole registers.
+        available = name in platforms.IMPLEMENTED and (
+            name != platforms.XBOX or settings.xbox_configured
+        )
         out.append({
             "platform": name,
             "label": platforms.label(name),
@@ -95,21 +132,17 @@ def list_platforms(user: User = Depends(current_user), db: Session = Depends(get
             if account and account.last_sync_at
             else None,
             "sync_last_error": account.sync_last_error if account else None,
-            # Two separate reasons a platform may be unavailable: no provider
-            # written yet, or (for Xbox) no Microsoft app registration. The UI
-            # should say which rather than offer a button that cannot work.
-            "available": name in platforms.IMPLEMENTED
-            and (name != platforms.XBOX or settings.xbox_configured),
+            "available": available,
             "unavailable_reason": (
-                None
-                if name in platforms.IMPLEMENTED
-                and (name != platforms.XBOX or settings.xbox_configured)
-                else "not_implemented"
-                if name not in platforms.IMPLEMENTED
+                None if available
+                else "not_implemented" if name not in platforms.IMPLEMENTED
                 else "not_configured"
             ),
         })
     return out
+
+
+# ── Xbox — OAuth redirect flow ──────────────────────────────────────────────
 
 
 @router.get("/xbox/link")
@@ -178,28 +211,70 @@ async def xbox_callback(
     return RedirectResponse(f"{settings_url}&xbox=linked", status_code=302)
 
 
-@router.post("/xbox/sync", status_code=202)
-def trigger_xbox_sync(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Queue a sync of the linked Xbox library."""
-    account = sync_state.get_account(db, user.id, platforms.XBOX)
+# ── PlayStation — pasted npsso ───────────────────────────────────────────────
+
+
+@router.post("/playstation/link")
+def link_playstation(
+    npsso: str = Body(..., embed=True),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Exchange a pasted npsso for a working PlayStation link.
+
+    The npsso is the only credential PSNAWP's public API accepts or exposes —
+    there is no derived token pair a caller can extract and store instead
+    (confirmed against the library's own Authenticator source), so it is what
+    gets stored as-is, exactly like Xbox's oauth_token column holds a
+    serialised token set. It never touches the client again after this
+    request: the browser sends it once, over the same connection every other
+    API call already uses, and this is the only place it is read.
+    """
+    try:
+        identity = psn.exchange_npsso(npsso)
+    except psn.PSNAuthenticationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    account = sync_state.ensure_account(
+        db, user, platforms.PLAYSTATION,
+        identity["account_id"] or identity["online_id"] or "unknown",
+        display_name=identity.get("online_id"),
+    )
+    account.oauth_token = npsso
+    account.oauth_expires_at = identity.get("expires_at")
+    account.sync_last_error = None
+    db.commit()
+
+    logger.info("PlayStation account linked for user %s (%s)", user.id, identity.get("online_id"))
+    return {"status": "linked", "display_name": identity.get("online_id")}
+
+
+# ── Generalised: sync / sync-status / unlink ────────────────────────────────
+
+
+@router.post("/{platform}/sync", status_code=202)
+def trigger_platform_sync(platform: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Queue a sync of a linked platform's library."""
+    _require_token_linked_platform(platform)
+    account = sync_state.get_account(db, user.id, platform)
     if account is None:
-        raise HTTPException(status_code=404, detail="No Xbox account is linked")
+        raise HTTPException(status_code=404, detail=f"No {platforms.label(platform)} account is linked")
     if not account.oauth_token:
         raise HTTPException(
             status_code=400,
-            detail="The Xbox authorisation is missing. Link the account again.",
+            detail=f"The {platforms.label(platform)} authorisation is missing. Link the account again.",
         )
 
-    from tasks.sync_tasks import sync_xbox_library_task
-
-    sync_xbox_library_task.delay(user.id)
-    return {"status": "syncing", "platform": platforms.XBOX}
+    _sync_task_for(platform).delay(user.id)
+    return {"status": "syncing", "platform": platform}
 
 
-@router.get("/xbox/sync-status")
-def xbox_sync_status(user: User = Depends(current_user), db: Session = Depends(get_db)):
+@router.get("/{platform}/sync-status")
+def platform_sync_status(platform: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Whether a sync is running, and what the last one did."""
-    account = sync_state.get_account(db, user.id, platforms.XBOX)
+    _require_token_linked_platform(platform)
+    account = sync_state.get_account(db, user.id, platform)
     if account is None:
         return {"status": "not_linked"}
 
@@ -211,7 +286,7 @@ def xbox_sync_status(user: User = Depends(current_user), db: Session = Depends(g
     game_count = (
         db.query(UserGameSource)
         .join(UserGame, UserGame.id == UserGameSource.user_game_id)
-        .filter(UserGame.user_id == user.id, UserGameSource.platform == platforms.XBOX)
+        .filter(UserGame.user_id == user.id, UserGameSource.platform == platform)
         .count()
     )
     if account.sync_started_at is not None:
@@ -231,17 +306,18 @@ def xbox_sync_status(user: User = Depends(current_user), db: Session = Depends(g
     }
 
 
-@router.delete("/xbox", status_code=204)
-def unlink_xbox(user: User = Depends(current_user), db: Session = Depends(get_db)):
+@router.delete("/{platform}", status_code=204)
+def unlink_platform(platform: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """
-    Forget the Xbox account.
+    Forget a linked platform account.
 
     The imported games stay: they are part of the user's library and deleting
     them would be a surprise. Only the link and its token go.
     """
-    account = sync_state.get_account(db, user.id, platforms.XBOX)
+    _require_token_linked_platform(platform)
+    account = sync_state.get_account(db, user.id, platform)
     if account is None:
-        raise HTTPException(status_code=404, detail="No Xbox account is linked")
+        raise HTTPException(status_code=404, detail=f"No {platforms.label(platform)} account is linked")
     db.delete(account)
     db.commit()
-    logger.info("Xbox account unlinked for user %s", user.id)
+    logger.info("%s account unlinked for user %s", platforms.label(platform), user.id)

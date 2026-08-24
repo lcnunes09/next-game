@@ -36,6 +36,29 @@ _NOISE = (
     "anniversary edition", "enhanced edition", "remastered", "remaster",
     "for windows", "windows edition", "win10", "pc edition", "console edition",
     "digital edition", "gold edition", "legendary edition",
+    # PSN lists a game's trophy list as its own catalog entry under a
+    # decorated name — "Risk of Rain 2 Trophy Set" for "Risk of Rain 2",
+    # confirmed on a real account. It's a PSN store-listing artifact, not
+    # part of the game's name, the same category as "Premium Edition".
+    "trophy set", "trophy pack",
+)
+
+#: A single platform name, matched as its own word so "pc" never eats part of
+#: a longer word.
+_PLATFORM_TOKEN = (
+    r"(?:ps[345]|playstation ?[345]?"
+    r"|xbox(?: ?(?:one|360|series ?[xs]|series ?x\|s))?"
+    r"|nintendo ?switch|pc)"
+)
+
+#: A cross-buy suffix PSN attaches to some titles — "It Takes Two  PS4™ & PS5™"
+#: — confirmed on a real account to make IGDB's search return *zero*
+#: candidates rather than fuzzy-ignoring it, the same failure mode trademark
+#: symbols caused. Anchored to the *end* of the string on purpose: "PC
+#: Building Simulator" must not lose its leading "PC" to this.
+_PLATFORM_SUFFIX = re.compile(
+    rf"\s*\(?\b{_PLATFORM_TOKEN}\b(?:\s*[&/,+]\s*\b{_PLATFORM_TOKEN}\b)*\)?\s*$",
+    re.IGNORECASE,
 )
 
 
@@ -64,6 +87,7 @@ def normalise(name: str) -> str:
     # "(Xbox Series X|S)" says nothing about the game.
     text = re.sub(r"\([^)]*\)", " ", text)
     text = re.sub(r"\[[^\]]*\]", " ", text)
+    text = _PLATFORM_SUFFIX.sub(" ", text)
 
     for phrase in _NOISE:
         text = text.replace(phrase, " ")
@@ -89,6 +113,7 @@ def search_term(name: str) -> str:
         text = text.replace(symbol, " ")
     text = text.replace('"', " ").replace("\\", " ")
     text = " ".join(text.split())
+    text = _PLATFORM_SUFFIX.sub("", text).strip() or text
     # A stripped symbol can leave a gap before punctuation ("Wars : The").
     return re.sub(r"\s+([:,.!?;])", r"\1", text)
 
@@ -174,3 +199,31 @@ def _year_of(candidate: dict) -> Optional[int]:
         return datetime.fromtimestamp(int(timestamp), tz=timezone.utc).year
     except Exception:  # noqa: BLE001
         return None
+
+
+#: Same template the catalog ingestion path already builds cover URLs from,
+#: for the id-only shape of `cover` (see cover_image_url below).
+IGDB_COVER_URL_TEMPLATE = "https://images.igdb.com/igdb/image/upload/t_cover_big/{image_id}.jpg"
+
+
+def cover_image_url(cover, cover_map: Optional[dict] = None) -> Optional[str]:
+    """
+    A game's cover image, from whatever shape IGDB handed back for `cover`.
+
+    Shared between catalog ingestion and library enrichment — the enrichment
+    path (Xbox and PlayStation titles matched by name, not by Steam app id)
+    never queried or extracted this before, which is exactly why a matched
+    non-Steam game could sit with no cover at all even after a confident
+    IGDB match: the id was there, nothing ever asked IGDB for the image.
+    """
+    if not cover:
+        return None
+    if isinstance(cover, dict) and cover.get("url"):
+        url = cover["url"] if cover["url"].startswith("http") else f"https:{cover['url']}"
+        # Replace t_thumb with t_cover_big for better quality (264x352 vs 90x128)
+        return url.replace("/t_thumb/", "/t_cover_big/")
+    if isinstance(cover, int) and cover_map and cover in cover_map:
+        image_id = cover_map.get(cover)
+        if image_id:
+            return IGDB_COVER_URL_TEMPLATE.format(image_id=image_id)
+    return None

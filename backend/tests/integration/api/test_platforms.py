@@ -1,0 +1,271 @@
+"""
+Integration tests for /api/platforms/* — previously untested at this level.
+
+sync/sync-status/unlink were generalised from Xbox-only `/xbox/...` routes to
+`/{platform}/...`, shared with PlayStation. The plan's own stated proof for
+that move is that Xbox keeps working unchanged, so every Xbox behaviour here
+is checked against the same expectations it had before the move, and every
+PSN one is checked through the identical generalised path.
+
+Everything that would touch a real PSN or Xbox server is mocked — nothing
+here makes a network call.
+"""
+from unittest.mock import patch
+
+import pytest
+from httpx import AsyncClient
+
+import platforms
+from services import sync_state
+from tests.conftest import make_user
+
+
+@pytest.mark.asyncio
+class TestListPlatforms:
+    async def test_playstation_needs_no_app_level_config_to_be_available(self, client: AsyncClient, db):
+        """Unlike Xbox, there is no client id/secret to register — availability
+        depends only on a provider existing, not on .env being set up."""
+        make_user(db)
+
+        rows = (await client.get("/api/platforms")).json()
+
+        psn = next(r for r in rows if r["platform"] == "playstation")
+        assert psn["available"] is True
+        assert psn["unavailable_reason"] is None
+
+    async def test_an_unlinked_platform_reports_correctly(self, client: AsyncClient, db):
+        make_user(db)
+
+        rows = (await client.get("/api/platforms")).json()
+
+        psn = next(r for r in rows if r["platform"] == "playstation")
+        assert psn["linked"] is False
+        assert psn["display_name"] is None
+
+    async def test_a_linked_platform_reports_its_display_name(self, client: AsyncClient, db):
+        user = make_user(db)
+        sync_state.ensure_account(db, user, platforms.PLAYSTATION, "abc123", display_name="Sonctka-US")
+        db.commit()
+
+        rows = (await client.get("/api/platforms")).json()
+
+        psn = next(r for r in rows if r["platform"] == "playstation")
+        assert psn["linked"] is True
+        assert psn["display_name"] == "Sonctka-US"
+
+
+@pytest.mark.asyncio
+class TestLinkPlaystation:
+    async def test_a_working_npsso_links_the_account(self, client: AsyncClient, db):
+        with patch(
+            "api.platforms.psn.exchange_npsso",
+            return_value={"online_id": "Sonctka-US", "account_id": "abc123", "expires_at": None},
+        ):
+            response = await client.post("/api/platforms/playstation/link", json={"npsso": "fake-value"})
+
+        assert response.status_code == 200
+        assert response.json()["display_name"] == "Sonctka-US"
+
+    async def test_it_actually_creates_the_platform_account(self, client: AsyncClient, db):
+        from models import PlatformAccount
+
+        with patch(
+            "api.platforms.psn.exchange_npsso",
+            return_value={"online_id": "Sonctka-US", "account_id": "abc123", "expires_at": None},
+        ):
+            await client.post("/api/platforms/playstation/link", json={"npsso": "fake-value"})
+
+        account = db.query(PlatformAccount).filter_by(platform=platforms.PLAYSTATION).one()
+        assert account.oauth_token == "fake-value"
+        assert account.platform_user_id == "abc123"
+
+    async def test_a_bad_npsso_is_refused_with_a_clear_message(self, client: AsyncClient, db):
+        from services.psn import PSNAuthenticationError
+
+        with patch(
+            "api.platforms.psn.exchange_npsso",
+            side_effect=PSNAuthenticationError("That PlayStation code didn't work."),
+        ):
+            response = await client.post("/api/platforms/playstation/link", json={"npsso": "bad-value"})
+
+        assert response.status_code == 400
+        assert "didn't work" in response.json()["detail"]
+
+    async def test_a_bad_npsso_does_not_create_an_account(self, client: AsyncClient, db):
+        from models import PlatformAccount
+        from services.psn import PSNAuthenticationError
+
+        with patch("api.platforms.psn.exchange_npsso", side_effect=PSNAuthenticationError("nope")):
+            await client.post("/api/platforms/playstation/link", json={"npsso": "bad-value"})
+
+        assert db.query(PlatformAccount).filter_by(platform=platforms.PLAYSTATION).count() == 0
+
+    async def test_the_npsso_never_reaches_a_response_body(self, client: AsyncClient, db):
+        """The credential goes in once and is never echoed back — a leaked
+        response log must not also leak the npsso."""
+        with patch(
+            "api.platforms.psn.exchange_npsso",
+            return_value={"online_id": "X", "account_id": "1", "expires_at": None},
+        ):
+            response = await client.post("/api/platforms/playstation/link", json={"npsso": "super-secret-value"})
+
+        assert "super-secret-value" not in response.text
+
+
+@pytest.mark.asyncio
+class TestGeneralisedRoutesRejectUntokenPlatforms:
+    async def test_steam_has_no_sync_route_here(self, client: AsyncClient, db):
+        """Steam's sync lives in api/library.py, not here — it has no
+        PlatformAccount-based OAuth token to generalise over."""
+        make_user(db)
+
+        response = await client.post("/api/platforms/steam/sync")
+
+        assert response.status_code == 404
+
+    async def test_an_unknown_platform_is_rejected(self, client: AsyncClient, db):
+        make_user(db)
+
+        response = await client.get("/api/platforms/nintendo/sync-status")
+
+        assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+class TestGeneralisedSyncStatus:
+    """Same assertions run against both platforms through the identical route
+    — the whole point of generalising it."""
+
+    @pytest.mark.parametrize("platform,label", [(platforms.XBOX, "Xbox"), (platforms.PLAYSTATION, "PlayStation")])
+    async def test_no_linked_account_reports_not_linked(self, client: AsyncClient, db, platform, label):
+        make_user(db)
+
+        response = await client.get(f"/api/platforms/{platform}/sync-status")
+
+        assert response.json() == {"status": "not_linked"}
+
+    @pytest.mark.parametrize("platform", [platforms.XBOX, platforms.PLAYSTATION])
+    async def test_a_linked_never_synced_account_reports_correctly(self, client: AsyncClient, db, platform):
+        user = make_user(db)
+        sync_state.ensure_account(db, user, platform, "id-1")
+        db.commit()
+
+        response = await client.get(f"/api/platforms/{platform}/sync-status")
+
+        assert response.json()["status"] == "never_synced"
+
+    @pytest.mark.parametrize("platform", [platforms.XBOX, platforms.PLAYSTATION])
+    async def test_a_stale_in_progress_flag_is_cleared_on_read(self, client: AsyncClient, db, platform):
+        from datetime import datetime, timedelta, timezone
+
+        user = make_user(db)
+        account = sync_state.ensure_account(db, user, platform, "id-1")
+        account.sync_started_at = datetime.now(timezone.utc) - timedelta(hours=3)
+        db.commit()
+
+        response = await client.get(f"/api/platforms/{platform}/sync-status")
+
+        assert response.json()["status"] != "syncing"
+
+
+@pytest.mark.asyncio
+class TestGeneralisedSyncTrigger:
+    async def test_syncing_an_unlinked_platform_is_rejected(self, client: AsyncClient, db):
+        make_user(db)
+
+        response = await client.post(f"/api/platforms/{platforms.PLAYSTATION}/sync")
+
+        assert response.status_code == 404
+
+    async def test_syncing_a_linked_account_with_no_token_is_rejected(self, client: AsyncClient, db):
+        user = make_user(db)
+        sync_state.ensure_account(db, user, platforms.PLAYSTATION, "id-1")  # oauth_token stays None
+        db.commit()
+
+        response = await client.post(f"/api/platforms/{platforms.PLAYSTATION}/sync")
+
+        assert response.status_code == 400
+
+    async def test_syncing_a_working_psn_account_queues_the_psn_task_not_xbox(self, client: AsyncClient, db):
+        """
+        Every @celery_app.task-decorated function collapses into the exact
+        same MagicMock under this test harness's celery stub — conftest.py
+        stubs `celery` globally, and `celery_app.task(...)` memoizes its
+        return value regardless of arguments, so sync_psn_library_task and
+        sync_xbox_library_task are literally the same object in tests
+        (confirmed: same `id()`). Patching `.delay` on "the Xbox task" and
+        "the PSN task" separately patches the same attribute twice — the
+        second call silently shadows the first. Patching api.platforms's own
+        dispatch function sidesteps that entirely and is arguably the more
+        honest target anyway: it's the actual collaborator this endpoint calls.
+        """
+        from unittest.mock import MagicMock
+
+        user = make_user(db)
+        account = sync_state.ensure_account(db, user, platforms.PLAYSTATION, "id-1")
+        account.oauth_token = "fake-npsso"
+        db.commit()
+
+        fake_task = MagicMock()
+        with patch("api.platforms._sync_task_for", return_value=fake_task) as task_for:
+            response = await client.post(f"/api/platforms/{platforms.PLAYSTATION}/sync")
+
+        assert response.status_code == 202
+        task_for.assert_called_once_with(platforms.PLAYSTATION)
+        fake_task.delay.assert_called_once_with(user.id)
+
+    async def test_syncing_a_working_xbox_account_still_queues_the_xbox_task(self, client: AsyncClient, db):
+        """The regression check the route move needs to pass."""
+        from unittest.mock import MagicMock
+
+        user = make_user(db)
+        account = sync_state.ensure_account(db, user, platforms.XBOX, "id-1")
+        account.oauth_token = "fake-oauth-token"
+        db.commit()
+
+        fake_task = MagicMock()
+        with patch("api.platforms._sync_task_for", return_value=fake_task) as task_for:
+            response = await client.post(f"/api/platforms/{platforms.XBOX}/sync")
+
+        assert response.status_code == 202
+        task_for.assert_called_once_with(platforms.XBOX)
+        fake_task.delay.assert_called_once_with(user.id)
+
+
+@pytest.mark.asyncio
+class TestGeneralisedUnlink:
+    @pytest.mark.parametrize("platform", [platforms.XBOX, platforms.PLAYSTATION])
+    async def test_unlinking_removes_the_account(self, client: AsyncClient, db, platform):
+        from models import PlatformAccount
+
+        user = make_user(db)
+        sync_state.ensure_account(db, user, platform, "id-1")
+        db.commit()
+
+        response = await client.delete(f"/api/platforms/{platform}")
+
+        assert response.status_code == 204
+        assert db.query(PlatformAccount).filter_by(platform=platform).count() == 0
+
+    @pytest.mark.parametrize("platform", [platforms.XBOX, platforms.PLAYSTATION])
+    async def test_unlinking_keeps_the_imported_games(self, client: AsyncClient, db, platform):
+        from models import Game, UserGame
+
+        user = make_user(db)
+        game = Game(name="A Game Kept After Unlinking")
+        db.add(game)
+        db.flush()
+        db.add(UserGame(user_id=user.id, game_id=game.id))
+        sync_state.ensure_account(db, user, platform, "id-1")
+        db.commit()
+
+        await client.delete(f"/api/platforms/{platform}")
+
+        assert db.query(UserGame).count() == 1
+
+    async def test_unlinking_an_account_that_is_not_linked_404s(self, client: AsyncClient, db):
+        make_user(db)
+
+        response = await client.delete(f"/api/platforms/{platforms.PLAYSTATION}")
+
+        assert response.status_code == 404

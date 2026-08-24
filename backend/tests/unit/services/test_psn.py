@@ -1,0 +1,410 @@
+"""
+The PlayStation reading rules.
+
+Each of these encodes something the phase-00 spike confirmed against a real
+account rather than assumed from documentation. Every network-touching
+function is tested by patching `_make_client` — nothing here reaches PSNAWP's
+internals or a real server, the same discipline as `test_xbox.py`.
+"""
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from services import psn
+
+
+def _title(name="Bloodborne", title_id="PPSA00001_00", hours=10, last_played=None, image_url=None):
+    return SimpleNamespace(
+        name=name,
+        title_id=title_id,
+        play_duration=timedelta(hours=hours),
+        last_played_date_time=last_played or datetime(2026, 8, 1, tzinfo=timezone.utc),
+        image_url=image_url,
+    )
+
+
+def _trophy_title(name="Bloodborne", np_id="NPWR00001_00", earned=None, defined=None, title_icon_url=None):
+    return SimpleNamespace(
+        title_name=name,
+        np_communication_id=np_id,
+        earned_trophies=SimpleNamespace(**(earned or {"bronze": 0, "silver": 0, "gold": 0, "platinum": 0})),
+        defined_trophies=SimpleNamespace(**(defined or {"bronze": 2, "silver": 7, "gold": 9, "platinum": 1})),
+        title_icon_url=title_icon_url,
+    )
+
+
+class _FakeClient:
+    def __init__(self, titles=None, trophy_titles=None, online_id="Sonctka-US", account_id="abc123"):
+        self._titles = titles or []
+        self._trophy_titles = trophy_titles or []
+        self.online_id = online_id
+        self.account_id = account_id
+
+    def title_stats(self, limit=None):
+        return self._titles[:limit] if limit else self._titles
+
+    def trophy_titles(self, limit=None):
+        return self._trophy_titles[:limit] if limit else self._trophy_titles
+
+    def trophy_summary(self):
+        return SimpleNamespace(trophy_level=100)
+
+
+class _FakePSNAWP:
+    def __init__(self, client, authenticator=None):
+        self._client = client
+        self.authenticator = authenticator or SimpleNamespace(
+            refresh_token_expiration_time=datetime(2026, 9, 1, tzinfo=timezone.utc).timestamp()
+        )
+
+    def me(self):
+        return self._client
+
+
+# ── Trophy point tallying ───────────────────────────────────────────────────
+# PSN's own points system: Bronze 15, Silver 30, Gold 90, Platinum 300. Not
+# returned as a number by the API — trophy_titles() gives tier counts, so
+# these get computed here, the way Xbox sums Gamerscore from achievements.
+
+class TestTrophyTally:
+    def test_points_are_computed_from_tier_counts(self):
+        title = psn.PSNTitle(title_id="1", name="Bloodborne")
+        psn._apply_trophies(title, _trophy_title(
+            earned={"bronze": 1, "silver": 1, "gold": 0, "platinum": 0},
+        ))
+        assert title.points_earned == 15 + 30  # bronze + silver
+
+    def test_a_legitimate_zero_tier_count_reads_as_zero_not_missing(self):
+        """The ordinary case for a freshly-started game — every tier at 0."""
+        title = psn.PSNTitle(title_id="1", name="New Game")
+        psn._apply_trophies(title, _trophy_title(
+            earned={"bronze": 0, "silver": 0, "gold": 0, "platinum": 0},
+            defined={"bronze": 5, "silver": 3, "gold": 1, "platinum": 1},
+        ))
+        assert title.trophies_unlocked == 0
+        assert title.trophies_total == 10
+
+    def test_works_against_a_plain_dict_shape_too(self):
+        """Defensive: PSNAWP's real return type wasn't fully pinned down from
+        docs alone, so both a dataclass-like object and a dict are handled."""
+        title = psn.PSNTitle(title_id="1", name="Bloodborne")
+        trophy_title = SimpleNamespace(
+            title_name="Bloodborne",
+            np_communication_id="NPWR1",
+            earned_trophies={"bronze": 2, "silver": 0, "gold": 0, "platinum": 0},
+            defined_trophies={"bronze": 2, "silver": 7, "gold": 9, "platinum": 1},
+        )
+        psn._apply_trophies(title, trophy_title)
+        assert title.trophies_unlocked == 2
+        assert title.points_earned == 30
+
+    def test_completion_pct_matches_unlocked_over_total(self):
+        title = psn.PSNTitle(title_id="1", name="X", trophies_unlocked=5, trophies_total=20)
+        assert title.completion_pct == 25.0
+
+    def test_completion_pct_is_none_without_any_defined_trophies(self):
+        title = psn.PSNTitle(title_id="1", name="X")
+        assert title.completion_pct is None
+
+
+# ── Playtime parsing ─────────────────────────────────────────────────────────
+# Confirmed against a real account: play_duration is already a timedelta, not
+# the ISO 8601 string ("PT228H56M33S") the platform's own docs describe.
+
+class TestPlaytimeParsing:
+    def test_a_real_timedelta_converts_to_minutes(self, monkeypatch):
+        client = _FakeClient(titles=[_title(hours=10)])
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["titles"][0].playtime_minutes == 600
+
+    def test_no_playtime_is_none_not_zero(self, monkeypatch):
+        """None means unknown, not "never played" — a real 0 would tell the
+        recommender the game was never touched."""
+        title = _title()
+        title.play_duration = None
+        client = _FakeClient(titles=[title])
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["titles"][0].playtime_minutes is None
+
+
+# ── The name join ─────────────────────────────────────────────────────────────
+# title_stats and trophy_titles carry no shared id — title_id and
+# np_communication_id are two separate Sony namespaces for the same game,
+# confirmed against a real account. They only join by name.
+
+class TestNameJoin:
+    def test_playtime_and_trophies_combine_for_the_same_game(self, monkeypatch):
+        client = _FakeClient(
+            titles=[_title(name="Bloodborne", hours=40)],
+            trophy_titles=[_trophy_title(name="Bloodborne", earned={"bronze": 2, "silver": 0, "gold": 0, "platinum": 0})],
+        )
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert len(result["titles"]) == 1
+        title = result["titles"][0]
+        assert title.playtime_minutes == 2400
+        assert title.trophies_unlocked == 2
+        assert title.np_communication_id == "NPWR00001_00"
+
+    def test_the_join_survives_edition_noise_the_way_igdb_matching_needed_to(self):
+        """Reuses igdb_match.normalise() specifically so this doesn't have to
+        rediscover the same trap Xbox hit matching names to IGDB."""
+        from services.igdb_match import normalise
+        assert normalise("Bloodborne: Game of the Year Edition") == normalise("Bloodborne")
+
+    def test_a_played_title_with_no_trophy_match_still_has_its_playtime(self, monkeypatch):
+        client = _FakeClient(titles=[_title(name="Journey", hours=3)], trophy_titles=[])
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["titles"][0].playtime_minutes == 180
+        assert result["titles"][0].trophies_total is None
+
+    def test_psns_own_trophy_set_listing_joins_to_the_real_game(self, monkeypatch):
+        """
+        Confirmed on a real account: PSN listed "Risk of Rain 2 Trophy Set" as
+        its own trophy_titles entry, separate from "Risk of Rain 2" in
+        title_stats. Left unhandled, the sync produced two library entries —
+        one with playtime and no trophies, one with trophies and no playtime
+        — for a game the user owns once.
+        """
+        client = _FakeClient(
+            titles=[_title(name="Risk of Rain 2", hours=1)],
+            trophy_titles=[_trophy_title(
+                name="Risk of Rain 2 Trophy Set",
+                earned={"bronze": 3, "silver": 2, "gold": 0, "platinum": 0},
+            )],
+        )
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert len(result["titles"]) == 1
+        title = result["titles"][0]
+        assert title.playtime_minutes == 60
+        assert title.trophies_unlocked == 5
+
+
+class TestCoverImageFallback:
+    """
+    IGDB's cover is preferred (via enrichment, when a confident match
+    exists), but a title that never matches would otherwise show no image at
+    all — the same gap Xbox's own display_image already fills for its titles.
+    """
+
+    def test_a_played_titles_own_image_is_captured(self, monkeypatch):
+        client = _FakeClient(titles=[_title(name="Journey", image_url="https://psn.example/journey.jpg")])
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["titles"][0].image_url == "https://psn.example/journey.jpg"
+
+    def test_a_trophy_only_titles_icon_is_captured(self, monkeypatch):
+        client = _FakeClient(
+            titles=[],
+            trophy_titles=[_trophy_title(name="Crimson Desert", title_icon_url="https://psn.example/crimson.jpg")],
+        )
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["titles"][0].image_url == "https://psn.example/crimson.jpg"
+
+    def test_the_collapsed_titles_image_comes_from_the_primary_entry(self, monkeypatch):
+        """When two title_stats entries collapse into one (the Astro Bot
+        case), the image should follow the entry that was actually kept."""
+        real = _title(name="Astro Bot", title_id="1", hours=22, image_url="https://psn.example/real.jpg")
+        demo = _title(name="ASTRO BOT", title_id="2", hours=0, image_url="https://psn.example/demo.jpg")
+        client = _FakeClient(titles=[real, demo], trophy_titles=[_trophy_title(name="Astro Bot")])
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["titles"][0].image_url == "https://psn.example/real.jpg"
+
+
+class TestSameGameListedTwiceByPSN:
+    """
+    Confirmed on a real account: PSN listed "Astro Bot" under two title_stats
+    entries with different title_ids — one at 0 minutes, one at 1323 — and
+    both mapped to the exact same trophy list (55/63, identical). Left
+    unhandled, the sync created two library entries for what was one real
+    game. The signal used here is deliberately narrower than name alone: two
+    entries are only collapsed when they share the same matched trophy list,
+    Sony's own trophy system agreeing they're one game — not when they merely
+    look similarly named, which stays separate the way the Steam merge guard
+    keeps a base game and its Definitive Edition apart.
+    """
+
+    def test_two_title_stats_entries_sharing_one_trophy_list_become_one_title(self, monkeypatch):
+        real = _title(name="Astro Bot", title_id="PPSA21564_00", hours=22)
+        demo = _title(name="ASTRO BOT", title_id="PPSA23687_00", hours=0)
+        shared_trophies = _trophy_title(name="Astro Bot", earned={"bronze": 5, "silver": 0, "gold": 0, "platinum": 0})
+        client = _FakeClient(titles=[real, demo], trophy_titles=[shared_trophies])
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert len(result["titles"]) == 1
+
+    def test_the_higher_playtime_is_kept_not_summed_or_lost(self, monkeypatch):
+        real = _title(name="Astro Bot", title_id="PPSA21564_00", hours=22)
+        demo = _title(name="ASTRO BOT", title_id="PPSA23687_00", hours=0)
+        shared_trophies = _trophy_title(name="Astro Bot")
+        client = _FakeClient(titles=[real, demo], trophy_titles=[shared_trophies])
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["titles"][0].playtime_minutes == 22 * 60
+
+    def test_the_trophy_data_is_applied_once_not_double_counted(self, monkeypatch):
+        real = _title(name="Astro Bot", title_id="PPSA21564_00", hours=22)
+        demo = _title(name="ASTRO BOT", title_id="PPSA23687_00", hours=0)
+        shared_trophies = _trophy_title(name="Astro Bot", earned={"bronze": 2, "silver": 0, "gold": 0, "platinum": 0})
+        client = _FakeClient(titles=[real, demo], trophy_titles=[shared_trophies])
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["titles"][0].trophies_unlocked == 2  # not 4
+
+    def test_the_title_id_of_the_real_played_entry_is_kept_not_the_zero_minute_one(self, monkeypatch):
+        real = _title(name="Astro Bot", title_id="PPSA21564_00", hours=22)
+        demo = _title(name="ASTRO BOT", title_id="PPSA23687_00", hours=0)
+        client = _FakeClient(titles=[real, demo], trophy_titles=[_trophy_title(name="Astro Bot")])
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["titles"][0].title_id == "PPSA21564_00"
+
+    def test_two_titles_with_similar_names_but_no_shared_trophy_list_stay_separate(self, monkeypatch):
+        """
+        Name similarity alone must not trigger a merge — this is the same
+        caution as the Steam base-game-vs-Definitive-Edition guard. Two
+        distinct trophy lists means two real games, whatever the names look
+        like.
+        """
+        a = _title(name="Uncharted 4", title_id="1", hours=10)
+        b = _title(name="Uncharted 4: A Thief's End", title_id="2", hours=5)
+        client = _FakeClient(
+            titles=[a, b],
+            trophy_titles=[
+                _trophy_title(name="Uncharted 4", np_id="NPWR1"),
+                _trophy_title(name="Uncharted 4: A Thief's End", np_id="NPWR2"),
+            ],
+        )
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert len(result["titles"]) == 2
+
+    def test_an_unmatched_title_with_no_trophy_data_is_unaffected(self, monkeypatch):
+        """The common case — one title_stats entry, no collision — must not
+        change behaviour."""
+        client = _FakeClient(titles=[_title(name="Journey", hours=3)], trophy_titles=[])
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert len(result["titles"]) == 1
+        assert result["titles"][0].playtime_minutes == 180
+
+
+    def test_a_trophy_title_with_no_playtime_match_is_still_imported(self, monkeypatch):
+        """
+        Trophy progress with no matching played-title entry is still real
+        evidence of ownership — different pagination order between the two
+        independent lists, or a title that genuinely never reports playtime.
+        """
+        client = _FakeClient(
+            titles=[],
+            trophy_titles=[_trophy_title(name="Crimson Desert", earned={"bronze": 1, "silver": 0, "gold": 0, "platinum": 0})],
+        )
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert len(result["titles"]) == 1
+        assert result["titles"][0].name == "Crimson Desert"
+        assert result["titles"][0].trophies_unlocked == 1
+        assert result["titles"][0].playtime_minutes is None
+
+
+# ── Authentication ────────────────────────────────────────────────────────────
+
+class TestExchangeNpsso:
+    def test_a_working_npsso_returns_identity_and_a_real_expiry(self, monkeypatch):
+        client = _FakeClient(online_id="Sonctka-US", account_id="abc123")
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.exchange_npsso("fake-npsso")
+
+        assert result["online_id"] == "Sonctka-US"
+        assert result["account_id"] == "abc123"
+        assert result["expires_at"] is not None
+
+    def test_a_bad_npsso_raises_a_clear_error_not_a_raw_library_exception(self, monkeypatch):
+        class _BrokenClient(_FakeClient):
+            def trophy_summary(self):
+                raise RuntimeError("401 Unauthorized")
+
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(_BrokenClient()))
+
+        with pytest.raises(psn.PSNAuthenticationError):
+            psn.exchange_npsso("bad-npsso")
+
+    def test_a_sync_time_auth_failure_also_raises_the_domain_error(self, monkeypatch):
+        class _BrokenClient(_FakeClient):
+            def title_stats(self, limit=None):
+                raise RuntimeError("401 Unauthorized")
+
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(_BrokenClient()))
+
+        with pytest.raises(psn.PSNAuthenticationError):
+            psn.fetch_library("expired-npsso")
+
+    def test_the_sync_time_message_explains_why_not_just_that(self, monkeypatch):
+        """
+        By far the most common cause at sync time, not a generic failure — the
+        code expires roughly every 10 days with no silent renewal. Naming that
+        up front means the next occurrence reads as expected, not alarming.
+        """
+        class _BrokenClient(_FakeClient):
+            def title_stats(self, limit=None):
+                raise RuntimeError("401 Unauthorized")
+
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(_BrokenClient()))
+
+        with pytest.raises(psn.PSNAuthenticationError, match="10 days"):
+            psn.fetch_library("expired-npsso")
+
+
+# ── Rate limiting ─────────────────────────────────────────────────────────────
+
+class TestRateLimitHookIsAlwaysInstalled:
+    def test_fetch_library_installs_the_hook_before_any_client_is_built(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(psn.psn_rate_limit, "install_hook", lambda url: calls.append(url))
+        monkeypatch.setattr(psn, "PSNAWP", lambda npsso: _FakePSNAWP(_FakeClient()), raising=False)
+        # _make_client does the real "from psnawp_api import PSNAWP" locally,
+        # so patch the module-level name it resolves through instead.
+        import psnawp_api
+        monkeypatch.setattr(psnawp_api, "PSNAWP", lambda npsso: _FakePSNAWP(_FakeClient()))
+
+        psn.fetch_library("fake-npsso")
+
+        assert calls == [psn.settings.redis_url]

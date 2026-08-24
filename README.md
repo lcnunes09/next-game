@@ -155,7 +155,48 @@ playtime for them.
 
 ---
 
-### 6. Build Your Discover Catalog (Optional)
+### 6. Connect Your PlayStation Account (Optional)
+
+NextGame runs fully on Steam alone. Linking PlayStation brings in the games
+you've played there, with playtime and trophies, alongside your other
+libraries.
+
+Sony offers no app registration for this — unlike Xbox, there's nothing to add
+to `.env`. The credential is an **npsso** value: a session cookie your browser
+already holds once you're signed in to PSN.
+
+1. Sign in at [playstation.com](https://www.playstation.com/) in a browser
+2. Visit [`https://ca.account.sony.com/api/v1/ssocookie`](https://ca.account.sony.com/api/v1/ssocookie)
+   — the page shows raw JSON like `{"npsso":"<64 characters>"}`; copy the value
+3. Go to **Settings → Platforms**, paste it into the PlayStation field, and
+   press **Link**
+
+Then press **Sync** to import your library. Sync is manual only — nothing
+runs on a schedule for PlayStation, so it never touches Sony's servers unless
+you press the button.
+
+**The code expires in about 10 days.** This isn't a bug to work around; PSN
+simply doesn't offer anything longer-lived (confirmed against a real account —
+the ~60 days some library documentation claims did not hold up). When it does,
+sync will fail with a clear message and the same paste field reappears right
+there to reconnect — no need to unlink first.
+
+> This uses an unofficial API — there's no Sony-sanctioned way to do this at
+> all. The library it's built on warns that heavy use carries a real, if
+> unquantified, risk of PSN account restrictions, and recommends a secondary
+> account rather than your primary one. NextGame respects a self-imposed
+> request budget well under what the library itself allows, but the
+> underlying risk is Sony's to decide, not something this app can eliminate.
+
+**What comes across:** playtime and trophies for everything PSNAWP can see.
+Sony's own catalog occasionally lists one game under two separate PSN
+listings — a demo alongside the full release, or a bundle SKU next to the
+game's real trophy list — which can briefly show as two library entries
+before they're recognised as one and folded together.
+
+---
+
+### 7. Build Your Discover Catalog (Optional)
 
 To get game recommendations outside your library:
 
@@ -164,7 +205,7 @@ To get game recommendations outside your library:
 docker compose exec celery celery -A tasks.celery_app call tasks.sync_tasks.ingest_catalog_task
 ```
 
-### 7. Enable AI Explanations (Optional)
+### 8. Enable AI Explanations (Optional)
 
 For personalized AI-powered recommendation explanations:
 
@@ -199,7 +240,8 @@ All configuration is in the `.env` file at the root of the project.
 
 ### Privacy & Data
 
-- **All data stays on your machine** — nothing is sent to external servers except API calls to Steam and IGDB
+- **All data stays on your machine** — nothing is sent to external servers except API calls to Steam, IGDB, and (if you link them) Xbox and PlayStation
+- **PlayStation sync is manual only** — nothing runs on a schedule, so it never contacts Sony's servers unless you press Sync
 - **Single-user only** — designed for your personal use, not multi-user
 - **Your Steam profile must be public** for the initial sync (you can make it private afterwards)
 

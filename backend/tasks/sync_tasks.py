@@ -263,6 +263,94 @@ def sync_xbox_library_task(self, user_id: int = None):
             pass
 
 
+def run_psn_sync(db, account) -> dict:
+    """
+    The actual PSN sync logic, kept separate from the Celery task wrapper so
+    it can be called and tested directly — the `@celery_app.task` decorator
+    becomes a MagicMock under the test stub in conftest.py, which makes the
+    decorated function itself unreachable from a test.
+
+    `account` is an already-resolved PlatformAccount row (or None, meaning no
+    PSN account is linked for whoever the caller looked up).
+    """
+    from datetime import datetime, timezone
+
+    from services import psn, psn_sync, sync_state
+
+    if account is None:
+        return {"skipped": "no_psn_account_linked"}
+    if not account.oauth_token:
+        return {"skipped": "psn_account_has_no_token"}
+
+    now = datetime.now(timezone.utc)
+    if account.sync_started_at is not None and not sync_state.is_stale(account, now):
+        return {"skipped": "sync_already_in_progress"}
+    account.sync_started_at = now
+    db.commit()
+
+    try:
+        snapshot = psn.fetch_library(account.oauth_token)
+        result = psn_sync.import_library(db, account.user, snapshot["titles"])
+        account.last_sync_at = datetime.now(timezone.utc)
+        account.sync_last_error = None
+        return result
+    except psn.PSNAuthenticationError as exc:
+        account.sync_last_error = str(exc)
+        logger.warning("PSN sync: authorisation expired for user %s", account.user_id)
+        return {"error": "auth_expired"}
+    except Exception as exc:  # noqa: BLE001
+        account.sync_last_error = f"PSN sync failed: {exc}"[:500]
+        logger.exception("PSN sync failed for user %s", account.user_id)
+        return {"error": "sync_failed"}
+    finally:
+        account.sync_started_at = None
+        db.commit()
+
+
+@celery_app.task(name="tasks.sync_tasks.sync_psn_library_task", bind=True, max_retries=2)
+def sync_psn_library_task(self, user_id: int = None):
+    """
+    Sync the linked PlayStation library.
+
+    Deliberately absent from celery_app.py's beat_schedule — PSN sync only
+    ever runs when a user explicitly triggers it. Two reasons: the npsso
+    credential expires roughly every 10 days with no silent renewal (measured
+    against a real account, not the ~60 days PSNAWP's own docs claim), so a
+    background schedule would routinely find nothing to do and just accumulate
+    stale-token errors; and there is no rate-limit headroom on a single PSN
+    account to spend on speculative syncs nobody asked for.
+
+    PSNAWP is synchronous, unlike xbox-webapi — no run_async needed here.
+    """
+    from database import SessionLocal
+    from models import PlatformAccount
+    import platforms
+
+    db = SessionLocal()
+    account = None
+    try:
+        query = db.query(PlatformAccount).filter(PlatformAccount.platform == platforms.PLAYSTATION)
+        if user_id is not None:
+            query = query.filter(PlatformAccount.user_id == user_id)
+        account = query.first()
+        return run_psn_sync(db, account)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("PSN sync crashed before it could report a failure")
+        if account is not None:
+            try:
+                account.sync_started_at = None
+                account.sync_last_error = f"PSN sync failed unexpectedly: {exc}"[:500]
+                db.commit()
+            except Exception:
+                db.rollback()
+        return {"error": "unexpected"}
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass
+
+
 IGDB_ENRICH_BATCH = 50  # games per run
 
 

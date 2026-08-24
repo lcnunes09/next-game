@@ -263,6 +263,61 @@ class TestParseIGDBData:
 
 
 @pytest.mark.asyncio
+class TestEnrichGameHeaderImage:
+    """
+    Steam's header is a wide banner; IGDB's cover is a portrait box art —
+    visually different shapes, not interchangeable. Confirmed missing
+    entirely on real Xbox/PlayStation library games that had a confident IGDB
+    match but no cover, because the enrichment path never queried IGDB's
+    cover field at all until this was added.
+    """
+
+    async def test_a_confident_match_fills_in_a_missing_header_image(self, db: Session):
+        from tests.conftest import make_game
+        from api.igdb import enrich_game
+
+        game = make_game(db, steam_appid=None, name="Hollow Knight", igdb_enriched_at=None, header_image=None)
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
+            with patch("api.igdb.search_igdb_candidates", return_value=[{
+                "id": 1234, "name": "Hollow Knight",
+                "cover": {"url": "//images.igdb.com/igdb/image/upload/t_thumb/abc.jpg"},
+            }]):
+                await enrich_game(game, db)
+
+        assert game.header_image == "https://images.igdb.com/igdb/image/upload/t_cover_big/abc.jpg"
+
+    async def test_an_existing_header_image_is_never_replaced(self, db: Session):
+        """The regression this guards against: Steam's banner must survive
+        a re-enrichment pass even when IGDB also has a cover to offer."""
+        from tests.conftest import make_game
+        from api.igdb import enrich_game
+
+        steam_banner = "https://cdn.cloudflare.steamstatic.com/steam/apps/367520/header.jpg"
+        game = make_game(db, steam_appid=367520, name="Hollow Knight", igdb_enriched_at=None, header_image=steam_banner)
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=1234):
+            with patch("api.igdb.fetch_igdb_game", return_value={
+                "id": 1234, "name": "Hollow Knight",
+                "cover": {"url": "//images.igdb.com/igdb/image/upload/t_thumb/different.jpg"},
+            }):
+                await enrich_game(game, db)
+
+        assert game.header_image == steam_banner
+
+    async def test_no_cover_from_igdb_leaves_an_existing_image_alone(self, db: Session):
+        from tests.conftest import make_game
+        from api.igdb import enrich_game
+
+        game = make_game(db, steam_appid=570, name="Dota 2", igdb_enriched_at=None, header_image="https://example.invalid/dota2.jpg")
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=1234):
+            with patch("api.igdb.fetch_igdb_game", return_value={"id": 1234, "name": "Dota 2"}):
+                await enrich_game(game, db)
+
+        assert game.header_image == "https://example.invalid/dota2.jpg"
+
+
 class TestEnrichGame:
     async def test_enriches_game_via_steam_mapping(self, db: Session):
         from tests.conftest import make_game

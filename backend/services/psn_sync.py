@@ -1,0 +1,144 @@
+"""
+Turning a fetched PlayStation library into library entries.
+
+Kept separate from services/psn.py, which only knows how to *read* PSN. This is
+the part that knows about our schema — same split as xbox_sync.py, and the
+same reasoning: one user_game_sources row per title, the existing rollup
+derives the library entry, and compute_auto_status() needs no PSN-specific
+branch. A title with trophy progress but no reported playtime looks exactly
+like an Xbox title with no MinutesPlayed, which the status logic already
+handles.
+"""
+import logging
+from datetime import datetime, timezone
+
+from sqlalchemy.orm import Session
+
+import platforms
+from models import Game, GamePlatformRef, User, UserGame
+from services import library_rollup
+from services.psn import PSNTitle
+
+logger = logging.getLogger(__name__)
+
+
+def _find_game(db: Session, title: PSNTitle) -> Game | None:
+    if not title.title_id:
+        return None
+    ref = (
+        db.query(GamePlatformRef)
+        .filter(
+            GamePlatformRef.platform == platforms.PLAYSTATION,
+            GamePlatformRef.platform_game_id == title.title_id,
+        )
+        .first()
+    )
+    return ref.game if ref else None
+
+
+def upsert_game(db: Session, title: PSNTitle) -> Game:
+    """
+    Find or create the Game behind a PSN title, keyed by its PSN title id.
+
+    Matching to an existing Steam/Xbox game by name is deliberately not
+    attempted here, the same call the Xbox sync made: a wrong name match
+    silently gives a game the wrong metadata. IGDB matching with a confidence
+    score already exists and runs over every unenriched game regardless of
+    platform — nothing PSN-specific needed there.
+
+    A trophy-only title (no title_id, matched by name against trophy data
+    with no corresponding played-titles entry) always creates a new row: there
+    is no id to look an existing one up by, and this only happens for a title
+    this account has no other record of yet.
+    """
+    game = _find_game(db, title)
+    if game is None:
+        game = Game(name=title.name)
+        db.add(game)
+        db.flush()
+        if title.title_id:
+            db.add(GamePlatformRef(
+                game_id=game.id,
+                platform=platforms.PLAYSTATION,
+                platform_game_id=title.title_id,
+            ))
+
+    game.name = title.name or game.name
+    # A gap-fill, never a replacement: IGDB's cover (via enrichment) is
+    # preferred when a confident match exists, but titles that never match —
+    # or haven't been enriched yet — would otherwise show no image at all.
+    if title.image_url and not game.header_image:
+        game.header_image = title.image_url
+    db.flush()
+    return game
+
+
+def upsert_title(db: Session, user: User, title: PSNTitle) -> UserGame:
+    """Record one PSN title as evidence behind a library entry."""
+    game = upsert_game(db, title)
+
+    user_game = (
+        db.query(UserGame)
+        .filter(UserGame.user_id == user.id, UserGame.game_id == game.id)
+        .first()
+    )
+    if user_game is None:
+        user_game = UserGame(user_id=user.id, game_id=game.id)
+        db.add(user_game)
+        db.flush()
+
+    library_rollup.upsert_source(
+        db,
+        user_game,
+        platforms.PLAYSTATION,
+        platform_game_id=title.title_id or None,
+        # None, never 0: a title with trophy progress but no title_stats
+        # match reports no playtime at all, and zero would assert the game
+        # was never touched.
+        playtime_minutes=title.playtime_minutes,
+        last_played=title.last_played,
+        achievements_unlocked=title.trophies_unlocked,
+        achievements_total=title.trophies_total,
+        completion_pct=title.completion_pct,
+        points_earned=title.points_earned,
+        points_total=title.points_total,
+    )
+    library_rollup.recompute(db, user_game)
+    return user_game
+
+
+def import_library(db: Session, user: User, titles: list[PSNTitle]) -> dict:
+    """
+    Import a whole fetched library.
+
+    One failing title must not abandon the rest — same savepoint-per-title
+    approach as the Xbox import, for the same reason: catching the exception
+    alone is not enough, since a failed flush leaves the session unusable for
+    every title after it.
+    """
+    imported = failed = 0
+    with_playtime = with_trophies = 0
+
+    for title in titles:
+        try:
+            with db.begin_nested():
+                upsert_title(db, user, title)
+            imported += 1
+            with_playtime += title.playtime_minutes is not None
+            with_trophies += title.trophies_total is not None
+        except Exception:  # noqa: BLE001
+            failed += 1
+            logger.warning("PSN: skipped %r — import failed", title.name, exc_info=True)
+
+    db.commit()
+    logger.info(
+        "PSN import: %d title(s), %d with playtime, %d with trophies, %d failed",
+        imported, with_playtime, with_trophies, failed,
+    )
+    return {
+        "imported": imported,
+        "with_playtime": with_playtime,
+        "with_trophies": with_trophies,
+        "failed": failed,
+        "synced_at": datetime.now(timezone.utc).isoformat(),
+    }

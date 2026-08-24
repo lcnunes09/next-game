@@ -92,3 +92,7 @@ node_modules/
 # tokens.json grants access to a Microsoft account, and steam_games.json is an
 # export of the owner's library, so the whole folder stays out of git.
 scripts/xbox-spike/
+
+# Phase-00 PlayStation spike — same reasoning. tokens.json grants access to
+# the owner's only PSN account, so nothing here is ever committed.
+scripts/psn-spike/

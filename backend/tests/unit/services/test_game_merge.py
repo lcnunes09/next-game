@@ -311,3 +311,119 @@ def test_the_guard_sees_a_freshly_synced_game(db):
 
     assert db.query(GamePlatformRef).filter_by(game_id=fresh.id).count() == 0
     assert game_merge.conflicts(db, loser=fresh, winner=winner) is not None
+
+
+# ── Combining a same-platform clash instead of discarding it ─────────────────
+#
+# Confirmed on a real account: PSN can list one game's playtime and its
+# trophies as two separate catalog entries — "Devil May Cry 5 Series" (played,
+# no trophies) and its trophy list under the game's real name (trophies, no
+# playtime) — that only converge here, once IGDB matches one of them to a row
+# the other already merged into. The old behaviour discarded whichever half
+# arrived second; it needs to combine them instead, every time this happens
+# again on a future sync.
+
+
+def test_a_same_platform_clash_combines_instead_of_discarding(db):
+    user = make_user(db)
+    catalog = _catalog_game(db)
+    winner_entry = UserGame(user_id=user.id, game_id=catalog.id)
+    db.add(winner_entry)
+    db.flush()
+    library_rollup.upsert_source(db, winner_entry, platforms.XBOX,
+                                 achievements_unlocked=1, achievements_total=55,
+                                 points_earned=15, points_total=1320)
+
+    loser = Game(name="Devil May Cry 5 Series")
+    db.add(loser)
+    db.flush()
+    loser_entry = UserGame(user_id=user.id, game_id=loser.id)
+    db.add(loser_entry)
+    db.flush()
+    library_rollup.upsert_source(db, loser_entry, platforms.XBOX, playtime_minutes=123)
+    db.commit()
+
+    game_merge.merge(db, loser=loser, winner=catalog)
+    db.commit()
+
+    source = db.query(UserGameSource).one()
+    assert source.playtime_minutes == 123
+    assert source.achievements_unlocked == 1
+    assert source.achievements_total == 55
+    assert source.points_earned == 15
+
+
+def test_the_survivor_keeps_its_own_value_when_both_sides_have_one(db):
+    """Gap-filling only — an existing real value must never be overwritten by
+    the losing side's, even when the losing side also has something there."""
+    user = make_user(db)
+    catalog = _catalog_game(db)
+    winner_entry = UserGame(user_id=user.id, game_id=catalog.id)
+    db.add(winner_entry)
+    db.flush()
+    library_rollup.upsert_source(db, winner_entry, platforms.XBOX, playtime_minutes=999)
+
+    loser = Game(name="Duplicate Listing")
+    db.add(loser)
+    db.flush()
+    loser_entry = UserGame(user_id=user.id, game_id=loser.id)
+    db.add(loser_entry)
+    db.flush()
+    library_rollup.upsert_source(db, loser_entry, platforms.XBOX, playtime_minutes=1)
+    db.commit()
+
+    game_merge.merge(db, loser=loser, winner=catalog)
+    db.commit()
+
+    assert db.query(UserGameSource).one().playtime_minutes == 999
+
+
+def test_combining_sources_updates_the_computed_status(db):
+    """A playtime-only entry that gains trophies for the first time on merge
+    must be re-evaluated, not left at whatever status it had before."""
+    user = make_user(db)
+    catalog = _catalog_game(db)
+    winner_entry = UserGame(user_id=user.id, game_id=catalog.id, status="backlog")
+    db.add(winner_entry)
+    db.flush()
+    library_rollup.upsert_source(db, winner_entry, platforms.XBOX,
+                                 achievements_unlocked=55, achievements_total=55,
+                                 completion_pct=100.0,
+                                 points_earned=1320, points_total=1320)
+
+    loser = Game(name="Devil May Cry 5 Series")
+    db.add(loser)
+    db.flush()
+    loser_entry = UserGame(user_id=user.id, game_id=loser.id)
+    db.add(loser_entry)
+    db.flush()
+    library_rollup.upsert_source(db, loser_entry, platforms.XBOX, playtime_minutes=123)
+    db.commit()
+
+    game_merge.merge(db, loser=loser, winner=catalog)
+    db.commit()
+
+    assert db.query(UserGame).one().status == "played"
+
+
+def test_a_locked_status_survives_the_recompute(db):
+    user = make_user(db)
+    catalog = _catalog_game(db)
+    winner_entry = UserGame(user_id=user.id, game_id=catalog.id, status="abandoned", status_locked=True)
+    db.add(winner_entry)
+    db.flush()
+    library_rollup.upsert_source(db, winner_entry, platforms.XBOX, achievements_unlocked=55, achievements_total=55)
+
+    loser = Game(name="Devil May Cry 5 Series")
+    db.add(loser)
+    db.flush()
+    loser_entry = UserGame(user_id=user.id, game_id=loser.id)
+    db.add(loser_entry)
+    db.flush()
+    library_rollup.upsert_source(db, loser_entry, platforms.XBOX, playtime_minutes=123)
+    db.commit()
+
+    game_merge.merge(db, loser=loser, winner=catalog)
+    db.commit()
+
+    assert db.query(UserGame).one().status == "abandoned"
