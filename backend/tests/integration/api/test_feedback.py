@@ -1,3 +1,5 @@
+import platforms
+from services import sync_state
 """
 Integration tests for recommendation feedback endpoints (Phase 0A-v2).
 """
@@ -250,14 +252,14 @@ async def test_give_feedback_creates_user_when_missing(client: AsyncClient, db: 
     """Session bootstrap: POST feedback succeeds once a Game row exists."""
     from models import User
 
-    assert db.query(User).filter(User.steam_id == DEFAULT_STEAM_ID).first() is None
+    assert sync_state.get_by_identity(db, platforms.STEAM, DEFAULT_STEAM_ID) is None
     game = make_game(db, steam_appid=570)
     response = await client.post(
         f"/api/recommendations/feedback",
         json={"game_id": game.id, "feedback_type": "like"},
     )
     assert response.status_code == 200
-    assert db.query(User).filter(User.steam_id == DEFAULT_STEAM_ID).first() is not None
+    assert sync_state.get_by_identity(db, platforms.STEAM, DEFAULT_STEAM_ID) is not None
 
 
 @pytest.mark.asyncio
@@ -275,7 +277,7 @@ async def test_remove_feedback_404_when_no_row_for_user(client: AsyncClient, db:
 async def test_get_feedback_history_empty_before_sync(client: AsyncClient, db: Session):
     from models import User
 
-    assert db.query(User).filter(User.steam_id == DEFAULT_STEAM_ID).first() is None
+    assert sync_state.get_by_identity(db, platforms.STEAM, DEFAULT_STEAM_ID) is None
     response = await client.get(f"/api/recommendations/feedback")
     assert response.status_code == 200
     assert response.json() == []

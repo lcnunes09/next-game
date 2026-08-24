@@ -181,16 +181,16 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
             taste_embedding = embed_text(taste_text)
             logger.info(
                 "User %s taste profile embedded: %d genres, %d themes → 384-dim vector",
-                user.steam_id,
+                user.id,
                 len(top_genres_list),
                 len(top_themes_list),
             )
         except Exception as e:
-            logger.warning("Failed to embed user taste profile for %s: %s", user.steam_id, e)
+            logger.warning("Failed to embed user taste profile for %s: %s", user.id, e)
     
     logger.info(
         "User %s top genres: %s, top themes: %s (from %d played games)",
-        user.steam_id,
+        user.id,
         top_genres_list[:5],  # First 5 only for brevity
         top_themes_list[:5],
         len(played_games),
@@ -463,14 +463,14 @@ def _generate_ranked_recommendations(
     if not seed_ids_list:
         logger.info(
             "No played games for user %s — cannot generate %s recommendations",
-            user.steam_id,
+            user.id,
             context,
         )
         return []
 
     candidate_ids = resolve_candidate_ids(set(seed_ids_list))
     if not candidate_ids:
-        logger.info("No %s candidates for user %s — nothing to recommend", context, user.steam_id)
+        logger.info("No %s candidates for user %s — nothing to recommend", context, user.id)
         return []
 
     weights = get_active_ranking_config(db)
@@ -486,10 +486,10 @@ def _generate_ranked_recommendations(
     if not content_results:
         used_igdb_fallback = True
         logger.warning(
-            "[recommender] ranker_fallback=igdb_rating context=%s steam_id=%s "
+            "[recommender] ranker_fallback=igdb_rating context=%s user=%s "
             "reason=content_model_missing_or_no_overlap seeds=%d candidates=%d",
             context,
-            user.steam_id,
+            user.id,
             len(seed_ids_list),
             len(candidate_ids),
         )
@@ -562,7 +562,7 @@ def _generate_ranked_recommendations(
     logger.info(
         "Generating semantic diversity badges (%s) for user %s: λ=%.2f, has_taste_embedding=%s",
         context,
-        user.steam_id,
+        user.id,
         exploration_preference,
         user_taste_embedding is not None,
     )
@@ -598,7 +598,7 @@ def _generate_ranked_recommendations(
         "Generated %d %s recommendations for %s (ranker=%s, seeds=%d, candidates=%d, learned_ranker=%s, λ=%.2f)",
         len(results),
         context,
-        user.steam_id,
+        user.id,
         ranker,
         len(seed_ids_list),
         len(candidate_ids),
@@ -875,14 +875,14 @@ def retrain_models(db: Session):
                     # Use generic model name for single-user app
                     save_ranker_model(model, feature_names, metrics, str(RANKER_MODEL_PATH))
                     logger.info("Learned ranker trained for user %s: %d examples, %s", 
-                               user.steam_id, len(training_examples), metrics)
+                               user.id, len(training_examples), metrics)
                 else:
-                    logger.warning("Learned ranker training failed for user %s", user.steam_id)
+                    logger.warning("Learned ranker training failed for user %s", user.id)
             else:
                 logger.info("Not enough training data for user %s (%d examples)", 
-                           user.steam_id, len(training_examples))
+                           user.id, len(training_examples))
         except Exception as e:
-            logger.error("Error training ranker for user %s: %s", user.steam_id, e)
+            logger.error("Error training ranker for user %s: %s", user.id, e)
             import traceback
             traceback.print_exc()
 

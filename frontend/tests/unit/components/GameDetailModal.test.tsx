@@ -168,7 +168,7 @@ describe("GameDetailModal", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save" }))
 
     await waitFor(() => {
-      expect(updateUserGame).toHaveBeenCalledWith(570,
+      expect(updateUserGame).toHaveBeenCalledWith(1,
         expect.objectContaining({ status: "playing" })
       )
       expect(onOpenChange).toHaveBeenCalledWith(false)
@@ -202,7 +202,7 @@ describe("GameDetailModal", () => {
     await userEvent.click(screen.getByTitle("Hide from library"))
 
     await waitFor(() => {
-      expect(updateUserGame).toHaveBeenCalledWith(570,
+      expect(updateUserGame).toHaveBeenCalledWith(1,
         expect.objectContaining({ hidden: true })
       )
       expect(onOpenChange).toHaveBeenCalledWith(false)
@@ -217,7 +217,7 @@ describe("GameDetailModal", () => {
     await userEvent.click(screen.getByTitle("Show in library"))
 
     await waitFor(() => {
-      expect(updateUserGame).toHaveBeenCalledWith(570,
+      expect(updateUserGame).toHaveBeenCalledWith(1,
         expect.objectContaining({ hidden: false })
       )
     })

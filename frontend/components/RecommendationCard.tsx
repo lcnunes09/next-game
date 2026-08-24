@@ -61,7 +61,7 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
     setLoadingExplanation(true)
     if (forceRefresh) setExplanation("")
     try {
-      const data = await getExplanation(rec.steam_appid, forceRefresh)
+      const data = await getExplanation(rec.game_id, forceRefresh)
       setExplanation(data.explanation)
     } catch {
       setExplanation("Unable to generate explanation right now.")

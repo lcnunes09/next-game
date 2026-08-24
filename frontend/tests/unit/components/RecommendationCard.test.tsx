@@ -229,7 +229,7 @@ describe("RecommendationCard", () => {
     await user.click(screen.getByText("Regenerate"))
 
     await waitFor(() => {
-      expect(mockGetExplanation).toHaveBeenLastCalledWith(570, true)
+      expect(mockGetExplanation).toHaveBeenLastCalledWith(1, true)
     })
   })
 

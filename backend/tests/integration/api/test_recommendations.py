@@ -11,6 +11,8 @@ from httpx import AsyncClient
 from datetime import datetime, timezone
 
 from models import Recommendation, RecommendationFeedback
+import platforms
+from services import sync_state
 
 from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
 
@@ -40,7 +42,7 @@ class TestGetRecommendations:
     async def test_returns_empty_list_before_first_sync(self, client: AsyncClient, db):
         from models import User
 
-        assert db.query(User).filter(User.steam_id == UNKNOWN_STEAM_ID).first() is None
+        assert sync_state.get_by_identity(db, platforms.STEAM, UNKNOWN_STEAM_ID) is None
         response = await client.get(f"/api/recommendations")
         assert response.status_code == 200
         assert response.json() == []
@@ -87,7 +89,7 @@ class TestDiscoverRecommendations:
     async def test_discover_returns_200_empty_when_no_seeds(self, client: AsyncClient, db):
         from models import User
 
-        assert db.query(User).filter(User.steam_id == UNKNOWN_STEAM_ID).first() is None
+        assert sync_state.get_by_identity(db, platforms.STEAM, UNKNOWN_STEAM_ID) is None
         with patch("recommender.hybrid.generate_discover_recommendations", return_value=[]):
             response = await client.get(f"/api/recommendations/discover")
         assert response.status_code == 200
@@ -169,7 +171,7 @@ class TestExplanation:
         )
         db.commit()
 
-        response = await client.get(f"/api/recommendations/570/explanation")
+        response = await client.get(f"/api/recommendations/game/{game.id}/explanation")
         assert response.status_code == 200
         data = response.json()
         assert "explanation" in data
@@ -177,12 +179,12 @@ class TestExplanation:
 
     async def test_returns_404_when_game_not_in_recs(self, client: AsyncClient, db):
         make_user(db)
-        response = await client.get(f"/api/recommendations/99999/explanation")
+        response = await client.get(f"/api/recommendations/game/999999/explanation")
         assert response.status_code == 404
         assert response.json()["detail"] == "Recommendation not found"
 
-    async def test_returns_404_when_no_recommendation_for_that_appid(self, client: AsyncClient):
-        response = await client.get(f"/api/recommendations/570/explanation")
+    async def test_returns_404_when_no_recommendation_for_that_game(self, client: AsyncClient):
+        response = await client.get(f"/api/recommendations/game/999999/explanation")
         assert response.status_code == 404
         assert response.json()["detail"] == "Recommendation not found"
 
@@ -198,7 +200,7 @@ class TestExplanation:
         with patch("llm.ollama_client.generate_explanation", return_value="Fresh explanation."):
             with patch("services.rag.retrieve_relevant_reviews", return_value=[]):
                 response = await client.get(
-                    f"/api/recommendations/570/explanation?refresh=1"
+                    f"/api/recommendations/game/{game.id}/explanation?refresh=1"
                 )
         assert response.status_code == 200
         assert response.json()["explanation"] != "Old stale explanation."
@@ -212,7 +214,7 @@ class TestExplanation:
 
         with patch("llm.ollama_client.generate_explanation", return_value="AI explanation here."):
             with patch("services.rag.retrieve_relevant_reviews", return_value=[]):
-                response = await client.get(f"/api/recommendations/570/explanation")
+                response = await client.get(f"/api/recommendations/game/{game.id}/explanation")
         assert response.status_code == 200
         assert "explanation" in response.json()
 
@@ -223,7 +225,7 @@ class TestExplanation:
 
         with patch("llm.ollama_client.generate_explanation", side_effect=RuntimeError("LLM down")):
             with patch("services.rag.retrieve_relevant_reviews", side_effect=RuntimeError("RAG down")):
-                response = await client.get(f"/api/recommendations/570/explanation")
+                response = await client.get(f"/api/recommendations/game/{game.id}/explanation")
         assert response.status_code == 200
         data = response.json()
         assert "explanation" in data

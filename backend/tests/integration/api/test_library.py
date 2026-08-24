@@ -1,3 +1,5 @@
+import platforms
+from services import sync_state
 """
 Integration tests for /api/library/* endpoints.
 
@@ -80,12 +82,12 @@ class TestGetLibrary:
         assert "Hidden" in names
 
     async def test_returns_empty_list_before_first_sync(self, client: AsyncClient, db):
-        assert db.query(User).filter(User.steam_id == DEFAULT_STEAM_ID).first() is None
+        assert sync_state.get_by_identity(db, platforms.STEAM, DEFAULT_STEAM_ID) is None
         response = await client.get(f"/api/library")
         assert response.status_code == 200
         assert response.json() == []
         # first contact creates the account behind the session
-        assert db.query(User).filter(User.steam_id == DEFAULT_STEAM_ID).first() is not None
+        assert sync_state.get_by_identity(db, platforms.STEAM, DEFAULT_STEAM_ID) is not None
 
     async def test_pagination_with_limit(self, client: AsyncClient, db):
         user = make_user(db)
@@ -123,13 +125,13 @@ class TestGetUserGame:
         user = make_user(db)
         game = make_game(db, steam_appid=730, name="CS2")
         make_user_game(db, user, game)
-        response = await client.get(f"/api/library/game/730")
+        response = await client.get(f"/api/library/game/{game.id}")
         assert response.status_code == 200
         assert response.json()["game"]["name"] == "CS2"
 
     async def test_returns_404_for_missing_game(self, client: AsyncClient, db):
         make_user(db)
-        response = await client.get(f"/api/library/game/99999")
+        response = await client.get(f"/api/library/game/999999")
         assert response.status_code == 404
 
 
@@ -140,7 +142,7 @@ class TestUpdateUserGame:
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game, status="backlog")
         response = await client.patch(
-            f"/api/library/game/570",
+            f"/api/library/game/{game.id}",
             json={"status": "playing"}
         )
         assert response.status_code == 200
@@ -153,7 +155,7 @@ class TestUpdateUserGame:
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game)
         response = await client.patch(
-            f"/api/library/game/570",
+            f"/api/library/game/{game.id}",
             json={"personal_rating": 8}
         )
         assert response.status_code == 200
@@ -164,7 +166,7 @@ class TestUpdateUserGame:
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game)
         response = await client.patch(
-            f"/api/library/game/570",
+            f"/api/library/game/{game.id}",
             json={"personal_rating": 11}
         )
         assert response.status_code == 422
@@ -174,7 +176,7 @@ class TestUpdateUserGame:
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game)
         response = await client.patch(
-            f"/api/library/game/570",
+            f"/api/library/game/{game.id}",
             json={"personal_rating": 0}
         )
         assert response.status_code == 422
@@ -184,7 +186,7 @@ class TestUpdateUserGame:
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game)
         response = await client.patch(
-            f"/api/library/game/570",
+            f"/api/library/game/{game.id}",
             json={"status": "napping"}
         )
         assert response.status_code == 422
@@ -194,7 +196,7 @@ class TestUpdateUserGame:
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game)
         response = await client.patch(
-            f"/api/library/game/570",
+            f"/api/library/game/{game.id}",
             json={"hidden": True}
         )
         assert response.status_code == 200
@@ -205,7 +207,7 @@ class TestUpdateUserGame:
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game, is_favorite=False)
         response = await client.patch(
-            f"/api/library/game/570",
+            f"/api/library/game/{game.id}",
             json={"is_favorite": True}
         )
         assert response.status_code == 200
@@ -216,7 +218,7 @@ class TestUpdateUserGame:
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game)
         response = await client.patch(
-            f"/api/library/game/570",
+            f"/api/library/game/{game.id}",
             json={"notes": "My personal thoughts on this game."}
         )
         assert response.status_code == 200
@@ -225,7 +227,7 @@ class TestUpdateUserGame:
     async def test_update_game_not_in_library_returns_404(self, client: AsyncClient, db):
         make_user(db)
         response = await client.patch(
-            f"/api/library/game/99999",
+            f"/api/library/game/999999",
             json={"status": "playing"},
         )
         assert response.status_code == 404
@@ -473,7 +475,7 @@ class TestSyncLibraryBackground:
             await _sync_library_bg(UNKNOWN_STEAM_ID)
 
         # Verify no user was created when profile not found
-        user = db.query(User).filter(User.steam_id == UNKNOWN_STEAM_ID).first()
+        user = sync_state.get_by_identity(db, platforms.STEAM, UNKNOWN_STEAM_ID)
         assert user is None
 
     async def test_bg_sync_full_flow_with_mocked_steam(self, db):

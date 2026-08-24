@@ -65,7 +65,6 @@ def client(db_session):
 def test_user(db_session):
     """Create a test user."""
     user = User(
-        steam_id="76561198010384944",
         display_name="Test User",
         avatar_url="https://example.com/avatar.jpg"
     )

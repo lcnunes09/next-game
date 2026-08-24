@@ -173,11 +173,7 @@ async def fetch_achievements(steam_id: str, appid: int) -> dict | None:
 
 
 def upsert_user(db: Session, steam_id: str, profile: dict) -> User:
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        user = User(steam_id=steam_id)
-        db.add(user)
-        db.flush()
+    user = sync_state.user_for_identity(db, platforms.STEAM, steam_id)
 
     user.display_name = profile.get("personaname", "")
     user.avatar_url = profile.get("avatarfull", "")
@@ -200,15 +196,9 @@ def get_or_create_user_for_session(db: Session, steam_id: str) -> User:
     The Next.js proxy only forwards requests for a valid session; the steam_id in the URL
     matches the logged-in account. No external APIs are called.
     """
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if user:
-        return user
-    user = User(steam_id=steam_id)
-    # No display name: the first sync fills it from the Steam profile. Inventing
-    # one here would show a fabricated identity until then.
-    db.add(user)
-    db.flush()
-    sync_state.ensure_account(db, user, platforms.STEAM, steam_id)
+    # No display name is set here: the first sync fills it from the Steam
+    # profile. Inventing one would show a fabricated identity until then.
+    user = sync_state.user_for_identity(db, platforms.STEAM, steam_id)
     db.commit()
     db.refresh(user)
     logger.info("Created minimal User row for session steam_id=%s (pre-sync)", steam_id)

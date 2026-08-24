@@ -71,8 +71,11 @@ def request_recommendations_unknown_user(sync_client: Client, context):
 
 
 @when(parsers.parse('I request an explanation for steam_appid {appid:d} for steam_id "{steam_id}"'))
-def request_explanation(appid, steam_id, sync_client: Client, context):
-    context["response"] = sync_client.get(f"/api/recommendations/{appid}/explanation")
+def request_explanation(appid, steam_id, sync_client: Client, db, context):
+    from models import Game
+    game = db.query(Game).filter(Game.steam_appid == appid).first()
+    game_id = game.id if game else 999999
+    context["response"] = sync_client.get(f"/api/recommendations/game/{game_id}/explanation")
 
 
 # ── Then steps ────────────────────────────────────────────────────────────────

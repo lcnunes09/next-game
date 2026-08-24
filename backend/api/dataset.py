@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, distinct
 
 from database import get_db
-from api.deps import current_steam_id
+from api.deps import current_steam_id, current_user
 from models import User, Game, UserGame, GameReview
 from services.steam_reviews import fetch_reviews, build_training_pair, SteamRateLimitError
 from config import get_settings
@@ -43,8 +43,8 @@ def pull_library_reviews(
     db: Session = Depends(get_db),
     force: bool = False,
     steam_id: str = Depends(current_steam_id),
+    user: User = Depends(current_user),
 ):
-    user = db.query(User).filter(User.steam_id == steam_id).first()
     if not user:
         return {"error": "User not found"}
     if _pull_jobs.get(steam_id, {}).get("status") == "running":

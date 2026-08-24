@@ -9,13 +9,15 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 import platforms
+from services import sync_state
 from models import Game, GamePlatformRef, PlatformAccount, User, UserGame, UserGameSource
 
 
 def _user(db, steam_id="76561198010384944"):
-    user = User(steam_id=steam_id)
+    user = User()
     db.add(user)
     db.flush()
+    sync_state.ensure_account(db, user, platforms.STEAM, steam_id)
     return user
 
 
@@ -138,11 +140,7 @@ def test_same_id_can_belong_to_different_platforms(db):
 
 def test_sync_state_is_per_account(db):
     """A failing Xbox sync must not make the Steam account look broken."""
-    user = _user(db)
-    db.add(PlatformAccount(
-        user_id=user.id, platform=platforms.STEAM,
-        platform_user_id="76561198010384944", sync_last_error=None,
-    ))
+    user = _user(db)   # comes with a Steam account already linked
     db.add(PlatformAccount(
         user_id=user.id, platform=platforms.XBOX,
         platform_user_id="2535414194451553", sync_last_error="token expired",

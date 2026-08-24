@@ -94,7 +94,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     if (!userGame || !game || game.steam_appid == null) return
     setSaving(true)
     try {
-      const updated = await updateUserGame(game.steam_appid, {
+      const updated = await updateUserGame(game.id, {
         status: localStatus,
         personal_rating: localRating || undefined,
         is_favorite: localFavorite,
@@ -110,7 +110,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     if (!userGame || !game || game.steam_appid == null) return
     setSaving(true)
     try {
-      const updated = await updateUserGame(game.steam_appid, {
+      const updated = await updateUserGame(game.id, {
         hidden: !userGame.hidden,
       })
       onUpdate?.(updated)

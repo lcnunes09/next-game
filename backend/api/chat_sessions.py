@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from typing import Optional
 
 from database import get_db
-from api.deps import current_steam_id
+from api.deps import current_user
 from models import User, ChatSession
 
 router = APIRouter()
@@ -33,16 +33,8 @@ class ChatSessionRead(BaseModel):
     updated_at: datetime
 
 
-def _get_user(steam_id: str, db: Session) -> User:
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    return user
-
-
 @router.get("", response_model=list[ChatSessionRead])
-def list_sessions(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
-    user = _get_user(steam_id, db)
+def list_sessions(db: Session = Depends(get_db), user: User = Depends(current_user)):
     sessions = (
         db.query(ChatSession)
         .filter(ChatSession.user_id == user.id)
@@ -66,9 +58,8 @@ def upsert_session(
     session_id: str,
     body: ChatSessionWrite,
     db: Session = Depends(get_db),
-    steam_id: str = Depends(current_steam_id),
+    user: User = Depends(current_user),
 ):
-    user = _get_user(steam_id, db)
 
     session = db.query(ChatSession).filter(
         ChatSession.id == session_id,
@@ -106,8 +97,7 @@ def upsert_session(
 
 
 @router.delete("/{session_id}", status_code=204)
-def delete_session(session_id: str, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
-    user = _get_user(steam_id, db)
+def delete_session(session_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     db.query(ChatSession).filter(
         ChatSession.id == session_id,
         ChatSession.user_id == user.id,

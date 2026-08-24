@@ -34,6 +34,7 @@ def user_exists(steam_id, db, context):
 @given(parsers.parse('the user has a game "{name}" with steam_appid {appid:d}'))
 def user_has_game(name, appid, db, context):
     game = make_game(db, steam_appid=appid, name=name)
+    context["game"] = game
     make_user_game(db, context["user"], game)
     context.setdefault("games", {})[appid] = game
 
@@ -41,6 +42,7 @@ def user_has_game(name, appid, db, context):
 @given(parsers.parse('the user has a game "{name}" with steam_appid {appid:d} that is hidden'))
 def user_has_hidden_game(name, appid, db, context):
     game = make_game(db, steam_appid=appid, name=name)
+    context["game"] = game
     make_user_game(db, context["user"], game, hidden=True)
 
 
@@ -64,7 +66,7 @@ def request_library_with_hidden(steam_id, sync_client: Client, context):
 @when(parsers.parse('I update steam_appid {appid:d} for steam_id "{steam_id}" with status "{status}"'))
 def update_game_status(appid, steam_id, status, sync_client: Client, context):
     context["response"] = sync_client.patch(
-        f"/api/library/game/{appid}",
+        f"/api/library/game/{context['game'].id}",
         json={"status": status}
     )
 
@@ -72,7 +74,7 @@ def update_game_status(appid, steam_id, status, sync_client: Client, context):
 @when(parsers.parse('I update steam_appid {appid:d} for steam_id "{steam_id}" with personal_rating {rating:d}'))
 def update_game_rating(appid, steam_id, rating, sync_client: Client, context):
     context["response"] = sync_client.patch(
-        f"/api/library/game/{appid}",
+        f"/api/library/game/{context['game'].id}",
         json={"personal_rating": rating}
     )
 
