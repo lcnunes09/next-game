@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from config import get_settings
-from api import igdb, hltb, library, recommendations, users, llm_router, stats, chat_sessions, dataset, master_db, catalog, reviews, profile
+from api import platforms as platforms_api, igdb, hltb, library, recommendations, users, llm_router, stats, chat_sessions, dataset, master_db, catalog, reviews, profile
 
 settings = get_settings()
 
@@ -52,6 +52,10 @@ app.include_router(master_db.router, prefix="/api/master-db", tags=["master-db"]
 app.include_router(catalog.router, prefix="/api/catalog", tags=["catalog"], dependencies=[Depends(verify_api_key)])
 app.include_router(reviews.router, prefix="/api/reviews", tags=["reviews"], dependencies=[Depends(verify_api_key)])
 app.include_router(profile.router, prefix="/api/profile", tags=["profile"], dependencies=[Depends(verify_api_key)])
+app.include_router(platforms_api.router, prefix="/api/platforms", tags=["platforms"], dependencies=[Depends(verify_api_key)])
+# The OAuth callback is reached by the user's browser, redirected from Microsoft,
+# so it cannot carry the API key. It verifies a signed state parameter instead.
+app.include_router(platforms_api.public_router, prefix="/api/platforms", tags=["platforms"])
 
 # Internal enrichment endpoints (called by Celery tasks — same secret)
 app.include_router(igdb.router, prefix="/internal/igdb", tags=["internal"], dependencies=[Depends(verify_api_key)])

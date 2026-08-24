@@ -183,6 +183,86 @@ def sync_library_task(self, steam_id: str = None):
             pass
 
 
+@celery_app.task(name="tasks.sync_tasks.sync_xbox_library_task", bind=True, max_retries=2)
+def sync_xbox_library_task(self, user_id: int = None):
+    """
+    Sync the linked Xbox library.
+
+    Xbox is optional and unofficial, so every failure here is contained: the
+    error is recorded on the Xbox account and the task returns. It must never
+    retry into a loop or take Steam down with it.
+    """
+    from datetime import datetime, timezone
+
+    from database import SessionLocal
+    from models import PlatformAccount
+    from services import sync_state, xbox, xbox_sync
+    import platforms
+
+    db = SessionLocal()
+    account = None
+    try:
+        query = db.query(PlatformAccount).filter(PlatformAccount.platform == platforms.XBOX)
+        if user_id is not None:
+            query = query.filter(PlatformAccount.user_id == user_id)
+        account = query.first()
+
+        if account is None:
+            return {"skipped": "no_xbox_account_linked"}
+        if not account.oauth_token:
+            return {"skipped": "xbox_account_has_no_token"}
+
+        now = datetime.now(timezone.utc)
+        if account.sync_started_at is not None and not sync_state.is_stale(account, now):
+            return {"skipped": "sync_already_in_progress"}
+        account.sync_started_at = now
+        db.commit()
+
+        try:
+            snapshot, token, expires_at = run_async(xbox.fetch_library(account.oauth_token))
+            # Microsoft rotates refresh tokens; keeping the stale one would make
+            # the *next* sync fail for no visible reason.
+            account.oauth_token = token
+            account.oauth_expires_at = expires_at
+            if snapshot.get("gamertag"):
+                account.display_name = snapshot["gamertag"]
+            db.commit()
+
+            result = xbox_sync.import_library(db, account.user, snapshot["titles"])
+            account.last_sync_at = datetime.now(timezone.utc)
+            account.sync_last_error = None
+            return result
+        except xbox.XboxAuthExpired as exc:
+            account.sync_last_error = str(exc)
+            logger.warning("Xbox sync: authorisation expired for user %s", account.user_id)
+            return {"error": "auth_expired"}
+        except Exception as exc:  # noqa: BLE001
+            account.sync_last_error = f"Xbox sync failed: {exc}"[:500]
+            logger.exception("Xbox sync failed for user %s", account.user_id)
+            return {"error": "sync_failed"}
+        finally:
+            account.sync_started_at = None
+            db.commit()
+    except Exception as exc:  # noqa: BLE001
+        # Anything that escapes the inner handler — a bug in this task, not in
+        # Xbox. Record it anyway: a sync that vanishes without a trace is worse
+        # than one that reports a fault, because the UI just says "never synced".
+        logger.exception("Xbox sync crashed before it could report a failure")
+        if account is not None:
+            try:
+                account.sync_started_at = None
+                account.sync_last_error = f"Xbox sync failed unexpectedly: {exc}"[:500]
+                db.commit()
+            except Exception:
+                db.rollback()
+        return {"error": "unexpected"}
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass
+
+
 @celery_app.task(name="tasks.sync_tasks.enrich_igdb_task", bind=True, max_retries=3)
 def enrich_igdb_task(self):
     """Enrich unenriched games with IGDB metadata."""
