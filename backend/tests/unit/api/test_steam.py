@@ -82,6 +82,28 @@ class TestUpsertGame:
         assert game.capsule_image is not None
         assert "icon_hash" in game.capsule_image
 
+    def test_creating_a_new_game_writes_a_platform_ref(self, db):
+        """Xbox and PSN sync both record a game_platform_refs row when they
+        create a game; Steam's own upsert_game silently skipped it, so a
+        freshly synced Steam game had a steam_appid but no matching ref —
+        the drift game_merge.py's _platform_ids() has to compensate for."""
+        from models import GamePlatformRef
+
+        steam_game = {"appid": 730, "name": "CS2"}
+        game = upsert_game(db, steam_game)
+
+        ref = db.query(GamePlatformRef).filter_by(platform="steam", platform_game_id="730").one()
+        assert ref.game_id == game.id
+
+    def test_re_upserting_an_existing_game_does_not_duplicate_the_ref(self, db):
+        from models import GamePlatformRef
+
+        steam_game = {"appid": 730, "name": "CS2"}
+        upsert_game(db, steam_game)
+        upsert_game(db, {"appid": 730, "name": "CS2 renamed"})
+
+        assert db.query(GamePlatformRef).filter_by(platform="steam", platform_game_id="730").count() == 1
+
 
 # ── compute_auto_status ───────────────────────────────────────────────────────
 

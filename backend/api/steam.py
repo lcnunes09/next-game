@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from datetime import datetime, timezone
 from typing import Optional
 
-from models import User, Game, UserGame
+from models import User, Game, GamePlatformRef, UserGame
 import platforms
 from services import sync_state
 from services.library_rollup import compute_auto_status, recompute, upsert_source
@@ -208,7 +208,8 @@ def get_or_create_user_for_session(db: Session, steam_id: str) -> User:
 def upsert_game(db: Session, steam_game: dict) -> Game:
     appid = steam_game["appid"]
     game = db.query(Game).filter(Game.steam_appid == appid).first()
-    if not game:
+    is_new = game is None
+    if is_new:
         game = Game(steam_appid=appid)
         db.add(game)
 
@@ -219,6 +220,15 @@ def upsert_game(db: Session, steam_game: dict) -> Game:
             f"{appid}/{steam_game['img_icon_url']}.jpg"
         )
     game.header_image = f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/header.jpg"
+
+    if is_new:
+        db.flush()
+        db.add(GamePlatformRef(
+            game_id=game.id,
+            platform=platforms.STEAM,
+            platform_game_id=str(appid),
+        ))
+
     db.commit()
     db.refresh(game)
     return game
