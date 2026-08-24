@@ -1,0 +1,241 @@
+"""
+Reading a PlayStation library.
+
+Sony offers no consumer OAuth registration at all — unlike Xbox, there is no
+app-registration flow. Access starts from an "npsso" value: a session cookie
+the user copies by hand after signing in to PSN in a browser, exchanged by
+PSNAWP for the real credentials. Unofficial, so every failure here must stay
+non-fatal, exactly like Xbox.
+
+Three findings from the phase-00 spike are baked in below, each confirmed
+against a real account rather than assumed from documentation:
+
+1. `PSNAWP.me()` does not perform the real token exchange — confirmed by
+   inspecting `authenticator.token_response`, which stayed `None` right after
+   it. The exchange is lazy, deferred until the first genuine authenticated
+   call. `trophy_summary()` is used here as that first call: cheapest one
+   that exists, one request, no pagination.
+
+2. `play_duration` comes back as a Python `timedelta`, not the ISO 8601 string
+   ("PT228H56M33S") the platform's own docs describe — PSNAWP parses it
+   already. No string parsing needed.
+
+3. Playtime (`title_stats`) and trophies (`trophy_titles`) carry no shared id
+   — `title_id` and `np_communication_id` are two separate Sony id
+   namespaces for the same game, confirmed against a real account. They only
+   join by name, so IGDB's own normaliser is reused here for that join rather
+   than a fresh simple lowercase comparison — the same trap that first showed
+   up matching Xbox titles to IGDB (trademark symbols, edition suffixes) has
+   no reason not to show up here too.
+
+Every real network call is rate-limited by `psn_rate_limit`, not by PSNAWP's
+own internal limiter — that one resets to zero on every fresh client, and a
+Celery task builds a fresh client on every run.
+"""
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Optional
+
+from config import get_settings
+from services import psn_rate_limit
+from services.igdb_match import normalise
+
+logger = logging.getLogger(__name__)
+settings = get_settings()
+
+#: PSN's own trophy point values — its answer to Xbox gamerscore. Not returned
+#: as a per-title number by the API; trophy_titles() gives tier counts, so the
+#: points are computed from them here.
+TROPHY_POINTS = {"bronze": 15, "silver": 30, "gold": 90, "platinum": 300}
+
+
+class PSNAuthenticationError(RuntimeError):
+    """The npsso is malformed, expired, or otherwise doesn't work."""
+
+
+@dataclass
+class PSNTitle:
+    """One PlayStation title, normalised into the shape user_game_sources expects."""
+
+    title_id: str
+    name: str
+    last_played: Optional[datetime] = None
+    playtime_minutes: Optional[int] = None
+    np_communication_id: Optional[str] = None
+    trophies_unlocked: Optional[int] = None
+    trophies_total: Optional[int] = None
+    points_earned: Optional[int] = None
+    points_total: Optional[int] = None
+    #: PSN's own cover art. A fallback for titles IGDB never confidently
+    #: matches, the same role Xbox's display_image plays for its own titles —
+    #: IGDB's cover is preferred when a match exists, this fills the gap when
+    #: one doesn't.
+    image_url: Optional[str] = None
+
+    @property
+    def completion_pct(self) -> Optional[float]:
+        if not self.trophies_total or self.trophies_unlocked is None:
+            return None
+        return round(self.trophies_unlocked / self.trophies_total * 100, 2)
+
+
+def _make_client(npsso: str):
+    """Every real network call goes through here, so the rate-limit hook is
+    guaranteed installed before any client can make one."""
+    psn_rate_limit.install_hook(settings.redis_url)
+    from psnawp_api import PSNAWP
+
+    return PSNAWP(npsso)
+
+
+def exchange_npsso(npsso: str) -> dict:
+    """
+    Validate an npsso and force the real token exchange.
+
+    Returns identity plus a real expiry timestamp — not the pre-exchange
+    default that `.me()` alone would leave in place — so the account's
+    `oauth_expires_at` reflects when the user will actually need to paste a
+    fresh value in, not a meaningless "now".
+    """
+    psnawp = _make_client(npsso)
+    try:
+        client = psnawp.me()
+        client.trophy_summary()  # forces the exchange; cheapest real call that exists
+    except Exception as exc:  # noqa: BLE001 — any of PSNAWP's several auth exceptions
+        raise PSNAuthenticationError(
+            "That PlayStation code didn't work — it may be malformed, already "
+            "used, or expired. Get a fresh one and try again."
+        ) from exc
+
+    authenticator = getattr(psnawp, "authenticator", None)
+    expires_at = None
+    if authenticator is not None:
+        expiry = getattr(authenticator, "refresh_token_expiration_time", None)
+        if expiry:
+            expires_at = datetime.fromtimestamp(expiry, tz=timezone.utc)
+
+    return {
+        "online_id": getattr(client, "online_id", None),
+        "account_id": getattr(client, "account_id", None),
+        "expires_at": expires_at,
+    }
+
+
+def fetch_library(npsso: str, limit: Optional[int] = None) -> dict:
+    """
+    Every played title with playtime, joined against trophy data by name.
+
+    `limit` exists for tests and manual verification — production calls leave
+    it unset, since a user-triggered sync should see their whole library, not
+    a capped sample the way the spike deliberately did.
+    """
+    psnawp = _make_client(npsso)
+    try:
+        client = psnawp.me()
+        played = list(client.title_stats(limit=limit))
+        trophy_titles = list(client.trophy_titles(limit=limit))
+    except Exception as exc:  # noqa: BLE001
+        # By far the most likely cause at sync time, not just a generic
+        # failure: the code expires roughly every 10 days with no silent
+        # renewal (confirmed against a real account — Sony's own refresh
+        # token lifetime, not PSNAWP's ~60-day documentation). Naming that
+        # up front means the next occurrence reads as expected, not alarming.
+        raise PSNAuthenticationError(
+            "Your PlayStation code has stopped working — most likely it's "
+            "simply expired, which happens roughly every 10 days. Paste a "
+            "fresh one to keep syncing."
+        ) from exc
+
+    trophies_by_name = {normalise(getattr(t, "title_name", "") or ""): t for t in trophy_titles}
+
+    # Sony's own catalog can list what a player considers one game under two
+    # title_stats entries — a demo alongside the full release, most plausibly,
+    # confirmed on a real account: same name apart from case, one at 0
+    # playtime, both mapping to the exact same trophy list. Grouping by which
+    # trophy list a title matches — not by name alone — is the signal: two
+    # entries sharing one trophy list are one game in Sony's own trophy
+    # system, whatever separate title_ids they carry. Two entries merely
+    # sharing a similar *name* stay separate, the same caution the Steam
+    # merge guard uses for a base game vs. its Definitive Edition.
+    groups: dict[int, list] = {}
+    for p in played:
+        match = trophies_by_name.get(normalise(getattr(p, "name", "") or ""))
+        groups.setdefault(id(match) if match is not None else id(p), []).append((p, match))
+
+    def minutes_of(p) -> Optional[int]:
+        duration = getattr(p, "play_duration", None)
+        return round(duration.total_seconds() / 60) if duration is not None else None
+
+    titles = []
+    for group in groups.values():
+        entries = [p for p, _ in group]
+        match = group[0][1]
+
+        # The entry with the most playtime is the real one to identify the
+        # game by; a 0-minute demo entry's own name/id is otherwise noise.
+        primary = max(entries, key=lambda p: minutes_of(p) or -1)
+        all_minutes = [m for m in (minutes_of(p) for p in entries) if m is not None]
+        all_last_played = [lp for lp in (getattr(p, "last_played_date_time", None) for p in entries) if lp]
+
+        title = PSNTitle(
+            title_id=str(getattr(primary, "title_id", "") or ""),
+            name=getattr(primary, "name", "") or "",
+            last_played=max(all_last_played) if all_last_played else None,
+            playtime_minutes=max(all_minutes) if all_minutes else None,
+            image_url=getattr(primary, "image_url", None),
+        )
+        if match is not None:
+            _apply_trophies(title, match)
+        titles.append(title)
+
+    unmatched_trophy_titles = [
+        t for t in trophy_titles if normalise(getattr(t, "title_name", "") or "") not in
+        {normalise(getattr(p, "name", "") or "") for p in played}
+    ]
+    for t in unmatched_trophy_titles:
+        # A game with trophy progress that didn't come back in the played-titles
+        # sample (different pagination order, or genuinely never reports
+        # playtime) is still worth importing — trophies alone are real evidence
+        # of ownership and engagement.
+        title = PSNTitle(
+            title_id="",
+            name=getattr(t, "title_name", "") or "",
+            image_url=getattr(t, "title_icon_url", None),
+        )
+        _apply_trophies(title, t)
+        if title.name:
+            titles.append(title)
+
+    logger.info(
+        "PSN: %d played title(s), %d trophy title(s), %d unmatched trophy title(s) added separately",
+        len(played), len(trophy_titles), len(unmatched_trophy_titles),
+    )
+    return {"titles": titles}
+
+
+def _apply_trophies(title: PSNTitle, trophy_title) -> None:
+    earned = getattr(trophy_title, "earned_trophies", None)
+    defined = getattr(trophy_title, "defined_trophies", None)
+    if earned is None or defined is None:
+        return
+
+    def tally(tiers) -> tuple[int, int]:
+        # `tiers` (earned_trophies/defined_trophies) may be a dataclass-like
+        # object with real attributes or a plain dict — handled with an
+        # explicit isinstance branch rather than `getattr(...) or
+        # tiers.get(...)`, which happens to be correct too (getattr never
+        # matches a dict's keys, so it always falls through to .get() for a
+        # real dict) but relies on that interaction to be obvious on a read.
+        get = tiers.get if isinstance(tiers, dict) else lambda k, d=0: getattr(tiers, k, d)
+        count = 0
+        points = 0
+        for tier, value in TROPHY_POINTS.items():
+            n = get(tier, 0) or 0
+            count += n
+            points += n * value
+        return count, points
+
+    title.trophies_unlocked, title.points_earned = tally(earned)
+    title.trophies_total, title.points_total = tally(defined)
+    title.np_communication_id = getattr(trophy_title, "np_communication_id", None)
