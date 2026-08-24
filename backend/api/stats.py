@@ -8,13 +8,14 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, case, and_, cast, Float, extract
 
 from database import get_db
+from api.deps import current_user
 from models import User, UserGame, Game
 from schemas import LibraryStats, PlayedGameEntry
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-_CACHE_KEY_PREFIX = "stats:v5:"
+_CACHE_KEY_PREFIX = "stats:v6:"  # v6: keyed by user id, not steam id
 _STATS_TTL = 300  # 5 minutes
 
 
@@ -28,18 +29,18 @@ def _get_redis():
         return None
 
 
-def _invalidate(steam_id: str) -> None:
+def _invalidate(user_id: int) -> None:
     rc = _get_redis()
     if rc:
         try:
-            rc.delete(f"{_CACHE_KEY_PREFIX}{steam_id}")
+            rc.delete(f"{_CACHE_KEY_PREFIX}{user_id}")
         except Exception:
             pass
 
 
-@router.get("/{steam_id}", response_model=LibraryStats)
-def get_stats(steam_id: str, db: Session = Depends(get_db)):
-    cache_key = f"{_CACHE_KEY_PREFIX}{steam_id}"
+@router.get("", response_model=LibraryStats)
+def get_stats(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    cache_key = f"{_CACHE_KEY_PREFIX}{user.id}"
     rc = _get_redis()
     if rc:
         try:
@@ -48,10 +49,6 @@ def get_stats(steam_id: str, db: Session = Depends(get_db)):
                 return json.loads(hit)
         except Exception:
             pass
-
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
 
     current_year = date.today().year
 

@@ -7,21 +7,21 @@ from fastapi import APIRouter, Depends, Query, BackgroundTasks
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 from database import get_db
+from api.deps import current_user
 from models import Game, User, UserGame
 from schemas import UserGameRead
-from api.library import get_user_or_404
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-@router.get("/{steam_id}")
+@router.get("")
 def get_catalog(
-    steam_id: str,
     search: str = Query(default="", description="Search query for game name"),
     limit: int = Query(default=50, le=200),
     offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
     """
     Get catalog games (games not in user's library) with pagination and search.
@@ -29,7 +29,6 @@ def get_catalog(
     Note: No response_model to allow flexible structure for catalog games.
     """
     start_time = time.time()
-    user = get_user_or_404(steam_id, db)
     
     # Get all games not in user's library (using select() to avoid SQLAlchemy warning)
     library_game_ids_subquery = (
@@ -115,11 +114,11 @@ def get_catalog(
     return result
 
 
-@router.post("/{steam_id}/enrich/{game_id}")
+@router.post("/enrich/{game_id}")
 async def enrich_catalog_game(
-    steam_id: str,
     game_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
     """
     Trigger enrichment for a catalog game when user opens it.
@@ -127,7 +126,6 @@ async def enrich_catalog_game(
     - Enriches HLTB times if missing
     Runs synchronously and returns immediately after enrichment.
     """
-    user = get_user_or_404(steam_id, db)
     game = db.query(Game).filter(Game.id == game_id).first()
     
     if not game:

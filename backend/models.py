@@ -14,7 +14,10 @@ class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
-    steam_id = Column(String(20), unique=True, nullable=False, index=True)
+    # Not the identity — that is PlatformAccount. Kept because Steam-specific
+    # code (achievements, reviews, store lookups) needs the id, and null for an
+    # account linked only through another platform.
+    steam_id = Column(String(20), unique=True, nullable=True, index=True)
     display_name = Column(String(100))
     avatar_url = Column(String(500))
     profile_url = Column(String(500))
