@@ -236,6 +236,9 @@ class UserProfileUpdate(BaseModel):
     taste_description: Optional[str] = None
     exploration_preference: Optional[float] = None
     taste_recency_emphasis: Optional[float] = None
+    has_gamepass: Optional[bool] = None
+    gamepass_tier: Optional[str] = None  # "console" | "pc" | "ultimate"
+    has_ps_plus: Optional[bool] = None
 
 class UserProfileRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -246,6 +249,9 @@ class UserProfileRead(BaseModel):
     questionnaire_completed_at: Optional[datetime] = None
     exploration_preference: float = 0.5
     taste_recency_emphasis: float = 0.0
+    has_gamepass: bool = False
+    gamepass_tier: Optional[str] = None
+    has_ps_plus: bool = False
     created_at: datetime
     updated_at: datetime
 

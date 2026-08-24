@@ -390,6 +390,10 @@ export interface UserProfile {
   exploration_preference: number
   /** 0–1: blend toward recently played games vs total time/ratings in taste signals */
   taste_recency_emphasis: number
+  has_gamepass: boolean
+  /** "console" | "pc" | "ultimate" — null unless has_gamepass */
+  gamepass_tier: string | null
+  has_ps_plus: boolean
   created_at: string
   updated_at: string
 }
@@ -428,6 +432,9 @@ export const updateProfile = (
     taste_description?: string
     exploration_preference?: number
     taste_recency_emphasis?: number
+    has_gamepass?: boolean
+    gamepass_tier?: string
+    has_ps_plus?: boolean
   }
 ): Promise<UserProfile> =>
   apiFetch(`/api/profile`, {

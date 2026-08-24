@@ -321,6 +321,12 @@ class UserProfile(Base):
     exploration_preference = Column(Float, default=0.5, nullable=False)
     # 0 = taste signals use playtime/implicit only (default); 1 = emphasize recently played games.
     taste_recency_emphasis = Column(Float, default=0.0, nullable=False)
+    # Xbox Game Pass's catalog is generic per tier, not account-specific, so
+    # the tier has to be told to us — unlike PS Plus below, whose catalog
+    # already reflects whatever the linked account's own npsso grants.
+    has_gamepass = Column(Boolean, default=False, nullable=False)
+    gamepass_tier = Column(String(10), nullable=True)  # "console" | "pc" | "ultimate"
+    has_ps_plus = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 

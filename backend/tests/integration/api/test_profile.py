@@ -243,6 +243,38 @@ async def test_patch_taste_recency_emphasis(client: AsyncClient, db: Session):
 
 
 @pytest.mark.asyncio
+async def test_patch_subscription_preferences(client: AsyncClient, db: Session):
+    user = make_user(db)
+    await client.get(f"/api/profile")
+
+    response = await client.patch(
+        f"/api/profile",
+        json={"has_gamepass": True, "gamepass_tier": "ultimate", "has_ps_plus": True},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["has_gamepass"] is True
+    assert data["gamepass_tier"] == "ultimate"
+    assert data["has_ps_plus"] is True
+
+    profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    assert profile.has_gamepass is True
+    assert profile.gamepass_tier == "ultimate"
+    assert profile.has_ps_plus is True
+
+
+@pytest.mark.asyncio
+async def test_patch_invalid_gamepass_tier_is_rejected(client: AsyncClient, db: Session):
+    make_user(db)
+    await client.get(f"/api/profile")
+
+    response = await client.patch(f"/api/profile", json={"gamepass_tier": "premium"})
+
+    assert response.status_code == 400
+    assert "gamepass_tier" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
 async def test_update_profile_invalid_json(client: AsyncClient, db: Session):
     """Test that invalid JSON in questionnaire_responses is rejected."""
     user = make_user(db)
