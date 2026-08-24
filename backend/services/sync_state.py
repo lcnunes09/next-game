@@ -137,6 +137,30 @@ def steam_account(db: Session, steam_id: str) -> Optional[PlatformAccount]:
     return get_by_identity(db, platforms.STEAM, steam_id)
 
 
+def steam_id_for(db: Session, user: User) -> Optional[str]:
+    """The user's Steam id, or None if they have not linked Steam."""
+    account = get_account(db, user.id, platforms.STEAM)
+    return account.platform_user_id if account else None
+
+
+def user_for_identity(db: Session, platform: str, platform_user_id: str) -> User:
+    """
+    Find or create the user behind a platform identity.
+
+    The single place that turns "signed in as X on platform P" into a User row,
+    so no caller has to know that Steam ids once lived on the users table.
+    """
+    account = get_by_identity(db, platform, platform_user_id)
+    if account is not None:
+        return account.user
+
+    user = User()
+    db.add(user)
+    db.flush()
+    ensure_account(db, user, platform, platform_user_id)
+    return user
+
+
 def clear_steam_started(steam_id: str) -> None:
     clear_started(platforms.STEAM, steam_id)
 

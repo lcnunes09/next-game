@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, joinedload
 from typing import Optional
 
 from database import get_db
-from api.deps import current_user, current_steam_id
+from api.deps import current_steam_id, current_user
 import platforms
 from services import sync_state
 from models import User, UserGame, Game
@@ -55,13 +55,13 @@ def get_hidden_games(user: User = Depends(current_user), db: Session = Depends(g
     )
 
 
-@router.get("/game/{steam_appid}", response_model=UserGameRead)
-def get_user_game(steam_appid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+@router.get("/game/{game_id}", response_model=UserGameRead)
+def get_user_game(game_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     ug = (
         db.query(UserGame)
         .options(joinedload(UserGame.game))
         .join(Game)
-        .filter(UserGame.user_id == user.id, Game.steam_appid == steam_appid)
+        .filter(UserGame.user_id == user.id, Game.id == game_id)
         .first()
     )
     if not ug:
@@ -69,9 +69,9 @@ def get_user_game(steam_appid: int, user: User = Depends(current_user), db: Sess
     return ug
 
 
-@router.patch("/game/{steam_appid}", response_model=UserGameRead)
+@router.patch("/game/{game_id}", response_model=UserGameRead)
 def update_user_game(
-    steam_appid: int,
+    game_id: int,
     update: UserGameUpdate,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
@@ -80,7 +80,7 @@ def update_user_game(
         db.query(UserGame)
         .options(joinedload(UserGame.game))
         .join(Game)
-        .filter(UserGame.user_id == user.id, Game.steam_appid == steam_appid)
+        .filter(UserGame.user_id == user.id, Game.id == game_id)
         .first()
     )
     if not ug:
@@ -147,8 +147,7 @@ def recalculate_statuses(user: User = Depends(current_user), db: Session = Depen
 
 
 @router.get("/sync-status")
-def get_sync_status(steam_id: str = Depends(current_steam_id), db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.steam_id == steam_id).first()
+def get_sync_status(steam_id: str = Depends(current_steam_id), db: Session = Depends(get_db), user: User = Depends(current_user)):
     if not user:
         return {"status": "not_started"}
 
@@ -186,12 +185,7 @@ async def trigger_sync(
     force: bool = Query(False, description="Bypass 5-minute cooldown (manual Sync)"),
 ):
     now = datetime.now(timezone.utc)
-    user = db.query(User).filter(User.steam_id == steam_id).with_for_update().first()
-    if user is None:
-        user = User(steam_id=steam_id)
-        db.add(user)
-        db.flush()
-
+    user = sync_state.user_for_identity(db, platforms.STEAM, steam_id)
     account = sync_state.ensure_account(db, user, platforms.STEAM, steam_id)
 
     if account.sync_started_at is not None:

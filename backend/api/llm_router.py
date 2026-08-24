@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from database import get_db
-from api.deps import current_steam_id
+from api.deps import current_steam_id, current_user
 from models import User, UserGame, Game
 from schemas import ChatMessage, ChatResponse
 from llm.ollama_client import chat, mood_search
@@ -11,8 +11,7 @@ router = APIRouter()
 
 
 @router.post("/chat", response_model=ChatResponse)
-def gaming_chat(body: ChatMessage, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
-    user = db.query(User).filter(User.steam_id == steam_id).first()
+def gaming_chat(body: ChatMessage, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id), user: User = Depends(current_user)):
     context_games = None
     if user and body.context_game_ids:
         context_games = (
@@ -34,8 +33,7 @@ def gaming_chat(body: ChatMessage, db: Session = Depends(get_db), steam_id: str 
 
 
 @router.post("/mood", response_model=ChatResponse)
-def mood_game_search(body: ChatMessage, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
-    user = db.query(User).filter(User.steam_id == steam_id).first()
+def mood_game_search(body: ChatMessage, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id), user: User = Depends(current_user)):
     player_profile = None
 
     if user:

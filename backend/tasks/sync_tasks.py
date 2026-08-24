@@ -26,11 +26,16 @@ def resolve_scheduled_steam_id() -> str | None:
     """
     from database import SessionLocal
     from models import User
+    from services import sync_state
+    import platforms
 
     db = SessionLocal()
     try:
         user = db.query(User).order_by(User.id).first()
-        return user.steam_id if user else None
+        if user is None:
+            return None
+        account = sync_state.get_account(db, user.id, platforms.STEAM)
+        return account.platform_user_id if account else None
     finally:
         db.close()
 
@@ -486,14 +491,16 @@ def ingest_catalog_task(self, limit: int = None):
 def refresh_recommendations_task(self, steam_id: str):
     """Generate and save fresh recommendations for a user."""
     from database import SessionLocal
-    from models import User
     from recommender.hybrid import generate_recommendations, save_recommendations
+    from services import sync_state
+    import platforms
 
     db = SessionLocal()
     try:
-        user = db.query(User).filter(User.steam_id == steam_id).first()
-        if not user:
-            return {"error": "User not found"}
+        account = sync_state.get_by_identity(db, platforms.STEAM, steam_id)
+        if account is None:
+            return {"error": "No account linked for that Steam id"}
+        user = account.user
         recs = generate_recommendations(user, db)
         save_recommendations(user, db, recs)
         return {"status": "ok", "count": len(recs)}

@@ -53,37 +53,27 @@ def current_user(
             detail=f"Unknown platform {platform!r}",
         )
 
-    account = sync_state.get_by_identity(db, platform, platform_user_id)
-    if account is not None:
-        return account.user
-
-    # Steam is currently the only way to sign in, so its id doubles as the
-    # legacy users.steam_id. Other platforms get a user with no steam_id.
-    user = None
-    if platform == platforms.STEAM:
-        user = db.query(User).filter(User.steam_id == platform_user_id).first()
-    if user is None:
-        user = User(steam_id=platform_user_id if platform == platforms.STEAM else None)
-        db.add(user)
-        db.flush()
-        logger.info("Created user row for %s:%s on first request", platform, platform_user_id)
-
-    sync_state.ensure_account(db, user, platform, platform_user_id)
+    user = sync_state.user_for_identity(db, platform, platform_user_id)
     db.commit()
     db.refresh(user)
     return user
 
 
-def current_steam_id(user: User = Depends(current_user)) -> str:
+def current_steam_id(
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> str:
     """
     The caller's Steam id, for routes that genuinely talk to Steam.
 
-    Anything that is merely user-scoped should depend on `current_user` and key
-    off user.id instead — that keeps it working for an Xbox-only account.
+    Read from the linked Steam account. Anything merely user-scoped should
+    depend on `current_user` and key off user.id, which keeps working for an
+    account with no Steam profile at all.
     """
-    if not user.steam_id:
+    steam_id = sync_state.steam_id_for(db, user)
+    if not steam_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="This account has no linked Steam profile",
         )
-    return user.steam_id
+    return steam_id

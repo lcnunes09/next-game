@@ -562,14 +562,15 @@ def log_interacted_event(payload: RecommendationInteractedCreate, db: Session = 
         raise HTTPException(status_code=500, detail="Failed to log interacted event")
 
 
-@router.get("/{steam_appid}/explanation")
-def get_explanation(steam_appid: int, refresh: int = 0, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+@router.get("/game/{game_id}/explanation")
+def get_explanation(
+    game_id: int, refresh: int = 0, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     user = get_or_create_user_for_session(db, steam_id)
 
     rec = (
         db.query(Recommendation)
         .options(joinedload(Recommendation.game))
-        .filter(Recommendation.user_id == user.id, Recommendation.steam_appid == steam_appid)
+        .filter(Recommendation.user_id == user.id, Recommendation.game_id == game_id)
         .first()
     )
     if not rec:
@@ -621,7 +622,7 @@ def get_explanation(steam_appid: int, refresh: int = 0, db: Session = Depends(ge
             from services.rag import retrieve_relevant_reviews
             game_reviews = retrieve_relevant_reviews(
                 db=db,
-                steam_appid=steam_appid,
+                steam_appid=rec.steam_appid,
                 top_played=top_played,
                 favorites=fav_rows,
             )
@@ -639,7 +640,7 @@ def get_explanation(steam_appid: int, refresh: int = 0, db: Session = Depends(ge
             rec.explanation_text = f"Based on your library, {rec.name} looks like a strong match for your taste."
             db.commit()
 
-    return {"explanation": rec.explanation_text, "steam_appid": steam_appid}
+    return {"explanation": rec.explanation_text, "steam_appid": rec.steam_appid}
 
 
 # --- Explicit Feedback Endpoints (Phase 0A-v2) ---

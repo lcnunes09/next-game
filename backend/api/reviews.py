@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, joinedload
 
 from database import get_db
-from api.deps import current_steam_id
+from api.deps import current_steam_id, current_user
 from models import User, Game, UserReview
 from schemas import UserReviewCreate, UserReviewUpdate, UserReviewRead
 
@@ -18,11 +18,8 @@ logger = logging.getLogger(__name__)
 
 
 @router.get("", response_model=list[UserReviewRead])
-def get_user_reviews(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+def get_user_reviews(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id), user: User = Depends(current_user)):
     """Get all reviews written by the user."""
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
     
     reviews = (
         db.query(UserReview)
@@ -35,11 +32,8 @@ def get_user_reviews(db: Session = Depends(get_db), steam_id: str = Depends(curr
 
 
 @router.get("/game/{game_id}", response_model=UserReviewRead)
-def get_review_for_game(game_id: int, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+def get_review_for_game(game_id: int, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id), user: User = Depends(current_user)):
     """Get user's review for a specific game."""
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
     
     review = (
         db.query(UserReview)
@@ -54,11 +48,8 @@ def get_review_for_game(game_id: int, db: Session = Depends(get_db), steam_id: s
 
 
 @router.post("", response_model=UserReviewRead)
-def create_review(payload: UserReviewCreate, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+def create_review(payload: UserReviewCreate, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id), user: User = Depends(current_user)):
     """Create a new review for a game."""
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
     
     # Check if game exists
     game = db.query(Game).filter(Game.id == payload.game_id).first()
@@ -99,11 +90,8 @@ def create_review(payload: UserReviewCreate, db: Session = Depends(get_db), stea
 
 
 @router.patch("/game/{game_id}", response_model=UserReviewRead)
-def update_review(game_id: int, payload: UserReviewUpdate, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+def update_review(game_id: int, payload: UserReviewUpdate, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id), user: User = Depends(current_user)):
     """Update an existing review."""
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
     
     review = db.query(UserReview).filter(
         UserReview.user_id == user.id,
@@ -136,11 +124,8 @@ def update_review(game_id: int, payload: UserReviewUpdate, db: Session = Depends
 
 
 @router.delete("/game/{game_id}")
-def delete_review(game_id: int, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+def delete_review(game_id: int, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id), user: User = Depends(current_user)):
     """Delete a review."""
-    user = db.query(User).filter(User.steam_id == steam_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
     
     deleted = db.query(UserReview).filter(
         UserReview.user_id == user.id,
