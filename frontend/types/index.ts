@@ -50,7 +50,7 @@ export interface UserGame {
 export interface Recommendation {
   id: number
   game_id: number  // Foreign key to game
-  steam_appid: number
+  steam_appid: number | null  // null for Xbox/PSN games, which have no Steam appid at all
   name: string | null
   header_image: string | null
   score: number

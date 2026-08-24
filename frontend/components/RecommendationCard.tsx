@@ -51,6 +51,7 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
   const game = rec.game
   const matchPct = scoreToPercent(rec.score)
   const imagePriority = index < PRIORITY_IMAGE_COUNT
+  const steamAppid = rec.steam_appid ?? game?.steam_appid ?? null
 
   async function loadExplanation(forceRefresh = false) {
     if (explanation && !forceRefresh) {
@@ -114,7 +115,7 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
           <div className="flex items-start justify-between gap-2">
             <div>
               <h3 className="font-medium text-text-primary truncate">
-                {rec.name ?? game?.name ?? `App ${rec.steam_appid}`}
+                {rec.name ?? game?.name ?? `Game ${rec.game_id}`}
               </h3>
               {game?.developer && (
                 <p className="text-xs text-text-muted">{game.developer}</p>
@@ -150,16 +151,18 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
                   )}
                 </div>
               )}
-              <a
-                href={`https://store.steampowered.com/app/${rec.steam_appid}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={`View ${rec.name ?? "game"} on Steam`}
-                className="shrink-0 text-text-muted hover:text-purple-400 transition-colors"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <ExternalLink className="h-4 w-4" />
-              </a>
+              {steamAppid != null && (
+                <a
+                  href={`https://store.steampowered.com/app/${steamAppid}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`View ${rec.name ?? "game"} on Steam`}
+                  className="shrink-0 text-text-muted hover:text-purple-400 transition-colors"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <ExternalLink className="h-4 w-4" />
+                </a>
+              )}
             </div>
           </div>
 
