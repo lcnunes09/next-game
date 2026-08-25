@@ -318,7 +318,11 @@ class UserProfile(Base):
     questionnaire_responses = Column(Text, nullable=True)
     taste_description = Column(Text, nullable=True)
     questionnaire_completed_at = Column(DateTime, nullable=True)
-    exploration_preference = Column(Float, default=0.5, nullable=False)
+    # Leans slightly toward diversity by default — a candidate pool this
+    # narrow (backlog-sized, not a full catalog) has little room to trade
+    # relevance for diversity, so starting past dead-center gives MMR
+    # something to work with before the user has told us anything.
+    exploration_preference = Column(Float, default=0.35, nullable=False)
     # 0 = taste signals use playtime/implicit only (default); 1 = emphasize recently played games.
     taste_recency_emphasis = Column(Float, default=0.0, nullable=False)
     # Xbox Game Pass's catalog is generic per tier, not account-specific, so

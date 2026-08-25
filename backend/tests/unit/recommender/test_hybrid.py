@@ -12,7 +12,7 @@ from unittest.mock import patch, MagicMock
 from sqlalchemy.orm import Session
 
 import subscriptions
-from tests.conftest import make_user, make_game, make_user_game
+from tests.conftest import make_user, make_game, make_user_game, make_recommendation_delivered
 from recommender.hybrid import (
     get_seed_game_ids,
     get_candidate_game_ids,
@@ -23,6 +23,9 @@ from recommender.hybrid import (
     save_recommendations,
     retrain_models,
     score_wishlist_discover_games,
+    _repeat_delivery_penalties,
+    _ROTATION_PENALTY_PER_REPEAT,
+    _ROTATION_PENALTY_CAP,
     MIN_PLAYTIME_SEED,
     HIGH_RATING_THRESHOLD,
 )
@@ -238,6 +241,102 @@ class TestGenerateRecommendations:
 
         # Must return exactly 3, not just "at most 3" (we have 10 candidates)
         assert len(results) == 3
+
+    def test_repeatedly_delivered_ignored_game_ranks_below_an_equal_scoring_fresh_one(self, db: Session):
+        """The end-to-end reason _repeat_delivery_penalties exists: two
+        candidates tied on every score component must stop tying once one
+        of them has been shown repeatedly and never liked — otherwise
+        refreshing returns the identical order forever."""
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1)
+        make_user_game(db, user, seed, playtime_minutes=MIN_PLAYTIME_SEED + 30)
+
+        stale = make_game(db, steam_appid=2)
+        fresh = make_game(db, steam_appid=3)
+        make_user_game(db, user, stale, playtime_minutes=0)
+        make_user_game(db, user, fresh, playtime_minutes=0)
+
+        for _ in range(3):
+            make_recommendation_delivered(db, user, stale)
+
+        with (
+            patch(
+                "recommender.hybrid.recommend_content",
+                return_value=[(stale.id, 0.8), (fresh.id, 0.8)],
+            ),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})),
+        ):
+            results = generate_recommendations(user, db, n=2)
+
+        result_ids = [r["game_id"] for r in results]
+        assert result_ids.index(fresh.id) < result_ids.index(stale.id)
+
+
+class TestRepeatDeliveryPenalties:
+    """
+    A small decaying score penalty for games delivered repeatedly across the
+    user's last few batches without a subsequent like — so refreshing feels
+    alive instead of returning the identical list every time.
+    """
+
+    def test_no_deliveries_returns_empty(self, db: Session):
+        user = make_user(db)
+        assert _repeat_delivery_penalties(user.id, db) == {}
+
+    def test_single_delivery_gets_no_penalty(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        make_recommendation_delivered(db, user, game)
+        assert _repeat_delivery_penalties(user.id, db) == {}
+
+    def test_repeated_delivery_across_batches_gets_penalized(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        for _ in range(3):
+            make_recommendation_delivered(db, user, game)
+
+        penalties = _repeat_delivery_penalties(user.id, db)
+        assert penalties[game.id] == pytest.approx(_ROTATION_PENALTY_PER_REPEAT * 2)
+
+    def test_penalty_is_capped(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        for _ in range(50):
+            make_recommendation_delivered(db, user, game)
+
+        penalties = _repeat_delivery_penalties(user.id, db)
+        assert penalties[game.id] == _ROTATION_PENALTY_CAP
+
+    def test_liked_game_is_never_penalized(self, db: Session):
+        from models import RecommendationFeedback
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        for _ in range(5):
+            make_recommendation_delivered(db, user, game)
+        db.add(RecommendationFeedback(user_id=user.id, game_id=game.id, feedback_type="like"))
+        db.commit()
+
+        assert _repeat_delivery_penalties(user.id, db) == {}
+
+    def test_deliveries_outside_lookback_window_are_ignored(self, db: Session):
+        from datetime import datetime, timedelta, timezone
+
+        user = make_user(db)
+        old_game = make_game(db, steam_appid=1)
+        for _ in range(2):
+            old_delivery = make_recommendation_delivered(db, user, old_game)
+            old_delivery.delivered_at = datetime.now(timezone.utc) - timedelta(days=30)
+        db.commit()
+
+        # 5 more recent, distinct batches that don't include old_game — fills
+        # the lookback window entirely with batches that predate old_game's.
+        for i in range(5):
+            filler_game = make_game(db, steam_appid=100 + i)
+            make_recommendation_delivered(db, user, filler_game)
+
+        penalties = _repeat_delivery_penalties(user.id, db)
+        assert old_game.id not in penalties
 
 
 class TestSaveRecommendations:

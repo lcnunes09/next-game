@@ -15,6 +15,7 @@ from config import get_settings
 from models import (
     User, UserGame, Game, Recommendation, RankingConfig, UserProfile,
     RecommendationFeedback, UserWishlist, SubscriptionCatalogEntry,
+    RecommendationDelivered,
 )
 from recommender.content_model import (
     load_content_model,
@@ -512,6 +513,71 @@ def _result_row(
     }
 
 
+_ROTATION_LOOKBACK_BATCHES = 5
+_ROTATION_PENALTY_PER_REPEAT = 0.03
+_ROTATION_PENALTY_CAP = 0.12
+
+
+def _repeat_delivery_penalties(user_id: int, db: Session) -> dict[int, float]:
+    """
+    A small decaying score penalty for games delivered repeatedly across the
+    user's last few batches without a subsequent like — so near-tied
+    candidates rotate across refreshes instead of the ranking looking frozen,
+    as a side effect of delivery history that's already being logged rather
+    than literal randomness undermining trust in the ranking. A like clears
+    the penalty outright: repetition is only a problem when a game keeps
+    being shown and ignored, not when it's genuinely core to the user's taste.
+    """
+    # Grouped rather than SELECT DISTINCT + ORDER BY delivered_at — Postgres
+    # rejects that combination when the order column isn't in the select
+    # list. Ordering by each batch's own most recent delivery is also the
+    # semantically correct "most recent batches" ordering.
+    recent_batch_ids = [
+        row[0] for row in (
+            db.query(
+                RecommendationDelivered.recommendation_batch_id,
+                func.max(RecommendationDelivered.delivered_at).label("last_delivered_at"),
+            )
+            .filter(RecommendationDelivered.user_id == user_id)
+            .group_by(RecommendationDelivered.recommendation_batch_id)
+            .order_by(func.max(RecommendationDelivered.delivered_at).desc())
+            .limit(_ROTATION_LOOKBACK_BATCHES)
+            .all()
+        )
+    ]
+    if not recent_batch_ids:
+        return {}
+
+    liked_game_ids = {
+        row[0] for row in (
+            db.query(RecommendationFeedback.game_id)
+            .filter(
+                RecommendationFeedback.user_id == user_id,
+                RecommendationFeedback.feedback_type == "like",
+                RecommendationFeedback.removed_at.is_(None),
+            )
+            .all()
+        )
+    }
+
+    penalties: dict[int, float] = {}
+    for game_id, delivery_count in (
+        db.query(RecommendationDelivered.game_id, func.count(RecommendationDelivered.id))
+        .filter(
+            RecommendationDelivered.user_id == user_id,
+            RecommendationDelivered.recommendation_batch_id.in_(recent_batch_ids),
+        )
+        .group_by(RecommendationDelivered.game_id)
+        .all()
+    ):
+        if game_id in liked_game_ids or delivery_count <= 1:
+            continue
+        penalties[game_id] = min(
+            _ROTATION_PENALTY_PER_REPEAT * (delivery_count - 1), _ROTATION_PENALTY_CAP
+        )
+    return penalties
+
+
 def _generate_ranked_recommendations(
     user: User,
     db: Session,
@@ -582,23 +648,28 @@ def _generate_ranked_recommendations(
         candidate_games, user_profile_dict, ranker_model, feature_names
     )
 
+    repeat_penalties = _repeat_delivery_penalties(user.id, db)
+
     scored = []
     for game in candidate_games:
         content_score = content_scores.get(game.id, 0.0)
         learned_score = learned_scores.get(game.id, content_score)  # Fallback to content
         novelty_score = 1.0 - (game.popularity_score or 0.5)  # Less popular = more novel
+        hybrid_score = _hybrid_score(weights, using_learned_ranker, content_score, learned_score, novelty_score)
+        hybrid_score = max(0.0, hybrid_score - repeat_penalties.get(game.id, 0.0))
         scored.append((
             game.id,
-            _hybrid_score(weights, using_learned_ranker, content_score, learned_score, novelty_score),
+            hybrid_score,
             content_score,
             learned_score,
         ))
 
     scored.sort(key=lambda x: x[1], reverse=True)
 
-    # λ = exploration_preference (0.0 = pure diversity, 1.0 = pure relevance)
+    # λ = exploration_preference (0.0 = pure diversity, 1.0 = pure relevance).
+    # Matches UserProfile.exploration_preference's own default — see there for why.
     user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
-    exploration_preference = user_profile.exploration_preference if user_profile else 0.5
+    exploration_preference = user_profile.exploration_preference if user_profile else 0.35
 
     mmr_candidates = [
         {
