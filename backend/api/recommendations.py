@@ -641,12 +641,39 @@ def get_explanation(
                 favorites=fav_rows,
             )
 
+            # Which of the player's own games this specific candidate is most
+            # similar to (pairwise, not the averaged taste profile) — grounds
+            # the explanation in the actual reason THIS game was picked,
+            # instead of the same fixed top_played/favorites list every
+            # recommendation's explanation otherwise draws from.
+            most_similar_to = []
+            try:
+                from recommender.hybrid import get_seed_game_ids
+                from recommender.content_model import most_similar_seed_games
+
+                seed_ids = get_seed_game_ids(user, db)
+                similar_pairs = most_similar_seed_games(rec.game_id, seed_ids, top_n=2)
+                if similar_pairs:
+                    similar_ids = [gid for gid, _ in similar_pairs]
+                    rows_by_id = {
+                        g.id: (g, mins) for g, mins in (
+                            db.query(Game, UserGame.playtime_minutes)
+                            .join(UserGame, UserGame.game_id == Game.id)
+                            .filter(UserGame.user_id == user.id, Game.id.in_(similar_ids))
+                            .all()
+                        )
+                    }
+                    most_similar_to = [rows_by_id[gid] for gid, _ in similar_pairs if gid in rows_by_id]
+            except Exception:
+                logger.warning("Could not compute most-similar seed games (non-fatal)", exc_info=True)
+
             explanation = generate_explanation(
                 recommended_game=rec.game,
                 top_played=top_played,
                 favorites=fav_rows,
                 abandoned=abandoned_rows,
                 game_reviews=game_reviews,
+                most_similar_to=most_similar_to,
             )
             rec.explanation_text = explanation
             db.commit()

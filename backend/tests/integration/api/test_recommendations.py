@@ -292,6 +292,71 @@ class TestExplanation:
         assert response.status_code == 200
         assert "explanation" in response.json()
 
+    async def test_explanation_grounds_in_the_most_similar_seed_game(self, client: AsyncClient, db, tmp_path, monkeypatch):
+        """
+        Regression: explanations used to always draw from the same fixed
+        top_played/favorites lists regardless of which game was being
+        explained, so two different recommendations cited the same
+        reference titles. get_explanation must now also pass the specific
+        seed game this candidate is most similar to.
+        """
+        import recommender.content_model as cm
+        from recommender.content_model import train_content_model, save_content_model
+
+        monkeypatch.setattr(cm, "MODEL_DIR", tmp_path)
+        monkeypatch.setattr(cm, "CONTENT_MODEL_PATH", tmp_path / "content_vectorizer.joblib")
+        monkeypatch.setattr(cm, "CONTENT_MATRIX_PATH", tmp_path / "content_matrix.joblib")
+        monkeypatch.setattr(cm, "CONTENT_META_PATH", tmp_path / "content_meta.joblib")
+
+        user = make_user(db)
+        candidate = make_game(
+            db, steam_appid=570, name="Candidate Game",
+            genres=["Action"], themes=["Fantasy"], game_modes=["Single player"],
+        )
+        similar_seed = make_game(
+            db, steam_appid=571, name="Very Similar Seed",
+            genres=["Action"], themes=["Fantasy"], game_modes=["Single player"],
+        )
+        somewhat_similar_seed = make_game(
+            db, steam_appid=572, name="Somewhat Similar Seed",
+            genres=["Action"], themes=["Sci-fi"], game_modes=["Multiplayer"],
+        )
+        # get_explanation asks for the top 2 — a third, least-related seed
+        # confirms it's actually filtering by similarity, not just returning
+        # whatever's available.
+        different_seed = make_game(
+            db, steam_appid=573, name="Unrelated Seed",
+            genres=["Puzzle"], themes=["Comedy"], game_modes=["Multiplayer"],
+        )
+        make_user_game(db, user, similar_seed, playtime_minutes=600)
+        make_user_game(db, user, somewhat_similar_seed, playtime_minutes=600)
+        make_user_game(db, user, different_seed, playtime_minutes=600)
+        _make_recommendation(db, user, candidate)
+
+        games_data = [
+            {"id": g.id, "genres": g.genres, "themes": g.themes, "game_modes": g.game_modes, "developer": None}
+            for g in (candidate, similar_seed, somewhat_similar_seed, different_seed)
+        ]
+        v, m, meta = train_content_model(games_data)
+        save_content_model(v, m, meta)
+
+        captured = {}
+
+        def fake_generate_explanation(**kwargs):
+            # Read attributes now, inside the request's own session — the
+            # game rows are detached by the time this test's own assertions
+            # would otherwise run.
+            captured["most_similar_names"] = [g.name for g, _ in kwargs.get("most_similar_to") or []]
+            return "Explanation"
+
+        with patch("llm.ollama_client.generate_explanation", side_effect=fake_generate_explanation):
+            with patch("services.rag.retrieve_relevant_reviews", return_value=[]):
+                response = await client.get(f"/api/recommendations/game/{candidate.id}/explanation")
+
+        assert response.status_code == 200
+        assert "Very Similar Seed" in captured["most_similar_names"]
+        assert "Unrelated Seed" not in captured["most_similar_names"]
+
     async def test_explanation_fallback_on_llm_error(self, client: AsyncClient, db):
         user = make_user(db)
         game = make_game(db, steam_appid=570, name="Dota 2")

@@ -123,6 +123,41 @@ def recommend_content(
     return results
 
 
+def most_similar_seed_games(
+    candidate_game_internal_id: int,
+    seed_game_internal_ids: list[int],
+    top_n: int = 2,
+) -> list[tuple[int, float]]:
+    """
+    Which specific seed games this one candidate is most like — pairwise
+    similarity against each seed individually, not against the averaged
+    taste profile recommend_content scores against. Used to ground an
+    explanation in the actual reason a game was picked (this game, because
+    of that specific favorite) rather than a fixed reference list repeated
+    for every recommendation.
+    """
+    vectorizer, tfidf_matrix, meta = load_content_model()
+    if vectorizer is None:
+        return []
+
+    game_id_idx = meta["game_id_idx"]
+    if candidate_game_internal_id not in game_id_idx:
+        return []
+    candidate_idx = game_id_idx[candidate_game_internal_id]
+
+    valid_seed_ids = [
+        sid for sid in seed_game_internal_ids
+        if sid in game_id_idx and sid != candidate_game_internal_id
+    ]
+    if not valid_seed_ids:
+        return []
+    seed_indices = [game_id_idx[sid] for sid in valid_seed_ids]
+
+    sims = cosine_similarity(tfidf_matrix[candidate_idx], tfidf_matrix[seed_indices]).flatten()
+    ranked = sorted(zip(valid_seed_ids, sims), key=lambda pair: pair[1], reverse=True)
+    return [(sid, float(sim)) for sid, sim in ranked[:top_n]]
+
+
 def similarity_scores_for_ids(
     liked_game_internal_ids: list[int],
     target_game_ids: list[int],

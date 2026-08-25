@@ -126,6 +126,98 @@ class TestGenerateExplanation:
                 assert "Elden Ring" in prompt
                 assert "rated 7/10" in prompt
 
+    def test_includes_most_similar_to_in_prompt_and_leads_with_it(self) -> None:
+        """The specific reason THIS candidate was picked, as opposed to the
+        general profile — grounds the prompt instead of always drawing from
+        the same fixed top_played/favorites lists for every recommendation."""
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Team Cherry"
+
+        most_similar_game = MagicMock()
+        most_similar_game.name = "Ori and the Blind Forest"
+        most_similar_to = [(most_similar_game, 300)]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Grounded explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], [], [], most_similar_to=most_similar_to)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Most similar to this specific pick: Ori and the Blind Forest (5h)" in prompt
+
+    def test_most_similar_to_suppresses_favorites_and_top_played(self) -> None:
+        """A weaker local model will cite whatever named game is most
+        familiar — favorites included — over the one actually computed as
+        similar to this candidate, reproducing the "every explanation cites
+        the same reference game" bug this grounding exists to fix. Once
+        grounded, the generic lists must not appear in the prompt at all —
+        otherwise the model has something else to latch onto."""
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Team Cherry"
+
+        most_similar_game = MagicMock()
+        most_similar_game.name = "Ori and the Blind Forest"
+        most_similar_to = [(most_similar_game, 300)]
+
+        top_played_game = MagicMock()
+        top_played_game.name = "Celeste"
+        top_played = [(top_played_game, 600)]
+
+        fav_game = MagicMock()
+        fav_game.name = "Beast of Reincarnation"
+        favorites = [fav_game]
+
+        abandoned_game = MagicMock()
+        abandoned_game.name = "Elden Ring"
+        abandoned = [(abandoned_game, 7)]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Grounded explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(
+                    mock_game, top_played, favorites, abandoned,
+                    most_similar_to=most_similar_to,
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Ori and the Blind Forest" in prompt
+        assert "Celeste" not in prompt
+        assert "Beast of Reincarnation" not in prompt
+        assert "Elden Ring" not in prompt
+
+    def test_without_most_similar_to_prompt_has_no_such_line(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Team Cherry"
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], [], [])
+
+        # The profile-line form (with the colon) only appears when data is
+        # present — the rules section mentions the phrase unconditionally,
+        # so this checks the actual line, not just the phrase.
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Most similar to this specific pick:" not in prompt
+
     def test_includes_game_reviews_when_provided(self) -> None:
         mock_game = MagicMock()
         mock_game.name = "Hades"
