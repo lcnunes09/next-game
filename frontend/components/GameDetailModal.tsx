@@ -11,6 +11,7 @@ import { cn, formatPlaytime, formatHltb, formatRating, genreColors } from "@/lib
 import { STATUS_CONFIG } from "@/lib/statuses"
 import type { UserGame, GameStatus } from "@/types"
 import { updateUserGame } from "@/lib/api"
+import { toast } from "sonner"
 
 interface GameDetailModalProps {
   userGame?: UserGame | null  // Optional - for library games
@@ -91,23 +92,30 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   }
 
   async function handleSave() {
-    if (!userGame || !game || game.steam_appid == null) return
+    // Identified by game.id, not steam_appid — Xbox/PlayStation games have
+    // no steam_appid at all and must not be blocked from saving.
+    if (!userGame || !game) return
     setSaving(true)
     try {
       const updated = await updateUserGame(game.id, {
         status: localStatus,
-        personal_rating: localRating || undefined,
+        // 0 means "deselected" in this UI's star picker — sent as an
+        // explicit null so the backend clears the rating, not `undefined`,
+        // which JSON.stringify would drop entirely and never reach it.
+        personal_rating: localRating || null,
         is_favorite: localFavorite,
       })
       onUpdate?.(updated)
       onOpenChange(false)
+    } catch {
+      toast.error("Failed to save changes")
     } finally {
       setSaving(false)
     }
   }
 
   async function toggleHidden() {
-    if (!userGame || !game || game.steam_appid == null) return
+    if (!userGame || !game) return
     setSaving(true)
     try {
       const updated = await updateUserGame(game.id, {
@@ -115,6 +123,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       })
       onUpdate?.(updated)
       onOpenChange(false)
+    } catch {
+      toast.error(userGame.hidden ? "Failed to unhide game" : "Failed to hide game")
     } finally {
       setSaving(false)
     }

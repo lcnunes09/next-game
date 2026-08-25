@@ -176,6 +176,19 @@ describe("GameCard", () => {
       expect(onFavoriteToggle).toHaveBeenCalledWith(updatedGame)
     })
   })
+
+  it("shows an error toast when the favorite toggle fails", async () => {
+    const { updateUserGame } = await import("@/lib/api")
+    ;(updateUserGame as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("network error"))
+    const { toast } = await import("sonner")
+
+    render(<GameCard userGame={makeUserGame()} onFavoriteToggle={vi.fn()} />)
+    await userEvent.click(screen.getByTitle(/Add to favorites/i))
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith("Failed to update favorite")
+    })
+  })
 })
 
 describe("GameCard - Catalog HLTB Enrichment Scenarios", () => {
