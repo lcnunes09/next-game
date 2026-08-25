@@ -60,7 +60,17 @@ export function updateUserGame(
     gameId: number,
   // personal_rating is nullable, not just optional: omitting the key leaves
   // the rating untouched, while an explicit null clears it — 1-10 sets it.
-  data: { status?: string; personal_rating?: number | null; notes?: string; hidden?: boolean; is_favorite?: boolean }
+  // status_locked: omitted or true locks `status` to the given value;
+  // explicit false resets to auto — the server recomputes status itself
+  // rather than trusting whatever `status` is also in the payload.
+  data: {
+    status?: string
+    status_locked?: boolean
+    personal_rating?: number | null
+    notes?: string
+    hidden?: boolean
+    is_favorite?: boolean
+  }
 ): Promise<UserGame> {
   return apiFetch<UserGame>(`/api/library/game/${gameId}`, {
     method: "PATCH",

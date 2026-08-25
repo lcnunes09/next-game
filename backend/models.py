@@ -127,6 +127,10 @@ class UserGame(Base):
     # paused | abandoned (manually set by user — sync will not override)
     status = Column(String(20), default="backlog")
     status_locked = Column(Boolean, default=False)  # True when user manually set status
+    # When status was last explicitly set — lets a merge of two locked rows
+    # for the same game pick whichever side is actually more recent, instead
+    # of always keeping the survivor's. Null for rows never manually set.
+    status_updated_at = Column(DateTime, nullable=True)
     hidden = Column(Boolean, default=False)          # excluded from library view
     is_favorite = Column(Boolean, default=False)
     personal_rating = Column(Integer, nullable=True)  # 1-10

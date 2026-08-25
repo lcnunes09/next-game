@@ -88,11 +88,25 @@ def update_user_game(
     if not ug:
         raise HTTPException(status_code=404, detail="Game not in library")
 
-    if update.status is not None:
+    if update.status_locked is False:
+        # "Reset to auto" — the server recomputes from this row's own
+        # playtime/achievements rather than trusting whatever `status` the
+        # client sent, which could be a stale client-side guess.
+        ug.status = compute_auto_status(
+            ug.playtime_minutes or 0,
+            ug.achievement_count or 0,
+            ug.achievement_unlocked or 0,
+            float(ug.achievement_score or 0.0),
+            has_last_played_signal=ug.last_played is not None,
+        )
+        ug.status_locked = False
+        ug.status_updated_at = datetime.now(timezone.utc)
+    elif update.status is not None:
         if update.status not in VALID_STATUSES:
             raise HTTPException(status_code=422, detail=f"status must be one of {VALID_STATUSES}")
         ug.status = update.status
         ug.status_locked = True  # user explicitly set — protect from auto-overwrite
+        ug.status_updated_at = datetime.now(timezone.utc)
 
     # Distinguishes "field omitted" (leave alone) from "field explicitly
     # null" (clear the rating) — an `is not None` check alone can't express

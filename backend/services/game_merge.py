@@ -186,6 +186,36 @@ def _merge_library_entries(db: Session, loser: Game, winner: Game) -> None:
         if losing_entry.status_locked and not surviving.status_locked:
             surviving.status = losing_entry.status
             surviving.status_locked = True
+            surviving.status_updated_at = losing_entry.status_updated_at
+        elif losing_entry.status_locked and surviving.status_locked and losing_entry.status != surviving.status:
+            # Both sides were set by hand, to different statuses — a
+            # duplicate-platform-entry case (e.g. paused on one platform's
+            # row while another platform's row for the same title is
+            # separately locked). Neither can just be assumed stale; take
+            # whichever was actually set more recently. A missing timestamp
+            # never outranks a real one, and if neither has one, the
+            # survivor keeps what it already had rather than picking blind.
+            if losing_entry.status_updated_at and (
+                surviving.status_updated_at is None
+                or losing_entry.status_updated_at > surviving.status_updated_at
+            ):
+                logger.info(
+                    "Merge status conflict for user %s, game %s: loser's %r (%s) "
+                    "is more recent than survivor's %r (%s) — taking loser's",
+                    losing_entry.user_id, winner.id,
+                    losing_entry.status, losing_entry.status_updated_at,
+                    surviving.status, surviving.status_updated_at,
+                )
+                surviving.status = losing_entry.status
+                surviving.status_updated_at = losing_entry.status_updated_at
+            else:
+                logger.info(
+                    "Merge status conflict for user %s, game %s: keeping survivor's "
+                    "%r (%s) over loser's %r (%s)",
+                    losing_entry.user_id, winner.id,
+                    surviving.status, surviving.status_updated_at,
+                    losing_entry.status, losing_entry.status_updated_at,
+                )
         surviving.is_favorite = surviving.is_favorite or losing_entry.is_favorite
         surviving.personal_rating = surviving.personal_rating or losing_entry.personal_rating
         surviving.notes = surviving.notes or losing_entry.notes

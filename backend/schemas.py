@@ -56,6 +56,13 @@ VALID_STATUSES = {"backlog", "playing", "played", "paused", "abandoned"}
 
 class UserGameUpdate(BaseModel):
     status: Optional[str] = None
+    # Only meaningful alongside `status`. Omitted or True: lock status to the
+    # given value (the existing "user set this by hand" behavior). Explicit
+    # False: release the lock and let the server recompute status from
+    # playtime/achievements — `status` in the same request is ignored in
+    # that case, since "reset to auto" means the server decides, not the
+    # client's possibly-stale guess.
+    status_locked: Optional[bool] = None
     personal_rating: Optional[int] = None
     notes: Optional[str] = None
     hidden: Optional[bool] = None
