@@ -578,7 +578,7 @@ class TestEnrichAllGames:
         game1 = make_game(db, steam_appid=570, name="Dota 2", igdb_enriched_at=None)
         game2 = make_game(db, steam_appid=730, name="CS2", igdb_enriched_at=None)
         
-        async def mock_enrich(game, db):
+        async def mock_enrich(game, db, **kwargs):
             # First game succeeds, second fails
             if game.steam_appid == 570:
                 game.igdb_id = 1234

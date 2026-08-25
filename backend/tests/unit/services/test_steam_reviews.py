@@ -12,7 +12,13 @@ import respx
 import httpx
 from unittest.mock import AsyncMock, patch
 
+from services import steam_reviews
+from services.rate_limiter import Lane
 from services.steam_reviews import build_training_pair, SteamRateLimitError, fetch_reviews
+
+# The shared rate limiter's default is neutralized suite-wide by
+# tests/conftest.py's `_no_real_rate_limit_wait` — TestRateLimiting below
+# overrides that locally to observe the real acquire/penalize calls.
 
 
 # ── build_training_pair ───────────────────────────────────────────────────────
@@ -201,3 +207,40 @@ class TestFetchReviews:
             )
             results = await fetch_reviews(570)
         assert results == []
+
+
+@pytest.mark.asyncio
+class TestRateLimiting:
+    """
+    store.steampowered.com serves both reviews and storesearch/SteamSpy tag
+    lookups (via game_features.py) — they must share one budget, not race
+    two independent throttles against the same real host.
+    """
+
+    async def test_acquires_the_steam_store_bucket_before_each_page(self, monkeypatch):
+        acquire_mock = AsyncMock(return_value=None)
+        monkeypatch.setattr(steam_reviews, "acquire_async", acquire_mock)
+        with respx.mock:
+            respx.get("https://store.steampowered.com/appreviews/570").mock(
+                return_value=httpx.Response(200, json=REVIEWS_RESPONSE)
+            )
+            await fetch_reviews(570, num=10, lane=Lane.INTERACTIVE)
+
+        acquire_mock.assert_awaited_once()
+        args, kwargs = acquire_mock.call_args
+        assert args[1] == "steam_store"
+        assert kwargs["lane"] is Lane.INTERACTIVE
+
+    async def test_a_429_penalizes_the_steam_store_bucket(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(steam_reviews, "penalize", lambda *a, **k: calls.append((a, k)))
+        with respx.mock:
+            respx.get("https://store.steampowered.com/appreviews/570").mock(
+                return_value=httpx.Response(429)
+            )
+            with pytest.raises(SteamRateLimitError):
+                await fetch_reviews(570)
+
+        assert len(calls) == 1
+        args, kwargs = calls[0]
+        assert args[1] == "steam_store"

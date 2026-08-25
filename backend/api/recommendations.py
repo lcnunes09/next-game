@@ -184,9 +184,13 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
     recs = generate_discover_recommendations(user, db, n=limit)
     rec_game_ids = [r["game_id"] for r in recs]
 
-    # Lazy-load Steam tags for recommended games (non-fatal)
+    # Lazy-load Steam tags for recommended games (non-fatal). timeout=0: this
+    # runs inline in a page load, so a caller waiting on a drained bucket
+    # would add real latency here — skip immediately instead and let the
+    # background batch (or opening the game itself) catch it later.
     try:
         from services.game_features import enrich_game_features
+        from services.rate_limiter import RateLimitTimeout
         games_no_tags = db.query(Game).filter(
             Game.id.in_(rec_game_ids),
             Game.steam_appid.isnot(None),
@@ -196,7 +200,9 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
             logger.info("Lazy-loading Steam tags for %d discover recommendations", len(games_no_tags))
             for g in games_no_tags:
                 try:
-                    enrich_game_features(g, db)
+                    enrich_game_features(g, db, timeout=0)
+                except RateLimitTimeout:
+                    break
                 except Exception:
                     pass
     except Exception:
@@ -574,6 +580,7 @@ def _refresh_bg(steam_id: str) -> None:
     import asyncio
     from database import SessionLocal
     from models import Game
+    from services.rate_limiter import RateLimitTimeout
 
     _refreshing.add(steam_id)
     db = SessionLocal()
@@ -589,6 +596,8 @@ def _refresh_bg(steam_id: str) -> None:
                 for game in unenriched:
                     try:
                         asyncio.run(enrich_game(game, db))
+                    except RateLimitTimeout:
+                        break
                     except Exception:
                         pass
             except Exception:
@@ -620,6 +629,8 @@ def _refresh_bg(steam_id: str) -> None:
                     for g in rec_games[:20]:
                         try:
                             asyncio.run(enrich_game_hltb(g, db))
+                        except RateLimitTimeout:
+                            break
                         except Exception:
                             pass
             except Exception:
@@ -637,6 +648,8 @@ def _refresh_bg(steam_id: str) -> None:
                     for g in rec_games_no_tags:
                         try:
                             enrich_game_features(g, db)
+                        except RateLimitTimeout:
+                            break
                         except Exception:
                             pass
             except Exception:

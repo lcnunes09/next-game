@@ -104,12 +104,14 @@ def pull_status(steam_id: str = Depends(current_steam_id)):
     return _pull_jobs.get(steam_id, {"status": "idle"})
 
 
-_INTER_GAME_DELAY = 0.8   # seconds between games to avoid Steam rate-limiting
-_RATE_LIMIT_BACKOFF = 30  # seconds to wait when Steam returns 429
+#: Backoff applied to the whole steam_store bucket after a 429 — every
+#: process sharing that bucket backs off together, not just this job.
+_RATE_LIMIT_PENALTY_SECONDS = 30
 
 
 def _pull_library_bg(steam_id: str, games: list[tuple[int, str, object]]):
     from database import SessionLocal
+    from services.rate_limiter import penalize, RateLimitTimeout
     db = SessionLocal()
     job = _pull_jobs[steam_id]
     job["log"] = []        # per-game results
@@ -120,8 +122,6 @@ def _pull_library_bg(steam_id: str, games: list[tuple[int, str, object]]):
                 job["status"] = "cancelled"
                 logger.info("Pull cancelled for %s after %d/%d games", steam_id, job["done"], job["total"])
                 return
-            if i > 0:
-                import time; time.sleep(_INTER_GAME_DELAY)
             try:
                 reviews = asyncio.run(fetch_reviews(appid, num=25))
                 saved = _save_reviews(db, appid, name, reviews, "library", game)
@@ -133,10 +133,17 @@ def _pull_library_bg(steam_id: str, games: list[tuple[int, str, object]]):
                 else:
                     job["log"].append({"appid": appid, "name": name, "status": "ok", "count": saved})
                 job["done"] += 1
+            except RateLimitTimeout:
+                # Budget exhausted, not just this game — every remaining
+                # game would wait on the same drained bucket. Stop cleanly;
+                # a re-run picks up the games still missing reviews.
+                logger.info("Library review pull stopping early — rate limit budget exhausted "
+                            "(%d/%d processed)", job["done"], job["total"])
+                job["status"] = "cancelled"
+                return
             except SteamRateLimitError as exc:
-                short = str(exc)
-                logger.warning("Steam rate-limit hit for %s (%s) — backing off %ds", name, appid, _RATE_LIMIT_BACKOFF)
-                import time; time.sleep(_RATE_LIMIT_BACKOFF)
+                logger.warning("Steam rate-limit hit for %s (%s) — penalizing the shared bucket", name, appid)
+                penalize(settings.redis_url, "steam_store", _RATE_LIMIT_PENALTY_SECONDS)
                 db.rollback()
                 job["log"].append({"appid": appid, "name": name, "status": "error", "count": 0, "reason": "rate-limited by Steam (will retry next pull)"})
                 job["errors"] += 1
@@ -190,6 +197,7 @@ def _expand_bg(limit: int):
     Falls back to a curated Steam top-sellers list if IGDB is unavailable.
     """
     from database import SessionLocal
+    from services.rate_limiter import RateLimitTimeout
     db = SessionLocal()
     try:
         # Games already in our DB (don't re-pull)
@@ -212,6 +220,11 @@ def _expand_bg(limit: int):
                     game = db.query(Game).filter(Game.steam_appid == appid).first()
                     _save_reviews(db, appid, name, reviews, "expanded", game)
                 _expand_job["done"] += 1
+            except RateLimitTimeout:
+                logger.info("Expand dataset job stopping early — rate limit budget exhausted "
+                            "(%d/%d processed)", _expand_job["done"], _expand_job["total"])
+                _expand_job["status"] = "done"
+                return
             except Exception as exc:
                 logger.warning("Expand pull failed for %s: %s", name, exc)
                 db.rollback()  # reset session after any failure

@@ -16,7 +16,9 @@ from services.igdb_match import cover_image_url
 
 logger = logging.getLogger(__name__)
 
-# IGDB rate limit: 4 requests/sec — we throttle between batches
+# IGDB rate limit: 4 requests/sec — enforced by services.rate_limiter at the
+# igdb_query() chokepoint itself, shared with every other IGDB caller in the
+# app, so batches here no longer need their own inter-batch delay.
 BATCH_SIZE = 500
 STEAM_EXTERNAL_CATEGORY = 1  # IGDB external_games category for Steam
 
@@ -263,10 +265,6 @@ async def ingest_catalog(db: Session, limit: Optional[int] = None) -> int:
         if len(batch) < batch_limit:
             break
 
-        # Throttle: IGDB allows 4 req/s
-        import asyncio
-        await asyncio.sleep(0.3)
-
     logger.info("Catalog ingestion finished: %d games processed (limit=%d)", total, max_games)
     return total
 
@@ -369,11 +367,7 @@ async def ingest_master_database(db: Session, redis_client) -> int:
             "Master DB batch %d/%d complete: %d games added (total: %d)",
             batch_num + 1, TOTAL_BATCHES, batch_count, total_ingested
         )
-        
-        # Throttle: IGDB allows 4 req/s
-        import asyncio
-        await asyncio.sleep(0.3)
-    
+
     # Mark complete
     redis_client.setex("master_db_progress", 86400, "complete")  # 24 hours
     redis_client.delete("master_db_last_batch")

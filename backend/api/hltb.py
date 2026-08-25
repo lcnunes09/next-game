@@ -8,12 +8,16 @@ from datetime import datetime, timezone
 
 from database import get_db
 from models import Game
+from config import get_settings
+from services.rate_limiter import acquire_async, Lane, RateLimitTimeout
 
 router = APIRouter()
+settings = get_settings()
 
 
-async def fetch_hltb_times(game_name: str) -> dict:
+async def fetch_hltb_times(game_name: str, *, lane: Lane = Lane.BACKGROUND) -> dict:
     """Search HLTB by name, return main/extra/completionist hours or None."""
+    await acquire_async(settings.redis_url, "hltb", lane=lane)
     try:
         from howlongtobeatpy import HowLongToBeat
         results = await HowLongToBeat().async_search(game_name)
@@ -31,8 +35,8 @@ async def fetch_hltb_times(game_name: str) -> dict:
         return {}
 
 
-async def enrich_game_hltb(game: Game, db: Session) -> bool:
-    times = await fetch_hltb_times(game.name)
+async def enrich_game_hltb(game: Game, db: Session, *, lane: Lane = Lane.BACKGROUND) -> bool:
+    times = await fetch_hltb_times(game.name, lane=lane)
     if times:
         game.hltb_main = times.get("hltb_main")
         game.hltb_extra = times.get("hltb_extra")
@@ -62,6 +66,9 @@ async def enrich_all_hltb(db: Session = Depends(get_db)):
     games = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).limit(30).all()
     results = []
     for game in games:
-        success = await enrich_game_hltb(game, db)
+        try:
+            success = await enrich_game_hltb(game, db, lane=Lane.BACKGROUND)
+        except RateLimitTimeout:
+            break
         results.append({"appid": game.steam_appid, "success": success})
     return {"enriched": len(results), "results": results}

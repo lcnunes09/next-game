@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from tests.conftest import make_game
 from services import game_features
+from services.rate_limiter import Lane, RateLimitTimeout
 from services.game_features import (
     calculate_popularity_score,
     calculate_sentiment_score,
@@ -19,42 +20,63 @@ from services.game_features import (
 )
 
 
-@pytest.fixture(autouse=True)
-def _no_real_throttle_delay(monkeypatch):
-    """Every test below exercises request-building/parsing, not the
-    rate-limit timing itself (see TestThrottle) — without this, ~15 tests
-    each waiting out _MIN_REQUEST_INTERVAL_SECONDS would make this file
-    alone take 15+ real seconds."""
-    monkeypatch.setattr(game_features, "_MIN_REQUEST_INTERVAL_SECONDS", 0.0)
+class TestRateLimitBuckets:
+    """
+    extract_steam_tags and resolve_steam_appid_by_name share a host
+    (store.steampowered.com serves both storesearch and, via SteamSpy,
+    tag data) and must draw from the buckets that host's real limiter
+    guards — not from two independently-throttled, uncoordinated call
+    sites like before this module existed.
+    """
 
+    def test_extract_steam_tags_acquires_the_steamspy_bucket(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(game_features, "acquire", lambda *a, **k: calls.append((a, k)))
+        with respx.mock:
+            respx.get("https://steamspy.com/api.php").mock(
+                return_value=httpx.Response(200, json={"tags": {"Roguelike": 10}})
+            )
+            extract_steam_tags(1245620, lane=Lane.INTERACTIVE)
 
-class TestThrottle:
-    """_throttle is shared by both extract_steam_tags and
-    resolve_steam_appid_by_name specifically so no caller can forget to
-    rate-limit itself — a batch job that skips it is exactly how an IP gets
-    rate-limited or blocked by Steam/SteamSpy."""
+        assert len(calls) == 1
+        args, kwargs = calls[0]
+        assert args[1] == "steamspy"
+        assert kwargs["lane"] is Lane.INTERACTIVE
 
-    def test_waits_out_the_remaining_interval(self, monkeypatch):
-        monkeypatch.setattr(game_features, "_MIN_REQUEST_INTERVAL_SECONDS", 1.0)
-        monkeypatch.setattr(game_features, "_last_request_at", 100.0)
-        monkeypatch.setattr(game_features.time, "monotonic", lambda: 100.4)
-        slept = []
-        monkeypatch.setattr(game_features.time, "sleep", lambda s: slept.append(s))
+    def test_resolve_steam_appid_by_name_acquires_the_steam_store_bucket(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(game_features, "acquire", lambda *a, **k: calls.append((a, k)))
+        with respx.mock:
+            respx.get("https://store.steampowered.com/api/storesearch").mock(
+                return_value=httpx.Response(200, json={"items": []})
+            )
+            resolve_steam_appid_by_name("Some Game", lane=Lane.INTERACTIVE)
 
-        game_features._throttle()
+        assert len(calls) == 1
+        args, kwargs = calls[0]
+        assert args[1] == "steam_store"
+        assert kwargs["lane"] is Lane.INTERACTIVE
 
-        assert slept == [pytest.approx(0.6)]
+    def test_extract_steam_tags_reraises_rate_limit_timeout_instead_of_swallowing_it(self, monkeypatch):
+        """
+        A timeout must NOT be treated the same as "asked SteamSpy, got
+        nothing" — enrich_game_features stamps `[]` on that outcome, which
+        would permanently mark a merely-rate-limited game as checked.
+        """
+        def _raise(*a, **k):
+            raise RateLimitTimeout("no budget")
+        monkeypatch.setattr(game_features, "acquire", _raise)
 
-    def test_does_not_wait_when_interval_already_elapsed(self, monkeypatch):
-        monkeypatch.setattr(game_features, "_MIN_REQUEST_INTERVAL_SECONDS", 1.0)
-        monkeypatch.setattr(game_features, "_last_request_at", 100.0)
-        monkeypatch.setattr(game_features.time, "monotonic", lambda: 102.0)
-        slept = []
-        monkeypatch.setattr(game_features.time, "sleep", lambda s: slept.append(s))
+        with pytest.raises(RateLimitTimeout):
+            extract_steam_tags(1245620)
 
-        game_features._throttle()
+    def test_resolve_steam_appid_by_name_reraises_rate_limit_timeout(self, monkeypatch):
+        def _raise(*a, **k):
+            raise RateLimitTimeout("no budget")
+        monkeypatch.setattr(game_features, "acquire", _raise)
 
-        assert slept == []
+        with pytest.raises(RateLimitTimeout):
+            resolve_steam_appid_by_name("Some Game")
 
 
 class TestExtractSteamTags:
@@ -350,6 +372,26 @@ class TestEnrichGameFeatures:
             )
             enrich_game_features(game, db)
         assert game.steam_tags == []
+
+    def test_rate_limit_timeout_leaves_steam_tags_null_instead_of_stamping_failure(
+        self, db: Session, monkeypatch
+    ):
+        """
+        A RateLimitTimeout means "didn't even get to ask", not "asked and
+        got nothing" — it must not be indistinguishable from the genuine
+        no-data case above, or a merely-rate-limited game would be stamped
+        [] and never retried.
+        """
+        game = make_game(db, steam_appid=1245620, name="Elden Ring")
+
+        def _raise(*a, **k):
+            raise RateLimitTimeout("no budget")
+        monkeypatch.setattr(game_features, "acquire", _raise)
+
+        with pytest.raises(RateLimitTimeout):
+            enrich_game_features(game, db)
+
+        assert game.steam_tags is None
 
     def test_does_not_refetch_when_tags_already_present(self, db: Session):
         game = make_game(db, steam_appid=1245620, name="Elden Ring", steam_tags=["Existing"])

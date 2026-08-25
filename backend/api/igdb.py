@@ -15,6 +15,7 @@ import logging
 
 from models import Game
 from services import game_merge, igdb_match
+from services.rate_limiter import acquire_async, Lane, RateLimitTimeout
 
 logger = logging.getLogger(__name__)
 from config import get_settings
@@ -49,8 +50,16 @@ async def get_igdb_token() -> str:
     return _token_cache["token"]
 
 
-async def igdb_query(endpoint: str, query: str) -> list[dict]:
+async def igdb_query(endpoint: str, query: str, *, lane: Lane = Lane.BACKGROUND) -> list[dict]:
+    """
+    The single function every real IGDB HTTP call passes through — confirmed
+    from every call site in this module and `igdb_catalog.py`. Throttling
+    here, not at each higher-level caller, means one `acquire_async` covers
+    all of them regardless of how many IGDB requests a caller's own logic
+    turns out to make.
+    """
     token = await get_igdb_token()
+    await acquire_async(settings.redis_url, "igdb", lane=lane)
     headers = {
         "Client-ID": settings.igdb_client_id,
         "Authorization": f"Bearer {token}",
@@ -67,18 +76,19 @@ async def igdb_query(endpoint: str, query: str) -> list[dict]:
         return []
 
 
-async def find_igdb_id_by_steam(steam_appid: int) -> Optional[int]:
+async def find_igdb_id_by_steam(steam_appid: int, *, lane: Lane = Lane.BACKGROUND) -> Optional[int]:
     """Look up IGDB game ID via Steam external_games mapping."""
     results = await igdb_query(
         "external_games",
         f"fields game,uid,category; where uid = \"{steam_appid}\" & category = 1; limit 1;",
+        lane=lane,
     )
     if results:
         return results[0].get("game")
     return None
 
 
-async def fetch_igdb_game(igdb_id: int) -> Optional[dict]:
+async def fetch_igdb_game(igdb_id: int, *, lane: Lane = Lane.BACKGROUND) -> Optional[dict]:
     results = await igdb_query(
         "games",
         f"""
@@ -100,11 +110,12 @@ async def fetch_igdb_game(igdb_id: int) -> Optional[dict]:
         where id = {igdb_id};
         limit 1;
         """,
+        lane=lane,
     )
     return results[0] if results else None
 
 
-async def search_igdb_candidates(name: str, limit: int = 8) -> list[dict]:
+async def search_igdb_candidates(name: str, limit: int = 8, *, lane: Lane = Lane.BACKGROUND) -> list[dict]:
     escaped = igdb_match.search_term(name)
     results = await igdb_query(
         "games",
@@ -127,6 +138,7 @@ async def search_igdb_candidates(name: str, limit: int = 8) -> list[dict]:
           age_ratings.rating;
         limit {limit};
         """,
+        lane=lane,
     )
     return results or []
 
@@ -177,7 +189,7 @@ def parse_igdb_data(igdb_data: dict) -> dict:
     }
 
 
-async def enrich_game(game: Game, db: Session) -> bool:
+async def enrich_game(game: Game, db: Session, *, lane: Lane = Lane.BACKGROUND) -> bool:
     """
     Fetch IGDB data for a game and save it. Returns True when matched.
 
@@ -186,20 +198,25 @@ async def enrich_game(game: Game, db: Session) -> bool:
     refused. An unmatched game keeps the metadata it already has, which for an
     Xbox title means the genres Xbox itself supplied: coarser than IGDB's, but
     correct, and enough to keep it out of the catalog cleanup.
+
+    Raises `RateLimitTimeout` (does not catch it) when no IGDB budget frees
+    up in time — callers that loop over many games should catch it and stop
+    the loop rather than counting it as a per-game failure, since every
+    remaining game would fail identically.
     """
     igdb_data = None
     confidence = 0.0
     method = "none"
 
     if game.steam_appid:
-        igdb_id = await find_igdb_id_by_steam(game.steam_appid)
+        igdb_id = await find_igdb_id_by_steam(game.steam_appid, lane=lane)
         if igdb_id:
-            igdb_data = await fetch_igdb_game(igdb_id)
+            igdb_data = await fetch_igdb_game(igdb_id, lane=lane)
             if igdb_data:
                 confidence, method = 1.0, "steam_appid"
 
     if igdb_data is None:
-        candidates = await search_igdb_candidates(game.name)
+        candidates = await search_igdb_candidates(game.name, lane=lane)
         igdb_data, confidence, method = igdb_match.best_match(
             game.name, candidates, release_year=game.release_year
         )
@@ -288,6 +305,11 @@ async def enrich_all_games(db: Session = Depends(get_db)):
     games = db.query(Game).filter(Game.igdb_enriched_at.is_(None)).limit(50).all()
     results = []
     for game in games:
-        success = await enrich_game(game, db)
+        try:
+            success = await enrich_game(game, db, lane=Lane.BACKGROUND)
+        except RateLimitTimeout:
+            logger.info("IGDB /enrich-all stopping early — rate limit budget exhausted (%d/%d processed)",
+                        len(results), len(games))
+            break
         results.append({"appid": game.steam_appid, "success": success})
     return {"enriched": len(results), "results": results}

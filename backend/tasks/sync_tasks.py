@@ -41,14 +41,24 @@ def resolve_scheduled_steam_id() -> str | None:
 
 
 def run_async(coro):
-    """Run an async coroutine from a sync Celery task."""
+    """
+    Run an async coroutine from a sync Celery task.
+
+    The event-loop lookup and the actual run must not share one try/except:
+    catching bare RuntimeError around `run_until_complete(coro)` also catches
+    any RuntimeError the coroutine itself raises (e.g. RateLimitTimeout,
+    which subclasses it) — and by the time that happens, `coro` has already
+    started running, so retrying it via `asyncio.run(coro)` fails with
+    "cannot reuse already awaited coroutine", masking whatever error the
+    coroutine actually raised.
+    """
     try:
         loop = asyncio.get_event_loop()
-        if loop.is_closed():
-            raise RuntimeError
-        return loop.run_until_complete(coro)
     except RuntimeError:
+        loop = None
+    if loop is None or loop.is_closed():
         return asyncio.run(coro)
+    return loop.run_until_complete(coro)
 
 
 @celery_app.task(name="tasks.sync_tasks.sync_library_task", bind=True, max_retries=3)
@@ -369,6 +379,7 @@ def enrich_pending_games(db, batch_size: int = IGDB_ENRICH_BATCH) -> dict:
 
     from models import Game, UserGame
     from api.igdb import enrich_game
+    from services.rate_limiter import RateLimitTimeout
 
     # Every game awaiting enrichment, not only the Steam ones. The old filter
     # meant an Xbox title could never be enriched at all.
@@ -383,11 +394,20 @@ def enrich_pending_games(db, batch_size: int = IGDB_ENRICH_BATCH) -> dict:
 
     enriched = 0
     failed = 0
+    processed = 0
     for game in games:
         name = game.name
         try:
             if run_async(enrich_game(game, db)):
                 enriched += 1
+            processed += 1
+        except RateLimitTimeout:
+            # Budget exhausted, not just this game — every remaining game
+            # would fail identically. Stop cleanly; the next scheduled run
+            # picks up where this one left off.
+            logger.info("IGDB enrichment stopping early — rate limit budget exhausted (%d/%d processed)",
+                        processed, len(games))
+            break
         except Exception:
             # A failed flush poisons the session. Without this rollback every
             # remaining game raises PendingRollbackError, and one bad row costs
@@ -395,9 +415,10 @@ def enrich_pending_games(db, batch_size: int = IGDB_ENRICH_BATCH) -> dict:
             # while this task ran every hour.
             db.rollback()
             failed += 1
+            processed += 1
             logger.exception("IGDB enrichment failed for %r", name)
 
-    return {"processed": len(games), "enriched": enriched, "failed": failed}
+    return {"processed": processed, "enriched": enriched, "failed": failed}
 
 
 @celery_app.task(name="tasks.sync_tasks.enrich_igdb_task", bind=True, max_retries=3)
@@ -423,11 +444,13 @@ def enrich_steam_features_task(self):
     Enrich games with Steam tags, popularity score, and review sentiment.
     Prioritizes library games, then expands to catalog games. Rate limiting
     to SteamSpy/Steam's storefront search lives inside enrich_game_features
-    itself (game_features._throttle), so this loop doesn't need its own.
+    itself (services.rate_limiter), shared across every process — this loop
+    doesn't need its own, only a place to stop once the budget runs out.
     """
     from database import SessionLocal
     from models import Game, User, UserGame
     from services.game_features import enrich_game_features
+    from services.rate_limiter import RateLimitTimeout
 
     db = SessionLocal()
     try:
@@ -465,14 +488,18 @@ def enrich_steam_features_task(self):
         for game in games_to_enrich:
             try:
                 # Rate limiting to SteamSpy/Steam's storefront search lives
-                # inside enrich_game_features itself (game_features._throttle)
+                # inside enrich_game_features itself (services.rate_limiter)
                 # — every caller gets it automatically, not just this loop.
                 enrich_game_features(game, db)
                 enriched_count += 1
+            except RateLimitTimeout:
+                logger.info("Steam features enrichment stopping early — rate limit budget exhausted "
+                            "(%d/%d processed)", enriched_count, len(games_to_enrich))
+                break
             except Exception as e:
                 logger.warning("Failed to enrich features for %s (appid %s): %s", game.name, game.steam_appid, e)
                 db.rollback()
-        
+
         return {"enriched": enriched_count, "library": len(library_games), "catalog": len(games_to_enrich) - len(library_games)}
     except Exception as exc:
         raise self.retry(exc=exc, countdown=300)  # Retry after 5 minutes
@@ -490,7 +517,6 @@ def embed_game_metadata_task(self):
     from database import SessionLocal
     from models import Game, UserGame, Recommendation
     from services.game_embeddings import enrich_game_embedding
-    import time
 
     db = SessionLocal()
     try:
@@ -531,8 +557,7 @@ def embed_game_metadata_task(self):
                     game.name,
                     game.steam_appid,
                 )
-            time.sleep(0.1)  # Rate limit to avoid overwhelming the embedding service
-        
+
         return {
             "embedded": success_count,
             "insufficient_data": insufficient_data_count,
@@ -556,6 +581,7 @@ def enrich_reviews_task(self):
     from models import Game, GameReview
     from sqlalchemy import func
     from services.steam_reviews import fetch_reviews, SteamRateLimitError
+    from services.rate_limiter import RateLimitTimeout
     from api.dataset import _save_reviews
 
     db = SessionLocal()
@@ -582,9 +608,17 @@ def enrich_reviews_task(self):
                 if reviews:
                     saved = _save_reviews(db, game.steam_appid, game.name, reviews, "expanded", game)
                     enriched += saved
-                time.sleep(0.8)
+            except RateLimitTimeout:
+                # Budget exhausted, not just this game — steam_store is
+                # shared with storesearch/SteamSpy lookups too, so every
+                # remaining game here would wait on the same drained bucket.
+                logger.info("Review enrichment stopping early — rate limit budget exhausted")
+                break
             except SteamRateLimitError:
-                time.sleep(30)
+                # fetch_reviews already penalized the shared steam_store
+                # bucket on the 429 — every process backs off from that,
+                # no separate sleep needed here.
+                pass
             except Exception:
                 db.rollback()
         if enriched > 0:
@@ -602,14 +636,16 @@ def enrich_reviews_task(self):
 def enrich_hltb_task(self, batch_size: int = 100):
     """
     Enrich unenriched games with HowLongToBeat times. Default batch: 100 games.
-    
-    Uses rate limiting (1 game every 2 seconds) to avoid blocking the backend.
+
+    Rate limiting to howlongtobeat.com lives in the shared limiter
+    (services.rate_limiter), enforced at the hltb bucket — shared across
+    every process, not just this task's own pacing.
     Updates progress in Redis for real-time UI tracking.
     """
-    import time
     from database import SessionLocal
     from models import Game
     from api.hltb import enrich_game_hltb
+    from services.rate_limiter import RateLimitTimeout
     from celery import current_app
 
     db = SessionLocal()
@@ -634,18 +670,17 @@ def enrich_hltb_task(self, batch_size: int = 100):
             try:
                 success = run_async(enrich_game_hltb(game, db))
                 results.append({"appid": game.steam_appid, "success": success})
-                
+
                 # Update progress
                 redis_client.setex(
                     progress_key,
                     3600,
                     f"{idx}:{total_unenriched}:{self.request.id}"
                 )
-                
-                # Rate limit: 1 game every 2 seconds to avoid blocking backend
-                if idx < len(games):
-                    time.sleep(2)
-                    
+            except RateLimitTimeout:
+                logger.info("HLTB enrichment stopping early — rate limit budget exhausted (%d/%d processed)",
+                            len(results), len(games))
+                break
             except Exception:
                 results.append({"appid": game.steam_appid, "success": False})
         
