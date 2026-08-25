@@ -883,12 +883,15 @@ def retrain_models(db: Session):
                 "disliked_developers": disliked_developers,
             }
             
-            # Build training examples
-            training_examples = []
-            
+            # Build training examples. Kept as (ug, features, label) rather
+            # than the final {"features", "label"} dicts so a cold-start
+            # account (see the weak-negative fallback below) can look back at
+            # playtime after the fact without a second query.
+            labeled_games: list[tuple[UserGame, dict, int]] = []
+
             # Create feedback lookup for quick access
             feedback_lookup = {fb.game_id: fb.feedback_type for fb in feedbacks}
-            
+
             for ug in user_games:
                 game = ug.game
                 if not game:
@@ -941,9 +944,43 @@ def retrain_models(db: Session):
                     label = 0
                 else:
                     continue  # Skip ambiguous cases
-                
-                training_examples.append({"features": features, "label": label})
-            
+
+                labeled_games.append((ug, features, label))
+
+            # Cold start: an account with no dislikes, no abandons, and no
+            # low ratings produces zero negative examples above, and
+            # train_logistic_ranker refuses single-class data outright — the
+            # ranker never trains, and every recommendation silently falls
+            # back to raw content similarity forever, with no way for a new
+            # account to ever get a personalized ranking. Stand in with the
+            # account's own weakest real signal — its bottom-quartile-
+            # playtime played games — until genuine negative signal exists.
+            # This only ever fires when there are zero natural negatives, so
+            # a single real dislike/abandon/low rating/questionnaire answer
+            # reverts to natural labeling on the next retrain.
+            if not any(label == 0 for _, _, label in labeled_games):
+                played_positive_indices = sorted(
+                    (
+                        i for i, (ug, _, label) in enumerate(labeled_games)
+                        if label == 1 and ug.playtime_minutes > 0
+                    ),
+                    key=lambda i: labeled_games[i][0].playtime_minutes,
+                )
+                weak_negative_count = len(played_positive_indices) // 4
+                if weak_negative_count >= 2:
+                    for i in played_positive_indices[:weak_negative_count]:
+                        ug, features, _ = labeled_games[i]
+                        labeled_games[i] = (ug, features, 0)
+                    logger.info(
+                        "User %s has no negative training signal — using %d "
+                        "bottom-playtime played games as weak negatives so the "
+                        "ranker can train (a real dislike, abandon, low rating, "
+                        "or the questionnaire replaces this on the next retrain)",
+                        user.id, weak_negative_count,
+                    )
+
+            training_examples = [{"features": f, "label": l} for _, f, l in labeled_games]
+
             if len(training_examples) >= 4:
                 model, feature_names, metrics = train_logistic_ranker(training_examples)
                 if model:

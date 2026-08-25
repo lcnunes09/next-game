@@ -308,8 +308,9 @@ describe("RecommendationCard", () => {
         })}
       />
     )
-    const progresses = screen.getAllByTestId("progress")
-    expect(progresses.some((el) => el.getAttribute("data-value") === "72")).toBe(true)
+    // No progress bar for Strength — deliberately less prominent than Taste
+    // fit, which is the only score that actually drives ranking.
+    expect(screen.getByText("Strength 72%")).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "About strength score" }))
 
@@ -318,6 +319,14 @@ describe("RecommendationCard", () => {
     expect(screen.getByText("+2")).toBeInTheDocument()
     expect(screen.getByText("Critique signal:")).toBeInTheDocument()
     expect(screen.getByText("-1")).toBeInTheDocument()
+  })
+
+  it("discloses that Strength does not affect ranking", async () => {
+    render(<RecommendationCard rec={makeRec({ strength_score: 72 })} />)
+
+    await user.click(screen.getByRole("button", { name: "About strength score" }))
+
+    expect(await screen.findByText(/does not affect ranking or order/i)).toBeInTheDocument()
   })
 
   describe("Feedback - Like/Dislike", () => {

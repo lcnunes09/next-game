@@ -287,15 +287,20 @@ export function DiscoverCard({
             </div>
           )}
 
-          {/* Strength row */}
+          {/* Strength — informational only, deliberately smaller than Taste
+              fit above and with no progress bar: it plays no part in why
+              this card is ranked where it is. */}
           {!hideTasteMetrics && item.strength_score !== null && item.strength_score !== undefined && (
-            <div className="flex items-center gap-1.5 text-xs">
-              <Star className="h-3 w-3 text-amber-400 shrink-0" />
-              <span className="text-text-muted">Strength</span>
+            <div className="flex items-center gap-1 text-[11px] text-text-muted">
+              <Star className="h-3 w-3 text-amber-400/70 shrink-0" />
+              <span>Strength {Math.round(item.strength_score)}%</span>
               <InfoTooltip>
                 <p className="font-medium text-amber-400 mb-1">Strength Score</p>
-                <p className="italic text-text-muted mb-2">&quot;How confident are we this is good?&quot;</p>
-                <p className="mb-2">This is an <strong>uncalibrated</strong> score showing how confident the system is about this recommendation based on multiple factors.</p>
+                <p className="italic text-text-muted mb-2">&quot;How good is this game generally?&quot;</p>
+                <p className="mb-2">
+                  An <strong>uncalibrated</strong> quality estimate — rating, popularity, and how well its length
+                  fits your play habits. <strong>It does not affect ranking or order</strong> — Taste fit does.
+                </p>
                 {item.strength_factors && Object.keys(item.strength_factors).length > 0 && (
                   <>
                     <p className="text-[10px] text-text-muted mb-1">Contributing factors:</p>
@@ -314,12 +319,7 @@ export function DiscoverCard({
                     </ul>
                   </>
                 )}
-                <p className="mt-2 text-amber-400/90 text-[10px] border-t border-bg-border pt-1.5">
-                  <strong>Note:</strong> This will become a calibrated confidence score once the system learns from your play outcomes.
-                </p>
               </InfoTooltip>
-              <Progress value={item.strength_score} color="amber" className="flex-1 max-w-[80px]" aria-label={`Strength: ${Math.round(item.strength_score)}%`} />
-              <span className="font-medium text-amber-300">{Math.round(item.strength_score)}%</span>
             </div>
           )}
 

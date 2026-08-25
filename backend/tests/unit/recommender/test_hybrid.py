@@ -189,8 +189,15 @@ class TestGenerateRecommendations:
         make_user_game(db, user, seed_game, playtime_minutes=MIN_PLAYTIME_SEED + 30)
         make_user_game(db, user, backlog_game, playtime_minutes=0)
 
-        # Patch recommend_content to return empty (simulates no trained model)
-        with patch("recommender.hybrid.recommend_content", return_value=[]):
+        # Patch recommend_content to return empty (simulates no trained
+        # content model) and load_ranker_model to return None (simulates no
+        # trained learned ranker — explicit, not just "whatever happens to be
+        # on disk," since a real dev-container run can leave a real model
+        # file behind and change this test's expected fallback score).
+        with (
+            patch("recommender.hybrid.recommend_content", return_value=[]),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})),
+        ):
             results = generate_recommendations(user, db)
 
         assert len(results) == 1
@@ -377,6 +384,106 @@ class TestRetrainModels:
             retrain_models(db)
 
 
+class TestColdStartWeakNegatives:
+    """
+    An account with no dislikes, no abandons, and no low ratings produces
+    zero negative training examples — train_logistic_ranker refuses
+    single-class data outright, so the ranker never trains and every
+    recommendation silently falls back to raw content similarity forever.
+    Confirmed live: an 8-game backlog of only played/high-playtime games hit
+    exactly this. retrain_models should borrow the account's own
+    bottom-quartile-playtime played games as weak negatives in exactly that
+    situation, and stay out of the way the moment real negative signal
+    exists.
+    """
+
+    def _played_games(self, db, user, count, base_appid, playtimes=None):
+        games = []
+        for i in range(count):
+            game = make_game(db, steam_appid=base_appid + i, name=f"Played {i}")
+            playtime = playtimes[i] if playtimes else 120
+            make_user_game(db, user, game, playtime_minutes=playtime, status="played")
+            games.append(game)
+        return games
+
+    def test_synthesizes_weak_negatives_when_all_signal_is_positive(self, db: Session):
+        from unittest.mock import patch
+
+        user = make_user(db)
+        # 8 played games, ascending playtime — bottom 2 (quartile) become
+        # weak negatives once no real negative exists anywhere.
+        self._played_games(db, user, 8, base_appid=400, playtimes=[i * 60 + 60 for i in range(8)])
+
+        captured = {}
+
+        def fake_train(training_examples):
+            captured["examples"] = training_examples
+            return None, [], {}
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch("recommender.logistic_ranker.train_logistic_ranker", side_effect=fake_train),
+        ):
+            retrain_models(db)
+
+        labels = [ex["label"] for ex in captured["examples"]]
+        assert labels.count(0) == 2  # 8 // 4
+        assert labels.count(1) == 6
+
+    def test_does_not_synthesize_when_a_real_negative_already_exists(self, db: Session):
+        from unittest.mock import patch
+
+        user = make_user(db)
+        self._played_games(db, user, 8, base_appid=500, playtimes=[i * 60 + 60 for i in range(8)])
+        # One genuine negative: an abandoned game.
+        abandoned = make_game(db, steam_appid=599, name="Abandoned")
+        make_user_game(db, user, abandoned, playtime_minutes=30, status="abandoned")
+
+        captured = {}
+
+        def fake_train(training_examples):
+            captured["examples"] = training_examples
+            return None, [], {}
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch("recommender.logistic_ranker.train_logistic_ranker", side_effect=fake_train),
+        ):
+            retrain_models(db)
+
+        labels = [ex["label"] for ex in captured["examples"]]
+        # Only the one real negative — the 8 played games stay positive,
+        # since weak-negative synthesis must not fire once real signal exists.
+        assert labels.count(0) == 1
+        assert labels.count(1) == 8
+
+    def test_does_not_synthesize_with_too_few_played_games(self, db: Session):
+        from unittest.mock import patch
+
+        user = make_user(db)
+        # Only 4 played games — quartile of 1 is below the >=2 activation floor.
+        self._played_games(db, user, 4, base_appid=600)
+
+        captured = {}
+
+        def fake_train(training_examples):
+            captured["examples"] = training_examples
+            return None, [], {}
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch("recommender.logistic_ranker.train_logistic_ranker", side_effect=fake_train),
+        ):
+            retrain_models(db)
+
+        labels = [ex["label"] for ex in captured["examples"]]
+        assert labels.count(0) == 0
+        assert labels.count(1) == 4
+
+
 class TestGetDiscoverCandidateGameIds:
     def test_returns_only_games_not_in_user_library(self, db: Session):
         user = make_user(db)
@@ -535,7 +642,13 @@ class TestGenerateDiscoverRecommendations:
         seed_game = make_game(db, steam_appid=1, genres=["Action"])
         make_user_game(db, user, seed_game, playtime_minutes=60)
         catalog_game = make_game(db, steam_appid=None, igdb_id=100, name="Discover Me", genres=["Action"], igdb_rating=80.0)
-        with patch("recommender.hybrid.recommend_content", return_value=[(catalog_game.id, 0.9)]):
+        # Explicit no-ranker, same reasoning as test_igdb_fallback_when_
+        # content_model_unavailable above — a real model file on disk would
+        # otherwise blend this score via the learned path instead.
+        with (
+            patch("recommender.hybrid.recommend_content", return_value=[(catalog_game.id, 0.9)]),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})),
+        ):
             recs = generate_discover_recommendations(user, db, n=5)
         assert len(recs) == 1
         assert recs[0]["game_id"] == catalog_game.id
