@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { cn, formatPlaytime, formatHltb, getStatusLabel } from "@/lib/utils"
 import { platformConfig, platformsOf } from "@/lib/platforms"
 import type { UserGame } from "@/types"
+import { toast } from "sonner"
 
 interface GameCardProps {
   userGame: UserGame
@@ -40,7 +41,7 @@ export function GameCard({
       const updated = await updateUserGame(game.id, { is_favorite: !is_favorite })
       onFavoriteToggle(updated)
     } catch {
-      // silent — not critical
+      toast.error("Failed to update favorite")
     }
   }
 

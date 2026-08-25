@@ -301,6 +301,31 @@ describe("GameDetailModal", () => {
     expect(screen.queryByText("5/10")).not.toBeInTheDocument()
   })
 
+  it("saving a deselected rating sends an explicit null, not undefined", async () => {
+    // JSON.stringify drops undefined keys entirely — the backend would then
+    // see the field as "never sent" and leave the old rating untouched,
+    // which is exactly why a cleared rating didn't used to persist.
+    const { updateUserGame } = await import("@/lib/api")
+    const game = makeUserGame({ personal_rating: 5, achievement_count: 0 })
+    game.game.igdb_rating = null
+    ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(makeUserGame({ personal_rating: null }))
+
+    renderModal(game)
+    const stars = screen.getAllByText("★")
+    await userEvent.click(stars[4]) // 5th star already selected → deselects to 0
+    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+
+    await waitFor(() => {
+      expect(updateUserGame).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({ personal_rating: null })
+      )
+    })
+    const sentBody = (updateUserGame as ReturnType<typeof vi.fn>).mock.calls[0][1]
+    expect("personal_rating" in sentBody).toBe(true)
+    expect(sentBody.personal_rating).not.toBeUndefined()
+  })
+
   it("does not render the dialog when open is false", () => {
     renderModal(makeUserGame(), false)
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()

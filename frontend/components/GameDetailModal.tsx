@@ -99,7 +99,10 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     try {
       const updated = await updateUserGame(game.id, {
         status: localStatus,
-        personal_rating: localRating || undefined,
+        // 0 means "deselected" in this UI's star picker — sent as an
+        // explicit null so the backend clears the rating, not `undefined`,
+        // which JSON.stringify would drop entirely and never reach it.
+        personal_rating: localRating || null,
         is_favorite: localFavorite,
       })
       onUpdate?.(updated)

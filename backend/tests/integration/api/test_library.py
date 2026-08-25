@@ -181,6 +181,29 @@ class TestUpdateUserGame:
         )
         assert response.status_code == 422
 
+    async def test_clears_personal_rating_with_explicit_null(self, client: AsyncClient, db):
+        """An explicit null clears the rating — distinct from omitting the
+        field entirely, which must leave it untouched (see below)."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=570)
+        make_user_game(db, user, game, personal_rating=8)
+
+        response = await client.patch(f"/api/library/game/{game.id}", json={"personal_rating": None})
+        assert response.status_code == 200
+        assert response.json()["personal_rating"] is None
+
+        refetched = await client.get(f"/api/library/game/{game.id}")
+        assert refetched.json()["personal_rating"] is None
+
+    async def test_omitting_personal_rating_leaves_it_untouched(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=570)
+        make_user_game(db, user, game, personal_rating=8)
+
+        response = await client.patch(f"/api/library/game/{game.id}", json={"is_favorite": True})
+        assert response.status_code == 200
+        assert response.json()["personal_rating"] == 8
+
     async def test_invalid_status_returns_422(self, client: AsyncClient, db):
         user = make_user(db)
         game = make_game(db, steam_appid=570)
@@ -212,6 +235,18 @@ class TestUpdateUserGame:
         )
         assert response.status_code == 200
         assert response.json()["is_favorite"] is True
+
+    async def test_toggle_favorite_off_persists_across_a_refetch(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=570)
+        make_user_game(db, user, game, is_favorite=True)
+
+        response = await client.patch(f"/api/library/game/{game.id}", json={"is_favorite": False})
+        assert response.status_code == 200
+        assert response.json()["is_favorite"] is False
+
+        refetched = await client.get(f"/api/library/game/{game.id}")
+        assert refetched.json()["is_favorite"] is False
 
     async def test_update_notes(self, client: AsyncClient, db):
         user = make_user(db)

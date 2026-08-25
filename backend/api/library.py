@@ -94,8 +94,12 @@ def update_user_game(
         ug.status = update.status
         ug.status_locked = True  # user explicitly set — protect from auto-overwrite
 
-    if update.personal_rating is not None:
-        if not 1 <= update.personal_rating <= 10:
+    # Distinguishes "field omitted" (leave alone) from "field explicitly
+    # null" (clear the rating) — an `is not None` check alone can't express
+    # clearing a rating, since it would look identical to the field never
+    # having been sent.
+    if "personal_rating" in update.model_fields_set:
+        if update.personal_rating is not None and not 1 <= update.personal_rating <= 10:
             raise HTTPException(status_code=422, detail="Rating must be 1-10")
         ug.personal_rating = update.personal_rating
 
