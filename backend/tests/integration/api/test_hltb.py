@@ -86,13 +86,16 @@ class TestFetchHltbTimes:
 
         assert result == {}
 
-    async def test_returns_empty_when_similarity_too_low(self):
+    async def test_returns_empty_when_similarity_too_low_and_not_a_prefix_match(self):
         from unittest.mock import MagicMock
         from api.hltb import fetch_hltb_times
 
         low_sim = MagicMock()
         low_sim.similarity = 0.5
+        low_sim.game_name = "A Completely Different Game"
         low_sim.main_story = 10.0
+        low_sim.main_extra = None
+        low_sim.completionist = None
 
         mock_instance = MagicMock()
         mock_instance.async_search = AsyncMock(return_value=[low_sim])
@@ -100,6 +103,115 @@ class TestFetchHltbTimes:
 
         with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
             result = await fetch_hltb_times("Obscure Game")
+
+        assert result == {}
+
+    async def test_accepts_a_prefix_match_below_the_similarity_bar(self):
+        """
+        Regression test for a real user report: "Wagotabi" only scores
+        ~0.44 similarity against HLTB's actual listing, "Wagotabi: A
+        Japanese Journey" — SequenceMatcher's char-overlap ratio penalizes
+        the subtitle HLTB lists that the game's own storefront name omits,
+        even though it's obviously the same game to a human.
+        """
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        prefix_match = MagicMock()
+        prefix_match.similarity = 0.44
+        prefix_match.game_name = "Wagotabi: A Japanese Journey"
+        prefix_match.main_story = 8.0
+        prefix_match.main_extra = 12.0
+        prefix_match.completionist = 20.0
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(return_value=[prefix_match])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            result = await fetch_hltb_times("Wagotabi")
+
+        assert result == {"hltb_main": 8.0, "hltb_extra": 12.0, "hltb_completionist": 20.0}
+
+    async def test_does_not_accept_a_same_prefix_different_word_as_a_match(self):
+        """
+        "Doom" must not match "Doomsday" — the next character continues the
+        same word rather than starting a subtitle, so this is a different
+        game, not a subtitle variation of the query.
+        """
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        false_prefix = MagicMock()
+        false_prefix.similarity = 0.5
+        false_prefix.game_name = "Doomsday"
+        # Explicit, not left as an unconfigured MagicMock attribute: an
+        # unconfigured mock's `> 0` comparison raises TypeError, which the
+        # broad except in fetch_hltb_times swallows into the same {} this
+        # test asserts — that would make the test pass even if the
+        # boundary check were broken and let "Doom"/"Doomsday" through.
+        false_prefix.main_story = 10.0
+        false_prefix.main_extra = None
+        false_prefix.completionist = None
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(return_value=[false_prefix])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            result = await fetch_hltb_times("Doom")
+
+        assert result == {}
+
+    async def test_does_not_accept_a_prefix_match_below_hltbs_own_similarity_floor(self):
+        """Even a clean prefix boundary must still clear HLTB's own 0.4
+        internal floor — a very short, coincidental prefix overlap (e.g. a
+        one-word title happening to start another unrelated title) with
+        near-zero similarity should not be accepted just because it's a
+        boundary prefix."""
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        weak_prefix = MagicMock()
+        weak_prefix.similarity = 0.1
+        weak_prefix.game_name = "Ever: A Sprawling 200-Hour Epic Unrelated to the Query"
+        # Explicit for the same reason as the "Doom"/"Doomsday" test above —
+        # an unconfigured mock's `> 0` raises, which would mask a broken
+        # confidence check behind the same {} this test expects.
+        weak_prefix.main_story = 200.0
+        weak_prefix.main_extra = None
+        weak_prefix.completionist = None
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(return_value=[weak_prefix])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            result = await fetch_hltb_times("Ever")
+
+        assert result == {}
+
+    async def test_does_not_accept_a_too_short_prefix_even_with_a_clean_boundary(self):
+        """A short, generic query like "Up" is a clean boundary-prefix of
+        many unrelated titles ("Up: A Journey", say) purely by coincidence
+        — the length floor exists so a two-or-three-letter overlap alone
+        never counts as a real match."""
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        short_prefix = MagicMock()
+        short_prefix.similarity = 0.45
+        short_prefix.game_name = "Up: A Journey"
+        short_prefix.main_story = 5.0
+        short_prefix.main_extra = None
+        short_prefix.completionist = None
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(return_value=[short_prefix])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            result = await fetch_hltb_times("Up")
 
         assert result == {}
 
