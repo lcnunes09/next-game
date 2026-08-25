@@ -115,6 +115,15 @@ export function getContinuePlaying(limit = 10): Promise<ContinuePlayingItem[]> {
   return apiFetch<ContinuePlayingItem[]>(`/api/recommendations/continue-playing?limit=${limit}`)
 }
 
+export function getContinuePlayingExplanation(
+  gameId: number,
+  forceRefresh = false
+): Promise<{ explanation: string; game_id: number }> {
+  return apiFetch<{ explanation: string; game_id: number }>(
+    `/api/recommendations/continue-playing/${gameId}/explanation${forceRefresh ? "?refresh=1" : ""}`
+  )
+}
+
 // ── Discover (recommendations outside library) ─────────────────────────────────
 
 export function getDiscoverRecommendations(limit = 20): Promise<DiscoverItem[]> {

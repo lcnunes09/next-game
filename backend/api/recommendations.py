@@ -386,6 +386,56 @@ def get_continue_playing(limit: int = 10, db: Session = Depends(get_db), steam_i
     ]
 
 
+@router.get("/continue-playing/{game_id}/explanation")
+def get_continue_playing_explanation(
+    game_id: int, refresh: int = 0, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)
+):
+    """AI-generated nudge to resume a stale 'playing' game. Live only — not persisted, same as /discover/explanation."""
+    user = get_or_create_user_for_session(db, steam_id)
+    game = db.query(Game).filter(Game.id == game_id).first()
+    if not game:
+        raise HTTPException(status_code=404, detail="Game not found")
+
+    ug = db.query(UserGame).filter(UserGame.user_id == user.id, UserGame.game_id == game_id).first()
+    if not ug or not ug.last_played:
+        raise HTTPException(status_code=404, detail="No play history for this game")
+
+    days_since_played = (datetime.now(timezone.utc) - ug.last_played.replace(tzinfo=timezone.utc)).days
+
+    try:
+        from llm.ollama_client import generate_continue_playing_nudge
+        from recommender.hybrid import get_seed_game_ids
+        from recommender.content_model import most_similar_seed_games
+
+        most_similar_to = []
+        seed_ids = [gid for gid in get_seed_game_ids(user, db) if gid != game_id]
+        similar_pairs = most_similar_seed_games(game_id, seed_ids, top_n=2)
+        if similar_pairs:
+            similar_ids = [gid for gid, _ in similar_pairs]
+            rows_by_id = {
+                g.id: (g, mins) for g, mins in (
+                    db.query(Game, UserGame.playtime_minutes)
+                    .join(UserGame, UserGame.game_id == Game.id)
+                    .filter(UserGame.user_id == user.id, Game.id.in_(similar_ids))
+                    .all()
+                )
+            }
+            most_similar_to = [rows_by_id[gid] for gid, _ in similar_pairs if gid in rows_by_id]
+
+        explanation = generate_continue_playing_nudge(
+            game=game,
+            playtime_minutes=ug.playtime_minutes,
+            days_since_played=days_since_played,
+            most_similar_to=most_similar_to,
+        )
+    except Exception:
+        logger.warning("Could not generate continue-playing nudge for game %s", game_id, exc_info=True)
+        hours = round(ug.playtime_minutes / 60, 1)
+        explanation = f"You've put {hours}h into {game.name} and it's been a while — still matches what you're into."
+
+    return {"explanation": explanation, "game_id": game_id}
+
+
 @router.post("/refresh")
 def refresh_recommendations(
     background_tasks: BackgroundTasks,

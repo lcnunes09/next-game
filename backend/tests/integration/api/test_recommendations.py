@@ -259,6 +259,56 @@ class TestContinuePlaying:
         assert len(response.json()) == 2
 
 
+class TestContinuePlayingExplanation:
+    async def test_404_for_unknown_game(self, client: AsyncClient, db):
+        make_user(db)
+        response = await client.get(f"/api/recommendations/continue-playing/999999/explanation")
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Game not found"
+
+    async def test_404_when_no_play_history(self, client: AsyncClient, db):
+        make_user(db)
+        game = make_game(db, steam_appid=100, name="Never Played")
+        response = await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+        assert response.status_code == 404
+        assert response.json()["detail"] == "No play history for this game"
+
+    async def test_returns_generated_nudge(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Clair Obscur: Expedition 33")
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        db.commit()
+
+        with patch("llm.ollama_client.generate_continue_playing_nudge", return_value="Get back to it!") as mock_nudge:
+            response = await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["explanation"] == "Get back to it!"
+        assert body["game_id"] == game.id
+        mock_nudge.assert_called_once()
+        assert mock_nudge.call_args.kwargs["playtime_minutes"] == 1200
+        assert mock_nudge.call_args.kwargs["days_since_played"] == 90
+
+    async def test_fallback_on_llm_error(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Clair Obscur: Expedition 33")
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        db.commit()
+
+        with patch("llm.ollama_client.generate_continue_playing_nudge", side_effect=RuntimeError("down")):
+            response = await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+
+        assert response.status_code == 200
+        assert "Clair Obscur: Expedition 33" in response.json()["explanation"]
+
+
 @pytest.mark.asyncio
 class TestRefreshRecommendations:
     async def test_refresh_returns_202(self, client: AsyncClient, db):

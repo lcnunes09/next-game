@@ -194,6 +194,73 @@ Rules:
         return f"Based on your playtime patterns and favorites, {game_name} looks like a strong match for your taste."
 
 
+def generate_continue_playing_nudge(
+    game,
+    playtime_minutes: int,
+    days_since_played: int,
+    most_similar_to: list = None,  # list of (game, playtime_minutes|None) tuples — see
+                                    # recommender/content_model.py's most_similar_seed_games.
+) -> str:
+    """A short nudge to resume a game the player started, genuinely fits their
+    taste, and has quietly stopped touching — distinct from generate_explanation,
+    which pitches a game they haven't tried. This one already has their own
+    playtime as proof it worked; the job is reminding them it's still there."""
+    game_name = game.name if game else "this game"
+    hours = round(playtime_minutes / 60, 1)
+    staleness = f"{days_since_played} days" if days_since_played < 60 else f"{round(days_since_played / 30)} months"
+
+    profile_lines = []
+    if most_similar_to:
+        parts = []
+        for g, mins in most_similar_to[:2]:
+            if not g:
+                continue
+            label = g.name
+            if mins:
+                label += f" ({round(mins / 60)}h)"
+            parts.append(label)
+        if parts:
+            profile_lines.append(f"Closest match in the rest of their library: {', '.join(parts)}")
+    profile = "\n".join(profile_lines) if profile_lines else "No standout match found elsewhere in their library."
+
+    game_info = []
+    if game:
+        if game.genres:
+            game_info.append(f"Genres: {', '.join(game.genres[:4])}")
+        if game.themes:
+            game_info.append(f"Themes: {', '.join(game.themes[:3])}")
+
+    prompt = f"""Player profile (ONLY use these facts — do NOT invent reasons, emotions, or assumptions):
+{profile}
+
+Game they started but haven't touched in a while: {game_name}
+{chr(10).join(game_info)}
+They've played {hours}h total, last played {staleness} ago.
+
+Task: Write 1-2 SHORT sentences nudging them to pick this game back up.
+Rules:
+- Reference their playtime and how long it's been sitting — that's the whole premise
+- If a "Closest match" line is present, tie the nudge to it specifically; if not, don't invent one
+- ONLY reference games/facts listed above — do not invent or mention any other titles
+- Don't just restate the stats verbatim — turn them into something that reads like a reminder from a friend, not a sales pitch
+- No filler openers ("You might want to consider...", "It looks like...")
+- Maximum 2 sentences"""
+
+    try:
+        client = _get_client()
+        response = client.chat(
+            model=_resolve_model(),
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            options={"temperature": 0.7, "num_predict": 120},
+        )
+        return response["message"]["content"].strip()
+    except Exception:
+        return f"You've put {hours}h into {game_name} and it's been {staleness} — still matches what you're into."
+
+
 def chat(message: str, context_games: Optional[list] = None) -> str:
     """General gaming Q&A with optional game context."""
     context_str = ""

@@ -1,10 +1,13 @@
 "use client"
 
 import Image from "next/image"
+import { useState } from "react"
 import { motion } from "framer-motion"
-import { Sparkles, Clock, Hourglass } from "lucide-react"
+import { Sparkles, Clock, Hourglass, ChevronDown, RefreshCw } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
 import { InfoTooltip } from "@/components/InfoTooltip"
+import { SimpleMarkdown } from "@/components/SimpleMarkdown"
+import { getContinuePlayingExplanation } from "@/lib/api"
 import { cn, formatPlaytime, formatDaysAgo, scoreToPercent } from "@/lib/utils"
 import type { ContinuePlayingItem } from "@/types"
 
@@ -16,17 +19,39 @@ interface ContinuePlayingCardProps {
 /**
  * Not a RecommendationCard reuse: this nudges toward a game already in
  * progress rather than pitching a new pick, so it has no like/dislike/
- * wishlist row and no LLM explanation — just enough to remind the player
- * it's still sitting there and still matches their taste.
+ * wishlist row. The AI insight below is generated lazily on expand, same as
+ * RecommendationCard/DiscoverCard, so opening the tab doesn't fire an Ollama
+ * call per stale game.
  */
 export function ContinuePlayingCard({ item, index = 0 }: ContinuePlayingCardProps) {
+  const [expanded, setExpanded] = useState(false)
+  const [explanation, setExplanation] = useState("")
+  const [loadingExplanation, setLoadingExplanation] = useState(false)
+
   const game = item.game
   const tasteFitPct = scoreToPercent(item.taste_fit_score)
   const displayName = item.name ?? game?.name ?? `Game ${item.game_id}`
   const headerImage = item.header_image ?? game?.header_image
   const playtimeLabel = formatPlaytime(item.playtime_minutes)
   const lastPlayedLabel = formatDaysAgo(item.days_since_played)
-  const nudgeText = `You've put in ${playtimeLabel}, ${lastPlayedLabel.replace(/ ago$/, "")} since you last played. Still matches what you're into — maybe it's worth picking back up?`
+
+  async function loadExplanation(forceRefresh = false) {
+    if (explanation && !forceRefresh) {
+      setExpanded((v) => !v)
+      return
+    }
+    setExpanded(true)
+    setLoadingExplanation(true)
+    if (forceRefresh) setExplanation("")
+    try {
+      const data = await getContinuePlayingExplanation(item.game_id, forceRefresh)
+      setExplanation(data.explanation)
+    } catch {
+      setExplanation("Unable to generate a nudge right now.")
+    } finally {
+      setLoadingExplanation(false)
+    }
+  }
 
   return (
     <motion.div
@@ -95,9 +120,43 @@ export function ContinuePlayingCard({ item, index = 0 }: ContinuePlayingCardProp
             />
             <span className="font-medium text-purple-300">{tasteFitPct}%</span>
           </div>
-
-          <p className="text-xs text-text-secondary">{nudgeText}</p>
         </div>
+      </div>
+
+      {/* AI nudge toggle */}
+      <div className="border-t border-bg-border">
+        <button
+          onClick={() => loadExplanation(false)}
+          className="flex w-full items-center justify-between px-4 py-2 text-xs text-text-muted hover:text-text-secondary transition-colors"
+        >
+          <span className="flex items-center gap-1.5">
+            <Sparkles className="h-3 w-3 text-purple-500" />
+            {expanded ? "Hide AI insight" : "Why pick this back up"}
+          </span>
+          <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", expanded && "rotate-180")} />
+        </button>
+
+        {expanded && (
+          <div className="px-4 pb-4 space-y-2">
+            {loadingExplanation ? (
+              <div className="flex items-center gap-2 text-xs text-text-muted">
+                <span className="inline-block h-3 w-3 rounded-full border-2 border-purple-500 border-t-transparent animate-spin" />
+                Generating personalised nudge…
+              </div>
+            ) : (
+              <>
+                <SimpleMarkdown text={explanation} />
+                <button
+                  onClick={() => loadExplanation(true)}
+                  className="text-xs text-text-muted hover:text-purple-400 transition-colors flex items-center gap-1"
+                >
+                  <RefreshCw className="h-2.5 w-2.5" />
+                  Regenerate
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </div>
     </motion.div>
   )

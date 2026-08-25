@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 from llm.ollama_client import (
     _resolve_model,
     generate_explanation,
+    generate_continue_playing_nudge,
     chat,
     mood_search,
     FALLBACK_MODEL,
@@ -297,6 +298,76 @@ class TestGenerateExplanation:
                 call_args = mock_client.chat.call_args
                 prompt = call_args[1]["messages"][1]["content"]
                 assert "Game B" in prompt
+
+
+class TestGenerateContinuePlayingNudge:
+    def test_includes_playtime_and_staleness_in_prompt(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Clair Obscur: Expedition 33"
+        mock_game.genres = ["RPG"]
+        mock_game.themes = ["Fantasy"]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=120, days_since_played=90)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Clair Obscur: Expedition 33" in prompt
+        assert "2.0h" in prompt
+        assert "3 months" in prompt
+
+    def test_uses_days_phrasing_under_two_months(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Some Game"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=20)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "20 days" in prompt
+
+    def test_includes_most_similar_to_when_present(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Some Game"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        similar_game = MagicMock()
+        similar_game.name = "Elden Ring"
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=60, days_since_played=60,
+                    most_similar_to=[(similar_game, 300)],
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Elden Ring" in prompt
+
+    def test_returns_fallback_on_ollama_error(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Portal 2"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        with patch("llm.ollama_client._get_client", side_effect=Exception("Ollama unreachable")):
+            nudge = generate_continue_playing_nudge(mock_game, playtime_minutes=120, days_since_played=90)
+
+        assert "Portal 2" in nudge
+        assert "2.0h" in nudge
 
 
 class TestChat:
