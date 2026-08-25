@@ -14,6 +14,7 @@ The recommender domain is large; it is split by **audience and lifecycle**, not 
 | **`recommender-engine-enhancements.md`** | **Product / UX** — trust, labels, taste controls, priorities (“what better means”). | Change for product decisions and gaps vs shipped code (see §1b snapshot). |
 | **`explicit-feedback.md`** | Like/dislike, Insights page, feedback in features. | Change when feedback UX or feedback→ranker wiring changes. |
 | **`master-game-database.md`** | Master catalog ingestion (IGDB batches, Redis progress, Settings UI). | Change when ingestion or master-db API changes. |
+| **`enrichment-rate-limiting.md`** | Cross-process rate limiter (IGDB/HLTB/Steam/SteamSpy) + on-demand enrichment when a game is opened. | Change when adding a new external API call site, or when interactive/background enrichment behavior changes. |
 
 **Rule of thumb**
 
