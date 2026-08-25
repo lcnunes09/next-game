@@ -117,6 +117,7 @@ export function makeLibraryStats(overrides: Partial<LibraryStats> = {}): Library
     avg_rarity_score: 25.5,
     top_played: [
       {
+        game_id: 1,
         name: "Dota 2",
         steam_appid: 570,
         playtime_minutes: 12000,

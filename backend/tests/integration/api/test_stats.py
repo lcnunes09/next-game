@@ -92,6 +92,28 @@ async def test_stats_returns_top_played_list(client: AsyncClient, db):
     assert len(top_played) <= 5
 
 
+async def test_stats_includes_a_top_played_game_with_no_steam_appid(client: AsyncClient, db):
+    """
+    Xbox/PSN games have no Steam appid at all. PlayedGameEntry used to
+    require steam_appid as a non-optional int, so a non-Steam game landing
+    in the top-5-by-playtime list 500'd the whole stats page — reported
+    live as "Sync your library to see stats" even though the library was
+    fully synced.
+    """
+    user = make_user(db)
+    game = make_game(db, steam_appid=None, name="An Xbox Exclusive")
+    make_user_game(db, user, game, playtime_minutes=6000)
+
+    response = await client.get(f"/api/stats")
+
+    assert response.status_code == 200
+    top_played = response.json()["top_played"]
+    assert len(top_played) == 1
+    assert top_played[0]["steam_appid"] is None
+    assert top_played[0]["game_id"] == game.id
+    assert top_played[0]["name"] == "An Xbox Exclusive"
+
+
 async def test_stats_top_genres_populated_from_igdb_data(client: AsyncClient, db):
     user = make_user(db)
     game = make_game(db, steam_appid=570, genres=["Action", "RPG"])
