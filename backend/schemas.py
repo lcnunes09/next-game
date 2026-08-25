@@ -132,6 +132,22 @@ class WishlistItemRead(BaseModel):
     header_image: Optional[str] = None
 
 
+class ContinuePlayingItemRead(BaseModel):
+    """One stale "playing" game worth resurfacing (live, not persisted)."""
+    model_config = ConfigDict(from_attributes=True)
+    game_id: int
+    steam_appid: Optional[int] = None
+    name: Optional[str] = None
+    header_image: Optional[str] = None
+    score: float = 0.0
+    taste_fit_score: float = 0.0
+    staleness_score: float = 0.0
+    playtime_minutes: int = 0
+    last_played: Optional[datetime] = None
+    days_since_played: int = 0
+    game: Optional[GameRead] = None
+
+
 # ── Stats ──────────────────────────────────────────────────────
 
 class PlayedGameEntry(BaseModel):

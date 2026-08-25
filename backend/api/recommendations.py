@@ -14,6 +14,7 @@ from models import User, Recommendation, UserWishlist, Game, RecommendationDeliv
 from schemas import (
     RecommendationRead,
     DiscoverItemRead,
+    ContinuePlayingItemRead,
     GameRead,
     RecommendationViewedCreate,
     RecommendationInteractedCreate,
@@ -365,6 +366,24 @@ def remove_from_wishlist(game_id: int, db: Session = Depends(get_db), steam_id: 
     if not deleted:
         raise HTTPException(status_code=404, detail="Not in wishlist")
     return {"status": "removed", "game_id": game_id}
+
+
+@router.get("/continue-playing", response_model=list[ContinuePlayingItemRead])
+def get_continue_playing(limit: int = 10, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+    """"Playing" games that have gone quiet a while and still match the player's taste. Live only — not persisted."""
+    from recommender.hybrid import get_continue_playing_recommendations
+
+    user = get_or_create_user_for_session(db, steam_id)
+    recs = get_continue_playing_recommendations(user, db, n=limit)
+
+    games_by_id = {
+        g.id: g for g in db.query(Game).filter(Game.id.in_([r["game_id"] for r in recs])).all()
+    }
+    return [
+        ContinuePlayingItemRead(**r, game=GameRead.model_validate(games_by_id[r["game_id"]]))
+        for r in recs
+        if r["game_id"] in games_by_id
+    ]
 
 
 @router.post("/refresh")

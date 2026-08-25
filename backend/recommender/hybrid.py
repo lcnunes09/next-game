@@ -27,6 +27,7 @@ from recommender.content_model import (
 from recommender.als_model import train_als, save_als_model
 from recommender.features import (
     calculate_implicit_score,
+    calculate_recency_boost,
     blend_taste_signal,
     extract_user_genre_preferences,
     extract_user_theme_preferences,
@@ -781,6 +782,89 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
         context="library",
         resolve_candidate_ids=lambda seed_ids: get_candidate_game_ids(user, db, seed_ids),
     )
+
+
+# A game actively played today isn't "forgotten" — only worth resurfacing
+# once it's been sitting long enough that returning to it needs a nudge.
+CONTINUE_PLAYING_MIN_STALENESS_DAYS = 14
+
+
+def get_continue_playing_recommendations(user: User, db: Session, n: int = 10) -> list[dict]:
+    """
+    Resurfaces games the user is actively "playing" but has quietly stopped
+    touching — started, genuinely matches their taste, then let it sit.
+    Distinct from generate_recommendations, which only ever draws from
+    backlog/paused/abandoned and never looks back at what's already
+    mid-session.
+
+    Ranks by a blend of taste-fit (content similarity to the user's *other*
+    seed games — the game is excluded from its own comparison set) and
+    staleness (inverted recency boost — the longer it's been untouched, the
+    more it's worth surfacing), so a stale game that barely matches the
+    user's taste doesn't outrank one that's both stale and a strong fit.
+    """
+    playing_rows = (
+        db.query(UserGame)
+        .filter(
+            UserGame.user_id == user.id,
+            UserGame.status == "playing",
+            UserGame.hidden.is_(False),
+        )
+        .all()
+    )
+    if not playing_rows:
+        return []
+
+    now = datetime.now(timezone.utc)
+    stale_rows = []
+    for ug in playing_rows:
+        if not ug.last_played:
+            continue  # no timestamp to judge staleness from — nothing to say
+        last_played = ug.last_played
+        if last_played.tzinfo is None:
+            last_played = last_played.replace(tzinfo=timezone.utc)
+        days_since = (now - last_played).days
+        if days_since < CONTINUE_PLAYING_MIN_STALENESS_DAYS:
+            continue
+        stale_rows.append((ug, days_since))
+
+    if not stale_rows:
+        return []
+
+    all_seed_ids = get_seed_game_ids(user, db)
+    games_by_id = {
+        g.id: g for g in db.query(Game).filter(Game.id.in_([ug.game_id for ug, _ in stale_rows])).all()
+    }
+
+    results = []
+    for ug, days_since in stale_rows:
+        game = games_by_id.get(ug.game_id)
+        if not game:
+            continue
+
+        other_seed_ids = [sid for sid in all_seed_ids if sid != ug.game_id]
+        taste_fit = 0.0
+        if other_seed_ids:
+            taste_fit = similarity_scores_for_ids(other_seed_ids, [ug.game_id]).get(ug.game_id, 0.0)
+
+        staleness_score = 1.0 - calculate_recency_boost(ug.last_played)
+        combined_score = 0.7 * taste_fit + 0.3 * staleness_score
+
+        results.append({
+            "game_id": game.id,
+            "steam_appid": game.steam_appid,
+            "name": game.name,
+            "header_image": game.header_image,
+            "score": round(combined_score, 4),
+            "taste_fit_score": round(taste_fit, 4),
+            "staleness_score": round(staleness_score, 4),
+            "playtime_minutes": ug.playtime_minutes,
+            "last_played": ug.last_played,
+            "days_since_played": days_since,
+        })
+
+    results.sort(key=lambda r: r["score"], reverse=True)
+    return results[:n]
 
 
 def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) -> list[dict]:

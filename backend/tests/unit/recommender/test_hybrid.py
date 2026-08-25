@@ -7,6 +7,8 @@ Tests cover:
 - generate_recommendations: content results, IGDB fallback, empty states
 - save_recommendations: persistence, idempotency (replaces previous recs)
 """
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from unittest.mock import patch, MagicMock
 from sqlalchemy.orm import Session
@@ -20,6 +22,7 @@ from recommender.hybrid import (
     get_subscription_candidate_game_ids,
     generate_discover_recommendations,
     generate_recommendations,
+    get_continue_playing_recommendations,
     save_recommendations,
     retrain_models,
     score_wishlist_discover_games,
@@ -28,6 +31,7 @@ from recommender.hybrid import (
     _ROTATION_PENALTY_CAP,
     MIN_PLAYTIME_SEED,
     HIGH_RATING_THRESHOLD,
+    CONTINUE_PLAYING_MIN_STALENESS_DAYS,
 )
 
 
@@ -270,6 +274,115 @@ class TestGenerateRecommendations:
 
         result_ids = [r["game_id"] for r in results]
         assert result_ids.index(fresh.id) < result_ids.index(stale.id)
+
+
+class TestGetContinuePlayingRecommendations:
+    """
+    Resurfaces "playing" games the user has quietly stopped touching —
+    started, matches their taste, then let it sit. Distinct from
+    generate_recommendations, which never looks back at mid-session games.
+    """
+
+    def test_returns_empty_when_no_playing_games(self, db: Session):
+        user = make_user(db)
+        results = get_continue_playing_recommendations(user, db)
+        assert results == []
+
+    def test_excludes_recently_played_games(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=CONTINUE_PLAYING_MIN_STALENESS_DAYS - 1)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        assert results == []
+
+    def test_excludes_games_with_no_last_played(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        # last_played left unset — no signal to judge staleness from.
+
+        results = get_continue_playing_recommendations(user, db)
+        assert results == []
+
+    def test_includes_stale_playing_game(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        assert len(results) == 1
+        assert results[0]["game_id"] == game.id
+        assert results[0]["days_since_played"] == 60
+
+    def test_excludes_non_playing_statuses(self, db: Session):
+        user = make_user(db)
+        backlog_game = make_game(db, steam_appid=1)
+        ug = make_user_game(db, user, backlog_game, playtime_minutes=300, status="backlog")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        assert results == []
+
+    def test_excludes_hidden_games(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing", hidden=True)
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        assert results == []
+
+    def test_candidate_excluded_from_its_own_taste_fit_comparison(self, db: Session):
+        """Without self-exclusion, a "playing" game (itself a seed, per
+        get_seed_game_ids' playtime threshold) would be compared against a
+        seed set that includes itself, trivially inflating its own fit."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, genres=["Action"], themes=["Fantasy"])
+        other_seed = make_game(db, steam_appid=2, genres=["Puzzle"], themes=["Comedy"])
+        ug = make_user_game(db, user, game, playtime_minutes=MIN_PLAYTIME_SEED + 30, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        make_user_game(db, user, other_seed, playtime_minutes=MIN_PLAYTIME_SEED + 30, status="played")
+        db.commit()
+
+        with patch("recommender.hybrid.similarity_scores_for_ids", return_value={}) as mock_sim:
+            get_continue_playing_recommendations(user, db)
+            mock_sim.assert_called_once()
+            called_seed_ids, called_target_ids = mock_sim.call_args[0]
+            assert game.id not in called_seed_ids
+            assert other_seed.id in called_seed_ids
+            assert called_target_ids == [game.id]
+
+    def test_n_limit_respected(self, db: Session):
+        user = make_user(db)
+        for i in range(5):
+            g = make_game(db, steam_appid=100 + i)
+            ug = make_user_game(db, user, g, playtime_minutes=300, status="playing")
+            ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db, n=2)
+        assert len(results) == 2
+
+    def test_higher_staleness_ranks_first_when_taste_fit_tied(self, db: Session):
+        user = make_user(db)
+        stale_game = make_game(db, steam_appid=1)
+        less_stale_game = make_game(db, steam_appid=2)
+        ug_stale = make_user_game(db, user, stale_game, playtime_minutes=300, status="playing")
+        ug_stale.last_played = datetime.now(timezone.utc) - timedelta(days=180)
+        ug_less_stale = make_user_game(db, user, less_stale_game, playtime_minutes=300, status="playing")
+        ug_less_stale.last_played = datetime.now(timezone.utc) - timedelta(days=CONTINUE_PLAYING_MIN_STALENESS_DAYS)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        result_ids = [r["game_id"] for r in results]
+        assert result_ids.index(stale_game.id) < result_ids.index(less_stale_game.id)
 
 
 class TestRepeatDeliveryPenalties:

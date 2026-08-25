@@ -1,10 +1,10 @@
 /**
  * Unit tests for lib/utils.ts
  *
- * Covers: formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent
+ * Covers: formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo
  */
 import { describe, it, expect } from "vitest"
-import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent } from "@/lib/utils"
+import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo } from "@/lib/utils"
 
 describe("formatPlaytime", () => {
   it("shows minutes only when under 60", () => {
@@ -79,5 +79,31 @@ describe("scoreToPercent", () => {
 
   it("rounds correctly", () => {
     expect(scoreToPercent(0.876)).toBe(88)
+  })
+})
+
+describe("formatDaysAgo", () => {
+  it("uses singular day for exactly 1", () => {
+    expect(formatDaysAgo(1)).toBe("1 day ago")
+  })
+
+  it("uses plural days under a month", () => {
+    expect(formatDaysAgo(14)).toBe("14 days ago")
+  })
+
+  it("switches to months at 30 days", () => {
+    expect(formatDaysAgo(30)).toBe("1 month ago")
+  })
+
+  it("uses plural months under a year", () => {
+    expect(formatDaysAgo(90)).toBe("3 months ago")
+  })
+
+  it("switches to years at 365 days", () => {
+    expect(formatDaysAgo(365)).toBe("1 year ago")
+  })
+
+  it("uses plural years for multi-year gaps", () => {
+    expect(formatDaysAgo(800)).toBe("2 years ago")
   })
 })

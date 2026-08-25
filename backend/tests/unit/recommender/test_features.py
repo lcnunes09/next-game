@@ -168,6 +168,15 @@ def test_calculate_recency_boost():
     assert old_boost >= 0
 
 
+def test_calculate_recency_boost_handles_naive_datetime():
+    """A DB-loaded DateTime column (no timezone=True) comes back naive —
+    subtracting it from an aware `now` raises TypeError unless normalized
+    first, same as recency_factor already does above."""
+    naive_last_played = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=30)
+    boost = calculate_recency_boost(naive_last_played)
+    assert 0.0 <= boost <= 1.0
+
+
 def test_normalize_features():
     """Should normalize feature dict to [0, 1] range."""
     features = {

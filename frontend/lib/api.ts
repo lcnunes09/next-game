@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats, DiscoverItem, RecommendationFeedback } from "@/types"
+import type { UserGame, Recommendation, LibraryStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
 
@@ -109,6 +109,10 @@ export function deleteAccount(): Promise<void> {
 
 export function getRecommendations(limit = 20): Promise<Recommendation[]> {
   return apiFetch<Recommendation[]>(`/api/recommendations?limit=${limit}`)
+}
+
+export function getContinuePlaying(limit = 10): Promise<ContinuePlayingItem[]> {
+  return apiFetch<ContinuePlayingItem[]>(`/api/recommendations/continue-playing?limit=${limit}`)
 }
 
 // ── Discover (recommendations outside library) ─────────────────────────────────

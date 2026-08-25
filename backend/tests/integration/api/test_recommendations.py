@@ -219,6 +219,47 @@ class TestWishlist:
 
 
 @pytest.mark.asyncio
+class TestContinuePlaying:
+    async def test_empty_when_no_stale_playing_games(self, client: AsyncClient, db):
+        make_user(db)
+        response = await client.get(f"/api/recommendations/continue-playing")
+        assert response.status_code == 200
+        assert response.json() == []
+
+    async def test_returns_a_stale_playing_game(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Clair Obscur: Expedition 33")
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        db.commit()
+
+        response = await client.get(f"/api/recommendations/continue-playing")
+        assert response.status_code == 200
+        recs = response.json()
+        assert len(recs) == 1
+        assert recs[0]["game_id"] == game.id
+        assert recs[0]["days_since_played"] == 90
+        assert recs[0]["playtime_minutes"] == 1200
+        assert recs[0]["game"]["name"] == "Clair Obscur: Expedition 33"
+
+    async def test_limit_parameter_respected(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        for i in range(5):
+            g = make_game(db, steam_appid=100 + i)
+            ug = make_user_game(db, user, g, playtime_minutes=300, status="playing")
+            ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        response = await client.get(f"/api/recommendations/continue-playing?limit=2")
+        assert response.status_code == 200
+        assert len(response.json()) == 2
+
+
+@pytest.mark.asyncio
 class TestRefreshRecommendations:
     async def test_refresh_returns_202(self, client: AsyncClient, db):
         make_user(db)

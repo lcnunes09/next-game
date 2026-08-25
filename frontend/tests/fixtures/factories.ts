@@ -2,7 +2,7 @@
  * Shared test data factories for frontend tests.
  * Reduces duplication across component and integration tests.
  */
-import type { Game, UserGame, Recommendation, LibraryStats, DiscoverItem, RecommendationFeedback } from "@/types"
+import type { Game, UserGame, Recommendation, LibraryStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem } from "@/types"
 
 export function makeGame(overrides: Partial<Game> = {}): Game {
   return {
@@ -90,6 +90,23 @@ export function makeDiscoverItem(overrides: Partial<DiscoverItem> = {}): Discove
     diversity_score: null,
     strength_score: null,
     strength_factors: null,
+    game: makeGame(),
+    ...overrides,
+  }
+}
+
+export function makeContinuePlayingItem(overrides: Partial<ContinuePlayingItem> = {}): ContinuePlayingItem {
+  return {
+    game_id: 1,
+    steam_appid: 570,
+    name: "Dota 2",
+    header_image: "https://cdn.akamai.steamstatic.com/steam/apps/570/header.jpg",
+    score: 0.75,
+    taste_fit_score: 0.7,
+    staleness_score: 1.0,
+    playtime_minutes: 300,
+    last_played: "2026-05-01T00:00:00Z",
+    days_since_played: 60,
     game: makeGame(),
     ...overrides,
   }
