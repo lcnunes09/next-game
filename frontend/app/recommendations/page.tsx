@@ -136,18 +136,17 @@ export default function RecommendationsPage() {
       setSession(s)
       setSteamId(s.steamId)
 
-      // Check if user needs onboarding
+      // Check if user needs onboarding. The modal renders as an overlay on
+      // top of the page (see the JSX below), not in place of it — it used to
+      // `return` here before ever loading recs, so dismissing the modal left
+      // an empty page behind it even though persisted recs existed. Onboarding
+      // and rec-loading are independent now: both always run.
       try {
         const profile = await getProfile()
-        const needsOnboarding = !profile.questionnaire_completed_at
-        
-        if (needsOnboarding) {
-          // Load library for game selection step
+        if (!profile.questionnaire_completed_at) {
           const library = await getLibrary()
           setUserGames(library)
           setShowOnboarding(true)
-          setLoading(false)
-          return
         }
       } catch (error) {
         console.error("Failed to check onboarding status:", error)
