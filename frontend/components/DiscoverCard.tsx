@@ -27,6 +27,7 @@ import { Progress } from "@/components/ui/progress"
 import { Button } from "@/components/ui/button"
 import { getDiscoverExplanation, giveFeedback, addToWishlist, removeFromWishlist } from "@/lib/api"
 import { cn, formatHltb, scoreToPercent, genreColors } from "@/lib/utils"
+import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import type { DiscoverItem as DiscoverItemType } from "@/types"
 import { SimpleMarkdown } from "@/components/SimpleMarkdown"
 import { toast } from "sonner"
@@ -68,6 +69,7 @@ export function DiscoverCard({
   const headerImage = item.header_image ?? game?.header_image
   const steamAppid = item.steam_appid ?? game?.steam_appid ?? null
   const igdbId = game?.igdb_id ?? null
+  const subscriptionBadges = dedupedSubscriptionBadges(item.subscription_sources)
   
   // Like / dislike / wishlist — shared with RecommendationCard
   const {
@@ -159,6 +161,19 @@ export function DiscoverCard({
               )}
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              {/* Included with a subscription — why this is recommendable at all, not just how good a fit it is */}
+              {subscriptionBadges.map((config) => (
+                <span
+                  key={config.value}
+                  title={`Included with ${config.label}`}
+                  className={cn(
+                    "rounded-md border px-1.5 py-0.5 text-[10px] font-medium",
+                    config.badgeClass
+                  )}
+                >
+                  {config.short}
+                </span>
+              ))}
               {/* Diversity Badge */}
               {item.diversity_badge && (
                 <div

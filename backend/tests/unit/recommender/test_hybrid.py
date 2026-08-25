@@ -11,11 +11,13 @@ import pytest
 from unittest.mock import patch, MagicMock
 from sqlalchemy.orm import Session
 
+import subscriptions
 from tests.conftest import make_user, make_game, make_user_game
 from recommender.hybrid import (
     get_seed_game_ids,
     get_candidate_game_ids,
     get_discover_candidate_game_ids,
+    get_subscription_candidate_game_ids,
     generate_discover_recommendations,
     generate_recommendations,
     save_recommendations,
@@ -405,6 +407,128 @@ class TestGetDiscoverCandidateGameIds:
         assert catalog.id not in candidates
 
 
+class TestGetSubscriptionCandidateGameIds:
+    def _profile(self, db, user, **overrides):
+        from models import UserProfile
+        profile = UserProfile(user_id=user.id, **overrides)
+        db.add(profile)
+        db.commit()
+        return profile
+
+    def test_no_profile_returns_no_candidates(self, db: Session):
+        user = make_user(db)
+        assert get_subscription_candidate_game_ids(user, db) == set()
+
+    def test_no_subscriptions_enabled_returns_no_candidates(self, db: Session):
+        user = make_user(db)
+        make_game(db, steam_appid=None, igdb_id=1, name="Some Catalog Game", igdb_rating=90.0)
+        self._profile(db, user, has_gamepass=False, has_ps_plus=False)
+        assert get_subscription_candidate_game_ids(user, db) == set()
+
+    def test_gamepass_console_game_is_a_candidate_for_console_tier(self, db: Session):
+        from models import SubscriptionCatalogEntry
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=None, igdb_id=1, name="Console Game")
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.GAMEPASS_CONSOLE))
+        db.commit()
+        self._profile(db, user, has_gamepass=True, gamepass_tier="console")
+
+        assert game.id in get_subscription_candidate_game_ids(user, db)
+
+    def test_pc_only_game_is_not_a_candidate_for_console_tier(self, db: Session):
+        from models import SubscriptionCatalogEntry
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=None, igdb_id=1, name="PC Game")
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.GAMEPASS_PC))
+        db.commit()
+        self._profile(db, user, has_gamepass=True, gamepass_tier="console")
+
+        assert game.id not in get_subscription_candidate_game_ids(user, db)
+
+    def test_ultimate_tier_includes_all_three_gamepass_sources(self, db: Session):
+        from models import SubscriptionCatalogEntry
+
+        user = make_user(db)
+        console_game = make_game(db, steam_appid=None, igdb_id=1, name="Console")
+        pc_game = make_game(db, steam_appid=None, igdb_id=2, name="PC")
+        ea_game = make_game(db, steam_appid=None, igdb_id=3, name="EA Play")
+        db.add_all([
+            SubscriptionCatalogEntry(game_id=console_game.id, source=subscriptions.GAMEPASS_CONSOLE),
+            SubscriptionCatalogEntry(game_id=pc_game.id, source=subscriptions.GAMEPASS_PC),
+            SubscriptionCatalogEntry(game_id=ea_game.id, source=subscriptions.GAMEPASS_EA_PLAY),
+        ])
+        db.commit()
+        self._profile(db, user, has_gamepass=True, gamepass_tier="ultimate")
+
+        candidates = get_subscription_candidate_game_ids(user, db)
+        assert {console_game.id, pc_game.id, ea_game.id} <= candidates
+
+    def test_ps_plus_game_is_a_candidate_when_enabled(self, db: Session):
+        from models import SubscriptionCatalogEntry
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=None, igdb_id=1, name="PS Plus Game")
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.PS_PLUS, user_id=user.id))
+        db.commit()
+        self._profile(db, user, has_ps_plus=True)
+
+        assert game.id in get_subscription_candidate_game_ids(user, db)
+
+    def test_another_users_ps_plus_entry_is_not_a_candidate(self, db: Session):
+        """PS Plus entries are account-scoped — one user enabling the
+        toggle must never see another account's subscription catalog."""
+        from models import SubscriptionCatalogEntry
+
+        user = make_user(db, steam_id="1111", name="A")
+        other_user = make_user(db, steam_id="2222", name="B")
+        game = make_game(db, steam_appid=None, igdb_id=1, name="Someone Else's PS Plus Game")
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.PS_PLUS, user_id=other_user.id))
+        db.commit()
+        self._profile(db, user, has_ps_plus=True)
+
+        assert game.id not in get_subscription_candidate_game_ids(user, db)
+
+    def test_owned_games_are_excluded_even_if_in_the_catalog(self, db: Session):
+        from models import SubscriptionCatalogEntry
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=None, igdb_id=1, name="Already Owned")
+        make_user_game(db, user, game, playtime_minutes=0)
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.GAMEPASS_CONSOLE))
+        db.commit()
+        self._profile(db, user, has_gamepass=True, gamepass_tier="console")
+
+        assert game.id not in get_subscription_candidate_game_ids(user, db)
+
+    def test_unenriched_games_are_excluded(self, db: Session):
+        """Scoring needs genres/embeddings either way — a subscription game
+        skips the rating cutoff, not the enrichment requirement."""
+        from models import SubscriptionCatalogEntry
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=None, igdb_id=1, name="Not Yet Enriched", igdb_enriched_at=None)
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.GAMEPASS_CONSOLE))
+        db.commit()
+        self._profile(db, user, has_gamepass=True, gamepass_tier="console")
+
+        assert game.id not in get_subscription_candidate_game_ids(user, db)
+
+    def test_low_rated_game_is_still_a_candidate(self, db: Session):
+        """Unlike get_discover_candidate_game_ids, no igdb_rating cutoff —
+        a subscription game is worth surfacing regardless of acclaim."""
+        from models import SubscriptionCatalogEntry
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=None, igdb_id=1, name="Poorly Rated", igdb_rating=10.0)
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.GAMEPASS_CONSOLE))
+        db.commit()
+        self._profile(db, user, has_gamepass=True, gamepass_tier="console")
+
+        assert game.id in get_subscription_candidate_game_ids(user, db)
+
+
 class TestGenerateDiscoverRecommendations:
     def test_returns_list_respecting_n(self, db: Session):
         user = make_user(db)
@@ -425,6 +549,35 @@ class TestGenerateDiscoverRecommendations:
         with patch("recommender.hybrid.get_discover_candidate_game_ids", return_value={1, 2, 3}):
             recs = generate_discover_recommendations(user, db, n=20)
         assert recs == []
+
+    def test_includes_a_subscription_only_game_alongside_the_discover_pool(self, db: Session):
+        """
+        The actual union, not just the two resolver functions individually —
+        a game the general discover pool wouldn't surface on its own (mocked
+        empty here, standing in for "crowded out past catalog_size" or "too
+        fresh a Game Pass sync to be enriched yet") must still reach the
+        ranker once a subscription makes it eligible.
+        """
+        from models import SubscriptionCatalogEntry, UserProfile
+
+        user = make_user(db)
+        seed_game = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed_game, playtime_minutes=60)
+
+        subscription_game = make_game(
+            db, steam_appid=None, igdb_id=200, name="Only Via Game Pass", genres=["Action"]
+        )
+        db.add(SubscriptionCatalogEntry(game_id=subscription_game.id, source=subscriptions.GAMEPASS_CONSOLE))
+        db.add(UserProfile(user_id=user.id, has_gamepass=True, gamepass_tier="console"))
+        db.commit()
+
+        with (
+            patch("recommender.hybrid.get_discover_candidate_game_ids", return_value=set()),
+            patch("recommender.hybrid.recommend_content", return_value=[(subscription_game.id, 0.7)]),
+        ):
+            recs = generate_discover_recommendations(user, db, n=5)
+
+        assert any(r["game_id"] == subscription_game.id for r in recs)
 
 
 class TestScoreWishlistDiscoverGames:

@@ -772,6 +772,45 @@ describe("DiscoverCard", () => {
     })
   })
 
+  describe("Subscription Badges", () => {
+    it("shows a Game Pass badge when subscription_sources includes a gamepass source", () => {
+      render(<DiscoverCard item={{ ...mockItem, subscription_sources: ["gamepass_console"] }} />)
+      expect(screen.getByText("Game Pass")).toBeInTheDocument()
+    })
+
+    it("shows a PS Plus badge when subscription_sources includes ps_plus", () => {
+      render(<DiscoverCard item={{ ...mockItem, subscription_sources: ["ps_plus"] }} />)
+      expect(screen.getByText("PS Plus")).toBeInTheDocument()
+    })
+
+    it("collapses multiple Game Pass tiers into a single badge", () => {
+      render(
+        <DiscoverCard
+          item={{ ...mockItem, subscription_sources: ["gamepass_console", "gamepass_pc", "gamepass_ea_play"] }}
+        />
+      )
+      expect(screen.getAllByText("Game Pass")).toHaveLength(1)
+    })
+
+    it("shows both badges when a game is on Game Pass and PS Plus", () => {
+      render(<DiscoverCard item={{ ...mockItem, subscription_sources: ["gamepass_pc", "ps_plus"] }} />)
+      expect(screen.getByText("Game Pass")).toBeInTheDocument()
+      expect(screen.getByText("PS Plus")).toBeInTheDocument()
+    })
+
+    it("shows no subscription badge for a plain catalog game", () => {
+      render(<DiscoverCard item={mockItem} />)
+      expect(screen.queryByText("Game Pass")).not.toBeInTheDocument()
+      expect(screen.queryByText("PS Plus")).not.toBeInTheDocument()
+    })
+
+    it("shows no subscription badge when subscription_sources is null", () => {
+      render(<DiscoverCard item={{ ...mockItem, subscription_sources: null }} />)
+      expect(screen.queryByText("Game Pass")).not.toBeInTheDocument()
+      expect(screen.queryByText("PS Plus")).not.toBeInTheDocument()
+    })
+  })
+
   describe("Strength Score", () => {
     it("displays strength score and factor values in tooltip", async () => {
       const itemWithStrength: DiscoverItem = {

@@ -117,6 +117,9 @@ class DiscoverItemRead(BaseModel):
     strength_score: Optional[float] = None  # Uncalibrated recommendation strength (0-100)
     strength_factors: Optional[dict[str, str]] = None  # Human-readable factor breakdown
     diversity_score: Optional[float] = None  # Semantic similarity score (0-1)
+    # Which subscriptions grant access to this game (e.g. ["gamepass_console"]),
+    # empty/absent for games reachable only through the general catalog pool.
+    subscription_sources: Optional[list[str]] = None
     game: Optional[GameRead] = None
 
 

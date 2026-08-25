@@ -5,13 +5,17 @@ Also supports discover: recommend games outside the user's library (catalog pool
 """
 import logging
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import and_, exists, func
+from sqlalchemy import and_, exists, func, or_
 from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
 
+import subscriptions
 from config import get_settings
-from models import User, UserGame, Game, Recommendation, RankingConfig, UserProfile, RecommendationFeedback, UserWishlist
+from models import (
+    User, UserGame, Game, Recommendation, RankingConfig, UserProfile,
+    RecommendationFeedback, UserWishlist, SubscriptionCatalogEntry,
+)
 from recommender.content_model import (
     load_content_model,
     recommend_content,
@@ -294,17 +298,8 @@ def get_candidate_game_ids(user: User, db: Session, seed_ids: set[int]) -> set[i
     return candidate_ids
 
 
-def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
-    """
-    Games to consider for discover: not in the user's library, IGDB-enriched,
-    capped to catalog size (top by igdb_rating).
-    Filters out DLC (category != 0), adult content (Erotic theme), games with insufficient
-    metadata, games the user has dismissed, and games already on the discover wishlist.
-    """
-    settings = get_settings()
-
-    # Get dismissed game IDs so we exclude them
-    dismissed_ids = {
+def _dismissed_game_ids(user: User, db: Session) -> set[int]:
+    return {
         row[0]
         for row in db.query(RecommendationFeedback.game_id)
         .filter(
@@ -315,10 +310,24 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
         .all()
     }
 
-    wishlist_ids = {
+
+def _wishlisted_game_ids(user: User, db: Session) -> set[int]:
+    return {
         row[0]
         for row in db.query(UserWishlist.game_id).filter(UserWishlist.user_id == user.id).all()
     }
+
+
+def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
+    """
+    Games to consider for discover: not in the user's library, IGDB-enriched,
+    capped to catalog size (top by igdb_rating).
+    Filters out DLC (category != 0), adult content (Erotic theme), games with insufficient
+    metadata, games the user has dismissed, and games already on the discover wishlist.
+    """
+    settings = get_settings()
+    dismissed_ids = _dismissed_game_ids(user, db)
+    wishlist_ids = _wishlisted_game_ids(user, db)
 
     # Get candidates (IGDB-enriched, not in library, not DLC, not dismissed)
     candidates = (
@@ -342,6 +351,64 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
         and not (g.themes and "Erotic" in g.themes)  # Not erotic
         and g.id not in dismissed_ids  # Not dismissed by user
         and g.id not in wishlist_ids  # Already pinned on wishlist — shown there only
+    }
+
+
+def get_subscription_candidate_game_ids(user: User, db: Session) -> set[int]:
+    """
+    Games available through the user's subscriptions (Game Pass tier, PS
+    Plus) — not owned, but accessible right now. See subscriptions.py and
+    models.SubscriptionCatalogEntry.
+
+    Unlike get_discover_candidate_game_ids, no igdb_rating ordering and no
+    catalog_size cap: a subscription game is worth surfacing regardless of
+    critical acclaim, and this pool is naturally small (hundreds of titles,
+    not the full catalog). Still requires IGDB enrichment (scoring needs
+    genres/embeddings either way) and applies the same DLC/erotic/dismissed/
+    wishlisted filters as discover — those are about candidate quality, not
+    where the game came from.
+    """
+    profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    if profile is None:
+        return set()
+
+    conditions = []
+    if profile.has_gamepass and profile.gamepass_tier in subscriptions.GAMEPASS_TIER_SOURCES:
+        gamepass_sources = subscriptions.GAMEPASS_TIER_SOURCES[profile.gamepass_tier]
+        conditions.append(and_(
+            SubscriptionCatalogEntry.source.in_(gamepass_sources),
+            SubscriptionCatalogEntry.user_id.is_(None),
+        ))
+    if profile.has_ps_plus:
+        conditions.append(and_(
+            SubscriptionCatalogEntry.source == subscriptions.PS_PLUS,
+            SubscriptionCatalogEntry.user_id == user.id,
+        ))
+
+    if not conditions:
+        return set()
+
+    dismissed_ids = _dismissed_game_ids(user, db)
+    wishlist_ids = _wishlisted_game_ids(user, db)
+
+    candidates = (
+        db.query(Game)
+        .join(SubscriptionCatalogEntry, SubscriptionCatalogEntry.game_id == Game.id)
+        .filter(
+            or_(*conditions),
+            Game.igdb_enriched_at.isnot(None),
+            ~exists().where(and_(UserGame.user_id == user.id, UserGame.game_id == Game.id)),
+            (Game.category == 0) | (Game.category.is_(None)),
+        )
+        .all()
+    )
+
+    return {
+        g.id for g in candidates
+        if g.genres and len(g.genres) > 0
+        and not (g.themes and "Erotic" in g.themes)
+        and g.id not in dismissed_ids
+        and g.id not in wishlist_ids
     }
 
 
@@ -612,13 +679,22 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
     """
     Returns up to n discover recommendations (games not in the user's library),
     ranked by hybrid scoring (content + learned + novelty). Live only — not persisted.
+
+    Candidates union the general discover pool with subscription-catalog
+    games (Game Pass/PS Plus, if enabled) so both flow through the exact same
+    scoring path — a subscription game isn't ranked differently, only made
+    eligible when it otherwise wouldn't be (see get_subscription_candidate_game_ids
+    for why it skips the discover pool's rating cutoff and size cap).
     """
+    def resolve_candidate_ids(seed_ids):
+        return get_discover_candidate_game_ids(user, db) | get_subscription_candidate_game_ids(user, db)
+
     return _generate_ranked_recommendations(
         user,
         db,
         n,
         context="discover",
-        resolve_candidate_ids=lambda seed_ids: get_discover_candidate_game_ids(user, db),
+        resolve_candidate_ids=resolve_candidate_ids,
     )
 
 

@@ -129,6 +129,62 @@ class TestDiscoverRecommendations:
             assert "game_id" in data[0] and "score" in data[0]
             assert data[0].get("steam_appid") is None
 
+    async def test_discover_reports_which_subscription_grants_a_game(self, client: AsyncClient, db):
+        from models import SubscriptionCatalogEntry
+        import subscriptions
+
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        gp_game = make_game(db, steam_appid=None, igdb_id=100, name="On Game Pass", genres=["Action"])
+        db.add(SubscriptionCatalogEntry(game_id=gp_game.id, source=subscriptions.GAMEPASS_CONSOLE))
+        db.commit()
+
+        with patch("recommender.hybrid.generate_discover_recommendations", return_value=[
+            {"game_id": gp_game.id, "steam_appid": None, "name": gp_game.name, "header_image": None,
+             "score": 0.7, "als_score": 0.0, "content_score": 0.7}
+        ]):
+            response = await client.get(f"/api/recommendations/discover?limit=10")
+
+        data = response.json()
+        assert data[0]["subscription_sources"] == [subscriptions.GAMEPASS_CONSOLE]
+
+    async def test_discover_omits_subscription_sources_for_a_plain_catalog_game(self, client: AsyncClient, db):
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        catalog = make_game(db, steam_appid=None, igdb_id=101, name="Not On Any Subscription", genres=["Action"])
+
+        with patch("recommender.hybrid.generate_discover_recommendations", return_value=[
+            {"game_id": catalog.id, "steam_appid": None, "name": catalog.name, "header_image": None,
+             "score": 0.6, "als_score": 0.0, "content_score": 0.6}
+        ]):
+            response = await client.get(f"/api/recommendations/discover?limit=10")
+
+        data = response.json()
+        assert data[0]["subscription_sources"] is None
+
+    async def test_discover_does_not_leak_another_users_ps_plus_entry(self, client: AsyncClient, db):
+        from models import SubscriptionCatalogEntry
+        import subscriptions
+
+        user = make_user(db)
+        other_user = make_user(db, steam_id="99999999", name="Someone Else")
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        game = make_game(db, steam_appid=None, igdb_id=102, name="Someone Else's PS Plus Game", genres=["Action"])
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.PS_PLUS, user_id=other_user.id))
+        db.commit()
+
+        with patch("recommender.hybrid.generate_discover_recommendations", return_value=[
+            {"game_id": game.id, "steam_appid": None, "name": game.name, "header_image": None,
+             "score": 0.6, "als_score": 0.0, "content_score": 0.6}
+        ]):
+            response = await client.get(f"/api/recommendations/discover?limit=10")
+
+        data = response.json()
+        assert data[0]["subscription_sources"] is None
+
 
 @pytest.mark.asyncio
 class TestWishlist:
