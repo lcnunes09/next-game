@@ -654,3 +654,110 @@ class TestEnrichAllGames:
             assert data["enriched"] == 2
             assert data["results"][0]["success"] is True
             assert data["results"][1]["success"] is False
+
+
+class TestParseIgdbSlug:
+    """
+    "https://www.igdb.com/games/stray" -> "stray" — the handle the
+    manual-match modal turns a pasted link into.
+    """
+
+    def test_extracts_the_slug(self):
+        from api.igdb import parse_igdb_slug
+
+        assert parse_igdb_slug("https://www.igdb.com/games/stray") == "stray"
+        assert parse_igdb_slug("https://www.igdb.com/games/critter-cafe") == "critter-cafe"
+
+    def test_ignores_a_trailing_path_or_query(self):
+        from api.igdb import parse_igdb_slug
+
+        assert parse_igdb_slug("https://www.igdb.com/games/stray/screenshots") == "stray"
+        assert parse_igdb_slug("https://www.igdb.com/games/stray?utm=share") == "stray"
+
+    def test_is_case_insensitive_on_the_host_but_lowercases_the_slug(self):
+        from api.igdb import parse_igdb_slug
+
+        assert parse_igdb_slug("https://www.IGDB.com/games/Stray") == "stray"
+
+    def test_not_an_igdb_url_returns_none(self):
+        from api.igdb import parse_igdb_slug
+
+        assert parse_igdb_slug("https://store.steampowered.com/app/1332010") is None
+        assert parse_igdb_slug("") is None
+        assert parse_igdb_slug(None) is None
+
+
+@pytest.mark.asyncio
+class TestFetchIgdbGameBySlug:
+    async def test_fetches_by_slug(self):
+        from api.igdb import fetch_igdb_game_by_slug
+
+        mock_data = {"id": 110248, "name": "Stray"}
+        with patch("api.igdb.igdb_query", return_value=[mock_data]) as mock_query:
+            game_data = await fetch_igdb_game_by_slug("stray")
+            assert game_data == mock_data
+            query = mock_query.call_args[0][1]
+            assert 'where slug = "stray"' in query
+
+    async def test_returns_none_when_no_game_has_that_slug(self):
+        from api.igdb import fetch_igdb_game_by_slug
+
+        with patch("api.igdb.igdb_query", return_value=[]):
+            assert await fetch_igdb_game_by_slug("not-a-real-slug") is None
+
+
+@pytest.mark.asyncio
+class TestApplyManualIgdbMatch:
+    """
+    The fallback for a game automatic search/scoring couldn't place: a user
+    found the real igdb.com page themselves and pastes the link. Trusted at
+    full confidence, same as an exact Steam-appid hit — a human already did
+    the matching that `best_match()` normally does.
+    """
+
+    async def test_a_valid_link_matches_at_full_confidence(self, db: Session):
+        from tests.conftest import make_game
+        from api.igdb import apply_manual_igdb_match
+
+        game = make_game(db, steam_appid=None, name="Some Xbox Listing", igdb_enriched_at=None,
+                          igdb_match_method="none")
+        mock_data = {"id": 110248, "name": "Stray", "genres": [{"name": "Adventure"}]}
+
+        with patch("api.igdb.fetch_igdb_game_by_slug", return_value=mock_data):
+            result = await apply_manual_igdb_match(game, db, "https://www.igdb.com/games/stray")
+
+        assert result.igdb_id == 110248
+        assert result.igdb_match_method == "manual"
+        assert result.igdb_match_confidence == 1.0
+        assert result.genres == ["Adventure"]
+
+    async def test_a_url_that_is_not_an_igdb_link_is_rejected(self, db: Session):
+        from tests.conftest import make_game
+        from api.igdb import apply_manual_igdb_match, IgdbUrlError
+
+        game = make_game(db, name="Some Game", igdb_enriched_at=None)
+
+        with pytest.raises(IgdbUrlError):
+            await apply_manual_igdb_match(game, db, "https://store.steampowered.com/app/1332010")
+
+    async def test_a_slug_with_no_matching_igdb_game_is_rejected(self, db: Session):
+        from tests.conftest import make_game
+        from api.igdb import apply_manual_igdb_match, IgdbUrlError
+
+        game = make_game(db, name="Some Game", igdb_enriched_at=None)
+
+        with patch("api.igdb.fetch_igdb_game_by_slug", return_value=None):
+            with pytest.raises(IgdbUrlError):
+                await apply_manual_igdb_match(game, db, "https://www.igdb.com/games/not-a-real-slug")
+
+    async def test_a_rejected_url_leaves_the_game_untouched(self, db: Session):
+        from tests.conftest import make_game
+        from api.igdb import apply_manual_igdb_match, IgdbUrlError
+
+        game = make_game(db, name="Some Game", igdb_enriched_at=None, igdb_match_method="none")
+
+        with pytest.raises(IgdbUrlError):
+            await apply_manual_igdb_match(game, db, "not a url at all")
+
+        assert game.igdb_id is None
+        assert game.igdb_match_method == "none"

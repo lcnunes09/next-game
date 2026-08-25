@@ -974,3 +974,94 @@ class TestRecheckUnmatchedStatus:
             assert data["done"] == 3
             assert data["batch_total"] == 10
             assert data["task_id"] == "task-id-456"
+
+
+@pytest.mark.asyncio
+class TestUnmatchedIgdbGames:
+    """Source list for the manual-match modal — the same games counted by
+    `igdb_no_match` in recheck-unmatched-status, this time as actual rows."""
+
+    async def test_lists_games_with_no_igdb_match(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        make_game(db, steam_appid=None, name="Avowed Standard Edition",
+                  igdb_enriched_at=datetime.now(timezone.utc), igdb_match_method="none")
+
+        response = await client.get("/api/dataset/unmatched-igdb-games")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total"] == 1
+        assert data["games"][0]["name"] == "Avowed Standard Edition"
+
+    async def test_a_matched_game_is_not_listed(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        make_game(db, steam_appid=570, name="Dota 2",
+                  igdb_enriched_at=datetime.now(timezone.utc), igdb_match_method="steam_appid")
+
+        response = await client.get("/api/dataset/unmatched-igdb-games")
+        data = response.json()
+        assert data["total"] == 0
+
+    async def test_a_game_never_checked_is_not_listed(self, client: AsyncClient, db: Session):
+        """igdb_enriched_at is None: never actually attempted, not "attempted
+        and failed" — a different case, already covered by the automatic
+        batch task, not the manual-match backlog."""
+        from tests.conftest import make_game
+
+        make_game(db, steam_appid=570, name="Never Enriched", igdb_enriched_at=None)
+
+        response = await client.get("/api/dataset/unmatched-igdb-games")
+        data = response.json()
+        assert data["total"] == 0
+
+
+@pytest.mark.asyncio
+class TestManualIgdbMatch:
+    async def test_a_valid_link_matches_the_game(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        game = make_game(db, steam_appid=None, name="Some Xbox Listing",
+                          igdb_enriched_at=datetime.now(timezone.utc), igdb_match_method="none")
+        mock_data = {"id": 110248, "name": "Stray", "genres": [{"name": "Adventure"}]}
+
+        with patch("api.igdb.fetch_igdb_game_by_slug", return_value=mock_data):
+            response = await client.post(
+                f"/api/dataset/manual-igdb-match/{game.id}",
+                json={"url": "https://www.igdb.com/games/stray"},
+            )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["game"]["igdb_id"] == 110248
+        assert data["game"]["genres"] == ["Adventure"]
+
+    async def test_an_invalid_url_returns_400(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        game = make_game(db, name="Some Game", igdb_enriched_at=datetime.now(timezone.utc))
+
+        response = await client.post(
+            f"/api/dataset/manual-igdb-match/{game.id}",
+            json={"url": "https://store.steampowered.com/app/1332010"},
+        )
+        assert response.status_code == 400
+
+    async def test_a_slug_with_no_igdb_match_returns_400(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        game = make_game(db, name="Some Game", igdb_enriched_at=datetime.now(timezone.utc))
+
+        with patch("api.igdb.fetch_igdb_game_by_slug", return_value=None):
+            response = await client.post(
+                f"/api/dataset/manual-igdb-match/{game.id}",
+                json={"url": "https://www.igdb.com/games/not-a-real-slug"},
+            )
+        assert response.status_code == 400
+
+    async def test_an_unknown_game_id_returns_404(self, client: AsyncClient, db: Session):
+        response = await client.post(
+            "/api/dataset/manual-igdb-match/999999",
+            json={"url": "https://www.igdb.com/games/stray"},
+        )
+        assert response.status_code == 404

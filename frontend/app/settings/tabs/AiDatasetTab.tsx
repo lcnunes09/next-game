@@ -8,6 +8,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
+import { UnmatchedIgdbModal } from "@/components/UnmatchedIgdbModal"
 import { cn } from "@/lib/utils"
 import {
   getDatasetStats, getModelStatus, pullLibraryReviews, cancelPullLibrary, getPullStatus,
@@ -127,6 +128,7 @@ function HltbEnrichmentSection() {
 function RecheckUnmatchedSection() {
   const [status, setStatus] = useState<RecheckUnmatchedStatus | null>(null)
   const [loading, setLoading] = useState(false)
+  const [manualMatchOpen, setManualMatchOpen] = useState(false)
 
   // Poll while running
   useEffect(() => {
@@ -191,6 +193,14 @@ function RecheckUnmatchedSection() {
                 />
               </div>
             )}
+            {status.igdb_no_match > 0 && (
+              <button
+                onClick={() => setManualMatchOpen(true)}
+                className="text-xs text-purple-400 hover:underline"
+              >
+                Match {status.igdb_no_match} game{status.igdb_no_match === 1 ? "" : "s"} manually
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -215,6 +225,11 @@ function RecheckUnmatchedSection() {
           </Button>
         )}
       </div>
+      <UnmatchedIgdbModal
+        open={manualMatchOpen}
+        onOpenChange={setManualMatchOpen}
+        onMatched={() => getRecheckUnmatchedStatus().then(setStatus).catch(() => {})}
+      />
     </div>
   )
 }

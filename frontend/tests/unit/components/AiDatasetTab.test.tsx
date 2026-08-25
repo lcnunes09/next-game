@@ -33,6 +33,8 @@ vi.mock("@/lib/api", () => ({
   getRecheckUnmatchedStatus: vi.fn(),
   triggerRecheckUnmatched: vi.fn(),
   cancelRecheckUnmatched: vi.fn(),
+  getUnmatchedIgdbGames: vi.fn().mockResolvedValue({ games: [], total: 0 }),
+  manualIgdbMatch: vi.fn(),
 }))
 
 function idleStatus(overrides: Partial<RecheckUnmatchedStatus> = {}): RecheckUnmatchedStatus {
@@ -150,6 +152,7 @@ describe("AiDatasetTab — Recheck Unmatched Games", () => {
     ;(api.getDatasetExportUrl as ReturnType<typeof vi.fn>).mockReturnValue("/export")
     ;(api.getEmbedStatus as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "idle" })
     ;(api.getHltbEnrichmentStatus as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "complete", total_unenriched: 0 })
+    ;(api.getUnmatchedIgdbGames as ReturnType<typeof vi.fn>).mockResolvedValue({ games: [], total: 0 })
   })
 
   it("shows the breakdown of no-match counts when idle with games to recheck", async () => {
@@ -235,5 +238,67 @@ describe("AiDatasetTab — Recheck Unmatched Games", () => {
     await waitFor(() => {
       expect(cancelRecheckUnmatched).toHaveBeenCalled()
     })
+  })
+
+  it("offers a manual-match link when there are IGDB-unmatched games, not when there are none", async () => {
+    const { getRecheckUnmatchedStatus } = await import("@/lib/api")
+    ;(getRecheckUnmatchedStatus as ReturnType<typeof vi.fn>).mockResolvedValue(idleStatus({ igdb_no_match: 0 }))
+
+    render(<AiDatasetTab session={{ steamId: "1", name: "Test", avatar: "" }} />)
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /Recheck Unmatched/ })).not.toBeDisabled())
+    expect(screen.queryByText(/Match .* games? manually/)).not.toBeInTheDocument()
+  })
+
+  it("opens the manual-match modal, lists unmatched games, and matching one refreshes the count", async () => {
+    const { getRecheckUnmatchedStatus, getUnmatchedIgdbGames, manualIgdbMatch } = await import("@/lib/api")
+    ;(getRecheckUnmatchedStatus as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(idleStatus({ igdb_no_match: 1 }))
+      .mockResolvedValueOnce(idleStatus({ igdb_no_match: 0, total: 4 }))
+    ;(getUnmatchedIgdbGames as ReturnType<typeof vi.fn>).mockResolvedValue({
+      games: [{ id: 42, name: "Avowed Standard Edition", steam_appid: null, release_year: 2025, header_image: null }],
+      total: 1,
+    })
+    ;(manualIgdbMatch as ReturnType<typeof vi.fn>).mockResolvedValue({ game: { id: 42, igdb_id: 999 } })
+
+    render(<AiDatasetTab session={{ steamId: "1", name: "Test", avatar: "" }} />)
+
+    await userEvent.click(await screen.findByText(/Match 1 game manually/))
+    expect(await screen.findByText("Avowed Standard Edition")).toBeInTheDocument()
+
+    const urlInput = screen.getByPlaceholderText("https://www.igdb.com/games/...")
+    await userEvent.type(urlInput, "https://www.igdb.com/games/avowed")
+    await userEvent.click(screen.getByRole("button", { name: "Match" }))
+
+    await waitFor(() => {
+      expect(manualIgdbMatch).toHaveBeenCalledWith(42, "https://www.igdb.com/games/avowed")
+    })
+    await waitFor(() => {
+      expect(screen.queryByText("Avowed Standard Edition")).not.toBeInTheDocument()
+    })
+    await waitFor(() => {
+      expect(getRecheckUnmatchedStatus).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  it("shows an inline error when a pasted link doesn't resolve, without removing the game", async () => {
+    const { getRecheckUnmatchedStatus, getUnmatchedIgdbGames, manualIgdbMatch } = await import("@/lib/api")
+    ;(getRecheckUnmatchedStatus as ReturnType<typeof vi.fn>).mockResolvedValue(idleStatus({ igdb_no_match: 1 }))
+    ;(getUnmatchedIgdbGames as ReturnType<typeof vi.fn>).mockResolvedValue({
+      games: [{ id: 42, name: "Avowed Standard Edition", steam_appid: null, release_year: 2025, header_image: null }],
+      total: 1,
+    })
+    ;(manualIgdbMatch as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("not found"))
+
+    render(<AiDatasetTab session={{ steamId: "1", name: "Test", avatar: "" }} />)
+
+    await userEvent.click(await screen.findByText(/Match 1 game manually/))
+    await userEvent.type(screen.getByPlaceholderText("https://www.igdb.com/games/..."), "not a real link")
+    await userEvent.click(screen.getByRole("button", { name: "Match" }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Couldn't match that link/)).toBeInTheDocument()
+    })
+    expect(screen.getByText("Avowed Standard Edition")).toBeInTheDocument()
   })
 })

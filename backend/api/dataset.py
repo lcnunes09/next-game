@@ -16,14 +16,17 @@ from io import StringIO
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, BackgroundTasks, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, BackgroundTasks, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func, distinct
 
 from database import get_db
 from api.deps import current_steam_id, current_user
+from api.igdb import apply_manual_igdb_match, IgdbUrlError
 from models import User, Game, UserGame, GameReview
+from schemas import GameRead
+from services.rate_limiter import RateLimitTimeout
 from services.steam_reviews import fetch_reviews, build_training_pair, SteamRateLimitError
 from config import get_settings
 
@@ -719,3 +722,47 @@ def recheck_unmatched_status(db: Session = Depends(get_db)):
             **counts,
         }
     return {"status": "complete", "message": "Nothing to recheck.", **counts}
+
+
+@router.get("/unmatched-igdb-games")
+def unmatched_igdb_games(db: Session = Depends(get_db)):
+    """
+    The games behind the "N with no IGDB match" count above — source list for
+    the manual-match modal. These already went through automatic search/
+    scoring (via `enrich_game` or `recheck_unmatched_task`) and came up with
+    nothing confident enough; a human pasting the real igdb.com link is the
+    fallback for exactly this case.
+    """
+    games = (
+        db.query(Game)
+        .filter(Game.igdb_enriched_at.isnot(None), Game.igdb_match_method.in_(["none", None]))
+        .order_by(Game.name)
+        .all()
+    )
+    return {
+        "games": [
+            {
+                "id": g.id,
+                "name": g.name,
+                "steam_appid": g.steam_appid,
+                "release_year": g.release_year,
+                "header_image": g.header_image,
+            }
+            for g in games
+        ],
+        "total": len(games),
+    }
+
+
+@router.post("/manual-igdb-match/{game_id}")
+async def manual_igdb_match(game_id: int, url: str = Body(..., embed=True), db: Session = Depends(get_db)):
+    game = db.query(Game).filter(Game.id == game_id).first()
+    if not game:
+        raise HTTPException(status_code=404, detail="Game not found")
+    try:
+        game = await apply_manual_igdb_match(game, db, url)
+    except IgdbUrlError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RateLimitTimeout:
+        raise HTTPException(status_code=503, detail="IGDB is busy right now — try again in a moment.")
+    return {"game": GameRead.model_validate(game).model_dump(mode="json")}

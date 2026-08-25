@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem } from "@/types"
+import type { UserGame, Recommendation, LibraryStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
 
@@ -401,6 +401,23 @@ export const triggerRecheckUnmatched = (): Promise<{ status: string }> =>
 
 export const cancelRecheckUnmatched = (): Promise<{ status: string }> =>
   apiFetch("/api/dataset/cancel-recheck-unmatched", { method: "POST" })
+
+export interface UnmatchedIgdbGame {
+  id: number
+  name: string
+  steam_appid: number | null
+  release_year: number | null
+  header_image: string | null
+}
+
+export const getUnmatchedIgdbGames = (): Promise<{ games: UnmatchedIgdbGame[]; total: number }> =>
+  apiFetch("/api/dataset/unmatched-igdb-games")
+
+export const manualIgdbMatch = (gameId: number, url: string): Promise<{ game: Game }> =>
+  apiFetch(`/api/dataset/manual-igdb-match/${gameId}`, {
+    method: "POST",
+    body: JSON.stringify({ url }),
+  })
 
 // ── Master Database ───────────────────────────────────────────────────────────
 
