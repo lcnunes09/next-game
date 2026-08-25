@@ -173,6 +173,21 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                 </span>
               ))}
             </div>
+            {/* Real player-voted tags (Souls-like, Roguelike, Difficult, ...) —
+                kept visually distinct (plain outline, no genre coloring) since
+                these describe how the game plays, not what category it's in. */}
+            {game.steam_tags && game.steam_tags.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {game.steam_tags.slice(0, 6).map((tag) => (
+                  <span
+                    key={tag}
+                    className="rounded-full border border-bg-border px-2.5 py-0.5 text-xs text-text-muted"
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
           </DialogHeader>
 
           {/* Stats */}

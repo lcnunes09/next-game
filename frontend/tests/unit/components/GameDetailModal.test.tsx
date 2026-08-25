@@ -76,6 +76,7 @@ function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
       hltb_completionist: null,
       igdb_enriched_at: null,
       hltb_enriched_at: null,
+      steam_tags: null,
     },
     ...overrides,
   }
@@ -119,6 +120,35 @@ describe("GameDetailModal", () => {
   it("renders the game name in the dialog title", () => {
     renderModal(makeUserGame())
     expect(screen.getByRole("heading", { name: "Dota 2" })).toBeInTheDocument()
+  })
+
+  it("renders community tags alongside genres", () => {
+    const game = makeUserGame({
+      game: { ...makeUserGame().game, steam_tags: ["Souls-like", "Difficult", "Dark Fantasy"] },
+    })
+    renderModal(game)
+    expect(screen.getByText("Souls-like")).toBeInTheDocument()
+    expect(screen.getByText("Difficult")).toBeInTheDocument()
+    expect(screen.getByText("Dark Fantasy")).toBeInTheDocument()
+  })
+
+  it("caps community tags at 6 even when more are present", () => {
+    const game = makeUserGame({
+      game: {
+        ...makeUserGame().game,
+        steam_tags: ["A", "B", "C", "D", "E", "F", "G", "H"],
+      },
+    })
+    renderModal(game)
+    expect(screen.getByText("F")).toBeInTheDocument()
+    expect(screen.queryByText("G")).not.toBeInTheDocument()
+    expect(screen.queryByText("H")).not.toBeInTheDocument()
+  })
+
+  it("renders no community tag row when steam_tags is null", () => {
+    const game = makeUserGame({ game: { ...makeUserGame().game, steam_tags: null } })
+    renderModal(game)
+    expect(screen.queryByText("Souls-like")).not.toBeInTheDocument()
   })
 
   it("renders all five status selector buttons", () => {

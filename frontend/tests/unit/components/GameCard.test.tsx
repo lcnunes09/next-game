@@ -61,6 +61,7 @@ function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
       hltb_completionist: null,
       igdb_enriched_at: null,
       hltb_enriched_at: null,
+      steam_tags: null,
     },
     ...overrides,
   }

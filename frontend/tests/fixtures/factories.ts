@@ -28,6 +28,7 @@ export function makeGame(overrides: Partial<Game> = {}): Game {
     hltb_completionist: 500,
     igdb_enriched_at: "2024-01-01T00:00:00Z",
     hltb_enriched_at: "2024-01-01T00:00:00Z",
+    steam_tags: null,
     ...overrides,
   }
 }

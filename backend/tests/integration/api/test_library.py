@@ -134,6 +134,20 @@ class TestGetUserGame:
         response = await client.get(f"/api/library/game/999999")
         assert response.status_code == 404
 
+    async def test_includes_steam_tags(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1245620, name="Elden Ring", steam_tags=["Souls-like", "Difficult"])
+        make_user_game(db, user, game)
+        response = await client.get(f"/api/library/game/{game.id}")
+        assert response.json()["game"]["steam_tags"] == ["Souls-like", "Difficult"]
+
+    async def test_steam_tags_is_null_when_not_yet_enriched(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=730, name="CS2")
+        make_user_game(db, user, game)
+        response = await client.get(f"/api/library/game/{game.id}")
+        assert response.json()["game"]["steam_tags"] is None
+
 
 @pytest.mark.asyncio
 class TestUpdateUserGame:
