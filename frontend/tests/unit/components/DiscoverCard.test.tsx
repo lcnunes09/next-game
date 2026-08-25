@@ -89,6 +89,7 @@ const mockItem: DiscoverItem = {
     hltb_completionist: 133.0,
     igdb_enriched_at: null,
     hltb_enriched_at: null,
+    steam_tags: null,
   },
 }
 

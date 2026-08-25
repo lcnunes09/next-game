@@ -21,6 +21,8 @@ export interface Game {
   hltb_completionist: number | null
   igdb_enriched_at: string | null
   hltb_enriched_at: string | null
+  /** Real player-voted community tags (Souls-like, Roguelike, Difficult, ...) — distinct from genres/themes above, which are IGDB's own categorization. */
+  steam_tags: string[] | null
 }
 
 export type GameStatus = "backlog" | "playing" | "played" | "paused" | "abandoned" | "catalog"

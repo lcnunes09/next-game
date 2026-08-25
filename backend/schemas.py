@@ -45,6 +45,9 @@ class GameRead(GameBase):
     hltb_extra: Optional[float] = None
     hltb_completionist: Optional[float] = None
     hltb_enriched_at: Optional[datetime] = None
+    # Real player-voted community tags (Souls-like, Roguelike, Difficult, ...)
+    # — distinct from genres/themes above, which are IGDB's own categorization.
+    steam_tags: Optional[list[str]] = None
 
 
 # ── UserGame ──────────────────────────────────────────────────
