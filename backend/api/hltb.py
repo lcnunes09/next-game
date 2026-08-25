@@ -15,9 +15,11 @@ router = APIRouter()
 settings = get_settings()
 
 
-async def fetch_hltb_times(game_name: str, *, lane: Lane = Lane.BACKGROUND) -> dict:
+async def fetch_hltb_times(
+    game_name: str, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
+) -> dict:
     """Search HLTB by name, return main/extra/completionist hours or None."""
-    await acquire_async(settings.redis_url, "hltb", lane=lane)
+    await acquire_async(settings.redis_url, "hltb", lane=lane, timeout=timeout)
     try:
         from howlongtobeatpy import HowLongToBeat
         results = await HowLongToBeat().async_search(game_name)
@@ -35,8 +37,10 @@ async def fetch_hltb_times(game_name: str, *, lane: Lane = Lane.BACKGROUND) -> d
         return {}
 
 
-async def enrich_game_hltb(game: Game, db: Session, *, lane: Lane = Lane.BACKGROUND) -> bool:
-    times = await fetch_hltb_times(game.name, lane=lane)
+async def enrich_game_hltb(
+    game: Game, db: Session, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
+) -> bool:
+    times = await fetch_hltb_times(game.name, lane=lane, timeout=timeout)
     if times:
         game.hltb_main = times.get("hltb_main")
         game.hltb_extra = times.get("hltb_extra")

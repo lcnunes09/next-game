@@ -1,12 +1,16 @@
 """
-Unit tests for catalog enrichment endpoint.
-Tests that enrichment only happens when data is missing.
+Unit tests for the on-demand catalog enrichment endpoint.
+
+POST /api/catalog/enrich/{game_id} fills in whatever of four independent
+signals a game is still missing — Steam appid, IGDB genres/themes, HLTB
+times, and community tags — each gated on its own null check so a game
+that's only missing one of the four isn't re-fetched on the rest.
 """
 import os
 
 import pytest
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import patch
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -14,6 +18,7 @@ from sqlalchemy.pool import StaticPool
 
 from main import app
 from database import get_db
+from services.rate_limiter import Lane, RateLimitTimeout
 
 _API_KEY = os.environ.get("API_SECRET_KEY", "test-api-secret-key-for-nextgame-suite-32chars!!")
 _AUTH = {
@@ -54,7 +59,7 @@ def client(db_session):
             yield db_session
         finally:
             pass
-    
+
     app.dependency_overrides[get_db] = override_get_db
     with TestClient(app) as test_client:
         yield test_client
@@ -63,183 +68,287 @@ def client(db_session):
 
 @pytest.fixture
 def test_user(db_session):
-    """Create a test user."""
-    user = User(
-        display_name="Test User",
-        avatar_url="https://example.com/avatar.jpg"
-    )
+    user = User(display_name="Test User", avatar_url="https://example.com/avatar.jpg")
     db_session.add(user)
     db_session.commit()
     db_session.refresh(user)
     return user
 
 
-@pytest.fixture
-def game_without_hltb(db_session):
-    """Create a game without HLTB data."""
-    game = Game(
+def _make_game(db_session, **overrides):
+    """
+    A game with all four enrichment signals already present by default, so
+    a test only has to null out the one signal it's actually exercising —
+    otherwise every test would need to mock all four external calls just to
+    keep the other three from firing.
+    """
+    defaults = dict(
         steam_appid=123456,
         igdb_id=999,
-        name="Test Game Without HLTB",
+        name="Test Game",
         header_image="https://example.com/header.jpg",
-        hltb_enriched_at=None
-    )
-    db_session.add(game)
-    db_session.commit()
-    db_session.refresh(game)
-    return game
-
-
-@pytest.fixture
-def game_with_hltb(db_session):
-    """Create a game with HLTB data already enriched."""
-    game = Game(
-        steam_appid=789012,
-        igdb_id=888,
-        name="Test Game With HLTB",
-        header_image="https://example.com/header2.jpg",
+        igdb_enriched_at=datetime.now(timezone.utc),
         hltb_main=10.5,
         hltb_extra=15.0,
         hltb_completionist=25.0,
-        hltb_enriched_at=datetime.now(timezone.utc)
+        hltb_enriched_at=datetime.now(timezone.utc),
+        steam_tags=["Souls-like"],
     )
+    defaults.update(overrides)
+    game = Game(**defaults)
     db_session.add(game)
     db_session.commit()
     db_session.refresh(game)
     return game
 
 
-@pytest.fixture
-def game_without_steam_appid(db_session):
-    """Create a catalog game without Steam appid."""
-    game = Game(
-        steam_appid=None,
-        igdb_id=777,
-        name="Catalog Game Without Steam",
-        header_image="https://example.com/header3.jpg",
-        hltb_enriched_at=None
-    )
-    db_session.add(game)
-    db_session.commit()
-    db_session.refresh(game)
-    return game
-
-
-class TestCatalogEnrichment:
-    """Test catalog enrichment endpoint behavior."""
-    
+class TestSkipsWhateverIsAlreadyEnriched:
+    @patch("api.igdb.igdb_query")
+    @patch("api.igdb.enrich_game")
     @patch("api.hltb.enrich_game_hltb")
-    def test_enrich_game_without_hltb_data(self, mock_enrich_hltb, client, test_user, game_without_hltb, db_session):
-        """Should enrich HLTB data when game doesn't have it."""
-        # Mock HLTB enrichment to succeed
-        async def mock_enrich(game, db):
-            game.hltb_main = 12.0
-            game.hltb_extra = 18.0
-            game.hltb_completionist = 30.0
-            game.hltb_enriched_at = datetime.now(timezone.utc)
-            db.commit()
-            return True
-        
-        mock_enrich_hltb.side_effect = mock_enrich
-        
-        response = client.post(
-            f"/api/catalog/enrich/{game_without_hltb.id}",
-            headers=_AUTH
-        )
-        
-        assert response.status_code == 200
-        data = response.json()
-        assert data["status"] == "enriched"
-        assert data["enriched_hltb"] is True
-        assert data["game_id"] == game_without_hltb.id
-        
-        # Verify HLTB enrichment was called
-        mock_enrich_hltb.assert_called_once()
-    
-    @patch("api.hltb.enrich_game_hltb")
-    def test_skip_enrichment_when_already_enriched(self, mock_enrich_hltb, client, test_user, game_with_hltb):
-        """Should NOT enrich HLTB data when game already has it."""
-        response = client.post(
-            f"/api/catalog/enrich/{game_with_hltb.id}",
-            headers=_AUTH
-        )
-        
+    @patch("services.game_features.enrich_game_features")
+    def test_a_fully_enriched_game_triggers_no_external_calls(
+        self, mock_tags, mock_hltb, mock_igdb_enrich, mock_igdb_query,
+        client, test_user, db_session,
+    ):
+        game = _make_game(db_session)
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "already_enriched"
-        assert data["enriched_hltb"] is False
-        assert data["game_id"] == game_with_hltb.id
-        
-        # Verify HLTB enrichment was NOT called
-        mock_enrich_hltb.assert_not_called()
-    
+        assert data == {
+            "status": "already_enriched",
+            "game_id": game.id,
+            "enriched_steam": False,
+            "enriched_igdb": False,
+            "enriched_hltb": False,
+            "enriched_tags": False,
+            "steam_appid": game.steam_appid,
+            "game": data["game"],  # asserted separately below
+        }
+        mock_igdb_query.assert_not_called()
+        mock_igdb_enrich.assert_not_called()
+        mock_hltb.assert_not_called()
+        mock_tags.assert_not_called()
+
+    def test_response_carries_the_updated_game(self, client, test_user, db_session):
+        game = _make_game(db_session)
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        body = response.json()["game"]
+        assert body["id"] == game.id
+        assert body["steam_tags"] == ["Souls-like"]
+        assert body["hltb_main"] == 10.5
+
+
+class TestSteamAppidBackfill:
     @patch("api.igdb.igdb_query")
-    @patch("api.hltb.enrich_game_hltb")
-    def test_enrich_steam_appid_when_missing(self, mock_enrich_hltb, mock_igdb_query, client, test_user, game_without_steam_appid, db_session):
-        """Should fetch Steam appid from IGDB when missing."""
-        # Mock IGDB response with Steam appid
+    def test_fetches_steam_appid_when_missing(self, mock_igdb_query, client, test_user, db_session):
+        game = _make_game(db_session, steam_appid=None)
         mock_igdb_query.return_value = [
-            {
-                "id": 777,
-                "external_games": [
-                    {"category": 1, "uid": "123456"}  # category 1 = Steam
-                ]
-            }
+            {"id": 999, "external_games": [{"category": 1, "uid": "123456"}]}
         ]
-        
-        # Mock HLTB enrichment
-        async def mock_enrich(game, db):
-            game.hltb_enriched_at = datetime.now(timezone.utc)
-            db.commit()
-            return True
-        
-        mock_enrich_hltb.side_effect = mock_enrich
-        
-        response = client.post(
-            f"/api/catalog/enrich/{game_without_steam_appid.id}",
-            headers=_AUTH
-        )
-        
-        assert response.status_code == 200
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
         data = response.json()
         assert data["enriched_steam"] is True
         assert data["steam_appid"] == 123456
-        
-        # Verify the game was updated in the database
-        db_session.refresh(game_without_steam_appid)
-        assert game_without_steam_appid.steam_appid == 123456
-    
+        db_session.refresh(game)
+        assert game.steam_appid == 123456
+
     @patch("api.igdb.igdb_query")
-    def test_skip_steam_enrichment_when_already_present(self, mock_igdb_query, client, test_user, game_with_hltb):
-        """Should NOT fetch Steam appid when game already has it."""
-        response = client.post(
-            f"/api/catalog/enrich/{game_with_hltb.id}",
-            headers=_AUTH
-        )
-        
-        assert response.status_code == 200
-        data = response.json()
-        assert data["enriched_steam"] is False
-        
-        # Verify IGDB was NOT called
+    def test_skipped_when_steam_appid_already_present(self, mock_igdb_query, client, test_user, db_session):
+        game = _make_game(db_session)  # steam_appid already set
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        assert response.json()["enriched_steam"] is False
         mock_igdb_query.assert_not_called()
-    
-    def test_enrich_nonexistent_game(self, client, test_user):
-        """Should return not_found for nonexistent game."""
-        response = client.post(
-            f"/api/catalog/enrich/99999",
-            headers=_AUTH
-        )
-        
-        assert response.status_code == 200
+
+
+class TestIgdbEnrichment:
+    @patch("api.igdb.enrich_game")
+    def test_enriches_igdb_data_when_missing(self, mock_enrich, client, test_user, db_session):
+        game = _make_game(db_session, igdb_enriched_at=None)
+
+        async def fake(g, db, **kwargs):
+            g.genres = ["Action"]
+            g.igdb_enriched_at = datetime.now(timezone.utc)
+            db.commit()
+            return True
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        assert response.json()["enriched_igdb"] is True
+        mock_enrich.assert_called_once()
+        _, kwargs = mock_enrich.call_args
+        assert kwargs["lane"] is Lane.INTERACTIVE
+
+    @patch("api.igdb.enrich_game")
+    def test_skipped_when_already_igdb_enriched(self, mock_enrich, client, test_user, db_session):
+        game = _make_game(db_session)  # igdb_enriched_at already set
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        assert response.json()["enriched_igdb"] is False
+        mock_enrich.assert_not_called()
+
+
+class TestHltbEnrichment:
+    @patch("api.hltb.enrich_game_hltb")
+    def test_enriches_hltb_when_missing(self, mock_enrich, client, test_user, db_session):
+        game = _make_game(db_session, hltb_main=None, hltb_extra=None,
+                           hltb_completionist=None, hltb_enriched_at=None)
+
+        async def fake(g, db, **kwargs):
+            g.hltb_main = 12.0
+            g.hltb_enriched_at = datetime.now(timezone.utc)
+            db.commit()
+            return True
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
         data = response.json()
-        assert data["status"] == "not_found"
-        assert data["game_id"] == 99999
-    
-    def test_enrich_requires_authentication(self, client, test_user, game_without_hltb):
-        """Should require API key authentication."""
-        response = client.post(
-            f"/api/catalog/enrich/{game_without_hltb.id}"
-        )
-        
-        assert response.status_code == 401
+        assert data["status"] == "enriched"
+        assert data["enriched_hltb"] is True
+        mock_enrich.assert_called_once()
+        _, kwargs = mock_enrich.call_args
+        assert kwargs["lane"] is Lane.INTERACTIVE
+
+    @patch("api.hltb.enrich_game_hltb")
+    def test_skipped_when_already_hltb_enriched(self, mock_enrich, client, test_user, db_session):
+        game = _make_game(db_session)  # hltb_enriched_at already set
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        assert response.json()["enriched_hltb"] is False
+        mock_enrich.assert_not_called()
+
+
+class TestSteamTagsEnrichment:
+    @patch("services.game_features.enrich_game_features")
+    def test_enriches_tags_when_missing(self, mock_enrich, client, test_user, db_session):
+        game = _make_game(db_session, steam_tags=None)
+
+        def fake(g, db, **kwargs):
+            g.steam_tags = ["Roguelike"]
+            db.commit()
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        data = response.json()
+        assert data["enriched_tags"] is True
+        assert data["game"]["steam_tags"] == ["Roguelike"]
+        mock_enrich.assert_called_once()
+        _, kwargs = mock_enrich.call_args
+        assert kwargs["lane"] is Lane.INTERACTIVE
+
+    @patch("services.game_features.enrich_game_features")
+    def test_skipped_when_tags_already_present(self, mock_enrich, client, test_user, db_session):
+        game = _make_game(db_session)  # steam_tags already set
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        assert response.json()["enriched_tags"] is False
+        mock_enrich.assert_not_called()
+
+    @patch("services.game_features.enrich_game_features")
+    def test_a_failed_attempt_that_left_steam_tags_null_is_not_reported_as_enriched(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        """
+        enrich_game_features stamps [] on a genuine "nothing found" outcome
+        — steam_tags staying None means it raised or otherwise didn't run to
+        completion, which must not be reported as a success.
+        """
+        game = _make_game(db_session, steam_tags=None)
+        mock_enrich.side_effect = lambda g, db, **kwargs: None  # leaves steam_tags as None
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        assert response.json()["enriched_tags"] is False
+
+    @patch("services.game_features.enrich_game_features")
+    def test_does_not_run_on_the_event_loop(self, mock_enrich, client, test_user, db_session):
+        """enrich_game_features is sync/blocking — it must run via the
+        threadpool, not directly inline on the request's event loop."""
+        game = _make_game(db_session, steam_tags=None)
+        seen_thread = {}
+
+        def fake(g, db, **kwargs):
+            import threading
+            seen_thread["name"] = threading.current_thread().name
+            g.steam_tags = []
+            db.commit()
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        assert response.status_code == 200
+        assert seen_thread["name"] != "MainThread"
+
+
+class TestPartialFailureIsolation:
+    @patch("api.igdb.igdb_query")
+    @patch("api.igdb.enrich_game")
+    @patch("api.hltb.enrich_game_hltb")
+    def test_one_step_timing_out_does_not_abort_the_others(
+        self, mock_hltb, mock_igdb_enrich, mock_igdb_query, client, test_user, db_session
+    ):
+        game = _make_game(db_session, steam_appid=None, igdb_enriched_at=None)
+        mock_igdb_query.side_effect = RateLimitTimeout("no budget")
+
+        async def fake_igdb_enrich(g, db, **kwargs):
+            g.igdb_enriched_at = datetime.now(timezone.utc)
+            db.commit()
+            return True
+        mock_igdb_enrich.side_effect = fake_igdb_enrich
+
+        async def fake_hltb(g, db, **kwargs):
+            g.hltb_enriched_at = datetime.now(timezone.utc)
+            db.commit()
+            return True
+        mock_hltb.side_effect = fake_hltb
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        data = response.json()
+        assert response.status_code == 200
+        assert data["enriched_steam"] is False  # timed out, not crashed
+        # IGDB enrichment step still ran despite the appid backfill's timeout
+        mock_igdb_enrich.assert_called_once()
+
+    @patch("api.igdb.igdb_query")
+    def test_an_unexpected_exception_does_not_break_the_response(
+        self, mock_igdb_query, client, test_user, db_session
+    ):
+        game = _make_game(db_session, steam_appid=None)
+        mock_igdb_query.side_effect = RuntimeError("boom")
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        assert response.status_code == 200
+        assert response.json()["enriched_steam"] is False
+
+
+def test_enrich_nonexistent_game(client, test_user):
+    response = client.post("/api/catalog/enrich/99999", headers=_AUTH)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "not_found"
+    assert data["game_id"] == 99999
+
+
+def test_enrich_requires_authentication(client, test_user, db_session):
+    game = _make_game(db_session)
+    response = client.post(f"/api/catalog/enrich/{game.id}")
+
+    assert response.status_code == 401

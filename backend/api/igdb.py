@@ -50,7 +50,9 @@ async def get_igdb_token() -> str:
     return _token_cache["token"]
 
 
-async def igdb_query(endpoint: str, query: str, *, lane: Lane = Lane.BACKGROUND) -> list[dict]:
+async def igdb_query(
+    endpoint: str, query: str, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
+) -> list[dict]:
     """
     The single function every real IGDB HTTP call passes through — confirmed
     from every call site in this module and `igdb_catalog.py`. Throttling
@@ -59,7 +61,7 @@ async def igdb_query(endpoint: str, query: str, *, lane: Lane = Lane.BACKGROUND)
     turns out to make.
     """
     token = await get_igdb_token()
-    await acquire_async(settings.redis_url, "igdb", lane=lane)
+    await acquire_async(settings.redis_url, "igdb", lane=lane, timeout=timeout)
     headers = {
         "Client-ID": settings.igdb_client_id,
         "Authorization": f"Bearer {token}",
@@ -76,19 +78,23 @@ async def igdb_query(endpoint: str, query: str, *, lane: Lane = Lane.BACKGROUND)
         return []
 
 
-async def find_igdb_id_by_steam(steam_appid: int, *, lane: Lane = Lane.BACKGROUND) -> Optional[int]:
+async def find_igdb_id_by_steam(
+    steam_appid: int, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
+) -> Optional[int]:
     """Look up IGDB game ID via Steam external_games mapping."""
     results = await igdb_query(
         "external_games",
         f"fields game,uid,category; where uid = \"{steam_appid}\" & category = 1; limit 1;",
-        lane=lane,
+        lane=lane, timeout=timeout,
     )
     if results:
         return results[0].get("game")
     return None
 
 
-async def fetch_igdb_game(igdb_id: int, *, lane: Lane = Lane.BACKGROUND) -> Optional[dict]:
+async def fetch_igdb_game(
+    igdb_id: int, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
+) -> Optional[dict]:
     results = await igdb_query(
         "games",
         f"""
@@ -110,12 +116,14 @@ async def fetch_igdb_game(igdb_id: int, *, lane: Lane = Lane.BACKGROUND) -> Opti
         where id = {igdb_id};
         limit 1;
         """,
-        lane=lane,
+        lane=lane, timeout=timeout,
     )
     return results[0] if results else None
 
 
-async def search_igdb_candidates(name: str, limit: int = 8, *, lane: Lane = Lane.BACKGROUND) -> list[dict]:
+async def search_igdb_candidates(
+    name: str, limit: int = 8, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
+) -> list[dict]:
     escaped = igdb_match.search_term(name)
     results = await igdb_query(
         "games",
@@ -138,7 +146,7 @@ async def search_igdb_candidates(name: str, limit: int = 8, *, lane: Lane = Lane
           age_ratings.rating;
         limit {limit};
         """,
-        lane=lane,
+        lane=lane, timeout=timeout,
     )
     return results or []
 
@@ -189,7 +197,9 @@ def parse_igdb_data(igdb_data: dict) -> dict:
     }
 
 
-async def enrich_game(game: Game, db: Session, *, lane: Lane = Lane.BACKGROUND) -> bool:
+async def enrich_game(
+    game: Game, db: Session, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
+) -> bool:
     """
     Fetch IGDB data for a game and save it. Returns True when matched.
 
@@ -209,14 +219,14 @@ async def enrich_game(game: Game, db: Session, *, lane: Lane = Lane.BACKGROUND) 
     method = "none"
 
     if game.steam_appid:
-        igdb_id = await find_igdb_id_by_steam(game.steam_appid, lane=lane)
+        igdb_id = await find_igdb_id_by_steam(game.steam_appid, lane=lane, timeout=timeout)
         if igdb_id:
-            igdb_data = await fetch_igdb_game(igdb_id, lane=lane)
+            igdb_data = await fetch_igdb_game(igdb_id, lane=lane, timeout=timeout)
             if igdb_data:
                 confidence, method = 1.0, "steam_appid"
 
     if igdb_data is None:
-        candidates = await search_igdb_candidates(game.name, lane=lane)
+        candidates = await search_igdb_candidates(game.name, lane=lane, timeout=timeout)
         igdb_data, confidence, method = igdb_match.best_match(
             game.name, candidates, release_year=game.release_year
         )
