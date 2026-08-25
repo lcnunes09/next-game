@@ -364,6 +364,10 @@ export interface HltbEnrichmentStatus {
   task_id?: string
   total_unenriched: number
   message?: string
+  // Set when idle and Recheck Unmatched Games currently holds the shared
+  // HowLongToBeat rate-limit bucket instead — this task will pick up once
+  // that releases it.
+  blocked_by?: string
 }
 
 export const getHltbEnrichmentStatus = (): Promise<HltbEnrichmentStatus> =>
@@ -371,6 +375,9 @@ export const getHltbEnrichmentStatus = (): Promise<HltbEnrichmentStatus> =>
 
 export const triggerHltbEnrichment = (): Promise<{ status: string }> =>
   apiFetch("/api/dataset/enrich-hltb", { method: "POST" })
+
+export const cancelHltbEnrichment = (): Promise<{ status: string }> =>
+  apiFetch("/api/dataset/cancel-hltb-enrichment", { method: "POST" })
 
 export interface RecheckUnmatchedStatus {
   status: "idle" | "running" | "complete"
@@ -391,6 +398,9 @@ export const getRecheckUnmatchedStatus = (): Promise<RecheckUnmatchedStatus> =>
 
 export const triggerRecheckUnmatched = (): Promise<{ status: string }> =>
   apiFetch("/api/dataset/recheck-unmatched", { method: "POST" })
+
+export const cancelRecheckUnmatched = (): Promise<{ status: string }> =>
+  apiFetch("/api/dataset/cancel-recheck-unmatched", { method: "POST" })
 
 // ── Master Database ───────────────────────────────────────────────────────────
 

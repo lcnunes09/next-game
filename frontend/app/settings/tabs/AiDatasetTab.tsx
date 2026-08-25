@@ -13,8 +13,8 @@ import {
   getDatasetStats, getModelStatus, pullLibraryReviews, cancelPullLibrary, getPullStatus,
   expandDataset, getExpandStatus, searchDataset, getDatasetExportUrl,
   triggerEmbed, getEmbedStatus, type EmbedStatus,
-  getHltbEnrichmentStatus, triggerHltbEnrichment, type HltbEnrichmentStatus,
-  getRecheckUnmatchedStatus, triggerRecheckUnmatched, type RecheckUnmatchedStatus,
+  getHltbEnrichmentStatus, triggerHltbEnrichment, cancelHltbEnrichment, type HltbEnrichmentStatus,
+  getRecheckUnmatchedStatus, triggerRecheckUnmatched, cancelRecheckUnmatched, type RecheckUnmatchedStatus,
 } from "@/lib/api"
 import type {
   DatasetStats, DatasetPullStatus, ModelStatus, GameSearchResult,
@@ -53,6 +53,11 @@ function HltbEnrichmentSection() {
     setLoading(false)
   }
 
+  async function handleCancel() {
+    await cancelHltbEnrichment().catch(() => null)
+    // Status will update on the next poll cycle
+  }
+
   const pct = status?.total ? Math.round(((status.done ?? 0) / status.total) * 100) : 0
 
   return (
@@ -69,7 +74,12 @@ function HltbEnrichmentSection() {
                 <><CheckCircle2 className="h-3 w-3 text-green-400" />
                 All games have HLTB data — recommendations now show playtime estimates.</>
               )}
-              {status.status === "idle" && status.total_unenriched > 0 && (
+              {status.status === "idle" && status.total_unenriched > 0 && status.blocked_by && (
+                <><Loader2 className="h-3 w-3 animate-spin text-blue-400" />
+                {status.total_unenriched} games need HLTB enrichment — waiting on Recheck Unmatched Games to
+                finish with the shared HowLongToBeat rate limit.</>
+              )}
+              {status.status === "idle" && status.total_unenriched > 0 && !status.blocked_by && (
                 <><AlertTriangle className="h-3 w-3 text-amber-400" />
                 {status.total_unenriched} games need HLTB enrichment. Click <strong>Enrich HLTB</strong> to start (rate-limited, won&apos;t block the app).</>
               )}
@@ -82,22 +92,33 @@ function HltbEnrichmentSection() {
                 />
               </div>
             )}
-            {status.message && status.status !== "running" && (
+            {status.message && status.status !== "running" && !status.blocked_by && (
               <p className="text-xs text-text-muted">{status.message}</p>
             )}
           </div>
         )}
       </div>
-      <Button
-        size="sm"
-        onClick={handleEnrich}
-        disabled={loading || status?.status === "running" || status?.total_unenriched === 0}
-        className="shrink-0"
-      >
-        {status?.status === "running"
-          ? <><Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />Enriching…</>
-          : "Enrich HLTB"}
-      </Button>
+      <div className="flex flex-col gap-1.5 shrink-0">
+        <Button
+          size="sm"
+          onClick={handleEnrich}
+          disabled={loading || status?.status === "running" || status?.total_unenriched === 0}
+        >
+          {status?.status === "running"
+            ? <><Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />Enriching…</>
+            : "Enrich HLTB"}
+        </Button>
+        {status?.status === "running" && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleCancel}
+            className="text-red-400 border-red-400/30 hover:bg-red-400/10 hover:text-red-300"
+          >
+            Stop
+          </Button>
+        )}
+      </div>
     </div>
   )
 }
@@ -133,6 +154,11 @@ function RecheckUnmatchedSection() {
     setLoading(false)
   }
 
+  async function handleCancel() {
+    await cancelRecheckUnmatched().catch(() => null)
+    // Status will update on the next poll cycle
+  }
+
   const pct = status?.batch_total ? Math.round(((status.done ?? 0) / status.batch_total) * 100) : 0
 
   return (
@@ -143,7 +169,8 @@ function RecheckUnmatchedSection() {
             <div className="flex items-center gap-2 text-xs text-text-secondary flex-wrap">
               {status.status === "running" && (
                 <><Loader2 className="h-3 w-3 animate-spin text-blue-400" />
-                Rechecking {status.done}/{status.batch_total} games ({pct}%)…</>
+                Rechecking {status.done}/{status.batch_total} games ({pct}%)… (HLTB games wait their turn if
+                Enrich HLTB is already using the shared rate limit)</>
               )}
               {status.status === "complete" && (
                 <><CheckCircle2 className="h-3 w-3 text-green-400" />
@@ -167,16 +194,27 @@ function RecheckUnmatchedSection() {
           </div>
         )}
       </div>
-      <Button
-        size="sm"
-        onClick={handleRecheck}
-        disabled={loading || status?.status === "running" || status?.total === 0}
-        className="shrink-0"
-      >
-        {status?.status === "running"
-          ? <><Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />Rechecking…</>
-          : "Recheck Unmatched"}
-      </Button>
+      <div className="flex flex-col gap-1.5 shrink-0">
+        <Button
+          size="sm"
+          onClick={handleRecheck}
+          disabled={loading || status?.status === "running" || status?.total === 0}
+        >
+          {status?.status === "running"
+            ? <><Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />Rechecking…</>
+            : "Recheck Unmatched"}
+        </Button>
+        {status?.status === "running" && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleCancel}
+            className="text-red-400 border-red-400/30 hover:bg-red-400/10 hover:text-red-300"
+          >
+            Stop
+          </Button>
+        )}
+      </div>
     </div>
   )
 }

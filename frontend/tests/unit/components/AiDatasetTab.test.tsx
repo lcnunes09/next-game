@@ -29,8 +29,10 @@ vi.mock("@/lib/api", () => ({
   getEmbedStatus: vi.fn().mockResolvedValue({ status: "idle" }),
   getHltbEnrichmentStatus: vi.fn().mockResolvedValue({ status: "complete", total_unenriched: 0 }),
   triggerHltbEnrichment: vi.fn(),
+  cancelHltbEnrichment: vi.fn(),
   getRecheckUnmatchedStatus: vi.fn(),
   triggerRecheckUnmatched: vi.fn(),
+  cancelRecheckUnmatched: vi.fn(),
 }))
 
 function idleStatus(overrides: Partial<RecheckUnmatchedStatus> = {}): RecheckUnmatchedStatus {
@@ -92,6 +94,39 @@ describe("AiDatasetTab — HLTB Enrichment", () => {
     await waitFor(() => {
       expect(triggerHltbEnrichment).toHaveBeenCalled()
     })
+  })
+
+  it("shows a Stop button while running, and clicking it cancels the task", async () => {
+    const { getHltbEnrichmentStatus, cancelHltbEnrichment } = await import("@/lib/api")
+    ;(getHltbEnrichmentStatus as ReturnType<typeof vi.fn>).mockResolvedValue({
+      status: "running", done: 3, total: 10, task_id: "abc", total_unenriched: 100,
+    })
+    ;(cancelHltbEnrichment as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "cancelling" })
+
+    render(<AiDatasetTab session={{ steamId: "1", name: "Test", avatar: "" }} />)
+
+    const stopButton = await screen.findByRole("button", { name: "Stop" })
+    await userEvent.click(stopButton)
+
+    await waitFor(() => {
+      expect(cancelHltbEnrichment).toHaveBeenCalled()
+    })
+  })
+
+  it("explains that Recheck Unmatched is using the shared rate limit when blocked", async () => {
+    const { getHltbEnrichmentStatus } = await import("@/lib/api")
+    ;(getHltbEnrichmentStatus as ReturnType<typeof vi.fn>).mockResolvedValue({
+      status: "idle", total_unenriched: 50, blocked_by: "recheck_unmatched_task:abc",
+      message: "50 games need HLTB enrichment. Waiting — Recheck Unmatched Games is currently using the HowLongToBeat rate limit.",
+    })
+
+    const { container } = render(<AiDatasetTab session={{ steamId: "1", name: "Test", avatar: "" }} />)
+
+    await waitFor(() => {
+      expect(container.textContent).toMatch(/waiting on Recheck Unmatched Games/i)
+    })
+    // No "click Enrich HLTB to start" prompt while it's actually blocked, not just waiting
+    expect(container.textContent).not.toMatch(/Click Enrich HLTB to start/i)
   })
 })
 
@@ -182,5 +217,23 @@ describe("AiDatasetTab — Recheck Unmatched Games", () => {
       expect(container.textContent).toMatch(/Rechecking 2\/5 games \(40%\)/)
     })
     expect(screen.getByRole("button", { name: /Rechecking/ })).toBeDisabled()
+  })
+
+  it("shows a Stop button while running, and clicking it cancels the task", async () => {
+    const { getRecheckUnmatchedStatus, cancelRecheckUnmatched } = await import("@/lib/api")
+    ;(getRecheckUnmatchedStatus as ReturnType<typeof vi.fn>).mockResolvedValue({
+      status: "running", done: 2, batch_total: 5, task_id: "abc",
+      igdb_no_match: 3, hltb_no_match: 2, appid_no_match: 0, total: 5,
+    })
+    ;(cancelRecheckUnmatched as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "cancelling" })
+
+    render(<AiDatasetTab session={{ steamId: "1", name: "Test", avatar: "" }} />)
+
+    const stopButton = await screen.findByRole("button", { name: "Stop" })
+    await userEvent.click(stopButton)
+
+    await waitFor(() => {
+      expect(cancelRecheckUnmatched).toHaveBeenCalled()
+    })
   })
 })

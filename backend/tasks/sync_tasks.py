@@ -632,6 +632,19 @@ def enrich_reviews_task(self):
         db.close()
 
 
+#: Both this task and recheck_unmatched_task's HLTB phase draw from the
+#: identical rate-limited howlongtobeat.com bucket — running "at the same
+#: time" doesn't enrich any faster (the bucket still only yields ~0.5
+#: req/s combined), it just makes both progress bars crawl and makes it
+#: look like two things are happening when really one is queued behind
+#: the other. Confirmed live: the hourly Beat schedule fired this while a
+#: manually-triggered recheck was still mid-run. Whichever acquires this
+#: lock first keeps it until its own HLTB work is done; the other skips
+#: its HLTB phase for this run rather than contending for the same tokens.
+HLTB_BUCKET_LOCK_KEY = "hltb_bucket_active"
+HLTB_BUCKET_LOCK_TTL = 3600
+
+
 @celery_app.task(name="tasks.sync_tasks.enrich_hltb_task", bind=True, max_retries=3)
 def enrich_hltb_task(self, batch_size: int = 100):
     """
@@ -640,7 +653,8 @@ def enrich_hltb_task(self, batch_size: int = 100):
     Rate limiting to howlongtobeat.com lives in the shared limiter
     (services.rate_limiter), enforced at the hltb bucket — shared across
     every process, not just this task's own pacing.
-    Updates progress in Redis for real-time UI tracking.
+    Updates progress in Redis for real-time UI tracking. Cancellable via
+    the "hltb_enrichment_cancel" Redis flag (see /api/dataset/cancel-hltb-enrichment).
     """
     from database import SessionLocal
     from models import Game
@@ -651,22 +665,33 @@ def enrich_hltb_task(self, batch_size: int = 100):
     db = SessionLocal()
     redis_client = current_app.backend.client
     progress_key = "hltb_enrichment_progress"
-    
+    cancel_key = "hltb_enrichment_cancel"
+
+    if not redis_client.set(HLTB_BUCKET_LOCK_KEY, "hltb_enrichment_task", nx=True, ex=HLTB_BUCKET_LOCK_TTL):
+        holder = redis_client.get(HLTB_BUCKET_LOCK_KEY)
+        logger.info("HLTB enrichment skipped this run — bucket already in use by %r", holder)
+        db.close()
+        return {"status": "skipped", "reason": "hltb_bucket_busy"}
+
+    redis_client.delete(cancel_key)  # clear any stale flag left by a previous cancelled run
     try:
         # Get total unenriched count
         total_unenriched = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).count()
-        
+
         # Store initial progress
         redis_client.setex(
             progress_key,
             3600,  # Expire after 1 hour
             f"{0}:{total_unenriched}:{self.request.id}"
         )
-        
+
         games = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).limit(batch_size).all()
         results = []
-        
+
         for idx, game in enumerate(games, 1):
+            if redis_client.get(cancel_key):
+                logger.info("HLTB enrichment cancelled by user (%d/%d processed)", len(results), len(games))
+                break
             try:
                 success = run_async(enrich_game_hltb(game, db))
                 results.append({"appid": game.steam_appid, "success": success})
@@ -683,11 +708,13 @@ def enrich_hltb_task(self, batch_size: int = 100):
                 break
             except Exception:
                 results.append({"appid": game.steam_appid, "success": False})
-        
+
         # Clear progress on completion
         redis_client.delete(progress_key)
         return {"enriched": len(results), "total_remaining": total_unenriched - len(results)}
     finally:
+        redis_client.delete(HLTB_BUCKET_LOCK_KEY)
+        redis_client.delete(cancel_key)
         db.close()
 
 
@@ -715,6 +742,13 @@ def recheck_unmatched_task(self, batch_size: int = RECHECK_BATCH):
     wrong" — re-verifying an existing fuzzy IGDB match against a possibly
     better candidate now is a different, riskier operation (it can change
     data a user might already be looking at) and isn't covered here.
+
+    Cancellable via the "recheck_unmatched_cancel" Redis flag (see
+    /api/dataset/cancel-recheck-unmatched), checked once per game across
+    all three phases. The HLTB phase specifically defers to
+    enrich_hltb_task if that's already running (see HLTB_BUCKET_LOCK_KEY) —
+    they draw from the identical rate-limited bucket, so running both at
+    once wouldn't finish either one faster.
     """
     from datetime import datetime, timezone
     from database import SessionLocal
@@ -728,6 +762,8 @@ def recheck_unmatched_task(self, batch_size: int = RECHECK_BATCH):
     db = SessionLocal()
     redis_client = current_app.backend.client
     progress_key = "recheck_unmatched_progress"
+    cancel_key = "recheck_unmatched_cancel"
+    redis_client.delete(cancel_key)  # clear any stale flag left by a previous cancelled run
 
     try:
         igdb_candidates = (
@@ -764,7 +800,13 @@ def recheck_unmatched_task(self, batch_size: int = RECHECK_BATCH):
             redis_client.setex(progress_key, 3600, f"{done}:{total}:{self.request.id}")
         _progress()
 
+        cancelled = False
+
         for game in igdb_candidates:
+            if redis_client.get(cancel_key):
+                logger.info("Recheck cancelled by user during IGDB phase (%d/%d processed)", done, total)
+                cancelled = True
+                break
             game.igdb_enriched_at = None
             game.igdb_match_method = None
             game.igdb_match_confidence = None
@@ -780,49 +822,79 @@ def recheck_unmatched_task(self, batch_size: int = RECHECK_BATCH):
             done += 1
             _progress()
 
-        for game in hltb_candidates:
-            game.hltb_enriched_at = None
-            game.hltb_main = None
-            game.hltb_extra = None
-            game.hltb_completionist = None
-            db.commit()
+        hltb_skipped = False
+        if cancelled:
+            pass
+        elif redis_client.set(HLTB_BUCKET_LOCK_KEY, f"recheck_unmatched_task:{self.request.id}", nx=True, ex=HLTB_BUCKET_LOCK_TTL):
             try:
-                if run_async(enrich_game_hltb(game, db)):
-                    rematched += 1
-            except RateLimitTimeout:
-                logger.info("Recheck stopping early on HLTB — rate limit budget exhausted")
-                break
-            except Exception:
-                db.rollback()
-            done += 1
+                for game in hltb_candidates:
+                    if redis_client.get(cancel_key):
+                        logger.info("Recheck cancelled by user during HLTB phase (%d/%d processed)", done, total)
+                        cancelled = True
+                        break
+                    game.hltb_enriched_at = None
+                    game.hltb_main = None
+                    game.hltb_extra = None
+                    game.hltb_completionist = None
+                    db.commit()
+                    try:
+                        if run_async(enrich_game_hltb(game, db)):
+                            rematched += 1
+                    except RateLimitTimeout:
+                        logger.info("Recheck stopping early on HLTB — rate limit budget exhausted")
+                        break
+                    except Exception:
+                        db.rollback()
+                    done += 1
+                    _progress()
+            finally:
+                redis_client.delete(HLTB_BUCKET_LOCK_KEY)
+        else:
+            # The routine hourly job already owns the shared HLTB bucket —
+            # skip this phase entirely rather than contend for the same
+            # tokens; still counted as "done" so the progress bar reaches
+            # 100% instead of stalling on games that were never attempted.
+            holder = redis_client.get(HLTB_BUCKET_LOCK_KEY)
+            logger.info("Recheck: HLTB phase skipped this run — bucket already in use by %r", holder)
+            hltb_skipped = True
+            done += len(hltb_candidates)
             _progress()
 
-        for game in appid_candidates:
-            game.steam_appid_checked_at = None
-            db.commit()
-            try:
-                query = (
-                    "fields external_games.uid,external_games.external_game_source; "
-                    f"where id = {game.igdb_id};"
-                )
-                results = run_async(igdb_query("games", query))
-                steam_appid = _extract_steam_appid(results[0]) if results else None
-                if steam_appid:
-                    game.steam_appid = steam_appid
-                    rematched += 1
-                game.steam_appid_checked_at = datetime.now(timezone.utc)
+        if not cancelled:
+            for game in appid_candidates:
+                if redis_client.get(cancel_key):
+                    logger.info("Recheck cancelled by user during Steam appid phase (%d/%d processed)", done, total)
+                    cancelled = True
+                    break
+                game.steam_appid_checked_at = None
                 db.commit()
-            except RateLimitTimeout:
-                logger.info("Recheck stopping early on Steam appid backfill — rate limit budget exhausted")
-                break
-            except Exception:
-                db.rollback()
-            done += 1
-            _progress()
+                try:
+                    query = (
+                        "fields external_games.uid,external_games.external_game_source; "
+                        f"where id = {game.igdb_id};"
+                    )
+                    results = run_async(igdb_query("games", query))
+                    steam_appid = _extract_steam_appid(results[0]) if results else None
+                    if steam_appid:
+                        game.steam_appid = steam_appid
+                        rematched += 1
+                    game.steam_appid_checked_at = datetime.now(timezone.utc)
+                    db.commit()
+                except RateLimitTimeout:
+                    logger.info("Recheck stopping early on Steam appid backfill — rate limit budget exhausted")
+                    break
+                except Exception:
+                    db.rollback()
+                done += 1
+                _progress()
 
         redis_client.delete(progress_key)
-        return {"checked": done, "total": total, "rematched": rematched}
+        return {
+            "checked": done, "total": total, "rematched": rematched,
+            "cancelled": cancelled, "hltb_skipped": hltb_skipped,
+        }
     finally:
+        redis_client.delete(cancel_key)
         db.close()
 
 

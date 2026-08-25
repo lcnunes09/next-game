@@ -562,6 +562,18 @@ def trigger_hltb_enrichment(background_tasks: BackgroundTasks, batch_size: int =
         raise HTTPException(status_code=503, detail="Could not queue enrichment. Is Celery running?")
 
 
+@router.post("/cancel-hltb-enrichment")
+def cancel_hltb_enrichment():
+    """Signals a running enrich_hltb_task to stop after its current game —
+    the task checks this flag once per iteration, same as MasterDatabaseSection's
+    own cancel flow."""
+    from services.redis_client import safe_redis_from_url
+    redis_client = safe_redis_from_url(settings.redis_url)
+    if redis_client:
+        redis_client.set("hltb_enrichment_cancel", "1", ex=3600)
+    return {"status": "cancelling"}
+
+
 @router.get("/hltb-enrichment-status")
 def hltb_enrichment_status(db: Session = Depends(get_db)):
     """
@@ -577,7 +589,7 @@ def hltb_enrichment_status(db: Session = Depends(get_db)):
     try:
         redis_client = safe_redis_from_url(settings.redis_url)
         progress_data = redis_client.get("hltb_enrichment_progress") if redis_client else None
-        
+
         if progress_data:
             # Format: "done:total:task_id"
             parts = progress_data.decode().split(":")
@@ -590,9 +602,21 @@ def hltb_enrichment_status(db: Session = Depends(get_db)):
                     "task_id": task_id,
                     "total_unenriched": total_unenriched,
                 }
+        # Not running here, but the shared HLTB bucket might be held by
+        # Recheck Unmatched's own HLTB phase instead — worth surfacing so
+        # "why hasn't this started" has an answer.
+        bucket_holder = redis_client.get("hltb_bucket_active") if redis_client else None
+        if bucket_holder and total_unenriched > 0:
+            return {
+                "status": "idle",
+                "total_unenriched": total_unenriched,
+                "message": f"{total_unenriched} games need HLTB enrichment. Waiting — "
+                           f"Recheck Unmatched Games is currently using the HowLongToBeat rate limit.",
+                "blocked_by": bucket_holder.decode(),
+            }
     except Exception:
         pass
-    
+
     # No active task
     if total_unenriched > 0:
         return {
@@ -644,6 +668,18 @@ def trigger_recheck_unmatched(batch_size: int = Query(100, le=500)):
     except Exception as e:
         logger.warning("Failed to queue unmatched recheck: %s", e)
         raise HTTPException(status_code=503, detail="Could not queue recheck. Is Celery running?")
+
+
+@router.post("/cancel-recheck-unmatched")
+def cancel_recheck_unmatched():
+    """Signals a running recheck_unmatched_task to stop after its current
+    game, across whichever of the three phases (IGDB/HLTB/Steam appid)
+    it's in."""
+    from services.redis_client import safe_redis_from_url
+    redis_client = safe_redis_from_url(settings.redis_url)
+    if redis_client:
+        redis_client.set("recheck_unmatched_cancel", "1", ex=3600)
+    return {"status": "cancelling"}
 
 
 @router.get("/recheck-unmatched-status")

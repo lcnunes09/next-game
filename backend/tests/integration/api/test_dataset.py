@@ -777,6 +777,24 @@ class TestHLTBEnrichment:
 
 
 @pytest.mark.asyncio
+class TestCancelHltbEnrichment:
+    async def test_sets_the_cancel_flag(self, client: AsyncClient):
+        mock_redis = MagicMock()
+        with patch("services.redis_client.safe_redis_from_url", return_value=mock_redis):
+            response = await client.post("/api/dataset/cancel-hltb-enrichment")
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "cancelling"
+        mock_redis.set.assert_called_once_with("hltb_enrichment_cancel", "1", ex=3600)
+
+    async def test_does_not_error_when_redis_is_unreachable(self, client: AsyncClient):
+        with patch("services.redis_client.safe_redis_from_url", return_value=None):
+            response = await client.post("/api/dataset/cancel-hltb-enrichment")
+
+        assert response.status_code == 200
+
+
+@pytest.mark.asyncio
 class TestHLTBEnrichmentStatus:
     async def test_returns_idle_when_no_unenriched_games(self, client: AsyncClient, db: Session):
         from tests.conftest import make_game
@@ -822,6 +840,31 @@ class TestHLTBEnrichmentStatus:
             assert data["total"] == 50
             assert data["task_id"] == "task-id-123"
 
+    async def test_reports_when_blocked_by_the_shared_hltb_bucket(self, client: AsyncClient, db: Session):
+        """
+        Regression test for a real reported bug: the routine HLTB task and
+        Recheck Unmatched's own HLTB phase draw from the identical
+        rate-limited bucket. When Recheck holds it, this status must say
+        so rather than silently sitting at "idle" with no explanation.
+        """
+        from tests.conftest import make_game
+
+        make_game(db, steam_appid=570, hltb_enriched_at=None)
+
+        mock_redis = MagicMock()
+        mock_redis.get.side_effect = lambda key: (
+            b"recheck_unmatched_task:abc123" if key == "hltb_bucket_active" else None
+        )
+
+        with patch("services.redis_client.safe_redis_from_url", return_value=mock_redis):
+            response = await client.get("/api/dataset/hltb-enrichment-status")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "idle"
+        assert "Recheck Unmatched" in data["message"]
+        assert data["blocked_by"] == "recheck_unmatched_task:abc123"
+
 
 @pytest.mark.asyncio
 class TestRecheckUnmatched:
@@ -842,6 +885,24 @@ class TestRecheckUnmatched:
         with patch("tasks.sync_tasks.recheck_unmatched_task", mock_task):
             response = await client.post("/api/dataset/recheck-unmatched")
             assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+class TestCancelRecheckUnmatched:
+    async def test_sets_the_cancel_flag(self, client: AsyncClient):
+        mock_redis = MagicMock()
+        with patch("services.redis_client.safe_redis_from_url", return_value=mock_redis):
+            response = await client.post("/api/dataset/cancel-recheck-unmatched")
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "cancelling"
+        mock_redis.set.assert_called_once_with("recheck_unmatched_cancel", "1", ex=3600)
+
+    async def test_does_not_error_when_redis_is_unreachable(self, client: AsyncClient):
+        with patch("services.redis_client.safe_redis_from_url", return_value=None):
+            response = await client.post("/api/dataset/cancel-recheck-unmatched")
+
+        assert response.status_code == 200
 
 
 @pytest.mark.asyncio
