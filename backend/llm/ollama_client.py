@@ -144,6 +144,10 @@ def generate_explanation(
             game_info.append(f"Themes: {', '.join(recommended_game.themes[:3])}")
         if recommended_game.game_modes:
             game_info.append(f"Modes: {', '.join(recommended_game.game_modes[:2])}")
+        # Real community tags (Souls-like, Roguelike, Difficult, ...) — the
+        # actual mechanic/difficulty descriptors genres/themes don't capture.
+        if isinstance(recommended_game.steam_tags, list) and recommended_game.steam_tags:
+            game_info.append(f"Player tags: {', '.join(recommended_game.steam_tags[:8])}")
         if recommended_game.developer:
             game_info.append(f"By: {recommended_game.developer}")
 
@@ -172,6 +176,7 @@ Task: Write 2-3 sentences explaining why this game is a good fit for this specif
 Rules:
 - If a "Most similar to this specific pick" line is present, that is the ONLY game you may name from the player's library — do not mention any other title, even one you know the player owns or likes. It's the actual, computed reason this title was picked.
 - Find SPECIFIC shared elements between the recommended game and the player's favorites (same genres, themes, developers, or gameplay modes)
+- If "Player tags" is present, it's real player-voted descriptors (e.g. "Souls-like", "Roguelike", "Difficult") — use it to compare how this game actually plays or how hard it is, not just its genre bucket
 - ONLY reference games listed in the player profile — do not invent or mention any other titles
 - If review quotes support the match, reference what actual players experienced (not generic assumptions)
 - Do NOT make generic statements like "you enjoy RPGs" without showing HOW this game's RPG elements match their specific favorites
@@ -229,6 +234,10 @@ def generate_continue_playing_nudge(
             game_info.append(f"Genres: {', '.join(game.genres[:4])}")
         if game.themes:
             game_info.append(f"Themes: {', '.join(game.themes[:3])}")
+        # Real community tags (Souls-like, Roguelike, Difficult, ...) — lets
+        # the nudge speak to actual mechanics/difficulty, not just genre.
+        if isinstance(game.steam_tags, list) and game.steam_tags:
+            game_info.append(f"Player tags: {', '.join(game.steam_tags[:8])}")
 
     prompt = f"""Player profile (ONLY use these facts — do NOT invent reasons, emotions, or assumptions):
 {profile}
@@ -241,6 +250,7 @@ Task: Write 1-2 SHORT sentences nudging them to pick this game back up.
 Rules:
 - Reference their playtime and how long it's been sitting — that's the whole premise
 - If a "Closest match" line is present, tie the nudge to it specifically; if not, don't invent one
+- If "Player tags" is present, it's real player-voted descriptors (e.g. "Souls-like", "Roguelike", "Difficult") — use it to speak to how this game actually plays or how hard it is, not just its genre bucket
 - ONLY reference games/facts listed above — do not invent or mention any other titles
 - Don't just restate the stats verbatim — turn them into something that reads like a reminder from a friend, not a sales pitch
 - No filler openers ("You might want to consider...", "It looks like...")

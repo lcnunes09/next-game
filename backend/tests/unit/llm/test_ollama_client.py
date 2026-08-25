@@ -100,6 +100,46 @@ class TestGenerateExplanation:
                 assert "Celeste" in explanation or "platformer" in explanation.lower()
                 mock_client.chat.assert_called_once()
 
+    def test_includes_steam_tags_as_player_tags_in_prompt(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Team Cherry"
+        mock_game.steam_tags = ["Souls-like", "Difficult", "Metroidvania"]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], [], [])
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Player tags: Souls-like, Difficult, Metroidvania" in prompt
+
+    def test_omits_player_tags_line_when_steam_tags_not_a_list(self) -> None:
+        """A bare MagicMock (unset attribute) or None must not crash or leak
+        a non-list value into the prompt — steam_tags is nullable."""
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Team Cherry"
+        mock_game.steam_tags = None
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], [], [])
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Player tags:" not in prompt
+
     def test_includes_abandoned_games_with_ratings(self) -> None:
         mock_game = MagicMock()
         mock_game.name = "Dark Souls III"
@@ -318,6 +358,23 @@ class TestGenerateContinuePlayingNudge:
         assert "Clair Obscur: Expedition 33" in prompt
         assert "2.0h" in prompt
         assert "3 months" in prompt
+
+    def test_includes_steam_tags_as_player_tags_in_prompt(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Elden Ring"
+        mock_game.genres = ["RPG"]
+        mock_game.themes = ["Fantasy"]
+        mock_game.steam_tags = ["Souls-like", "Dark Fantasy", "Difficult"]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=120, days_since_played=90)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Player tags: Souls-like, Dark Fantasy, Difficult" in prompt
 
     def test_uses_days_phrasing_under_two_months(self) -> None:
         mock_game = MagicMock()

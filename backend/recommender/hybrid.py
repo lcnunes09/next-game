@@ -968,6 +968,7 @@ def retrain_models(db: Session):
                 "genres": g.genres or [],
                 "themes": g.themes or [],
                 "game_modes": g.game_modes or [],
+                "steam_tags": g.steam_tags or [],
                 "developer": g.developer,
             }
             for g in games

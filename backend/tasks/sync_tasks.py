@@ -421,24 +421,25 @@ STEAM_FEATURES_BATCH = 50  # games per run for Steam tags/features
 def enrich_steam_features_task(self):
     """
     Enrich games with Steam tags, popularity score, and review sentiment.
-    Prioritizes library games, then expands to catalog games.
-    Runs in batches to avoid rate limits (100k/day, ~200/5min soft limit).
+    Prioritizes library games, then expands to catalog games. Rate limiting
+    to SteamSpy/Steam's storefront search lives inside enrich_game_features
+    itself (game_features._throttle), so this loop doesn't need its own.
     """
     from database import SessionLocal
     from models import Game, User, UserGame
     from services.game_features import enrich_game_features
-    import time
 
     db = SessionLocal()
     try:
-        # Prioritize library games (games the user owns/played)
+        # Prioritize library games (games the user owns/played) — no
+        # steam_appid filter here: a console-only entry (Xbox/PlayStation)
+        # still goes through enrich_game_features' name-resolution fallback,
+        # so e.g. Elden Ring played on PS5 gets tagged too, not just
+        # Steam-linked titles.
         library_games = (
             db.query(Game)
             .join(UserGame, UserGame.game_id == Game.id)
-            .filter(
-                Game.steam_appid.isnot(None),
-                Game.steam_tags.is_(None),
-            )
+            .filter(Game.steam_tags.is_(None))
             .distinct()
             .limit(STEAM_FEATURES_BATCH)
             .all()
@@ -463,9 +464,11 @@ def enrich_steam_features_task(self):
         enriched_count = 0
         for game in games_to_enrich:
             try:
+                # Rate limiting to SteamSpy/Steam's storefront search lives
+                # inside enrich_game_features itself (game_features._throttle)
+                # — every caller gets it automatically, not just this loop.
                 enrich_game_features(game, db)
                 enriched_count += 1
-                time.sleep(0.3)  # Rate limit: ~200 requests per 5 min = ~0.3s per request
             except Exception as e:
                 logger.warning("Failed to enrich features for %s (appid %s): %s", game.name, game.steam_appid, e)
                 db.rollback()

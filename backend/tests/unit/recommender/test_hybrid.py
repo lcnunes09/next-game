@@ -562,6 +562,21 @@ class TestRetrainModels:
         ):
             retrain_models(db)
 
+    def test_includes_steam_tags_in_content_model_training_data(self, db: Session):
+        """steam_tags carries real mechanic/difficulty signal (Souls-like,
+        Roguelike) genres/themes alone don't — must reach the TF-IDF model."""
+        from unittest.mock import patch, MagicMock
+        make_game(db, steam_appid=1, steam_tags=["Souls-like", "Difficult"])
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])) as mock_train,
+            patch("recommender.hybrid.save_content_model"),
+        ):
+            retrain_models(db)
+
+        games_data = mock_train.call_args[0][0]
+        assert games_data[0]["steam_tags"] == ["Souls-like", "Difficult"]
+
     def test_trains_als_model_when_enough_interactions(self, db: Session):
         from unittest.mock import patch, MagicMock
         user = make_user(db)

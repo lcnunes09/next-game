@@ -159,8 +159,17 @@ export function refreshRecommendations(): Promise<{ status: string }> {
   return apiFetch<{ status: string }>(`/api/recommendations/refresh`, { method: "POST" })
 }
 
-export function getRefreshStatus(): Promise<{ running: boolean; igdb_enriched: number; igdb_total: number }> {
-  return apiFetch<{ running: boolean; igdb_enriched: number; igdb_total: number }>(`/api/recommendations/refresh-status`)
+export interface RefreshStatus {
+  running: boolean
+  igdb_enriched: number
+  igdb_total: number
+  /** Community-tag coverage (Souls-like, Roguelike, ...) for this user's own library — a separate, non-blocking background process. */
+  steam_tags_enriched: number
+  steam_tags_total: number
+}
+
+export function getRefreshStatus(): Promise<RefreshStatus> {
+  return apiFetch<RefreshStatus>(`/api/recommendations/refresh-status`)
 }
 
 export interface EmbeddingStats {

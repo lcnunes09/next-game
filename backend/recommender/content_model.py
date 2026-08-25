@@ -20,12 +20,17 @@ CONTENT_META_PATH = MODEL_DIR / "content_meta.joblib"
 
 
 def build_game_feature_string(game: dict) -> str:
-    """Combine genres, themes, modes, developer into a single string for TF-IDF."""
+    """Combine genres, themes, modes, community tags, developer into a single string for TF-IDF."""
     parts = []
     for g in game.get("genres") or []:
         parts.extend([g.replace(" ", "_")] * 3)  # weight genres higher
     for t in game.get("themes") or []:
         parts.extend([t.replace(" ", "_")] * 2)
+    # Community tags ("Souls-like", "Roguelike", "Difficult") carry real
+    # mechanic/difficulty signal that genres/themes alone don't — weighted
+    # like themes, specific enough to matter without drowning out genre.
+    for tag in game.get("steam_tags") or []:
+        parts.extend([tag.replace(" ", "_")] * 2)
     for m in game.get("game_modes") or []:
         parts.append(m.replace(" ", "_"))
     if game.get("developer"):

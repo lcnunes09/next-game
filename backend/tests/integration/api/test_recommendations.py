@@ -397,6 +397,30 @@ class TestRefreshRecommendations:
         assert response.status_code == 200
         assert "running" in response.json()
 
+    async def test_refresh_status_reports_steam_tags_coverage_for_the_library(self, client: AsyncClient, db):
+        user = make_user(db)
+        tagged = make_game(db, steam_appid=1, name="Tagged", steam_tags=["Souls-like"])
+        untagged = make_game(db, steam_appid=2, name="Untagged")
+        make_user_game(db, user, tagged, playtime_minutes=60)
+        make_user_game(db, user, untagged, playtime_minutes=60)
+
+        response = await client.get(f"/api/recommendations/refresh-status")
+
+        data = response.json()
+        assert data["steam_tags_enriched"] == 1
+        assert data["steam_tags_total"] == 2
+
+    async def test_refresh_status_steam_tags_coverage_excludes_other_users_library(self, client: AsyncClient, db):
+        user = make_user(db)
+        other_user = make_user(db, steam_id="99999999", name="Someone Else")
+        their_game = make_game(db, steam_appid=1, name="Their Game", steam_tags=["Souls-like"])
+        make_user_game(db, other_user, their_game, playtime_minutes=60)
+
+        response = await client.get(f"/api/recommendations/refresh-status")
+
+        data = response.json()
+        assert data["steam_tags_total"] == 0
+
 
 @pytest.mark.asyncio
 class TestExplanation:

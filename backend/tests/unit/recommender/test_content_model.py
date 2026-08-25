@@ -42,6 +42,17 @@ class TestBuildGameFeatureString:
         tokens = result.split()
         assert tokens.count("Multiplayer") == 1
 
+    def test_steam_tags_are_weighted_2x(self):
+        result = build_game_feature_string({"steam_tags": ["Souls-like"]})
+        tokens = result.split()
+        assert tokens.count("Souls-like") == 2
+
+    def test_steam_tags_absent_when_none(self):
+        # Games enriched before this field existed, or with no Steam appid,
+        # must not error and must not contribute noise tokens.
+        result = build_game_feature_string({"genres": ["Action"], "steam_tags": None})
+        assert result.split() == ["Action"] * 3
+
     def test_developer_included_once(self):
         result = build_game_feature_string({"developer": "Valve"})
         assert "Valve" in result.split()
@@ -55,12 +66,14 @@ class TestBuildGameFeatureString:
             "genres": ["Action"],
             "themes": ["Fantasy"],
             "game_modes": ["Single player"],
+            "steam_tags": ["Souls-like"],
             "developer": "CDProjekt",
         }
         result = build_game_feature_string(game)
         assert "Action" in result
         assert "Fantasy" in result
         assert "Single_player" in result
+        assert "Souls-like" in result
         assert "CDProjekt" in result
 
     def test_none_values_handled_gracefully(self):

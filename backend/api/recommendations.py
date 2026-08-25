@@ -547,10 +547,26 @@ def refresh_status(db: Session = Depends(get_db), steam_id: str = Depends(curren
     from models import Game
     igdb_enriched = db.query(Game).filter(Game.igdb_enriched_at.isnot(None)).count()
     igdb_total    = db.query(Game).count()
+
+    # Community-tag enrichment (Souls-like, Roguelike, Difficult, ...) runs
+    # as a separate periodic background job, not blocking this refresh —
+    # exposed here so the UI can show it's happening rather than leaving it
+    # silent. Scoped to this user's own library, not the whole catalog: the
+    # periodic job only expands to catalog games once the library is done,
+    # so a catalog-wide total would read as permanently incomplete.
+    user = get_or_create_user_for_session(db, steam_id)
+    library_games_query = db.query(Game).join(UserGame, UserGame.game_id == Game.id).filter(
+        UserGame.user_id == user.id
+    )
+    steam_tags_enriched = library_games_query.filter(Game.steam_tags.isnot(None)).count()
+    steam_tags_total = library_games_query.count()
+
     return {
         "running": steam_id in _refreshing,
         "igdb_enriched": igdb_enriched,
         "igdb_total": igdb_total,
+        "steam_tags_enriched": steam_tags_enriched,
+        "steam_tags_total": steam_tags_total,
     }
 
 

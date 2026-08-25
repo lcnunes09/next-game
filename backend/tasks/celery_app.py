@@ -33,6 +33,14 @@ celery_app.conf.beat_schedule = {
         "task": "tasks.sync_tasks.enrich_igdb_task",
         "schedule": crontab(minute=0),
     },
+    # Previously only ran reactively (queued from inside a Steam sync), so a
+    # library larger than one batch (50 games) only made progress on the
+    # next sync — this makes it converge on its own, like IGDB above,
+    # instead of depending on how often syncs happen to run.
+    "enrich-steam-features-hourly": {
+        "task": "tasks.sync_tasks.enrich_steam_features_task",
+        "schedule": crontab(minute=45),
+    },
     "enrich-hltb-hourly": {
         "task": "tasks.sync_tasks.enrich_hltb_task",
         "schedule": crontab(minute=30),
