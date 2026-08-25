@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 from llm.ollama_client import (
     _resolve_model,
     generate_explanation,
+    generate_continue_playing_nudge,
     chat,
     mood_search,
     FALLBACK_MODEL,
@@ -99,6 +100,46 @@ class TestGenerateExplanation:
                 assert "Celeste" in explanation or "platformer" in explanation.lower()
                 mock_client.chat.assert_called_once()
 
+    def test_includes_steam_tags_as_player_tags_in_prompt(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Team Cherry"
+        mock_game.steam_tags = ["Souls-like", "Difficult", "Metroidvania"]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], [], [])
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Player tags: Souls-like, Difficult, Metroidvania" in prompt
+
+    def test_omits_player_tags_line_when_steam_tags_not_a_list(self) -> None:
+        """A bare MagicMock (unset attribute) or None must not crash or leak
+        a non-list value into the prompt — steam_tags is nullable."""
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Team Cherry"
+        mock_game.steam_tags = None
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], [], [])
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Player tags:" not in prompt
+
     def test_includes_abandoned_games_with_ratings(self) -> None:
         mock_game = MagicMock()
         mock_game.name = "Dark Souls III"
@@ -125,6 +166,98 @@ class TestGenerateExplanation:
                 prompt = call_args[1]["messages"][1]["content"]
                 assert "Elden Ring" in prompt
                 assert "rated 7/10" in prompt
+
+    def test_includes_most_similar_to_in_prompt_and_leads_with_it(self) -> None:
+        """The specific reason THIS candidate was picked, as opposed to the
+        general profile — grounds the prompt instead of always drawing from
+        the same fixed top_played/favorites lists for every recommendation."""
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Team Cherry"
+
+        most_similar_game = MagicMock()
+        most_similar_game.name = "Ori and the Blind Forest"
+        most_similar_to = [(most_similar_game, 300)]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Grounded explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], [], [], most_similar_to=most_similar_to)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Most similar to this specific pick: Ori and the Blind Forest (5h)" in prompt
+
+    def test_most_similar_to_suppresses_favorites_and_top_played(self) -> None:
+        """A weaker local model will cite whatever named game is most
+        familiar — favorites included — over the one actually computed as
+        similar to this candidate, reproducing the "every explanation cites
+        the same reference game" bug this grounding exists to fix. Once
+        grounded, the generic lists must not appear in the prompt at all —
+        otherwise the model has something else to latch onto."""
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Team Cherry"
+
+        most_similar_game = MagicMock()
+        most_similar_game.name = "Ori and the Blind Forest"
+        most_similar_to = [(most_similar_game, 300)]
+
+        top_played_game = MagicMock()
+        top_played_game.name = "Celeste"
+        top_played = [(top_played_game, 600)]
+
+        fav_game = MagicMock()
+        fav_game.name = "Beast of Reincarnation"
+        favorites = [fav_game]
+
+        abandoned_game = MagicMock()
+        abandoned_game.name = "Elden Ring"
+        abandoned = [(abandoned_game, 7)]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Grounded explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(
+                    mock_game, top_played, favorites, abandoned,
+                    most_similar_to=most_similar_to,
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Ori and the Blind Forest" in prompt
+        assert "Celeste" not in prompt
+        assert "Beast of Reincarnation" not in prompt
+        assert "Elden Ring" not in prompt
+
+    def test_without_most_similar_to_prompt_has_no_such_line(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Team Cherry"
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], [], [])
+
+        # The profile-line form (with the colon) only appears when data is
+        # present — the rules section mentions the phrase unconditionally,
+        # so this checks the actual line, not just the phrase.
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Most similar to this specific pick:" not in prompt
 
     def test_includes_game_reviews_when_provided(self) -> None:
         mock_game = MagicMock()
@@ -205,6 +338,93 @@ class TestGenerateExplanation:
                 call_args = mock_client.chat.call_args
                 prompt = call_args[1]["messages"][1]["content"]
                 assert "Game B" in prompt
+
+
+class TestGenerateContinuePlayingNudge:
+    def test_includes_playtime_and_staleness_in_prompt(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Clair Obscur: Expedition 33"
+        mock_game.genres = ["RPG"]
+        mock_game.themes = ["Fantasy"]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=120, days_since_played=90)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Clair Obscur: Expedition 33" in prompt
+        assert "2.0h" in prompt
+        assert "3 months" in prompt
+
+    def test_includes_steam_tags_as_player_tags_in_prompt(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Elden Ring"
+        mock_game.genres = ["RPG"]
+        mock_game.themes = ["Fantasy"]
+        mock_game.steam_tags = ["Souls-like", "Dark Fantasy", "Difficult"]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=120, days_since_played=90)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Player tags: Souls-like, Dark Fantasy, Difficult" in prompt
+
+    def test_uses_days_phrasing_under_two_months(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Some Game"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=20)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "20 days" in prompt
+
+    def test_includes_most_similar_to_when_present(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Some Game"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        similar_game = MagicMock()
+        similar_game.name = "Elden Ring"
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=60, days_since_played=60,
+                    most_similar_to=[(similar_game, 300)],
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Elden Ring" in prompt
+
+    def test_returns_fallback_on_ollama_error(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Portal 2"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        with patch("llm.ollama_client._get_client", side_effect=Exception("Ollama unreachable")):
+            nudge = generate_continue_playing_nudge(mock_game, playtime_minutes=120, days_since_played=90)
+
+        assert "Portal 2" in nudge
+        assert "2.0h" in nudge
 
 
 class TestChat:

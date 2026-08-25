@@ -2,11 +2,106 @@
 Unit tests for game feature extraction service (Phase 0A).
 """
 
+import httpx
 import pytest
+import respx
+from sqlalchemy.orm import Session
+
+from tests.conftest import make_game
+from services import game_features
 from services.game_features import (
     calculate_popularity_score,
     calculate_sentiment_score,
+    extract_steam_tags,
+    resolve_steam_appid_by_name,
+    enrich_game_features,
+    _normalize_edition_suffix,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_real_throttle_delay(monkeypatch):
+    """Every test below exercises request-building/parsing, not the
+    rate-limit timing itself (see TestThrottle) — without this, ~15 tests
+    each waiting out _MIN_REQUEST_INTERVAL_SECONDS would make this file
+    alone take 15+ real seconds."""
+    monkeypatch.setattr(game_features, "_MIN_REQUEST_INTERVAL_SECONDS", 0.0)
+
+
+class TestThrottle:
+    """_throttle is shared by both extract_steam_tags and
+    resolve_steam_appid_by_name specifically so no caller can forget to
+    rate-limit itself — a batch job that skips it is exactly how an IP gets
+    rate-limited or blocked by Steam/SteamSpy."""
+
+    def test_waits_out_the_remaining_interval(self, monkeypatch):
+        monkeypatch.setattr(game_features, "_MIN_REQUEST_INTERVAL_SECONDS", 1.0)
+        monkeypatch.setattr(game_features, "_last_request_at", 100.0)
+        monkeypatch.setattr(game_features.time, "monotonic", lambda: 100.4)
+        slept = []
+        monkeypatch.setattr(game_features.time, "sleep", lambda s: slept.append(s))
+
+        game_features._throttle()
+
+        assert slept == [pytest.approx(0.6)]
+
+    def test_does_not_wait_when_interval_already_elapsed(self, monkeypatch):
+        monkeypatch.setattr(game_features, "_MIN_REQUEST_INTERVAL_SECONDS", 1.0)
+        monkeypatch.setattr(game_features, "_last_request_at", 100.0)
+        monkeypatch.setattr(game_features.time, "monotonic", lambda: 102.0)
+        slept = []
+        monkeypatch.setattr(game_features.time, "sleep", lambda s: slept.append(s))
+
+        game_features._throttle()
+
+        assert slept == []
+
+
+class TestExtractSteamTags:
+    """extract_steam_tags pulls real community tags (Souls-like, Roguelike,
+    Difficult, ...) from SteamSpy — Steam's own appdetails API only exposes
+    generic categories/genres with no mechanic/difficulty signal."""
+
+    def test_returns_tags_sorted_by_vote_count(self):
+        with respx.mock:
+            respx.get("https://steamspy.com/api.php").mock(
+                return_value=httpx.Response(200, json={
+                    "tags": {"Souls-like": 500, "Difficult": 1200, "Dark Fantasy": 300},
+                })
+            )
+            tags = extract_steam_tags(1245620)
+        assert tags == ["Difficult", "Souls-like", "Dark Fantasy"]
+
+    def test_caps_at_twelve_tags(self):
+        with respx.mock:
+            respx.get("https://steamspy.com/api.php").mock(
+                return_value=httpx.Response(200, json={
+                    "tags": {f"Tag{i}": 100 - i for i in range(20)},
+                })
+            )
+            tags = extract_steam_tags(1245620)
+        assert len(tags) == 12
+        assert tags[0] == "Tag0"  # highest vote count first
+
+    def test_returns_none_when_no_tags_present(self):
+        with respx.mock:
+            respx.get("https://steamspy.com/api.php").mock(
+                return_value=httpx.Response(200, json={"tags": []})
+            )
+            tags = extract_steam_tags(1245620)
+        assert tags is None
+
+    def test_returns_none_on_http_error(self):
+        with respx.mock:
+            respx.get("https://steamspy.com/api.php").mock(return_value=httpx.Response(500))
+            tags = extract_steam_tags(1245620)
+        assert tags is None
+
+    def test_returns_none_on_network_failure(self):
+        with respx.mock:
+            respx.get("https://steamspy.com/api.php").mock(side_effect=httpx.ConnectError("down"))
+            tags = extract_steam_tags(1245620)
+        assert tags is None
 
 
 class TestPopularityScore:
@@ -77,3 +172,199 @@ class TestSentimentScore:
     def test_score_range(self):
         score = calculate_sentiment_score(75, 25)
         assert -1.0 <= score <= 1.0
+
+
+class TestNormalizeEditionSuffix:
+    def test_strips_a_colon_edition_suffix(self):
+        assert _normalize_edition_suffix("Cyberpunk 2077: Ultimate Edition") == "cyberpunk 2077"
+
+    def test_strips_a_dash_edition_suffix(self):
+        assert _normalize_edition_suffix("Death Stranding - Director's Cut") == "death stranding"
+
+    def test_leaves_a_plain_title_unchanged(self):
+        assert _normalize_edition_suffix("Elden Ring") == "elden ring"
+
+    def test_does_not_strip_a_colon_subtitle_that_is_not_an_edition(self):
+        """The whole reason this is a word-matched regex, not a bare colon
+        split — a subtitle like "Nightreign" names a different game."""
+        assert _normalize_edition_suffix("Elden Ring: Nightreign") == "elden ring: nightreign"
+
+    def test_recognizes_goty_and_deluxe_and_remastered(self):
+        assert _normalize_edition_suffix("Some Game: GOTY Edition") == "some game"
+        assert _normalize_edition_suffix("Some Game: Deluxe Edition") == "some game"
+        assert _normalize_edition_suffix("Some Game: Remastered") == "some game"
+
+
+class TestResolveSteamAppidByName:
+    """Tag lookup only — never used to imply Steam ownership. Requires an
+    exact (case-insensitive) name match to avoid attaching a sequel's or
+    demo's tags to the wrong game."""
+
+    def test_returns_appid_for_exact_match(self):
+        with respx.mock:
+            respx.get("https://store.steampowered.com/api/storesearch").mock(
+                return_value=httpx.Response(200, json={
+                    "items": [{"name": "ELDEN RING", "id": 1245620}],
+                })
+            )
+            appid = resolve_steam_appid_by_name("ELDEN RING")
+        assert appid == 1245620
+
+    def test_finds_a_match_ranked_below_the_top_result(self):
+        """Steam's own relevance ranking sometimes puts a sequel above the
+        actual title searched for — the real production case: searching
+        "Death Stranding" ranks "Death Stranding 2: On the Beach" first,
+        with the original further down the results."""
+        with respx.mock:
+            respx.get("https://store.steampowered.com/api/storesearch").mock(
+                return_value=httpx.Response(200, json={
+                    "items": [
+                        {"name": "Death Stranding 2: On the Beach", "id": 3280350},
+                        {"name": "Death Stranding Director's Cut", "id": 1850570},
+                    ],
+                })
+            )
+            appid = resolve_steam_appid_by_name("Death Stranding")
+        assert appid == 1850570
+
+    def test_match_is_case_insensitive(self):
+        with respx.mock:
+            respx.get("https://store.steampowered.com/api/storesearch").mock(
+                return_value=httpx.Response(200, json={
+                    "items": [{"name": "ELDEN RING", "id": 1245620}],
+                })
+            )
+            appid = resolve_steam_appid_by_name("Elden Ring")
+        assert appid == 1245620
+
+    def test_rejects_a_near_neighbor_that_is_not_an_exact_match(self):
+        with respx.mock:
+            respx.get("https://store.steampowered.com/api/storesearch").mock(
+                return_value=httpx.Response(200, json={
+                    "items": [{"name": "ELDEN RING NIGHTREIGN", "id": 2622380}],
+                })
+            )
+            appid = resolve_steam_appid_by_name("Elden Ring")
+        assert appid is None
+
+    def test_matches_when_the_query_has_a_colon_edition_suffix_steam_lacks(self):
+        """A console library often names an edition-bundled release e.g.
+        "Cyberpunk 2077: Ultimate Edition" while Steam lists the base game
+        plainly — the base title should still resolve."""
+        with respx.mock:
+            respx.get("https://store.steampowered.com/api/storesearch").mock(
+                return_value=httpx.Response(200, json={
+                    "items": [{"name": "Cyberpunk 2077", "id": 1091500}],
+                })
+            )
+            appid = resolve_steam_appid_by_name("Cyberpunk 2077: Ultimate Edition")
+        assert appid == 1091500
+
+    def test_matches_when_steam_has_a_dash_edition_suffix_the_query_lacks(self):
+        with respx.mock:
+            respx.get("https://store.steampowered.com/api/storesearch").mock(
+                return_value=httpx.Response(200, json={
+                    "items": [{"name": "Death Stranding - Director's Cut", "id": 1850570}],
+                })
+            )
+            appid = resolve_steam_appid_by_name("Death Stranding")
+        assert appid == 1850570
+
+    def test_does_not_treat_a_distinct_subtitle_as_an_edition(self):
+        """Elden Ring: Nightreign is a genuinely separate game, not an
+        edition of Elden Ring — normalization must not collapse the two."""
+        with respx.mock:
+            respx.get("https://store.steampowered.com/api/storesearch").mock(
+                return_value=httpx.Response(200, json={
+                    "items": [{"name": "Elden Ring: Nightreign", "id": 2622380}],
+                })
+            )
+            appid = resolve_steam_appid_by_name("Elden Ring")
+        assert appid is None
+
+    def test_returns_none_for_no_results(self):
+        with respx.mock:
+            respx.get("https://store.steampowered.com/api/storesearch").mock(
+                return_value=httpx.Response(200, json={"items": []})
+            )
+            appid = resolve_steam_appid_by_name("A Game That Doesn't Exist")
+        assert appid is None
+
+    def test_returns_none_on_network_failure(self):
+        with respx.mock:
+            respx.get("https://store.steampowered.com/api/storesearch").mock(
+                side_effect=httpx.ConnectError("down")
+            )
+            appid = resolve_steam_appid_by_name("Elden Ring")
+        assert appid is None
+
+
+class TestEnrichGameFeatures:
+    def test_fetches_tags_for_a_steam_linked_game(self, db: Session):
+        game = make_game(db, steam_appid=1245620, name="Elden Ring")
+        with respx.mock:
+            respx.get("https://steamspy.com/api.php").mock(
+                return_value=httpx.Response(200, json={"tags": {"Souls-like": 100, "Difficult": 80}})
+            )
+            enrich_game_features(game, db)
+        assert game.steam_tags == ["Souls-like", "Difficult"]
+
+    def test_resolves_and_persists_tags_for_a_console_only_game(self, db: Session):
+        """The bug this guards: a console-only game's tags were being set on
+        the in-memory object but never committed, because the function
+        returned right after the branch that set them without saving."""
+        game = make_game(db, steam_appid=None, name="Elden Ring")
+        with respx.mock:
+            respx.get("https://store.steampowered.com/api/storesearch").mock(
+                return_value=httpx.Response(200, json={
+                    "items": [{"name": "Elden Ring", "id": 1245620}],
+                })
+            )
+            respx.get("https://steamspy.com/api.php").mock(
+                return_value=httpx.Response(200, json={"tags": {"Souls-like": 100}})
+            )
+            enrich_game_features(game, db)
+
+        assert game.steam_tags == ["Souls-like"]
+
+        db.expire(game)
+        reloaded = db.get(type(game), game.id)
+        assert reloaded.steam_tags == ["Souls-like"]
+
+    def test_console_only_game_with_no_steam_match_records_the_attempt(self, db: Session):
+        """[] (not None) after a failed lookup — otherwise every future
+        enrichment pass retries this exact game forever."""
+        game = make_game(db, steam_appid=None, name="Some Xbox Exclusive")
+        with respx.mock:
+            respx.get("https://store.steampowered.com/api/storesearch").mock(
+                return_value=httpx.Response(200, json={"items": []})
+            )
+            enrich_game_features(game, db)
+        assert game.steam_tags == []
+
+    def test_a_steam_linked_game_with_no_steamspy_data_records_the_attempt(self, db: Session):
+        game = make_game(db, steam_appid=1245620, name="Some Obscure Game")
+        with respx.mock:
+            respx.get("https://steamspy.com/api.php").mock(
+                return_value=httpx.Response(200, json={"tags": []})
+            )
+            enrich_game_features(game, db)
+        assert game.steam_tags == []
+
+    def test_does_not_refetch_when_tags_already_present(self, db: Session):
+        game = make_game(db, steam_appid=1245620, name="Elden Ring", steam_tags=["Existing"])
+        with respx.mock:
+            # No mock registered — a call here would raise, proving the
+            # function skipped the fetch entirely.
+            enrich_game_features(game, db)
+        assert game.steam_tags == ["Existing"]
+
+    def test_does_not_retry_a_previously_failed_lookup(self, db: Session):
+        """The whole point of recording [] on a failed attempt: a game that
+        will never resolve must not be retried on every enrichment pass."""
+        game = make_game(db, steam_appid=None, name="Never Resolves", steam_tags=[])
+        with respx.mock:
+            # No mock registered — a call here would raise, proving the
+            # function skipped the lookup entirely.
+            enrich_game_features(game, db)
+        assert game.steam_tags == []

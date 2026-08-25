@@ -14,6 +14,7 @@ from recommender.content_model import (
     build_game_feature_string,
     train_content_model,
     recommend_content,
+    most_similar_seed_games,
     save_content_model,
     load_content_model,
 )
@@ -41,6 +42,17 @@ class TestBuildGameFeatureString:
         tokens = result.split()
         assert tokens.count("Multiplayer") == 1
 
+    def test_steam_tags_are_weighted_2x(self):
+        result = build_game_feature_string({"steam_tags": ["Souls-like"]})
+        tokens = result.split()
+        assert tokens.count("Souls-like") == 2
+
+    def test_steam_tags_absent_when_none(self):
+        # Games enriched before this field existed, or with no Steam appid,
+        # must not error and must not contribute noise tokens.
+        result = build_game_feature_string({"genres": ["Action"], "steam_tags": None})
+        assert result.split() == ["Action"] * 3
+
     def test_developer_included_once(self):
         result = build_game_feature_string({"developer": "Valve"})
         assert "Valve" in result.split()
@@ -54,12 +66,14 @@ class TestBuildGameFeatureString:
             "genres": ["Action"],
             "themes": ["Fantasy"],
             "game_modes": ["Single player"],
+            "steam_tags": ["Souls-like"],
             "developer": "CDProjekt",
         }
         result = build_game_feature_string(game)
         assert "Action" in result
         assert "Fantasy" in result
         assert "Single_player" in result
+        assert "Souls-like" in result
         assert "CDProjekt" in result
 
     def test_none_values_handled_gracefully(self):
@@ -188,4 +202,69 @@ class TestRecommendContent:
         import recommender.content_model as cm
         monkeypatch.setattr(cm, "CONTENT_MODEL_PATH", tmp_path / "nonexistent.joblib")
         results = recommend_content(liked_game_internal_ids=[1])
+        assert results == []
+
+
+# ── most_similar_seed_games ────────────────────────────────────────────────
+
+class TestMostSimilarSeedGames:
+    """
+    Pairwise similarity against each seed individually — grounds an
+    explanation in the one specific game that actually earned this
+    recommendation, instead of the same fixed reference list every
+    recommendation's explanation otherwise drew from.
+    """
+
+    @pytest.fixture(autouse=True)
+    def setup_model(self, tmp_path, monkeypatch):
+        import recommender.content_model as cm
+
+        monkeypatch.setattr(cm, "MODEL_DIR", tmp_path)
+        monkeypatch.setattr(cm, "CONTENT_MODEL_PATH", tmp_path / "content_vectorizer.joblib")
+        monkeypatch.setattr(cm, "CONTENT_MATRIX_PATH", tmp_path / "content_matrix.joblib")
+        monkeypatch.setattr(cm, "CONTENT_META_PATH", tmp_path / "content_meta.joblib")
+
+        games = [
+            {"id": 1, "steam_appid": 100, "genres": ["Action"], "themes": ["Fantasy"], "game_modes": ["Single player"], "developer": "Dev"},
+            {"id": 2, "steam_appid": 200, "genres": ["Action"], "themes": ["Sci-fi"], "game_modes": ["Multiplayer"], "developer": "Dev"},
+            {"id": 3, "steam_appid": 300, "genres": ["Puzzle"], "themes": ["Comedy"], "game_modes": ["Single player"], "developer": "Other"},
+            {"id": 4, "steam_appid": 400, "genres": ["RPG"], "themes": ["Fantasy"], "game_modes": ["Single player"], "developer": "RPGDev"},
+            # Identical tags to game 1 — the unambiguous top match when used as a seed.
+            {"id": 5, "steam_appid": 500, "genres": ["Action"], "themes": ["Fantasy"], "game_modes": ["Single player"], "developer": "Dev"},
+        ]
+        v, m, meta = train_content_model(games)
+        save_content_model(v, m, meta)
+
+    def test_identical_tagged_seed_ranks_first(self):
+        results = most_similar_seed_games(candidate_game_internal_id=1, seed_game_internal_ids=[2, 3, 4, 5], top_n=2)
+        assert results[0][0] == 5
+
+    def test_least_similar_seed_is_excluded_by_top_n(self):
+        results = most_similar_seed_games(candidate_game_internal_id=1, seed_game_internal_ids=[2, 3, 4, 5], top_n=2)
+        result_ids = {gid for gid, _ in results}
+        assert 3 not in result_ids  # Puzzle/Comedy shares nothing with Action/Fantasy
+
+    def test_returns_at_most_top_n_results(self):
+        results = most_similar_seed_games(candidate_game_internal_id=1, seed_game_internal_ids=[2, 3, 4, 5], top_n=2)
+        assert len(results) <= 2
+
+    def test_excludes_the_candidate_from_its_own_seed_list(self):
+        """A 'playing' game used as its own seed (per get_seed_game_ids'
+        playtime threshold) must not be compared against itself."""
+        results = most_similar_seed_games(candidate_game_internal_id=1, seed_game_internal_ids=[1, 2, 5], top_n=2)
+        result_ids = {gid for gid, _ in results}
+        assert 1 not in result_ids
+
+    def test_returns_empty_for_unknown_candidate(self):
+        results = most_similar_seed_games(candidate_game_internal_id=9999, seed_game_internal_ids=[1, 2], top_n=2)
+        assert results == []
+
+    def test_returns_empty_when_no_valid_seeds(self):
+        results = most_similar_seed_games(candidate_game_internal_id=1, seed_game_internal_ids=[9998, 9999], top_n=2)
+        assert results == []
+
+    def test_returns_empty_when_model_not_loaded(self, tmp_path, monkeypatch):
+        import recommender.content_model as cm
+        monkeypatch.setattr(cm, "CONTENT_MODEL_PATH", tmp_path / "nonexistent.joblib")
+        results = most_similar_seed_games(candidate_game_internal_id=1, seed_game_internal_ids=[2], top_n=2)
         assert results == []

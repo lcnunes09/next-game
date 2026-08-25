@@ -14,7 +14,7 @@ from models import Recommendation, RecommendationFeedback
 import platforms
 from services import sync_state
 
-from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
+from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game, make_user_game_source
 
 
 STEAM_ID = "76561198000000001"
@@ -100,6 +100,51 @@ class TestGetRecommendations:
         response = await client.get(f"/api/recommendations?limit=5")
         assert response.status_code == 200
         assert len(response.json()) <= 5
+
+    async def test_reports_all_owned_platforms(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=570, name="Owned On Two")
+        ug = make_user_game(db, user, game, playtime_minutes=60)
+        make_user_game_source(db, ug, "steam")
+        make_user_game_source(db, ug, "xbox")
+        _make_recommendation(db, user, game)
+
+        response = await client.get(f"/api/recommendations")
+        assert response.json()[0]["platforms"] == ["steam", "xbox"]
+
+    async def test_reports_subscription_availability_for_an_owned_game(self, client: AsyncClient, db):
+        from models import SubscriptionCatalogEntry
+        import subscriptions
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=570, name="Also On Game Pass")
+        make_user_game(db, user, game, playtime_minutes=60)
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.GAMEPASS_CONSOLE))
+        db.commit()
+        _make_recommendation(db, user, game)
+
+        response = await client.get(f"/api/recommendations")
+        assert response.json()[0]["subscription_sources"] == [subscriptions.GAMEPASS_CONSOLE]
+
+    async def test_omits_subscription_sources_when_not_on_any_subscription(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=570, name="Steam Only")
+        make_user_game(db, user, game, playtime_minutes=60)
+        _make_recommendation(db, user, game)
+
+        response = await client.get(f"/api/recommendations")
+        assert response.json()[0]["subscription_sources"] is None
+
+    async def test_returns_empty_platforms_when_no_source_evidence(self, client: AsyncClient, db):
+        """A UserGame with no UserGameSource rows (e.g. created before that
+        table existed) must not 500 — it just has nothing to show."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=570, name="No Source Evidence")
+        make_user_game(db, user, game, playtime_minutes=60)
+        _make_recommendation(db, user, game)
+
+        response = await client.get(f"/api/recommendations")
+        assert response.json()[0]["platforms"] == []
 
 
 @pytest.mark.asyncio
@@ -219,6 +264,126 @@ class TestWishlist:
 
 
 @pytest.mark.asyncio
+class TestContinuePlaying:
+    async def test_empty_when_no_stale_playing_games(self, client: AsyncClient, db):
+        make_user(db)
+        response = await client.get(f"/api/recommendations/continue-playing")
+        assert response.status_code == 200
+        assert response.json() == []
+
+    async def test_returns_a_stale_playing_game(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Clair Obscur: Expedition 33")
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        db.commit()
+
+        response = await client.get(f"/api/recommendations/continue-playing")
+        assert response.status_code == 200
+        recs = response.json()
+        assert len(recs) == 1
+        assert recs[0]["game_id"] == game.id
+        assert recs[0]["days_since_played"] == 90
+        assert recs[0]["playtime_minutes"] == 1200
+        assert recs[0]["game"]["name"] == "Clair Obscur: Expedition 33"
+
+    async def test_limit_parameter_respected(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        for i in range(5):
+            g = make_game(db, steam_appid=100 + i)
+            ug = make_user_game(db, user, g, playtime_minutes=300, status="playing")
+            ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        response = await client.get(f"/api/recommendations/continue-playing?limit=2")
+        assert response.status_code == 200
+        assert len(response.json()) == 2
+
+    async def test_reports_all_owned_platforms(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Owned On Two")
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+        make_user_game_source(db, ug, "steam")
+        make_user_game_source(db, ug, "playstation")
+
+        response = await client.get(f"/api/recommendations/continue-playing")
+        assert response.json()[0]["platforms"] == ["playstation", "steam"]
+
+    async def test_reports_subscription_availability(self, client: AsyncClient, db):
+        from datetime import timedelta
+        from models import SubscriptionCatalogEntry
+        import subscriptions
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Also On PS Plus")
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.PS_PLUS))
+        db.commit()
+
+        response = await client.get(f"/api/recommendations/continue-playing")
+        assert response.json()[0]["subscription_sources"] == [subscriptions.PS_PLUS]
+
+
+class TestContinuePlayingExplanation:
+    async def test_404_for_unknown_game(self, client: AsyncClient, db):
+        make_user(db)
+        response = await client.get(f"/api/recommendations/continue-playing/999999/explanation")
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Game not found"
+
+    async def test_404_when_no_play_history(self, client: AsyncClient, db):
+        make_user(db)
+        game = make_game(db, steam_appid=100, name="Never Played")
+        response = await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+        assert response.status_code == 404
+        assert response.json()["detail"] == "No play history for this game"
+
+    async def test_returns_generated_nudge(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Clair Obscur: Expedition 33")
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        db.commit()
+
+        with patch("llm.ollama_client.generate_continue_playing_nudge", return_value="Get back to it!") as mock_nudge:
+            response = await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["explanation"] == "Get back to it!"
+        assert body["game_id"] == game.id
+        mock_nudge.assert_called_once()
+        assert mock_nudge.call_args.kwargs["playtime_minutes"] == 1200
+        assert mock_nudge.call_args.kwargs["days_since_played"] == 90
+
+    async def test_fallback_on_llm_error(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Clair Obscur: Expedition 33")
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        db.commit()
+
+        with patch("llm.ollama_client.generate_continue_playing_nudge", side_effect=RuntimeError("down")):
+            response = await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+
+        assert response.status_code == 200
+        assert "Clair Obscur: Expedition 33" in response.json()["explanation"]
+
+
+@pytest.mark.asyncio
 class TestRefreshRecommendations:
     async def test_refresh_returns_202(self, client: AsyncClient, db):
         make_user(db)
@@ -231,6 +396,30 @@ class TestRefreshRecommendations:
         response = await client.get(f"/api/recommendations/refresh-status")
         assert response.status_code == 200
         assert "running" in response.json()
+
+    async def test_refresh_status_reports_steam_tags_coverage_for_the_library(self, client: AsyncClient, db):
+        user = make_user(db)
+        tagged = make_game(db, steam_appid=1, name="Tagged", steam_tags=["Souls-like"])
+        untagged = make_game(db, steam_appid=2, name="Untagged")
+        make_user_game(db, user, tagged, playtime_minutes=60)
+        make_user_game(db, user, untagged, playtime_minutes=60)
+
+        response = await client.get(f"/api/recommendations/refresh-status")
+
+        data = response.json()
+        assert data["steam_tags_enriched"] == 1
+        assert data["steam_tags_total"] == 2
+
+    async def test_refresh_status_steam_tags_coverage_excludes_other_users_library(self, client: AsyncClient, db):
+        user = make_user(db)
+        other_user = make_user(db, steam_id="99999999", name="Someone Else")
+        their_game = make_game(db, steam_appid=1, name="Their Game", steam_tags=["Souls-like"])
+        make_user_game(db, other_user, their_game, playtime_minutes=60)
+
+        response = await client.get(f"/api/recommendations/refresh-status")
+
+        data = response.json()
+        assert data["steam_tags_total"] == 0
 
 
 @pytest.mark.asyncio
@@ -291,6 +480,71 @@ class TestExplanation:
                 response = await client.get(f"/api/recommendations/game/{game.id}/explanation")
         assert response.status_code == 200
         assert "explanation" in response.json()
+
+    async def test_explanation_grounds_in_the_most_similar_seed_game(self, client: AsyncClient, db, tmp_path, monkeypatch):
+        """
+        Regression: explanations used to always draw from the same fixed
+        top_played/favorites lists regardless of which game was being
+        explained, so two different recommendations cited the same
+        reference titles. get_explanation must now also pass the specific
+        seed game this candidate is most similar to.
+        """
+        import recommender.content_model as cm
+        from recommender.content_model import train_content_model, save_content_model
+
+        monkeypatch.setattr(cm, "MODEL_DIR", tmp_path)
+        monkeypatch.setattr(cm, "CONTENT_MODEL_PATH", tmp_path / "content_vectorizer.joblib")
+        monkeypatch.setattr(cm, "CONTENT_MATRIX_PATH", tmp_path / "content_matrix.joblib")
+        monkeypatch.setattr(cm, "CONTENT_META_PATH", tmp_path / "content_meta.joblib")
+
+        user = make_user(db)
+        candidate = make_game(
+            db, steam_appid=570, name="Candidate Game",
+            genres=["Action"], themes=["Fantasy"], game_modes=["Single player"],
+        )
+        similar_seed = make_game(
+            db, steam_appid=571, name="Very Similar Seed",
+            genres=["Action"], themes=["Fantasy"], game_modes=["Single player"],
+        )
+        somewhat_similar_seed = make_game(
+            db, steam_appid=572, name="Somewhat Similar Seed",
+            genres=["Action"], themes=["Sci-fi"], game_modes=["Multiplayer"],
+        )
+        # get_explanation asks for the top 2 — a third, least-related seed
+        # confirms it's actually filtering by similarity, not just returning
+        # whatever's available.
+        different_seed = make_game(
+            db, steam_appid=573, name="Unrelated Seed",
+            genres=["Puzzle"], themes=["Comedy"], game_modes=["Multiplayer"],
+        )
+        make_user_game(db, user, similar_seed, playtime_minutes=600)
+        make_user_game(db, user, somewhat_similar_seed, playtime_minutes=600)
+        make_user_game(db, user, different_seed, playtime_minutes=600)
+        _make_recommendation(db, user, candidate)
+
+        games_data = [
+            {"id": g.id, "genres": g.genres, "themes": g.themes, "game_modes": g.game_modes, "developer": None}
+            for g in (candidate, similar_seed, somewhat_similar_seed, different_seed)
+        ]
+        v, m, meta = train_content_model(games_data)
+        save_content_model(v, m, meta)
+
+        captured = {}
+
+        def fake_generate_explanation(**kwargs):
+            # Read attributes now, inside the request's own session — the
+            # game rows are detached by the time this test's own assertions
+            # would otherwise run.
+            captured["most_similar_names"] = [g.name for g, _ in kwargs.get("most_similar_to") or []]
+            return "Explanation"
+
+        with patch("llm.ollama_client.generate_explanation", side_effect=fake_generate_explanation):
+            with patch("services.rag.retrieve_relevant_reviews", return_value=[]):
+                response = await client.get(f"/api/recommendations/game/{candidate.id}/explanation")
+
+        assert response.status_code == 200
+        assert "Very Similar Seed" in captured["most_similar_names"]
+        assert "Unrelated Seed" not in captured["most_similar_names"]
 
     async def test_explanation_fallback_on_llm_error(self, client: AsyncClient, db):
         user = make_user(db)

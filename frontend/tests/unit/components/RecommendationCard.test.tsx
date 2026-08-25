@@ -144,6 +144,27 @@ describe("RecommendationCard", () => {
     expect(screen.getByText("Adventure")).toBeInTheDocument()
   })
 
+  it("renders a badge for each owned platform", () => {
+    render(<RecommendationCard rec={makeRec({ platforms: ["steam", "xbox"] })} />)
+    expect(screen.getByText("Steam")).toBeInTheDocument()
+    expect(screen.getByText("Xbox")).toBeInTheDocument()
+  })
+
+  it("renders no platform badges when platforms is empty", () => {
+    render(<RecommendationCard rec={makeRec({ platforms: [] })} />)
+    expect(screen.queryByText("Steam")).not.toBeInTheDocument()
+  })
+
+  it("renders a subscription badge when also available via Game Pass", () => {
+    render(<RecommendationCard rec={makeRec({ subscription_sources: ["gamepass_console"] })} />)
+    expect(screen.getByText("Game Pass")).toBeInTheDocument()
+  })
+
+  it("dedupes Game Pass tiers to a single badge", () => {
+    render(<RecommendationCard rec={makeRec({ subscription_sources: ["gamepass_console", "gamepass_pc"] })} />)
+    expect(screen.getAllByText("Game Pass")).toHaveLength(1)
+  })
+
   it("renders Why you'd like this button", () => {
     render(<RecommendationCard rec={makeRec()} />)
     expect(screen.getByText(/Why you'd like this/i)).toBeInTheDocument()
@@ -308,8 +329,9 @@ describe("RecommendationCard", () => {
         })}
       />
     )
-    const progresses = screen.getAllByTestId("progress")
-    expect(progresses.some((el) => el.getAttribute("data-value") === "72")).toBe(true)
+    // No progress bar for Strength — deliberately less prominent than Taste
+    // fit, which is the only score that actually drives ranking.
+    expect(screen.getByText("Strength 72%")).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "About strength score" }))
 
@@ -318,6 +340,14 @@ describe("RecommendationCard", () => {
     expect(screen.getByText("+2")).toBeInTheDocument()
     expect(screen.getByText("Critique signal:")).toBeInTheDocument()
     expect(screen.getByText("-1")).toBeInTheDocument()
+  })
+
+  it("discloses that Strength does not affect ranking", async () => {
+    render(<RecommendationCard rec={makeRec({ strength_score: 72 })} />)
+
+    await user.click(screen.getByRole("button", { name: "About strength score" }))
+
+    expect(await screen.findByText(/does not affect ranking or order/i)).toBeInTheDocument()
   })
 
   describe("Feedback - Like/Dislike", () => {

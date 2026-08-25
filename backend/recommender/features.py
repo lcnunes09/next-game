@@ -313,7 +313,9 @@ def calculate_recency_boost(last_played_at: Optional[datetime]) -> float:
     """
     if not last_played_at:
         return 0.0
-    
+
+    if last_played_at.tzinfo is None:
+        last_played_at = last_played_at.replace(tzinfo=timezone.utc)
     now = datetime.now(timezone.utc)
     days_since = (now - last_played_at).days
     

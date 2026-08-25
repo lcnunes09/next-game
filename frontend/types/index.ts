@@ -64,6 +64,10 @@ export interface Recommendation {
   strength_factors?: Record<string, string> | null  // Human-readable factor breakdown
   explanation_text: string | null
   generated_at: string
+  /** Which of the user's linked platforms this game is owned on. */
+  platforms?: string[]
+  /** Which subscriptions ALSO grant access — informational, the game is already owned regardless. */
+  subscription_sources?: string[] | null
   game: Game | null
 }
 
@@ -129,6 +133,23 @@ export interface DiscoverItem {
 
 /** Pinned discover game (persisted in wishlist). Same shape as discover rows, including scores and nested `game`. */
 export type WishlistItem = DiscoverItem
+
+/** A "playing" game that's gone stale a while and still matches the player's taste (live, not persisted). */
+export interface ContinuePlayingItem {
+  game_id: number
+  steam_appid: number | null
+  name: string | null
+  header_image: string | null
+  score: number
+  taste_fit_score: number
+  staleness_score: number
+  playtime_minutes: number
+  last_played: string | null
+  days_since_played: number
+  platforms?: string[]
+  subscription_sources?: string[] | null
+  game?: Game | null
+}
 
 export interface RecommendationFeedback {
   id: number

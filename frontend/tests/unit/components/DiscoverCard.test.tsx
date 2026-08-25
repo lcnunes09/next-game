@@ -824,9 +824,7 @@ describe("DiscoverCard", () => {
       }
       render(<DiscoverCard item={itemWithStrength} />)
 
-      expect(screen.getByText("78%")).toBeInTheDocument()
-
-      const strengthRow = screen.getByText("Strength").closest("div")
+      const strengthRow = screen.getByText("Strength 78%").closest("div")
       const strengthInfoBtn = strengthRow!.querySelector('button[aria-label="More information"]')
       expect(strengthInfoBtn).toBeTruthy()
       await user.click(strengthInfoBtn as HTMLElement)

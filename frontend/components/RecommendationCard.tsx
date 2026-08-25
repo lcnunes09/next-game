@@ -14,6 +14,8 @@ import { GameDetailModal } from "@/components/GameDetailModal"
 import { InfoTooltip } from "@/components/InfoTooltip"
 import { useRecommendationActions } from "@/lib/hooks/useRecommendationActions"
 import type { RecommendationFeedback } from "@/types"
+import { platformConfig } from "@/lib/platforms"
+import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 
 /** First N cards match GameCard-style eager loading / LCP behaviour. */
 const PRIORITY_IMAGE_COUNT = 3
@@ -52,6 +54,8 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
   const matchPct = scoreToPercent(rec.score)
   const imagePriority = index < PRIORITY_IMAGE_COUNT
   const steamAppid = rec.steam_appid ?? game?.steam_appid ?? null
+  const ownedPlatforms = rec.platforms ?? []
+  const subscriptionBadges = dedupedSubscriptionBadges(rec.subscription_sources)
 
   async function loadExplanation(forceRefresh = false) {
     if (explanation && !forceRefresh) {
@@ -122,6 +126,30 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
               )}
             </div>
             <div className="flex items-center gap-2">
+              {/* Owned platforms — every linked platform this game is in your library on */}
+              {ownedPlatforms.map((platform) => {
+                const config = platformConfig(platform)
+                if (!config) return null
+                return (
+                  <span
+                    key={platform}
+                    title={`In your ${config.label} library`}
+                    className={cn("rounded-md border px-1.5 py-0.5 text-[10px] font-medium", config.badgeClass)}
+                  >
+                    {config.short}
+                  </span>
+                )
+              })}
+              {/* Also available via a subscription — informational, the game is already owned */}
+              {subscriptionBadges.map((config) => (
+                <span
+                  key={config.value}
+                  title={`Also included with ${config.label}`}
+                  className={cn("rounded-md border px-1.5 py-0.5 text-[10px] font-medium", config.badgeClass)}
+                >
+                  {config.short}
+                </span>
+              ))}
               {/* Diversity Badge */}
               {rec.diversity_badge && (
                 <div
@@ -206,15 +234,22 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
             )}
           </div>
 
-          {/* Strength row */}
+          {/* Strength — informational only, deliberately smaller than Taste
+              fit above and with no progress bar: it plays no part in why
+              this card is ranked where it is, and looking as prominent as
+              Taste fit made the two read as conflicting rather than
+              complementary. */}
           {rec.strength_score !== null && rec.strength_score !== undefined && (
-            <div className="flex items-center gap-1.5 text-xs">
-              <Star className="h-3 w-3 text-amber-400 shrink-0" />
-              <span className="text-text-muted">Strength</span>
+            <div className="flex items-center gap-1 text-[11px] text-text-muted">
+              <Star className="h-3 w-3 text-amber-400/70 shrink-0" />
+              <span>Strength {Math.round(rec.strength_score)}%</span>
               <InfoTooltip ariaLabel="About strength score">
                 <p className="font-medium text-amber-400 mb-1">Strength Score</p>
-                <p className="italic text-text-muted mb-2">&quot;How confident are we this is good?&quot;</p>
-                <p className="mb-2">This is an <strong>uncalibrated</strong> score showing how confident the system is about this recommendation based on multiple factors.</p>
+                <p className="italic text-text-muted mb-2">&quot;How good is this game generally?&quot;</p>
+                <p className="mb-2">
+                  An <strong>uncalibrated</strong> quality estimate — rating, popularity, and how well its length
+                  fits your play habits. <strong>It does not affect ranking or order</strong> — Taste fit does.
+                </p>
                 {rec.strength_factors && Object.keys(rec.strength_factors).length > 0 && (
                   <>
                     <p className="text-[10px] text-text-muted mb-1">Contributing factors:</p>
@@ -233,12 +268,7 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
                     </ul>
                   </>
                 )}
-                <p className="mt-2 text-amber-400/90 text-[10px] border-t border-bg-border pt-1.5">
-                  <strong>Note:</strong> This will become a calibrated confidence score once the system learns from your play outcomes.
-                </p>
               </InfoTooltip>
-              <Progress value={rec.strength_score} color="amber" className="flex-1 max-w-[80px]" aria-label={`Strength: ${Math.round(rec.strength_score)}%`} />
-              <span className="font-medium text-amber-300">{Math.round(rec.strength_score)}%</span>
             </div>
           )}
 

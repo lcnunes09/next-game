@@ -15,6 +15,7 @@ from config import get_settings
 from models import (
     User, UserGame, Game, Recommendation, RankingConfig, UserProfile,
     RecommendationFeedback, UserWishlist, SubscriptionCatalogEntry,
+    RecommendationDelivered,
 )
 from recommender.content_model import (
     load_content_model,
@@ -26,6 +27,7 @@ from recommender.content_model import (
 from recommender.als_model import train_als, save_als_model
 from recommender.features import (
     calculate_implicit_score,
+    calculate_recency_boost,
     blend_taste_signal,
     extract_user_genre_preferences,
     extract_user_theme_preferences,
@@ -512,6 +514,71 @@ def _result_row(
     }
 
 
+_ROTATION_LOOKBACK_BATCHES = 5
+_ROTATION_PENALTY_PER_REPEAT = 0.03
+_ROTATION_PENALTY_CAP = 0.12
+
+
+def _repeat_delivery_penalties(user_id: int, db: Session) -> dict[int, float]:
+    """
+    A small decaying score penalty for games delivered repeatedly across the
+    user's last few batches without a subsequent like — so near-tied
+    candidates rotate across refreshes instead of the ranking looking frozen,
+    as a side effect of delivery history that's already being logged rather
+    than literal randomness undermining trust in the ranking. A like clears
+    the penalty outright: repetition is only a problem when a game keeps
+    being shown and ignored, not when it's genuinely core to the user's taste.
+    """
+    # Grouped rather than SELECT DISTINCT + ORDER BY delivered_at — Postgres
+    # rejects that combination when the order column isn't in the select
+    # list. Ordering by each batch's own most recent delivery is also the
+    # semantically correct "most recent batches" ordering.
+    recent_batch_ids = [
+        row[0] for row in (
+            db.query(
+                RecommendationDelivered.recommendation_batch_id,
+                func.max(RecommendationDelivered.delivered_at).label("last_delivered_at"),
+            )
+            .filter(RecommendationDelivered.user_id == user_id)
+            .group_by(RecommendationDelivered.recommendation_batch_id)
+            .order_by(func.max(RecommendationDelivered.delivered_at).desc())
+            .limit(_ROTATION_LOOKBACK_BATCHES)
+            .all()
+        )
+    ]
+    if not recent_batch_ids:
+        return {}
+
+    liked_game_ids = {
+        row[0] for row in (
+            db.query(RecommendationFeedback.game_id)
+            .filter(
+                RecommendationFeedback.user_id == user_id,
+                RecommendationFeedback.feedback_type == "like",
+                RecommendationFeedback.removed_at.is_(None),
+            )
+            .all()
+        )
+    }
+
+    penalties: dict[int, float] = {}
+    for game_id, delivery_count in (
+        db.query(RecommendationDelivered.game_id, func.count(RecommendationDelivered.id))
+        .filter(
+            RecommendationDelivered.user_id == user_id,
+            RecommendationDelivered.recommendation_batch_id.in_(recent_batch_ids),
+        )
+        .group_by(RecommendationDelivered.game_id)
+        .all()
+    ):
+        if game_id in liked_game_ids or delivery_count <= 1:
+            continue
+        penalties[game_id] = min(
+            _ROTATION_PENALTY_PER_REPEAT * (delivery_count - 1), _ROTATION_PENALTY_CAP
+        )
+    return penalties
+
+
 def _generate_ranked_recommendations(
     user: User,
     db: Session,
@@ -582,23 +649,28 @@ def _generate_ranked_recommendations(
         candidate_games, user_profile_dict, ranker_model, feature_names
     )
 
+    repeat_penalties = _repeat_delivery_penalties(user.id, db)
+
     scored = []
     for game in candidate_games:
         content_score = content_scores.get(game.id, 0.0)
         learned_score = learned_scores.get(game.id, content_score)  # Fallback to content
         novelty_score = 1.0 - (game.popularity_score or 0.5)  # Less popular = more novel
+        hybrid_score = _hybrid_score(weights, using_learned_ranker, content_score, learned_score, novelty_score)
+        hybrid_score = max(0.0, hybrid_score - repeat_penalties.get(game.id, 0.0))
         scored.append((
             game.id,
-            _hybrid_score(weights, using_learned_ranker, content_score, learned_score, novelty_score),
+            hybrid_score,
             content_score,
             learned_score,
         ))
 
     scored.sort(key=lambda x: x[1], reverse=True)
 
-    # λ = exploration_preference (0.0 = pure diversity, 1.0 = pure relevance)
+    # λ = exploration_preference (0.0 = pure diversity, 1.0 = pure relevance).
+    # Matches UserProfile.exploration_preference's own default — see there for why.
     user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
-    exploration_preference = user_profile.exploration_preference if user_profile else 0.5
+    exploration_preference = user_profile.exploration_preference if user_profile else 0.35
 
     mmr_candidates = [
         {
@@ -712,6 +784,89 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
     )
 
 
+# A game actively played today isn't "forgotten" — only worth resurfacing
+# once it's been sitting long enough that returning to it needs a nudge.
+CONTINUE_PLAYING_MIN_STALENESS_DAYS = 14
+
+
+def get_continue_playing_recommendations(user: User, db: Session, n: int = 10) -> list[dict]:
+    """
+    Resurfaces games the user is actively "playing" but has quietly stopped
+    touching — started, genuinely matches their taste, then let it sit.
+    Distinct from generate_recommendations, which only ever draws from
+    backlog/paused/abandoned and never looks back at what's already
+    mid-session.
+
+    Ranks by a blend of taste-fit (content similarity to the user's *other*
+    seed games — the game is excluded from its own comparison set) and
+    staleness (inverted recency boost — the longer it's been untouched, the
+    more it's worth surfacing), so a stale game that barely matches the
+    user's taste doesn't outrank one that's both stale and a strong fit.
+    """
+    playing_rows = (
+        db.query(UserGame)
+        .filter(
+            UserGame.user_id == user.id,
+            UserGame.status == "playing",
+            UserGame.hidden.is_(False),
+        )
+        .all()
+    )
+    if not playing_rows:
+        return []
+
+    now = datetime.now(timezone.utc)
+    stale_rows = []
+    for ug in playing_rows:
+        if not ug.last_played:
+            continue  # no timestamp to judge staleness from — nothing to say
+        last_played = ug.last_played
+        if last_played.tzinfo is None:
+            last_played = last_played.replace(tzinfo=timezone.utc)
+        days_since = (now - last_played).days
+        if days_since < CONTINUE_PLAYING_MIN_STALENESS_DAYS:
+            continue
+        stale_rows.append((ug, days_since))
+
+    if not stale_rows:
+        return []
+
+    all_seed_ids = get_seed_game_ids(user, db)
+    games_by_id = {
+        g.id: g for g in db.query(Game).filter(Game.id.in_([ug.game_id for ug, _ in stale_rows])).all()
+    }
+
+    results = []
+    for ug, days_since in stale_rows:
+        game = games_by_id.get(ug.game_id)
+        if not game:
+            continue
+
+        other_seed_ids = [sid for sid in all_seed_ids if sid != ug.game_id]
+        taste_fit = 0.0
+        if other_seed_ids:
+            taste_fit = similarity_scores_for_ids(other_seed_ids, [ug.game_id]).get(ug.game_id, 0.0)
+
+        staleness_score = 1.0 - calculate_recency_boost(ug.last_played)
+        combined_score = 0.7 * taste_fit + 0.3 * staleness_score
+
+        results.append({
+            "game_id": game.id,
+            "steam_appid": game.steam_appid,
+            "name": game.name,
+            "header_image": game.header_image,
+            "score": round(combined_score, 4),
+            "taste_fit_score": round(taste_fit, 4),
+            "staleness_score": round(staleness_score, 4),
+            "playtime_minutes": ug.playtime_minutes,
+            "last_played": ug.last_played,
+            "days_since_played": days_since,
+        })
+
+    results.sort(key=lambda r: r["score"], reverse=True)
+    return results[:n]
+
+
 def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) -> list[dict]:
     """
     Discover-style scores and badges for fixed catalog game IDs (wishlist).
@@ -813,6 +968,7 @@ def retrain_models(db: Session):
                 "genres": g.genres or [],
                 "themes": g.themes or [],
                 "game_modes": g.game_modes or [],
+                "steam_tags": g.steam_tags or [],
                 "developer": g.developer,
             }
             for g in games
@@ -883,12 +1039,15 @@ def retrain_models(db: Session):
                 "disliked_developers": disliked_developers,
             }
             
-            # Build training examples
-            training_examples = []
-            
+            # Build training examples. Kept as (ug, features, label) rather
+            # than the final {"features", "label"} dicts so a cold-start
+            # account (see the weak-negative fallback below) can look back at
+            # playtime after the fact without a second query.
+            labeled_games: list[tuple[UserGame, dict, int]] = []
+
             # Create feedback lookup for quick access
             feedback_lookup = {fb.game_id: fb.feedback_type for fb in feedbacks}
-            
+
             for ug in user_games:
                 game = ug.game
                 if not game:
@@ -941,9 +1100,43 @@ def retrain_models(db: Session):
                     label = 0
                 else:
                     continue  # Skip ambiguous cases
-                
-                training_examples.append({"features": features, "label": label})
-            
+
+                labeled_games.append((ug, features, label))
+
+            # Cold start: an account with no dislikes, no abandons, and no
+            # low ratings produces zero negative examples above, and
+            # train_logistic_ranker refuses single-class data outright — the
+            # ranker never trains, and every recommendation silently falls
+            # back to raw content similarity forever, with no way for a new
+            # account to ever get a personalized ranking. Stand in with the
+            # account's own weakest real signal — its bottom-quartile-
+            # playtime played games — until genuine negative signal exists.
+            # This only ever fires when there are zero natural negatives, so
+            # a single real dislike/abandon/low rating/questionnaire answer
+            # reverts to natural labeling on the next retrain.
+            if not any(label == 0 for _, _, label in labeled_games):
+                played_positive_indices = sorted(
+                    (
+                        i for i, (ug, _, label) in enumerate(labeled_games)
+                        if label == 1 and ug.playtime_minutes > 0
+                    ),
+                    key=lambda i: labeled_games[i][0].playtime_minutes,
+                )
+                weak_negative_count = len(played_positive_indices) // 4
+                if weak_negative_count >= 2:
+                    for i in played_positive_indices[:weak_negative_count]:
+                        ug, features, _ = labeled_games[i]
+                        labeled_games[i] = (ug, features, 0)
+                    logger.info(
+                        "User %s has no negative training signal — using %d "
+                        "bottom-playtime played games as weak negatives so the "
+                        "ranker can train (a real dislike, abandon, low rating, "
+                        "or the questionnaire replaces this on the next retrain)",
+                        user.id, weak_negative_count,
+                    )
+
+            training_examples = [{"features": f, "label": l} for _, f, l in labeled_games]
+
             if len(training_examples) >= 4:
                 model, feature_names, metrics = train_logistic_ranker(training_examples)
                 if model:

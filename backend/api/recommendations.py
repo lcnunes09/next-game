@@ -14,6 +14,7 @@ from models import User, Recommendation, UserWishlist, Game, RecommendationDeliv
 from schemas import (
     RecommendationRead,
     DiscoverItemRead,
+    ContinuePlayingItemRead,
     GameRead,
     RecommendationViewedCreate,
     RecommendationInteractedCreate,
@@ -87,7 +88,33 @@ def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id
     
     # Get user profile for questionnaire match
     user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
-    
+
+    rec_game_ids = [rec.game_id for rec in recs]
+
+    # Which of the user's linked platforms each game is owned on.
+    platforms_by_game: dict[int, list[str]] = {
+        ug.game_id: ug.platforms
+        for ug in (
+            db.query(UserGame)
+            .options(joinedload(UserGame.sources))
+            .filter(UserGame.user_id == user.id, UserGame.game_id.in_(rec_game_ids))
+            .all()
+        )
+    }
+
+    # Which subscription(s) ALSO grant access — informational, since a
+    # library game is already owned regardless of subscription status.
+    subscription_sources_by_game: dict[int, list[str]] = {}
+    for entry in (
+        db.query(SubscriptionCatalogEntry)
+        .filter(
+            SubscriptionCatalogEntry.game_id.in_(rec_game_ids),
+            or_(SubscriptionCatalogEntry.user_id.is_(None), SubscriptionCatalogEntry.user_id == user.id),
+        )
+        .all()
+    ):
+        subscription_sources_by_game.setdefault(entry.game_id, []).append(entry.source)
+
     # Enrich each recommendation with strength score
     enriched_recs = []
     for rec in recs:
@@ -124,6 +151,8 @@ def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id
             "strength_factors": strength_factors_dict,
             "explanation_text": rec.explanation_text,
             "generated_at": rec.generated_at,
+            "platforms": platforms_by_game.get(rec.game_id, []),
+            "subscription_sources": subscription_sources_by_game.get(rec.game_id) or None,
             "game": rec.game,
         }
         enriched_recs.append(RecommendationRead(**rec_dict))
@@ -367,6 +396,100 @@ def remove_from_wishlist(game_id: int, db: Session = Depends(get_db), steam_id: 
     return {"status": "removed", "game_id": game_id}
 
 
+@router.get("/continue-playing", response_model=list[ContinuePlayingItemRead])
+def get_continue_playing(limit: int = 10, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+    """"Playing" games that have gone quiet a while and still match the player's taste. Live only — not persisted."""
+    from recommender.hybrid import get_continue_playing_recommendations
+
+    user = get_or_create_user_for_session(db, steam_id)
+    recs = get_continue_playing_recommendations(user, db, n=limit)
+    rec_game_ids = [r["game_id"] for r in recs]
+
+    games_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(rec_game_ids)).all()}
+
+    platforms_by_game: dict[int, list[str]] = {
+        ug.game_id: ug.platforms
+        for ug in (
+            db.query(UserGame)
+            .options(joinedload(UserGame.sources))
+            .filter(UserGame.user_id == user.id, UserGame.game_id.in_(rec_game_ids))
+            .all()
+        )
+    }
+
+    subscription_sources_by_game: dict[int, list[str]] = {}
+    for entry in (
+        db.query(SubscriptionCatalogEntry)
+        .filter(
+            SubscriptionCatalogEntry.game_id.in_(rec_game_ids),
+            or_(SubscriptionCatalogEntry.user_id.is_(None), SubscriptionCatalogEntry.user_id == user.id),
+        )
+        .all()
+    ):
+        subscription_sources_by_game.setdefault(entry.game_id, []).append(entry.source)
+
+    return [
+        ContinuePlayingItemRead(
+            **r,
+            platforms=platforms_by_game.get(r["game_id"], []),
+            subscription_sources=subscription_sources_by_game.get(r["game_id"]) or None,
+            game=GameRead.model_validate(games_by_id[r["game_id"]]),
+        )
+        for r in recs
+        if r["game_id"] in games_by_id
+    ]
+
+
+@router.get("/continue-playing/{game_id}/explanation")
+def get_continue_playing_explanation(
+    game_id: int, refresh: int = 0, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)
+):
+    """AI-generated nudge to resume a stale 'playing' game. Live only — not persisted, same as /discover/explanation."""
+    user = get_or_create_user_for_session(db, steam_id)
+    game = db.query(Game).filter(Game.id == game_id).first()
+    if not game:
+        raise HTTPException(status_code=404, detail="Game not found")
+
+    ug = db.query(UserGame).filter(UserGame.user_id == user.id, UserGame.game_id == game_id).first()
+    if not ug or not ug.last_played:
+        raise HTTPException(status_code=404, detail="No play history for this game")
+
+    days_since_played = (datetime.now(timezone.utc) - ug.last_played.replace(tzinfo=timezone.utc)).days
+
+    try:
+        from llm.ollama_client import generate_continue_playing_nudge
+        from recommender.hybrid import get_seed_game_ids
+        from recommender.content_model import most_similar_seed_games
+
+        most_similar_to = []
+        seed_ids = [gid for gid in get_seed_game_ids(user, db) if gid != game_id]
+        similar_pairs = most_similar_seed_games(game_id, seed_ids, top_n=2)
+        if similar_pairs:
+            similar_ids = [gid for gid, _ in similar_pairs]
+            rows_by_id = {
+                g.id: (g, mins) for g, mins in (
+                    db.query(Game, UserGame.playtime_minutes)
+                    .join(UserGame, UserGame.game_id == Game.id)
+                    .filter(UserGame.user_id == user.id, Game.id.in_(similar_ids))
+                    .all()
+                )
+            }
+            most_similar_to = [rows_by_id[gid] for gid, _ in similar_pairs if gid in rows_by_id]
+
+        explanation = generate_continue_playing_nudge(
+            game=game,
+            playtime_minutes=ug.playtime_minutes,
+            days_since_played=days_since_played,
+            most_similar_to=most_similar_to,
+        )
+    except Exception:
+        logger.warning("Could not generate continue-playing nudge for game %s", game_id, exc_info=True)
+        hours = round(ug.playtime_minutes / 60, 1)
+        explanation = f"You've put {hours}h into {game.name} and it's been a while — still matches what you're into."
+
+    return {"explanation": explanation, "game_id": game_id}
+
+
 @router.post("/refresh")
 def refresh_recommendations(
     background_tasks: BackgroundTasks,
@@ -424,10 +547,26 @@ def refresh_status(db: Session = Depends(get_db), steam_id: str = Depends(curren
     from models import Game
     igdb_enriched = db.query(Game).filter(Game.igdb_enriched_at.isnot(None)).count()
     igdb_total    = db.query(Game).count()
+
+    # Community-tag enrichment (Souls-like, Roguelike, Difficult, ...) runs
+    # as a separate periodic background job, not blocking this refresh —
+    # exposed here so the UI can show it's happening rather than leaving it
+    # silent. Scoped to this user's own library, not the whole catalog: the
+    # periodic job only expands to catalog games once the library is done,
+    # so a catalog-wide total would read as permanently incomplete.
+    user = get_or_create_user_for_session(db, steam_id)
+    library_games_query = db.query(Game).join(UserGame, UserGame.game_id == Game.id).filter(
+        UserGame.user_id == user.id
+    )
+    steam_tags_enriched = library_games_query.filter(Game.steam_tags.isnot(None)).count()
+    steam_tags_total = library_games_query.count()
+
     return {
         "running": steam_id in _refreshing,
         "igdb_enriched": igdb_enriched,
         "igdb_total": igdb_total,
+        "steam_tags_enriched": steam_tags_enriched,
+        "steam_tags_total": steam_tags_total,
     }
 
 
@@ -641,12 +780,39 @@ def get_explanation(
                 favorites=fav_rows,
             )
 
+            # Which of the player's own games this specific candidate is most
+            # similar to (pairwise, not the averaged taste profile) — grounds
+            # the explanation in the actual reason THIS game was picked,
+            # instead of the same fixed top_played/favorites list every
+            # recommendation's explanation otherwise draws from.
+            most_similar_to = []
+            try:
+                from recommender.hybrid import get_seed_game_ids
+                from recommender.content_model import most_similar_seed_games
+
+                seed_ids = get_seed_game_ids(user, db)
+                similar_pairs = most_similar_seed_games(rec.game_id, seed_ids, top_n=2)
+                if similar_pairs:
+                    similar_ids = [gid for gid, _ in similar_pairs]
+                    rows_by_id = {
+                        g.id: (g, mins) for g, mins in (
+                            db.query(Game, UserGame.playtime_minutes)
+                            .join(UserGame, UserGame.game_id == Game.id)
+                            .filter(UserGame.user_id == user.id, Game.id.in_(similar_ids))
+                            .all()
+                        )
+                    }
+                    most_similar_to = [rows_by_id[gid] for gid, _ in similar_pairs if gid in rows_by_id]
+            except Exception:
+                logger.warning("Could not compute most-similar seed games (non-fatal)", exc_info=True)
+
             explanation = generate_explanation(
                 recommended_game=rec.game,
                 top_played=top_played,
                 favorites=fav_rows,
                 abandoned=abandoned_rows,
                 game_reviews=game_reviews,
+                most_similar_to=most_similar_to,
             )
             rec.explanation_text = explanation
             db.commit()

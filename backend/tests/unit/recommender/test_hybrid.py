@@ -7,12 +7,14 @@ Tests cover:
 - generate_recommendations: content results, IGDB fallback, empty states
 - save_recommendations: persistence, idempotency (replaces previous recs)
 """
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from unittest.mock import patch, MagicMock
 from sqlalchemy.orm import Session
 
 import subscriptions
-from tests.conftest import make_user, make_game, make_user_game
+from tests.conftest import make_user, make_game, make_user_game, make_recommendation_delivered
 from recommender.hybrid import (
     get_seed_game_ids,
     get_candidate_game_ids,
@@ -20,11 +22,16 @@ from recommender.hybrid import (
     get_subscription_candidate_game_ids,
     generate_discover_recommendations,
     generate_recommendations,
+    get_continue_playing_recommendations,
     save_recommendations,
     retrain_models,
     score_wishlist_discover_games,
+    _repeat_delivery_penalties,
+    _ROTATION_PENALTY_PER_REPEAT,
+    _ROTATION_PENALTY_CAP,
     MIN_PLAYTIME_SEED,
     HIGH_RATING_THRESHOLD,
+    CONTINUE_PLAYING_MIN_STALENESS_DAYS,
 )
 
 
@@ -189,8 +196,15 @@ class TestGenerateRecommendations:
         make_user_game(db, user, seed_game, playtime_minutes=MIN_PLAYTIME_SEED + 30)
         make_user_game(db, user, backlog_game, playtime_minutes=0)
 
-        # Patch recommend_content to return empty (simulates no trained model)
-        with patch("recommender.hybrid.recommend_content", return_value=[]):
+        # Patch recommend_content to return empty (simulates no trained
+        # content model) and load_ranker_model to return None (simulates no
+        # trained learned ranker — explicit, not just "whatever happens to be
+        # on disk," since a real dev-container run can leave a real model
+        # file behind and change this test's expected fallback score).
+        with (
+            patch("recommender.hybrid.recommend_content", return_value=[]),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})),
+        ):
             results = generate_recommendations(user, db)
 
         assert len(results) == 1
@@ -231,6 +245,211 @@ class TestGenerateRecommendations:
 
         # Must return exactly 3, not just "at most 3" (we have 10 candidates)
         assert len(results) == 3
+
+    def test_repeatedly_delivered_ignored_game_ranks_below_an_equal_scoring_fresh_one(self, db: Session):
+        """The end-to-end reason _repeat_delivery_penalties exists: two
+        candidates tied on every score component must stop tying once one
+        of them has been shown repeatedly and never liked — otherwise
+        refreshing returns the identical order forever."""
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1)
+        make_user_game(db, user, seed, playtime_minutes=MIN_PLAYTIME_SEED + 30)
+
+        stale = make_game(db, steam_appid=2)
+        fresh = make_game(db, steam_appid=3)
+        make_user_game(db, user, stale, playtime_minutes=0)
+        make_user_game(db, user, fresh, playtime_minutes=0)
+
+        for _ in range(3):
+            make_recommendation_delivered(db, user, stale)
+
+        with (
+            patch(
+                "recommender.hybrid.recommend_content",
+                return_value=[(stale.id, 0.8), (fresh.id, 0.8)],
+            ),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})),
+        ):
+            results = generate_recommendations(user, db, n=2)
+
+        result_ids = [r["game_id"] for r in results]
+        assert result_ids.index(fresh.id) < result_ids.index(stale.id)
+
+
+class TestGetContinuePlayingRecommendations:
+    """
+    Resurfaces "playing" games the user has quietly stopped touching —
+    started, matches their taste, then let it sit. Distinct from
+    generate_recommendations, which never looks back at mid-session games.
+    """
+
+    def test_returns_empty_when_no_playing_games(self, db: Session):
+        user = make_user(db)
+        results = get_continue_playing_recommendations(user, db)
+        assert results == []
+
+    def test_excludes_recently_played_games(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=CONTINUE_PLAYING_MIN_STALENESS_DAYS - 1)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        assert results == []
+
+    def test_excludes_games_with_no_last_played(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        # last_played left unset — no signal to judge staleness from.
+
+        results = get_continue_playing_recommendations(user, db)
+        assert results == []
+
+    def test_includes_stale_playing_game(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        assert len(results) == 1
+        assert results[0]["game_id"] == game.id
+        assert results[0]["days_since_played"] == 60
+
+    def test_excludes_non_playing_statuses(self, db: Session):
+        user = make_user(db)
+        backlog_game = make_game(db, steam_appid=1)
+        ug = make_user_game(db, user, backlog_game, playtime_minutes=300, status="backlog")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        assert results == []
+
+    def test_excludes_hidden_games(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing", hidden=True)
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        assert results == []
+
+    def test_candidate_excluded_from_its_own_taste_fit_comparison(self, db: Session):
+        """Without self-exclusion, a "playing" game (itself a seed, per
+        get_seed_game_ids' playtime threshold) would be compared against a
+        seed set that includes itself, trivially inflating its own fit."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, genres=["Action"], themes=["Fantasy"])
+        other_seed = make_game(db, steam_appid=2, genres=["Puzzle"], themes=["Comedy"])
+        ug = make_user_game(db, user, game, playtime_minutes=MIN_PLAYTIME_SEED + 30, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        make_user_game(db, user, other_seed, playtime_minutes=MIN_PLAYTIME_SEED + 30, status="played")
+        db.commit()
+
+        with patch("recommender.hybrid.similarity_scores_for_ids", return_value={}) as mock_sim:
+            get_continue_playing_recommendations(user, db)
+            mock_sim.assert_called_once()
+            called_seed_ids, called_target_ids = mock_sim.call_args[0]
+            assert game.id not in called_seed_ids
+            assert other_seed.id in called_seed_ids
+            assert called_target_ids == [game.id]
+
+    def test_n_limit_respected(self, db: Session):
+        user = make_user(db)
+        for i in range(5):
+            g = make_game(db, steam_appid=100 + i)
+            ug = make_user_game(db, user, g, playtime_minutes=300, status="playing")
+            ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db, n=2)
+        assert len(results) == 2
+
+    def test_higher_staleness_ranks_first_when_taste_fit_tied(self, db: Session):
+        user = make_user(db)
+        stale_game = make_game(db, steam_appid=1)
+        less_stale_game = make_game(db, steam_appid=2)
+        ug_stale = make_user_game(db, user, stale_game, playtime_minutes=300, status="playing")
+        ug_stale.last_played = datetime.now(timezone.utc) - timedelta(days=180)
+        ug_less_stale = make_user_game(db, user, less_stale_game, playtime_minutes=300, status="playing")
+        ug_less_stale.last_played = datetime.now(timezone.utc) - timedelta(days=CONTINUE_PLAYING_MIN_STALENESS_DAYS)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        result_ids = [r["game_id"] for r in results]
+        assert result_ids.index(stale_game.id) < result_ids.index(less_stale_game.id)
+
+
+class TestRepeatDeliveryPenalties:
+    """
+    A small decaying score penalty for games delivered repeatedly across the
+    user's last few batches without a subsequent like — so refreshing feels
+    alive instead of returning the identical list every time.
+    """
+
+    def test_no_deliveries_returns_empty(self, db: Session):
+        user = make_user(db)
+        assert _repeat_delivery_penalties(user.id, db) == {}
+
+    def test_single_delivery_gets_no_penalty(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        make_recommendation_delivered(db, user, game)
+        assert _repeat_delivery_penalties(user.id, db) == {}
+
+    def test_repeated_delivery_across_batches_gets_penalized(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        for _ in range(3):
+            make_recommendation_delivered(db, user, game)
+
+        penalties = _repeat_delivery_penalties(user.id, db)
+        assert penalties[game.id] == pytest.approx(_ROTATION_PENALTY_PER_REPEAT * 2)
+
+    def test_penalty_is_capped(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        for _ in range(50):
+            make_recommendation_delivered(db, user, game)
+
+        penalties = _repeat_delivery_penalties(user.id, db)
+        assert penalties[game.id] == _ROTATION_PENALTY_CAP
+
+    def test_liked_game_is_never_penalized(self, db: Session):
+        from models import RecommendationFeedback
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        for _ in range(5):
+            make_recommendation_delivered(db, user, game)
+        db.add(RecommendationFeedback(user_id=user.id, game_id=game.id, feedback_type="like"))
+        db.commit()
+
+        assert _repeat_delivery_penalties(user.id, db) == {}
+
+    def test_deliveries_outside_lookback_window_are_ignored(self, db: Session):
+        from datetime import datetime, timedelta, timezone
+
+        user = make_user(db)
+        old_game = make_game(db, steam_appid=1)
+        for _ in range(2):
+            old_delivery = make_recommendation_delivered(db, user, old_game)
+            old_delivery.delivered_at = datetime.now(timezone.utc) - timedelta(days=30)
+        db.commit()
+
+        # 5 more recent, distinct batches that don't include old_game — fills
+        # the lookback window entirely with batches that predate old_game's.
+        for i in range(5):
+            filler_game = make_game(db, steam_appid=100 + i)
+            make_recommendation_delivered(db, user, filler_game)
+
+        penalties = _repeat_delivery_penalties(user.id, db)
+        assert old_game.id not in penalties
 
 
 class TestSaveRecommendations:
@@ -343,6 +562,21 @@ class TestRetrainModels:
         ):
             retrain_models(db)
 
+    def test_includes_steam_tags_in_content_model_training_data(self, db: Session):
+        """steam_tags carries real mechanic/difficulty signal (Souls-like,
+        Roguelike) genres/themes alone don't — must reach the TF-IDF model."""
+        from unittest.mock import patch, MagicMock
+        make_game(db, steam_appid=1, steam_tags=["Souls-like", "Difficult"])
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])) as mock_train,
+            patch("recommender.hybrid.save_content_model"),
+        ):
+            retrain_models(db)
+
+        games_data = mock_train.call_args[0][0]
+        assert games_data[0]["steam_tags"] == ["Souls-like", "Difficult"]
+
     def test_trains_als_model_when_enough_interactions(self, db: Session):
         from unittest.mock import patch, MagicMock
         user = make_user(db)
@@ -375,6 +609,106 @@ class TestRetrainModels:
             patch("recommender.hybrid.train_als", side_effect=RuntimeError("ALS failed")),
         ):
             retrain_models(db)
+
+
+class TestColdStartWeakNegatives:
+    """
+    An account with no dislikes, no abandons, and no low ratings produces
+    zero negative training examples — train_logistic_ranker refuses
+    single-class data outright, so the ranker never trains and every
+    recommendation silently falls back to raw content similarity forever.
+    Confirmed live: an 8-game backlog of only played/high-playtime games hit
+    exactly this. retrain_models should borrow the account's own
+    bottom-quartile-playtime played games as weak negatives in exactly that
+    situation, and stay out of the way the moment real negative signal
+    exists.
+    """
+
+    def _played_games(self, db, user, count, base_appid, playtimes=None):
+        games = []
+        for i in range(count):
+            game = make_game(db, steam_appid=base_appid + i, name=f"Played {i}")
+            playtime = playtimes[i] if playtimes else 120
+            make_user_game(db, user, game, playtime_minutes=playtime, status="played")
+            games.append(game)
+        return games
+
+    def test_synthesizes_weak_negatives_when_all_signal_is_positive(self, db: Session):
+        from unittest.mock import patch
+
+        user = make_user(db)
+        # 8 played games, ascending playtime — bottom 2 (quartile) become
+        # weak negatives once no real negative exists anywhere.
+        self._played_games(db, user, 8, base_appid=400, playtimes=[i * 60 + 60 for i in range(8)])
+
+        captured = {}
+
+        def fake_train(training_examples):
+            captured["examples"] = training_examples
+            return None, [], {}
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch("recommender.logistic_ranker.train_logistic_ranker", side_effect=fake_train),
+        ):
+            retrain_models(db)
+
+        labels = [ex["label"] for ex in captured["examples"]]
+        assert labels.count(0) == 2  # 8 // 4
+        assert labels.count(1) == 6
+
+    def test_does_not_synthesize_when_a_real_negative_already_exists(self, db: Session):
+        from unittest.mock import patch
+
+        user = make_user(db)
+        self._played_games(db, user, 8, base_appid=500, playtimes=[i * 60 + 60 for i in range(8)])
+        # One genuine negative: an abandoned game.
+        abandoned = make_game(db, steam_appid=599, name="Abandoned")
+        make_user_game(db, user, abandoned, playtime_minutes=30, status="abandoned")
+
+        captured = {}
+
+        def fake_train(training_examples):
+            captured["examples"] = training_examples
+            return None, [], {}
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch("recommender.logistic_ranker.train_logistic_ranker", side_effect=fake_train),
+        ):
+            retrain_models(db)
+
+        labels = [ex["label"] for ex in captured["examples"]]
+        # Only the one real negative — the 8 played games stay positive,
+        # since weak-negative synthesis must not fire once real signal exists.
+        assert labels.count(0) == 1
+        assert labels.count(1) == 8
+
+    def test_does_not_synthesize_with_too_few_played_games(self, db: Session):
+        from unittest.mock import patch
+
+        user = make_user(db)
+        # Only 4 played games — quartile of 1 is below the >=2 activation floor.
+        self._played_games(db, user, 4, base_appid=600)
+
+        captured = {}
+
+        def fake_train(training_examples):
+            captured["examples"] = training_examples
+            return None, [], {}
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch("recommender.logistic_ranker.train_logistic_ranker", side_effect=fake_train),
+        ):
+            retrain_models(db)
+
+        labels = [ex["label"] for ex in captured["examples"]]
+        assert labels.count(0) == 0
+        assert labels.count(1) == 4
 
 
 class TestGetDiscoverCandidateGameIds:
@@ -535,7 +869,13 @@ class TestGenerateDiscoverRecommendations:
         seed_game = make_game(db, steam_appid=1, genres=["Action"])
         make_user_game(db, user, seed_game, playtime_minutes=60)
         catalog_game = make_game(db, steam_appid=None, igdb_id=100, name="Discover Me", genres=["Action"], igdb_rating=80.0)
-        with patch("recommender.hybrid.recommend_content", return_value=[(catalog_game.id, 0.9)]):
+        # Explicit no-ranker, same reasoning as test_igdb_fallback_when_
+        # content_model_unavailable above — a real model file on disk would
+        # otherwise blend this score via the learned path instead.
+        with (
+            patch("recommender.hybrid.recommend_content", return_value=[(catalog_game.id, 0.9)]),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})),
+        ):
             recs = generate_discover_recommendations(user, db, n=5)
         assert len(recs) == 1
         assert recs[0]["game_id"] == catalog_game.id

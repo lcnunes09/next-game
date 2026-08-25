@@ -14,6 +14,16 @@ export function formatPlaytime(minutes: number): string {
   return `${h}h ${m}m`
 }
 
+export function formatDaysAgo(days: number): string {
+  if (days < 30) return `${days} day${days === 1 ? "" : "s"} ago`
+  if (days < 365) {
+    const months = Math.round(days / 30)
+    return `${months} month${months === 1 ? "" : "s"} ago`
+  }
+  const years = Math.round(days / 365)
+  return `${years} year${years === 1 ? "" : "s"} ago`
+}
+
 export function formatHltb(hours: number | null | undefined): string {
   if (!hours) return "—"
   if (hours < 1) return `${Math.round(hours * 60)}m`

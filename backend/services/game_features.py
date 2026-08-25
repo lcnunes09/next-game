@@ -5,6 +5,9 @@ Phase 0A: Extract Steam tags, popularity score, and review sentiment score.
 """
 
 import logging
+import re
+import threading
+import time
 from typing import Optional
 import httpx
 from sqlalchemy.orm import Session
@@ -14,36 +17,143 @@ from config import get_settings
 
 logger = logging.getLogger(__name__)
 
+# Shared across both external calls below (SteamSpy + Steam's storefront
+# search) rather than left to each caller to remember — a caller that
+# forgets to sleep between games is exactly how a batch job gets an IP
+# rate-limited or blocked. SteamSpy's own docs ask for ≤1 req/sec; Steam's
+# storesearch has no published limit, so the same conservative interval is
+# used for both rather than assuming it tolerates more.
+_MIN_REQUEST_INTERVAL_SECONDS = 1.0
+_last_request_at = 0.0
+_throttle_lock = threading.Lock()
+
+
+def _throttle() -> None:
+    """Block until at least _MIN_REQUEST_INTERVAL_SECONDS has passed since
+    the last call — process-wide, so concurrent callers within one worker
+    can't race past the limit together."""
+    global _last_request_at
+    with _throttle_lock:
+        wait = _MIN_REQUEST_INTERVAL_SECONDS - (time.monotonic() - _last_request_at)
+        if wait > 0:
+            time.sleep(wait)
+        _last_request_at = time.monotonic()
+
 
 def extract_steam_tags(steam_appid: int) -> Optional[list[str]]:
     """
-    Fetch Steam store tags for a game via Steam Store API.
-    Returns top 10 tags sorted by vote count.
+    Fetch the actual user-voted community tags for a game (the ones shown on
+    its Steam store page — "Souls-like", "Roguelike", "Difficult",
+    "Metroidvania", etc.), via SteamSpy's free public mirror of that data.
+
+    Steam's own appdetails API only exposes generic store *categories*
+    (Single-player, Steam Achievements, Full Controller Support) and genres
+    (Action, RPG) — useful for filtering, but carrying no genuine
+    mechanic/difficulty signal. Community tags are what player actually
+    describe a game as, which is what both the similarity model and the AI
+    explanations need to compare "how hard/how similar" beyond broad genre
+    buckets.
     """
     try:
-        url = f"https://store.steampowered.com/api/appdetails?appids={steam_appid}"
-        response = httpx.get(url, timeout=10.0)
+        _throttle()
+        response = httpx.get(
+            "https://steamspy.com/api.php",
+            params={"request": "appdetails", "appid": steam_appid},
+            timeout=10.0,
+        )
         response.raise_for_status()
         data = response.json()
-        
-        if str(steam_appid) not in data or not data[str(steam_appid)]["success"]:
+
+        tags = data.get("tags")
+        if not tags or not isinstance(tags, dict):
             return None
-        
-        app_data = data[str(steam_appid)]["data"]
-        categories = app_data.get("categories", [])
-        
-        # Extract tag names from categories
-        tags = [cat["description"] for cat in categories if "description" in cat]
-        
-        # Also try genres as fallback
-        if not tags:
-            genres = app_data.get("genres", [])
-            tags = [g["description"] for g in genres if "description" in g]
-        
-        return tags[:10] if tags else None
-    
+
+        # tags: {tag_name: vote_count} — sorted by votes, most agreed-upon first
+        ranked = sorted(tags.items(), key=lambda kv: kv[1], reverse=True)
+        return [name for name, _ in ranked[:12]] or None
+
     except Exception as e:
-        logger.warning("Failed to fetch Steam tags for appid %s: %s", steam_appid, e)
+        logger.warning("Failed to fetch Steam community tags for appid %s: %s", steam_appid, e)
+        return None
+
+
+# Generic industry release-type terms, not specific game titles — matched
+# as a literal trailing phrase, optionally preceded by ":" or "-". Ordered
+# longest-first so "game of the year edition" is tried before "edition"
+# alone would otherwise win a shorter, greedier match.
+_EDITION_SUFFIX_PHRASES = sorted(
+    [
+        "game of the year edition", "director's cut", "directors cut",
+        "ultimate edition", "definitive edition", "deluxe edition",
+        "enhanced edition", "complete edition", "goty edition",
+        "anniversary edition", "remastered", "remaster",
+    ],
+    key=len,
+    reverse=True,
+)
+_EDITION_SUFFIX_RE = re.compile(
+    r"^(.*?)\s*(?:[:\-]\s*)?(?:" + "|".join(re.escape(p) for p in _EDITION_SUFFIX_PHRASES) + r")\s*$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_edition_suffix(name: str) -> str:
+    """
+    Strip a trailing edition qualifier — "Title: Ultimate Edition", "Title -
+    Director's Cut", or (Steam's own frequent style) "Title DIRECTOR'S CUT"
+    with no punctuation at all — so a console library's edition-specific
+    name can still match Steam's listing, which often uses a different
+    edition suffix or none.
+
+    Matches only a fixed list of known release-type phrases, never a bare
+    punctuation split — "Elden Ring: Nightreign" must NOT collapse to
+    "Elden Ring", since Nightreign is a genuinely separate game, not an
+    edition of the original, and nothing in the phrase list matches it.
+    """
+    match = _EDITION_SUFFIX_RE.match(name.strip())
+    base = match.group(1) if match else name
+    return base.strip().lower()
+
+
+def resolve_steam_appid_by_name(name: str) -> Optional[int]:
+    """
+    Best-effort: find a game's Steam appid by name via Steam's public
+    storefront search, for TAG LOOKUP ONLY — never used to imply the player
+    owns it on Steam, or written to Game.steam_appid.
+
+    Needed because a library entry can come from Xbox/PlayStation alone
+    (no Steam appid on record) while the title still genuinely exists on
+    Steam and carries the community tags (Souls-like, Roguelike, Difficult)
+    that make the AI explanations specific — e.g. Elden Ring played on PS5
+    would otherwise never get that signal.
+
+    Searches by the normalized (edition-suffix-stripped) title — Steam's
+    search can return zero results for a full "Title: Ultimate Edition"
+    query that resolves cleanly on the base title alone. Scans every
+    returned item (not just the top hit) for one whose own normalized name
+    exactly matches the query's — Steam's relevance ranking sometimes puts
+    a sequel above the actual title being searched for (e.g. "Death
+    Stranding" search ranking "Death Stranding 2" first). Requires an exact
+    match on some result, never a fuzzy one, since a wrong attribution
+    would poison that game's tags with a completely different title's data.
+    """
+    try:
+        normalized_query = _normalize_edition_suffix(name)
+        _throttle()
+        response = httpx.get(
+            "https://store.steampowered.com/api/storesearch",
+            params={"term": normalized_query, "cc": "us", "l": "en"},
+            timeout=10.0,
+        )
+        response.raise_for_status()
+        data = response.json()
+        for item in data.get("items") or []:
+            item_name = item.get("name")
+            if isinstance(item_name, str) and _normalize_edition_suffix(item_name) == normalized_query:
+                return item.get("id")
+        return None
+    except Exception as e:
+        logger.warning("Steam appid resolution failed for %r: %s", name, e)
         return None
 
 
@@ -91,17 +201,35 @@ def enrich_game_features(game: Game, db: Session) -> None:
     Enrich a game with Phase 0A features: steam_tags, popularity_score, review_sentiment_score.
     Modifies the game object in place and commits.
     """
-    if game.steam_appid is None:
-        logger.debug("Skipping feature enrichment for catalog-only game %s (no Steam appid)", game.name)
-        return
-    
-    # Extract Steam tags
-    if game.steam_tags is None:
-        tags = extract_steam_tags(game.steam_appid)
+    if game.steam_appid is not None:
+        if game.steam_tags is None:
+            tags = extract_steam_tags(game.steam_appid)
+            # [] (not None) marks the attempt as made even when nothing came
+            # back — leaving it None would have every future enrichment
+            # pass (this function is called from a periodic batch job and
+            # from lazy per-request loads) retry the same ungettable game
+            # forever, at the expense of games that could actually resolve.
+            game.steam_tags = tags or []
+            if tags:
+                logger.info("Extracted %d Steam tags for %s", len(tags), game.name)
+    elif game.steam_tags is None and game.name:
+        # Xbox/PlayStation-only entry — the title may still exist on Steam
+        # even though this account doesn't own it there (see
+        # resolve_steam_appid_by_name).
+        resolved_appid = resolve_steam_appid_by_name(game.name)
+        tags = extract_steam_tags(resolved_appid) if resolved_appid else None
+        game.steam_tags = tags or []
         if tags:
-            game.steam_tags = tags
-            logger.info("Extracted %d Steam tags for %s", len(tags), game.name)
-    
+            logger.info(
+                "Extracted %d Steam tags for %s via name-resolved appid %s",
+                len(tags), game.name, resolved_appid,
+            )
+
+    if game.steam_appid is None:
+        logger.debug("Skipping remaining Steam-specific enrichment for %s (no Steam appid)", game.name)
+        db.commit()  # persist steam_tags if the name-resolution branch above set it
+        return
+
     # Calculate popularity score (from IGDB rating count as proxy)
     if game.popularity_score is None and game.igdb_rating_count is not None:
         game.popularity_score = calculate_popularity_score(game.igdb_rating_count)

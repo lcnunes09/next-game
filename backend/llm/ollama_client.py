@@ -66,10 +66,16 @@ def _get_client():
 
 def generate_explanation(
     recommended_game,
-    top_played: list,           # list of (game, playtime_minutes) tuples
-    favorites: list,            # list of game objects
-    abandoned: list,            # list of (game, personal_rating|None) tuples or game objects
-    game_reviews: list = None,  # list of GameReview objects for the recommended game
+    top_played: list,               # list of (game, playtime_minutes) tuples
+    favorites: list,                # list of game objects
+    abandoned: list,                # list of (game, personal_rating|None) tuples or game objects
+    game_reviews: list = None,      # list of GameReview objects for the recommended game
+    most_similar_to: list = None,   # list of (game, playtime_minutes|None) tuples — see
+                                     # recommender/content_model.py's most_similar_seed_games.
+                                     # The specific reason THIS candidate was picked, as opposed
+                                     # to the general profile below, which is the same for every
+                                     # recommendation and was producing near-identical explanations
+                                     # for different games.
 ) -> str:
     """Generate a deeply personalized 'why you'd like this' explanation."""
     game_name = recommended_game.name if recommended_game else "this game"
@@ -77,7 +83,28 @@ def generate_explanation(
     # Build rich player profile string
     profile_lines = []
 
-    if top_played:
+    grounded = False
+    if most_similar_to:
+        parts = []
+        for g, mins in most_similar_to[:2]:
+            if not g:
+                continue
+            label = g.name
+            if mins:
+                label += f" ({round(mins / 60)}h)"
+            parts.append(label)
+        if parts:
+            profile_lines.append(f"Most similar to this specific pick: {', '.join(parts)}")
+            grounded = True
+
+    # A weaker local model will happily cite whatever named game is most
+    # familiar-sounding, favorites included, over the one actually computed
+    # as similar to this candidate — which reproduces the exact "every
+    # explanation cites the same reference game" complaint this grounding
+    # exists to fix. So once we have a specific grounding, the generic
+    # top_played/favorites/abandoned lists are omitted rather than merely
+    # deprioritized — there's nothing else left to cite.
+    if not grounded and top_played:
         top_str = ", ".join(
             f"{g.name} ({round(mins / 60)}h)"
             for g, mins in top_played[:6]
@@ -85,11 +112,11 @@ def generate_explanation(
         )
         profile_lines.append(f"Most played: {top_str}")
 
-    if favorites:
+    if not grounded and favorites:
         fav_str = ", ".join(g.name for g in favorites[:5] if g)
         profile_lines.append(f"Favorites: {fav_str}")
 
-    if abandoned:
+    if not grounded and abandoned:
         ab_parts = []
         for item in abandoned[:4]:
             # item may be (game, rating) tuple or bare game object
@@ -117,6 +144,10 @@ def generate_explanation(
             game_info.append(f"Themes: {', '.join(recommended_game.themes[:3])}")
         if recommended_game.game_modes:
             game_info.append(f"Modes: {', '.join(recommended_game.game_modes[:2])}")
+        # Real community tags (Souls-like, Roguelike, Difficult, ...) — the
+        # actual mechanic/difficulty descriptors genres/themes don't capture.
+        if isinstance(recommended_game.steam_tags, list) and recommended_game.steam_tags:
+            game_info.append(f"Player tags: {', '.join(recommended_game.steam_tags[:8])}")
         if recommended_game.developer:
             game_info.append(f"By: {recommended_game.developer}")
 
@@ -143,7 +174,9 @@ Game to explain: {game_name}
 
 Task: Write 2-3 sentences explaining why this game is a good fit for this specific player based on CONCRETE OVERLAPS.
 Rules:
+- If a "Most similar to this specific pick" line is present, that is the ONLY game you may name from the player's library — do not mention any other title, even one you know the player owns or likes. It's the actual, computed reason this title was picked.
 - Find SPECIFIC shared elements between the recommended game and the player's favorites (same genres, themes, developers, or gameplay modes)
+- If "Player tags" is present, it's real player-voted descriptors (e.g. "Souls-like", "Roguelike", "Difficult") — use it to compare how this game actually plays or how hard it is, not just its genre bucket
 - ONLY reference games listed in the player profile — do not invent or mention any other titles
 - If review quotes support the match, reference what actual players experienced (not generic assumptions)
 - Do NOT make generic statements like "you enjoy RPGs" without showing HOW this game's RPG elements match their specific favorites
@@ -164,6 +197,78 @@ Rules:
         return response["message"]["content"].strip()
     except Exception:
         return f"Based on your playtime patterns and favorites, {game_name} looks like a strong match for your taste."
+
+
+def generate_continue_playing_nudge(
+    game,
+    playtime_minutes: int,
+    days_since_played: int,
+    most_similar_to: list = None,  # list of (game, playtime_minutes|None) tuples — see
+                                    # recommender/content_model.py's most_similar_seed_games.
+) -> str:
+    """A short nudge to resume a game the player started, genuinely fits their
+    taste, and has quietly stopped touching — distinct from generate_explanation,
+    which pitches a game they haven't tried. This one already has their own
+    playtime as proof it worked; the job is reminding them it's still there."""
+    game_name = game.name if game else "this game"
+    hours = round(playtime_minutes / 60, 1)
+    staleness = f"{days_since_played} days" if days_since_played < 60 else f"{round(days_since_played / 30)} months"
+
+    profile_lines = []
+    if most_similar_to:
+        parts = []
+        for g, mins in most_similar_to[:2]:
+            if not g:
+                continue
+            label = g.name
+            if mins:
+                label += f" ({round(mins / 60)}h)"
+            parts.append(label)
+        if parts:
+            profile_lines.append(f"Closest match in the rest of their library: {', '.join(parts)}")
+    profile = "\n".join(profile_lines) if profile_lines else "No standout match found elsewhere in their library."
+
+    game_info = []
+    if game:
+        if game.genres:
+            game_info.append(f"Genres: {', '.join(game.genres[:4])}")
+        if game.themes:
+            game_info.append(f"Themes: {', '.join(game.themes[:3])}")
+        # Real community tags (Souls-like, Roguelike, Difficult, ...) — lets
+        # the nudge speak to actual mechanics/difficulty, not just genre.
+        if isinstance(game.steam_tags, list) and game.steam_tags:
+            game_info.append(f"Player tags: {', '.join(game.steam_tags[:8])}")
+
+    prompt = f"""Player profile (ONLY use these facts — do NOT invent reasons, emotions, or assumptions):
+{profile}
+
+Game they started but haven't touched in a while: {game_name}
+{chr(10).join(game_info)}
+They've played {hours}h total, last played {staleness} ago.
+
+Task: Write 1-2 SHORT sentences nudging them to pick this game back up.
+Rules:
+- Reference their playtime and how long it's been sitting — that's the whole premise
+- If a "Closest match" line is present, tie the nudge to it specifically; if not, don't invent one
+- If "Player tags" is present, it's real player-voted descriptors (e.g. "Souls-like", "Roguelike", "Difficult") — use it to speak to how this game actually plays or how hard it is, not just its genre bucket
+- ONLY reference games/facts listed above — do not invent or mention any other titles
+- Don't just restate the stats verbatim — turn them into something that reads like a reminder from a friend, not a sales pitch
+- No filler openers ("You might want to consider...", "It looks like...")
+- Maximum 2 sentences"""
+
+    try:
+        client = _get_client()
+        response = client.chat(
+            model=_resolve_model(),
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            options={"temperature": 0.7, "num_predict": 120},
+        )
+        return response["message"]["content"].strip()
+    except Exception:
+        return f"You've put {hours}h into {game_name} and it's been {staleness} — still matches what you're into."
 
 
 def chat(message: str, context_games: Optional[list] = None) -> str:

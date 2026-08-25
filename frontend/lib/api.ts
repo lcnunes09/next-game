@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats, DiscoverItem, RecommendationFeedback } from "@/types"
+import type { UserGame, Recommendation, LibraryStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
 
@@ -111,6 +111,19 @@ export function getRecommendations(limit = 20): Promise<Recommendation[]> {
   return apiFetch<Recommendation[]>(`/api/recommendations?limit=${limit}`)
 }
 
+export function getContinuePlaying(limit = 10): Promise<ContinuePlayingItem[]> {
+  return apiFetch<ContinuePlayingItem[]>(`/api/recommendations/continue-playing?limit=${limit}`)
+}
+
+export function getContinuePlayingExplanation(
+  gameId: number,
+  forceRefresh = false
+): Promise<{ explanation: string; game_id: number }> {
+  return apiFetch<{ explanation: string; game_id: number }>(
+    `/api/recommendations/continue-playing/${gameId}/explanation${forceRefresh ? "?refresh=1" : ""}`
+  )
+}
+
 // ── Discover (recommendations outside library) ─────────────────────────────────
 
 export function getDiscoverRecommendations(limit = 20): Promise<DiscoverItem[]> {
@@ -146,8 +159,17 @@ export function refreshRecommendations(): Promise<{ status: string }> {
   return apiFetch<{ status: string }>(`/api/recommendations/refresh`, { method: "POST" })
 }
 
-export function getRefreshStatus(): Promise<{ running: boolean; igdb_enriched: number; igdb_total: number }> {
-  return apiFetch<{ running: boolean; igdb_enriched: number; igdb_total: number }>(`/api/recommendations/refresh-status`)
+export interface RefreshStatus {
+  running: boolean
+  igdb_enriched: number
+  igdb_total: number
+  /** Community-tag coverage (Souls-like, Roguelike, ...) for this user's own library — a separate, non-blocking background process. */
+  steam_tags_enriched: number
+  steam_tags_total: number
+}
+
+export function getRefreshStatus(): Promise<RefreshStatus> {
+  return apiFetch<RefreshStatus>(`/api/recommendations/refresh-status`)
 }
 
 export interface EmbeddingStats {

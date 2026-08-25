@@ -1,16 +1,17 @@
 "use client"
 
 import { useState, useEffect, useRef, useMemo } from "react"
-import { Sparkles, RefreshCw, MessageSquare, AlertCircle, CheckCircle2, BookOpen, Compass, Heart } from "lucide-react"
+import { Sparkles, RefreshCw, MessageSquare, AlertCircle, CheckCircle2, BookOpen, Compass, Heart, Hourglass } from "lucide-react"
 import { NavBar } from "@/components/NavBar"
 import { RecommendationCard } from "@/components/RecommendationCard"
 import { DiscoverCard } from "@/components/DiscoverCard"
+import { ContinuePlayingCard } from "@/components/ContinuePlayingCard"
 import { OnboardingModal, type OnboardingData } from "@/components/OnboardingModal"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
-import type { Recommendation, DiscoverItem, WishlistItem, UserGame, RecommendationFeedback } from "@/types"
+import type { Recommendation, DiscoverItem, WishlistItem, UserGame, RecommendationFeedback, ContinuePlayingItem } from "@/types"
 import {
   getRecommendations,
   refreshRecommendations,
@@ -19,6 +20,7 @@ import {
   moodSearch,
   getDiscoverRecommendations,
   getWishlist,
+  getContinuePlaying,
   enrichCatalogGame,
   getProfile,
   submitQuestionnaire,
@@ -41,9 +43,11 @@ export default function RecommendationsPage() {
   const [moodQuery, setMoodQuery] = useState("")
   const [moodResult, setMoodResult] = useState("")
   const [moodLoading, setMoodLoading] = useState(false)
-  const [activeTab, setActiveTab] = useState<"library" | "discover" | "wishlist">("library")
+  const [activeTab, setActiveTab] = useState<"library" | "discover" | "wishlist" | "continuing">("library")
   const [discoverItems, setDiscoverItems] = useState<DiscoverItem[]>([])
   const [wishlist, setWishlist] = useState<WishlistItem[]>([])
+  const [continuePlaying, setContinuePlaying] = useState<ContinuePlayingItem[]>([])
+  const [loadingContinuePlaying, setLoadingContinuePlaying] = useState(false)
   /** Main Discover list hides games pinned to wishlist (instant UX + matches backend exclusion). */
   const discoverItemsForMainList = useMemo(() => {
     const wl = new Set(wishlist.map((w) => w.game_id))
@@ -281,6 +285,15 @@ export default function RecommendationsPage() {
       .finally(() => setLoadingDiscover(false))
   }, [activeTab, steamId])
 
+  useEffect(() => {
+    if (activeTab !== "continuing" || !steamId) return
+    setLoadingContinuePlaying(true)
+    getContinuePlaying(10)
+      .then(setContinuePlaying)
+      .catch(() => setContinuePlaying([]))
+      .finally(() => setLoadingContinuePlaying(false))
+  }, [activeTab, steamId])
+
   /** Caps the auto-retry below at one extra attempt — without this, a refresh
    * that always ends in zero recs (e.g. a save failing server-side) retried
    * itself every 2s forever, stuck showing "Finalising recommendations…"
@@ -412,6 +425,19 @@ export default function RecommendationsPage() {
             : "Couldn't start discover refresh. Check that Celery is running.",
         })
       }
+      return
+    }
+
+    if (activeTab === "continuing") {
+      if (loadingContinuePlaying) return
+      setLoadingContinuePlaying(true)
+      try {
+        setContinuePlaying(await getContinuePlaying(10))
+      } catch {
+        setBanner({ type: "error", message: "Couldn't reload. Please try again." })
+      } finally {
+        setLoadingContinuePlaying(false)
+      }
     }
   }
 
@@ -435,6 +461,13 @@ export default function RecommendationsPage() {
     success: "bg-green-500/10  border-green-500/20  text-green-300",
     error:   "bg-red-600/10   border-red-600/20   text-red-300",
   }
+
+  const isRefreshingCurrentTab =
+    activeTab === "library"
+      ? refreshing
+      : activeTab === "continuing"
+        ? loadingContinuePlaying
+        : discoverRefreshing
 
   return (
     <>
@@ -463,11 +496,7 @@ export default function RecommendationsPage() {
           </div>
           <Button
             onClick={handleRefresh}
-            disabled={
-              activeTab === "library"
-                ? refreshing
-                : discoverRefreshing
-            }
+            disabled={isRefreshingCurrentTab}
             variant="secondary"
             size="sm"
             className="gap-2 shrink-0"
@@ -476,28 +505,31 @@ export default function RecommendationsPage() {
                 ? refreshing
                   ? "Generating recommendations"
                   : "Refresh library recommendations"
-                : discoverRefreshing
-                  ? activeTab === "wishlist"
-                    ? "Refreshing catalog"
-                    : "Refreshing discover catalog"
-                  : activeTab === "wishlist"
-                    ? "Refresh catalog for wishlist"
-                    : "Refresh discover catalog"
+                : activeTab === "continuing"
+                  ? loadingContinuePlaying
+                    ? "Reloading"
+                    : "Reload continue playing"
+                  : discoverRefreshing
+                    ? activeTab === "wishlist"
+                      ? "Refreshing catalog"
+                      : "Refreshing discover catalog"
+                    : activeTab === "wishlist"
+                      ? "Refresh catalog for wishlist"
+                      : "Refresh discover catalog"
             }
           >
-            <RefreshCw
-              className={cn(
-                "h-3.5 w-3.5",
-                (activeTab === "library" ? refreshing : discoverRefreshing) && "animate-spin",
-              )}
-            />
+            <RefreshCw className={cn("h-3.5 w-3.5", isRefreshingCurrentTab && "animate-spin")} />
             {activeTab === "library"
               ? refreshing
                 ? "Generating…"
                 : "Refresh"
-              : discoverRefreshing
-                ? "Refreshing…"
-                : "Refresh"}
+              : activeTab === "continuing"
+                ? loadingContinuePlaying
+                  ? "Reloading…"
+                  : "Refresh"
+                : discoverRefreshing
+                  ? "Refreshing…"
+                  : "Refresh"}
           </Button>
         </div>
 
@@ -549,6 +581,20 @@ export default function RecommendationsPage() {
             >
               <Heart className="h-4 w-4" />
               Wishlist
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("continuing")}
+              className={`flex items-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-colors ${
+                activeTab === "continuing"
+                  ? "bg-purple-600/20 text-purple-400"
+                  : "text-text-muted hover:bg-bg-border/50 hover:text-text-secondary"
+              }`}
+              aria-selected={activeTab === "continuing"}
+              role="tab"
+            >
+              <Hourglass className="h-4 w-4" />
+              Continue playing
             </button>
           </div>
         </div>
@@ -766,6 +812,31 @@ export default function RecommendationsPage() {
                       getWishlist().then(setWishlist).catch(() => {})
                     }}
                   />
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {activeTab === "continuing" && (
+          <>
+            {loadingContinuePlaying ? (
+              <div className="space-y-3">
+                {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
+              </div>
+            ) : continuePlaying.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-12 text-center rounded-xl border border-bg-border bg-bg-card">
+                <Hourglass className="h-10 w-10 text-purple-500/40 mb-3" />
+                <h3 className="font-orbitron text-lg text-text-primary mb-2">Nothing forgotten right now</h3>
+                <p className="text-text-muted text-sm max-w-md">
+                  Games you&apos;re actively playing show up here once they&apos;ve gone untouched for a couple of
+                  weeks — a nudge to pick them back up, not a new recommendation.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {continuePlaying.map((item, i) => (
+                  <ContinuePlayingCard key={item.game_id} item={item} index={i} />
                 ))}
               </div>
             )}

@@ -98,6 +98,11 @@ class RecommendationRead(BaseModel):
     strength_factors: Optional[dict[str, str]] = None  # Human-readable factor breakdown
     explanation_text: Optional[str] = None
     generated_at: datetime
+    # Which of the user's linked platforms this game is owned on (e.g. ["steam", "xbox"]).
+    platforms: list[str] = []
+    # Which subscriptions ALSO grant access (e.g. ["gamepass_console"]) — informational,
+    # since a library game is already owned regardless.
+    subscription_sources: Optional[list[str]] = None
     game: Optional[GameRead] = None
 
 
@@ -130,6 +135,24 @@ class WishlistItemRead(BaseModel):
     steam_appid: Optional[int] = None
     name: Optional[str] = None
     header_image: Optional[str] = None
+
+
+class ContinuePlayingItemRead(BaseModel):
+    """One stale "playing" game worth resurfacing (live, not persisted)."""
+    model_config = ConfigDict(from_attributes=True)
+    game_id: int
+    steam_appid: Optional[int] = None
+    name: Optional[str] = None
+    header_image: Optional[str] = None
+    score: float = 0.0
+    taste_fit_score: float = 0.0
+    staleness_score: float = 0.0
+    playtime_minutes: int = 0
+    last_played: Optional[datetime] = None
+    days_since_played: int = 0
+    platforms: list[str] = []
+    subscription_sources: Optional[list[str]] = None
+    game: Optional[GameRead] = None
 
 
 # ── Stats ──────────────────────────────────────────────────────
