@@ -14,7 +14,7 @@ from models import Recommendation, RecommendationFeedback
 import platforms
 from services import sync_state
 
-from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
+from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game, make_user_game_source
 
 
 STEAM_ID = "76561198000000001"
@@ -100,6 +100,51 @@ class TestGetRecommendations:
         response = await client.get(f"/api/recommendations?limit=5")
         assert response.status_code == 200
         assert len(response.json()) <= 5
+
+    async def test_reports_all_owned_platforms(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=570, name="Owned On Two")
+        ug = make_user_game(db, user, game, playtime_minutes=60)
+        make_user_game_source(db, ug, "steam")
+        make_user_game_source(db, ug, "xbox")
+        _make_recommendation(db, user, game)
+
+        response = await client.get(f"/api/recommendations")
+        assert response.json()[0]["platforms"] == ["steam", "xbox"]
+
+    async def test_reports_subscription_availability_for_an_owned_game(self, client: AsyncClient, db):
+        from models import SubscriptionCatalogEntry
+        import subscriptions
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=570, name="Also On Game Pass")
+        make_user_game(db, user, game, playtime_minutes=60)
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.GAMEPASS_CONSOLE))
+        db.commit()
+        _make_recommendation(db, user, game)
+
+        response = await client.get(f"/api/recommendations")
+        assert response.json()[0]["subscription_sources"] == [subscriptions.GAMEPASS_CONSOLE]
+
+    async def test_omits_subscription_sources_when_not_on_any_subscription(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=570, name="Steam Only")
+        make_user_game(db, user, game, playtime_minutes=60)
+        _make_recommendation(db, user, game)
+
+        response = await client.get(f"/api/recommendations")
+        assert response.json()[0]["subscription_sources"] is None
+
+    async def test_returns_empty_platforms_when_no_source_evidence(self, client: AsyncClient, db):
+        """A UserGame with no UserGameSource rows (e.g. created before that
+        table existed) must not 500 — it just has nothing to show."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=570, name="No Source Evidence")
+        make_user_game(db, user, game, playtime_minutes=60)
+        _make_recommendation(db, user, game)
+
+        response = await client.get(f"/api/recommendations")
+        assert response.json()[0]["platforms"] == []
 
 
 @pytest.mark.asyncio
@@ -257,6 +302,35 @@ class TestContinuePlaying:
         response = await client.get(f"/api/recommendations/continue-playing?limit=2")
         assert response.status_code == 200
         assert len(response.json()) == 2
+
+    async def test_reports_all_owned_platforms(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Owned On Two")
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+        make_user_game_source(db, ug, "steam")
+        make_user_game_source(db, ug, "playstation")
+
+        response = await client.get(f"/api/recommendations/continue-playing")
+        assert response.json()[0]["platforms"] == ["playstation", "steam"]
+
+    async def test_reports_subscription_availability(self, client: AsyncClient, db):
+        from datetime import timedelta
+        from models import SubscriptionCatalogEntry
+        import subscriptions
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Also On PS Plus")
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.PS_PLUS))
+        db.commit()
+
+        response = await client.get(f"/api/recommendations/continue-playing")
+        assert response.json()[0]["subscription_sources"] == [subscriptions.PS_PLUS]
 
 
 class TestContinuePlayingExplanation:

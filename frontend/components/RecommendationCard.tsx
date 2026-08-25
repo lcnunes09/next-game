@@ -14,6 +14,8 @@ import { GameDetailModal } from "@/components/GameDetailModal"
 import { InfoTooltip } from "@/components/InfoTooltip"
 import { useRecommendationActions } from "@/lib/hooks/useRecommendationActions"
 import type { RecommendationFeedback } from "@/types"
+import { platformConfig } from "@/lib/platforms"
+import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 
 /** First N cards match GameCard-style eager loading / LCP behaviour. */
 const PRIORITY_IMAGE_COUNT = 3
@@ -52,6 +54,8 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
   const matchPct = scoreToPercent(rec.score)
   const imagePriority = index < PRIORITY_IMAGE_COUNT
   const steamAppid = rec.steam_appid ?? game?.steam_appid ?? null
+  const ownedPlatforms = rec.platforms ?? []
+  const subscriptionBadges = dedupedSubscriptionBadges(rec.subscription_sources)
 
   async function loadExplanation(forceRefresh = false) {
     if (explanation && !forceRefresh) {
@@ -122,6 +126,30 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
               )}
             </div>
             <div className="flex items-center gap-2">
+              {/* Owned platforms — every linked platform this game is in your library on */}
+              {ownedPlatforms.map((platform) => {
+                const config = platformConfig(platform)
+                if (!config) return null
+                return (
+                  <span
+                    key={platform}
+                    title={`In your ${config.label} library`}
+                    className={cn("rounded-md border px-1.5 py-0.5 text-[10px] font-medium", config.badgeClass)}
+                  >
+                    {config.short}
+                  </span>
+                )
+              })}
+              {/* Also available via a subscription — informational, the game is already owned */}
+              {subscriptionBadges.map((config) => (
+                <span
+                  key={config.value}
+                  title={`Also included with ${config.label}`}
+                  className={cn("rounded-md border px-1.5 py-0.5 text-[10px] font-medium", config.badgeClass)}
+                >
+                  {config.short}
+                </span>
+              ))}
               {/* Diversity Badge */}
               {rec.diversity_badge && (
                 <div

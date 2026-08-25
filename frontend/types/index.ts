@@ -64,6 +64,10 @@ export interface Recommendation {
   strength_factors?: Record<string, string> | null  // Human-readable factor breakdown
   explanation_text: string | null
   generated_at: string
+  /** Which of the user's linked platforms this game is owned on. */
+  platforms?: string[]
+  /** Which subscriptions ALSO grant access — informational, the game is already owned regardless. */
+  subscription_sources?: string[] | null
   game: Game | null
 }
 
@@ -142,6 +146,8 @@ export interface ContinuePlayingItem {
   playtime_minutes: number
   last_played: string | null
   days_since_played: number
+  platforms?: string[]
+  subscription_sources?: string[] | null
   game?: Game | null
 }
 

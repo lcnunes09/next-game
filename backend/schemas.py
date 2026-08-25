@@ -98,6 +98,11 @@ class RecommendationRead(BaseModel):
     strength_factors: Optional[dict[str, str]] = None  # Human-readable factor breakdown
     explanation_text: Optional[str] = None
     generated_at: datetime
+    # Which of the user's linked platforms this game is owned on (e.g. ["steam", "xbox"]).
+    platforms: list[str] = []
+    # Which subscriptions ALSO grant access (e.g. ["gamepass_console"]) — informational,
+    # since a library game is already owned regardless.
+    subscription_sources: Optional[list[str]] = None
     game: Optional[GameRead] = None
 
 
@@ -145,6 +150,8 @@ class ContinuePlayingItemRead(BaseModel):
     playtime_minutes: int = 0
     last_played: Optional[datetime] = None
     days_since_played: int = 0
+    platforms: list[str] = []
+    subscription_sources: Optional[list[str]] = None
     game: Optional[GameRead] = None
 
 

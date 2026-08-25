@@ -144,6 +144,27 @@ describe("RecommendationCard", () => {
     expect(screen.getByText("Adventure")).toBeInTheDocument()
   })
 
+  it("renders a badge for each owned platform", () => {
+    render(<RecommendationCard rec={makeRec({ platforms: ["steam", "xbox"] })} />)
+    expect(screen.getByText("Steam")).toBeInTheDocument()
+    expect(screen.getByText("Xbox")).toBeInTheDocument()
+  })
+
+  it("renders no platform badges when platforms is empty", () => {
+    render(<RecommendationCard rec={makeRec({ platforms: [] })} />)
+    expect(screen.queryByText("Steam")).not.toBeInTheDocument()
+  })
+
+  it("renders a subscription badge when also available via Game Pass", () => {
+    render(<RecommendationCard rec={makeRec({ subscription_sources: ["gamepass_console"] })} />)
+    expect(screen.getByText("Game Pass")).toBeInTheDocument()
+  })
+
+  it("dedupes Game Pass tiers to a single badge", () => {
+    render(<RecommendationCard rec={makeRec({ subscription_sources: ["gamepass_console", "gamepass_pc"] })} />)
+    expect(screen.getAllByText("Game Pass")).toHaveLength(1)
+  })
+
   it("renders Why you'd like this button", () => {
     render(<RecommendationCard rec={makeRec()} />)
     expect(screen.getByText(/Why you'd like this/i)).toBeInTheDocument()

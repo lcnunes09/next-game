@@ -56,6 +56,17 @@ describe("ContinuePlayingCard", () => {
     expect(screen.getByText("82%")).toBeInTheDocument()
   })
 
+  it("renders a badge for each owned platform", () => {
+    render(<ContinuePlayingCard item={makeContinuePlayingItem({ platforms: ["steam", "playstation"] })} />)
+    expect(screen.getByText("Steam")).toBeInTheDocument()
+    expect(screen.getByText("PS")).toBeInTheDocument()
+  })
+
+  it("renders a subscription badge when also available via PS Plus", () => {
+    render(<ContinuePlayingCard item={makeContinuePlayingItem({ subscription_sources: ["ps_plus"] })} />)
+    expect(screen.getByText("PS Plus")).toBeInTheDocument()
+  })
+
   it("falls back to the placeholder icon when there's no header image", () => {
     render(
       <ContinuePlayingCard

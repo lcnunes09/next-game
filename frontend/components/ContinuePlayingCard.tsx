@@ -9,6 +9,8 @@ import { InfoTooltip } from "@/components/InfoTooltip"
 import { SimpleMarkdown } from "@/components/SimpleMarkdown"
 import { getContinuePlayingExplanation } from "@/lib/api"
 import { cn, formatPlaytime, formatDaysAgo, scoreToPercent } from "@/lib/utils"
+import { platformConfig } from "@/lib/platforms"
+import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import type { ContinuePlayingItem } from "@/types"
 
 interface ContinuePlayingCardProps {
@@ -34,6 +36,8 @@ export function ContinuePlayingCard({ item, index = 0 }: ContinuePlayingCardProp
   const headerImage = item.header_image ?? game?.header_image
   const playtimeLabel = formatPlaytime(item.playtime_minutes)
   const lastPlayedLabel = formatDaysAgo(item.days_since_played)
+  const ownedPlatforms = item.platforms ?? []
+  const subscriptionBadges = dedupedSubscriptionBadges(item.subscription_sources)
 
   async function loadExplanation(forceRefresh = false) {
     if (explanation && !forceRefresh) {
@@ -82,11 +86,39 @@ export function ContinuePlayingCard({ item, index = 0 }: ContinuePlayingCardProp
 
         {/* Info */}
         <div className="flex flex-1 flex-col gap-2 min-w-0">
-          <div>
-            <h3 className="font-medium text-text-primary truncate" title={displayName}>
-              {displayName}
-            </h3>
-            {game?.developer && <p className="text-xs text-text-muted">{game.developer}</p>}
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h3 className="font-medium text-text-primary truncate" title={displayName}>
+                {displayName}
+              </h3>
+              {game?.developer && <p className="text-xs text-text-muted">{game.developer}</p>}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {/* Owned platforms — every linked platform this game is in your library on */}
+              {ownedPlatforms.map((platform) => {
+                const config = platformConfig(platform)
+                if (!config) return null
+                return (
+                  <span
+                    key={platform}
+                    title={`In your ${config.label} library`}
+                    className={cn("rounded-md border px-1.5 py-0.5 text-[10px] font-medium", config.badgeClass)}
+                  >
+                    {config.short}
+                  </span>
+                )
+              })}
+              {/* Also available via a subscription — informational, the game is already owned */}
+              {subscriptionBadges.map((config) => (
+                <span
+                  key={config.value}
+                  title={`Also included with ${config.label}`}
+                  className={cn("rounded-md border px-1.5 py-0.5 text-[10px] font-medium", config.badgeClass)}
+                >
+                  {config.short}
+                </span>
+              ))}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-muted">

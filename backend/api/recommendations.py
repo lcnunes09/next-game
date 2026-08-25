@@ -88,7 +88,33 @@ def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id
     
     # Get user profile for questionnaire match
     user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
-    
+
+    rec_game_ids = [rec.game_id for rec in recs]
+
+    # Which of the user's linked platforms each game is owned on.
+    platforms_by_game: dict[int, list[str]] = {
+        ug.game_id: ug.platforms
+        for ug in (
+            db.query(UserGame)
+            .options(joinedload(UserGame.sources))
+            .filter(UserGame.user_id == user.id, UserGame.game_id.in_(rec_game_ids))
+            .all()
+        )
+    }
+
+    # Which subscription(s) ALSO grant access — informational, since a
+    # library game is already owned regardless of subscription status.
+    subscription_sources_by_game: dict[int, list[str]] = {}
+    for entry in (
+        db.query(SubscriptionCatalogEntry)
+        .filter(
+            SubscriptionCatalogEntry.game_id.in_(rec_game_ids),
+            or_(SubscriptionCatalogEntry.user_id.is_(None), SubscriptionCatalogEntry.user_id == user.id),
+        )
+        .all()
+    ):
+        subscription_sources_by_game.setdefault(entry.game_id, []).append(entry.source)
+
     # Enrich each recommendation with strength score
     enriched_recs = []
     for rec in recs:
@@ -125,6 +151,8 @@ def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id
             "strength_factors": strength_factors_dict,
             "explanation_text": rec.explanation_text,
             "generated_at": rec.generated_at,
+            "platforms": platforms_by_game.get(rec.game_id, []),
+            "subscription_sources": subscription_sources_by_game.get(rec.game_id) or None,
             "game": rec.game,
         }
         enriched_recs.append(RecommendationRead(**rec_dict))
@@ -375,12 +403,38 @@ def get_continue_playing(limit: int = 10, db: Session = Depends(get_db), steam_i
 
     user = get_or_create_user_for_session(db, steam_id)
     recs = get_continue_playing_recommendations(user, db, n=limit)
+    rec_game_ids = [r["game_id"] for r in recs]
 
-    games_by_id = {
-        g.id: g for g in db.query(Game).filter(Game.id.in_([r["game_id"] for r in recs])).all()
+    games_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(rec_game_ids)).all()}
+
+    platforms_by_game: dict[int, list[str]] = {
+        ug.game_id: ug.platforms
+        for ug in (
+            db.query(UserGame)
+            .options(joinedload(UserGame.sources))
+            .filter(UserGame.user_id == user.id, UserGame.game_id.in_(rec_game_ids))
+            .all()
+        )
     }
+
+    subscription_sources_by_game: dict[int, list[str]] = {}
+    for entry in (
+        db.query(SubscriptionCatalogEntry)
+        .filter(
+            SubscriptionCatalogEntry.game_id.in_(rec_game_ids),
+            or_(SubscriptionCatalogEntry.user_id.is_(None), SubscriptionCatalogEntry.user_id == user.id),
+        )
+        .all()
+    ):
+        subscription_sources_by_game.setdefault(entry.game_id, []).append(entry.source)
+
     return [
-        ContinuePlayingItemRead(**r, game=GameRead.model_validate(games_by_id[r["game_id"]]))
+        ContinuePlayingItemRead(
+            **r,
+            platforms=platforms_by_game.get(r["game_id"], []),
+            subscription_sources=subscription_sources_by_game.get(r["game_id"]) or None,
+            game=GameRead.model_validate(games_by_id[r["game_id"]]),
+        )
         for r in recs
         if r["game_id"] in games_by_id
     ]
