@@ -32,6 +32,10 @@ vi.mock("@/components/ui/dialog", () => ({
 
 vi.mock("@/lib/api", () => ({
   updateUserGame: vi.fn(),
+  // A game with no steam_appid triggers the component's own background
+  // enrichment effect (unrelated to Save/Hide) — mocked so it resolves
+  // quietly instead of an unhandled rejection when tests use that case.
+  apiFetch: vi.fn().mockResolvedValue({}),
 }))
 
 function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
@@ -92,8 +96,13 @@ function renderModal(userGame: UserGame | null, open = true) {
 }
 
 describe("GameDetailModal", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.resetAllMocks()
+    // resetAllMocks wipes the module-level default set in vi.mock above —
+    // re-establish it so the background-enrichment effect (unrelated to
+    // what most tests exercise) resolves quietly instead of throwing.
+    const { apiFetch } = await import("@/lib/api")
+    ;(apiFetch as ReturnType<typeof vi.fn>).mockResolvedValue({})
   })
 
   it("renders nothing when userGame is null", () => {
@@ -220,6 +229,53 @@ describe("GameDetailModal", () => {
       expect(updateUserGame).toHaveBeenCalledWith(1,
         expect.objectContaining({ hidden: false })
       )
+    })
+  })
+
+  it("Hide button works for an Xbox/PlayStation game with no steam_appid", async () => {
+    // steam_appid is null for every non-Steam game in this multi-platform
+    // app — a guard that keys off it (rather than game.id, which the API
+    // call actually uses) silently blocks the action for all of them.
+    const { updateUserGame } = await import("@/lib/api")
+    const xboxGame = makeUserGame({
+      hidden: false,
+      game: { ...makeUserGame().game, steam_appid: null },
+    })
+    ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(makeUserGame({ hidden: true }))
+
+    renderModal(xboxGame)
+    await userEvent.click(screen.getByTitle("Hide from library"))
+
+    await waitFor(() => {
+      expect(updateUserGame).toHaveBeenCalledWith(1, expect.objectContaining({ hidden: true }))
+    })
+  })
+
+  it("shows an error toast when hiding fails", async () => {
+    const { updateUserGame } = await import("@/lib/api")
+    ;(updateUserGame as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("network error"))
+    const { toast } = await import("sonner")
+
+    renderModal(makeUserGame({ hidden: false }))
+    await userEvent.click(screen.getByTitle("Hide from library"))
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith("Failed to hide game")
+    })
+  })
+
+  it("Save works for an Xbox/PlayStation game with no steam_appid", async () => {
+    const { updateUserGame } = await import("@/lib/api")
+    const xboxGame = makeUserGame({
+      game: { ...makeUserGame().game, steam_appid: null },
+    })
+    ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(xboxGame)
+
+    renderModal(xboxGame)
+    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+
+    await waitFor(() => {
+      expect(updateUserGame).toHaveBeenCalled()
     })
   })
 
