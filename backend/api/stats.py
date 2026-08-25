@@ -135,6 +135,7 @@ def get_stats(user: User = Depends(current_user), db: Session = Depends(get_db))
     )
     top_played = [
         PlayedGameEntry(
+            game_id=g.id,
             name=g.name,
             steam_appid=g.steam_appid,
             playtime_minutes=ug.playtime_minutes,
@@ -160,6 +161,7 @@ def get_stats(user: User = Depends(current_user), db: Session = Depends(get_db))
     )
     top_played_this_year = [
         PlayedGameEntry(
+            game_id=g.id,
             name=g.name,
             steam_appid=g.steam_appid,
             playtime_minutes=ug.playtime_minutes,

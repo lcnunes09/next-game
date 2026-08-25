@@ -135,7 +135,7 @@ function TopPlayedList({ entries }: { entries: PlayedGameEntry[] }) {
     <div className="rounded-xl border border-bg-border bg-bg-card overflow-hidden">
       {entries.map((entry, i) => (
         <div
-          key={entry.steam_appid}
+          key={entry.game_id}
           className={cn(
             "flex items-center gap-3 p-3",
             i !== entries.length - 1 && "border-b border-bg-border"

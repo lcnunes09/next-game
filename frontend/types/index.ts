@@ -68,8 +68,9 @@ export interface Recommendation {
 }
 
 export interface PlayedGameEntry {
+  game_id: number
   name: string
-  steam_appid: number
+  steam_appid: number | null  // null for Xbox/PSN games, which have no Steam appid at all
   playtime_minutes: number
   header_image: string | null
 }

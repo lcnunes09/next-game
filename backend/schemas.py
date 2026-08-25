@@ -132,8 +132,9 @@ class WishlistItemRead(BaseModel):
 # ── Stats ──────────────────────────────────────────────────────
 
 class PlayedGameEntry(BaseModel):
+    game_id: int
     name: str
-    steam_appid: int
+    steam_appid: Optional[int] = None  # Xbox/PSN games have no Steam appid at all
     playtime_minutes: int
     header_image: Optional[str] = None
 
