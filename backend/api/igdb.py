@@ -81,10 +81,20 @@ async def igdb_query(
 async def find_igdb_id_by_steam(
     steam_appid: int, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
 ) -> Optional[int]:
-    """Look up IGDB game ID via Steam external_games mapping."""
+    """
+    Look up IGDB game ID via Steam external_games mapping.
+
+    Filters on external_game_source, not the deprecated (and no longer
+    populated at all) `category` field — that bug meant this exact-match
+    lookup silently never matched anything for any game, and every
+    Steam-linked title in the app fell back to fuzzy name matching, which
+    is how "Stray" ended up matched to the unrelated "Stray Cat".
+    external_game_source id 1 = Steam, confirmed via IGDB's
+    external_game_sources lookup endpoint.
+    """
     results = await igdb_query(
         "external_games",
-        f"fields game,uid,category; where uid = \"{steam_appid}\" & category = 1; limit 1;",
+        f"fields game,uid,external_game_source; where uid = \"{steam_appid}\" & external_game_source = 1; limit 1;",
         lane=lane, timeout=timeout,
     )
     if results:
@@ -122,8 +132,18 @@ async def fetch_igdb_game(
 
 
 async def search_igdb_candidates(
-    name: str, limit: int = 8, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
+    name: str, limit: int = 20, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
 ) -> list[dict]:
+    """
+    IGDB's own search ranking does not prioritize an exact title match — for
+    "Stray", the real game (a well-known, popular title) placed 9th, behind
+    eight loosely-related "Stray ___" results. The old default limit=8 cut
+    the list off right before it, so best_match() never saw the actual
+    match at all and fell back to a weaker fuzzy one. Raising this costs
+    nothing extra in requests (one query either way, just a larger `limit`
+    in the same call) — only more rows in the same response for best_match
+    to score.
+    """
     escaped = igdb_match.search_term(name)
     results = await igdb_query(
         "games",

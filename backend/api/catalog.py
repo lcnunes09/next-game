@@ -225,7 +225,9 @@ async def enrich_catalog_game(
         try:
             from api.igdb import igdb_query
             from services.igdb_catalog import _extract_steam_appid
-            query = f"fields external_games.uid,external_games.category; where id = {game.igdb_id};"
+            # external_game_source, not the deprecated `category` field —
+            # see _extract_steam_appid's docstring (services/igdb_catalog.py).
+            query = f"fields external_games.uid,external_games.external_game_source; where id = {game.igdb_id};"
             results = await igdb_query("games", query, lane=Lane.INTERACTIVE, timeout=_remaining())
 
             if results:

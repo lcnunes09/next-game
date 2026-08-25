@@ -20,13 +20,22 @@ logger = logging.getLogger(__name__)
 # igdb_query() chokepoint itself, shared with every other IGDB caller in the
 # app, so batches here no longer need their own inter-batch delay.
 BATCH_SIZE = 500
-STEAM_EXTERNAL_CATEGORY = 1  # IGDB external_games category for Steam
+#: IGDB's `external_games.category` field is deprecated and no longer
+#: populated on any row — confirmed directly against the live API (every
+#: external_games entry for real games came back with `category` entirely
+#: absent). `external_game_source` is the current field IGDB actually fills
+#: in; its id 1 for Steam is confirmed via the `external_game_sources`
+#: lookup endpoint. Using the dead field meant this exact-match lookup
+#: silently never matched anything, for any game, and every Steam-linked
+#: title fell back to fuzzy name matching instead — which is how "Stray"
+#: ended up matched to the unrelated "Stray Cat".
+STEAM_EXTERNAL_GAME_SOURCE = 1  # IGDB external_game_source id for Steam
 
 
 def _extract_steam_appid(igdb_game: dict) -> Optional[int]:
-    """Get Steam app id from IGDB external_games (category 1 = Steam)."""
+    """Get Steam app id from IGDB external_games (external_game_source 1 = Steam)."""
     for ext in igdb_game.get("external_games") or []:
-        if ext.get("category") == STEAM_EXTERNAL_CATEGORY:
+        if ext.get("external_game_source") == STEAM_EXTERNAL_GAME_SOURCE:
             uid = ext.get("uid")
             if uid is not None:
                 try:
@@ -163,7 +172,7 @@ async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
         "fields id,name,summary,cover.url,genres.name,themes.name,game_modes.name,"
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
-        "external_games.uid,external_games.category,category,age_ratings.rating; "
+        "external_games.uid,external_games.external_game_source,category,age_ratings.rating; "
         "where rating != null & cover != null & category = 0 & themes != (42); "
         "sort rating desc; "
         f"limit {limit}; offset {offset};"
@@ -388,7 +397,7 @@ async def _fetch_master_batch(offset: int, limit: int) -> list[dict]:
         "platforms.name,player_perspectives.name,involved_companies.company.name,"
         "involved_companies.developer,involved_companies.publisher,"
         "rating,rating_count,aggregated_rating,first_release_date,"
-        "external_games.uid,external_games.category,category,age_ratings.rating; "
+        "external_games.uid,external_games.external_game_source,category,age_ratings.rating; "
         "where "
         "rating != null & "                        # Must have rating
         "cover != null & "                         # Must have cover image

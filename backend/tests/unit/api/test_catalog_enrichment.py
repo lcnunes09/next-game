@@ -149,7 +149,7 @@ class TestSteamAppidBackfill:
     def test_fetches_steam_appid_when_missing(self, mock_igdb_query, client, test_user, db_session):
         game = _make_game(db_session, steam_appid=None)
         mock_igdb_query.return_value = [
-            {"id": 999, "external_games": [{"category": 1, "uid": "123456"}]}
+            {"id": 999, "external_games": [{"external_game_source": 1, "uid": "123456"}]}
         ]
 
         response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)

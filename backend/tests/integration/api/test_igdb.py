@@ -104,16 +104,36 @@ class TestFindIGDBIDBySteam:
     async def test_finds_igdb_id_for_steam_appid(self):
         from api.igdb import find_igdb_id_by_steam
         
-        with patch("api.igdb.igdb_query", return_value=[{"game": 1234, "uid": "570", "category": 1}]):
+        with patch("api.igdb.igdb_query", return_value=[{"game": 1234, "uid": "570", "external_game_source": 1}]):
             igdb_id = await find_igdb_id_by_steam(570)
             assert igdb_id == 1234
 
     async def test_returns_none_when_no_mapping_exists(self):
         from api.igdb import find_igdb_id_by_steam
-        
+
         with patch("api.igdb.igdb_query", return_value=[]):
             igdb_id = await find_igdb_id_by_steam(999999)
             assert igdb_id is None
+
+    async def test_filters_on_external_game_source_not_the_deprecated_category_field(self):
+        """
+        Regression test for a real production bug: IGDB's `external_games.
+        category` field is deprecated and never populated on any row
+        (confirmed directly against the live API) — filtering on it meant
+        this exact-match lookup silently never matched anything, for any
+        game, and every Steam-linked title in the app fell back to fuzzy
+        name matching instead. That's how "Stray" ended up matched to the
+        unrelated "Stray Cat": both the query sent to IGDB and the field
+        checked on the response must use `external_game_source`.
+        """
+        from api.igdb import find_igdb_id_by_steam
+
+        with patch("api.igdb.igdb_query", return_value=[]) as mock_query:
+            await find_igdb_id_by_steam(570)
+
+        query_string = mock_query.call_args.args[1]
+        assert "external_game_source = 1" in query_string
+        assert "category" not in query_string
 
 
 @pytest.mark.asyncio
@@ -194,6 +214,46 @@ class TestSearchIGDBCandidates:
 
         with patch("api.igdb.igdb_query", return_value=[]):
             assert await search_igdb_candidates("Nonexistent Game") == []
+
+    async def test_requests_more_than_eight_candidates_by_default(self):
+        """
+        Regression test for a real production mismatch: searching "Stray"
+        placed the actual game (a well-known, popular title) 9th, behind
+        eight loosely-related "Stray ___" results — IGDB's own search
+        ranking does not prioritize an exact title match. limit=8 cut the
+        candidate list off right before it, so best_match() never even saw
+        the real match and picked a wrong one ("Stray Cat") instead.
+        """
+        from api.igdb import search_igdb_candidates
+
+        with patch("api.igdb.igdb_query", return_value=[]) as mock_query:
+            await search_igdb_candidates("Stray")
+
+        query_string = mock_query.call_args.args[1]
+        limit_line = [line for line in query_string.split("\n") if "limit" in line][0]
+        limit = int(limit_line.strip().rstrip(";").split()[-1])
+        assert limit > 8
+
+    async def test_the_real_match_beyond_position_eight_wins_over_a_closer_ranked_decoy(self):
+        """
+        End-to-end reproduction of the "Stray" -> "Stray Cat" mismatch: with
+        a large enough candidate pool, best_match must still pick the exact
+        title over IGDB's own (non-exact-match-aware) top-ranked result.
+        """
+        from api.igdb import search_igdb_candidates
+        from services import igdb_match
+
+        candidates = (
+            [{"id": 220508, "name": "Stray Cat"}]
+            + [{"id": i, "name": f"Stray Decoy {i}"} for i in range(7)]
+            + [{"id": 110248, "name": "Stray"}]
+        )
+        with patch("api.igdb.igdb_query", return_value=candidates):
+            results = await search_igdb_candidates("Stray")
+
+        best, confidence, method = igdb_match.best_match("Stray", results, release_year=None)
+        assert best["id"] == 110248
+        assert method == "name_exact"
 
 
 class TestParseIGDBData:
