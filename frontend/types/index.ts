@@ -122,6 +122,8 @@ export interface DiscoverItem {
   diversity_score: number | null  // Semantic similarity score (0-1)
   strength_score?: number | null  // Uncalibrated recommendation strength (0-100)
   strength_factors?: Record<string, string> | null  // Human-readable factor breakdown
+  /** Which subscriptions grant access (e.g. ["gamepass_console"]) — null/absent for the general catalog pool. */
+  subscription_sources?: string[] | null
   game?: Game | null
 }
 

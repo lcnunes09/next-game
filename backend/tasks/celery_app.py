@@ -49,4 +49,8 @@ celery_app.conf.beat_schedule = {
         "task": "tasks.sync_tasks.retrain_models_task",
         "schedule": crontab(hour=3, minute=0, day_of_week=0),
     },
+    "sync-gamepass-catalog-weekly": {
+        "task": "tasks.sync_tasks.sync_gamepass_catalog_task",
+        "schedule": crontab(hour=5, minute=0, day_of_week=0),
+    },
 }

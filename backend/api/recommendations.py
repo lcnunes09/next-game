@@ -5,12 +5,12 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 from database import get_db
 from api.deps import current_steam_id
 from api.steam import get_or_create_user_for_session
-from models import User, Recommendation, UserWishlist, Game, RecommendationDelivered, RecommendationViewed, RecommendationInteracted, UserGame, UserProfile, RecommendationFeedback
+from models import User, Recommendation, UserWishlist, Game, RecommendationDelivered, RecommendationViewed, RecommendationInteracted, UserGame, UserProfile, RecommendationFeedback, SubscriptionCatalogEntry
 from schemas import (
     RecommendationRead,
     DiscoverItemRead,
@@ -153,11 +153,11 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
     user = get_or_create_user_for_session(db, steam_id)
 
     recs = generate_discover_recommendations(user, db, n=limit)
-    
+    rec_game_ids = [r["game_id"] for r in recs]
+
     # Lazy-load Steam tags for recommended games (non-fatal)
     try:
         from services.game_features import enrich_game_features
-        rec_game_ids = [r["game_id"] for r in recs]
         games_no_tags = db.query(Game).filter(
             Game.id.in_(rec_game_ids),
             Game.steam_appid.isnot(None),
@@ -180,11 +180,25 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
         UserGame.playtime_minutes > 0
     ).scalar()
     user_avg_playtime_hours = float(user_avg_playtime_minutes) / 60.0 if user_avg_playtime_minutes else None
-    
+
+    # Which subscription(s) grant access to each recommended game — cheap,
+    # bounded by the page of results being returned, not the whole catalog.
+    subscription_sources_by_game: dict[int, list[str]] = {}
+    for entry in (
+        db.query(SubscriptionCatalogEntry)
+        .filter(
+            SubscriptionCatalogEntry.game_id.in_(rec_game_ids),
+            or_(SubscriptionCatalogEntry.user_id.is_(None), SubscriptionCatalogEntry.user_id == user.id),
+        )
+        .all()
+    ):
+        subscription_sources_by_game.setdefault(entry.game_id, []).append(entry.source)
+
     out = []
     for r in recs:
         game = db.query(Game).filter(Game.id == r["game_id"]).first()
-        
+        r["subscription_sources"] = subscription_sources_by_game.get(r["game_id"]) or None
+
         # Calculate strength score
         strength_score, strength_factors_obj = calculate_strength_score(
             learned_score=r.get("learned_score"),

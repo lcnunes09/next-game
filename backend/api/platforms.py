@@ -27,12 +27,13 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 import platforms
+import subscriptions
 from api.deps import current_user
 from config import get_settings
 from database import get_db
 from models import User
 from models import PlatformAccount, UserGame, UserGameSource
-from services import psn, sync_state, xbox
+from services import ps_plus_sync, psn, sync_state, xbox
 
 router = APIRouter()
 
@@ -248,6 +249,54 @@ def link_playstation(
 
     logger.info("PlayStation account linked for user %s (%s)", user.id, identity.get("online_id"))
     return {"status": "linked", "display_name": identity.get("online_id")}
+
+
+@router.post("/playstation/sync-catalog")
+def sync_ps_plus_catalog(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """
+    Sync the linked account's PS Plus catalog — which games it can play
+    because of the subscription, not because it owns them.
+
+    Deliberately its own endpoint, not folded into the generalised
+    /{platform}/sync below: this is a different kind of sync (catalog
+    membership, not library evidence) with a manual-only trigger by design —
+    see services/ps_plus_sync.py for why it must never run on a schedule or
+    piggyback on library sync. Runs synchronously rather than through Celery:
+    a handful of GraphQL calls, done in a couple of seconds, same order of
+    magnitude as link_playstation's own synchronous exchange above.
+    """
+    account = sync_state.get_account(db, user.id, platforms.PLAYSTATION)
+    if account is None:
+        raise HTTPException(status_code=404, detail="No PlayStation account is linked")
+    if not account.oauth_token:
+        raise HTTPException(
+            status_code=400,
+            detail="The PlayStation authorisation is missing. Link the account again.",
+        )
+
+    try:
+        result = ps_plus_sync.sync_catalog(db, account)
+    except psn.PSNAuthenticationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    return {"status": "synced", **result}
+
+
+@router.get("/playstation/catalog-status")
+def ps_plus_catalog_status(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """When the PS Plus catalog was last synced for this account, and how many titles it holds."""
+    from models import SubscriptionCatalogEntry
+
+    entries = (
+        db.query(SubscriptionCatalogEntry)
+        .filter(
+            SubscriptionCatalogEntry.source == subscriptions.PS_PLUS,
+            SubscriptionCatalogEntry.user_id == user.id,
+        )
+        .all()
+    )
+    last_synced_at = max((e.last_seen_at for e in entries), default=None)
+    return {"game_count": len(entries), "last_synced_at": last_synced_at.isoformat() if last_synced_at else None}
 
 
 # ── Generalised: sync / sync-status / unlink ────────────────────────────────

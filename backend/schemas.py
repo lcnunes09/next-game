@@ -117,6 +117,9 @@ class DiscoverItemRead(BaseModel):
     strength_score: Optional[float] = None  # Uncalibrated recommendation strength (0-100)
     strength_factors: Optional[dict[str, str]] = None  # Human-readable factor breakdown
     diversity_score: Optional[float] = None  # Semantic similarity score (0-1)
+    # Which subscriptions grant access to this game (e.g. ["gamepass_console"]),
+    # empty/absent for games reachable only through the general catalog pool.
+    subscription_sources: Optional[list[str]] = None
     game: Optional[GameRead] = None
 
 
@@ -236,6 +239,9 @@ class UserProfileUpdate(BaseModel):
     taste_description: Optional[str] = None
     exploration_preference: Optional[float] = None
     taste_recency_emphasis: Optional[float] = None
+    has_gamepass: Optional[bool] = None
+    gamepass_tier: Optional[str] = None  # "console" | "pc" | "ultimate"
+    has_ps_plus: Optional[bool] = None
 
 class UserProfileRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -246,6 +252,9 @@ class UserProfileRead(BaseModel):
     questionnaire_completed_at: Optional[datetime] = None
     exploration_preference: float = 0.5
     taste_recency_emphasis: float = 0.0
+    has_gamepass: bool = False
+    gamepass_tier: Optional[str] = None
+    has_ps_plus: bool = False
     created_at: datetime
     updated_at: datetime
 

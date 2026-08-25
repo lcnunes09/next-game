@@ -113,6 +113,105 @@ class TestLinkPlaystation:
 
 
 @pytest.mark.asyncio
+class TestSyncPsPlusCatalog:
+    """
+    A deliberately separate endpoint from the generalised /{platform}/sync
+    above — see api/platforms.py's docstring on why PS Plus catalog sync
+    stays manual-only and synchronous rather than a scheduled Celery task.
+    """
+
+    async def test_syncing_without_a_linked_account_404s(self, client: AsyncClient, db):
+        make_user(db)
+
+        response = await client.post("/api/platforms/playstation/sync-catalog")
+
+        assert response.status_code == 404
+
+    async def test_syncing_a_linked_account_with_no_token_is_rejected(self, client: AsyncClient, db):
+        user = make_user(db)
+        sync_state.ensure_account(db, user, platforms.PLAYSTATION, "id-1")  # oauth_token stays None
+        db.commit()
+
+        response = await client.post("/api/platforms/playstation/sync-catalog")
+
+        assert response.status_code == 400
+
+    async def test_a_working_sync_returns_the_result(self, client: AsyncClient, db):
+        user = make_user(db)
+        account = sync_state.ensure_account(db, user, platforms.PLAYSTATION, "id-1")
+        account.oauth_token = "fake-npsso"
+        db.commit()
+
+        with patch("api.platforms.ps_plus_sync.sync_catalog", return_value={"seen": 210, "removed": 0}):
+            response = await client.post("/api/platforms/playstation/sync-catalog")
+
+        assert response.status_code == 200
+        assert response.json() == {"status": "synced", "seen": 210, "removed": 0}
+
+    async def test_an_expired_npsso_is_reported_clearly(self, client: AsyncClient, db):
+        from services.psn import PSNAuthenticationError
+
+        user = make_user(db)
+        account = sync_state.ensure_account(db, user, platforms.PLAYSTATION, "id-1")
+        account.oauth_token = "dead-npsso"
+        db.commit()
+
+        with patch("api.platforms.ps_plus_sync.sync_catalog", side_effect=PSNAuthenticationError("expired")):
+            response = await client.post("/api/platforms/playstation/sync-catalog")
+
+        assert response.status_code == 400
+        assert "expired" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+class TestPsPlusCatalogStatus:
+    async def test_no_entries_yet(self, client: AsyncClient, db):
+        make_user(db)
+
+        response = await client.get("/api/platforms/playstation/catalog-status")
+
+        assert response.json() == {"game_count": 0, "last_synced_at": None}
+
+    async def test_reports_count_and_latest_timestamp(self, client: AsyncClient, db):
+        from datetime import datetime, timedelta, timezone
+        from models import SubscriptionCatalogEntry
+        from tests.conftest import make_game
+
+        user = make_user(db)
+        game1 = make_game(db, steam_appid=1)
+        game2 = make_game(db, steam_appid=2)
+        older = datetime.now(timezone.utc) - timedelta(days=1)
+        newer = datetime.now(timezone.utc)
+        db.add(SubscriptionCatalogEntry(game_id=game1.id, source="ps_plus", user_id=user.id, last_seen_at=older))
+        db.add(SubscriptionCatalogEntry(game_id=game2.id, source="ps_plus", user_id=user.id, last_seen_at=newer))
+        db.commit()
+
+        response = await client.get("/api/platforms/playstation/catalog-status")
+
+        data = response.json()
+        assert data["game_count"] == 2
+        assert data["last_synced_at"] is not None
+
+    async def test_does_not_count_another_users_entries(self, client: AsyncClient, db):
+        from datetime import datetime, timezone
+        from models import SubscriptionCatalogEntry
+        from tests.conftest import make_game
+
+        make_user(db)  # the requesting user — no entries of their own
+        other_user = make_user(db, steam_id="99999999", name="Someone Else")
+        game = make_game(db, steam_appid=1)
+        db.add(SubscriptionCatalogEntry(
+            game_id=game.id, source="ps_plus", user_id=other_user.id,
+            last_seen_at=datetime.now(timezone.utc),
+        ))
+        db.commit()
+
+        response = await client.get("/api/platforms/playstation/catalog-status")
+
+        assert response.json()["game_count"] == 0
+
+
+@pytest.mark.asyncio
 class TestGeneralisedRoutesRejectUntokenPlatforms:
     async def test_steam_has_no_sync_route_here(self, client: AsyncClient, db):
         """Steam's sync lives in api/library.py, not here — it has no

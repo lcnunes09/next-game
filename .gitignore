@@ -96,3 +96,8 @@ scripts/xbox-spike/
 # Phase-00 PlayStation spike — same reasoning. tokens.json grants access to
 # the owner's only PSN account, so nothing here is ever committed.
 scripts/psn-spike/
+
+# Subscriptions spike (Game Pass / PS Plus catalogs) — every call is
+# anonymous, no credentials involved, so the scripts themselves are tracked.
+# Only the generated catalog dumps (large, and stale within a month) aren't.
+scripts/subscriptions-spike/*.json

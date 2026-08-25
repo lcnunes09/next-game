@@ -101,6 +101,7 @@ class Game(Base):
     recommendations = relationship("Recommendation", back_populates="game")
     wishlist = relationship("UserWishlist", back_populates="game")
     platform_refs = relationship("GamePlatformRef", back_populates="game", cascade="all, delete-orphan")
+    subscription_entries = relationship("SubscriptionCatalogEntry", back_populates="game", cascade="all, delete-orphan")
 
 
 class UserGame(Base):
@@ -320,6 +321,12 @@ class UserProfile(Base):
     exploration_preference = Column(Float, default=0.5, nullable=False)
     # 0 = taste signals use playtime/implicit only (default); 1 = emphasize recently played games.
     taste_recency_emphasis = Column(Float, default=0.0, nullable=False)
+    # Xbox Game Pass's catalog is generic per tier, not account-specific, so
+    # the tier has to be told to us — unlike PS Plus below, whose catalog
+    # already reflects whatever the linked account's own npsso grants.
+    has_gamepass = Column(Boolean, default=False, nullable=False)
+    gamepass_tier = Column(String(10), nullable=True)  # "console" | "pc" | "ultimate"
+    has_ps_plus = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
@@ -500,6 +507,61 @@ class GamePlatformRef(Base):
 
     def __repr__(self):
         return f"<GamePlatformRef({self.platform}:{self.platform_game_id})>"
+
+
+class SubscriptionCatalogEntry(Base):
+    """
+    A game's membership in a subscription catalog — Game Pass Console/PC/EA
+    Play, PlayStation Plus.
+
+    Deliberately its own table rather than a GamePlatformRef row: catalog
+    membership is time-varying (games enter and leave monthly) and a game can
+    hold several sources at once (an Xbox Ultimate subscriber gets Console,
+    PC and EA Play simultaneously), neither of which fits GamePlatformRef's
+    static one-row-per-identity shape. See subscriptions.py.
+
+    user_id is nullable and means two different things depending on source:
+    Game Pass's catalog is genuinely global (the same for every subscriber in
+    a market), so those rows carry no user_id. PS Plus's catalog reflects
+    whatever tier the specific linked account's own npsso grants — a fact
+    about that account, not the world — so those rows are scoped to the
+    account's user_id. Two partial unique indexes enforce this per kind
+    rather than one constraint that would either double-count PS Plus rows
+    (if user_id were required) or let two users silently share Game Pass rows
+    incorrectly if this were ever a genuinely multi-tenant deployment
+    (if user_id were ignored).
+
+    No removed_at / soft-delete: a sync simply upserts what it still finds and
+    deletes what it no longer does. Nothing downstream needs to know *when* a
+    title left a catalog, only that it's gone now.
+    """
+    __tablename__ = "subscription_catalog_entries"
+    __table_args__ = (
+        Index(
+            "uq_subscription_catalog_entry_global", "game_id", "source", unique=True,
+            postgresql_where=text("user_id IS NULL"),
+            sqlite_where=text("user_id IS NULL"),
+        ),
+        Index(
+            "uq_subscription_catalog_entry_per_user", "game_id", "source", "user_id", unique=True,
+            postgresql_where=text("user_id IS NOT NULL"),
+            sqlite_where=text("user_id IS NOT NULL"),
+        ),
+        Index("ix_subscription_catalog_entries_source", "source"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    game_id = Column(Integer, ForeignKey("games.id", ondelete="CASCADE"), nullable=False)
+    source = Column(String(20), nullable=False)  # one of subscriptions.ALL
+    # Null for global sources (Game Pass); set for account-scoped ones (PS Plus).
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
+    first_seen_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    last_seen_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    game = relationship("Game", back_populates="subscription_entries")
+
+    def __repr__(self):
+        return f"<SubscriptionCatalogEntry({self.source}:game_id={self.game_id})>"
 
 
 class UserGameSource(Base):

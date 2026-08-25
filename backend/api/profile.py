@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+import subscriptions
 from database import get_db
 from api.deps import current_steam_id
 from api.steam import get_or_create_user_for_session
@@ -78,6 +79,20 @@ def update_profile(payload: UserProfileUpdate, db: Session = Depends(get_db), st
 
     if payload.taste_recency_emphasis is not None:
         profile.taste_recency_emphasis = max(0.0, min(1.0, payload.taste_recency_emphasis))
+
+    if payload.has_gamepass is not None:
+        profile.has_gamepass = payload.has_gamepass
+
+    if payload.gamepass_tier is not None:
+        if payload.gamepass_tier not in subscriptions.GAMEPASS_TIERS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"gamepass_tier must be one of {subscriptions.GAMEPASS_TIERS}",
+            )
+        profile.gamepass_tier = payload.gamepass_tier
+
+    if payload.has_ps_plus is not None:
+        profile.has_ps_plus = payload.has_ps_plus
 
     profile.updated_at = datetime.now(timezone.utc)
     db.commit()
