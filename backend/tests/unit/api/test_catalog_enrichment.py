@@ -169,6 +169,57 @@ class TestSteamAppidBackfill:
         assert response.json()["enriched_steam"] is False
         mock_igdb_query.assert_not_called()
 
+    @patch("api.igdb.igdb_query")
+    def test_stamps_steam_appid_checked_at_even_when_no_match_is_found(
+        self, mock_igdb_query, client, test_user, db_session
+    ):
+        """
+        Regression test for a real production incident: a game IGDB has no
+        Steam listing for (empty external_games result) never gets a
+        steam_appid, however many times it's asked — without its own
+        "checked" marker, that made this the one enrichment step that
+        retried forever. Confirmed live: 2,000+ real IGDB requests for a
+        single such game in a client-side loop.
+        """
+        game = _make_game(db_session, steam_appid=None, steam_appid_checked_at=None)
+        mock_igdb_query.return_value = [{"id": 999, "external_games": []}]
+
+        client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        db_session.refresh(game)
+        assert game.steam_appid is None
+        assert game.steam_appid_checked_at is not None
+
+    @patch("api.igdb.igdb_query")
+    def test_does_not_retry_once_checked_even_though_steam_appid_is_still_missing(
+        self, mock_igdb_query, client, test_user, db_session
+    ):
+        game = _make_game(
+            db_session,
+            steam_appid=None,
+            steam_appid_checked_at=datetime.now(timezone.utc),
+        )
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        assert response.json()["enriched_steam"] is False
+        mock_igdb_query.assert_not_called()
+
+    @patch("api.igdb.igdb_query")
+    def test_a_rate_limit_timeout_does_not_stamp_checked_at(
+        self, mock_igdb_query, client, test_user, db_session
+    ):
+        """Never having gotten to try must not look the same as having tried
+        and found nothing — that would permanently give up on a game that
+        was merely rate-limited at the moment it was opened."""
+        game = _make_game(db_session, steam_appid=None, steam_appid_checked_at=None)
+        mock_igdb_query.side_effect = RateLimitTimeout("no budget")
+
+        client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        db_session.refresh(game)
+        assert game.steam_appid_checked_at is None
+
 
 class TestIgdbEnrichment:
     @patch("api.igdb.enrich_game")
@@ -336,6 +387,74 @@ class TestPartialFailureIsolation:
 
         assert response.status_code == 200
         assert response.json()["enriched_steam"] is False
+
+
+class TestEnrichCooldown:
+    """
+    A second, independent line of defense on top of each step's own
+    "already tried" marker (see steam_appid_checked_at above) — a cheap
+    circuit breaker at the endpoint's front door that caps repeat calls for
+    the same game regardless of which internal step's bookkeeping might be
+    wrong, now or in some future change.
+    """
+
+    @patch("api.catalog.safe_redis_from_url")
+    def test_a_second_call_within_the_cooldown_window_is_a_no_op(
+        self, mock_redis_factory, client, test_user, db_session
+    ):
+        # A minimal fake matching just the redis-py `SET ... NX` contract:
+        # first caller gets it, everyone else within the window doesn't.
+        class FakeRedis:
+            def __init__(self):
+                self._keys = set()
+            def set(self, key, value, nx=False, ex=None):
+                if nx and key in self._keys:
+                    return None
+                self._keys.add(key)
+                return True
+        mock_redis_factory.return_value = FakeRedis()
+
+        game = _make_game(db_session, steam_appid=None, steam_appid_checked_at=None)
+
+        first = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+        second = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        assert first.json()["status"] != "cooldown"
+        assert second.json() == {"status": "cooldown", "game_id": game.id}
+
+    @patch("api.catalog.safe_redis_from_url")
+    def test_a_different_game_is_not_affected_by_another_games_cooldown(
+        self, mock_redis_factory, client, test_user, db_session
+    ):
+        class FakeRedis:
+            def __init__(self):
+                self._keys = set()
+            def set(self, key, value, nx=False, ex=None):
+                if nx and key in self._keys:
+                    return None
+                self._keys.add(key)
+                return True
+        mock_redis_factory.return_value = FakeRedis()
+
+        game_a = _make_game(db_session, steam_appid=None, igdb_id=999, steam_appid_checked_at=None)
+        game_b = _make_game(db_session, steam_appid=None, igdb_id=998, steam_appid_checked_at=None)
+
+        client.post(f"/api/catalog/enrich/{game_a.id}", headers=_AUTH)
+        response = client.post(f"/api/catalog/enrich/{game_b.id}", headers=_AUTH)
+
+        assert response.json()["status"] != "cooldown"
+
+    def test_fails_open_when_redis_is_unreachable(self, client, test_user, db_session):
+        """The real test environment's REDIS_URL is the invalid-redis
+        sentinel — every other test in this file already exercises this
+        path implicitly, but this makes the intent explicit."""
+        game = _make_game(db_session)  # fully enriched — cooldown, if wrongly
+        # active, would be indistinguishable from "already_enriched" here,
+        # so assert the request completes normally either way.
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        assert response.status_code == 200
+        assert response.json()["status"] != "cooldown"
 
 
 def test_enrich_nonexistent_game(client, test_user):

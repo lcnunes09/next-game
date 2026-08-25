@@ -3,23 +3,60 @@ Catalog API endpoints - browse master game database.
 """
 import logging
 import time
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Query, BackgroundTasks
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
+from config import get_settings
 from database import get_db
 from api.deps import current_user
 from models import Game, User, UserGame
 from schemas import UserGameRead, GameRead
 from services.rate_limiter import Lane, RateLimitTimeout
+from services.redis_client import safe_redis_from_url
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+settings = get_settings()
 
 #: Wall-clock budget for the whole on-demand enrichment request — this runs
 #: inline while a user has a modal open, so it must never hang the page even
 #: if every step's interactive-lane wait stacks up worse than expected.
 _ENRICH_DEADLINE_SECONDS = 8.0
+
+#: A second, independent line of defense against repeat calls for the same
+#: game, on top of each step's own "already tried" marker below — a cheap
+#: circuit breaker at the endpoint's front door that doesn't depend on any
+#: individual step's bookkeeping being correct. This is what actually caps
+#: the damage from a bug like the one that shipped: whatever the cause,
+#: no game can be re-enriched more than once every _ENRICH_COOLDOWN_SECONDS,
+#: full stop.
+_ENRICH_COOLDOWN_SECONDS = 30
+_ENRICH_COOLDOWN_KEY = "catalog:enrich:cooldown:{game_id}"
+
+
+def _enrich_recently_attempted(game_id: int) -> bool:
+    """
+    True if this game was enriched (or attempted) within the last cooldown
+    window, across ANY caller/process — backed by Redis so it holds even
+    across multiple backend workers, not just within one.
+
+    Fails open (returns False) if Redis is unreachable: the worst case is
+    one redundant attempt, not a broken feature, and the shared rate
+    limiter (services.rate_limiter) is still the real backstop against
+    actual IGDB/HLTB/Steam request volume either way — this is a cheap
+    early exit, not the only thing standing between this endpoint and a
+    real API.
+    """
+    client = safe_redis_from_url(settings.redis_url)
+    if client is None:
+        return False
+    key = _ENRICH_COOLDOWN_KEY.format(game_id=game_id)
+    # SET ... NX: atomic check-and-set, so two concurrent requests for the
+    # same game can't both slip through between a separate GET and SET.
+    acquired = client.set(key, "1", nx=True, ex=_ENRICH_COOLDOWN_SECONDS)
+    return not acquired
 
 
 @router.get("")
@@ -155,6 +192,9 @@ async def enrich_catalog_game(
     other failure on one step doesn't block the rest, and the response
     always reflects whatever did get filled in this call.
     """
+    if _enrich_recently_attempted(game_id):
+        return {"status": "cooldown", "game_id": game_id}
+
     game = db.query(Game).filter(Game.id == game_id).first()
 
     if not game:
@@ -170,8 +210,18 @@ async def enrich_catalog_game(
     enriched_hltb = False
     enriched_tags = False
 
-    # 1. Fetch Steam appid from IGDB if missing
-    if not game.steam_appid and game.igdb_id and _remaining() > 0:
+    # 1. Fetch Steam appid from IGDB if missing — gated on its own "checked"
+    # marker, not just steam_appid being absent. A game IGDB has no Steam
+    # listing for never gets a steam_appid, so gating on that alone retried
+    # this lookup forever (see steam_appid_checked_at's docstring on the
+    # Game model for the production incident this fixes: 2,000+ real IGDB
+    # requests for one game that could never resolve).
+    if (
+        not game.steam_appid
+        and game.igdb_id
+        and game.steam_appid_checked_at is None
+        and _remaining() > 0
+    ):
         try:
             from api.igdb import igdb_query
             from services.igdb_catalog import _extract_steam_appid
@@ -182,9 +232,15 @@ async def enrich_catalog_game(
                 steam_appid = _extract_steam_appid(results[0])
                 if steam_appid:
                     game.steam_appid = steam_appid
-                    db.commit()
                     enriched_steam = True
                     logger.info("Catalog enrich: Steam appid %s for game_id=%s (%s)", steam_appid, game_id, game.name)
+            # Stamped whether or not a match was found — same "attempted
+            # once, don't retry" rule every other step below follows. NOT
+            # stamped on RateLimitTimeout (never got to try) or any other
+            # exception (a transient failure, worth retrying later) — both
+            # skip past this line via the except clauses.
+            game.steam_appid_checked_at = datetime.now(timezone.utc)
+            db.commit()
         except RateLimitTimeout:
             logger.info("Catalog enrich: Steam appid backfill skipped for game_id=%s — rate limit budget exhausted", game_id)
         except Exception as e:

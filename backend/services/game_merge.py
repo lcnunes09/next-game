@@ -291,6 +291,7 @@ def _fill_gaps(db: Session, loser: Game, winner: Game) -> None:
         "header_image", "capsule_image", "description",
         "developer", "publisher", "release_year", "hltb_main", "hltb_extra",
         "hltb_completionist", "hltb_enriched_at", "steam_tags",
+        "steam_appid_checked_at",
     ):
         if not getattr(winner, field, None) and getattr(loser, field, None):
             setattr(winner, field, getattr(loser, field))
