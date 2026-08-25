@@ -99,6 +99,11 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     try {
       const updated = await updateUserGame(game.id, {
         status: localStatus,
+        // Without this, Save always locked the status server-side — even
+        // right after "Reset to auto," which set statusLocked to false
+        // locally but never told the backend, so the next save silently
+        // re-locked it to the client's guessed status instead of resetting.
+        status_locked: statusLocked,
         // 0 means "deselected" in this UI's star picker — sent as an
         // explicit null so the backend clears the rating, not `undefined`,
         // which JSON.stringify would drop entirely and never reach it.

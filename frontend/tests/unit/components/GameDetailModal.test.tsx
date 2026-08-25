@@ -184,6 +184,41 @@ describe("GameDetailModal", () => {
     })
   })
 
+  it("saving a manually selected status sends status_locked: true", async () => {
+    const { updateUserGame } = await import("@/lib/api")
+    ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(makeUserGame({ status: "paused" }))
+
+    renderModal(makeUserGame({ status: "playing", status_locked: true }))
+    await userEvent.click(screen.getByRole("button", { name: "Paused" }))
+    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+
+    await waitFor(() => {
+      expect(updateUserGame).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({ status: "paused", status_locked: true })
+      )
+    })
+  })
+
+  it("saving after Reset to auto sends status_locked: false", async () => {
+    // The bug this guards: Save always locked the status server-side, even
+    // right after Reset to auto set statusLocked to false locally — the
+    // backend never found out, and silently re-locked it.
+    const { updateUserGame } = await import("@/lib/api")
+    ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(makeUserGame())
+
+    renderModal(makeUserGame({ status: "paused", status_locked: true, playtime_minutes: 0 }))
+    await userEvent.click(screen.getByText("Reset to auto"))
+    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+
+    await waitFor(() => {
+      expect(updateUserGame).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({ status_locked: false })
+      )
+    })
+  })
+
   it("onUpdate callback is called with the result after a successful Save", async () => {
     const updatedGame = makeUserGame({ status: "played" })
     const { updateUserGame } = await import("@/lib/api")

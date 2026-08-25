@@ -150,6 +150,56 @@ class TestUpdateUserGame:
         assert data["status"] == "playing"
         assert data["status_locked"] is True
 
+    async def test_update_status_to_paused_persists(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=570)
+        make_user_game(db, user, game, status="playing", playtime_minutes=300)
+        response = await client.patch(
+            f"/api/library/game/{game.id}",
+            json={"status": "paused"}
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "paused"
+        assert data["status_locked"] is True
+
+        refetched = await client.get(f"/api/library/game/{game.id}")
+        assert refetched.json()["status"] == "paused"
+        assert refetched.json()["status_locked"] is True
+
+    async def test_status_updated_at_is_set_on_manual_status_change(self, client: AsyncClient, db):
+        from models import UserGame
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=570)
+        ug = make_user_game(db, user, game, status="backlog")
+        assert ug.status_updated_at is None
+
+        response = await client.patch(f"/api/library/game/{game.id}", json={"status": "paused"})
+        assert response.status_code == 200
+
+        db.refresh(ug)
+        assert ug.status_updated_at is not None
+
+    async def test_reset_to_auto_recomputes_status_server_side(self, client: AsyncClient, db):
+        """The server recomputes from the row's own playtime, not whatever
+        `status` the client also sent — a stale client-side guess must not
+        win over the authoritative computation."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=570)
+        make_user_game(db, user, game, status="paused", status_locked=True, playtime_minutes=300)
+
+        response = await client.patch(
+            f"/api/library/game/{game.id}",
+            json={"status": "abandoned", "status_locked": False},
+        )
+        assert response.status_code == 200
+        data = response.json()
+        # playtime > 0, no achievements → compute_auto_status returns "playing",
+        # not the "abandoned" the client sent alongside status_locked: false.
+        assert data["status"] == "playing"
+        assert data["status_locked"] is False
+
     async def test_update_personal_rating(self, client: AsyncClient, db):
         user = make_user(db)
         game = make_game(db, steam_appid=570)

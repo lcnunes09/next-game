@@ -85,6 +85,82 @@ def test_a_status_the_user_set_by_hand_survives(db):
     assert entry.is_favorite is True
 
 
+def test_both_sides_locked_to_different_statuses_keeps_the_more_recent_one(db):
+    """The actual bug this exists for: a game paused on one platform's entry
+    while another platform's entry for the same title is already locked to
+    something else. Neither side is a sync result to discard outright — take
+    whichever was genuinely set more recently instead of always keeping the
+    survivor's, which used to silently drop the more recent change."""
+    from datetime import datetime, timedelta, timezone
+
+    user = make_user(db)
+    catalog = _catalog_game(db)
+    surviving = UserGame(
+        user_id=user.id, game_id=catalog.id,
+        status="playing", status_locked=True,
+        status_updated_at=datetime.now(timezone.utc) - timedelta(days=5),
+    )
+    db.add(surviving)
+
+    owned, losing = _owned_xbox_game(db, user)
+    losing.status = "paused"
+    losing.status_locked = True
+    losing.status_updated_at = datetime.now(timezone.utc)  # just set, more recent
+    db.commit()
+
+    game_merge.merge(db, loser=owned, winner=catalog)
+    db.commit()
+
+    entry = db.query(UserGame).one()
+    assert entry.status == "paused"
+    assert entry.status_locked is True
+
+
+def test_both_sides_locked_keeps_survivor_when_survivor_is_more_recent(db):
+    from datetime import datetime, timedelta, timezone
+
+    user = make_user(db)
+    catalog = _catalog_game(db)
+    surviving = UserGame(
+        user_id=user.id, game_id=catalog.id,
+        status="playing", status_locked=True,
+        status_updated_at=datetime.now(timezone.utc),
+    )
+    db.add(surviving)
+
+    owned, losing = _owned_xbox_game(db, user)
+    losing.status = "paused"
+    losing.status_locked = True
+    losing.status_updated_at = datetime.now(timezone.utc) - timedelta(days=5)
+    db.commit()
+
+    game_merge.merge(db, loser=owned, winner=catalog)
+    db.commit()
+
+    entry = db.query(UserGame).one()
+    assert entry.status == "playing"
+
+
+def test_both_sides_locked_keeps_survivor_when_neither_has_a_timestamp(db):
+    """No reliable signal either way — don't guess, keep what the survivor
+    already had rather than picking blind."""
+    user = make_user(db)
+    catalog = _catalog_game(db)
+    surviving = UserGame(user_id=user.id, game_id=catalog.id, status="playing", status_locked=True)
+    db.add(surviving)
+
+    owned, losing = _owned_xbox_game(db, user)
+    losing.status = "paused"
+    losing.status_locked = True
+    db.commit()
+
+    game_merge.merge(db, loser=owned, winner=catalog)
+    db.commit()
+
+    entry = db.query(UserGame).one()
+    assert entry.status == "playing"
+
+
 def test_sources_from_both_rows_end_up_on_one_entry(db):
     """Owning it on two platforms should leave one entry with two sources."""
     user = make_user(db)
