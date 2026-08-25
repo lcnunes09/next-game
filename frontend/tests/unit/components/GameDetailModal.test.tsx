@@ -395,4 +395,73 @@ describe("GameDetailModal", () => {
     renderModal(makeUserGame(), false)
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
   })
+
+  describe("background enrichment trigger", () => {
+    it("fires when igdb_enriched_at is null even though steam_appid is already set", async () => {
+      const { apiFetch } = await import("@/lib/api")
+      // makeUserGame()'s default already has steam_appid: 570 and
+      // igdb_enriched_at: null — the exact case that was broken before:
+      // the old guard only checked steam_appid and never asked for anything else.
+      renderModal(makeUserGame())
+
+      await waitFor(() => {
+        expect(apiFetch).toHaveBeenCalledWith("/api/catalog/enrich/1", { method: "POST" })
+      })
+    })
+
+    it("does not fire once all four signals are already populated", async () => {
+      const { apiFetch } = await import("@/lib/api")
+      renderModal(
+        makeUserGame({
+          game: {
+            ...makeUserGame().game,
+            steam_appid: 570,
+            igdb_enriched_at: "2026-01-01T00:00:00Z",
+            hltb_enriched_at: "2026-01-01T00:00:00Z",
+            steam_tags: ["Souls-like"],
+          },
+        })
+      )
+
+      // Give any effect a chance to run before asserting it didn't.
+      await new Promise((r) => setTimeout(r, 0))
+      expect(apiFetch).not.toHaveBeenCalled()
+    })
+
+    it("does not fire when steam_tags is an empty array (checked, found nothing)", async () => {
+      const { apiFetch } = await import("@/lib/api")
+      renderModal(
+        makeUserGame({
+          game: {
+            ...makeUserGame().game,
+            steam_appid: 570,
+            igdb_enriched_at: "2026-01-01T00:00:00Z",
+            hltb_enriched_at: "2026-01-01T00:00:00Z",
+            steam_tags: [],
+          },
+        })
+      )
+
+      await new Promise((r) => setTimeout(r, 0))
+      expect(apiFetch).not.toHaveBeenCalled()
+    })
+
+    it("merges the whole returned game into state, not just steam_appid", async () => {
+      const { apiFetch } = await import("@/lib/api")
+      ;(apiFetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+        game: {
+          ...makeUserGame().game,
+          igdb_enriched_at: "2026-01-01T00:00:00Z",
+          hltb_enriched_at: "2026-01-01T00:00:00Z",
+          steam_tags: ["Souls-like", "Difficult"],
+        },
+      })
+
+      renderModal(makeUserGame())
+
+      await waitFor(() => {
+        expect(screen.getByText("Souls-like")).toBeInTheDocument()
+      })
+    })
+  })
 })

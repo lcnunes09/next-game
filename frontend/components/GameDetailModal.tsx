@@ -48,17 +48,26 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     }
   }, [userGame?.id, open, userGame, gameOnly])
 
-  // Trigger enrichment when modal opens for a game missing Steam appid
+  // Trigger enrichment when the modal opens for a game still missing any of
+  // Steam appid, IGDB data, HLTB times, or community tags — a normal
+  // Steam-synced library game already has a steam_appid, so gating only on
+  // that (the old check) meant opening it never asked for anything else,
+  // leaving genres/tags stuck waiting on the hourly batch job's rotation.
+  // `steam_tags == null` (not falsy): [] means "checked, found nothing" and
+  // must not re-trigger a refetch every time the modal opens.
   useEffect(() => {
-    if (!open || !game || game.steam_appid || !game.id) return
-    
-    // Trigger background enrichment to fetch Steam appid from IGDB
+    if (!open || !game || !game.id) return
+    const needsEnrichment =
+      !game.steam_appid || !game.igdb_enriched_at || !game.hltb_enriched_at || game.steam_tags == null
+    if (!needsEnrichment) return
+
     import("@/lib/api").then(({ apiFetch }) => {
-      apiFetch<{ steam_appid?: number | null }>(`/api/catalog/enrich/${game.id}`, { method: "POST" })
+      apiFetch<{ game?: import("@/types").Game | null }>(`/api/catalog/enrich/${game.id}`, { method: "POST" })
         .then((result) => {
-          if (result.steam_appid) {
-            // Update the local game state with the new Steam appid
-            setGame(prev => prev ? { ...prev, steam_appid: result.steam_appid ?? null } : prev)
+          // Merge the whole returned game so genres/themes/tags/HLTB all
+          // appear immediately, not just the appid the old code patched.
+          if (result.game) {
+            setGame(prev => prev ? { ...prev, ...result.game } : prev)
           }
         })
         .catch(() => {
@@ -66,7 +75,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
         })
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, game?.id, game?.steam_appid])
+  }, [open, game?.id, game?.steam_appid, game?.igdb_enriched_at, game?.hltb_enriched_at, game?.steam_tags])
 
   if (!game) return null
 
