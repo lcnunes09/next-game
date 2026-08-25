@@ -691,6 +691,141 @@ def enrich_hltb_task(self, batch_size: int = 100):
         db.close()
 
 
+RECHECK_BATCH = 100
+
+
+@celery_app.task(name="tasks.sync_tasks.recheck_unmatched_task", bind=True, max_retries=2)
+def recheck_unmatched_task(self, batch_size: int = RECHECK_BATCH):
+    """
+    Re-attempts enrichment for games already checked once that came up with
+    nothing — no IGDB match, no HowLongToBeat data, or (for a game IGDB
+    knows about but has no steam_appid for) no Steam listing found. Their
+    "checked" markers are reset to null and they're run back through the
+    exact same enrichment calls a never-checked game gets, including the
+    shared rate limiter — this task's only job is picking which rows are
+    worth asking again, not reimplementing how to ask.
+
+    Manually triggered, not on the Beat schedule: a matching-quality fix or
+    an upstream library update (e.g. a scraper adapting to a site change —
+    exactly what prompted this task to exist) only helps games that get
+    asked again. Without it, "checked, found nothing" is permanent no
+    matter how much better the underlying lookup gets later.
+
+    Deliberately scoped to "found nothing", not "found something, maybe
+    wrong" — re-verifying an existing fuzzy IGDB match against a possibly
+    better candidate now is a different, riskier operation (it can change
+    data a user might already be looking at) and isn't covered here.
+    """
+    from datetime import datetime, timezone
+    from database import SessionLocal
+    from models import Game
+    from api.igdb import enrich_game, igdb_query
+    from api.hltb import enrich_game_hltb
+    from services.igdb_catalog import _extract_steam_appid
+    from services.rate_limiter import RateLimitTimeout
+    from celery import current_app
+
+    db = SessionLocal()
+    redis_client = current_app.backend.client
+    progress_key = "recheck_unmatched_progress"
+
+    try:
+        igdb_candidates = (
+            db.query(Game)
+            .filter(Game.igdb_enriched_at.isnot(None), Game.igdb_match_method.in_(["none", None]))
+            .limit(batch_size)
+            .all()
+        )
+        hltb_candidates = (
+            db.query(Game)
+            .filter(
+                Game.hltb_enriched_at.isnot(None),
+                Game.hltb_main.is_(None), Game.hltb_extra.is_(None), Game.hltb_completionist.is_(None),
+            )
+            .limit(batch_size)
+            .all()
+        )
+        appid_candidates = (
+            db.query(Game)
+            .filter(
+                Game.steam_appid.is_(None),
+                Game.igdb_id.isnot(None),
+                Game.steam_appid_checked_at.isnot(None),
+            )
+            .limit(batch_size)
+            .all()
+        )
+
+        total = len(igdb_candidates) + len(hltb_candidates) + len(appid_candidates)
+        done = 0
+        rematched = 0
+
+        def _progress():
+            redis_client.setex(progress_key, 3600, f"{done}:{total}:{self.request.id}")
+        _progress()
+
+        for game in igdb_candidates:
+            game.igdb_enriched_at = None
+            game.igdb_match_method = None
+            game.igdb_match_confidence = None
+            db.commit()
+            try:
+                if run_async(enrich_game(game, db)):
+                    rematched += 1
+            except RateLimitTimeout:
+                logger.info("Recheck stopping early on IGDB — rate limit budget exhausted")
+                break
+            except Exception:
+                db.rollback()
+            done += 1
+            _progress()
+
+        for game in hltb_candidates:
+            game.hltb_enriched_at = None
+            game.hltb_main = None
+            game.hltb_extra = None
+            game.hltb_completionist = None
+            db.commit()
+            try:
+                if run_async(enrich_game_hltb(game, db)):
+                    rematched += 1
+            except RateLimitTimeout:
+                logger.info("Recheck stopping early on HLTB — rate limit budget exhausted")
+                break
+            except Exception:
+                db.rollback()
+            done += 1
+            _progress()
+
+        for game in appid_candidates:
+            game.steam_appid_checked_at = None
+            db.commit()
+            try:
+                query = (
+                    "fields external_games.uid,external_games.external_game_source; "
+                    f"where id = {game.igdb_id};"
+                )
+                results = run_async(igdb_query("games", query))
+                steam_appid = _extract_steam_appid(results[0]) if results else None
+                if steam_appid:
+                    game.steam_appid = steam_appid
+                    rematched += 1
+                game.steam_appid_checked_at = datetime.now(timezone.utc)
+                db.commit()
+            except RateLimitTimeout:
+                logger.info("Recheck stopping early on Steam appid backfill — rate limit budget exhausted")
+                break
+            except Exception:
+                db.rollback()
+            done += 1
+            _progress()
+
+        redis_client.delete(progress_key)
+        return {"checked": done, "total": total, "rematched": rematched}
+    finally:
+        db.close()
+
+
 @celery_app.task(name="tasks.sync_tasks.retrain_models_task", bind=True, max_retries=2)
 def retrain_models_task(self):
     """Retrain ALS and content-based models."""

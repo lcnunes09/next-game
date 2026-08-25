@@ -372,6 +372,26 @@ export const getHltbEnrichmentStatus = (): Promise<HltbEnrichmentStatus> =>
 export const triggerHltbEnrichment = (): Promise<{ status: string }> =>
   apiFetch("/api/dataset/enrich-hltb", { method: "POST" })
 
+export interface RecheckUnmatchedStatus {
+  status: "idle" | "running" | "complete"
+  done?: number
+  // The in-progress batch's size — distinct from `total` below, which is
+  // always the current overall count still needing a recheck.
+  batch_total?: number
+  task_id?: string
+  igdb_no_match: number
+  hltb_no_match: number
+  appid_no_match: number
+  total: number
+  message?: string
+}
+
+export const getRecheckUnmatchedStatus = (): Promise<RecheckUnmatchedStatus> =>
+  apiFetch("/api/dataset/recheck-unmatched-status")
+
+export const triggerRecheckUnmatched = (): Promise<{ status: string }> =>
+  apiFetch("/api/dataset/recheck-unmatched", { method: "POST" })
+
 // ── Master Database ───────────────────────────────────────────────────────────
 
 export interface MasterDbProgress {

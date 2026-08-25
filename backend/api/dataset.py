@@ -606,3 +606,80 @@ def hltb_enrichment_status(db: Session = Depends(get_db)):
             "total_unenriched": 0,
             "message": "All games have HLTB data."
         }
+
+
+# ── Recheck previously-unmatched games ────────────────────────────────────────
+
+def _unmatched_counts(db: Session) -> dict:
+    igdb_no_match = db.query(Game).filter(
+        Game.igdb_enriched_at.isnot(None), Game.igdb_match_method.in_(["none", None]),
+    ).count()
+    hltb_no_match = db.query(Game).filter(
+        Game.hltb_enriched_at.isnot(None),
+        Game.hltb_main.is_(None), Game.hltb_extra.is_(None), Game.hltb_completionist.is_(None),
+    ).count()
+    appid_no_match = db.query(Game).filter(
+        Game.steam_appid.is_(None), Game.igdb_id.isnot(None), Game.steam_appid_checked_at.isnot(None),
+    ).count()
+    return {
+        "igdb_no_match": igdb_no_match,
+        "hltb_no_match": hltb_no_match,
+        "appid_no_match": appid_no_match,
+        "total": igdb_no_match + hltb_no_match + appid_no_match,
+    }
+
+
+@router.post("/recheck-unmatched")
+def trigger_recheck_unmatched(batch_size: int = Query(100, le=500)):
+    """
+    Manually re-attempt enrichment for games checked once before that came
+    up with nothing — a matching-quality fix or an upstream library update
+    (a scraper adapting to a site change, say) only helps a game once it's
+    asked again, and nothing does that on its own.
+    """
+    try:
+        from tasks.sync_tasks import recheck_unmatched_task
+        recheck_unmatched_task.delay(batch_size=batch_size)
+        return {"status": "queued", "message": f"Recheck queued (batch size: {batch_size})"}
+    except Exception as e:
+        logger.warning("Failed to queue unmatched recheck: %s", e)
+        raise HTTPException(status_code=503, detail="Could not queue recheck. Is Celery running?")
+
+
+@router.get("/recheck-unmatched-status")
+def recheck_unmatched_status(db: Session = Depends(get_db)):
+    """Same shape as /hltb-enrichment-status: idle/running/complete, backed
+    by the same "done:total:task_id" Redis progress-key convention."""
+    from services.redis_client import safe_redis_from_url
+
+    counts = _unmatched_counts(db)
+
+    try:
+        redis_client = safe_redis_from_url(settings.redis_url)
+        progress_data = redis_client.get("recheck_unmatched_progress") if redis_client else None
+
+        if progress_data:
+            parts = progress_data.decode().split(":")
+            if len(parts) == 3:
+                done, batch_total, task_id = parts
+                return {
+                    "status": "running",
+                    # done/batch_total describe the in-progress run itself;
+                    # counts["total"] (below) is the overall still-unmatched
+                    # count, a different number — keep both, don't let one
+                    # silently clobber the other via the counts spread.
+                    "done": int(done),
+                    "batch_total": int(batch_total),
+                    "task_id": task_id,
+                    **counts,
+                }
+    except Exception:
+        pass
+
+    if counts["total"] > 0:
+        return {
+            "status": "idle",
+            "message": f"{counts['total']} games came up empty on a previous check. Click 'Recheck' to try again.",
+            **counts,
+        }
+    return {"status": "complete", "message": "Nothing to recheck.", **counts}

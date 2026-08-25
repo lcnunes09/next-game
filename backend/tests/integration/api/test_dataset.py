@@ -821,3 +821,95 @@ class TestHLTBEnrichmentStatus:
             assert data["done"] == 25
             assert data["total"] == 50
             assert data["task_id"] == "task-id-123"
+
+
+@pytest.mark.asyncio
+class TestRecheckUnmatched:
+    async def test_triggers_recheck_task(self, client: AsyncClient):
+        mock_task = MagicMock()
+        mock_task.delay = MagicMock()
+
+        with patch("tasks.sync_tasks.recheck_unmatched_task", mock_task):
+            response = await client.post("/api/dataset/recheck-unmatched?batch_size=50")
+            assert response.status_code == 200
+            data = response.json()
+            assert data["status"] == "queued"
+            mock_task.delay.assert_called_once_with(batch_size=50)
+
+    async def test_returns_503_when_celery_unavailable(self, client: AsyncClient):
+        mock_task = MagicMock()
+        mock_task.delay.side_effect = Exception("Celery not running")
+        with patch("tasks.sync_tasks.recheck_unmatched_task", mock_task):
+            response = await client.post("/api/dataset/recheck-unmatched")
+            assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+class TestRecheckUnmatchedStatus:
+    async def test_complete_when_nothing_needs_rechecking(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        make_game(db, steam_appid=570, igdb_enriched_at=datetime.now(timezone.utc), igdb_match_method="steam_appid")
+
+        response = await client.get("/api/dataset/recheck-unmatched-status")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "complete"
+        assert data["total"] == 0
+
+    async def test_counts_igdb_no_match_games(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        make_game(db, steam_appid=570, igdb_enriched_at=datetime.now(timezone.utc), igdb_match_method="none")
+
+        response = await client.get("/api/dataset/recheck-unmatched-status")
+        data = response.json()
+        assert data["status"] == "idle"
+        assert data["igdb_no_match"] == 1
+        assert data["total"] == 1
+
+    async def test_counts_hltb_no_match_games(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        make_game(
+            db, steam_appid=570, hltb_enriched_at=datetime.now(timezone.utc),
+            hltb_main=None, hltb_extra=None, hltb_completionist=None,
+        )
+
+        response = await client.get("/api/dataset/recheck-unmatched-status")
+        data = response.json()
+        assert data["hltb_no_match"] == 1
+
+    async def test_a_game_with_real_hltb_data_does_not_count_as_no_match(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        make_game(db, steam_appid=570, hltb_enriched_at=datetime.now(timezone.utc), hltb_main=12.5)
+
+        response = await client.get("/api/dataset/recheck-unmatched-status")
+        data = response.json()
+        assert data["hltb_no_match"] == 0
+
+    async def test_counts_appid_no_match_games(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        make_game(
+            db, steam_appid=None, igdb_id=12345,
+            steam_appid_checked_at=datetime.now(timezone.utc),
+        )
+
+        response = await client.get("/api/dataset/recheck-unmatched-status")
+        data = response.json()
+        assert data["appid_no_match"] == 1
+
+    async def test_returns_running_status_from_redis(self, client: AsyncClient, db: Session):
+        mock_redis = MagicMock()
+        mock_redis.get.return_value = b"3:10:task-id-456"
+
+        with patch("services.redis_client.safe_redis_from_url", return_value=mock_redis):
+            response = await client.get("/api/dataset/recheck-unmatched-status")
+            assert response.status_code == 200
+            data = response.json()
+            assert data["status"] == "running"
+            assert data["done"] == 3
+            assert data["batch_total"] == 10
+            assert data["task_id"] == "task-id-456"
