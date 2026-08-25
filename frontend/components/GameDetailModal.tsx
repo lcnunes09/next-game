@@ -68,12 +68,29 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
 
     let cancelled = false
     const gameId = game.id
+    const gameName = game.name
+
+    type EnrichResponse = {
+      game?: import("@/types").Game | null
+      igdb_status?: string
+      hltb_status?: string
+    }
 
     import("@/lib/api").then(({ apiFetch }) => {
       if (cancelled) return
-      apiFetch<{ game?: import("@/types").Game | null }>(`/api/catalog/enrich/${gameId}`, { method: "POST" })
+      apiFetch<EnrichResponse>(`/api/catalog/enrich/${gameId}`, { method: "POST" })
         .then((result) => {
-          if (cancelled || !result.game) return
+          if (cancelled) return
+          // A toast for IGDB specifically — it's the primary metadata (genres,
+          // developer, description) and its absence is the one most worth
+          // telling the user about explicitly, rather than the modal just
+          // quietly staying empty with no explanation. HLTB's equivalent is
+          // shown inline instead (see the "not on HowLongToBeat" note below) —
+          // it's a single stat, not a whole missing section.
+          if (result.igdb_status === "no_match") {
+            toast(`No IGDB match found for "${gameName}"`)
+          }
+          if (!result.game) return
           // Only apply if we're still looking at the game this request was
           // for — without this check, a slow response landing after the
           // user has already switched to a different game overwrites
@@ -81,7 +98,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
           setGame(prev => (prev && prev.id === gameId) ? { ...prev, ...result.game } : prev)
         })
         .catch(() => {
-          // Silent fail - enrichment is opportunistic
+          if (!cancelled) toast.error(`Couldn't check for updated info on "${gameName}"`)
         })
     })
 
@@ -97,6 +114,13 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     userGame && userGame.achievement_count > 0
       ? Math.round((userGame.achievement_unlocked / userGame.achievement_count) * 100)
       : 0
+
+  // Derived from the game's own state, not a one-off request result — this
+  // shows correctly whether HowLongToBeat was just checked this session or
+  // was already like this from an earlier attempt, unlike a toast, which
+  // only ever fires once, right when a fresh check happens.
+  const hltbNotFound =
+    !!game.hltb_enriched_at && !game.hltb_main && !game.hltb_extra && !game.hltb_completionist
 
   function handleStatusClick(value: GameStatus) {
     setLocalStatus(value)
@@ -228,6 +252,9 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             <StatBox icon={Gamepad2} label="Completionist" value={game.hltb_completionist ? formatHltb(game.hltb_completionist) : "—"} />
             <StatBox icon={Star} label="IGDB" value={game.igdb_rating ? formatRating(game.igdb_rating) : "—"} color="yellow" />
           </div>
+          {hltbNotFound && (
+            <p className="-mt-2 mb-4 text-xs text-text-muted">Not found on HowLongToBeat.</p>
+          )}
 
           {/* Achievements - Library only */}
           {isLibraryGame && userGame && userGame.achievement_count > 0 && (

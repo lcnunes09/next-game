@@ -550,5 +550,95 @@ describe("GameDetailModal", () => {
       expect(screen.getByText("Game B")).toBeInTheDocument()
       expect(screen.queryByText("Game A (enriched)")).not.toBeInTheDocument()
     })
+
+    it("shows a toast when IGDB genuinely has no match for the game", async () => {
+      const { apiFetch } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(apiFetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+        igdb_status: "no_match",
+        game: { ...makeUserGame().game, igdb_enriched_at: "2026-01-01T00:00:00Z" },
+      })
+
+      renderModal(makeUserGame({ game: { ...makeUserGame().game, name: "Obscure Game" } }))
+
+      await waitFor(() => {
+        expect(toast).toHaveBeenCalledWith(expect.stringContaining("Obscure Game"))
+      })
+    })
+
+    it("does not toast when IGDB finds a match", async () => {
+      const { apiFetch } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(apiFetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+        igdb_status: "matched",
+        game: { ...makeUserGame().game, igdb_enriched_at: "2026-01-01T00:00:00Z" },
+      })
+
+      renderModal(makeUserGame())
+
+      await waitFor(() => expect(apiFetch).toHaveBeenCalled())
+      await new Promise((r) => setTimeout(r, 0))
+      expect(toast).not.toHaveBeenCalled()
+    })
+
+    it("shows an error toast when the enrichment request itself fails", async () => {
+      const { apiFetch } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(apiFetch as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("network error"))
+
+      renderModal(makeUserGame({ game: { ...makeUserGame().game, name: "Flaky Game" } }))
+
+      await waitFor(() => {
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Flaky Game"))
+      })
+    })
+  })
+
+  describe("HowLongToBeat not-found message", () => {
+    it("shows a message when HLTB was checked and found nothing", () => {
+      renderModal(
+        makeUserGame({
+          game: {
+            ...makeUserGame().game,
+            hltb_enriched_at: "2026-01-01T00:00:00Z",
+            hltb_main: null,
+            hltb_extra: null,
+            hltb_completionist: null,
+          },
+        })
+      )
+
+      expect(screen.getByText(/not found on howlongtobeat/i)).toBeInTheDocument()
+    })
+
+    it("does not show the message when HLTB times are present", () => {
+      renderModal(
+        makeUserGame({
+          game: {
+            ...makeUserGame().game,
+            hltb_enriched_at: "2026-01-01T00:00:00Z",
+            hltb_main: 12.5,
+          },
+        })
+      )
+
+      expect(screen.queryByText(/not found on howlongtobeat/i)).not.toBeInTheDocument()
+    })
+
+    it("does not show the message when HLTB has not been checked yet", () => {
+      renderModal(
+        makeUserGame({
+          game: {
+            ...makeUserGame().game,
+            hltb_enriched_at: null,
+            hltb_main: null,
+            hltb_extra: null,
+            hltb_completionist: null,
+          },
+        })
+      )
+
+      expect(screen.queryByText(/not found on howlongtobeat/i)).not.toBeInTheDocument()
+    })
   })
 })

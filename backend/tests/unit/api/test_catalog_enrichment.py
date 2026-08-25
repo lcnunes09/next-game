@@ -121,10 +121,10 @@ class TestSkipsWhateverIsAlreadyEnriched:
         assert data == {
             "status": "already_enriched",
             "game_id": game.id,
-            "enriched_steam": False,
-            "enriched_igdb": False,
-            "enriched_hltb": False,
-            "enriched_tags": False,
+            "steam_appid_status": "skipped",
+            "igdb_status": "skipped",
+            "hltb_status": "skipped",
+            "tags_status": "skipped",
             "steam_appid": game.steam_appid,
             "game": data["game"],  # asserted separately below
         }
@@ -155,7 +155,7 @@ class TestSteamAppidBackfill:
         response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
 
         data = response.json()
-        assert data["enriched_steam"] is True
+        assert data["steam_appid_status"] == "matched"
         assert data["steam_appid"] == 123456
         db_session.refresh(game)
         assert game.steam_appid == 123456
@@ -166,7 +166,7 @@ class TestSteamAppidBackfill:
 
         response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
 
-        assert response.json()["enriched_steam"] is False
+        assert response.json()["steam_appid_status"] == "skipped"
         mock_igdb_query.assert_not_called()
 
     @patch("api.igdb.igdb_query")
@@ -184,8 +184,9 @@ class TestSteamAppidBackfill:
         game = _make_game(db_session, steam_appid=None, steam_appid_checked_at=None)
         mock_igdb_query.return_value = [{"id": 999, "external_games": []}]
 
-        client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
 
+        assert response.json()["steam_appid_status"] == "no_match"
         db_session.refresh(game)
         assert game.steam_appid is None
         assert game.steam_appid_checked_at is not None
@@ -202,7 +203,7 @@ class TestSteamAppidBackfill:
 
         response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
 
-        assert response.json()["enriched_steam"] is False
+        assert response.json()["steam_appid_status"] == "skipped"
         mock_igdb_query.assert_not_called()
 
     @patch("api.igdb.igdb_query")
@@ -215,8 +216,9 @@ class TestSteamAppidBackfill:
         game = _make_game(db_session, steam_appid=None, steam_appid_checked_at=None)
         mock_igdb_query.side_effect = RateLimitTimeout("no budget")
 
-        client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
 
+        assert response.json()["steam_appid_status"] == "rate_limited"
         db_session.refresh(game)
         assert game.steam_appid_checked_at is None
 
@@ -235,10 +237,28 @@ class TestIgdbEnrichment:
 
         response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
 
-        assert response.json()["enriched_igdb"] is True
+        assert response.json()["igdb_status"] == "matched"
         mock_enrich.assert_called_once()
         _, kwargs = mock_enrich.call_args
         assert kwargs["lane"] is Lane.INTERACTIVE
+
+    @patch("api.igdb.enrich_game")
+    def test_reports_no_match_when_igdb_has_nothing(self, mock_enrich, client, test_user, db_session):
+        """The exact case behind a real user report: opening a game shows no
+        visible change with no explanation — the frontend needs this
+        distinction (genuinely no IGDB match, not silently broken) to show
+        a toast instead of doing nothing."""
+        game = _make_game(db_session, igdb_enriched_at=None)
+
+        async def fake(g, db, **kwargs):
+            g.igdb_enriched_at = datetime.now(timezone.utc)
+            db.commit()
+            return False
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        assert response.json()["igdb_status"] == "no_match"
 
     @patch("api.igdb.enrich_game")
     def test_skipped_when_already_igdb_enriched(self, mock_enrich, client, test_user, db_session):
@@ -246,7 +266,7 @@ class TestIgdbEnrichment:
 
         response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
 
-        assert response.json()["enriched_igdb"] is False
+        assert response.json()["igdb_status"] == "skipped"
         mock_enrich.assert_not_called()
 
 
@@ -267,10 +287,28 @@ class TestHltbEnrichment:
 
         data = response.json()
         assert data["status"] == "enriched"
-        assert data["enriched_hltb"] is True
+        assert data["hltb_status"] == "matched"
         mock_enrich.assert_called_once()
         _, kwargs = mock_enrich.call_args
         assert kwargs["lane"] is Lane.INTERACTIVE
+
+    @patch("api.hltb.enrich_game_hltb")
+    def test_reports_no_match_when_hltb_has_nothing(self, mock_enrich, client, test_user, db_session):
+        """The other half of a real user report: they specifically asked
+        for a visual "not found on HLTB" message, which needs this
+        distinction from "already had times" or "still pending"."""
+        game = _make_game(db_session, hltb_main=None, hltb_extra=None,
+                           hltb_completionist=None, hltb_enriched_at=None)
+
+        async def fake(g, db, **kwargs):
+            g.hltb_enriched_at = datetime.now(timezone.utc)
+            db.commit()
+            return False
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        assert response.json()["hltb_status"] == "no_match"
 
     @patch("api.hltb.enrich_game_hltb")
     def test_skipped_when_already_hltb_enriched(self, mock_enrich, client, test_user, db_session):
@@ -278,7 +316,7 @@ class TestHltbEnrichment:
 
         response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
 
-        assert response.json()["enriched_hltb"] is False
+        assert response.json()["hltb_status"] == "skipped"
         mock_enrich.assert_not_called()
 
 
@@ -295,7 +333,7 @@ class TestSteamTagsEnrichment:
         response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
 
         data = response.json()
-        assert data["enriched_tags"] is True
+        assert data["tags_status"] == "matched"
         assert data["game"]["steam_tags"] == ["Roguelike"]
         mock_enrich.assert_called_once()
         _, kwargs = mock_enrich.call_args
@@ -307,24 +345,24 @@ class TestSteamTagsEnrichment:
 
         response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
 
-        assert response.json()["enriched_tags"] is False
+        assert response.json()["tags_status"] == "skipped"
         mock_enrich.assert_not_called()
 
     @patch("services.game_features.enrich_game_features")
-    def test_a_failed_attempt_that_left_steam_tags_null_is_not_reported_as_enriched(
+    def test_a_failed_attempt_that_left_steam_tags_null_is_reported_as_no_match(
         self, mock_enrich, client, test_user, db_session
     ):
         """
         enrich_game_features stamps [] on a genuine "nothing found" outcome
         — steam_tags staying None means it raised or otherwise didn't run to
-        completion, which must not be reported as a success.
+        completion, which must not be reported the same as a real success.
         """
         game = _make_game(db_session, steam_tags=None)
         mock_enrich.side_effect = lambda g, db, **kwargs: None  # leaves steam_tags as None
 
         response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
 
-        assert response.json()["enriched_tags"] is False
+        assert response.json()["tags_status"] == "no_match"
 
     @patch("services.game_features.enrich_game_features")
     def test_does_not_run_on_the_event_loop(self, mock_enrich, client, test_user, db_session):
@@ -372,7 +410,7 @@ class TestPartialFailureIsolation:
 
         data = response.json()
         assert response.status_code == 200
-        assert data["enriched_steam"] is False  # timed out, not crashed
+        assert data["steam_appid_status"] == "rate_limited"  # timed out, not crashed
         # IGDB enrichment step still ran despite the appid backfill's timeout
         mock_igdb_enrich.assert_called_once()
 
@@ -386,7 +424,7 @@ class TestPartialFailureIsolation:
         response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
 
         assert response.status_code == 200
-        assert response.json()["enriched_steam"] is False
+        assert response.json()["steam_appid_status"] == "error"
 
 
 class TestEnrichCooldown:
