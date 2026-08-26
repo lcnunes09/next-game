@@ -14,7 +14,7 @@ import {
   getDatasetStats, getModelStatus, pullLibraryReviews, cancelPullLibrary, getPullStatus,
   expandDataset, getExpandStatus, searchDataset, getDatasetExportUrl,
   triggerEmbed, getEmbedStatus, type EmbedStatus,
-  getHltbEnrichmentStatus, triggerHltbEnrichment, cancelHltbEnrichment, type HltbEnrichmentStatus,
+  getHltbEnrichmentStatus, cancelHltbEnrichment, type HltbEnrichmentStatus,
   getRecheckUnmatchedStatus, triggerRecheckUnmatched, cancelRecheckUnmatched, type RecheckUnmatchedStatus,
 } from "@/lib/api"
 import type {
@@ -31,18 +31,20 @@ import type { SessionData } from "@/lib/session"
 //
 // Two backend passes share this UI because they share one thing that matters
 // to a user watching this screen: the same rate-limited HowLongToBeat budget
-// (see HLTB_BUCKET_LOCK_KEY server-side). "New games" processes games never
-// checked before; "Retry failed" re-attempts games that were checked and
-// came up empty (across IGDB, HLTB, and Steam appid together) — a fix or an
-// upstream site change only helps a game once it's asked again, and nothing
-// does that on its own. Only one pass can hold the shared bucket at a time,
-// so this section shows ONE status line and ONE Stop button for whichever
-// is actually active, instead of two separately-clickable, easy-to-confuse
-// progress bars.
-function CatalogEnrichmentSection() {
+// (see HLTB_BUCKET_LOCK_KEY server-side). New games — never checked before —
+// are handled entirely by the hourly schedule (celery_app.py's beat_schedule)
+// with no manual trigger: a click couldn't get a specific game done sooner
+// (that's the on-demand path in catalog.py, via the INTERACTIVE lane) or
+// raise the shared rate limit, so it would only change *when* the next batch
+// runs, not what it does. "Retry failed" re-attempts games that were checked
+// and came up empty (across IGDB, HLTB, and Steam appid together) — a fix or
+// an upstream site change only helps a game once it's asked again, and
+// nothing does that on its own, so it stays manually triggered. Only one
+// pass can hold the shared bucket at a time, so this section shows ONE
+// status line and ONE Stop button for whichever is actually active.
+function CatalogEnrichmentSection({ datasetStats }: { datasetStats: DatasetStats | null }) {
   const [hltbStatus, setHltbStatus] = useState<HltbEnrichmentStatus | null>(null)
   const [recheckStatus, setRecheckStatus] = useState<RecheckUnmatchedStatus | null>(null)
-  const [loadingNew, setLoadingNew] = useState(false)
   const [loadingRetry, setLoadingRetry] = useState(false)
   const [manualMatchOpen, setManualMatchOpen] = useState(false)
 
@@ -73,13 +75,6 @@ function CatalogEnrichmentSection() {
     return () => clearInterval(id)
   }, [])
 
-  async function handleStartNew() {
-    setLoadingNew(true)
-    const res = await triggerHltbEnrichment().catch(() => null)
-    if (res) setHltbStatus(await getHltbEnrichmentStatus().catch(() => null))
-    setLoadingNew(false)
-  }
-
   async function handleStartRetry() {
     setLoadingRetry(true)
     const res = await triggerRecheckUnmatched().catch(() => null)
@@ -101,6 +96,31 @@ function CatalogEnrichmentSection() {
 
   return (
     <div className="space-y-4">
+      {/* HLTB coverage across the whole catalog, from the hourly schedule,
+          Retry failed, or someone opening a game — whichever last touched it. */}
+      {datasetStats && (
+        <div>
+          <p className="text-xs text-text-muted">
+            HLTB coverage:{" "}
+            <span className="text-cyan-400 font-medium">
+              {datasetStats.hltb_with_data.toLocaleString()}/{datasetStats.total_catalog_games.toLocaleString()}
+            </span>{" "}
+            games ({((datasetStats.hltb_with_data / datasetStats.total_catalog_games) * 100).toFixed(1)}%)
+          </p>
+          <div className="mt-1.5 h-1 w-full rounded-full bg-bg-elevated overflow-hidden">
+            <div
+              className="h-full bg-cyan-500 rounded-full transition-all duration-700"
+              style={{ width: `${((datasetStats.hltb_with_data / datasetStats.total_catalog_games) * 100).toFixed(1)}%` }}
+            />
+          </div>
+          {hltbStatus?.last_checked_at && (
+            <p className="text-xs text-text-muted/70 mt-1">
+              Last checked {formatLocalDate(hltbStatus.last_checked_at)}.
+            </p>
+          )}
+        </div>
+      )}
+
       {/* One status line for whichever pass is actually active */}
       {(anyRunning || hltbStatus?.blocked_by) && (
         <div className="space-y-1.5">
@@ -118,35 +138,6 @@ function CatalogEnrichmentSection() {
         </div>
       )}
 
-      {/* New games */}
-      <div className="flex items-start justify-between gap-4 py-3 border-b border-bg-border">
-        <div className="flex-1 min-w-0">
-          <p className="font-medium text-text-primary text-sm">New games</p>
-          <p className="text-xs text-text-muted mt-0.5">
-            {hltbStatus
-              ? hltbStatus.total_unenriched > 0
-                ? <>{hltbStatus.total_unenriched.toLocaleString()} games have never been checked for HowLongToBeat data.</>
-                : "All games have been checked for HowLongToBeat data at least once."
-              : "Loading…"}
-          </p>
-          <p className="text-xs text-text-muted/70 mt-0.5">
-            Runs automatically every hour (:30 past) on its own — the button just runs an extra
-            pass right now instead of waiting for the next one.{" "}
-            {hltbStatus?.last_checked_at
-              ? <>Last checked {formatLocalDate(hltbStatus.last_checked_at)}.</>
-              : hltbStatus && "Nothing checked yet."}
-          </p>
-        </div>
-        <Button
-          size="sm"
-          onClick={handleStartNew}
-          disabled={loadingNew || anyRunning || !hltbStatus || hltbStatus.total_unenriched === 0}
-          className="shrink-0"
-        >
-          Check New Games
-        </Button>
-      </div>
-
       {/* Retry failed */}
       <div className="flex items-start justify-between gap-4 py-3">
         <div className="flex-1 min-w-0">
@@ -160,7 +151,7 @@ function CatalogEnrichmentSection() {
               : "Loading…"}
           </p>
           <p className="text-xs text-text-muted/70 mt-0.5">
-            Manual only — unlike New games, nothing retries these on a schedule.
+            Manual only — nothing retries these on a schedule.
           </p>
           {recheckStatus && recheckStatus.igdb_no_match > 0 && (
             <button
@@ -722,26 +713,9 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
             (1 HowLongToBeat lookup every 2 seconds)</strong> to stay safe with the external sites;
             safe to run in the background while using the app.
           </p>
-          {datasetStats && (
-            <div className="mt-2">
-              <p className="text-xs text-text-muted">
-                HLTB coverage:{" "}
-                <span className="text-cyan-400 font-medium">
-                  {datasetStats.hltb_with_data.toLocaleString()}/{datasetStats.total_catalog_games.toLocaleString()}
-                </span>{" "}
-                games ({((datasetStats.hltb_with_data / datasetStats.total_catalog_games) * 100).toFixed(1)}%)
-              </p>
-              <div className="mt-1.5 h-1 w-full rounded-full bg-bg-elevated overflow-hidden">
-                <div
-                  className="h-full bg-cyan-500 rounded-full transition-all duration-700"
-                  style={{ width: `${((datasetStats.hltb_with_data / datasetStats.total_catalog_games) * 100).toFixed(1)}%` }}
-                />
-              </div>
-            </div>
-          )}
         </div>
 
-        <CatalogEnrichmentSection />
+        <CatalogEnrichmentSection datasetStats={datasetStats} />
       </section>
 
       {/* Export */}

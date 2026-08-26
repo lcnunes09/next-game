@@ -380,9 +380,6 @@ export interface HltbEnrichmentStatus {
 export const getHltbEnrichmentStatus = (): Promise<HltbEnrichmentStatus> =>
   apiFetch("/api/dataset/hltb-enrichment-status")
 
-export const triggerHltbEnrichment = (): Promise<{ status: string }> =>
-  apiFetch("/api/dataset/enrich-hltb", { method: "POST" })
-
 export const cancelHltbEnrichment = (): Promise<{ status: string }> =>
   apiFetch("/api/dataset/cancel-hltb-enrichment", { method: "POST" })
 

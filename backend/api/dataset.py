@@ -549,21 +549,16 @@ async def model_status():
 
 
 # ── HLTB Enrichment ──────────────────────────────────────────────────────────
-
-@router.post("/enrich-hltb")
-def trigger_hltb_enrichment(background_tasks: BackgroundTasks, batch_size: int = Query(100, le=500)):
-    """
-    Manually trigger HLTB enrichment task. Processes games in batches with rate limiting.
-    Default batch: 100 games (takes ~3-4 minutes with 2s delay between games).
-    """
-    try:
-        from tasks.sync_tasks import enrich_hltb_task
-        enrich_hltb_task.delay(batch_size=batch_size)
-        return {"status": "queued", "message": f"HLTB enrichment queued (batch size: {batch_size})"}
-    except Exception as e:
-        logger.warning("Failed to queue HLTB enrichment: %s", e)
-        raise HTTPException(status_code=503, detail="Could not queue enrichment. Is Celery running?")
-
+#
+# No manual "start" endpoint on purpose: enrich_hltb_task already runs hourly
+# on its own (see celery_app.py's beat_schedule), always at the same
+# rate-limited pace regardless of who queues it — a manual trigger couldn't
+# get a specific game done sooner (that's what the on-demand path in
+# catalog.py's enrich_catalog_game is for, via the INTERACTIVE lane) or
+# raise the overall throughput (still capped at the same shared bucket), so
+# it would only ever change *when* the next scheduled batch happens, not
+# what it does. Still cancellable below, since the scheduled run itself can
+# be mid-flight when a user wants it stopped.
 
 @router.post("/cancel-hltb-enrichment")
 def cancel_hltb_enrichment():

@@ -13,7 +13,7 @@ Tests all endpoints:
 - POST /embed
 - GET /embed-status
 - GET /model-status
-- POST /enrich-hltb
+- POST /cancel-hltb-enrichment
 - GET /hltb-enrichment-status
 """
 import os
@@ -738,42 +738,6 @@ class TestModelStatus:
             data = response.json()
             assert data["status"] == "unreachable"
             assert "error" in data
-
-
-@pytest.mark.asyncio
-class TestHLTBEnrichment:
-    async def test_triggers_hltb_enrichment_task(self, client: AsyncClient):
-        mock_task = MagicMock()
-        mock_task.delay = MagicMock()
-        
-        with patch("tasks.sync_tasks.enrich_hltb_task", mock_task):
-            response = await client.post("/api/dataset/enrich-hltb?batch_size=50")
-            assert response.status_code == 200
-            data = response.json()
-            assert data["status"] == "queued"
-            assert "batch size: 50" in data["message"]
-            mock_task.delay.assert_called_once_with(batch_size=50)
-
-    async def test_uses_default_batch_size(self, client: AsyncClient):
-        mock_task = MagicMock()
-        mock_task.delay = MagicMock()
-        
-        with patch("tasks.sync_tasks.enrich_hltb_task", mock_task):
-            response = await client.post("/api/dataset/enrich-hltb")
-            assert response.status_code == 200
-            mock_task.delay.assert_called_once_with(batch_size=100)
-
-    async def test_rejects_batch_size_above_500(self, client: AsyncClient):
-        response = await client.post("/api/dataset/enrich-hltb?batch_size=600")
-        assert response.status_code == 422
-
-    async def test_returns_503_when_celery_unavailable(self, client: AsyncClient):
-        mock_task = MagicMock()
-        mock_task.delay.side_effect = Exception("Celery not running")
-        with patch("tasks.sync_tasks.enrich_hltb_task", mock_task):
-            response = await client.post("/api/dataset/enrich-hltb")
-            assert response.status_code == 503
-            assert "celery" in response.json()["detail"].lower()
 
 
 @pytest.mark.asyncio

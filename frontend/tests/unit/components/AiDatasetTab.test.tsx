@@ -30,7 +30,6 @@ vi.mock("@/lib/api", () => ({
   triggerEmbed: vi.fn(),
   getEmbedStatus: vi.fn().mockResolvedValue({ status: "idle" }),
   getHltbEnrichmentStatus: vi.fn(),
-  triggerHltbEnrichment: vi.fn(),
   cancelHltbEnrichment: vi.fn(),
   getRecheckUnmatchedStatus: vi.fn(),
   triggerRecheckUnmatched: vi.fn(),
@@ -79,9 +78,8 @@ describe("AiDatasetTab — Catalog Enrichment", () => {
     ;(api.getUnmatchedIgdbGames as ReturnType<typeof vi.fn>).mockResolvedValue({ games: [], total: 0 })
   })
 
-  it("shows both rows' counts when idle, with no status banner or Stop button", async () => {
-    const { getHltbEnrichmentStatus, getRecheckUnmatchedStatus } = await import("@/lib/api")
-    ;(getHltbEnrichmentStatus as ReturnType<typeof vi.fn>).mockResolvedValue(idleHltb({ total_unenriched: 7 }))
+  it("shows the recheck row's counts when idle, with no status banner or Stop button", async () => {
+    const { getRecheckUnmatchedStatus } = await import("@/lib/api")
     ;(getRecheckUnmatchedStatus as ReturnType<typeof vi.fn>).mockResolvedValue(
       idleRecheck({ igdb_no_match: 3, hltb_no_match: 2, total: 5 })
     )
@@ -92,42 +90,44 @@ describe("AiDatasetTab — Catalog Enrichment", () => {
     // only matches within one node) can't see the full sentence — assert
     // against the combined textContent instead.
     await waitFor(() => {
-      expect(container.textContent).toMatch(/7 games have never been checked/)
+      expect(container.textContent).toMatch(/3 with no IGDB match/)
     })
-    expect(container.textContent).toMatch(/3 with no IGDB match/)
     expect(container.textContent).toMatch(/2 with no HLTB data/)
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument()
   })
 
-  it("shows 'nothing to do' text and disables both buttons when both queues are empty", async () => {
-    render(<AiDatasetTab session={{ steamId: "1", name: "Test", avatar: "" }} />)
-
-    // The buttons are ALSO disabled during the initial load (before status
-    // arrives, `!hltbStatus`/`!recheckStatus` alone disables them) — wait on
-    // the actual loaded content, not the ambiguous disabled state, or this
-    // can pass before the real "nothing to do" text ever renders.
-    await waitFor(() => {
-      expect(screen.getByText(/All games have been checked/)).toBeInTheDocument()
+  it("shows the HLTB coverage progress bar and last-checked time from datasetStats + hltbStatus", async () => {
+    const { getDatasetStats, getHltbEnrichmentStatus } = await import("@/lib/api")
+    ;(getDatasetStats as ReturnType<typeof vi.fn>).mockResolvedValue({
+      games_covered: 0, total_reviews: 0, training_pairs: 0, positive_reviews: 0,
+      hltb_with_data: 2748, total_catalog_games: 10262, hltb_enriched_games: 0,
+      library_reviews: 0, expanded_reviews: 0, library_covered: 0, library_games: 0,
     })
-    expect(screen.getByText(/Nothing to retry/)).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Check New Games" })).toBeDisabled()
-    expect(screen.getByRole("button", { name: "Retry Failed" })).toBeDisabled()
+    ;(getHltbEnrichmentStatus as ReturnType<typeof vi.fn>).mockResolvedValue(
+      idleHltb({ last_checked_at: "2026-08-26T19:33:00Z" })
+    )
+
+    const { container } = render(<AiDatasetTab session={{ steamId: "1", name: "Test", avatar: "" }} />)
+
+    await waitFor(() => {
+      expect(container.textContent).toMatch(/2,748\/10,262/)
+    })
+    expect(container.textContent).toMatch(/Last checked/)
+    // No "Check New Games" affordance anywhere — that pass is schedule-only.
+    expect(screen.queryByRole("button", { name: "Check New Games" })).not.toBeInTheDocument()
   })
 
-  it("clicking Check New Games triggers HLTB enrichment", async () => {
-    const { getHltbEnrichmentStatus, triggerHltbEnrichment } = await import("@/lib/api")
-    ;(getHltbEnrichmentStatus as ReturnType<typeof vi.fn>).mockResolvedValue(idleHltb({ total_unenriched: 3 }))
-    ;(triggerHltbEnrichment as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "queued" })
-
+  it("shows 'nothing to do' text and disables the button when the retry queue is empty", async () => {
     render(<AiDatasetTab session={{ steamId: "1", name: "Test", avatar: "" }} />)
 
-    const btn = await screen.findByRole("button", { name: "Check New Games" })
-    await waitFor(() => expect(btn).not.toBeDisabled())
-    await userEvent.click(btn)
-
+    // The button is ALSO disabled during the initial load (before status
+    // arrives, `!recheckStatus` alone disables it) — wait on the actual
+    // loaded content, not the ambiguous disabled state, or this can pass
+    // before the real "nothing to do" text ever renders.
     await waitFor(() => {
-      expect(triggerHltbEnrichment).toHaveBeenCalled()
+      expect(screen.getByText(/Nothing to retry/)).toBeInTheDocument()
     })
+    expect(screen.getByRole("button", { name: "Retry Failed" })).toBeDisabled()
   })
 
   it("clicking Retry Failed triggers the recheck task", async () => {
@@ -146,7 +146,7 @@ describe("AiDatasetTab — Catalog Enrichment", () => {
     })
   })
 
-  it("while HLTB enrichment is running, Retry Failed is also disabled — not independently clickable", async () => {
+  it("while HLTB enrichment (the automatic hourly pass) is running, Retry Failed is disabled too — not independently clickable", async () => {
     const { getHltbEnrichmentStatus, getRecheckUnmatchedStatus } = await import("@/lib/api")
     ;(getHltbEnrichmentStatus as ReturnType<typeof vi.fn>).mockResolvedValue({
       status: "running", done: 3, total: 10, task_id: "abc", total_unenriched: 100,
@@ -158,23 +158,6 @@ describe("AiDatasetTab — Catalog Enrichment", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Retry Failed" })).toBeDisabled()
     })
-    expect(screen.getByRole("button", { name: "Check New Games" })).toBeDisabled()
-  })
-
-  it("while Recheck is running, Check New Games is also disabled", async () => {
-    const { getHltbEnrichmentStatus, getRecheckUnmatchedStatus } = await import("@/lib/api")
-    ;(getHltbEnrichmentStatus as ReturnType<typeof vi.fn>).mockResolvedValue(idleHltb({ total_unenriched: 100 }))
-    ;(getRecheckUnmatchedStatus as ReturnType<typeof vi.fn>).mockResolvedValue({
-      status: "running", done: 2, batch_total: 5, task_id: "abc",
-      igdb_no_match: 3, hltb_no_match: 2, appid_no_match: 0, total: 5,
-    })
-
-    render(<AiDatasetTab session={{ steamId: "1", name: "Test", avatar: "" }} />)
-
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Check New Games" })).toBeDisabled()
-    })
-    expect(screen.getByRole("button", { name: "Retry Failed" })).toBeDisabled()
   })
 
   it("shows one combined status line and progress bar while Recheck is running", async () => {
