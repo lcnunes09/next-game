@@ -368,6 +368,13 @@ export interface HltbEnrichmentStatus {
   // HowLongToBeat rate-limit bucket instead — this task will pick up once
   // that releases it.
   blocked_by?: string
+  // Most recent hltb_enriched_at across the whole catalog, from ANY source
+  // (this task, the hourly schedule that runs it, Recheck Unmatched's
+  // retry pass, or someone opening a game) — null if nothing has ever
+  // been checked. The one signal that proves background work is
+  // happening between runs, when there's otherwise nothing "in progress"
+  // to show.
+  last_checked_at?: string | null
 }
 
 export const getHltbEnrichmentStatus = (): Promise<HltbEnrichmentStatus> =>

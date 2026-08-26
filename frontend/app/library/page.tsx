@@ -15,6 +15,7 @@ import { getLibrary, getStats, triggerSync, getSyncStatus, recalculateStatuses, 
 import { getSession } from "@/lib/session"
 import { loadVisibleStatuses } from "@/lib/statuses"
 import { availablePlatforms, platformsOf } from "@/lib/platforms"
+import { formatLocalDate } from "@/lib/utils"
 
 const DEFAULT_FILTERS: FilterState = {
   search: "",
@@ -99,18 +100,6 @@ function usePriorityVirtualRowCount(
     return () => window.removeEventListener("resize", update)
   }, [scrollMargin, gridReady, rowCount])
   return n
-}
-
-function formatLocalDate(iso: string): string {
-  // The backend returns naive UTC strings (no tz suffix). Appending "Z" tells
-  // JavaScript to treat the value as UTC so toLocale* converts to local time correctly.
-  const utc = iso.endsWith("Z") || /[+-]\d{2}:\d{2}$/.test(iso) ? iso : iso + "Z"
-  const d = new Date(utc)
-  return (
-    d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) +
-    " · " +
-    d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
-  )
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────

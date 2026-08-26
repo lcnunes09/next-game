@@ -582,11 +582,21 @@ def hltb_enrichment_status(db: Session = Depends(get_db)):
     """
     Return HLTB enrichment progress: total unenriched, currently processing, and task ID.
     Uses Redis to track real-time progress from the Celery task.
+
+    Always includes `last_checked_at` — the most recent hltb_enriched_at
+    across the whole catalog, from ANY source (this task, the hourly Beat
+    schedule that runs it, Recheck Unmatched's retry pass, or someone
+    opening a game). Between runs there is deliberately nothing "in
+    progress" to show — enrich_hltb_task only runs manually or once an hour
+    (:30 past) — so this is the one signal that proves background work is
+    actually happening rather than the whole system having gone silent.
     """
     from services.redis_client import safe_redis_from_url
 
     # Get total unenriched count
     total_unenriched = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).count()
+    last_checked_at = db.query(func.max(Game.hltb_enriched_at)).scalar()
+    last_checked_at_iso = last_checked_at.isoformat() if last_checked_at else None
 
     # Check Redis for active task progress
     try:
@@ -604,6 +614,7 @@ def hltb_enrichment_status(db: Session = Depends(get_db)):
                     "total": int(batch_total),
                     "task_id": task_id,
                     "total_unenriched": total_unenriched,
+                    "last_checked_at": last_checked_at_iso,
                 }
         # Not running here, but the shared HLTB bucket might be held by
         # Recheck Unmatched's own HLTB phase instead — worth surfacing so
@@ -616,6 +627,7 @@ def hltb_enrichment_status(db: Session = Depends(get_db)):
                 "message": f"{total_unenriched} games need HLTB enrichment. Waiting — "
                            f"Recheck Unmatched Games is currently using the HowLongToBeat rate limit.",
                 "blocked_by": bucket_holder.decode(),
+                "last_checked_at": last_checked_at_iso,
             }
     except Exception:
         pass
@@ -625,13 +637,15 @@ def hltb_enrichment_status(db: Session = Depends(get_db)):
         return {
             "status": "idle",
             "total_unenriched": total_unenriched,
-            "message": f"{total_unenriched} games need HLTB enrichment. Click 'Enrich HLTB' to start."
+            "message": f"{total_unenriched} games need HLTB enrichment. Click 'Enrich HLTB' to start.",
+            "last_checked_at": last_checked_at_iso,
         }
     else:
         return {
             "status": "complete",
             "total_unenriched": 0,
-            "message": "All games have HLTB data."
+            "message": "All games have HLTB data.",
+            "last_checked_at": last_checked_at_iso,
         }
 
 

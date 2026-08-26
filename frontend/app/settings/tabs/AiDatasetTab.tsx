@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
 import { UnmatchedIgdbModal } from "@/components/UnmatchedIgdbModal"
-import { cn } from "@/lib/utils"
+import { cn, formatLocalDate } from "@/lib/utils"
 import {
   getDatasetStats, getModelStatus, pullLibraryReviews, cancelPullLibrary, getPullStatus,
   expandDataset, getExpandStatus, searchDataset, getDatasetExportUrl,
@@ -129,6 +129,12 @@ function CatalogEnrichmentSection() {
                 : "All games have been checked for HowLongToBeat data at least once."
               : "Loading…"}
           </p>
+          <p className="text-xs text-text-muted/70 mt-0.5">
+            Runs automatically every hour (:30 past), whether or not you click the button.{" "}
+            {hltbStatus?.last_checked_at
+              ? <>Last checked {formatLocalDate(hltbStatus.last_checked_at)}.</>
+              : hltbStatus && "Nothing checked yet."}
+          </p>
         </div>
         <Button
           size="sm"
@@ -151,6 +157,9 @@ function CatalogEnrichmentSection() {
                   {recheckStatus.appid_no_match > 0 && ` · ${recheckStatus.appid_no_match} with no Steam listing`}.</>
                 : "Nothing to retry — every game has matched or been asked recently."
               : "Loading…"}
+          </p>
+          <p className="text-xs text-text-muted/70 mt-0.5">
+            Manual only — unlike New games, nothing retries these on a schedule.
           </p>
           {recheckStatus && recheckStatus.igdb_no_match > 0 && (
             <button

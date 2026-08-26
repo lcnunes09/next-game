@@ -865,6 +865,34 @@ class TestHLTBEnrichmentStatus:
         assert "Recheck Unmatched" in data["message"]
         assert data["blocked_by"] == "recheck_unmatched_task:abc123"
 
+    async def test_last_checked_at_is_null_when_nothing_has_ever_been_checked(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        make_game(db, steam_appid=570, hltb_enriched_at=None)
+
+        response = await client.get("/api/dataset/hltb-enrichment-status")
+        assert response.json()["last_checked_at"] is None
+
+    async def test_last_checked_at_reflects_the_most_recent_check_from_any_source(self, client: AsyncClient, db: Session):
+        """
+        Regression test for a real user question: between runs there is
+        nothing "in progress" to show (enrich_hltb_task only runs manually
+        or once an hour) — this is the one signal proving background work
+        actually happened, so it must reflect the MOST RECENT check across
+        every game, not just the last-triggered task's own games.
+        """
+        from tests.conftest import make_game
+
+        older = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        newer = datetime(2026, 1, 2, tzinfo=timezone.utc)
+        make_game(db, steam_appid=570, name="Older", hltb_enriched_at=older)
+        make_game(db, steam_appid=730, name="Newer", hltb_enriched_at=newer)
+        make_game(db, steam_appid=999, name="Never checked", hltb_enriched_at=None)
+
+        response = await client.get("/api/dataset/hltb-enrichment-status")
+        data = response.json()
+        assert data["last_checked_at"].startswith("2026-01-02")
+
 
 @pytest.mark.asyncio
 class TestRecheckUnmatched:
