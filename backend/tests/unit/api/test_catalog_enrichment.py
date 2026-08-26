@@ -509,3 +509,82 @@ def test_enrich_requires_authentication(client, test_user, db_session):
     response = client.post(f"/api/catalog/enrich/{game.id}")
 
     assert response.status_code == 401
+
+
+class TestRecheckHltb:
+    """
+    POST /api/catalog/recheck-hltb/{game_id} — the manual escape hatch for
+    a game already marked hltb_enriched_at but showing no times, since that
+    state can mean either "genuinely nothing on HLTB" or "a past search
+    failure got recorded as a genuine miss" (see fetch_hltb_times's
+    docstring). Unlike POST /enrich, this always calls through regardless
+    of hltb_enriched_at already being set.
+    """
+
+    @patch("api.hltb.enrich_game_hltb")
+    def test_forces_a_fresh_lookup_even_though_already_checked(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        game = _make_game(
+            db_session, hltb_main=None, hltb_extra=None, hltb_completionist=None
+        )  # hltb_enriched_at already set — the exact "not found" state
+
+        async def fake(g, db, **kwargs):
+            g.hltb_main = 12.0
+            g.hltb_enriched_at = datetime.now(timezone.utc)
+            db.commit()
+            return True
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/recheck-hltb/{game.id}", headers=_AUTH)
+
+        data = response.json()
+        assert data["status"] == "matched"
+        assert data["game"]["hltb_main"] == 12.0
+        mock_enrich.assert_called_once()
+        _, kwargs = mock_enrich.call_args
+        assert kwargs["lane"] is Lane.INTERACTIVE
+
+    @patch("api.hltb.enrich_game_hltb")
+    def test_reports_no_match_when_still_genuinely_nothing(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        game = _make_game(
+            db_session, hltb_main=None, hltb_extra=None, hltb_completionist=None
+        )
+
+        async def fake(g, db, **kwargs):
+            g.hltb_enriched_at = datetime.now(timezone.utc)
+            db.commit()
+            return False
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/recheck-hltb/{game.id}", headers=_AUTH)
+
+        assert response.json()["status"] == "no_match"
+
+    @patch("api.hltb.enrich_game_hltb")
+    def test_a_rate_limit_timeout_is_reported_not_raised(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        game = _make_game(db_session)
+        mock_enrich.side_effect = RateLimitTimeout("no budget")
+
+        response = client.post(f"/api/catalog/recheck-hltb/{game.id}", headers=_AUTH)
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "rate_limited"
+
+    def test_recheck_nonexistent_game(self, client, test_user):
+        response = client.post("/api/catalog/recheck-hltb/99999", headers=_AUTH)
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "not_found"
+        assert data["game_id"] == 99999
+
+    def test_recheck_requires_authentication(self, client, test_user, db_session):
+        game = _make_game(db_session)
+        response = client.post(f"/api/catalog/recheck-hltb/{game.id}")
+
+        assert response.status_code == 401

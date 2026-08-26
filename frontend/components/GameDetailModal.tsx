@@ -10,7 +10,7 @@ import { Progress } from "@/components/ui/progress"
 import { cn, formatPlaytime, formatHltb, formatRating, genreColors } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
 import type { UserGame, GameStatus } from "@/types"
-import { updateUserGame } from "@/lib/api"
+import { updateUserGame, recheckHltb } from "@/lib/api"
 import { toast } from "sonner"
 
 interface GameDetailModalProps {
@@ -26,6 +26,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const isLibraryGame = !!userGame
   
   const [saving, setSaving] = useState(false)
+  const [recheckingHltb, setRecheckingHltb] = useState(false)
   const [localStatus, setLocalStatus] = useState<GameStatus>(userGame?.status ?? "backlog")
   const [statusLocked, setStatusLocked] = useState(userGame?.status_locked ?? false)
   const [localRating, setLocalRating] = useState(userGame?.personal_rating ?? 0)
@@ -121,6 +122,34 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   // only ever fires once, right when a fresh check happens.
   const hltbNotFound =
     !!game.hltb_enriched_at && !game.hltb_main && !game.hltb_extra && !game.hltb_completionist
+
+  // Manual escape hatch for hltbNotFound: forces a fresh lookup even though
+  // hltb_enriched_at is already set, unlike the on-demand effect above,
+  // which only fires when a field is still empty. A past search failure
+  // could have been wrongly recorded as a genuine miss, or HLTB could have
+  // added the game since the last check — either way, the user decides
+  // when it's worth asking again rather than this retrying on its own.
+  const handleRecheckHltb = async () => {
+    if (recheckingHltb) return
+    const gameId = game.id
+    const gameName = game.name
+    setRecheckingHltb(true)
+    try {
+      const result = await recheckHltb(gameId)
+      setGame(prev => (prev && prev.id === gameId) ? { ...prev, ...result.game } : prev)
+      if (result.status === "matched") {
+        toast.success(`Found HowLongToBeat times for "${gameName}"`)
+      } else if (result.status === "no_match") {
+        toast(`Still nothing on HowLongToBeat for "${gameName}"`)
+      } else if (result.status === "rate_limited") {
+        toast.error("HowLongToBeat is busy right now — try again in a moment.")
+      }
+    } catch {
+      toast.error(`Couldn't recheck "${gameName}" on HowLongToBeat`)
+    } finally {
+      setRecheckingHltb(false)
+    }
+  }
 
   function handleStatusClick(value: GameStatus) {
     setLocalStatus(value)
@@ -253,7 +282,18 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             <StatBox icon={Star} label="IGDB" value={game.igdb_rating ? formatRating(game.igdb_rating) : "—"} color="yellow" />
           </div>
           {hltbNotFound && (
-            <p className="-mt-2 mb-4 text-xs text-text-muted">Not found on HowLongToBeat.</p>
+            <p className="-mt-2 mb-4 text-xs text-text-muted flex items-center gap-1.5">
+              Not found on HowLongToBeat.
+              <button
+                type="button"
+                onClick={handleRecheckHltb}
+                disabled={recheckingHltb}
+                className="inline-flex items-center gap-1 text-cyan-400 hover:text-cyan-300 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <RotateCcw className={cn("h-3 w-3", recheckingHltb && "animate-spin")} />
+                {recheckingHltb ? "Rechecking…" : "Recheck"}
+              </button>
+            </p>
           )}
 
           {/* Achievements - Library only */}

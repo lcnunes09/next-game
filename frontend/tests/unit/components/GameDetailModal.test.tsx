@@ -36,6 +36,7 @@ vi.mock("@/lib/api", () => ({
   // enrichment effect (unrelated to Save/Hide) — mocked so it resolves
   // quietly instead of an unhandled rejection when tests use that case.
   apiFetch: vi.fn().mockResolvedValue({}),
+  recheckHltb: vi.fn(),
 }))
 
 function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
@@ -639,6 +640,102 @@ describe("GameDetailModal", () => {
       )
 
       expect(screen.queryByText(/not found on howlongtobeat/i)).not.toBeInTheDocument()
+    })
+  })
+
+  describe("Recheck HLTB link", () => {
+    function makeStuckGame(overrides: Partial<UserGame> = {}) {
+      return makeUserGame({
+        game: {
+          ...makeUserGame().game,
+          igdb_enriched_at: "2026-01-01T00:00:00Z",
+          hltb_enriched_at: "2026-01-01T00:00:00Z",
+          hltb_main: null,
+          hltb_extra: null,
+          hltb_completionist: null,
+          steam_tags: [],
+        },
+        ...overrides,
+      })
+    }
+
+    it("shows a Recheck link next to the not-found message", () => {
+      renderModal(makeStuckGame())
+      expect(screen.getByRole("button", { name: /recheck/i })).toBeInTheDocument()
+    })
+
+    it("does not show a Recheck link when HLTB has not been checked yet", () => {
+      renderModal(
+        makeUserGame({
+          game: { ...makeUserGame().game, hltb_enriched_at: null, steam_tags: [] },
+        })
+      )
+      expect(screen.queryByRole("button", { name: /recheck/i })).not.toBeInTheDocument()
+    })
+
+    it("clicking Recheck calls recheckHltb with the game id and updates the stat boxes on success", async () => {
+      const { recheckHltb } = await import("@/lib/api")
+      ;(recheckHltb as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "matched",
+        game_id: 1,
+        game: { ...makeStuckGame().game, hltb_main: 12.5 },
+      })
+
+      renderModal(makeStuckGame())
+      await userEvent.click(screen.getByRole("button", { name: /recheck/i }))
+
+      await waitFor(() => {
+        expect(recheckHltb).toHaveBeenCalledWith(1)
+        expect(screen.queryByText(/not found on howlongtobeat/i)).not.toBeInTheDocument()
+      })
+    })
+
+    it("shows a success toast when a recheck finds times", async () => {
+      const { recheckHltb } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(recheckHltb as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "matched",
+        game_id: 1,
+        game: { ...makeStuckGame().game, hltb_main: 12.5 },
+      })
+
+      renderModal(makeStuckGame({ game: { ...makeStuckGame().game, name: "Stray" } }))
+      await userEvent.click(screen.getByRole("button", { name: /recheck/i }))
+
+      await waitFor(() => {
+        expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("Stray"))
+      })
+    })
+
+    it("keeps the not-found message and informs the user when a recheck still finds nothing", async () => {
+      const { recheckHltb } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(recheckHltb as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "no_match",
+        game_id: 1,
+        game: { ...makeStuckGame().game },
+      })
+
+      renderModal(makeStuckGame())
+      await userEvent.click(screen.getByRole("button", { name: /recheck/i }))
+
+      await waitFor(() => {
+        expect(toast).toHaveBeenCalledWith(expect.stringContaining("Still nothing"))
+        expect(screen.getByText(/not found on howlongtobeat/i)).toBeInTheDocument()
+      })
+    })
+
+    it("shows an error toast when the recheck request itself fails", async () => {
+      const { recheckHltb } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(recheckHltb as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("network error"))
+
+      renderModal(makeStuckGame())
+      await userEvent.click(screen.getByRole("button", { name: /recheck/i }))
+
+      await waitFor(() => {
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't recheck"))
+      })
     })
   })
 })

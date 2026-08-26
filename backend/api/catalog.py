@@ -314,3 +314,37 @@ async def enrich_catalog_game(
         "steam_appid": game.steam_appid,
         "game": GameRead.model_validate(game).model_dump(mode="json"),
     }
+
+
+@router.post("/recheck-hltb/{game_id}")
+async def recheck_hltb(
+    game_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """
+    Force a fresh HowLongToBeat lookup for one game, ignoring whatever
+    `hltb_enriched_at` already says. The manual escape hatch for "Not found
+    on HowLongToBeat" in the game modal — a past search failure could have
+    been wrongly recorded as a genuine miss (see fetch_hltb_times's history),
+    or HLTB could simply have added the game since the last check. Interactive
+    lane: a human is waiting on this one result, same priority as opening the
+    game in the first place.
+    """
+    game = db.query(Game).filter(Game.id == game_id).first()
+    if not game:
+        return {"status": "not_found", "game_id": game_id}
+
+    from api.hltb import enrich_game_hltb
+    try:
+        matched = await enrich_game_hltb(game, db, lane=Lane.INTERACTIVE, timeout=15.0)
+        hltb_status = "matched" if matched else "no_match"
+    except RateLimitTimeout:
+        hltb_status = "rate_limited"
+
+    db.refresh(game)
+    return {
+        "status": hltb_status,
+        "game_id": game_id,
+        "game": GameRead.model_validate(game).model_dump(mode="json"),
+    }

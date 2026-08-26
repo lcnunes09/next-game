@@ -467,6 +467,10 @@ export const enrichCatalogGame = (gameId: number): Promise<{ status: string; gam
   return apiFetch(`/api/catalog/enrich/${gameId}`, { method: "POST" })
 }
 
+export const recheckHltb = (gameId: number): Promise<{ status: string; game_id: number; game: Game }> => {
+  return apiFetch(`/api/catalog/recheck-hltb/${gameId}`, { method: "POST" })
+}
+
 // ── Profile & Reviews (Phase 1) ───────────────────────────────────────────────
 
 export interface UserProfile {
