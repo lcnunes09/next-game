@@ -146,10 +146,10 @@ class TestFetchHltbTimes:
         false_prefix.similarity = 0.5
         false_prefix.game_name = "Doomsday"
         # Explicit, not left as an unconfigured MagicMock attribute: an
-        # unconfigured mock's `> 0` comparison raises TypeError, which the
-        # broad except in fetch_hltb_times swallows into the same {} this
-        # test asserts — that would make the test pass even if the
-        # boundary check were broken and let "Doom"/"Doomsday" through.
+        # unconfigured mock's `> 0` comparison raises TypeError, which would
+        # make this test fail with an unrelated error instead of cleanly
+        # asserting whether the boundary check itself let "Doom"/"Doomsday"
+        # through.
         false_prefix.main_story = 10.0
         false_prefix.main_extra = None
         false_prefix.completionist = None
@@ -175,9 +175,7 @@ class TestFetchHltbTimes:
         weak_prefix = MagicMock()
         weak_prefix.similarity = 0.1
         weak_prefix.game_name = "Ever: A Sprawling 200-Hour Epic Unrelated to the Query"
-        # Explicit for the same reason as the "Doom"/"Doomsday" test above —
-        # an unconfigured mock's `> 0` raises, which would mask a broken
-        # confidence check behind the same {} this test expects.
+        # Explicit for the same reason as the "Doom"/"Doomsday" test above.
         weak_prefix.main_story = 200.0
         weak_prefix.main_extra = None
         weak_prefix.completionist = None
@@ -235,3 +233,32 @@ class TestFetchHltbTimes:
         assert result["hltb_main"] == 20.0
         assert result["hltb_extra"] == 35.0
         assert result["hltb_completionist"] == 50.0
+
+    async def test_a_search_failure_propagates_instead_of_being_swallowed(self):
+        """
+        Regression test for a real production case: "007 First Light" was
+        stamped hltb_enriched_at with no data from one failed search, then
+        found real hours on the very next attempt with nothing else
+        changed — a network hiccup or scraper break must not be recorded
+        the same way as "HLTB genuinely has nothing for this game", or
+        nothing ever retries it.
+        """
+        from api.hltb import fetch_hltb_times
+
+        with patch("howlongtobeatpy.HowLongToBeat", side_effect=RuntimeError("connection reset")):
+            with pytest.raises(RuntimeError):
+                await fetch_hltb_times("007 First Light")
+
+
+@pytest.mark.asyncio
+class TestEnrichGameHltb:
+    async def test_a_search_failure_leaves_the_game_unstamped_for_a_future_retry(self, db):
+        from api.hltb import enrich_game_hltb
+
+        game = make_game(db, steam_appid=402, name="007 First Light", hltb_enriched_at=None)
+
+        with patch("api.hltb.fetch_hltb_times", new=AsyncMock(side_effect=RuntimeError("scraper broke"))):
+            with pytest.raises(RuntimeError):
+                await enrich_game_hltb(game, db)
+
+        assert game.hltb_enriched_at is None

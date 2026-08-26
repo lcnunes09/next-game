@@ -45,32 +45,52 @@ def _is_boundary_prefix_match(name_a: str, name_b: str) -> bool:
 async def fetch_hltb_times(
     game_name: str, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
 ) -> dict:
-    """Search HLTB by name, return main/extra/completionist hours or None."""
+    """
+    Search HLTB by name, return main/extra/completionist hours, or {} when
+    HLTB was searched successfully but has nothing confident enough.
+
+    Deliberately does not catch exceptions from the search itself (a network
+    timeout, a scraper break when HLTB changes their page format — the exact
+    failure mode that made howlongtobeatpy 1.0.22 return nothing for every
+    game, see requirements.txt). Those mean the search never actually
+    happened, a different fact from "HLTB has nothing for this game" — the
+    caller must not record them the same way. Confirmed live: "007 First
+    Light" was stamped as checked with no data from one failed run, then
+    returned real hours (16h main) on the very next attempt with nothing
+    else changed — the swallowed failure had been permanently recorded as a
+    confirmed absence, with nothing left to ever retry it.
+    """
     await acquire_async(settings.redis_url, "hltb", lane=lane, timeout=timeout)
-    try:
-        from howlongtobeatpy import HowLongToBeat
-        results = await HowLongToBeat().async_search(game_name)
-        if not results:
-            return {}
-        best = max(results, key=lambda r: r.similarity)
-        confident = best.similarity >= 0.7 or (
-            best.similarity >= _HLTB_PREFIX_MIN_SIMILARITY
-            and _is_boundary_prefix_match(game_name, best.game_name)
-        )
-        if not confident:
-            return {}
-        return {
-            "hltb_main": best.main_story if best.main_story and best.main_story > 0 else None,
-            "hltb_extra": best.main_extra if best.main_extra and best.main_extra > 0 else None,
-            "hltb_completionist": best.completionist if best.completionist and best.completionist > 0 else None,
-        }
-    except Exception:
+    from howlongtobeatpy import HowLongToBeat
+    results = await HowLongToBeat().async_search(game_name)
+    if not results:
         return {}
+    best = max(results, key=lambda r: r.similarity)
+    confident = best.similarity >= 0.7 or (
+        best.similarity >= _HLTB_PREFIX_MIN_SIMILARITY
+        and _is_boundary_prefix_match(game_name, best.game_name)
+    )
+    if not confident:
+        return {}
+    return {
+        "hltb_main": best.main_story if best.main_story and best.main_story > 0 else None,
+        "hltb_extra": best.main_extra if best.main_extra and best.main_extra > 0 else None,
+        "hltb_completionist": best.completionist if best.completionist and best.completionist > 0 else None,
+    }
 
 
 async def enrich_game_hltb(
     game: Game, db: Session, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
 ) -> bool:
+    """
+    Fetch HLTB data for a game and save it. Returns True when matched.
+
+    `hltb_enriched_at` is only stamped once `fetch_hltb_times` returns —
+    success or a genuine "nothing confident enough" both reach here, but a
+    raised exception does not, so this game's `hltb_enriched_at` stays null
+    and the next batch run or on-demand open retries it, instead of
+    permanently recording a search failure as "HLTB checked, no data".
+    """
     times = await fetch_hltb_times(game.name, lane=lane, timeout=timeout)
     if times:
         game.hltb_main = times.get("hltb_main")
