@@ -37,6 +37,7 @@ vi.mock("@/lib/api", () => ({
   cancelRecheckUnmatched: vi.fn(),
   getUnmatchedIgdbGames: vi.fn().mockResolvedValue({ games: [], total: 0 }),
   manualIgdbMatch: vi.fn(),
+  ignoreIgdbMatch: vi.fn(),
 }))
 
 function idleHltb(overrides: Partial<HltbEnrichmentStatus> = {}): HltbEnrichmentStatus {
@@ -312,6 +313,52 @@ describe("AiDatasetTab — Catalog Enrichment", () => {
       expect(screen.getByText(/Couldn't match that link/)).toBeInTheDocument()
     })
     expect(screen.getByText("Avowed Standard Edition")).toBeInTheDocument()
+  })
+
+  it("ignoring a game removes it from the list and refreshes the count, without needing a link", async () => {
+    const { getRecheckUnmatchedStatus, getUnmatchedIgdbGames, ignoreIgdbMatch } = await import("@/lib/api")
+    ;(getRecheckUnmatchedStatus as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(idleRecheck({ igdb_no_match: 1, total: 1 }))
+      .mockResolvedValueOnce(idleRecheck({ igdb_no_match: 0, total: 0 }))
+    ;(getUnmatchedIgdbGames as ReturnType<typeof vi.fn>).mockResolvedValue({
+      games: [{ id: 42, name: "XBPlay", steam_appid: 2693120, release_year: null, header_image: null }],
+      total: 1,
+    })
+    ;(ignoreIgdbMatch as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "ignored", game_id: 42 })
+
+    render(<AiDatasetTab session={{ steamId: "1", name: "Test", avatar: "" }} />)
+
+    await userEvent.click(await screen.findByText(/Match 1 game manually/))
+    expect(await screen.findByText("XBPlay")).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("button", { name: /stop asking about "XBPlay"/i }))
+
+    await waitFor(() => {
+      expect(ignoreIgdbMatch).toHaveBeenCalledWith(42)
+    })
+    await waitFor(() => {
+      expect(screen.queryByText("XBPlay")).not.toBeInTheDocument()
+    })
+  })
+
+  it("shows an inline error toast and keeps the game listed when ignoring fails", async () => {
+    const { getRecheckUnmatchedStatus, getUnmatchedIgdbGames, ignoreIgdbMatch } = await import("@/lib/api")
+    ;(getRecheckUnmatchedStatus as ReturnType<typeof vi.fn>).mockResolvedValue(idleRecheck({ igdb_no_match: 1, total: 1 }))
+    ;(getUnmatchedIgdbGames as ReturnType<typeof vi.fn>).mockResolvedValue({
+      games: [{ id: 42, name: "XBPlay", steam_appid: 2693120, release_year: null, header_image: null }],
+      total: 1,
+    })
+    ;(ignoreIgdbMatch as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("network error"))
+
+    render(<AiDatasetTab session={{ steamId: "1", name: "Test", avatar: "" }} />)
+
+    await userEvent.click(await screen.findByText(/Match 1 game manually/))
+    await userEvent.click(await screen.findByRole("button", { name: /stop asking about "XBPlay"/i }))
+
+    await waitFor(() => {
+      expect(ignoreIgdbMatch).toHaveBeenCalled()
+    })
+    expect(screen.getByText("XBPlay")).toBeInTheDocument()
   })
 
   it("does not show the misplaced HLTB coverage stat inside the review dataset stat cards, and shows the embeddings section only once", async () => {

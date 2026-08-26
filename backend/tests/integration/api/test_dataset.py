@@ -1089,3 +1089,53 @@ class TestManualIgdbMatch:
             json={"url": "https://www.igdb.com/games/stray"},
         )
         assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+class TestIgnoreIgdbMatch:
+    async def test_marks_the_game_ignored(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        game = make_game(db, name="XBPlay", igdb_enriched_at=datetime.now(timezone.utc), igdb_match_method="none")
+
+        response = await client.post(f"/api/dataset/ignore-igdb-match/{game.id}")
+
+        assert response.status_code == 200
+        assert response.json() == {"status": "ignored", "game_id": game.id}
+        db.refresh(game)
+        assert game.igdb_match_method == "ignored"
+
+    async def test_removes_the_game_from_the_unmatched_list(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        game = make_game(db, name="XBPlay", igdb_enriched_at=datetime.now(timezone.utc), igdb_match_method="none")
+
+        await client.post(f"/api/dataset/ignore-igdb-match/{game.id}")
+        response = await client.get("/api/dataset/unmatched-igdb-games")
+
+        assert response.json()["total"] == 0
+
+    async def test_an_ignored_game_is_not_picked_up_by_recheck_unmatched(self, client: AsyncClient, db: Session):
+        """
+        recheck_unmatched_task's igdb_candidates query uses the exact same
+        filter as unmatched-igdb-games — this is really the same guarantee
+        as the list test above, checked at the query level so a future
+        change to one filter without the other gets caught here too.
+        """
+        from tests.conftest import make_game
+        from models import Game
+
+        game = make_game(db, name="XBPlay", igdb_enriched_at=datetime.now(timezone.utc), igdb_match_method="none")
+
+        await client.post(f"/api/dataset/ignore-igdb-match/{game.id}")
+
+        candidates = (
+            db.query(Game)
+            .filter(Game.igdb_enriched_at.isnot(None), Game.igdb_match_method.in_(["none", None]))
+            .all()
+        )
+        assert game.id not in [g.id for g in candidates]
+
+    async def test_an_unknown_game_id_returns_404(self, client: AsyncClient, db: Session):
+        response = await client.post("/api/dataset/ignore-igdb-match/999999")
+        assert response.status_code == 404

@@ -777,3 +777,24 @@ async def manual_igdb_match(game_id: int, url: str = Body(..., embed=True), db: 
     except RateLimitTimeout:
         raise HTTPException(status_code=503, detail="IGDB is busy right now — try again in a moment.")
     return {"game": GameRead.model_validate(game).model_dump(mode="json")}
+
+
+@router.post("/ignore-igdb-match/{game_id}")
+def ignore_igdb_match(game_id: int, db: Session = Depends(get_db)):
+    """
+    Permanently dismiss a game from the manual-match backlog — for things
+    that genuinely will never be on IGDB (a launcher/companion app synced
+    from Steam as if it were a game, a mod, a demo IGDB doesn't index
+    separately). "ignored" is deliberately a distinct value from "none":
+    both are excluded from `unmatched_igdb_games`/`igdb_no_match`/
+    `recheck_unmatched_task`'s candidates (all three only ever select
+    "none"/NULL), but recheck_unmatched_task resets "none" back to NULL to
+    retry it — it never touches "ignored", so this game is never re-queued
+    the way a genuine "checked, came up empty" game is.
+    """
+    game = db.query(Game).filter(Game.id == game_id).first()
+    if not game:
+        raise HTTPException(status_code=404, detail="Game not found")
+    game.igdb_match_method = "ignored"
+    db.commit()
+    return {"status": "ignored", "game_id": game_id}

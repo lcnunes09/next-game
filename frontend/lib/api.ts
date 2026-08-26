@@ -419,6 +419,9 @@ export const manualIgdbMatch = (gameId: number, url: string): Promise<{ game: Ga
     body: JSON.stringify({ url }),
   })
 
+export const ignoreIgdbMatch = (gameId: number): Promise<{ status: string; game_id: number }> =>
+  apiFetch(`/api/dataset/ignore-igdb-match/${gameId}`, { method: "POST" })
+
 // ── Master Database ───────────────────────────────────────────────────────────
 
 export interface MasterDbProgress {
