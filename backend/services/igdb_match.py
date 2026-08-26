@@ -104,9 +104,26 @@ def normalise(name: str) -> str:
     return " ".join((stripped or text).split())
 
 
+#: Curly quotes and en/em dashes a storefront uses that break a fuzzy title
+#: search the same all-or-nothing way the symbols below do — confirmed live
+#: for HowLongToBeat (the other consumer of this function): "... Elusive Age
+#: – Definitive Edition" (en dash) finds 0 results, while the same string
+#: with a plain hyphen finds a confident match. Mapped to their ASCII
+#: equivalents rather than stripped, since the punctuation is still
+#: meaningful to a human reader — the search engine just can't parse the
+#: Unicode form.
+_UNICODE_PUNCTUATION = (
+    ("–", "-"), ("—", "-"),  # en dash, em dash
+    ("‘", "'"), ("’", "'"),  # curly single quotes
+    ("“", '"'), ("”", '"'),  # curly double quotes
+    ("…", "..."),  # ellipsis
+)
+
+
 def search_term(name: str) -> str:
     """
-    A name IGDB's search will accept.
+    A name a fuzzy title search — IGDB, and HowLongToBeat via
+    api/hltb.py — will accept.
 
     Trademark symbols make the query return *nothing at all* rather than
     failing — "LEGO® Star Wars™: The Skywalker Saga" finds 0 candidates while
@@ -120,8 +137,18 @@ def search_term(name: str) -> str:
     IGDB's search never got the chance to find the real game at all.
     Punctuation IGDB does tolerate is kept, because its search is fuzzy and
     the extra words help.
+
+    A noise phrase or platform suffix stripped from here can leave a
+    dangling separator behind ("Call of Duty: Black Ops 6 - Cross-Gen
+    Bundle" -> "... 6 -") — left in on purpose: IGDB's search tolerates it
+    fine (see the tests below), and HLTB's caller trims it separately
+    because HLTB's does not (see api/hltb.py's own trim, and its docstring
+    for why: a trailing dash biased HLTB's fuzzy ranking toward an unrelated
+    DLC listing over the actual base game).
     """
     text = name or ""
+    for unicode_char, ascii_char in _UNICODE_PUNCTUATION:
+        text = text.replace(unicode_char, ascii_char)
     for symbol in ("™", "®", "©", "℠"):
         text = text.replace(symbol, " ")
     text = text.replace('"', " ").replace("\\", " ")

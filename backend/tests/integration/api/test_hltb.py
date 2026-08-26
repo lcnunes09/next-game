@@ -249,9 +249,9 @@ class TestFetchHltbTimes:
         mock_cls = MagicMock(return_value=mock_instance)
 
         with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
-            await fetch_hltb_times("Elusive Age – Definitive Edition")
+            await fetch_hltb_times("Slay the Princess – The Pristine Cut")
 
-        mock_instance.async_search.assert_awaited_once_with("Elusive Age - Definitive Edition")
+        mock_instance.async_search.assert_awaited_once_with("Slay the Princess - The Pristine Cut")
 
     async def test_normalizes_curly_quotes_before_searching(self):
         from unittest.mock import MagicMock
@@ -265,6 +265,48 @@ class TestFetchHltbTimes:
             await fetch_hltb_times("Assassin’s Creed Chronicles")
 
         mock_instance.async_search.assert_awaited_once_with("Assassin's Creed Chronicles")
+
+    async def test_strips_a_trademark_symbol_that_returns_nothing(self):
+        """
+        Regression test for a real user report: "Dragon Age™ Inquisition"
+        found 0 results verbatim (confirmed live), the same all-or-nothing
+        failure trademark symbols cause for IGDB — HLTB now reuses IGDB's
+        search_term() rather than needing this discovered and fixed one
+        symbol/game at a time.
+        """
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(return_value=[])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            await fetch_hltb_times("Dragon Age™ Inquisition")
+
+        mock_instance.async_search.assert_awaited_once_with("Dragon Age Inquisition")
+
+    async def test_trims_a_dangling_separator_that_edition_noise_leaves_behind(self):
+        """
+        search_term() strips "Gold Edition" but deliberately leaves the
+        dash in front of it ("... Black Flag -") — IGDB's search tolerates
+        that fine. HLTB's does not: confirmed live, that trailing dash won
+        a wrong match (a DLC listing that also carries a "- <something>"
+        suffix) over the correct base game, while trimming it off matched
+        the base game correctly. A wrong match is worse than no match, so
+        this trim is load-bearing, not cosmetic.
+        """
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(return_value=[])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            await fetch_hltb_times("Assassin's Creed IV Black Flag - Gold Edition")
+
+        mock_instance.async_search.assert_awaited_once_with("Assassin's Creed IV Black Flag")
 
     async def test_a_search_failure_propagates_instead_of_being_swallowed(self):
         """

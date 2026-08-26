@@ -2,6 +2,8 @@
 HowLongToBeat integration.
 Uses howlongtobeatpy scraper library — cache aggressively, no official API.
 """
+import re
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from datetime import datetime, timezone
@@ -9,6 +11,7 @@ from datetime import datetime, timezone
 from database import get_db
 from models import Game
 from config import get_settings
+from services import igdb_match
 from services.rate_limiter import acquire_async, Lane, RateLimitTimeout
 
 router = APIRouter()
@@ -24,29 +27,31 @@ settings = get_settings()
 _HLTB_PREFIX_MIN_SIMILARITY = 0.4
 _HLTB_PREFIX_MIN_LENGTH = 4
 
-#: Curly quotes and en/em dashes make HLTB's search return *zero* candidates
-#: rather than just ranking poorly — the same failure mode trademark symbols
-#: caused for IGDB (see services/igdb_match.py's search_term()). Steam
-#: routinely uses these in storefront names: confirmed live, "DRAGON QUEST XI
-#: S: Echoes of an Elusive Age – Definitive Edition" (en dash) finds 0
-#: results, while the same string with a plain hyphen finds a 0.86-similarity
-#: match. Mapped to their plain-ASCII equivalents rather than stripped, since
-#: the dash/quote is still meaningful punctuation for a human reader — HLTB's
-#: search just can't parse the Unicode form.
-_UNICODE_PUNCTUATION = (
-    ("–", "-"), ("—", "-"),  # en dash, em dash
-    ("‘", "'"), ("’", "'"),  # curly single quotes
-    ("“", '"'), ("”", '"'),  # curly double quotes
-    ("…", "..."),  # ellipsis
-)
+def _hltb_search_term(name: str) -> str:
+    """
+    A name HLTB's search will accept.
 
+    Reuses services.igdb_match.search_term() — the storefront noise it
+    strips (trademark symbols, edition/bundle suffixes, bracketed asides,
+    Unicode dashes/quotes) breaks HLTB's search the exact same all-or-
+    nothing way it breaks IGDB's. Confirmed live: "Dragon Age™ Inquisition"
+    (trademark symbol) and "DRAGON QUEST XI S: Echoes of an Elusive Age –
+    Definitive Edition" (en dash) both found 0 results verbatim, and a
+    confident match once cleaned.
 
-def _hltb_search_name(name: str) -> str:
-    """A name HLTB's search will accept — see _UNICODE_PUNCTUATION above."""
-    text = name or ""
-    for unicode_char, ascii_char in _UNICODE_PUNCTUATION:
-        text = text.replace(unicode_char, ascii_char)
-    return text
+    One further trim search_term() itself deliberately does NOT do: a noise
+    phrase stripped from mid-name can leave a dangling separator behind
+    ("Assassin's Creed IV Black Flag - Gold Edition" -> "... Black Flag -"),
+    which IGDB's search tolerates fine (two of search_term()'s own tests
+    assert the dash survives) but HLTB's does not — confirmed live, that
+    trailing "-" won a wrong match ("... Black Flag - Aveline DLC", a 0.73h
+    DLC listing) over the correct base game, while trimming it off matched
+    the base game instead (23.4h, 0.98 similarity). A wrong match is worse
+    than no match: it silently attaches another game's completion times.
+    """
+    text = igdb_match.search_term(name)
+    trimmed = re.sub(r"[\s:,.!?;-]+$", "", text).strip()
+    return trimmed or text
 
 
 def _is_boundary_prefix_match(name_a: str, name_b: str) -> bool:
@@ -86,7 +91,7 @@ async def fetch_hltb_times(
     """
     await acquire_async(settings.redis_url, "hltb", lane=lane, timeout=timeout)
     from howlongtobeatpy import HowLongToBeat
-    search_name = _hltb_search_name(game_name)
+    search_name = _hltb_search_term(game_name)
     results = await HowLongToBeat().async_search(search_name)
     if not results:
         return {}
