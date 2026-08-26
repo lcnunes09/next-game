@@ -130,7 +130,8 @@ function CatalogEnrichmentSection() {
               : "Loading…"}
           </p>
           <p className="text-xs text-text-muted/70 mt-0.5">
-            Runs automatically every hour (:30 past), whether or not you click the button.{" "}
+            Runs automatically every hour (:30 past) on its own — the button just runs an extra
+            pass right now instead of waiting for the next one.{" "}
             {hltbStatus?.last_checked_at
               ? <>Last checked {formatLocalDate(hltbStatus.last_checked_at)}.</>
               : hltbStatus && "Nothing checked yet."}
@@ -722,13 +723,21 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
             safe to run in the background while using the app.
           </p>
           {datasetStats && (
-            <p className="text-xs text-text-muted mt-2">
-              HLTB coverage:{" "}
-              <span className="text-cyan-400 font-medium">
-                {datasetStats.hltb_with_data.toLocaleString()}/{datasetStats.total_catalog_games.toLocaleString()}
-              </span>{" "}
-              games ({((datasetStats.hltb_with_data / datasetStats.total_catalog_games) * 100).toFixed(1)}%)
-            </p>
+            <div className="mt-2">
+              <p className="text-xs text-text-muted">
+                HLTB coverage:{" "}
+                <span className="text-cyan-400 font-medium">
+                  {datasetStats.hltb_with_data.toLocaleString()}/{datasetStats.total_catalog_games.toLocaleString()}
+                </span>{" "}
+                games ({((datasetStats.hltb_with_data / datasetStats.total_catalog_games) * 100).toFixed(1)}%)
+              </p>
+              <div className="mt-1.5 h-1 w-full rounded-full bg-bg-elevated overflow-hidden">
+                <div
+                  className="h-full bg-cyan-500 rounded-full transition-all duration-700"
+                  style={{ width: `${((datasetStats.hltb_with_data / datasetStats.total_catalog_games) * 100).toFixed(1)}%` }}
+                />
+              </div>
+            </div>
           )}
         </div>
 
