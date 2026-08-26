@@ -12,11 +12,11 @@ from services.igdb_catalog import (
 
 
 class TestExtractSteamAppid:
-    def test_returns_steam_uid_when_category_1(self):
-        assert _extract_steam_appid({"external_games": [{"uid": "12345", "category": 1}]}) == 12345
+    def test_returns_steam_uid_when_external_game_source_is_1(self):
+        assert _extract_steam_appid({"external_games": [{"uid": "12345", "external_game_source": 1}]}) == 12345
 
     def test_returns_none_when_no_steam(self):
-        assert _extract_steam_appid({"external_games": [{"uid": "99", "category": 2}]}) is None
+        assert _extract_steam_appid({"external_games": [{"uid": "99", "external_game_source": 2}]}) is None
 
     def test_returns_none_when_empty_external_games(self):
         assert _extract_steam_appid({"external_games": []}) is None
@@ -25,8 +25,8 @@ class TestExtractSteamAppid:
     def test_first_steam_wins(self):
         assert _extract_steam_appid({
             "external_games": [
-                {"uid": "111", "category": 2},
-                {"uid": "222", "category": 1},
+                {"uid": "111", "external_game_source": 2},
+                {"uid": "222", "external_game_source": 1},
             ]
         }) == 222
 
@@ -56,7 +56,7 @@ class TestParseCatalogGame:
             "rating_count": 10000,
             "aggregated_rating": 92.0,
             "first_release_date": 1645689600,
-            "external_games": [{"uid": "1245620", "category": 1}],
+            "external_games": [{"uid": "1245620", "external_game_source": 1}],
         }
         out = _parse_catalog_game(igdb)
         assert out["igdb_id"] == 200

@@ -777,6 +777,24 @@ class TestHLTBEnrichment:
 
 
 @pytest.mark.asyncio
+class TestCancelHltbEnrichment:
+    async def test_sets_the_cancel_flag(self, client: AsyncClient):
+        mock_redis = MagicMock()
+        with patch("services.redis_client.safe_redis_from_url", return_value=mock_redis):
+            response = await client.post("/api/dataset/cancel-hltb-enrichment")
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "cancelling"
+        mock_redis.set.assert_called_once_with("hltb_enrichment_cancel", "1", ex=3600)
+
+    async def test_does_not_error_when_redis_is_unreachable(self, client: AsyncClient):
+        with patch("services.redis_client.safe_redis_from_url", return_value=None):
+            response = await client.post("/api/dataset/cancel-hltb-enrichment")
+
+        assert response.status_code == 200
+
+
+@pytest.mark.asyncio
 class TestHLTBEnrichmentStatus:
     async def test_returns_idle_when_no_unenriched_games(self, client: AsyncClient, db: Session):
         from tests.conftest import make_game
@@ -821,3 +839,253 @@ class TestHLTBEnrichmentStatus:
             assert data["done"] == 25
             assert data["total"] == 50
             assert data["task_id"] == "task-id-123"
+
+    async def test_reports_when_blocked_by_the_shared_hltb_bucket(self, client: AsyncClient, db: Session):
+        """
+        Regression test for a real reported bug: the routine HLTB task and
+        Recheck Unmatched's own HLTB phase draw from the identical
+        rate-limited bucket. When Recheck holds it, this status must say
+        so rather than silently sitting at "idle" with no explanation.
+        """
+        from tests.conftest import make_game
+
+        make_game(db, steam_appid=570, hltb_enriched_at=None)
+
+        mock_redis = MagicMock()
+        mock_redis.get.side_effect = lambda key: (
+            b"recheck_unmatched_task:abc123" if key == "hltb_bucket_active" else None
+        )
+
+        with patch("services.redis_client.safe_redis_from_url", return_value=mock_redis):
+            response = await client.get("/api/dataset/hltb-enrichment-status")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "idle"
+        assert "Recheck Unmatched" in data["message"]
+        assert data["blocked_by"] == "recheck_unmatched_task:abc123"
+
+
+@pytest.mark.asyncio
+class TestRecheckUnmatched:
+    async def test_triggers_recheck_task(self, client: AsyncClient):
+        mock_task = MagicMock()
+        mock_task.delay = MagicMock()
+
+        with patch("tasks.sync_tasks.recheck_unmatched_task", mock_task):
+            response = await client.post("/api/dataset/recheck-unmatched?batch_size=50")
+            assert response.status_code == 200
+            data = response.json()
+            assert data["status"] == "queued"
+            mock_task.delay.assert_called_once_with(batch_size=50)
+
+    async def test_returns_503_when_celery_unavailable(self, client: AsyncClient):
+        mock_task = MagicMock()
+        mock_task.delay.side_effect = Exception("Celery not running")
+        with patch("tasks.sync_tasks.recheck_unmatched_task", mock_task):
+            response = await client.post("/api/dataset/recheck-unmatched")
+            assert response.status_code == 503
+
+    async def test_does_not_queue_a_second_run_while_one_is_in_progress(self, client: AsyncClient):
+        """
+        Regression test for a real production case: two runs queued a
+        couple seconds apart raced on the same Redis progress key — the
+        second finished almost immediately (having lost the race for the
+        shared HLTB bucket lock) and its cleanup deleted the key the FIRST,
+        still-working run was actively updating, making the UI report
+        "idle" with stale counts even though real work was still
+        happening. Refusing to even queue a second run here is the cheap
+        first line of defense; the task itself (RECHECK_UNMATCHED_LOCK_KEY)
+        is the actual guard against the race.
+        """
+        mock_task = MagicMock()
+        mock_redis = MagicMock()
+        mock_redis.get.return_value = b"some-task-id"
+
+        with patch("tasks.sync_tasks.recheck_unmatched_task", mock_task), \
+             patch("services.redis_client.safe_redis_from_url", return_value=mock_redis):
+            response = await client.post("/api/dataset/recheck-unmatched")
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "already_running"
+        mock_task.delay.assert_not_called()
+
+
+@pytest.mark.asyncio
+class TestCancelRecheckUnmatched:
+    async def test_sets_the_cancel_flag(self, client: AsyncClient):
+        mock_redis = MagicMock()
+        with patch("services.redis_client.safe_redis_from_url", return_value=mock_redis):
+            response = await client.post("/api/dataset/cancel-recheck-unmatched")
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "cancelling"
+        mock_redis.set.assert_called_once_with("recheck_unmatched_cancel", "1", ex=3600)
+
+    async def test_does_not_error_when_redis_is_unreachable(self, client: AsyncClient):
+        with patch("services.redis_client.safe_redis_from_url", return_value=None):
+            response = await client.post("/api/dataset/cancel-recheck-unmatched")
+
+        assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+class TestRecheckUnmatchedStatus:
+    async def test_complete_when_nothing_needs_rechecking(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        make_game(db, steam_appid=570, igdb_enriched_at=datetime.now(timezone.utc), igdb_match_method="steam_appid")
+
+        response = await client.get("/api/dataset/recheck-unmatched-status")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "complete"
+        assert data["total"] == 0
+
+    async def test_counts_igdb_no_match_games(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        make_game(db, steam_appid=570, igdb_enriched_at=datetime.now(timezone.utc), igdb_match_method="none")
+
+        response = await client.get("/api/dataset/recheck-unmatched-status")
+        data = response.json()
+        assert data["status"] == "idle"
+        assert data["igdb_no_match"] == 1
+        assert data["total"] == 1
+
+    async def test_counts_hltb_no_match_games(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        make_game(
+            db, steam_appid=570, hltb_enriched_at=datetime.now(timezone.utc),
+            hltb_main=None, hltb_extra=None, hltb_completionist=None,
+        )
+
+        response = await client.get("/api/dataset/recheck-unmatched-status")
+        data = response.json()
+        assert data["hltb_no_match"] == 1
+
+    async def test_a_game_with_real_hltb_data_does_not_count_as_no_match(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        make_game(db, steam_appid=570, hltb_enriched_at=datetime.now(timezone.utc), hltb_main=12.5)
+
+        response = await client.get("/api/dataset/recheck-unmatched-status")
+        data = response.json()
+        assert data["hltb_no_match"] == 0
+
+    async def test_counts_appid_no_match_games(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        make_game(
+            db, steam_appid=None, igdb_id=12345,
+            steam_appid_checked_at=datetime.now(timezone.utc),
+        )
+
+        response = await client.get("/api/dataset/recheck-unmatched-status")
+        data = response.json()
+        assert data["appid_no_match"] == 1
+
+    async def test_returns_running_status_from_redis(self, client: AsyncClient, db: Session):
+        mock_redis = MagicMock()
+        mock_redis.get.return_value = b"3:10:task-id-456"
+
+        with patch("services.redis_client.safe_redis_from_url", return_value=mock_redis):
+            response = await client.get("/api/dataset/recheck-unmatched-status")
+            assert response.status_code == 200
+            data = response.json()
+            assert data["status"] == "running"
+            assert data["done"] == 3
+            assert data["batch_total"] == 10
+            assert data["task_id"] == "task-id-456"
+
+
+@pytest.mark.asyncio
+class TestUnmatchedIgdbGames:
+    """Source list for the manual-match modal — the same games counted by
+    `igdb_no_match` in recheck-unmatched-status, this time as actual rows."""
+
+    async def test_lists_games_with_no_igdb_match(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        make_game(db, steam_appid=None, name="Avowed Standard Edition",
+                  igdb_enriched_at=datetime.now(timezone.utc), igdb_match_method="none")
+
+        response = await client.get("/api/dataset/unmatched-igdb-games")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total"] == 1
+        assert data["games"][0]["name"] == "Avowed Standard Edition"
+
+    async def test_a_matched_game_is_not_listed(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        make_game(db, steam_appid=570, name="Dota 2",
+                  igdb_enriched_at=datetime.now(timezone.utc), igdb_match_method="steam_appid")
+
+        response = await client.get("/api/dataset/unmatched-igdb-games")
+        data = response.json()
+        assert data["total"] == 0
+
+    async def test_a_game_never_checked_is_not_listed(self, client: AsyncClient, db: Session):
+        """igdb_enriched_at is None: never actually attempted, not "attempted
+        and failed" — a different case, already covered by the automatic
+        batch task, not the manual-match backlog."""
+        from tests.conftest import make_game
+
+        make_game(db, steam_appid=570, name="Never Enriched", igdb_enriched_at=None)
+
+        response = await client.get("/api/dataset/unmatched-igdb-games")
+        data = response.json()
+        assert data["total"] == 0
+
+
+@pytest.mark.asyncio
+class TestManualIgdbMatch:
+    async def test_a_valid_link_matches_the_game(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        game = make_game(db, steam_appid=None, name="Some Xbox Listing",
+                          igdb_enriched_at=datetime.now(timezone.utc), igdb_match_method="none")
+        mock_data = {"id": 110248, "name": "Stray", "genres": [{"name": "Adventure"}]}
+
+        with patch("api.igdb.fetch_igdb_game_by_slug", return_value=mock_data):
+            response = await client.post(
+                f"/api/dataset/manual-igdb-match/{game.id}",
+                json={"url": "https://www.igdb.com/games/stray"},
+            )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["game"]["igdb_id"] == 110248
+        assert data["game"]["genres"] == ["Adventure"]
+
+    async def test_an_invalid_url_returns_400(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        game = make_game(db, name="Some Game", igdb_enriched_at=datetime.now(timezone.utc))
+
+        response = await client.post(
+            f"/api/dataset/manual-igdb-match/{game.id}",
+            json={"url": "https://store.steampowered.com/app/1332010"},
+        )
+        assert response.status_code == 400
+
+    async def test_a_slug_with_no_igdb_match_returns_400(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        game = make_game(db, name="Some Game", igdb_enriched_at=datetime.now(timezone.utc))
+
+        with patch("api.igdb.fetch_igdb_game_by_slug", return_value=None):
+            response = await client.post(
+                f"/api/dataset/manual-igdb-match/{game.id}",
+                json={"url": "https://www.igdb.com/games/not-a-real-slug"},
+            )
+        assert response.status_code == 400
+
+    async def test_an_unknown_game_id_returns_404(self, client: AsyncClient, db: Session):
+        response = await client.post(
+            "/api/dataset/manual-igdb-match/999999",
+            json={"url": "https://www.igdb.com/games/stray"},
+        )
+        assert response.status_code == 404

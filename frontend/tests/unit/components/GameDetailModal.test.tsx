@@ -395,4 +395,250 @@ describe("GameDetailModal", () => {
     renderModal(makeUserGame(), false)
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
   })
+
+  describe("background enrichment trigger", () => {
+    it("fires when igdb_enriched_at is null even though steam_appid is already set", async () => {
+      const { apiFetch } = await import("@/lib/api")
+      // makeUserGame()'s default already has steam_appid: 570 and
+      // igdb_enriched_at: null — the exact case that was broken before:
+      // the old guard only checked steam_appid and never asked for anything else.
+      renderModal(makeUserGame())
+
+      await waitFor(() => {
+        expect(apiFetch).toHaveBeenCalledWith("/api/catalog/enrich/1", { method: "POST" })
+      })
+    })
+
+    it("does not fire once all four signals are already populated", async () => {
+      const { apiFetch } = await import("@/lib/api")
+      renderModal(
+        makeUserGame({
+          game: {
+            ...makeUserGame().game,
+            steam_appid: 570,
+            igdb_enriched_at: "2026-01-01T00:00:00Z",
+            hltb_enriched_at: "2026-01-01T00:00:00Z",
+            steam_tags: ["Souls-like"],
+          },
+        })
+      )
+
+      // Give any effect a chance to run before asserting it didn't.
+      await new Promise((r) => setTimeout(r, 0))
+      expect(apiFetch).not.toHaveBeenCalled()
+    })
+
+    it("does not fire when steam_tags is an empty array (checked, found nothing)", async () => {
+      const { apiFetch } = await import("@/lib/api")
+      renderModal(
+        makeUserGame({
+          game: {
+            ...makeUserGame().game,
+            steam_appid: 570,
+            igdb_enriched_at: "2026-01-01T00:00:00Z",
+            hltb_enriched_at: "2026-01-01T00:00:00Z",
+            steam_tags: [],
+          },
+        })
+      )
+
+      await new Promise((r) => setTimeout(r, 0))
+      expect(apiFetch).not.toHaveBeenCalled()
+    })
+
+    it("merges the whole returned game into state, not just steam_appid", async () => {
+      const { apiFetch } = await import("@/lib/api")
+      ;(apiFetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+        game: {
+          ...makeUserGame().game,
+          igdb_enriched_at: "2026-01-01T00:00:00Z",
+          hltb_enriched_at: "2026-01-01T00:00:00Z",
+          steam_tags: ["Souls-like", "Difficult"],
+        },
+      })
+
+      renderModal(makeUserGame())
+
+      await waitFor(() => {
+        expect(screen.getByText("Souls-like")).toBeInTheDocument()
+      })
+    })
+
+    it("does not fire when only steam_appid is missing and everything else is populated", async () => {
+      // Regression test for a live infinite loop: a game IGDB has no Steam
+      // mapping for never gets a steam_appid, however many times it's
+      // retried — gating the trigger on it kept firing forever. Confirmed
+      // live via dozens of repeated POSTs to the same endpoint in server logs.
+      const { apiFetch } = await import("@/lib/api")
+      renderModal(
+        makeUserGame({
+          game: {
+            ...makeUserGame().game,
+            steam_appid: null,
+            igdb_id: 220508,
+            igdb_enriched_at: "2026-01-01T00:00:00Z",
+            hltb_enriched_at: "2026-01-01T00:00:00Z",
+            steam_tags: [],
+          },
+        })
+      )
+
+      await new Promise((r) => setTimeout(r, 0))
+      expect(apiFetch).not.toHaveBeenCalled()
+    })
+
+    it("does not keep refiring when a response's steam_tags array is a fresh reference each time", async () => {
+      // The other half of the same regression: even for a game that DOES
+      // need enrichment, once a response fully populates all three gated
+      // signals, the effect must not re-fire just because the merged
+      // `game` object (and its nested steam_tags array) is a new reference.
+      const { apiFetch } = await import("@/lib/api")
+      ;(apiFetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+        game: {
+          ...makeUserGame().game,
+          igdb_enriched_at: "2026-01-01T00:00:00Z",
+          hltb_enriched_at: "2026-01-01T00:00:00Z",
+          steam_tags: [], // a fresh [] instance every time this mock resolves
+        },
+      })
+
+      renderModal(makeUserGame())
+
+      await waitFor(() => {
+        expect(apiFetch).toHaveBeenCalledTimes(1)
+      })
+      // Give any further (incorrect) effect re-run a chance to fire.
+      await new Promise((r) => setTimeout(r, 50))
+      expect(apiFetch).toHaveBeenCalledTimes(1)
+    })
+
+    it("a slow response for a game the user has since navigated away from does not overwrite the currently open game", async () => {
+      const { apiFetch } = await import("@/lib/api")
+      let resolveFirst: (value: unknown) => void
+      ;(apiFetch as ReturnType<typeof vi.fn>).mockImplementationOnce(
+        () => new Promise((resolve) => { resolveFirst = resolve })
+      )
+
+      const gameA = makeUserGame({ id: 1, game: { ...makeUserGame().game, id: 1, name: "Game A" } })
+      const gameB = makeUserGame({
+        id: 2,
+        game: {
+          ...makeUserGame().game,
+          id: 2,
+          name: "Game B",
+          igdb_enriched_at: "2026-01-01T00:00:00Z",
+          hltb_enriched_at: "2026-01-01T00:00:00Z",
+          steam_tags: ["Already enriched"],
+        },
+      })
+
+      const { rerender } = render(
+        <GameDetailModal userGame={gameA} open={true} onOpenChange={vi.fn()} />
+      )
+      await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/api/catalog/enrich/1", { method: "POST" }))
+
+      // User switches to a different, already-enriched game before Game A's
+      // request resolves.
+      rerender(<GameDetailModal userGame={gameB} open={true} onOpenChange={vi.fn()} />)
+      expect(screen.getByText("Game B")).toBeInTheDocument()
+
+      // Game A's slow response finally arrives.
+      resolveFirst!({ game: { ...gameA.game, name: "Game A (enriched)" } })
+      await new Promise((r) => setTimeout(r, 0))
+
+      // Game B must still be what's displayed — not overwritten by Game A's stale response.
+      expect(screen.getByText("Game B")).toBeInTheDocument()
+      expect(screen.queryByText("Game A (enriched)")).not.toBeInTheDocument()
+    })
+
+    it("shows a toast when IGDB genuinely has no match for the game", async () => {
+      const { apiFetch } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(apiFetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+        igdb_status: "no_match",
+        game: { ...makeUserGame().game, igdb_enriched_at: "2026-01-01T00:00:00Z" },
+      })
+
+      renderModal(makeUserGame({ game: { ...makeUserGame().game, name: "Obscure Game" } }))
+
+      await waitFor(() => {
+        expect(toast).toHaveBeenCalledWith(expect.stringContaining("Obscure Game"))
+      })
+    })
+
+    it("does not toast when IGDB finds a match", async () => {
+      const { apiFetch } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(apiFetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+        igdb_status: "matched",
+        game: { ...makeUserGame().game, igdb_enriched_at: "2026-01-01T00:00:00Z" },
+      })
+
+      renderModal(makeUserGame())
+
+      await waitFor(() => expect(apiFetch).toHaveBeenCalled())
+      await new Promise((r) => setTimeout(r, 0))
+      expect(toast).not.toHaveBeenCalled()
+    })
+
+    it("shows an error toast when the enrichment request itself fails", async () => {
+      const { apiFetch } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(apiFetch as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("network error"))
+
+      renderModal(makeUserGame({ game: { ...makeUserGame().game, name: "Flaky Game" } }))
+
+      await waitFor(() => {
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Flaky Game"))
+      })
+    })
+  })
+
+  describe("HowLongToBeat not-found message", () => {
+    it("shows a message when HLTB was checked and found nothing", () => {
+      renderModal(
+        makeUserGame({
+          game: {
+            ...makeUserGame().game,
+            hltb_enriched_at: "2026-01-01T00:00:00Z",
+            hltb_main: null,
+            hltb_extra: null,
+            hltb_completionist: null,
+          },
+        })
+      )
+
+      expect(screen.getByText(/not found on howlongtobeat/i)).toBeInTheDocument()
+    })
+
+    it("does not show the message when HLTB times are present", () => {
+      renderModal(
+        makeUserGame({
+          game: {
+            ...makeUserGame().game,
+            hltb_enriched_at: "2026-01-01T00:00:00Z",
+            hltb_main: 12.5,
+          },
+        })
+      )
+
+      expect(screen.queryByText(/not found on howlongtobeat/i)).not.toBeInTheDocument()
+    })
+
+    it("does not show the message when HLTB has not been checked yet", () => {
+      renderModal(
+        makeUserGame({
+          game: {
+            ...makeUserGame().game,
+            hltb_enriched_at: null,
+            hltb_main: null,
+            hltb_extra: null,
+            hltb_completionist: null,
+          },
+        })
+      )
+
+      expect(screen.queryByText(/not found on howlongtobeat/i)).not.toBeInTheDocument()
+    })
+  })
 })

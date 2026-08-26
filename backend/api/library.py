@@ -340,23 +340,43 @@ async def _sync_library_bg(steam_id: str) -> None:
 
 
 async def _enrich_batch(db) -> None:
-    """Enrich up to 50 unenriched games with IGDB + HLTB data after a sync."""
+    """
+    Enrich up to 50 unenriched games with IGDB + HLTB data after a sync.
+
+    Previously the single biggest unthrottled burst in the app — up to ~150
+    IGDB calls back to back. Rate limiting now lives in the shared limiter
+    (services.rate_limiter) at the igdb_query/fetch_hltb_times chokepoints;
+    this loop only needs to stop once that budget runs out for this run.
+    """
     try:
         from models import Game
         from api.igdb import enrich_game
         from api.hltb import enrich_game_hltb
+        from services.rate_limiter import RateLimitTimeout
 
         igdb_pending = db.query(Game).filter(Game.igdb_enriched_at.is_(None)).limit(50).all()
+        igdb_done = 0
         for game in igdb_pending:
             try:
                 await enrich_game(game, db)
+                igdb_done += 1
+            except RateLimitTimeout:
+                logger.info("Post-sync IGDB enrichment stopping early — rate limit budget exhausted "
+                            "(%d/%d processed)", igdb_done, len(igdb_pending))
+                break
             except Exception:
                 pass
 
         hltb_pending = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).limit(30).all()
+        hltb_done = 0
         for game in hltb_pending:
             try:
                 await enrich_game_hltb(game, db)
+                hltb_done += 1
+            except RateLimitTimeout:
+                logger.info("Post-sync HLTB enrichment stopping early — rate limit budget exhausted "
+                            "(%d/%d processed)", hltb_done, len(hltb_pending))
+                break
             except Exception:
                 pass
 

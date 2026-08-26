@@ -216,6 +216,28 @@ def test_the_winner_takes_details_it_was_missing(db):
     assert survivor.genres == ["Role-playing (RPG)"]
 
 
+def test_a_steam_appid_lookup_already_tried_survives_the_merge(db):
+    """
+    Without this, a merge could silently drop the "already checked IGDB for
+    a Steam appid, found nothing" marker — reviving the exact retry-forever
+    bug steam_appid_checked_at exists to prevent, just via a different path.
+    """
+    from datetime import datetime, timezone
+
+    user = make_user(db)
+    catalog = _catalog_game(db)
+    owned, _ = _owned_xbox_game(db, user)
+    checked_at = datetime.now(timezone.utc)
+    owned.steam_appid_checked_at = checked_at
+    db.commit()
+
+    game_merge.merge(db, loser=owned, winner=catalog)
+    db.commit()
+
+    survivor = db.query(Game).one()
+    assert survivor.steam_appid_checked_at is not None
+
+
 def test_merging_a_game_with_itself_is_a_no_op(db):
     catalog = _catalog_game(db)
     db.commit()

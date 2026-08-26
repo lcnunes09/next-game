@@ -174,7 +174,11 @@ export async function mockApiRoutes(page: Page, options?: MockApiRoutesOptions):
   )
 
   // ── Profile ──────────────────────────────────────────────────────────────
-  await page.route(`**/api/proxy/profile/${id}`, (route) => {
+  // Identity is the signed session cookie, never a path segment — the real
+  // route (app/api/proxy/[...path]/route.ts) forwards `/api/proxy/profile`
+  // verbatim and attaches X-NextGame-Platform-User-Id from the session
+  // itself, so no steamId ever appears in the URL.
+  await page.route("**/api/proxy/profile", (route) => {
     const method = route.request().method()
 
     if (method === "GET") {
@@ -192,26 +196,21 @@ export async function mockApiRoutes(page: Page, options?: MockApiRoutesOptions):
 
   // ── Library — specific paths first ──────────────────────────────────────
 
-  // Sync status (specific path — must come before generic library glob)
-  await page.route(`**/api/proxy/library/${id}/sync-status`, (route) =>
+  // Sync (POST — kick off a sync) and sync-status (GET — poll it) are
+  // separate endpoints, not one URL split by method.
+  await page.route("**/api/proxy/library/sync-status", (route) =>
     mockJsonOk(route, { status: "complete", last_sync_at: "2026-01-01T00:00:00Z", game_count: 3 })
   )
+  await page.route("**/api/proxy/library/sync**", (route) => mockJson(route, 202, { status: "syncing" }))
 
   // Hidden games list
-  await page.route(`**/api/proxy/library/${id}/hidden`, (route) => mockJsonOk(route, []))
+  await page.route("**/api/proxy/library/hidden", (route) => mockJsonOk(route, []))
 
-  // Single game by appid
-  await page.route(`**/api/proxy/library/${id}/game/**`, (route) => mockJsonOk(route, mockUserGame()))
+  // Single game by id — GET (getUserGame) and PATCH (updateUserGame) both land here
+  await page.route("**/api/proxy/library/game/**", (route) => mockJsonOk(route, mockUserGame({ status: "playing" })))
 
-  // Library list + PATCH/POST — generic library catch-all (must come AFTER specific paths above)
-  await page.route(`**/api/proxy/library/${id}**`, (route) => {
-    const method = route.request().method()
-    if (method === "PATCH") {
-      return mockJsonOk(route, mockUserGame({ status: "playing" }))
-    }
-    if (method === "POST") {
-      return mockJson(route, 202, { status: "syncing" })
-    }
+  // Library list — generic catch-all (must come AFTER the specific paths above)
+  await page.route("**/api/proxy/library**", (route) => {
     return mockJsonOk(route, [
       mockUserGame(),
       mockUserGame({
@@ -242,21 +241,28 @@ export async function mockApiRoutes(page: Page, options?: MockApiRoutesOptions):
   })
 
   // ── Stats ────────────────────────────────────────────────────────────────
-  await page.route(`**/api/proxy/stats/${id}`, (route) => mockJsonOk(route, MOCK_STATS))
+  await page.route("**/api/proxy/stats", (route) => mockJsonOk(route, MOCK_STATS))
 
-  // ── Recommendations — explanation BEFORE generic recommendations glob ────
+  // ── Recommendations — specific paths before the generic list glob ────────
 
   // Explanation endpoint (specific — must come before the generic recs glob below)
-  await page.route(`**/api/proxy/recommendations/${id}/*/explanation**`, (route) =>
+  await page.route("**/api/proxy/recommendations/game/*/explanation**", (route) =>
     mockJsonOk(route, {
       explanation: "You'd love this because of its action-packed gameplay.",
       steam_appid: 1145360,
     })
   )
 
+  // Refresh (POST — a separate endpoint from the GET list, not the same URL
+  // split by method) and its poll status.
+  await page.route("**/api/proxy/recommendations/refresh-status", (route) =>
+    mockJsonOk(route, { running: false, igdb_enriched: 3, igdb_total: 3, steam_tags_enriched: 3, steam_tags_total: 3 })
+  )
+  await page.route("**/api/proxy/recommendations/refresh", (route) => mockJson(route, 202, { status: "running" }))
+
   // Feedback endpoints (specific — must come before generic recommendations glob)
   // Use shared store for persistence across page reloads
-  await page.route(`**/api/proxy/recommendations/${id}/feedback**`, (route) => {
+  await page.route("**/api/proxy/recommendations/feedback**", (route) => {
     const method = route.request().method()
     const url = route.request().url()
 
@@ -299,43 +305,32 @@ export async function mockApiRoutes(page: Page, options?: MockApiRoutesOptions):
     return route.abort()
   })
 
-  // Recommendations list + refresh — generic catch-all (after explanation and feedback)
-  // This must come AFTER the more specific feedback and explanation routes
-  // Use a more specific pattern to avoid matching feedback/explanation routes
-  await page.route(new RegExp(`/api/proxy/recommendations/${id}(?:\\?|$)`), (route) => {
-    const method = route.request().method()
+  // Recommendations list — generic catch-all (must come AFTER the specific
+  // paths above, since it would otherwise also match /refresh, /feedback, etc)
+  await page.route(new RegExp("/api/proxy/recommendations(?:\\?|$)"), (route) => {
+    // Filter out dismissed games
+    const allRecs = [
+      mockRecommendation(),
+      mockRecommendation({ id: 2, game_id: 2, steam_appid: 1245620, name: "Elden Ring", score: 0.85 }),
+      mockRecommendation({ id: 3, game_id: 3, steam_appid: 292030, name: "The Witcher 3", score: 0.80 }),
+    ]
 
-    if (method === "GET") {
-      // Filter out dismissed games
-      const allRecs = [
-        mockRecommendation(),
-        mockRecommendation({ id: 2, game_id: 2, steam_appid: 1245620, name: "Elden Ring", score: 0.85 }),
-        mockRecommendation({ id: 3, game_id: 3, steam_appid: 292030, name: "The Witcher 3", score: 0.80 }),
-      ]
+    const dismissedGameIds = Array.from(sharedFeedbackStore.values())
+      .filter((f) => f.feedback_type === "dismiss")
+      .map((f) => (f as unknown as { game_id: number }).game_id)
 
-      const dismissedGameIds = Array.from(sharedFeedbackStore.values())
-        .filter((f) => f.feedback_type === "dismiss")
-        .map((f) => (f as unknown as { game_id: number }).game_id)
+    const filteredRecs = allRecs.filter(rec => !dismissedGameIds.includes(rec.game_id))
 
-      const filteredRecs = allRecs.filter(rec => !dismissedGameIds.includes(rec.game_id))
-
-      return mockJsonOk(route, filteredRecs)
-    }
-    if (method === "POST") {
-      return mockJson(route, 202, { status: "running" })
-    }
-
-    // Fallback
-    return route.abort()
+    return mockJsonOk(route, filteredRecs)
   })
 
   // ── LLM ──────────────────────────────────────────────────────────────────
-  await page.route(`**/api/proxy/llm/${id}/**`, (route) =>
+  await page.route("**/api/proxy/llm/**", (route) =>
     mockJsonOk(route, { response: "Try Hades — it's a perfect fit for your taste!" })
   )
 
   // ── Chat sessions ─────────────────────────────────────────────────────────
-  await page.route(`**/api/proxy/chats/${id}**`, (route) => {
+  await page.route("**/api/proxy/chats**", (route) => {
     const method = route.request().method()
     if (method === "GET") {
       return mockJsonOk(route, [])

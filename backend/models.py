@@ -86,6 +86,15 @@ class Game(Base):
     # Enrichment timestamps
     igdb_enriched_at = Column(DateTime, nullable=True)
     hltb_enriched_at = Column(DateTime, nullable=True)
+    # Whether IGDB's external_games mapping has been checked for a Steam
+    # appid, separate from igdb_enriched_at — a game IGDB has no Steam
+    # listing for stays permanently unmatched, and without its own "already
+    # tried" marker this lookup was the one enrichment step with no
+    # such marker: it re-ran on every single call to the on-demand
+    # enrichment endpoint, unlike every other step here, which is exactly
+    # what caused a confirmed-in-production loop of 2,000+ real IGDB
+    # requests for one game.
+    steam_appid_checked_at = Column(DateTime, nullable=True)
 
     # Enhanced features for recommendation system (Phase 0A)
     steam_tags = Column(ARRAY(String), nullable=True)

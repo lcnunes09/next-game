@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem } from "@/types"
+import type { UserGame, Recommendation, LibraryStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
 
@@ -364,6 +364,10 @@ export interface HltbEnrichmentStatus {
   task_id?: string
   total_unenriched: number
   message?: string
+  // Set when idle and Recheck Unmatched Games currently holds the shared
+  // HowLongToBeat rate-limit bucket instead — this task will pick up once
+  // that releases it.
+  blocked_by?: string
 }
 
 export const getHltbEnrichmentStatus = (): Promise<HltbEnrichmentStatus> =>
@@ -371,6 +375,49 @@ export const getHltbEnrichmentStatus = (): Promise<HltbEnrichmentStatus> =>
 
 export const triggerHltbEnrichment = (): Promise<{ status: string }> =>
   apiFetch("/api/dataset/enrich-hltb", { method: "POST" })
+
+export const cancelHltbEnrichment = (): Promise<{ status: string }> =>
+  apiFetch("/api/dataset/cancel-hltb-enrichment", { method: "POST" })
+
+export interface RecheckUnmatchedStatus {
+  status: "idle" | "running" | "complete"
+  done?: number
+  // The in-progress batch's size — distinct from `total` below, which is
+  // always the current overall count still needing a recheck.
+  batch_total?: number
+  task_id?: string
+  igdb_no_match: number
+  hltb_no_match: number
+  appid_no_match: number
+  total: number
+  message?: string
+}
+
+export const getRecheckUnmatchedStatus = (): Promise<RecheckUnmatchedStatus> =>
+  apiFetch("/api/dataset/recheck-unmatched-status")
+
+export const triggerRecheckUnmatched = (): Promise<{ status: string }> =>
+  apiFetch("/api/dataset/recheck-unmatched", { method: "POST" })
+
+export const cancelRecheckUnmatched = (): Promise<{ status: string }> =>
+  apiFetch("/api/dataset/cancel-recheck-unmatched", { method: "POST" })
+
+export interface UnmatchedIgdbGame {
+  id: number
+  name: string
+  steam_appid: number | null
+  release_year: number | null
+  header_image: string | null
+}
+
+export const getUnmatchedIgdbGames = (): Promise<{ games: UnmatchedIgdbGame[]; total: number }> =>
+  apiFetch("/api/dataset/unmatched-igdb-games")
+
+export const manualIgdbMatch = (gameId: number, url: string): Promise<{ game: Game }> =>
+  apiFetch(`/api/dataset/manual-igdb-match/${gameId}`, {
+    method: "POST",
+    body: JSON.stringify({ url }),
+  })
 
 // ── Master Database ───────────────────────────────────────────────────────────
 

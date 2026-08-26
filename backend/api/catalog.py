@@ -3,16 +3,60 @@ Catalog API endpoints - browse master game database.
 """
 import logging
 import time
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Query, BackgroundTasks
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
+from config import get_settings
 from database import get_db
 from api.deps import current_user
 from models import Game, User, UserGame
-from schemas import UserGameRead
+from schemas import UserGameRead, GameRead
+from services.rate_limiter import Lane, RateLimitTimeout
+from services.redis_client import safe_redis_from_url
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+settings = get_settings()
+
+#: Wall-clock budget for the whole on-demand enrichment request — this runs
+#: inline while a user has a modal open, so it must never hang the page even
+#: if every step's interactive-lane wait stacks up worse than expected.
+_ENRICH_DEADLINE_SECONDS = 8.0
+
+#: A second, independent line of defense against repeat calls for the same
+#: game, on top of each step's own "already tried" marker below — a cheap
+#: circuit breaker at the endpoint's front door that doesn't depend on any
+#: individual step's bookkeeping being correct. This is what actually caps
+#: the damage from a bug like the one that shipped: whatever the cause,
+#: no game can be re-enriched more than once every _ENRICH_COOLDOWN_SECONDS,
+#: full stop.
+_ENRICH_COOLDOWN_SECONDS = 30
+_ENRICH_COOLDOWN_KEY = "catalog:enrich:cooldown:{game_id}"
+
+
+def _enrich_recently_attempted(game_id: int) -> bool:
+    """
+    True if this game was enriched (or attempted) within the last cooldown
+    window, across ANY caller/process — backed by Redis so it holds even
+    across multiple backend workers, not just within one.
+
+    Fails open (returns False) if Redis is unreachable: the worst case is
+    one redundant attempt, not a broken feature, and the shared rate
+    limiter (services.rate_limiter) is still the real backstop against
+    actual IGDB/HLTB/Steam request volume either way — this is a cheap
+    early exit, not the only thing standing between this endpoint and a
+    real API.
+    """
+    client = safe_redis_from_url(settings.redis_url)
+    if client is None:
+        return False
+    key = _ENRICH_COOLDOWN_KEY.format(game_id=game_id)
+    # SET ... NX: atomic check-and-set, so two concurrent requests for the
+    # same game can't both slip through between a separate GET and SET.
+    acquired = client.set(key, "1", nx=True, ex=_ENRICH_COOLDOWN_SECONDS)
+    return not acquired
 
 
 @router.get("")
@@ -117,6 +161,7 @@ def _catalog_entry(game: Game, entry: UserGame | None, user: User) -> dict:
             "hltb_extra": game.hltb_extra,
             "hltb_completionist": game.hltb_completionist,
             "hltb_enriched_at": game.hltb_enriched_at.isoformat() if game.hltb_enriched_at else None,
+            "steam_tags": game.steam_tags,
         },
     }
 
@@ -134,61 +179,138 @@ async def enrich_catalog_game(
     user: User = Depends(current_user),
 ):
     """
-    Trigger enrichment for a catalog game when user opens it.
-    - Fetches Steam appid from IGDB if missing
-    - Enriches HLTB times if missing
-    Runs synchronously and returns immediately after enrichment.
+    Enrich a game on demand when it's opened — fills in whatever IGDB
+    genres/themes, HowLongToBeat times, and community tags are still
+    missing, plus the Steam appid backfill this endpoint already did.
+
+    Uses the interactive lane on every external call, so this queues ahead
+    of whatever the background batch jobs are doing on the same shared
+    buckets — usually near-instant. Bounded by `_ENRICH_DEADLINE_SECONDS`
+    overall: this runs inline while a user has a modal open, so it must
+    never hang the page even under a worse-than-expected rate-limit wait.
+    Each step is independently best-effort — a RateLimitTimeout or any
+    other failure on one step doesn't block the rest, and the response
+    always reflects whatever did get filled in this call.
     """
+    if _enrich_recently_attempted(game_id):
+        return {"status": "cooldown", "game_id": game_id}
+
     game = db.query(Game).filter(Game.id == game_id).first()
-    
+
     if not game:
         return {"status": "not_found", "game_id": game_id}
-    
-    enriched_steam = False
-    enriched_hltb = False
-    
-    # 1. Fetch Steam appid from IGDB if missing
-    if not game.steam_appid and game.igdb_id:
-        logger.info(f"Fetching Steam appid for game_id={game_id} ({game.name}) from IGDB")
+
+    deadline = time.monotonic() + _ENRICH_DEADLINE_SECONDS
+
+    def _remaining() -> float:
+        return max(0.0, deadline - time.monotonic())
+
+    # Each step reports one of: "skipped" (already had this data before this
+    # call), "matched"/"no_match" (attempted this call, ran cleanly either
+    # way), "rate_limited" or "error" (attempted this call, did not
+    # complete — safe to retry later). A plain enriched/not-enriched
+    # boolean can't tell a caller "genuinely nothing on IGDB/HLTB for this
+    # game" apart from "already had the data" or "didn't get to try" — the
+    # frontend needs that distinction to show the right message (a toast
+    # for a real IGDB miss vs. silence for a game that's simply unchanged).
+    steam_status = "skipped"
+    igdb_status = "skipped"
+    hltb_status = "skipped"
+    tags_status = "skipped"
+
+    # 1. Fetch Steam appid from IGDB if missing — gated on its own "checked"
+    # marker, not just steam_appid being absent. A game IGDB has no Steam
+    # listing for never gets a steam_appid, so gating on that alone retried
+    # this lookup forever (see steam_appid_checked_at's docstring on the
+    # Game model for the production incident this fixes: 2,000+ real IGDB
+    # requests for one game that could never resolve).
+    if (
+        not game.steam_appid
+        and game.igdb_id
+        and game.steam_appid_checked_at is None
+        and _remaining() > 0
+    ):
         try:
             from api.igdb import igdb_query
-            query = f"fields external_games.uid,external_games.category; where id = {game.igdb_id};"
-            results = await igdb_query("games", query)
-            
-            if results and len(results) > 0:
-                igdb_game = results[0]
-                from services.igdb_catalog import _extract_steam_appid
-                steam_appid = _extract_steam_appid(igdb_game)
-                
-                if steam_appid:
-                    game.steam_appid = steam_appid
-                    db.commit()
-                    enriched_steam = True
-                    logger.info(f"✅ Added Steam appid {steam_appid} for game_id={game_id} ({game.name})")
-                else:
-                    logger.info(f"⚠️ No Steam appid found in IGDB for game_id={game_id} ({game.name})")
-        except Exception as e:
-            logger.error(f"❌ Failed to fetch Steam appid for game_id={game_id}: {e}")
-    
-    # 2. Enrich HLTB if missing
-    if not game.hltb_enriched_at:
-        from api.hltb import enrich_game_hltb
-        
-        logger.info(f"Starting HLTB enrichment for game_id={game_id} ({game.name})")
-        try:
-            success = await enrich_game_hltb(game, db)
-            if success:
-                enriched_hltb = True
-                logger.info(f"✅ HLTB enrichment completed for game_id={game_id} ({game.name})")
+            from services.igdb_catalog import _extract_steam_appid
+            # external_game_source, not the deprecated `category` field —
+            # see _extract_steam_appid's docstring (services/igdb_catalog.py).
+            query = f"fields external_games.uid,external_games.external_game_source; where id = {game.igdb_id};"
+            results = await igdb_query("games", query, lane=Lane.INTERACTIVE, timeout=_remaining())
+
+            steam_appid = _extract_steam_appid(results[0]) if results else None
+            if steam_appid:
+                game.steam_appid = steam_appid
+                steam_status = "matched"
+                logger.info("Catalog enrich: Steam appid %s for game_id=%s (%s)", steam_appid, game_id, game.name)
             else:
-                logger.warning(f"⚠️ HLTB enrichment returned no data for game_id={game_id} ({game.name})")
+                steam_status = "no_match"
+            # Stamped whether or not a match was found — same "attempted
+            # once, don't retry" rule every other step below follows. NOT
+            # stamped on RateLimitTimeout (never got to try) or any other
+            # exception (a transient failure, worth retrying later) — both
+            # skip past this line via the except clauses.
+            game.steam_appid_checked_at = datetime.now(timezone.utc)
+            db.commit()
+        except RateLimitTimeout:
+            steam_status = "rate_limited"
+            logger.info("Catalog enrich: Steam appid backfill skipped for game_id=%s — rate limit budget exhausted", game_id)
         except Exception as e:
-            logger.error(f"❌ HLTB enrichment failed for game_id={game_id}: {e}")
-    
+            steam_status = "error"
+            logger.error("Catalog enrich: Steam appid backfill failed for game_id=%s: %s", game_id, e)
+
+    # 2. Enrich IGDB genres/themes/developer/etc if missing
+    if game.igdb_enriched_at is None and _remaining() > 0:
+        try:
+            from api.igdb import enrich_game
+            matched = await enrich_game(game, db, lane=Lane.INTERACTIVE, timeout=_remaining())
+            igdb_status = "matched" if matched else "no_match"
+        except RateLimitTimeout:
+            igdb_status = "rate_limited"
+            logger.info("Catalog enrich: IGDB enrichment skipped for game_id=%s — rate limit budget exhausted", game_id)
+        except Exception as e:
+            igdb_status = "error"
+            logger.error("Catalog enrich: IGDB enrichment failed for game_id=%s: %s", game_id, e)
+
+    # 3. Enrich HLTB if missing
+    if not game.hltb_enriched_at and _remaining() > 0:
+        try:
+            from api.hltb import enrich_game_hltb
+            matched = await enrich_game_hltb(game, db, lane=Lane.INTERACTIVE, timeout=_remaining())
+            hltb_status = "matched" if matched else "no_match"
+        except RateLimitTimeout:
+            hltb_status = "rate_limited"
+            logger.info("Catalog enrich: HLTB enrichment skipped for game_id=%s — rate limit budget exhausted", game_id)
+        except Exception as e:
+            hltb_status = "error"
+            logger.error("Catalog enrich: HLTB enrichment failed for game_id=%s: %s", game_id, e)
+
+    # 4. Enrich real Steam community tags if missing. enrich_game_features is
+    # sync (blocking HTTP calls) — run off the event loop so it doesn't
+    # stall every other request while it waits on the rate limiter or does I/O.
+    if game.steam_tags is None and _remaining() > 0:
+        try:
+            from services.game_features import enrich_game_features
+            await run_in_threadpool(
+                enrich_game_features, game, db, lane=Lane.INTERACTIVE, timeout=_remaining()
+            )
+            tags_status = "matched" if game.steam_tags else "no_match"
+        except RateLimitTimeout:
+            tags_status = "rate_limited"
+            logger.info("Catalog enrich: Steam tags enrichment skipped for game_id=%s — rate limit budget exhausted", game_id)
+        except Exception as e:
+            tags_status = "error"
+            logger.error("Catalog enrich: Steam tags enrichment failed for game_id=%s: %s", game_id, e)
+
+    db.refresh(game)
+    any_matched = "matched" in (steam_status, igdb_status, hltb_status, tags_status)
     return {
-        "status": "enriched" if (enriched_steam or enriched_hltb) else "already_enriched",
+        "status": "enriched" if any_matched else "already_enriched",
         "game_id": game_id,
-        "enriched_steam": enriched_steam,
-        "enriched_hltb": enriched_hltb,
-        "steam_appid": game.steam_appid
+        "steam_appid_status": steam_status,
+        "igdb_status": igdb_status,
+        "hltb_status": hltb_status,
+        "tags_status": tags_status,
+        "steam_appid": game.steam_appid,
+        "game": GameRead.model_validate(game).model_dump(mode="json"),
     }

@@ -5,18 +5,22 @@ Uses the public Steam Store reviews endpoint — no API key required.
 Fetches the most "helpful" English reviews for a given appid.
 Rate-limited to be a good citizen.
 """
-import asyncio
 import logging
-import time
 from typing import Optional
 
 import httpx
 
+from config import get_settings
+from services.rate_limiter import acquire_async, penalize, Lane, RateLimitTimeout
+
 logger = logging.getLogger(__name__)
+settings = get_settings()
 
 _STEAM_REVIEWS_URL = "https://store.steampowered.com/appreviews/{appid}"
-_PAGE_DELAY = 1.5          # seconds between paginated requests for the same game
 _MAX_REVIEWS_PER_GAME = 30 # enough for solid training signal without over-fetching
+#: Backoff applied to the whole steam_store bucket after a 429 — every
+#: process sharing that bucket backs off together, not just this caller.
+_RATE_LIMIT_PENALTY_SECONDS = 30
 
 
 class SteamRateLimitError(Exception):
@@ -27,6 +31,8 @@ async def fetch_reviews(
     steam_appid: int,
     num: int = _MAX_REVIEWS_PER_GAME,
     language: str = "english",
+    *,
+    lane: Lane = Lane.BACKGROUND,
 ) -> list[dict]:
     """
     Fetch the most-helpful reviews for a game from the Steam store.
@@ -36,6 +42,10 @@ async def fetch_reviews(
 
     Raises SteamRateLimitError when Steam returns 429 so callers can
     distinguish a transient failure from a game that genuinely has no reviews.
+    Raises RateLimitTimeout (propagated, not caught) when no steam_store
+    budget frees up — this host is shared with storesearch/SteamSpy tag
+    lookups, so a caller looping over many games should stop rather than
+    keep asking a bucket every other caller is also waiting on.
     """
     params = {
         "json": "1",
@@ -52,9 +62,11 @@ async def fetch_reviews(
     async with httpx.AsyncClient(timeout=15) as client:
         while len(reviews) < num:
             params["cursor"] = cursor
+            await acquire_async(settings.redis_url, "steam_store", lane=lane)
             try:
                 resp = await client.get(url, params=params)
                 if resp.status_code == 429:
+                    penalize(settings.redis_url, "steam_store", _RATE_LIMIT_PENALTY_SECONDS)
                     raise SteamRateLimitError(f"Rate-limited by Steam for appid {steam_appid}")
                 resp.raise_for_status()
                 data = resp.json()
@@ -91,7 +103,6 @@ async def fetch_reviews(
             if not new_cursor or new_cursor == cursor or not data.get("query_summary", {}).get("num_reviews", 1):
                 break
             cursor = new_cursor
-            await asyncio.sleep(_PAGE_DELAY)
 
     return reviews
 

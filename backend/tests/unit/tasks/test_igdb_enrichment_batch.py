@@ -151,3 +151,34 @@ class TestBatchSelection:
 
         result = enrich_pending_games(db)
         assert result == {"processed": 1, "enriched": 0, "failed": 0}
+
+
+class TestStopsCleanlyWhenTheRateLimitBudgetRunsOut:
+    """
+    A RateLimitTimeout means every remaining game in the batch would fail
+    identically — the budget is exhausted, not this one game. The loop must
+    stop rather than count it as a per-game failure, and report only the
+    games it actually got to before stopping.
+    """
+
+    def test_breaks_the_loop_and_reports_partial_progress(self, db, enricher, monkeypatch):
+        import api.igdb
+        from services.rate_limiter import RateLimitTimeout
+
+        for i in range(5):
+            make_game(db, steam_appid=300 + i, name=f"Game {i}", igdb_enriched_at=None)
+
+        calls = []
+
+        async def fake(game, db_):
+            calls.append(game.name)
+            if len(calls) == 3:
+                raise RateLimitTimeout("no budget")
+            return _mark_enriched(game, db_)
+
+        monkeypatch.setattr(api.igdb, "enrich_game", fake)
+
+        result = enrich_pending_games(db)
+
+        assert len(calls) == 3  # stopped at the game that hit the timeout
+        assert result == {"processed": 2, "enriched": 2, "failed": 0}

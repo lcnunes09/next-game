@@ -165,6 +165,41 @@ def test_a_platform_name_that_is_the_whole_title_does_not_normalise_to_nothing()
     assert search_term("PS5") == "PS5"
 
 
+# ── Edition/bundle noise in the search term ─────────────────────────────────
+# Verified live against 145 real Xbox/PC library titles stuck with no IGDB
+# match: "Avowed Standard Edition" returns 0 candidates while "Avowed" finds
+# 2, and the same for every "(Game Preview)"/"(Windows)" Xbox Game Pass
+# listing in the same shape. normalise() already stripped this noise for
+# scoring; search_term() never did, so IGDB's own search never got a chance
+# to find the real game at all. Re-running the recheck task with this fix
+# took the stuck count from 145 to 46.
+
+def test_edition_noise_is_stripped_from_the_search_term_too():
+    assert search_term("Avowed Standard Edition") == "Avowed"
+    assert search_term("Forza Motorsport Standard Edition") == "Forza Motorsport"
+
+
+def test_a_bracketed_aside_is_stripped_from_the_search_term():
+    assert search_term("Descenders Next (Game Preview)") == "Descenders Next"
+    assert search_term("Dead Island 2 (Windows)") == "Dead Island 2"
+
+
+def test_xbox_bundle_noise_is_stripped_from_the_search_term():
+    assert search_term("Call of Duty®: Black Ops 6 - Cross-Gen Bundle") == "Call of Duty: Black Ops 6 -"
+    assert search_term("It Takes Two - Digital Version") == "It Takes Two -"
+
+
+def test_bare_windows_is_stripped_as_platform_noise():
+    assert search_term("Dead by Daylight Windows") == "Dead by Daylight"
+    assert search_term("Cooking Simulator Windows") == "Cooking Simulator"
+
+
+def test_a_title_stripped_down_to_nothing_falls_back_to_the_original():
+    """Defensive, mirroring the platform-suffix fallback above: a query that
+    strips to empty is worse than the un-stripped original, never better."""
+    assert search_term("(Windows)") == "(Windows)"
+
+
 # ── Cover image extraction ──────────────────────────────────────────────────
 # Shared between catalog ingestion and library enrichment. The enrichment path
 # (Xbox/PlayStation titles matched by name) never extracted this before — a

@@ -6,41 +6,21 @@ Phase 0A: Extract Steam tags, popularity score, and review sentiment score.
 
 import logging
 import re
-import threading
-import time
 from typing import Optional
 import httpx
 from sqlalchemy.orm import Session
 
 from models import Game
 from config import get_settings
+from services.rate_limiter import acquire, Lane, RateLimitTimeout
 
 logger = logging.getLogger(__name__)
-
-# Shared across both external calls below (SteamSpy + Steam's storefront
-# search) rather than left to each caller to remember — a caller that
-# forgets to sleep between games is exactly how a batch job gets an IP
-# rate-limited or blocked. SteamSpy's own docs ask for ≤1 req/sec; Steam's
-# storesearch has no published limit, so the same conservative interval is
-# used for both rather than assuming it tolerates more.
-_MIN_REQUEST_INTERVAL_SECONDS = 1.0
-_last_request_at = 0.0
-_throttle_lock = threading.Lock()
+settings = get_settings()
 
 
-def _throttle() -> None:
-    """Block until at least _MIN_REQUEST_INTERVAL_SECONDS has passed since
-    the last call — process-wide, so concurrent callers within one worker
-    can't race past the limit together."""
-    global _last_request_at
-    with _throttle_lock:
-        wait = _MIN_REQUEST_INTERVAL_SECONDS - (time.monotonic() - _last_request_at)
-        if wait > 0:
-            time.sleep(wait)
-        _last_request_at = time.monotonic()
-
-
-def extract_steam_tags(steam_appid: int) -> Optional[list[str]]:
+def extract_steam_tags(
+    steam_appid: int, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
+) -> Optional[list[str]]:
     """
     Fetch the actual user-voted community tags for a game (the ones shown on
     its Steam store page — "Souls-like", "Roguelike", "Difficult",
@@ -53,9 +33,16 @@ def extract_steam_tags(steam_appid: int) -> Optional[list[str]]:
     describe a game as, which is what both the similarity model and the AI
     explanations need to compare "how hard/how similar" beyond broad genre
     buckets.
+
+    Raises `RateLimitTimeout` (rather than swallowing it like every other
+    failure here) so a caller can tell "no budget right now, try again
+    later" apart from "asked SteamSpy and there was nothing there" — the
+    two must not both collapse into the same `None`, or a caller that stamps
+    `[]` on `None` would permanently mark a merely-rate-limited game as
+    "checked, no tags" and never retry it.
     """
     try:
-        _throttle()
+        acquire(settings.redis_url, "steamspy", lane=lane, timeout=timeout)
         response = httpx.get(
             "https://steamspy.com/api.php",
             params={"request": "appdetails", "appid": steam_appid},
@@ -72,6 +59,8 @@ def extract_steam_tags(steam_appid: int) -> Optional[list[str]]:
         ranked = sorted(tags.items(), key=lambda kv: kv[1], reverse=True)
         return [name for name, _ in ranked[:12]] or None
 
+    except RateLimitTimeout:
+        raise
     except Exception as e:
         logger.warning("Failed to fetch Steam community tags for appid %s: %s", steam_appid, e)
         return None
@@ -115,7 +104,9 @@ def _normalize_edition_suffix(name: str) -> str:
     return base.strip().lower()
 
 
-def resolve_steam_appid_by_name(name: str) -> Optional[int]:
+def resolve_steam_appid_by_name(
+    name: str, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
+) -> Optional[int]:
     """
     Best-effort: find a game's Steam appid by name via Steam's public
     storefront search, for TAG LOOKUP ONLY — never used to imply the player
@@ -139,7 +130,7 @@ def resolve_steam_appid_by_name(name: str) -> Optional[int]:
     """
     try:
         normalized_query = _normalize_edition_suffix(name)
-        _throttle()
+        acquire(settings.redis_url, "steam_store", lane=lane, timeout=timeout)
         response = httpx.get(
             "https://store.steampowered.com/api/storesearch",
             params={"term": normalized_query, "cc": "us", "l": "en"},
@@ -152,6 +143,8 @@ def resolve_steam_appid_by_name(name: str) -> Optional[int]:
             if isinstance(item_name, str) and _normalize_edition_suffix(item_name) == normalized_query:
                 return item.get("id")
         return None
+    except RateLimitTimeout:
+        raise
     except Exception as e:
         logger.warning("Steam appid resolution failed for %r: %s", name, e)
         return None
@@ -196,14 +189,22 @@ def calculate_sentiment_score(positive_reviews: Optional[int], negative_reviews:
     return pct_positive - pct_negative
 
 
-def enrich_game_features(game: Game, db: Session) -> None:
+def enrich_game_features(
+    game: Game, db: Session, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
+) -> None:
     """
     Enrich a game with Phase 0A features: steam_tags, popularity_score, review_sentiment_score.
     Modifies the game object in place and commits.
+
+    A `RateLimitTimeout` from either Steam call propagates out uncaught —
+    the line that would stamp `steam_tags` never runs, so the game is left
+    exactly as it was (still `None`, not wrongly marked `[]`) for a later
+    attempt to pick up. Callers looping over many games should catch it and
+    stop the loop rather than treat it as this one game's failure.
     """
     if game.steam_appid is not None:
         if game.steam_tags is None:
-            tags = extract_steam_tags(game.steam_appid)
+            tags = extract_steam_tags(game.steam_appid, lane=lane, timeout=timeout)
             # [] (not None) marks the attempt as made even when nothing came
             # back — leaving it None would have every future enrichment
             # pass (this function is called from a periodic batch job and
@@ -216,8 +217,8 @@ def enrich_game_features(game: Game, db: Session) -> None:
         # Xbox/PlayStation-only entry — the title may still exist on Steam
         # even though this account doesn't own it there (see
         # resolve_steam_appid_by_name).
-        resolved_appid = resolve_steam_appid_by_name(game.name)
-        tags = extract_steam_tags(resolved_appid) if resolved_appid else None
+        resolved_appid = resolve_steam_appid_by_name(game.name, lane=lane, timeout=timeout)
+        tags = extract_steam_tags(resolved_appid, lane=lane, timeout=timeout) if resolved_appid else None
         game.steam_tags = tags or []
         if tags:
             logger.info(

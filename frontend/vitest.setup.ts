@@ -49,14 +49,19 @@ vi.mock("next/navigation", () => ({
   redirect: vi.fn(),
 }))
 
-// Mock sonner toast notifications globally
+// Mock sonner toast notifications globally.
+// Real sonner's `toast` is callable directly (a plain, neutral toast) AND
+// carries .success/.error/etc as properties — a plain object here would
+// make `toast("message")` throw "toast is not a function" for any
+// component using that real, valid usage.
+const toastMock = Object.assign(vi.fn(), {
+  success: vi.fn(),
+  error: vi.fn(),
+  info: vi.fn(),
+  warning: vi.fn(),
+})
 vi.mock("sonner", () => ({
-  toast: {
-    success: vi.fn(),
-    error: vi.fn(),
-    info: vi.fn(),
-    warning: vi.fn(),
-  },
+  toast: toastMock,
   Toaster: () => null,
 }))
 

@@ -41,14 +41,24 @@ def resolve_scheduled_steam_id() -> str | None:
 
 
 def run_async(coro):
-    """Run an async coroutine from a sync Celery task."""
+    """
+    Run an async coroutine from a sync Celery task.
+
+    The event-loop lookup and the actual run must not share one try/except:
+    catching bare RuntimeError around `run_until_complete(coro)` also catches
+    any RuntimeError the coroutine itself raises (e.g. RateLimitTimeout,
+    which subclasses it) — and by the time that happens, `coro` has already
+    started running, so retrying it via `asyncio.run(coro)` fails with
+    "cannot reuse already awaited coroutine", masking whatever error the
+    coroutine actually raised.
+    """
     try:
         loop = asyncio.get_event_loop()
-        if loop.is_closed():
-            raise RuntimeError
-        return loop.run_until_complete(coro)
     except RuntimeError:
+        loop = None
+    if loop is None or loop.is_closed():
         return asyncio.run(coro)
+    return loop.run_until_complete(coro)
 
 
 @celery_app.task(name="tasks.sync_tasks.sync_library_task", bind=True, max_retries=3)
@@ -369,6 +379,7 @@ def enrich_pending_games(db, batch_size: int = IGDB_ENRICH_BATCH) -> dict:
 
     from models import Game, UserGame
     from api.igdb import enrich_game
+    from services.rate_limiter import RateLimitTimeout
 
     # Every game awaiting enrichment, not only the Steam ones. The old filter
     # meant an Xbox title could never be enriched at all.
@@ -383,11 +394,20 @@ def enrich_pending_games(db, batch_size: int = IGDB_ENRICH_BATCH) -> dict:
 
     enriched = 0
     failed = 0
+    processed = 0
     for game in games:
         name = game.name
         try:
             if run_async(enrich_game(game, db)):
                 enriched += 1
+            processed += 1
+        except RateLimitTimeout:
+            # Budget exhausted, not just this game — every remaining game
+            # would fail identically. Stop cleanly; the next scheduled run
+            # picks up where this one left off.
+            logger.info("IGDB enrichment stopping early — rate limit budget exhausted (%d/%d processed)",
+                        processed, len(games))
+            break
         except Exception:
             # A failed flush poisons the session. Without this rollback every
             # remaining game raises PendingRollbackError, and one bad row costs
@@ -395,9 +415,10 @@ def enrich_pending_games(db, batch_size: int = IGDB_ENRICH_BATCH) -> dict:
             # while this task ran every hour.
             db.rollback()
             failed += 1
+            processed += 1
             logger.exception("IGDB enrichment failed for %r", name)
 
-    return {"processed": len(games), "enriched": enriched, "failed": failed}
+    return {"processed": processed, "enriched": enriched, "failed": failed}
 
 
 @celery_app.task(name="tasks.sync_tasks.enrich_igdb_task", bind=True, max_retries=3)
@@ -423,11 +444,13 @@ def enrich_steam_features_task(self):
     Enrich games with Steam tags, popularity score, and review sentiment.
     Prioritizes library games, then expands to catalog games. Rate limiting
     to SteamSpy/Steam's storefront search lives inside enrich_game_features
-    itself (game_features._throttle), so this loop doesn't need its own.
+    itself (services.rate_limiter), shared across every process — this loop
+    doesn't need its own, only a place to stop once the budget runs out.
     """
     from database import SessionLocal
     from models import Game, User, UserGame
     from services.game_features import enrich_game_features
+    from services.rate_limiter import RateLimitTimeout
 
     db = SessionLocal()
     try:
@@ -465,14 +488,18 @@ def enrich_steam_features_task(self):
         for game in games_to_enrich:
             try:
                 # Rate limiting to SteamSpy/Steam's storefront search lives
-                # inside enrich_game_features itself (game_features._throttle)
+                # inside enrich_game_features itself (services.rate_limiter)
                 # — every caller gets it automatically, not just this loop.
                 enrich_game_features(game, db)
                 enriched_count += 1
+            except RateLimitTimeout:
+                logger.info("Steam features enrichment stopping early — rate limit budget exhausted "
+                            "(%d/%d processed)", enriched_count, len(games_to_enrich))
+                break
             except Exception as e:
                 logger.warning("Failed to enrich features for %s (appid %s): %s", game.name, game.steam_appid, e)
                 db.rollback()
-        
+
         return {"enriched": enriched_count, "library": len(library_games), "catalog": len(games_to_enrich) - len(library_games)}
     except Exception as exc:
         raise self.retry(exc=exc, countdown=300)  # Retry after 5 minutes
@@ -490,7 +517,6 @@ def embed_game_metadata_task(self):
     from database import SessionLocal
     from models import Game, UserGame, Recommendation
     from services.game_embeddings import enrich_game_embedding
-    import time
 
     db = SessionLocal()
     try:
@@ -531,8 +557,7 @@ def embed_game_metadata_task(self):
                     game.name,
                     game.steam_appid,
                 )
-            time.sleep(0.1)  # Rate limit to avoid overwhelming the embedding service
-        
+
         return {
             "embedded": success_count,
             "insufficient_data": insufficient_data_count,
@@ -556,6 +581,7 @@ def enrich_reviews_task(self):
     from models import Game, GameReview
     from sqlalchemy import func
     from services.steam_reviews import fetch_reviews, SteamRateLimitError
+    from services.rate_limiter import RateLimitTimeout
     from api.dataset import _save_reviews
 
     db = SessionLocal()
@@ -582,9 +608,17 @@ def enrich_reviews_task(self):
                 if reviews:
                     saved = _save_reviews(db, game.steam_appid, game.name, reviews, "expanded", game)
                     enriched += saved
-                time.sleep(0.8)
+            except RateLimitTimeout:
+                # Budget exhausted, not just this game — steam_store is
+                # shared with storesearch/SteamSpy lookups too, so every
+                # remaining game here would wait on the same drained bucket.
+                logger.info("Review enrichment stopping early — rate limit budget exhausted")
+                break
             except SteamRateLimitError:
-                time.sleep(30)
+                # fetch_reviews already penalized the shared steam_store
+                # bucket on the 429 — every process backs off from that,
+                # no separate sleep needed here.
+                pass
             except Exception:
                 db.rollback()
         if enriched > 0:
@@ -598,61 +632,293 @@ def enrich_reviews_task(self):
         db.close()
 
 
+#: Both this task and recheck_unmatched_task's HLTB phase draw from the
+#: identical rate-limited howlongtobeat.com bucket — running "at the same
+#: time" doesn't enrich any faster (the bucket still only yields ~0.5
+#: req/s combined), it just makes both progress bars crawl and makes it
+#: look like two things are happening when really one is queued behind
+#: the other. Confirmed live: the hourly Beat schedule fired this while a
+#: manually-triggered recheck was still mid-run. Whichever acquires this
+#: lock first keeps it until its own HLTB work is done; the other skips
+#: its HLTB phase for this run rather than contending for the same tokens.
+HLTB_BUCKET_LOCK_KEY = "hltb_bucket_active"
+HLTB_BUCKET_LOCK_TTL = 3600
+
+#: Guards recheck_unmatched_task against itself — a second run queued while
+#: one is still in progress (a double-click, two browser tabs, anything
+#: without a network delay between them) shares this task's single Redis
+#: progress key with the first. Confirmed live: two runs a second apart, the
+#: second lost the race for HLTB_BUCKET_LOCK_KEY and finished in ~2s doing
+#: nothing, but its cleanup deleted the shared progress key the FIRST run
+#: was still actively updating — the UI read that as "nothing is running"
+#: and showed the stale pre-run counts, even though the first run kept
+#: working correctly in the background the whole time.
+RECHECK_UNMATCHED_LOCK_KEY = "recheck_unmatched_active"
+RECHECK_UNMATCHED_LOCK_TTL = 3600
+
+
 @celery_app.task(name="tasks.sync_tasks.enrich_hltb_task", bind=True, max_retries=3)
 def enrich_hltb_task(self, batch_size: int = 100):
     """
     Enrich unenriched games with HowLongToBeat times. Default batch: 100 games.
-    
-    Uses rate limiting (1 game every 2 seconds) to avoid blocking the backend.
-    Updates progress in Redis for real-time UI tracking.
+
+    Rate limiting to howlongtobeat.com lives in the shared limiter
+    (services.rate_limiter), enforced at the hltb bucket — shared across
+    every process, not just this task's own pacing.
+    Updates progress in Redis for real-time UI tracking. Cancellable via
+    the "hltb_enrichment_cancel" Redis flag (see /api/dataset/cancel-hltb-enrichment).
     """
-    import time
     from database import SessionLocal
     from models import Game
     from api.hltb import enrich_game_hltb
+    from services.rate_limiter import RateLimitTimeout
     from celery import current_app
 
     db = SessionLocal()
     redis_client = current_app.backend.client
     progress_key = "hltb_enrichment_progress"
-    
+    cancel_key = "hltb_enrichment_cancel"
+
+    if not redis_client.set(HLTB_BUCKET_LOCK_KEY, "hltb_enrichment_task", nx=True, ex=HLTB_BUCKET_LOCK_TTL):
+        holder = redis_client.get(HLTB_BUCKET_LOCK_KEY)
+        logger.info("HLTB enrichment skipped this run — bucket already in use by %r", holder)
+        db.close()
+        return {"status": "skipped", "reason": "hltb_bucket_busy"}
+
+    redis_client.delete(cancel_key)  # clear any stale flag left by a previous cancelled run
     try:
         # Get total unenriched count
         total_unenriched = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).count()
-        
+
         # Store initial progress
         redis_client.setex(
             progress_key,
             3600,  # Expire after 1 hour
             f"{0}:{total_unenriched}:{self.request.id}"
         )
-        
+
         games = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).limit(batch_size).all()
         results = []
-        
+
         for idx, game in enumerate(games, 1):
+            if redis_client.get(cancel_key):
+                logger.info("HLTB enrichment cancelled by user (%d/%d processed)", len(results), len(games))
+                break
             try:
                 success = run_async(enrich_game_hltb(game, db))
                 results.append({"appid": game.steam_appid, "success": success})
-                
+
                 # Update progress
                 redis_client.setex(
                     progress_key,
                     3600,
                     f"{idx}:{total_unenriched}:{self.request.id}"
                 )
-                
-                # Rate limit: 1 game every 2 seconds to avoid blocking backend
-                if idx < len(games):
-                    time.sleep(2)
-                    
+            except RateLimitTimeout:
+                logger.info("HLTB enrichment stopping early — rate limit budget exhausted (%d/%d processed)",
+                            len(results), len(games))
+                break
             except Exception:
                 results.append({"appid": game.steam_appid, "success": False})
-        
+
         # Clear progress on completion
         redis_client.delete(progress_key)
         return {"enriched": len(results), "total_remaining": total_unenriched - len(results)}
     finally:
+        redis_client.delete(HLTB_BUCKET_LOCK_KEY)
+        redis_client.delete(cancel_key)
+        db.close()
+
+
+RECHECK_BATCH = 100
+
+
+@celery_app.task(name="tasks.sync_tasks.recheck_unmatched_task", bind=True, max_retries=2)
+def recheck_unmatched_task(self, batch_size: int = RECHECK_BATCH):
+    """
+    Re-attempts enrichment for games already checked once that came up with
+    nothing — no IGDB match, no HowLongToBeat data, or (for a game IGDB
+    knows about but has no steam_appid for) no Steam listing found. Their
+    "checked" markers are reset to null and they're run back through the
+    exact same enrichment calls a never-checked game gets, including the
+    shared rate limiter — this task's only job is picking which rows are
+    worth asking again, not reimplementing how to ask.
+
+    Manually triggered, not on the Beat schedule: a matching-quality fix or
+    an upstream library update (e.g. a scraper adapting to a site change —
+    exactly what prompted this task to exist) only helps games that get
+    asked again. Without it, "checked, found nothing" is permanent no
+    matter how much better the underlying lookup gets later.
+
+    Deliberately scoped to "found nothing", not "found something, maybe
+    wrong" — re-verifying an existing fuzzy IGDB match against a possibly
+    better candidate now is a different, riskier operation (it can change
+    data a user might already be looking at) and isn't covered here.
+
+    Cancellable via the "recheck_unmatched_cancel" Redis flag (see
+    /api/dataset/cancel-recheck-unmatched), checked once per game across
+    all three phases. The HLTB phase specifically defers to
+    enrich_hltb_task if that's already running (see HLTB_BUCKET_LOCK_KEY) —
+    they draw from the identical rate-limited bucket, so running both at
+    once wouldn't finish either one faster.
+
+    Guarded against a second run of itself (see RECHECK_UNMATCHED_LOCK_KEY)
+    — skips immediately, without touching the shared progress key, if
+    another run is already in progress.
+    """
+    from datetime import datetime, timezone
+    from database import SessionLocal
+    from models import Game
+    from api.igdb import enrich_game, igdb_query
+    from api.hltb import enrich_game_hltb
+    from services.igdb_catalog import _extract_steam_appid
+    from services.rate_limiter import RateLimitTimeout
+    from celery import current_app
+
+    db = SessionLocal()
+    redis_client = current_app.backend.client
+    progress_key = "recheck_unmatched_progress"
+    cancel_key = "recheck_unmatched_cancel"
+
+    if not redis_client.set(RECHECK_UNMATCHED_LOCK_KEY, self.request.id, nx=True, ex=RECHECK_UNMATCHED_LOCK_TTL):
+        holder = redis_client.get(RECHECK_UNMATCHED_LOCK_KEY)
+        logger.info("Recheck unmatched skipped this run — already in progress (holder=%r)", holder)
+        db.close()
+        return {"status": "skipped", "reason": "recheck_already_running"}
+
+    redis_client.delete(cancel_key)  # clear any stale flag left by a previous cancelled run
+
+    try:
+        igdb_candidates = (
+            db.query(Game)
+            .filter(Game.igdb_enriched_at.isnot(None), Game.igdb_match_method.in_(["none", None]))
+            .limit(batch_size)
+            .all()
+        )
+        hltb_candidates = (
+            db.query(Game)
+            .filter(
+                Game.hltb_enriched_at.isnot(None),
+                Game.hltb_main.is_(None), Game.hltb_extra.is_(None), Game.hltb_completionist.is_(None),
+            )
+            .limit(batch_size)
+            .all()
+        )
+        appid_candidates = (
+            db.query(Game)
+            .filter(
+                Game.steam_appid.is_(None),
+                Game.igdb_id.isnot(None),
+                Game.steam_appid_checked_at.isnot(None),
+            )
+            .limit(batch_size)
+            .all()
+        )
+
+        total = len(igdb_candidates) + len(hltb_candidates) + len(appid_candidates)
+        done = 0
+        rematched = 0
+
+        def _progress():
+            redis_client.setex(progress_key, 3600, f"{done}:{total}:{self.request.id}")
+        _progress()
+
+        cancelled = False
+
+        for game in igdb_candidates:
+            if redis_client.get(cancel_key):
+                logger.info("Recheck cancelled by user during IGDB phase (%d/%d processed)", done, total)
+                cancelled = True
+                break
+            game.igdb_enriched_at = None
+            game.igdb_match_method = None
+            game.igdb_match_confidence = None
+            db.commit()
+            try:
+                if run_async(enrich_game(game, db)):
+                    rematched += 1
+            except RateLimitTimeout:
+                logger.info("Recheck stopping early on IGDB — rate limit budget exhausted")
+                break
+            except Exception:
+                db.rollback()
+            done += 1
+            _progress()
+
+        hltb_skipped = False
+        if cancelled:
+            pass
+        elif redis_client.set(HLTB_BUCKET_LOCK_KEY, f"recheck_unmatched_task:{self.request.id}", nx=True, ex=HLTB_BUCKET_LOCK_TTL):
+            try:
+                for game in hltb_candidates:
+                    if redis_client.get(cancel_key):
+                        logger.info("Recheck cancelled by user during HLTB phase (%d/%d processed)", done, total)
+                        cancelled = True
+                        break
+                    game.hltb_enriched_at = None
+                    game.hltb_main = None
+                    game.hltb_extra = None
+                    game.hltb_completionist = None
+                    db.commit()
+                    try:
+                        if run_async(enrich_game_hltb(game, db)):
+                            rematched += 1
+                    except RateLimitTimeout:
+                        logger.info("Recheck stopping early on HLTB — rate limit budget exhausted")
+                        break
+                    except Exception:
+                        db.rollback()
+                    done += 1
+                    _progress()
+            finally:
+                redis_client.delete(HLTB_BUCKET_LOCK_KEY)
+        else:
+            # The routine hourly job already owns the shared HLTB bucket —
+            # skip this phase entirely rather than contend for the same
+            # tokens; still counted as "done" so the progress bar reaches
+            # 100% instead of stalling on games that were never attempted.
+            holder = redis_client.get(HLTB_BUCKET_LOCK_KEY)
+            logger.info("Recheck: HLTB phase skipped this run — bucket already in use by %r", holder)
+            hltb_skipped = True
+            done += len(hltb_candidates)
+            _progress()
+
+        if not cancelled:
+            for game in appid_candidates:
+                if redis_client.get(cancel_key):
+                    logger.info("Recheck cancelled by user during Steam appid phase (%d/%d processed)", done, total)
+                    cancelled = True
+                    break
+                game.steam_appid_checked_at = None
+                db.commit()
+                try:
+                    query = (
+                        "fields external_games.uid,external_games.external_game_source; "
+                        f"where id = {game.igdb_id};"
+                    )
+                    results = run_async(igdb_query("games", query))
+                    steam_appid = _extract_steam_appid(results[0]) if results else None
+                    if steam_appid:
+                        game.steam_appid = steam_appid
+                        rematched += 1
+                    game.steam_appid_checked_at = datetime.now(timezone.utc)
+                    db.commit()
+                except RateLimitTimeout:
+                    logger.info("Recheck stopping early on Steam appid backfill — rate limit budget exhausted")
+                    break
+                except Exception:
+                    db.rollback()
+                done += 1
+                _progress()
+
+        redis_client.delete(progress_key)
+        return {
+            "checked": done, "total": total, "rematched": rematched,
+            "cancelled": cancelled, "hltb_skipped": hltb_skipped,
+        }
+    finally:
+        redis_client.delete(RECHECK_UNMATCHED_LOCK_KEY)
+        redis_client.delete(cancel_key)
         db.close()
 
 

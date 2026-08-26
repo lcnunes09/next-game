@@ -159,6 +159,28 @@ async def clean_db():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _no_real_rate_limit_wait(request, monkeypatch):
+    """
+    Every external-API call site now goes through the shared rate limiter
+    (services/rate_limiter.py). Its Redis-unreachable local fallback (the
+    path every test takes, since REDIS_URL is the invalid-redis sentinel
+    above) reserves a forward-advancing time slot per bucket that is never
+    reset between tests — across a full suite run that debt keeps growing
+    long after any individual test's own concern, eventually stalling
+    unrelated tests for tens of seconds. Patching the one function both
+    `acquire`/`acquire_async` funnel through (`try_acquire`) neutralizes it
+    for every test by default. test_rate_limiter.py exercises the real
+    module directly and opts itself out.
+    """
+    if "test_rate_limiter" in request.node.nodeid:
+        yield
+        return
+    from services import rate_limiter
+    monkeypatch.setattr(rate_limiter, "try_acquire", lambda *a, **k: 0.0)
+    yield
+
+
 @pytest.fixture
 def db() -> Session:
     """Fresh SQLAlchemy session per test.

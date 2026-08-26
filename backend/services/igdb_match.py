@@ -41,6 +41,11 @@ _NOISE = (
     # confirmed on a real account. It's a PSN store-listing artifact, not
     # part of the game's name, the same category as "Premium Edition".
     "trophy set", "trophy pack",
+    # Xbox's catalog decorates listings the same way PSN does — confirmed
+    # against 145 real Xbox/PC titles stuck with no IGDB match, almost all
+    # of them one of these markers rather than an actually-obscure game.
+    "cross-gen bundle", "cross-gen edition", "digital version",
+    "game preview", "windows version", "windows",
 )
 
 #: A single platform name, matched as its own word so "pc" never eats part of
@@ -105,15 +110,31 @@ def search_term(name: str) -> str:
 
     Trademark symbols make the query return *nothing at all* rather than
     failing — "LEGO® Star Wars™: The Skywalker Saga" finds 0 candidates while
-    the same name without them finds 8. Punctuation IGDB does tolerate is kept,
-    because its search is fuzzy and the extra words help.
+    the same name without them finds 8. The same is true of edition/bundle
+    noise and bracketed asides: "Avowed Standard Edition" finds 0 candidates
+    while "Avowed" finds 2, and "Descenders Next (Game Preview)" finds 0
+    while "Descenders Next" finds 1 — confirmed live against 145 real
+    Xbox/PC library titles stuck with no IGDB match, almost all of them one
+    of these store-listing decorations. `normalise()` already knew to strip
+    this noise for scoring; it just never reached the query text itself, so
+    IGDB's search never got the chance to find the real game at all.
+    Punctuation IGDB does tolerate is kept, because its search is fuzzy and
+    the extra words help.
     """
     text = name or ""
     for symbol in ("™", "®", "©", "℠"):
         text = text.replace(symbol, " ")
     text = text.replace('"', " ").replace("\\", " ")
+    text = re.sub(r"\([^)]*\)", " ", text)
+    text = re.sub(r"\[[^\]]*\]", " ", text)
+    text = _PLATFORM_SUFFIX.sub(" ", text)
+    for phrase in _NOISE:
+        text = re.sub(re.escape(phrase), " ", text, flags=re.IGNORECASE)
     text = " ".join(text.split())
-    text = _PLATFORM_SUFFIX.sub("", text).strip() or text
+    if not text:
+        # Stripped down to nothing — safer to search the original name than
+        # send IGDB an empty query.
+        return " ".join((name or "").split())
     # A stripped symbol can leave a gap before punctuation ("Wars : The").
     return re.sub(r"\s+([:,.!?;])", r"\1", text)
 

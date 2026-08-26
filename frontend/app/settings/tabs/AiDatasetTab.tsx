@@ -8,11 +8,14 @@ import {
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
+import { UnmatchedIgdbModal } from "@/components/UnmatchedIgdbModal"
 import { cn } from "@/lib/utils"
 import {
   getDatasetStats, getModelStatus, pullLibraryReviews, cancelPullLibrary, getPullStatus,
   expandDataset, getExpandStatus, searchDataset, getDatasetExportUrl,
   triggerEmbed, getEmbedStatus, type EmbedStatus,
+  getHltbEnrichmentStatus, triggerHltbEnrichment, cancelHltbEnrichment, type HltbEnrichmentStatus,
+  getRecheckUnmatchedStatus, triggerRecheckUnmatched, cancelRecheckUnmatched, type RecheckUnmatchedStatus,
 } from "@/lib/api"
 import type {
   DatasetStats, DatasetPullStatus, ModelStatus, GameSearchResult,
@@ -21,14 +24,14 @@ import type { SessionData } from "@/lib/session"
 
 // ── HLTB Enrichment section component ────────────────────────────────────────
 function HltbEnrichmentSection() {
-  const [status, setStatus] = useState<import("@/lib/api").HltbEnrichmentStatus | null>(null)
+  const [status, setStatus] = useState<HltbEnrichmentStatus | null>(null)
   const [loading, setLoading] = useState(false)
 
   // Poll while running
   useEffect(() => {
     if (status?.status !== "running") return
     const id = setInterval(async () => {
-      const s = await import("@/lib/api").then(m => m.getHltbEnrichmentStatus()).catch(() => null)
+      const s = await getHltbEnrichmentStatus().catch(() => null)
       if (s) setStatus(s)
       if (s?.status !== "running") clearInterval(id)
     }, 3000)
@@ -37,18 +40,23 @@ function HltbEnrichmentSection() {
 
   // Load initial status
   useEffect(() => {
-    import("@/lib/api").then(m => m.getHltbEnrichmentStatus()).then(setStatus).catch(() => {})
+    getHltbEnrichmentStatus().then(setStatus).catch(() => {})
   }, [])
 
   async function handleEnrich() {
     setLoading(true)
-    const res = await import("@/lib/api").then(m => m.triggerHltbEnrichment()).catch(() => null)
+    const res = await triggerHltbEnrichment().catch(() => null)
     if (res) {
       // Immediately poll for status
-      const s = await import("@/lib/api").then(m => m.getHltbEnrichmentStatus()).catch(() => null)
+      const s = await getHltbEnrichmentStatus().catch(() => null)
       if (s) setStatus(s)
     }
     setLoading(false)
+  }
+
+  async function handleCancel() {
+    await cancelHltbEnrichment().catch(() => null)
+    // Status will update on the next poll cycle
   }
 
   const pct = status?.total ? Math.round(((status.done ?? 0) / status.total) * 100) : 0
@@ -67,7 +75,12 @@ function HltbEnrichmentSection() {
                 <><CheckCircle2 className="h-3 w-3 text-green-400" />
                 All games have HLTB data — recommendations now show playtime estimates.</>
               )}
-              {status.status === "idle" && status.total_unenriched > 0 && (
+              {status.status === "idle" && status.total_unenriched > 0 && status.blocked_by && (
+                <><Loader2 className="h-3 w-3 animate-spin text-blue-400" />
+                {status.total_unenriched} games need HLTB enrichment — waiting on Recheck Unmatched Games to
+                finish with the shared HowLongToBeat rate limit.</>
+              )}
+              {status.status === "idle" && status.total_unenriched > 0 && !status.blocked_by && (
                 <><AlertTriangle className="h-3 w-3 text-amber-400" />
                 {status.total_unenriched} games need HLTB enrichment. Click <strong>Enrich HLTB</strong> to start (rate-limited, won&apos;t block the app).</>
               )}
@@ -80,22 +93,143 @@ function HltbEnrichmentSection() {
                 />
               </div>
             )}
-            {status.message && status.status !== "running" && (
+            {status.message && status.status !== "running" && !status.blocked_by && (
               <p className="text-xs text-text-muted">{status.message}</p>
             )}
           </div>
         )}
       </div>
-      <Button
-        size="sm"
-        onClick={handleEnrich}
-        disabled={loading || status?.status === "running" || status?.total_unenriched === 0}
-        className="shrink-0"
-      >
-        {status?.status === "running"
-          ? <><Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />Enriching…</>
-          : "Enrich HLTB"}
-      </Button>
+      <div className="flex flex-col gap-1.5 shrink-0">
+        <Button
+          size="sm"
+          onClick={handleEnrich}
+          disabled={loading || status?.status === "running" || status?.total_unenriched === 0}
+        >
+          {status?.status === "running"
+            ? <><Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />Enriching…</>
+            : "Enrich HLTB"}
+        </Button>
+        {status?.status === "running" && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleCancel}
+            className="text-red-400 border-red-400/30 hover:bg-red-400/10 hover:text-red-300"
+          >
+            Stop
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ── Recheck unmatched games section component ─────────────────────────────────
+function RecheckUnmatchedSection() {
+  const [status, setStatus] = useState<RecheckUnmatchedStatus | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [manualMatchOpen, setManualMatchOpen] = useState(false)
+
+  // Poll while running
+  useEffect(() => {
+    if (status?.status !== "running") return
+    const id = setInterval(async () => {
+      const s = await getRecheckUnmatchedStatus().catch(() => null)
+      if (s) setStatus(s)
+      if (s?.status !== "running") clearInterval(id)
+    }, 3000)
+    return () => clearInterval(id)
+  }, [status?.status])
+
+  // Load initial status
+  useEffect(() => {
+    getRecheckUnmatchedStatus().then(setStatus).catch(() => {})
+  }, [])
+
+  async function handleRecheck() {
+    setLoading(true)
+    const res = await triggerRecheckUnmatched().catch(() => null)
+    if (res) {
+      const s = await getRecheckUnmatchedStatus().catch(() => null)
+      if (s) setStatus(s)
+    }
+    setLoading(false)
+  }
+
+  async function handleCancel() {
+    await cancelRecheckUnmatched().catch(() => null)
+    // Status will update on the next poll cycle
+  }
+
+  const pct = status?.batch_total ? Math.round(((status.done ?? 0) / status.batch_total) * 100) : 0
+
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="flex-1 min-w-0">
+        {status && (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 text-xs text-text-secondary flex-wrap">
+              {status.status === "running" && (
+                <><Loader2 className="h-3 w-3 animate-spin text-blue-400" />
+                Rechecking {status.done}/{status.batch_total} games ({pct}%)… (HLTB games wait their turn if
+                Enrich HLTB is already using the shared rate limit)</>
+              )}
+              {status.status === "complete" && (
+                <><CheckCircle2 className="h-3 w-3 text-green-400" />
+                Nothing to recheck — every game has either matched or been asked recently.</>
+              )}
+              {status.status === "idle" && status.total > 0 && (
+                <><AlertTriangle className="h-3 w-3 text-amber-400" />
+                {status.igdb_no_match} with no IGDB match · {status.hltb_no_match} with no HLTB data
+                {status.appid_no_match > 0 && ` · ${status.appid_no_match} with no Steam listing`}.
+                Worth another look after a matching fix or a library update — nothing retries these on its own.</>
+              )}
+            </div>
+            {status.status === "running" && (
+              <div className="h-1.5 w-full rounded-full bg-bg-elevated overflow-hidden">
+                <div
+                  className="h-full bg-blue-500 transition-all duration-500"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            )}
+            {status.igdb_no_match > 0 && (
+              <button
+                onClick={() => setManualMatchOpen(true)}
+                className="text-xs text-purple-400 hover:underline"
+              >
+                Match {status.igdb_no_match} game{status.igdb_no_match === 1 ? "" : "s"} manually
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="flex flex-col gap-1.5 shrink-0">
+        <Button
+          size="sm"
+          onClick={handleRecheck}
+          disabled={loading || status?.status === "running" || status?.total === 0}
+        >
+          {status?.status === "running"
+            ? <><Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />Rechecking…</>
+            : "Recheck Unmatched"}
+        </Button>
+        {status?.status === "running" && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleCancel}
+            className="text-red-400 border-red-400/30 hover:bg-red-400/10 hover:text-red-300"
+          >
+            Stop
+          </Button>
+        )}
+      </div>
+      <UnmatchedIgdbModal
+        open={manualMatchOpen}
+        onOpenChange={setManualMatchOpen}
+        onMatched={() => getRecheckUnmatchedStatus().then(setStatus).catch(() => {})}
+      />
     </div>
   )
 }
@@ -642,6 +776,18 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
         </p>
 
         <HltbEnrichmentSection />
+      </section>
+
+      {/* Recheck unmatched games */}
+      <section className="rounded-xl border border-bg-border bg-bg-surface p-6 space-y-4">
+        <h2 className="text-sm font-medium text-text-muted uppercase tracking-wide">Recheck Unmatched Games</h2>
+        <p className="text-xs text-text-muted leading-relaxed">
+          Re-attempts IGDB, HowLongToBeat, and Steam appid lookups for games that came up
+          empty on a previous check. Nothing retries these on its own — a matching-quality
+          fix or an upstream library update only helps a game once it&apos;s asked again.
+        </p>
+
+        <RecheckUnmatchedSection />
       </section>
 
       {/* Embeddings */}

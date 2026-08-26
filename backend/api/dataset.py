@@ -16,14 +16,17 @@ from io import StringIO
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, BackgroundTasks, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, BackgroundTasks, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func, distinct
 
 from database import get_db
 from api.deps import current_steam_id, current_user
+from api.igdb import apply_manual_igdb_match, IgdbUrlError
 from models import User, Game, UserGame, GameReview
+from schemas import GameRead
+from services.rate_limiter import RateLimitTimeout
 from services.steam_reviews import fetch_reviews, build_training_pair, SteamRateLimitError
 from config import get_settings
 
@@ -104,12 +107,14 @@ def pull_status(steam_id: str = Depends(current_steam_id)):
     return _pull_jobs.get(steam_id, {"status": "idle"})
 
 
-_INTER_GAME_DELAY = 0.8   # seconds between games to avoid Steam rate-limiting
-_RATE_LIMIT_BACKOFF = 30  # seconds to wait when Steam returns 429
+#: Backoff applied to the whole steam_store bucket after a 429 — every
+#: process sharing that bucket backs off together, not just this job.
+_RATE_LIMIT_PENALTY_SECONDS = 30
 
 
 def _pull_library_bg(steam_id: str, games: list[tuple[int, str, object]]):
     from database import SessionLocal
+    from services.rate_limiter import penalize, RateLimitTimeout
     db = SessionLocal()
     job = _pull_jobs[steam_id]
     job["log"] = []        # per-game results
@@ -120,8 +125,6 @@ def _pull_library_bg(steam_id: str, games: list[tuple[int, str, object]]):
                 job["status"] = "cancelled"
                 logger.info("Pull cancelled for %s after %d/%d games", steam_id, job["done"], job["total"])
                 return
-            if i > 0:
-                import time; time.sleep(_INTER_GAME_DELAY)
             try:
                 reviews = asyncio.run(fetch_reviews(appid, num=25))
                 saved = _save_reviews(db, appid, name, reviews, "library", game)
@@ -133,10 +136,17 @@ def _pull_library_bg(steam_id: str, games: list[tuple[int, str, object]]):
                 else:
                     job["log"].append({"appid": appid, "name": name, "status": "ok", "count": saved})
                 job["done"] += 1
+            except RateLimitTimeout:
+                # Budget exhausted, not just this game — every remaining
+                # game would wait on the same drained bucket. Stop cleanly;
+                # a re-run picks up the games still missing reviews.
+                logger.info("Library review pull stopping early — rate limit budget exhausted "
+                            "(%d/%d processed)", job["done"], job["total"])
+                job["status"] = "cancelled"
+                return
             except SteamRateLimitError as exc:
-                short = str(exc)
-                logger.warning("Steam rate-limit hit for %s (%s) — backing off %ds", name, appid, _RATE_LIMIT_BACKOFF)
-                import time; time.sleep(_RATE_LIMIT_BACKOFF)
+                logger.warning("Steam rate-limit hit for %s (%s) — penalizing the shared bucket", name, appid)
+                penalize(settings.redis_url, "steam_store", _RATE_LIMIT_PENALTY_SECONDS)
                 db.rollback()
                 job["log"].append({"appid": appid, "name": name, "status": "error", "count": 0, "reason": "rate-limited by Steam (will retry next pull)"})
                 job["errors"] += 1
@@ -190,6 +200,7 @@ def _expand_bg(limit: int):
     Falls back to a curated Steam top-sellers list if IGDB is unavailable.
     """
     from database import SessionLocal
+    from services.rate_limiter import RateLimitTimeout
     db = SessionLocal()
     try:
         # Games already in our DB (don't re-pull)
@@ -212,6 +223,11 @@ def _expand_bg(limit: int):
                     game = db.query(Game).filter(Game.steam_appid == appid).first()
                     _save_reviews(db, appid, name, reviews, "expanded", game)
                 _expand_job["done"] += 1
+            except RateLimitTimeout:
+                logger.info("Expand dataset job stopping early — rate limit budget exhausted "
+                            "(%d/%d processed)", _expand_job["done"], _expand_job["total"])
+                _expand_job["status"] = "done"
+                return
             except Exception as exc:
                 logger.warning("Expand pull failed for %s: %s", name, exc)
                 db.rollback()  # reset session after any failure
@@ -549,6 +565,18 @@ def trigger_hltb_enrichment(background_tasks: BackgroundTasks, batch_size: int =
         raise HTTPException(status_code=503, detail="Could not queue enrichment. Is Celery running?")
 
 
+@router.post("/cancel-hltb-enrichment")
+def cancel_hltb_enrichment():
+    """Signals a running enrich_hltb_task to stop after its current game —
+    the task checks this flag once per iteration, same as MasterDatabaseSection's
+    own cancel flow."""
+    from services.redis_client import safe_redis_from_url
+    redis_client = safe_redis_from_url(settings.redis_url)
+    if redis_client:
+        redis_client.set("hltb_enrichment_cancel", "1", ex=3600)
+    return {"status": "cancelling"}
+
+
 @router.get("/hltb-enrichment-status")
 def hltb_enrichment_status(db: Session = Depends(get_db)):
     """
@@ -564,7 +592,7 @@ def hltb_enrichment_status(db: Session = Depends(get_db)):
     try:
         redis_client = safe_redis_from_url(settings.redis_url)
         progress_data = redis_client.get("hltb_enrichment_progress") if redis_client else None
-        
+
         if progress_data:
             # Format: "done:total:task_id"
             parts = progress_data.decode().split(":")
@@ -577,9 +605,21 @@ def hltb_enrichment_status(db: Session = Depends(get_db)):
                     "task_id": task_id,
                     "total_unenriched": total_unenriched,
                 }
+        # Not running here, but the shared HLTB bucket might be held by
+        # Recheck Unmatched's own HLTB phase instead — worth surfacing so
+        # "why hasn't this started" has an answer.
+        bucket_holder = redis_client.get("hltb_bucket_active") if redis_client else None
+        if bucket_holder and total_unenriched > 0:
+            return {
+                "status": "idle",
+                "total_unenriched": total_unenriched,
+                "message": f"{total_unenriched} games need HLTB enrichment. Waiting — "
+                           f"Recheck Unmatched Games is currently using the HowLongToBeat rate limit.",
+                "blocked_by": bucket_holder.decode(),
+            }
     except Exception:
         pass
-    
+
     # No active task
     if total_unenriched > 0:
         return {
@@ -593,3 +633,147 @@ def hltb_enrichment_status(db: Session = Depends(get_db)):
             "total_unenriched": 0,
             "message": "All games have HLTB data."
         }
+
+
+# ── Recheck previously-unmatched games ────────────────────────────────────────
+
+def _unmatched_counts(db: Session) -> dict:
+    igdb_no_match = db.query(Game).filter(
+        Game.igdb_enriched_at.isnot(None), Game.igdb_match_method.in_(["none", None]),
+    ).count()
+    hltb_no_match = db.query(Game).filter(
+        Game.hltb_enriched_at.isnot(None),
+        Game.hltb_main.is_(None), Game.hltb_extra.is_(None), Game.hltb_completionist.is_(None),
+    ).count()
+    appid_no_match = db.query(Game).filter(
+        Game.steam_appid.is_(None), Game.igdb_id.isnot(None), Game.steam_appid_checked_at.isnot(None),
+    ).count()
+    return {
+        "igdb_no_match": igdb_no_match,
+        "hltb_no_match": hltb_no_match,
+        "appid_no_match": appid_no_match,
+        "total": igdb_no_match + hltb_no_match + appid_no_match,
+    }
+
+
+@router.post("/recheck-unmatched")
+def trigger_recheck_unmatched(batch_size: int = Query(100, le=500)):
+    """
+    Manually re-attempt enrichment for games checked once before that came
+    up with nothing — a matching-quality fix or an upstream library update
+    (a scraper adapting to a site change, say) only helps a game once it's
+    asked again, and nothing does that on its own.
+
+    A best-effort early check, not the actual guard (the task itself
+    guards against a race — see RECHECK_UNMATCHED_LOCK_KEY): queuing a
+    second run while one is in progress wouldn't fail, but it would spend a
+    whole Celery worker slot just to immediately no-op, and a double-click
+    or a second open tab is common enough to worth telling apart from a
+    real error.
+    """
+    try:
+        from services.redis_client import safe_redis_from_url
+        from tasks.sync_tasks import recheck_unmatched_task, RECHECK_UNMATCHED_LOCK_KEY
+        redis_client = safe_redis_from_url(settings.redis_url)
+        if redis_client and redis_client.get(RECHECK_UNMATCHED_LOCK_KEY):
+            return {"status": "already_running", "message": "A recheck is already in progress."}
+        recheck_unmatched_task.delay(batch_size=batch_size)
+        return {"status": "queued", "message": f"Recheck queued (batch size: {batch_size})"}
+    except Exception as e:
+        logger.warning("Failed to queue unmatched recheck: %s", e)
+        raise HTTPException(status_code=503, detail="Could not queue recheck. Is Celery running?")
+
+
+@router.post("/cancel-recheck-unmatched")
+def cancel_recheck_unmatched():
+    """Signals a running recheck_unmatched_task to stop after its current
+    game, across whichever of the three phases (IGDB/HLTB/Steam appid)
+    it's in."""
+    from services.redis_client import safe_redis_from_url
+    redis_client = safe_redis_from_url(settings.redis_url)
+    if redis_client:
+        redis_client.set("recheck_unmatched_cancel", "1", ex=3600)
+    return {"status": "cancelling"}
+
+
+@router.get("/recheck-unmatched-status")
+def recheck_unmatched_status(db: Session = Depends(get_db)):
+    """Same shape as /hltb-enrichment-status: idle/running/complete, backed
+    by the same "done:total:task_id" Redis progress-key convention."""
+    from services.redis_client import safe_redis_from_url
+
+    counts = _unmatched_counts(db)
+
+    try:
+        redis_client = safe_redis_from_url(settings.redis_url)
+        progress_data = redis_client.get("recheck_unmatched_progress") if redis_client else None
+
+        if progress_data:
+            parts = progress_data.decode().split(":")
+            if len(parts) == 3:
+                done, batch_total, task_id = parts
+                return {
+                    "status": "running",
+                    # done/batch_total describe the in-progress run itself;
+                    # counts["total"] (below) is the overall still-unmatched
+                    # count, a different number — keep both, don't let one
+                    # silently clobber the other via the counts spread.
+                    "done": int(done),
+                    "batch_total": int(batch_total),
+                    "task_id": task_id,
+                    **counts,
+                }
+    except Exception:
+        pass
+
+    if counts["total"] > 0:
+        return {
+            "status": "idle",
+            "message": f"{counts['total']} games came up empty on a previous check. Click 'Recheck' to try again.",
+            **counts,
+        }
+    return {"status": "complete", "message": "Nothing to recheck.", **counts}
+
+
+@router.get("/unmatched-igdb-games")
+def unmatched_igdb_games(db: Session = Depends(get_db)):
+    """
+    The games behind the "N with no IGDB match" count above — source list for
+    the manual-match modal. These already went through automatic search/
+    scoring (via `enrich_game` or `recheck_unmatched_task`) and came up with
+    nothing confident enough; a human pasting the real igdb.com link is the
+    fallback for exactly this case.
+    """
+    games = (
+        db.query(Game)
+        .filter(Game.igdb_enriched_at.isnot(None), Game.igdb_match_method.in_(["none", None]))
+        .order_by(Game.name)
+        .all()
+    )
+    return {
+        "games": [
+            {
+                "id": g.id,
+                "name": g.name,
+                "steam_appid": g.steam_appid,
+                "release_year": g.release_year,
+                "header_image": g.header_image,
+            }
+            for g in games
+        ],
+        "total": len(games),
+    }
+
+
+@router.post("/manual-igdb-match/{game_id}")
+async def manual_igdb_match(game_id: int, url: str = Body(..., embed=True), db: Session = Depends(get_db)):
+    game = db.query(Game).filter(Game.id == game_id).first()
+    if not game:
+        raise HTTPException(status_code=404, detail="Game not found")
+    try:
+        game = await apply_manual_igdb_match(game, db, url)
+    except IgdbUrlError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RateLimitTimeout:
+        raise HTTPException(status_code=503, detail="IGDB is busy right now — try again in a moment.")
+    return {"game": GameRead.model_validate(game).model_dump(mode="json")}
