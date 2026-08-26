@@ -34,6 +34,25 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const [hoverRating, setHoverRating] = useState(0)
   const [, setShowRarityInfo] = useState(false)
 
+  // Merges a partial game update into local state and, for a library game,
+  // into the parent's list too. The second half is not optional: the
+  // re-sync effect below resets `game` from the `userGame` prop every time
+  // this modal opens, so an update that only touched local state (as both
+  // callers below used to) looked correct in the moment but silently
+  // vanished the instant the modal was closed and reopened — confirmed
+  // live via a real Recheck HLTB click that "didn't persist". It did
+  // persist server-side; nothing had told the library page's list about it.
+  function applyGameUpdate(forGameId: number, updatedFields: Partial<import("@/types").Game>) {
+    setGame(prev => {
+      if (!prev || prev.id !== forGameId) return prev
+      const merged = { ...prev, ...updatedFields }
+      if (userGame) {
+        onUpdate?.({ ...userGame, game: merged })
+      }
+      return merged
+    })
+  }
+
   // Re-sync all local state whenever a different game is opened or the modal re-opens
   useEffect(() => {
     if (userGame && open) {
@@ -92,11 +111,11 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             toast(`No IGDB match found for "${gameName}"`)
           }
           if (!result.game) return
-          // Only apply if we're still looking at the game this request was
-          // for — without this check, a slow response landing after the
-          // user has already switched to a different game overwrites
+          // applyGameUpdate's own id check covers "still looking at the
+          // same game" — without it, a slow response landing after the
+          // user has already switched to a different game would overwrite
           // whatever is on screen with the stale game's data instead.
-          setGame(prev => (prev && prev.id === gameId) ? { ...prev, ...result.game } : prev)
+          applyGameUpdate(gameId, result.game)
         })
         .catch(() => {
           if (!cancelled) toast.error(`Couldn't check for updated info on "${gameName}"`)
@@ -136,7 +155,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     setRecheckingHltb(true)
     try {
       const result = await recheckHltb(gameId)
-      setGame(prev => (prev && prev.id === gameId) ? { ...prev, ...result.game } : prev)
+      applyGameUpdate(gameId, result.game)
       if (result.status === "matched") {
         toast.success(`Found HowLongToBeat times for "${gameName}"`)
       } else if (result.status === "no_match") {

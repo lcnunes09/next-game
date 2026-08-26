@@ -465,6 +465,30 @@ describe("GameDetailModal", () => {
       })
     })
 
+    it("propagates an enrichment update to the parent's list via onUpdate", async () => {
+      // Regression test for a real bug: an update applied only to this
+      // modal's own local state looked correct while the modal was open,
+      // but the library page's card list never heard about it — closing
+      // and reopening the modal re-synced `game` from the still-stale
+      // `userGame` prop, making a successful enrichment appear to have
+      // "not persisted" even though it was saved server-side.
+      const { apiFetch } = await import("@/lib/api")
+      ;(apiFetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+        game: { ...makeUserGame().game, igdb_enriched_at: "2026-01-01T00:00:00Z" },
+      })
+
+      const { onUpdate } = renderModal(makeUserGame())
+
+      await waitFor(() => {
+        expect(onUpdate).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: 1,
+            game: expect.objectContaining({ igdb_enriched_at: "2026-01-01T00:00:00Z" }),
+          })
+        )
+      })
+    })
+
     it("does not fire when only steam_appid is missing and everything else is populated", async () => {
       // Regression test for a live infinite loop: a game IGDB has no Steam
       // mapping for never gets a steam_appid, however many times it's
@@ -687,6 +711,31 @@ describe("GameDetailModal", () => {
       await waitFor(() => {
         expect(recheckHltb).toHaveBeenCalledWith(1)
         expect(screen.queryByText(/not found on howlongtobeat/i)).not.toBeInTheDocument()
+      })
+    })
+
+    it("propagates a successful recheck to the parent's list via onUpdate", async () => {
+      // Regression test for a real bug: recheckHltb updated this modal's
+      // own local state only — the library card and a future reopen both
+      // kept showing the pre-recheck (empty) HLTB data, because nothing
+      // told the parent's list this game had changed.
+      const { recheckHltb } = await import("@/lib/api")
+      ;(recheckHltb as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "matched",
+        game_id: 1,
+        game: { ...makeStuckGame().game, hltb_main: 12.5 },
+      })
+
+      const { onUpdate } = renderModal(makeStuckGame())
+      await userEvent.click(screen.getByRole("button", { name: /recheck/i }))
+
+      await waitFor(() => {
+        expect(onUpdate).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: 1,
+            game: expect.objectContaining({ hltb_main: 12.5 }),
+          })
+        )
       })
     })
 
