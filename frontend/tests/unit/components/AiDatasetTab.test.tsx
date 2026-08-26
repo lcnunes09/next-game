@@ -102,12 +102,16 @@ describe("AiDatasetTab — Catalog Enrichment", () => {
   it("shows 'nothing to do' text and disables both buttons when both queues are empty", async () => {
     render(<AiDatasetTab session={{ steamId: "1", name: "Test", avatar: "" }} />)
 
+    // The buttons are ALSO disabled during the initial load (before status
+    // arrives, `!hltbStatus`/`!recheckStatus` alone disables them) — wait on
+    // the actual loaded content, not the ambiguous disabled state, or this
+    // can pass before the real "nothing to do" text ever renders.
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Check New Games" })).toBeDisabled()
+      expect(screen.getByText(/All games have been checked/)).toBeInTheDocument()
     })
-    expect(screen.getByRole("button", { name: "Retry Failed" })).toBeDisabled()
-    expect(screen.getByText(/All games have been checked/)).toBeInTheDocument()
     expect(screen.getByText(/Nothing to retry/)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Check New Games" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Retry Failed" })).toBeDisabled()
   })
 
   it("clicking Check New Games triggers HLTB enrichment", async () => {
