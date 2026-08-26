@@ -663,9 +663,20 @@ def trigger_recheck_unmatched(batch_size: int = Query(100, le=500)):
     up with nothing — a matching-quality fix or an upstream library update
     (a scraper adapting to a site change, say) only helps a game once it's
     asked again, and nothing does that on its own.
+
+    A best-effort early check, not the actual guard (the task itself
+    guards against a race — see RECHECK_UNMATCHED_LOCK_KEY): queuing a
+    second run while one is in progress wouldn't fail, but it would spend a
+    whole Celery worker slot just to immediately no-op, and a double-click
+    or a second open tab is common enough to worth telling apart from a
+    real error.
     """
     try:
-        from tasks.sync_tasks import recheck_unmatched_task
+        from services.redis_client import safe_redis_from_url
+        from tasks.sync_tasks import recheck_unmatched_task, RECHECK_UNMATCHED_LOCK_KEY
+        redis_client = safe_redis_from_url(settings.redis_url)
+        if redis_client and redis_client.get(RECHECK_UNMATCHED_LOCK_KEY):
+            return {"status": "already_running", "message": "A recheck is already in progress."}
         recheck_unmatched_task.delay(batch_size=batch_size)
         return {"status": "queued", "message": f"Recheck queued (batch size: {batch_size})"}
     except Exception as e:

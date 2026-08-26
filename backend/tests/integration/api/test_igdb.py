@@ -601,9 +601,12 @@ class TestEnrichGameEndpoint:
 class TestEnrichAllGames:
     async def test_enriches_up_to_50_unenriched_games(self, client: AsyncClient, db: Session):
         from tests.conftest import make_game
-        
-        # Create 60 unenriched games
-        for i in range(60):
+
+        # Create 60 unenriched games. Steam app ids start at 1, not 0 — a
+        # real one is never falsy, but `enrich_game`'s `if game.steam_appid:`
+        # check would silently mistreat an id of 0 as "no Steam id" and fall
+        # through to the (here, unmocked) name-search path.
+        for i in range(1, 61):
             make_game(db, steam_appid=i, name=f"Game {i}", igdb_enriched_at=None)
         
         mock_igdb_data = {

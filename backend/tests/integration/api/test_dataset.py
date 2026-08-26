@@ -886,6 +886,30 @@ class TestRecheckUnmatched:
             response = await client.post("/api/dataset/recheck-unmatched")
             assert response.status_code == 503
 
+    async def test_does_not_queue_a_second_run_while_one_is_in_progress(self, client: AsyncClient):
+        """
+        Regression test for a real production case: two runs queued a
+        couple seconds apart raced on the same Redis progress key — the
+        second finished almost immediately (having lost the race for the
+        shared HLTB bucket lock) and its cleanup deleted the key the FIRST,
+        still-working run was actively updating, making the UI report
+        "idle" with stale counts even though real work was still
+        happening. Refusing to even queue a second run here is the cheap
+        first line of defense; the task itself (RECHECK_UNMATCHED_LOCK_KEY)
+        is the actual guard against the race.
+        """
+        mock_task = MagicMock()
+        mock_redis = MagicMock()
+        mock_redis.get.return_value = b"some-task-id"
+
+        with patch("tasks.sync_tasks.recheck_unmatched_task", mock_task), \
+             patch("services.redis_client.safe_redis_from_url", return_value=mock_redis):
+            response = await client.post("/api/dataset/recheck-unmatched")
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "already_running"
+        mock_task.delay.assert_not_called()
+
 
 @pytest.mark.asyncio
 class TestCancelRecheckUnmatched:

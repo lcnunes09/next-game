@@ -644,6 +644,18 @@ def enrich_reviews_task(self):
 HLTB_BUCKET_LOCK_KEY = "hltb_bucket_active"
 HLTB_BUCKET_LOCK_TTL = 3600
 
+#: Guards recheck_unmatched_task against itself — a second run queued while
+#: one is still in progress (a double-click, two browser tabs, anything
+#: without a network delay between them) shares this task's single Redis
+#: progress key with the first. Confirmed live: two runs a second apart, the
+#: second lost the race for HLTB_BUCKET_LOCK_KEY and finished in ~2s doing
+#: nothing, but its cleanup deleted the shared progress key the FIRST run
+#: was still actively updating — the UI read that as "nothing is running"
+#: and showed the stale pre-run counts, even though the first run kept
+#: working correctly in the background the whole time.
+RECHECK_UNMATCHED_LOCK_KEY = "recheck_unmatched_active"
+RECHECK_UNMATCHED_LOCK_TTL = 3600
+
 
 @celery_app.task(name="tasks.sync_tasks.enrich_hltb_task", bind=True, max_retries=3)
 def enrich_hltb_task(self, batch_size: int = 100):
@@ -749,6 +761,10 @@ def recheck_unmatched_task(self, batch_size: int = RECHECK_BATCH):
     enrich_hltb_task if that's already running (see HLTB_BUCKET_LOCK_KEY) —
     they draw from the identical rate-limited bucket, so running both at
     once wouldn't finish either one faster.
+
+    Guarded against a second run of itself (see RECHECK_UNMATCHED_LOCK_KEY)
+    — skips immediately, without touching the shared progress key, if
+    another run is already in progress.
     """
     from datetime import datetime, timezone
     from database import SessionLocal
@@ -763,6 +779,13 @@ def recheck_unmatched_task(self, batch_size: int = RECHECK_BATCH):
     redis_client = current_app.backend.client
     progress_key = "recheck_unmatched_progress"
     cancel_key = "recheck_unmatched_cancel"
+
+    if not redis_client.set(RECHECK_UNMATCHED_LOCK_KEY, self.request.id, nx=True, ex=RECHECK_UNMATCHED_LOCK_TTL):
+        holder = redis_client.get(RECHECK_UNMATCHED_LOCK_KEY)
+        logger.info("Recheck unmatched skipped this run — already in progress (holder=%r)", holder)
+        db.close()
+        return {"status": "skipped", "reason": "recheck_already_running"}
+
     redis_client.delete(cancel_key)  # clear any stale flag left by a previous cancelled run
 
     try:
@@ -894,6 +917,7 @@ def recheck_unmatched_task(self, batch_size: int = RECHECK_BATCH):
             "cancelled": cancelled, "hltb_skipped": hltb_skipped,
         }
     finally:
+        redis_client.delete(RECHECK_UNMATCHED_LOCK_KEY)
         redis_client.delete(cancel_key)
         db.close()
 
