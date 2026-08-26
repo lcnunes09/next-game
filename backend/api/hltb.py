@@ -24,6 +24,30 @@ settings = get_settings()
 _HLTB_PREFIX_MIN_SIMILARITY = 0.4
 _HLTB_PREFIX_MIN_LENGTH = 4
 
+#: Curly quotes and en/em dashes make HLTB's search return *zero* candidates
+#: rather than just ranking poorly — the same failure mode trademark symbols
+#: caused for IGDB (see services/igdb_match.py's search_term()). Steam
+#: routinely uses these in storefront names: confirmed live, "DRAGON QUEST XI
+#: S: Echoes of an Elusive Age – Definitive Edition" (en dash) finds 0
+#: results, while the same string with a plain hyphen finds a 0.86-similarity
+#: match. Mapped to their plain-ASCII equivalents rather than stripped, since
+#: the dash/quote is still meaningful punctuation for a human reader — HLTB's
+#: search just can't parse the Unicode form.
+_UNICODE_PUNCTUATION = (
+    ("–", "-"), ("—", "-"),  # en dash, em dash
+    ("‘", "'"), ("’", "'"),  # curly single quotes
+    ("“", '"'), ("”", '"'),  # curly double quotes
+    ("…", "..."),  # ellipsis
+)
+
+
+def _hltb_search_name(name: str) -> str:
+    """A name HLTB's search will accept — see _UNICODE_PUNCTUATION above."""
+    text = name or ""
+    for unicode_char, ascii_char in _UNICODE_PUNCTUATION:
+        text = text.replace(unicode_char, ascii_char)
+    return text
+
 
 def _is_boundary_prefix_match(name_a: str, name_b: str) -> bool:
     """
@@ -62,13 +86,14 @@ async def fetch_hltb_times(
     """
     await acquire_async(settings.redis_url, "hltb", lane=lane, timeout=timeout)
     from howlongtobeatpy import HowLongToBeat
-    results = await HowLongToBeat().async_search(game_name)
+    search_name = _hltb_search_name(game_name)
+    results = await HowLongToBeat().async_search(search_name)
     if not results:
         return {}
     best = max(results, key=lambda r: r.similarity)
     confident = best.similarity >= 0.7 or (
         best.similarity >= _HLTB_PREFIX_MIN_SIMILARITY
-        and _is_boundary_prefix_match(game_name, best.game_name)
+        and _is_boundary_prefix_match(search_name, best.game_name)
     )
     if not confident:
         return {}

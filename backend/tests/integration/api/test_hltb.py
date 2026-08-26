@@ -234,6 +234,38 @@ class TestFetchHltbTimes:
         assert result["hltb_extra"] == 35.0
         assert result["hltb_completionist"] == 50.0
 
+    async def test_normalizes_unicode_dashes_before_searching(self):
+        """
+        Regression test for a real user report: HLTB's search returns *zero*
+        results for a name containing an en dash ("... Elusive Age –
+        Definitive Edition"), while the same string with a plain hyphen
+        finds a confident match — confirmed live against howlongtobeatpy.
+        """
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(return_value=[])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            await fetch_hltb_times("Elusive Age – Definitive Edition")
+
+        mock_instance.async_search.assert_awaited_once_with("Elusive Age - Definitive Edition")
+
+    async def test_normalizes_curly_quotes_before_searching(self):
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(return_value=[])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            await fetch_hltb_times("Assassin’s Creed Chronicles")
+
+        mock_instance.async_search.assert_awaited_once_with("Assassin's Creed Chronicles")
+
     async def test_a_search_failure_propagates_instead_of_being_swallowed(self):
         """
         Regression test for a real production case: "007 First Light" was
