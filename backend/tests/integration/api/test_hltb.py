@@ -234,6 +234,56 @@ class TestFetchHltbTimes:
         assert result["hltb_extra"] == 35.0
         assert result["hltb_completionist"] == 50.0
 
+    async def test_a_confident_match_with_zero_hours_everywhere_counts_as_no_match(self):
+        """
+        Regression test for a real user report: "MUDANG: Two Hearts" matches
+        HLTB's own listing at 0.72 similarity (a confident match), but every
+        duration field is 0 — nobody has submitted a completion time for it
+        yet. The old code returned {"hltb_main": None, "hltb_extra": None,
+        "hltb_completionist": None} here, a non-empty (truthy) dict, so the
+        caller reported this as a successful match with nothing to actually
+        show — a real report: Recheck's toast said "found" while the stat
+        boxes stayed empty either way.
+        """
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        zero_hours_match = MagicMock()
+        zero_hours_match.similarity = 0.72
+        zero_hours_match.main_story = 0.0
+        zero_hours_match.main_extra = 0.0
+        zero_hours_match.completionist = 0.0
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(return_value=[zero_hours_match])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            result = await fetch_hltb_times("MUDANG: Two Hearts")
+
+        assert result == {}
+
+    async def test_a_confident_match_with_only_one_duration_field_still_counts_as_a_match(self):
+        """The fix above must not overcorrect: one real submitted duration
+        is still a real match, even if the other two fields are empty."""
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        partial_match = MagicMock()
+        partial_match.similarity = 0.9
+        partial_match.main_story = None
+        partial_match.main_extra = None
+        partial_match.completionist = 12.0
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(return_value=[partial_match])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            result = await fetch_hltb_times("Some Niche Game")
+
+        assert result == {"hltb_main": None, "hltb_extra": None, "hltb_completionist": 12.0}
+
     async def test_normalizes_unicode_dashes_before_searching(self):
         """
         Regression test for a real user report: HLTB's search returns *zero*

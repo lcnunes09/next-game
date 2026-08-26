@@ -102,11 +102,22 @@ async def fetch_hltb_times(
     )
     if not confident:
         return {}
-    return {
+    times = {
         "hltb_main": best.main_story if best.main_story and best.main_story > 0 else None,
         "hltb_extra": best.main_extra if best.main_extra and best.main_extra > 0 else None,
         "hltb_completionist": best.completionist if best.completionist and best.completionist > 0 else None,
     }
+    if not any(times.values()):
+        # A confident title match with zero submitted hours across the
+        # board is functionally the same as no match — confirmed live:
+        # "MUDANG: Two Hearts" matches HLTB's listing at 0.72 similarity,
+        # but every duration field is 0 (nobody has submitted a time for it
+        # yet). Returning the all-None dict here is truthy, so the caller
+        # (enrich_game_hltb) would report this as a successful match with
+        # nothing to actually show — Recheck told the user it found the
+        # game while the stat boxes stayed empty either way.
+        return {}
+    return times
 
 
 async def enrich_game_hltb(
