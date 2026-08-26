@@ -127,7 +127,9 @@ function CatalogEnrichmentSection({ datasetStats }: { datasetStats: DatasetStats
           <div className="flex items-center gap-2 text-xs text-text-secondary flex-wrap">
             <Loader2 className="h-3 w-3 animate-spin text-blue-400" />
             {recheckRunning && <>Retrying games that came up empty before — {recheckStatus?.done}/{recheckStatus?.batch_total} ({recheckPct}%)</>}
-            {!recheckRunning && hltbRunning && <>Checking new games — {hltbStatus?.done}/{hltbStatus?.total} ({hltbPct}%)</>}
+            {!recheckRunning && hltbRunning && (
+              <>Automatic hourly HowLongToBeat check — {hltbStatus?.done?.toLocaleString()}/{hltbStatus?.total?.toLocaleString()} games ({hltbPct}%)</>
+            )}
             {!anyRunning && hltbStatus?.blocked_by && <>Waiting for the shared HowLongToBeat rate limit to free up…</>}
           </div>
           {anyRunning && (

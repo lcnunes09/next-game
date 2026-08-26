@@ -183,7 +183,7 @@ describe("AiDatasetTab — Catalog Enrichment", () => {
     const { container } = render(<AiDatasetTab session={{ steamId: "1", name: "Test", avatar: "" }} />)
 
     await waitFor(() => {
-      expect(container.textContent).toMatch(/Checking new games.*3\/10.*30%/)
+      expect(container.textContent).toMatch(/Automatic hourly HowLongToBeat check.*3\/10.*30%/)
     })
   })
 
