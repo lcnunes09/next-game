@@ -1,6 +1,6 @@
 import type { UserGame } from "@/types"
 
-export type Platform = "steam" | "xbox" | "playstation" | "ps5" | "ps4" | "ps3" | "ps_vita" | "pspc"
+export type Platform = "steam" | "xbox" | "playstation" | "ps5" | "ps4" | "ps3" | "ps2" | "ps1" | "ps_vita" | "pspc"
 
 export interface PlatformConfig {
   value: Platform
@@ -65,6 +65,24 @@ export const PLATFORM_CONFIG: PlatformConfig[] = [
     activeClass: "bg-slate-500/15 text-slate-300 border border-slate-500/25",
     badgeClass: "bg-slate-500/25 text-slate-100 border-slate-400/30",
   },
+  // PS1/PS2 have no PSN sync behind them — Sony's trophy system doesn't
+  // cover them — so they only ever come from a manually recorded copy (see
+  // GameDetailModal's "+ Add another copy"). See backend platforms.py's
+  // PS_CONSOLES docstring.
+  {
+    value: "ps2",
+    label: "PS2",
+    short: "PS2",
+    activeClass: "bg-stone-500/15 text-stone-300 border border-stone-500/25",
+    badgeClass: "bg-stone-500/25 text-stone-100 border-stone-400/30",
+  },
+  {
+    value: "ps1",
+    label: "PS1",
+    short: "PS1",
+    activeClass: "bg-zinc-500/15 text-zinc-300 border border-zinc-500/25",
+    badgeClass: "bg-zinc-500/25 text-zinc-100 border-zinc-400/30",
+  },
   {
     value: "ps_vita",
     label: "PS Vita",
@@ -86,6 +104,19 @@ const BY_VALUE = new Map(PLATFORM_CONFIG.map((p) => [p.value, p]))
 export function platformConfig(value: string): PlatformConfig | undefined {
   return BY_VALUE.get(value as Platform)
 }
+
+/**
+ * Platforms worth offering when manually recording a copy of a game.
+ *
+ * Excludes "playstation" — that generic value only exists as PSN sync's own
+ * fallback for a title its trophy data had no specific console evidence for
+ * (see backend platforms.py's PS_CONSOLES docstring). Picking it by hand
+ * defeats the entire point of tracking consoles individually, so a manual
+ * add always names a real console instead.
+ */
+export const ADDABLE_PLATFORM_CONFIG: PlatformConfig[] = PLATFORM_CONFIG.filter(
+  (p) => p.value !== "playstation"
+)
 
 /**
  * The platforms a library entry came from.

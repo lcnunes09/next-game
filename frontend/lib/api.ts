@@ -98,6 +98,13 @@ export function removeSource(sourceId: number): Promise<UserGame> {
   })
 }
 
+export function setSourceCurrent(sourceId: number, current: boolean): Promise<UserGame> {
+  return apiFetch<UserGame>(`/api/library/sources/${sourceId}/current`, {
+    method: "PATCH",
+    body: JSON.stringify({ current }),
+  })
+}
+
 export function triggerSync(
     opts?: { force?: boolean }
 ): Promise<{ status: string }> {

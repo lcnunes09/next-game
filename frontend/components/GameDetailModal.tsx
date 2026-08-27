@@ -2,17 +2,18 @@
 
 import Image from "next/image"
 import { useState, useEffect } from "react"
-import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X } from "lucide-react"
+import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { InfoTooltip } from "@/components/InfoTooltip"
 import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreColors } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
-import { PLATFORM_CONFIG, platformConfig } from "@/lib/platforms"
+import { ADDABLE_PLATFORM_CONFIG, platformConfig } from "@/lib/platforms"
 import type { UserGame, UserGameSource, GameStatus } from "@/types"
-import { updateUserGame, updateSourceFormat, addSource, removeSource, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
+import { updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
 import { toast } from "sonner"
 
 interface GameDetailModalProps {
@@ -40,8 +41,10 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const [localSources, setLocalSources] = useState<UserGameSource[]>(userGame?.sources ?? [])
   const [togglingSourceId, setTogglingSourceId] = useState<number | null>(null)
   const [removingSourceId, setRemovingSourceId] = useState<number | null>(null)
+  const [pendingRemoval, setPendingRemoval] = useState<UserGameSource | null>(null)
+  const [settingCurrentId, setSettingCurrentId] = useState<number | null>(null)
   const [showAddSource, setShowAddSource] = useState(false)
-  const [addSourcePlatform, setAddSourcePlatform] = useState<string>(PLATFORM_CONFIG[0].value)
+  const [addSourcePlatform, setAddSourcePlatform] = useState<string>(ADDABLE_PLATFORM_CONFIG[0].value)
   const [addSourceFormat, setAddSourceFormat] = useState<"digital" | "physical">("physical")
   const [submittingAddSource, setSubmittingAddSource] = useState(false)
   const [hoverRating, setHoverRating] = useState(0)
@@ -149,15 +152,22 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       ? Math.round((userGame.achievement_unlocked / userGame.achievement_count) * 100)
       : 0
 
-  // Which pill to mark "playing here" — the source with the most recent
-  // last_played wins. ISO date strings compare correctly as plain strings
-  // as long as they're all the same (naive UTC) format, which the backend
-  // guarantees, so no Date parsing is needed just to find the max.
-  const mostRecentSourceId = localSources.reduce<{ id: number; last: string } | null>((acc, s) => {
+  // Which pill to mark "playing here". A user-set is_current always wins —
+  // it exists specifically because a manually recorded copy has no
+  // last_played at all (nothing synced it), so auto-detection alone could
+  // never mark a physical-only game as being played. Falling back to
+  // whichever source has the most recent last_played only applies when
+  // nothing has been manually set. ISO date strings compare correctly as
+  // plain strings as long as they're all the same (naive UTC) format,
+  // which the backend guarantees, so no Date parsing is needed to find
+  // the max.
+  const manualCurrentId = localSources.find((s) => s.is_current)?.id ?? null
+  const autoRecentId = localSources.reduce<{ id: number; last: string } | null>((acc, s) => {
     if (!s.last_played) return acc
     if (!acc || s.last_played > acc.last) return { id: s.id, last: s.last_played }
     return acc
   }, null)?.id ?? null
+  const currentSourceId = manualCurrentId ?? autoRecentId
 
   // Derived from the game's own state, not a one-off request result — this
   // shows correctly whether HowLongToBeat was just checked this session or
@@ -349,11 +359,18 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   // collision error if the target format already exists as its own
   // source (the real case that surfaced this: no way to say "I no longer
   // have the physical copy" once the digital one was also on record).
-  async function handleRemoveSource(source: UserGameSource) {
-    if (removingSourceId !== null || !game) return
+  // The actual removal happens in confirmRemoveSource, via the in-app
+  // ConfirmDialog below — this just opens it.
+  function handleRemoveSource(source: UserGameSource) {
+    if (removingSourceId !== null) return
+    setPendingRemoval(source)
+  }
+
+  async function confirmRemoveSource() {
+    const source = pendingRemoval
+    if (!source || !game) return
     const label = platformConfig(source.platform)?.label ?? source.platform
     const formatLabel = source.format === "physical" ? "Physical" : "Digital"
-    if (!window.confirm(`Remove ${label} · ${formatLabel} from "${game.name}"? This can't be undone.`)) return
     setRemovingSourceId(source.id)
     try {
       const updated = await removeSource(source.id)
@@ -364,6 +381,27 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       toast.error(`Couldn't remove ${label} · ${formatLabel}`)
     } finally {
       setRemovingSourceId(null)
+    }
+  }
+
+  // Sets (or clears) the user-facing "playing here" marker on one source —
+  // see currentSourceId's own comment for why this can't be inferred alone.
+  // Clicking the marker on the already-current pill clears it, reverting
+  // to auto-detection from last_played; clicking a different pill's marker
+  // moves it there instead (the backend clears every sibling first).
+  async function handleSetCurrent(source: UserGameSource) {
+    if (settingCurrentId !== null) return
+    const label = platformConfig(source.platform)?.label ?? source.platform
+    const nextCurrent = !source.is_current
+    setSettingCurrentId(source.id)
+    try {
+      const updated = await setSourceCurrent(source.id, nextCurrent)
+      setLocalSources(updated.sources ?? [])
+      onUpdate?.(updated)
+    } catch {
+      toast.error(`Couldn't update ${label}`)
+    } finally {
+      setSettingCurrentId(null)
     }
   }
 
@@ -384,6 +422,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   }
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl">
         {/*
@@ -571,8 +610,11 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                 {localSources.map((source) => {
                   const isPhysical = source.format === "physical"
                   const label = platformConfig(source.platform)?.label ?? source.platform
-                  const isCurrent = source.id === mostRecentSourceId
-                  const busy = togglingSourceId === source.id || removingSourceId === source.id
+                  const isCurrent = source.id === currentSourceId
+                  const busy =
+                    togglingSourceId === source.id ||
+                    removingSourceId === source.id ||
+                    settingCurrentId === source.id
                   return (
                     <div
                       key={source.id}
@@ -593,6 +635,27 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                       >
                         {label} · {isPhysical ? "Physical" : "Digital"}
                         {isCurrent && <span className="ml-1 text-purple-400"> · playing here</span>}
+                      </button>
+                      {/* Unlike the remove control and the breakdown info
+                          icon below, this isn't gated on having 2+ sources:
+                          a single manually recorded copy has no
+                          last_played either, so it's just as unable to be
+                          auto-detected as "playing here" as any one pill
+                          in a multi-source game — a real report (a
+                          physical-only PS5 copy, one source total). */}
+                      <button
+                        type="button"
+                        onClick={() => handleSetCurrent(source)}
+                        disabled={busy}
+                        aria-pressed={isCurrent}
+                        aria-label={isCurrent ? `Stop marking ${label} as playing here` : `Mark ${label} as playing here`}
+                        title={isCurrent ? "Playing here — click to unset" : "Mark as playing here"}
+                        className={cn(
+                          "rounded-full p-0.5 disabled:opacity-50 disabled:cursor-not-allowed",
+                          isCurrent ? "text-purple-400" : "text-text-muted hover:bg-purple-500/20 hover:text-purple-400"
+                        )}
+                      >
+                        <Play className="h-3 w-3" fill={isCurrent ? "currentColor" : "none"} />
                       </button>
                       {localSources.length > 1 && (
                         <button
@@ -631,7 +694,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                             <div className="flex items-center justify-between gap-3">
                               <span>
                                 {label} · {formatLabel}
-                                {s.id === mostRecentSourceId && <span className="text-purple-400"> — playing here</span>}
+                                {s.id === currentSourceId && <span className="text-purple-400"> — playing here</span>}
                               </span>
                               <span className="shrink-0 text-text-muted">
                                 {s.playtime_minutes != null ? formatPlaytime(s.playtime_minutes) : "no data"}
@@ -654,7 +717,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                     onChange={(e) => setAddSourcePlatform(e.target.value)}
                     className="rounded border border-bg-border bg-bg-elevated px-2 py-1 text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-purple-500"
                   >
-                    {PLATFORM_CONFIG.map((p) => (
+                    {ADDABLE_PLATFORM_CONFIG.map((p) => (
                       <option key={p.value} value={p.value}>{p.label}</option>
                     ))}
                   </select>
@@ -889,6 +952,22 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
         </div>
       </DialogContent>
     </Dialog>
+    <ConfirmDialog
+      open={pendingRemoval !== null}
+      onOpenChange={(next) => {
+        if (!next) setPendingRemoval(null)
+      }}
+      title="Remove this copy?"
+      description={
+        pendingRemoval
+          ? `Remove ${platformConfig(pendingRemoval.platform)?.label ?? pendingRemoval.platform} · ${pendingRemoval.format === "physical" ? "Physical" : "Digital"} from "${game.name}"? This can't be undone.`
+          : ""
+      }
+      confirmLabel="Remove"
+      destructive
+      onConfirm={confirmRemoveSource}
+    />
+    </>
   )
 }
 

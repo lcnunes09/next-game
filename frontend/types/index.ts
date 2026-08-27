@@ -65,6 +65,9 @@ export interface UserGameSource {
   achievements_unlocked?: number | null
   achievements_total?: number | null
   last_played?: string | null
+  /** A user-set override for "the one I'm playing" — takes priority over
+   *  guessing it from last_played, which a manually added copy never has. */
+  is_current?: boolean
 }
 
 export interface Recommendation {
