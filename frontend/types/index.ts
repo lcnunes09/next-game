@@ -57,6 +57,9 @@ export interface UserGame {
   last_played: string | null
   /** Catalog rows only: the game is already in this user's library. */
   in_library?: boolean
+  /** Catalog rows only: on the wishlist — independent of in_library, since
+   *  a game can be both owned and wishlisted at once. */
+  is_wishlisted?: boolean
   /** Platforms this entry has evidence from. Absent on routes that omit it. */
   platforms?: string[]
   /** One row per platform this entry is owned on, each with its own digital/physical format — a game can be owned on the same platform both ways. Absent on routes that omit it. */

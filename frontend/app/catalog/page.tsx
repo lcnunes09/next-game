@@ -652,6 +652,14 @@ export default function CatalogPage() {
                       }
                     }
                   }}
+                  onWishlistToggle={(gameId, isWishlisted) => {
+                    setGames((prev) =>
+                      prev.map((g) => (g.game.id === gameId ? { ...g, is_wishlisted: isWishlisted } : g))
+                    )
+                    toast.success(
+                      isWishlisted ? `Added "${game.game.name}" to your wishlist` : `Removed "${game.game.name}" from your wishlist`
+                    )
+                  }}
                   hideBadge={true}
                   usePortraitCover={true}
                 />

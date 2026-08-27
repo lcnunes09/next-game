@@ -1,7 +1,7 @@
 "use client"
 
 import Image from "next/image"
-import { Clock, Trophy, Star, Check } from "lucide-react"
+import { Clock, Trophy, Star, Check, Heart } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { cn, formatPlaytime, formatHltb, getStatusLabel } from "@/lib/utils"
 import { platformConfig, platformsOf } from "@/lib/platforms"
@@ -12,6 +12,9 @@ interface GameCardProps {
   userGame: UserGame
   onClick?: () => void
   onFavoriteToggle?: (updated: UserGame) => void
+  /** Catalog grid only — toggles this game's wishlist membership. Receives
+   *  the new state so the parent can update its own list without a refetch. */
+  onWishlistToggle?: (gameId: number, isWishlisted: boolean) => void
   hideBadge?: boolean
   usePortraitCover?: boolean
   /** Library grid: true for covers in the first ~viewport of virtual rows (LCP). */
@@ -22,11 +25,12 @@ export function GameCard({
   userGame,
   onClick,
   onFavoriteToggle,
+  onWishlistToggle,
   hideBadge,
   usePortraitCover,
   priority = false,
 }: GameCardProps) {
-  const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite, in_library } = userGame
+  const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite, in_library, is_wishlisted } = userGame
   const platforms = platformsOf(userGame)
 
   const achievementPct = achievement_count > 0
@@ -50,6 +54,19 @@ export function GameCard({
       onFavoriteToggle(updated)
     } catch {
       toast.error("Failed to update favorite")
+    }
+  }
+
+  async function handleWishlist(e: React.MouseEvent) {
+    e.stopPropagation()
+    if (!onWishlistToggle || game.id == null) return
+    const next = !is_wishlisted
+    try {
+      const { addToWishlist, removeFromWishlist } = await import("@/lib/api")
+      await (next ? addToWishlist(game.id) : removeFromWishlist(game.id))
+      onWishlistToggle(game.id, next)
+    } catch {
+      toast.error(next ? "Failed to add to wishlist" : "Failed to remove from wishlist")
     }
   }
 
@@ -104,20 +121,41 @@ export function GameCard({
           </div>
         )}
 
-        {/* Favorite button — bottom-left, visible on hover or when active */}
-        {onFavoriteToggle && (
-          <button
-            onClick={handleFavorite}
-            title={is_favorite ? "Remove from favorites" : "Add to favorites"}
-            className={cn(
-              "absolute bottom-2 left-2 flex items-center justify-center rounded-full p-1.5 backdrop-blur-sm transition-all duration-200",
-              is_favorite
-                ? "bg-yellow-500/20 border border-yellow-500/40 opacity-100"
-                : "bg-black/50 border border-white/10 opacity-0 group-hover:opacity-100"
+        {/* Favorite / wishlist buttons — bottom-left, visible on hover or
+            when active. Each only renders if the parent wired its
+            handler, so a page that doesn't use one (e.g. the catalog
+            page never passes onFavoriteToggle) just doesn't show it. */}
+        {(onFavoriteToggle || onWishlistToggle) && (
+          <div className="absolute bottom-2 left-2 flex items-center gap-1">
+            {onFavoriteToggle && (
+              <button
+                onClick={handleFavorite}
+                title={is_favorite ? "Remove from favorites" : "Add to favorites"}
+                className={cn(
+                  "flex items-center justify-center rounded-full p-1.5 backdrop-blur-sm transition-all duration-200",
+                  is_favorite
+                    ? "bg-yellow-500/20 border border-yellow-500/40 opacity-100"
+                    : "bg-black/50 border border-white/10 opacity-0 group-hover:opacity-100"
+                )}
+              >
+                <Star className={cn("h-3.5 w-3.5", is_favorite ? "fill-yellow-400 text-yellow-400" : "text-white/70")} />
+              </button>
             )}
-          >
-            <Star className={cn("h-3.5 w-3.5", is_favorite ? "fill-yellow-400 text-yellow-400" : "text-white/70")} />
-          </button>
+            {onWishlistToggle && (
+              <button
+                onClick={handleWishlist}
+                title={is_wishlisted ? "Remove from wishlist" : "Add to wishlist"}
+                className={cn(
+                  "flex items-center justify-center rounded-full p-1.5 backdrop-blur-sm transition-all duration-200",
+                  is_wishlisted
+                    ? "bg-pink-500/20 border border-pink-500/40 opacity-100"
+                    : "bg-black/50 border border-white/10 opacity-0 group-hover:opacity-100"
+                )}
+              >
+                <Heart className={cn("h-3.5 w-3.5", is_wishlisted ? "fill-pink-400 text-pink-400" : "text-white/70")} />
+              </button>
+            )}
+          </div>
         )}
 
         {/* Where this entry came from. A game owned on two platforms is one

@@ -21,6 +21,8 @@ import type { UserGame } from "@/types"
 // resolves to the mocked version (vi.mock is hoisted at top-level only).
 vi.mock("@/lib/api", () => ({
   updateUserGame: vi.fn(),
+  addToWishlist: vi.fn(),
+  removeFromWishlist: vi.fn(),
 }))
 
 function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
@@ -243,6 +245,73 @@ describe("GameCard", () => {
 
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith("Failed to update favorite")
+    })
+  })
+
+  describe("wishlist toggle — catalog page only", () => {
+    it("is not shown when onWishlistToggle is not provided", () => {
+      render(<GameCard userGame={makeUserGame()} />)
+      expect(screen.queryByTitle(/wishlist/i)).not.toBeInTheDocument()
+    })
+
+    it("is shown when onWishlistToggle is provided", () => {
+      render(<GameCard userGame={makeUserGame()} onWishlistToggle={vi.fn()} />)
+      expect(screen.getByTitle(/Add to wishlist/i)).toBeInTheDocument()
+    })
+
+    it("calls addToWishlist and onWishlistToggle(id, true) when not yet wishlisted", async () => {
+      const onWishlistToggle = vi.fn()
+      const { addToWishlist } = await import("@/lib/api")
+      ;(addToWishlist as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "added", game_id: 1 })
+
+      render(<GameCard userGame={makeUserGame({ is_wishlisted: false })} onWishlistToggle={onWishlistToggle} />)
+      await userEvent.click(screen.getByTitle(/Add to wishlist/i))
+
+      await waitFor(() => {
+        expect(addToWishlist).toHaveBeenCalledWith(1)
+        expect(onWishlistToggle).toHaveBeenCalledWith(1, true)
+      })
+    })
+
+    it("calls removeFromWishlist and onWishlistToggle(id, false) when already wishlisted", async () => {
+      const onWishlistToggle = vi.fn()
+      const { removeFromWishlist } = await import("@/lib/api")
+      ;(removeFromWishlist as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "removed", game_id: 1 })
+
+      render(<GameCard userGame={makeUserGame({ is_wishlisted: true })} onWishlistToggle={onWishlistToggle} />)
+      await userEvent.click(screen.getByTitle(/Remove from wishlist/i))
+
+      await waitFor(() => {
+        expect(removeFromWishlist).toHaveBeenCalledWith(1)
+        expect(onWishlistToggle).toHaveBeenCalledWith(1, false)
+      })
+    })
+
+    it("shows an error toast and does not call onWishlistToggle when the request fails", async () => {
+      const onWishlistToggle = vi.fn()
+      const { addToWishlist } = await import("@/lib/api")
+      ;(addToWishlist as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("network error"))
+      const { toast } = await import("sonner")
+
+      render(<GameCard userGame={makeUserGame({ is_wishlisted: false })} onWishlistToggle={onWishlistToggle} />)
+      await userEvent.click(screen.getByTitle(/Add to wishlist/i))
+
+      await waitFor(() => {
+        expect(toast.error).toHaveBeenCalledWith("Failed to add to wishlist")
+      })
+      expect(onWishlistToggle).not.toHaveBeenCalled()
+    })
+
+    it("can coexist with the favorite button when both handlers are provided", () => {
+      render(
+        <GameCard
+          userGame={makeUserGame()}
+          onFavoriteToggle={vi.fn()}
+          onWishlistToggle={vi.fn()}
+        />
+      )
+      expect(screen.getByTitle(/Add to favorites/i)).toBeInTheDocument()
+      expect(screen.getByTitle(/Add to wishlist/i)).toBeInTheDocument()
     })
   })
 })
