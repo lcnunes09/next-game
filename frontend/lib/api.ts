@@ -475,6 +475,12 @@ export const recheckIgdb = (gameId: number): Promise<{ status: string; game_id: 
   return apiFetch(`/api/catalog/recheck-igdb/${gameId}`, { method: "POST" })
 }
 
+export const manualHltbMatch = (gameId: number, url: string): Promise<{ game: Game }> =>
+  apiFetch(`/api/catalog/manual-hltb-match/${gameId}`, {
+    method: "POST",
+    body: JSON.stringify({ url }),
+  })
+
 // ── Profile & Reviews (Phase 1) ───────────────────────────────────────────────
 
 export interface UserProfile {

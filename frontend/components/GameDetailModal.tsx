@@ -10,7 +10,7 @@ import { Progress } from "@/components/ui/progress"
 import { cn, formatPlaytime, formatHltb, formatRating, genreColors } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
 import type { UserGame, GameStatus } from "@/types"
-import { updateUserGame, recheckHltb, recheckIgdb } from "@/lib/api"
+import { updateUserGame, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
 import { toast } from "sonner"
 
 interface GameDetailModalProps {
@@ -27,6 +27,9 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   
   const [saving, setSaving] = useState(false)
   const [recheckingHltb, setRecheckingHltb] = useState(false)
+  const [showHltbLinkInput, setShowHltbLinkInput] = useState(false)
+  const [hltbLinkInput, setHltbLinkInput] = useState("")
+  const [submittingHltbLink, setSubmittingHltbLink] = useState(false)
   const [recheckingIgdb, setRecheckingIgdb] = useState(false)
   const [localStatus, setLocalStatus] = useState<GameStatus>(userGame?.status ?? "backlog")
   const [statusLocked, setStatusLocked] = useState(userGame?.status_locked ?? false)
@@ -175,6 +178,30 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       toast.error(`Couldn't recheck "${gameName}" on HowLongToBeat`)
     } finally {
       setRecheckingHltb(false)
+    }
+  }
+
+  // The escape hatch for a game HLTB lists under a genuinely different
+  // title Recheck can never bridge safely (confirmed live: "Sword and
+  // Fairy 7" is listed as "Sword and Fairy: Together Forever" — a search
+  // does surface it, but only at 0.667 similarity, below the bar needed to
+  // accept it automatically without risking a match to a different game in
+  // the same numbered series).
+  const handleManualHltbMatch = async () => {
+    if (submittingHltbLink || !hltbLinkInput.trim()) return
+    const gameId = game.id
+    const gameName = game.name
+    setSubmittingHltbLink(true)
+    try {
+      const result = await manualHltbMatch(gameId, hltbLinkInput.trim())
+      applyGameUpdate(gameId, result.game)
+      toast.success(`Matched "${gameName}" on HowLongToBeat`)
+      setShowHltbLinkInput(false)
+      setHltbLinkInput("")
+    } catch {
+      toast.error("Couldn't match that link — check it's a real howlongtobeat.com/game/... page.")
+    } finally {
+      setSubmittingHltbLink(false)
     }
   }
 
@@ -341,20 +368,63 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             <StatBox icon={Star} label="IGDB" value={game.igdb_rating ? formatRating(game.igdb_rating) : "—"} color="yellow" />
           </div>
           {hltbNoTimes && (
-            <p className="-mt-2 mb-4 text-xs text-text-muted flex items-center gap-1.5">
-              {game.hltb_listed_no_data
-                ? "Listed on HowLongToBeat, but no completion times submitted yet."
-                : "Not found on HowLongToBeat."}
-              <button
-                type="button"
-                onClick={handleRecheckHltb}
-                disabled={recheckingHltb}
-                className="inline-flex items-center gap-1 text-cyan-400 hover:text-cyan-300 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <RotateCcw className={cn("h-3 w-3", recheckingHltb && "animate-spin")} />
-                {recheckingHltb ? "Rechecking…" : "Recheck"}
-              </button>
-            </p>
+            <div className="-mt-2 mb-4">
+              <p className="text-xs text-text-muted flex items-center gap-1.5 flex-wrap">
+                {game.hltb_listed_no_data
+                  ? "Listed on HowLongToBeat, but no completion times submitted yet."
+                  : "Not found on HowLongToBeat."}
+                <button
+                  type="button"
+                  onClick={handleRecheckHltb}
+                  disabled={recheckingHltb}
+                  className="inline-flex items-center gap-1 text-cyan-400 hover:text-cyan-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <RotateCcw className={cn("h-3 w-3", recheckingHltb && "animate-spin")} />
+                  {recheckingHltb ? "Rechecking…" : "Recheck"}
+                </button>
+                {/* Games under a genuinely different HLTB title (see
+                    handleManualHltbMatch's docstring) — Recheck can't bridge
+                    that, so this is the actual fix for that case, not
+                    offered when HLTB is already correctly matched with
+                    nothing submitted yet. */}
+                {!game.hltb_listed_no_data && !showHltbLinkInput && (
+                  <button
+                    type="button"
+                    onClick={() => setShowHltbLinkInput(true)}
+                    className="text-text-muted underline decoration-dotted hover:text-text-secondary"
+                  >
+                    Paste a link instead
+                  </button>
+                )}
+              </p>
+              {showHltbLinkInput && (
+                <div className="mt-1.5 flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={hltbLinkInput}
+                    onChange={(e) => setHltbLinkInput(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && handleManualHltbMatch()}
+                    placeholder="https://howlongtobeat.com/game/..."
+                    className="flex-1 min-w-0 rounded border border-bg-border bg-bg-elevated px-2 py-1 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleManualHltbMatch}
+                    disabled={submittingHltbLink || !hltbLinkInput.trim()}
+                    className="shrink-0 text-xs text-cyan-400 hover:text-cyan-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {submittingHltbLink ? "Matching…" : "Match"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setShowHltbLinkInput(false); setHltbLinkInput("") }}
+                    className="shrink-0 text-xs text-text-muted hover:text-text-secondary"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
           )}
           {igdbNoRating && (
             <p className="-mt-2 mb-4 text-xs text-text-muted flex items-center gap-1.5">

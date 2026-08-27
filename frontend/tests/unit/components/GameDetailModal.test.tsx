@@ -38,6 +38,7 @@ vi.mock("@/lib/api", () => ({
   apiFetch: vi.fn().mockResolvedValue({}),
   recheckHltb: vi.fn(),
   recheckIgdb: vi.fn(),
+  manualHltbMatch: vi.fn(),
 }))
 
 function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
@@ -830,6 +831,125 @@ describe("GameDetailModal", () => {
       await waitFor(() => {
         expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't recheck"))
       })
+    })
+  })
+
+  describe("Manual HLTB match", () => {
+    function makeStuckGame(overrides: Partial<UserGame> = {}) {
+      return makeUserGame({
+        game: {
+          ...makeUserGame().game,
+          igdb_enriched_at: "2026-01-01T00:00:00Z",
+          hltb_enriched_at: "2026-01-01T00:00:00Z",
+          hltb_main: null,
+          hltb_extra: null,
+          hltb_completionist: null,
+          hltb_listed_no_data: false,
+          steam_tags: [],
+        },
+        ...overrides,
+      })
+    }
+
+    it("shows a 'Paste a link instead' option next to the not-found message", () => {
+      renderModal(makeStuckGame())
+      expect(screen.getByRole("button", { name: /paste a link instead/i })).toBeInTheDocument()
+    })
+
+    it("does not offer a manual link when HLTB is already correctly matched with nothing submitted yet", () => {
+      // A manual match wouldn't help here — the automatic search already
+      // found the right listing, it just has no hours yet.
+      renderModal(makeStuckGame({ game: { ...makeStuckGame().game, hltb_listed_no_data: true } }))
+      expect(screen.queryByRole("button", { name: /paste a link instead/i })).not.toBeInTheDocument()
+    })
+
+    it("reveals a link input when clicked", async () => {
+      renderModal(makeStuckGame())
+      await userEvent.click(screen.getByRole("button", { name: /paste a link instead/i }))
+      expect(screen.getByPlaceholderText(/howlongtobeat\.com/i)).toBeInTheDocument()
+    })
+
+    it("submitting a link calls manualHltbMatch and updates the stat boxes on success", async () => {
+      // Regression test for a real user report: "Sword and Fairy 7" is
+      // listed on HLTB as "Sword and Fairy: Together Forever" — a search
+      // finds it, but only at 0.667 similarity, too low to accept
+      // automatically without risking a match to a different numbered
+      // entry in the same series ("Sword and Fairy 6", etc.).
+      const { manualHltbMatch } = await import("@/lib/api")
+      ;(manualHltbMatch as ReturnType<typeof vi.fn>).mockResolvedValue({
+        game: { ...makeStuckGame().game, hltb_main: 21.36, hltb_extra: 28.34, hltb_completionist: 35.96 },
+      })
+
+      renderModal(makeStuckGame())
+      await userEvent.click(screen.getByRole("button", { name: /paste a link instead/i }))
+      await userEvent.type(screen.getByPlaceholderText(/howlongtobeat\.com/i), "https://howlongtobeat.com/game/99305")
+      await userEvent.click(screen.getByRole("button", { name: /^match$/i }))
+
+      await waitFor(() => {
+        expect(manualHltbMatch).toHaveBeenCalledWith(1, "https://howlongtobeat.com/game/99305")
+        expect(screen.getByText("21.4h")).toBeInTheDocument()
+        expect(screen.queryByText(/not found on howlongtobeat/i)).not.toBeInTheDocument()
+      })
+    })
+
+    it("propagates a successful match to the parent's list via onUpdate", async () => {
+      const { manualHltbMatch } = await import("@/lib/api")
+      ;(manualHltbMatch as ReturnType<typeof vi.fn>).mockResolvedValue({
+        game: { ...makeStuckGame().game, hltb_main: 21.36 },
+      })
+
+      const { onUpdate } = renderModal(makeStuckGame())
+      await userEvent.click(screen.getByRole("button", { name: /paste a link instead/i }))
+      await userEvent.type(screen.getByPlaceholderText(/howlongtobeat\.com/i), "https://howlongtobeat.com/game/99305")
+      await userEvent.click(screen.getByRole("button", { name: /^match$/i }))
+
+      await waitFor(() => {
+        expect(onUpdate).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 1, game: expect.objectContaining({ hltb_main: 21.36 }) })
+        )
+      })
+    })
+
+    it("submits on Enter without clicking Match", async () => {
+      const { manualHltbMatch } = await import("@/lib/api")
+      ;(manualHltbMatch as ReturnType<typeof vi.fn>).mockResolvedValue({
+        game: { ...makeStuckGame().game, hltb_main: 21.36 },
+      })
+
+      renderModal(makeStuckGame())
+      await userEvent.click(screen.getByRole("button", { name: /paste a link instead/i }))
+      await userEvent.type(screen.getByPlaceholderText(/howlongtobeat\.com/i), "https://howlongtobeat.com/game/99305{Enter}")
+
+      await waitFor(() => {
+        expect(manualHltbMatch).toHaveBeenCalledWith(1, "https://howlongtobeat.com/game/99305")
+      })
+    })
+
+    it("shows an error toast when the link doesn't resolve", async () => {
+      const { manualHltbMatch } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(manualHltbMatch as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("bad link"))
+
+      renderModal(makeStuckGame())
+      await userEvent.click(screen.getByRole("button", { name: /paste a link instead/i }))
+      await userEvent.type(screen.getByPlaceholderText(/howlongtobeat\.com/i), "not a real link")
+      await userEvent.click(screen.getByRole("button", { name: /^match$/i }))
+
+      await waitFor(() => {
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't match that link"))
+      })
+    })
+
+    it("Cancel hides the input without submitting", async () => {
+      const { manualHltbMatch } = await import("@/lib/api")
+
+      renderModal(makeStuckGame())
+      await userEvent.click(screen.getByRole("button", { name: /paste a link instead/i }))
+      await userEvent.type(screen.getByPlaceholderText(/howlongtobeat\.com/i), "https://howlongtobeat.com/game/99305")
+      await userEvent.click(screen.getByRole("button", { name: /cancel/i }))
+
+      expect(screen.queryByPlaceholderText(/howlongtobeat\.com/i)).not.toBeInTheDocument()
+      expect(manualHltbMatch).not.toHaveBeenCalled()
     })
   })
 
