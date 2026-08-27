@@ -15,10 +15,11 @@ export default defineConfig({
     environment: "jsdom",
     env: process.env.BASE_URL ? { BASE_URL: process.env.BASE_URL } : {},
     globals: true,
-    // "dot": one character per finished file instead of the default
-    // reporter's live-redrawing progress tree (the repeated "[queued]" /
-    // "3/16" blocks) — still prints full detail for any failure.
-    reporters: ["dot"],
+    // "verbose": lists every individual test by name (one line each) as it
+    // finishes, without the default reporter's live-redrawing progress
+    // tree (the repeated "[queued]" / "3/16" blocks) — still prints full
+    // detail for any failure.
+    reporters: ["verbose"],
     setupFiles: ["./vitest.setup.ts"],
     include: ["tests/unit/**/*.test.{ts,tsx}", "tests/integration/**/*.test.{ts,tsx}"],
     exclude: ["tests/e2e/**", "node_modules/**"],
