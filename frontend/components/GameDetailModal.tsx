@@ -2,16 +2,17 @@
 
 import Image from "next/image"
 import { useState, useEffect } from "react"
-import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users } from "lucide-react"
+import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
-import { cn, formatPlaytime, formatHltb, formatRating, genreColors } from "@/lib/utils"
+import { InfoTooltip } from "@/components/InfoTooltip"
+import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreColors } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
 import { PLATFORM_CONFIG, platformConfig } from "@/lib/platforms"
 import type { UserGame, UserGameSource, GameStatus } from "@/types"
-import { updateUserGame, updateSourceFormat, addSource, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
+import { updateUserGame, updateSourceFormat, addSource, removeSource, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
 import { toast } from "sonner"
 
 interface GameDetailModalProps {
@@ -38,6 +39,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const [localFavorite, setLocalFavorite] = useState(userGame?.is_favorite ?? false)
   const [localSources, setLocalSources] = useState<UserGameSource[]>(userGame?.sources ?? [])
   const [togglingSourceId, setTogglingSourceId] = useState<number | null>(null)
+  const [removingSourceId, setRemovingSourceId] = useState<number | null>(null)
   const [showAddSource, setShowAddSource] = useState(false)
   const [addSourcePlatform, setAddSourcePlatform] = useState<string>(PLATFORM_CONFIG[0].value)
   const [addSourceFormat, setAddSourceFormat] = useState<"digital" | "physical">("physical")
@@ -146,6 +148,16 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     userGame && userGame.achievement_count > 0
       ? Math.round((userGame.achievement_unlocked / userGame.achievement_count) * 100)
       : 0
+
+  // Which pill to mark "playing here" — the source with the most recent
+  // last_played wins. ISO date strings compare correctly as plain strings
+  // as long as they're all the same (naive UTC) format, which the backend
+  // guarantees, so no Date parsing is needed just to find the max.
+  const mostRecentSourceId = localSources.reduce<{ id: number; last: string } | null>((acc, s) => {
+    if (!s.last_played) return acc
+    if (!acc || s.last_played > acc.last) return { id: s.id, last: s.last_played }
+    return acc
+  }, null)?.id ?? null
 
   // Derived from the game's own state, not a one-off request result — this
   // shows correctly whether HowLongToBeat was just checked this session or
@@ -329,6 +341,29 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       toast.error("Couldn't add that copy")
     } finally {
       setSubmittingAddSource(false)
+    }
+  }
+
+  // Drops one ownership record entirely — distinct from the toggle above,
+  // which only flips an *existing* source's format and fails with a
+  // collision error if the target format already exists as its own
+  // source (the real case that surfaced this: no way to say "I no longer
+  // have the physical copy" once the digital one was also on record).
+  async function handleRemoveSource(source: UserGameSource) {
+    if (removingSourceId !== null || !game) return
+    const label = platformConfig(source.platform)?.label ?? source.platform
+    const formatLabel = source.format === "physical" ? "Physical" : "Digital"
+    if (!window.confirm(`Remove ${label} · ${formatLabel} from "${game.name}"? This can't be undone.`)) return
+    setRemovingSourceId(source.id)
+    try {
+      const updated = await removeSource(source.id)
+      setLocalSources(updated.sources ?? [])
+      onUpdate?.(updated)
+      toast.success(`Removed ${label} · ${formatLabel}`)
+    } catch {
+      toast.error(`Couldn't remove ${label} · ${formatLabel}`)
+    } finally {
+      setRemovingSourceId(null)
     }
   }
 
@@ -521,33 +556,56 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
           )}
 
           {/* Ownership — Library only. One pill per platform this entry is
-              owned on; click to correct digital/physical, since no sync
-              provider can report that on its own. "+ Add" records a
-              genuinely separate copy — the same title can be owned three
-              ways at once (Steam digital, PS4 physical, PS4 digital), each
-              its own pill, not something the toggle alone can create. */}
+              owned on; click the label to correct digital/physical, since no
+              sync provider can report that on its own; the × drops a copy
+              that no longer applies. "+ Add" records a genuinely separate
+              copy — the same title can be owned three ways at once (Steam
+              digital, PS4 physical, PS4 digital), each its own pill, not
+              something the toggle alone can create. The most recently
+              played source is marked "playing here" and the info icon
+              breaks the combined totals above down by source, since those
+              are a sum across every pill here, not just one. */}
           {isLibraryGame && (
             <div className="mb-4">
               <div className="flex flex-wrap items-center gap-2">
                 {localSources.map((source) => {
                   const isPhysical = source.format === "physical"
                   const label = platformConfig(source.platform)?.label ?? source.platform
+                  const isCurrent = source.id === mostRecentSourceId
+                  const busy = togglingSourceId === source.id || removingSourceId === source.id
                   return (
-                    <button
+                    <div
                       key={source.id}
-                      type="button"
-                      onClick={() => handleToggleFormat(source)}
-                      disabled={togglingSourceId === source.id}
-                      title={`Mark ${label} as ${isPhysical ? "digital" : "physical"}`}
                       className={cn(
-                        "rounded-full border px-2.5 py-1 text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed",
+                        "flex items-center gap-1 rounded-full border py-1 pl-2.5 pr-1 text-xs transition-colors",
                         isPhysical
-                          ? "bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25"
-                          : "bg-bg-elevated text-text-secondary border-bg-border hover:border-purple-500/40"
+                          ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                          : "bg-bg-elevated text-text-secondary border-bg-border",
+                        isCurrent && "ring-1 ring-purple-500/50"
                       )}
                     >
-                      {label} · {isPhysical ? "Physical" : "Digital"}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleFormat(source)}
+                        disabled={busy}
+                        title={`Mark ${label} as ${isPhysical ? "digital" : "physical"}`}
+                        className="hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {label} · {isPhysical ? "Physical" : "Digital"}
+                        {isCurrent && <span className="ml-1 text-purple-400"> · playing here</span>}
+                      </button>
+                      {localSources.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveSource(source)}
+                          disabled={busy}
+                          aria-label={`Remove ${label} ${isPhysical ? "physical" : "digital"} copy`}
+                          className="rounded-full p-0.5 text-text-muted hover:bg-red-500/20 hover:text-red-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
                   )
                 })}
                 {!showAddSource && (
@@ -558,6 +616,35 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                   >
                     + Add another copy
                   </button>
+                )}
+                {localSources.length > 1 && (
+                  <InfoTooltip ariaLabel="Where these totals come from">
+                    <p className="mb-1.5 font-medium text-text-primary">
+                      Combined from {localSources.length} sources
+                    </p>
+                    <div className="space-y-1">
+                      {localSources.map((s) => {
+                        const label = platformConfig(s.platform)?.label ?? s.platform
+                        const formatLabel = s.format === "physical" ? "Physical" : "Digital"
+                        return (
+                          <div key={s.id}>
+                            <div className="flex items-center justify-between gap-3">
+                              <span>
+                                {label} · {formatLabel}
+                                {s.id === mostRecentSourceId && <span className="text-purple-400"> — playing here</span>}
+                              </span>
+                              <span className="shrink-0 text-text-muted">
+                                {s.playtime_minutes != null ? formatPlaytime(s.playtime_minutes) : "no data"}
+                              </span>
+                            </div>
+                            {s.last_played && (
+                              <p className="text-[11px] text-text-muted">Last played {formatLocalDate(s.last_played)}</p>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </InfoTooltip>
                 )}
               </div>
               {showAddSource && (

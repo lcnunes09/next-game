@@ -92,6 +92,12 @@ export function addSource(gameId: number, platform: string, format: "digital" | 
   })
 }
 
+export function removeSource(sourceId: number): Promise<UserGame> {
+  return apiFetch<UserGame>(`/api/library/sources/${sourceId}`, {
+    method: "DELETE",
+  })
+}
+
 export function triggerSync(
     opts?: { force?: boolean }
 ): Promise<{ status: string }> {

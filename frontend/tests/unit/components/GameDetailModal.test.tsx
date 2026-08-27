@@ -41,6 +41,7 @@ vi.mock("@/lib/api", () => ({
   manualHltbMatch: vi.fn(),
   updateSourceFormat: vi.fn(),
   addSource: vi.fn(),
+  removeSource: vi.fn(),
 }))
 
 function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
@@ -1122,8 +1123,8 @@ describe("GameDetailModal", () => {
         ],
       }))
 
-      expect(screen.getByRole("button", { name: /PS5.*Digital/i })).toBeInTheDocument()
-      expect(screen.getByRole("button", { name: /Steam.*Digital/i })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "PS5 · Digital" })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Steam · Digital" })).toBeInTheDocument()
     })
 
     it("does not show the ownership row for a catalog-only game", () => {
@@ -1280,8 +1281,8 @@ describe("GameDetailModal", () => {
       await userEvent.click(screen.getByRole("button", { name: /^add$/i }))
 
       await waitFor(() => {
-        expect(screen.getByRole("button", { name: /PS4.*Physical/i })).toBeInTheDocument()
-        expect(screen.getByRole("button", { name: /Steam.*Digital/i })).toBeInTheDocument()
+        expect(screen.getByRole("button", { name: "PS4 · Physical" })).toBeInTheDocument()
+        expect(screen.getByRole("button", { name: "Steam · Digital" })).toBeInTheDocument()
         expect(screen.queryByRole("button", { name: /^add$/i })).not.toBeInTheDocument()
       })
     })
@@ -1314,6 +1315,168 @@ describe("GameDetailModal", () => {
         expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't add"))
       })
       expect(screen.getByRole("button", { name: /^add$/i })).toBeInTheDocument()
+    })
+  })
+
+  describe("Remove a copy", () => {
+    // Regression coverage for a real report: toggling a source's format
+    // (PATCH) fails with a collision error when the target format already
+    // exists as its own source — the user's actual intent was to remove
+    // the copy they no longer have, which nothing supported until now.
+    it("does not show a remove control when it is the game's only source", () => {
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "steam", format: "digital" }] }))
+
+      expect(screen.queryByRole("button", { name: /remove steam digital copy/i })).not.toBeInTheDocument()
+    })
+
+    it("shows a remove control on every pill once there are two or more sources", () => {
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps4", format: "physical" },
+        ],
+      }))
+
+      expect(screen.getByRole("button", { name: /remove steam digital copy/i })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /remove ps4 physical copy/i })).toBeInTheDocument()
+    })
+
+    it("asks for confirmation and does nothing if the user cancels", async () => {
+      const { removeSource } = await import("@/lib/api")
+      vi.spyOn(window, "confirm").mockReturnValue(false)
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps4", format: "physical" },
+        ],
+      }))
+
+      await userEvent.click(screen.getByRole("button", { name: /remove ps4 physical copy/i }))
+
+      expect(window.confirm).toHaveBeenCalled()
+      expect(removeSource).not.toHaveBeenCalled()
+    })
+
+    it("calls removeSource with the source id once confirmed", async () => {
+      const { removeSource } = await import("@/lib/api")
+      vi.spyOn(window, "confirm").mockReturnValue(true)
+      const ug = makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps4", format: "physical" },
+        ],
+      })
+      ;(removeSource as ReturnType<typeof vi.fn>).mockResolvedValue({
+        ...ug,
+        sources: [{ id: 11, platform: "steam", format: "digital" }],
+      })
+
+      renderModal(ug)
+      await userEvent.click(screen.getByRole("button", { name: /remove ps4 physical copy/i }))
+
+      await waitFor(() => {
+        expect(removeSource).toHaveBeenCalledWith(12)
+      })
+    })
+
+    it("drops the pill and shows a confirmation toast on success", async () => {
+      const { removeSource } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      vi.spyOn(window, "confirm").mockReturnValue(true)
+      const ug = makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps4", format: "physical" },
+        ],
+      })
+      ;(removeSource as ReturnType<typeof vi.fn>).mockResolvedValue({
+        ...ug,
+        sources: [{ id: 11, platform: "steam", format: "digital" }],
+      })
+
+      renderModal(ug)
+      await userEvent.click(screen.getByRole("button", { name: /remove ps4 physical copy/i }))
+
+      await waitFor(() => {
+        expect(screen.queryByRole("button", { name: "PS4 · Physical" })).not.toBeInTheDocument()
+        expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("Removed"))
+      })
+    })
+
+    it("propagates the update to the parent's list via onUpdate", async () => {
+      const { removeSource } = await import("@/lib/api")
+      vi.spyOn(window, "confirm").mockReturnValue(true)
+      const ug = makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps4", format: "physical" },
+        ],
+      })
+      const updated = { ...ug, sources: [{ id: 11, platform: "steam", format: "digital" }] }
+      ;(removeSource as ReturnType<typeof vi.fn>).mockResolvedValue(updated)
+
+      const { onUpdate } = renderModal(ug)
+      await userEvent.click(screen.getByRole("button", { name: /remove ps4 physical copy/i }))
+
+      await waitFor(() => {
+        expect(onUpdate).toHaveBeenCalledWith(updated)
+      })
+    })
+
+    it("shows an error toast and keeps the pill when the request fails", async () => {
+      const { removeSource } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      vi.spyOn(window, "confirm").mockReturnValue(true)
+      ;(removeSource as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("network"))
+
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps4", format: "physical" },
+        ],
+      }))
+      await userEvent.click(screen.getByRole("button", { name: /remove ps4 physical copy/i }))
+
+      await waitFor(() => {
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't remove"))
+      })
+      expect(screen.getByRole("button", { name: "PS4 · Physical" })).toBeInTheDocument()
+    })
+  })
+
+  describe("Ownership breakdown", () => {
+    // The totals shown elsewhere in the modal (Played, achievements) are a
+    // sum across every source — this is where a user with data from more
+    // than one platform can see which platform contributed what.
+    it("does not show a breakdown control with only one source", () => {
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "steam", format: "digital" }] }))
+
+      expect(screen.queryByRole("button", { name: /where these totals come from/i })).not.toBeInTheDocument()
+    })
+
+    it("shows a breakdown control once there are two or more sources", () => {
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital", last_played: "2026-08-20T00:00:00" },
+          { id: 12, platform: "ps4", format: "physical", last_played: "2026-08-25T00:00:00" },
+        ],
+      }))
+
+      expect(screen.getByRole("button", { name: /where these totals come from/i })).toBeInTheDocument()
+    })
+
+    it("marks the source with the most recent last_played as playing here", () => {
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital", last_played: "2026-08-20T00:00:00" },
+          { id: 12, platform: "ps4", format: "physical", last_played: "2026-08-25T00:00:00" },
+        ],
+      }))
+
+      const ps4Pill = screen.getByRole("button", { name: /PS4 · Physical/ })
+      expect(ps4Pill).toHaveTextContent(/playing here/i)
+      const steamPill = screen.getByRole("button", { name: "Steam · Digital" })
+      expect(steamPill).not.toHaveTextContent(/playing here/i)
     })
   })
 })

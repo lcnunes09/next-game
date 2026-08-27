@@ -60,6 +60,11 @@ export interface UserGameSource {
   platform: string
   /** "digital" | "physical" */
   format: string
+  /** Per-source evidence — null/absent for a manually added copy that's never synced. */
+  playtime_minutes?: number | null
+  achievements_unlocked?: number | null
+  achievements_total?: number | null
+  last_played?: string | null
 }
 
 export interface Recommendation {
