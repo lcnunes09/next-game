@@ -124,6 +124,20 @@ describe("GameCard", () => {
     expect(screen.getByText(/40\.0h/)).toBeInTheDocument()
   })
 
+  it("falls back to Co-Op time for an MMO with no single-player HLTB fields", () => {
+    // Regression test for a real user report: "Project: Gorgon" (an MMO)
+    // has a real 56h under HLTB's "Co-Op" category, with every
+    // single-player field empty.
+    const ug = makeUserGame()
+    ug.game.hltb_main = null
+    ug.game.hltb_extra = null
+    ug.game.hltb_completionist = null
+    ug.game.hltb_coop = 56.13
+    render(<GameCard userGame={ug} />)
+    expect(screen.getByText(/HLTB/)).toBeInTheDocument()
+    expect(screen.getByText(/56\.1h/)).toBeInTheDocument()
+  })
+
   it("falls back to Main + Extra time when Main Story is missing", () => {
     const ug = makeUserGame()
     ug.game.hltb_main = null

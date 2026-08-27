@@ -37,8 +37,9 @@ export function GameCard({
   // games, but fall back to whichever HLTB stat the game actually has — a
   // real, common case for a niche or newly-listed title with only a
   // Completionist time submitted. Gating on hltb_main alone hid the stat
-  // entirely for those games instead of showing what's there.
-  const hltbDisplay = game.hltb_main || game.hltb_extra || game.hltb_completionist
+  // entirely for those games instead of showing what's there. hltb_coop
+  // last: an MMO or co-op-only game has no single-player fields at all.
+  const hltbDisplay = game.hltb_main || game.hltb_extra || game.hltb_completionist || game.hltb_coop
 
   async function handleFavorite(e: React.MouseEvent) {
     e.stopPropagation()

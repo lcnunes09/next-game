@@ -143,13 +143,15 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   // shows correctly whether HowLongToBeat was just checked this session or
   // was already like this from an earlier attempt, unlike a toast, which
   // only ever fires once, right when a fresh check happens. Empty across
-  // all three fields can mean two different things — genuinely no match at
+  // all four fields can mean two different things — genuinely no match at
   // all, or a confident match with nothing submitted yet (see
   // hltb_listed_no_data's own docstring on the Game model) — so the caption
   // below branches on which, rather than telling the user "not found" for
-  // a game that HLTB does list.
+  // a game that HLTB does list. hltb_coop counts too: an MMO or co-op-only
+  // game can have real hours there with every single-player field empty.
   const hltbNoTimes =
-    !!game.hltb_enriched_at && !game.hltb_main && !game.hltb_extra && !game.hltb_completionist
+    !!game.hltb_enriched_at && !game.hltb_main && !game.hltb_extra
+    && !game.hltb_completionist && !game.hltb_coop
 
   // Manual escape hatch for hltbNoTimes: forces a fresh lookup even though
   // hltb_enriched_at is already set, unlike the on-demand effect above,
@@ -362,7 +364,18 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             {isLibraryGame && userGame && (
               <StatBox icon={Clock} label="Played" value={formatPlaytime(userGame.playtime_minutes)} />
             )}
-            <StatBox icon={Gamepad2} label="Main Story" value={game.hltb_main ? formatHltb(game.hltb_main) : "—"} color="green" />
+            {/* An MMO or co-op-only game has no "Main Story" at all on HLTB
+                — its real time sits under hltb_coop instead (confirmed
+                live: "Project: Gorgon" has a real 56h Co-Op time with
+                every single-player field empty). Swaps the label rather
+                than adding a 4th box, since the two are mutually exclusive
+                in practice. */}
+            <StatBox
+              icon={Gamepad2}
+              label={game.hltb_main || !game.hltb_coop ? "Main Story" : "Co-Op"}
+              value={game.hltb_main ? formatHltb(game.hltb_main) : (game.hltb_coop ? formatHltb(game.hltb_coop) : "—")}
+              color="green"
+            />
             <StatBox icon={Gamepad2} label="Main + Extra" value={game.hltb_extra ? formatHltb(game.hltb_extra) : "—"} color="green" />
             <StatBox icon={Gamepad2} label="Completionist" value={game.hltb_completionist ? formatHltb(game.hltb_completionist) : "—"} />
             <StatBox icon={Star} label="IGDB" value={game.igdb_rating ? formatRating(game.igdb_rating) : "—"} color="yellow" />

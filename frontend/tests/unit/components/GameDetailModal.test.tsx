@@ -77,6 +77,7 @@ function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
       hltb_main: null,
       hltb_extra: null,
       hltb_completionist: null,
+      hltb_coop: null,
       hltb_listed_no_data: null,
       igdb_enriched_at: null,
       hltb_enriched_at: null,
@@ -689,6 +690,59 @@ describe("GameDetailModal", () => {
 
       expect(screen.getByText(/listed on howlongtobeat, but no completion times/i)).toBeInTheDocument()
       expect(screen.queryByText(/^not found on howlongtobeat/i)).not.toBeInTheDocument()
+    })
+  })
+
+  describe("Co-Op HLTB stat", () => {
+    // Regression tests for a real user report: "Project: Gorgon" (an MMO)
+    // has a real 56h under HLTB's "Co-Op" category, with every
+    // single-player field (Main Story, Main + Extra, Completionist) empty.
+    it("shows the Co-Op time in the Main Story slot when there's no single-player time", () => {
+      renderModal(
+        makeUserGame({
+          game: {
+            ...makeUserGame().game,
+            hltb_enriched_at: "2026-01-01T00:00:00Z",
+            hltb_main: null,
+            hltb_extra: null,
+            hltb_completionist: null,
+            hltb_coop: 56.13,
+          },
+        })
+      )
+
+      expect(screen.getByText("Co-Op")).toBeInTheDocument()
+      expect(screen.getByText("56.1h")).toBeInTheDocument()
+      expect(screen.queryByText("Main Story")).not.toBeInTheDocument()
+    })
+
+    it("prefers Main Story over Co-Op when both are present", () => {
+      renderModal(
+        makeUserGame({
+          game: { ...makeUserGame().game, hltb_main: 20.0, hltb_coop: 56.13 },
+        })
+      )
+
+      expect(screen.getByText("Main Story")).toBeInTheDocument()
+      expect(screen.queryByText("Co-Op")).not.toBeInTheDocument()
+    })
+
+    it("does not show the not-found caption when only Co-Op time is present", () => {
+      renderModal(
+        makeUserGame({
+          game: {
+            ...makeUserGame().game,
+            hltb_enriched_at: "2026-01-01T00:00:00Z",
+            hltb_main: null,
+            hltb_extra: null,
+            hltb_completionist: null,
+            hltb_coop: 56.13,
+          },
+        })
+      )
+
+      expect(screen.queryByText(/not found on howlongtobeat/i)).not.toBeInTheDocument()
+      expect(screen.queryByText(/listed on howlongtobeat, but no completion times/i)).not.toBeInTheDocument()
     })
   })
 
