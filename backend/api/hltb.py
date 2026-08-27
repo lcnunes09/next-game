@@ -55,6 +55,23 @@ def _hltb_search_term(name: str) -> str:
     return trimmed or text
 
 
+def _looks_shouted(name: str) -> bool:
+    """No lowercase letters at all — the class of name HLTB's search can
+    silently choke on (see the ALL_CAPS_FALLBACK note on fetch_hltb_times).
+    A genuine acronym title ("XCOM 2") is also all-caps but HLTB's search
+    already accepts it verbatim, so this only decides whether a fallback
+    retry is worth attempting, never whether the original query is wrong.
+    """
+    return any(c.isalpha() for c in name) and not any(c.islower() for c in name)
+
+
+def _title_cased(name: str) -> str:
+    """"CHRONO TRIGGER" -> "Chrono Trigger". Deliberately per-word
+    str.capitalize() rather than str.title(): title() capitalizes after
+    any non-letter, including an apostrophe ("IT'S" -> "It'S")."""
+    return " ".join(word.capitalize() for word in name.split())
+
+
 def _is_boundary_prefix_match(name_a: str, name_b: str) -> bool:
     """
     True if the shorter of the two names is a prefix of the longer one,
@@ -96,11 +113,24 @@ async def fetch_hltb_times(
     returned real hours (16h main) on the very next attempt with nothing
     else changed — the swallowed failure had been permanently recorded as a
     confirmed absence, with nothing left to ever retry it.
+
+    ALL_CAPS_FALLBACK: a Steam name shouted in full caps ("SCUM", "CARRION",
+    "CHRONO TRIGGER") finds 0 results verbatim, the same zero-or-nothing
+    failure noise/symbols cause — confirmed live for all three, each with a
+    1.0-similarity match once retried in Title Case. Retried, not sent
+    title-cased up front, because a genuine acronym title ("XCOM 2") is
+    also all-caps and already matches verbatim; title-casing it first would
+    have *weakened* that match (0.5 vs. 1.0, confirmed live) rather than
+    fixed anything.
     """
     await acquire_async(settings.redis_url, "hltb", lane=lane, timeout=timeout)
     from howlongtobeatpy import HowLongToBeat
     search_name = _hltb_search_term(game_name)
     results = await HowLongToBeat().async_search(search_name)
+    if not results and _looks_shouted(search_name):
+        fallback_name = _title_cased(search_name)
+        await acquire_async(settings.redis_url, "hltb", lane=lane, timeout=timeout)
+        results = await HowLongToBeat().async_search(fallback_name)
     if not results:
         return None
     best = max(results, key=lambda r: r.similarity)

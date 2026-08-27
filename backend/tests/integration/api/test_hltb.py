@@ -359,6 +359,72 @@ class TestFetchHltbTimes:
 
         mock_instance.async_search.assert_awaited_once_with("Assassin's Creed IV Black Flag")
 
+    async def test_retries_an_all_caps_name_in_title_case_when_the_first_search_finds_nothing(self):
+        """
+        Regression test for a real user report: "SCUM" (Steam's all-caps
+        name) finds 0 results verbatim, while "Scum" finds a 1.0-similarity
+        match — confirmed live, same for "CARRION" and "CHRONO TRIGGER".
+        """
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        good_match = MagicMock()
+        good_match.similarity = 1.0
+        good_match.main_story = 20.0
+        good_match.main_extra = 30.0
+        good_match.completionist = 45.0
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(side_effect=[[], [good_match]])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            result = await fetch_hltb_times("SCUM")
+
+        assert mock_instance.async_search.await_args_list[0].args == ("SCUM",)
+        assert mock_instance.async_search.await_args_list[1].args == ("Scum",)
+        assert result == {"hltb_main": 20.0, "hltb_extra": 30.0, "hltb_completionist": 45.0}
+
+    async def test_does_not_retry_an_all_caps_name_that_already_matched(self):
+        """The fallback must not overcorrect: a genuine acronym title
+        ("XCOM 2") is also all-caps but already matches verbatim — retrying
+        it title-cased would only spend a second HLTB request for nothing
+        (confirmed live: "Xcom 2" scores a *weaker* 0.5 than "XCOM 2"'s 1.0)."""
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        good_match = MagicMock()
+        good_match.similarity = 1.0
+        good_match.main_story = 33.0
+        good_match.main_extra = 48.0
+        good_match.completionist = 89.0
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(return_value=[good_match])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            await fetch_hltb_times("XCOM 2")
+
+        mock_instance.async_search.assert_awaited_once_with("XCOM 2")
+
+    async def test_does_not_retry_a_mixed_case_name_that_found_nothing(self):
+        """The fallback only fires for an all-caps query — a normally-cased
+        name that genuinely has no match must not spend a second HLTB
+        request retrying a title-case transform of itself."""
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(return_value=[])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            result = await fetch_hltb_times("Some Obscure Game")
+
+        mock_instance.async_search.assert_awaited_once_with("Some Obscure Game")
+        assert result is None
+
     async def test_a_search_failure_propagates_instead_of_being_swallowed(self):
         """
         Regression test for a real production case: "007 First Light" was
