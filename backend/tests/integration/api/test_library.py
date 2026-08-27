@@ -333,6 +333,111 @@ class TestUpdateUserGame:
 
 
 @pytest.mark.asyncio
+class TestUpdateSourceFormat:
+    """
+    PATCH /api/library/sources/{source_id} — corrects whether one ownership
+    record is digital or physical, the one fact no sync provider can report
+    on its own (see UserGameSource.format's own docstring). Available for
+    any owned game on any platform, not just manually-added ones.
+    """
+
+    async def test_marks_a_source_physical(self, client: AsyncClient, db):
+        from tests.conftest import make_user_game_source
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=None)
+        ug = make_user_game(db, user, game)
+        source = make_user_game_source(db, ug, platforms.PS5)
+        assert source.format == "digital"
+
+        response = await client.patch(
+            f"/api/library/sources/{source.id}", json={"format": "physical"},
+        )
+
+        assert response.status_code == 200
+        updated = next(s for s in response.json()["sources"] if s["id"] == source.id)
+        assert updated["format"] == "physical"
+
+        db.refresh(source)
+        assert source.format == "physical"
+
+    async def test_marks_a_source_back_to_digital(self, client: AsyncClient, db):
+        from tests.conftest import make_user_game_source
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=None)
+        ug = make_user_game(db, user, game)
+        source = make_user_game_source(db, ug, platforms.PS4, format="physical")
+
+        response = await client.patch(
+            f"/api/library/sources/{source.id}", json={"format": "digital"},
+        )
+
+        assert response.status_code == 200
+        db.refresh(source)
+        assert source.format == "digital"
+
+    async def test_rejects_an_invalid_format_value(self, client: AsyncClient, db):
+        from tests.conftest import make_user_game_source
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=None)
+        ug = make_user_game(db, user, game)
+        source = make_user_game_source(db, ug, platforms.PS5)
+
+        response = await client.patch(
+            f"/api/library/sources/{source.id}", json={"format": "cartridge"},
+        )
+
+        assert response.status_code == 400
+
+    async def test_a_collision_with_an_existing_source_returns_a_clear_error(self, client: AsyncClient, db):
+        """A game already owned both digitally and physically on the same
+        platform — flipping one to match the other's format would violate
+        the (user_game_id, platform, format) uniqueness. Must fail cleanly,
+        not 500."""
+        from tests.conftest import make_user_game_source
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=None)
+        ug = make_user_game(db, user, game)
+        digital = make_user_game_source(db, ug, platforms.PS5)
+        make_user_game_source(db, ug, platforms.PS5, format="physical")
+
+        response = await client.patch(
+            f"/api/library/sources/{digital.id}", json={"format": "physical"},
+        )
+
+        assert response.status_code == 400
+
+    async def test_unknown_source_returns_404(self, client: AsyncClient, db):
+        make_user(db)
+        response = await client.patch(
+            "/api/library/sources/999999", json={"format": "physical"},
+        )
+        assert response.status_code == 404
+
+    async def test_cannot_update_another_users_source(self, client: AsyncClient, db):
+        """The ownership check joins through UserGame.user_id — a source id
+        alone must not be enough to edit someone else's library."""
+        from tests.conftest import make_user_game_source
+
+        other_user = User(display_name="Someone Else", avatar_url="", profile_url="")
+        db.add(other_user)
+        db.commit()
+        game = make_game(db, steam_appid=None)
+        other_ug = make_user_game(db, other_user, game)
+        other_source = make_user_game_source(db, other_ug, platforms.PS5)
+
+        make_user(db)  # the requesting user, unrelated to the source above
+        response = await client.patch(
+            f"/api/library/sources/{other_source.id}", json={"format": "physical"},
+        )
+
+        assert response.status_code == 404
+
+
+@pytest.mark.asyncio
 class TestRecalculateStatuses:
     @pytest.mark.parametrize(
         (

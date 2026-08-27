@@ -350,11 +350,15 @@ def make_user_game(
     return ug
 
 
-def make_user_game_source(db: Session, user_game, platform: str, platform_game_id: str | None = None):
+def make_user_game_source(
+    db: Session, user_game, platform: str, platform_game_id: str | None = None, format: str = "digital",
+):
     """Insert a UserGameSource row — the per-platform evidence behind a UserGame's `.platforms` property."""
     from models import UserGameSource
 
-    src = UserGameSource(user_game_id=user_game.id, platform=platform, platform_game_id=platform_game_id)
+    src = UserGameSource(
+        user_game_id=user_game.id, platform=platform, platform_game_id=platform_game_id, format=format,
+    )
     db.add(src)
     db.commit()
     db.refresh(src)

@@ -71,6 +71,14 @@ class UserGameUpdate(BaseModel):
     hidden: Optional[bool] = None
     is_favorite: Optional[bool] = None
 
+class UserGameSourceRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    platform: str
+    #: "digital" | "physical" — see UserGameSource.format's own docstring on
+    #: why this can't be inferred and is corrected per-source, not per-game.
+    format: str
+
 class UserGameRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -88,6 +96,11 @@ class UserGameRead(BaseModel):
     last_played: Optional[datetime] = None
     #: Which platforms this entry has evidence from — "steam", "xbox".
     platforms: list[str] = []
+    #: One row per platform this entry is owned on, each with its own
+    #: digital/physical format — a game can be owned on the same platform
+    #: both ways (a PS4 disc and a separately-linked PS4 digital purchase),
+    #: so this is a list, not a single value alongside `platforms` above.
+    sources: list[UserGameSourceRead] = []
     game: GameRead
 
 

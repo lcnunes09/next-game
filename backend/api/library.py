@@ -2,7 +2,8 @@ import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, BackgroundTasks
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from typing import Optional
 
@@ -10,7 +11,7 @@ from database import get_db
 from api.deps import current_steam_id, current_user
 import platforms
 from services import sync_state
-from models import User, UserGame, Game
+from models import User, UserGame, UserGameSource, Game
 from schemas import UserGameRead, UserGameUpdate, VALID_STATUSES
 from services.library_rollup import compute_auto_status
 
@@ -128,6 +129,58 @@ def update_user_game(
 
     db.commit()
     db.refresh(ug)
+    return ug
+
+
+@router.patch("/sources/{source_id}", response_model=UserGameRead)
+def update_source_format(
+    source_id: int,
+    format: str = Body(..., embed=True),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Correct whether one ownership record is digital or physical — the one
+    fact no sync provider can report on its own (see UserGameSource.format's
+    own docstring). Available for any owned game on any platform, not just
+    manually-added ones: Steam/Xbox default to digital because that's always
+    true, but PlayStation's "majority digital, some physical" split can only
+    be corrected by a human who actually knows which is which.
+
+    Targets a specific source by id, not by (game_id, platform): format is
+    part of what makes a source unique, so "the ps5 source" can mean two
+    different rows if a game is owned on ps5 both ways at once.
+    """
+    if format not in ("digital", "physical"):
+        raise HTTPException(status_code=400, detail="format must be 'digital' or 'physical'")
+
+    source = (
+        db.query(UserGameSource)
+        .join(UserGame, UserGame.id == UserGameSource.user_game_id)
+        .filter(UserGameSource.id == source_id, UserGame.user_id == user.id)
+        .first()
+    )
+    if source is None:
+        raise HTTPException(status_code=404, detail="Source not found")
+
+    user_game_id = source.user_game_id
+    platform_label = platforms.label(source.platform)
+    source.format = format
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=f"This game already has a {format} entry for {platform_label}.",
+        )
+
+    ug = (
+        db.query(UserGame)
+        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
+        .filter(UserGame.id == user_game_id)
+        .first()
+    )
     return ug
 
 
