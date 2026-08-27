@@ -639,6 +639,99 @@ class TestRemoveSource:
 
 
 @pytest.mark.asyncio
+class TestSetSourceCurrent:
+    """
+    PATCH /api/library/sources/{source_id}/current — a user-set override for
+    "which platform am I playing," for the case auto-detecting it from
+    last_played can't cover: a manually recorded copy (see add_source) never
+    has one, since nothing synced it. Reported live: a physical-only PS5
+    copy had no way to be marked as the one being played.
+    """
+
+    async def test_marks_a_source_current(self, client: AsyncClient, db):
+        from tests.conftest import make_user_game_source
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=None)
+        ug = make_user_game(db, user, game)
+        source = make_user_game_source(db, ug, platforms.PS5, format="physical")
+        assert source.is_current is False
+
+        response = await client.patch(
+            f"/api/library/sources/{source.id}/current", json={"current": True},
+        )
+
+        assert response.status_code == 200
+        updated = next(s for s in response.json()["sources"] if s["id"] == source.id)
+        assert updated["is_current"] is True
+        db.refresh(source)
+        assert source.is_current is True
+
+    async def test_marking_one_source_current_clears_the_others(self, client: AsyncClient, db):
+        from tests.conftest import make_user_game_source
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=570)
+        ug = make_user_game(db, user, game)
+        steam = make_user_game_source(db, ug, platforms.STEAM)
+        physical = make_user_game_source(db, ug, platforms.PS5, format="physical")
+        physical.is_current = True
+        db.commit()
+
+        response = await client.patch(
+            f"/api/library/sources/{steam.id}/current", json={"current": True},
+        )
+
+        assert response.status_code == 200
+        by_id = {s["id"]: s["is_current"] for s in response.json()["sources"]}
+        assert by_id == {steam.id: True, physical.id: False}
+
+    async def test_unmarking_a_source_leaves_none_current(self, client: AsyncClient, db):
+        from tests.conftest import make_user_game_source
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=None)
+        ug = make_user_game(db, user, game)
+        source = make_user_game_source(db, ug, platforms.PS5, format="physical")
+        source.is_current = True
+        db.commit()
+
+        response = await client.patch(
+            f"/api/library/sources/{source.id}/current", json={"current": False},
+        )
+
+        assert response.status_code == 200
+        updated = next(s for s in response.json()["sources"] if s["id"] == source.id)
+        assert updated["is_current"] is False
+
+    async def test_unknown_source_returns_404(self, client: AsyncClient, db):
+        make_user(db)
+        response = await client.patch(
+            "/api/library/sources/999999/current", json={"current": True},
+        )
+        assert response.status_code == 404
+
+    async def test_cannot_mark_another_users_source_current(self, client: AsyncClient, db):
+        from tests.conftest import make_user_game_source
+
+        other_user = User(display_name="Someone Else", avatar_url="", profile_url="")
+        db.add(other_user)
+        db.commit()
+        game = make_game(db, steam_appid=None)
+        other_ug = make_user_game(db, other_user, game)
+        other_source = make_user_game_source(db, other_ug, platforms.PS5, format="physical")
+
+        make_user(db)  # the requesting user, unrelated to the source above
+        response = await client.patch(
+            f"/api/library/sources/{other_source.id}/current", json={"current": True},
+        )
+
+        assert response.status_code == 404
+        db.refresh(other_source)
+        assert other_source.is_current is False
+
+
+@pytest.mark.asyncio
 class TestRecalculateStatuses:
     @pytest.mark.parametrize(
         (

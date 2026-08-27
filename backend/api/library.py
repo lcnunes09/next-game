@@ -285,6 +285,52 @@ def remove_source(
     return ug
 
 
+@router.patch("/sources/{source_id}/current", response_model=UserGameRead)
+def set_source_current(
+    source_id: int,
+    current: bool = Body(..., embed=True),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Mark (or unmark) one source as "the one I'm playing" — a user-set fact,
+    not something inferred. The auto-detected version of this (whichever
+    source has the most recent last_played) breaks down for a manually
+    recorded copy: it never has a last_played at all, since nothing synced
+    it, so a physical-only game had no way to be marked as played.
+
+    At most one source per game should be current. Rather than a DB
+    constraint, that's enforced here by always clearing every sibling
+    before setting this one — see 0043's own docstring for why.
+    """
+    source = (
+        db.query(UserGameSource)
+        .join(UserGame, UserGame.id == UserGameSource.user_game_id)
+        .filter(UserGameSource.id == source_id, UserGame.user_id == user.id)
+        .first()
+    )
+    if source is None:
+        raise HTTPException(status_code=404, detail="Source not found")
+
+    user_game_id = source.user_game_id
+    if current:
+        (
+            db.query(UserGameSource)
+            .filter(UserGameSource.user_game_id == user_game_id, UserGameSource.id != source_id)
+            .update({"is_current": False})
+        )
+    source.is_current = current
+    db.commit()
+
+    ug = (
+        db.query(UserGame)
+        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
+        .filter(UserGame.id == user_game_id)
+        .first()
+    )
+    return ug
+
+
 @router.post("/recalculate-statuses")
 def recalculate_statuses(user: User = Depends(current_user), db: Session = Depends(get_db)):
     """

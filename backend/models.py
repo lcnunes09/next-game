@@ -621,6 +621,15 @@ class UserGameSource(Base):
     format = Column(String(10), nullable=False, server_default="digital")
     platform_game_id = Column(String(64), nullable=True)
 
+    # A user-set override for which source is "the one I'm playing" — see
+    # 0043. Without this, "currently playing" could only ever be inferred
+    # from last_played, which a manually recorded copy never has (nothing
+    # synced it), leaving a physical-only game with no way to be marked as
+    # played at all. At most one source per UserGame should carry this;
+    # enforced by set_source_current always clearing siblings first, not by
+    # a DB constraint (see that migration's docstring for why).
+    is_current = Column(Boolean, nullable=False, default=False, server_default="false")
+
     playtime_minutes = Column(Integer, nullable=True)   # null != 0 — see docstring
     last_played = Column(DateTime, nullable=True)
 

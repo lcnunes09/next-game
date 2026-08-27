@@ -86,6 +86,10 @@ class UserGameSourceRead(BaseModel):
     achievements_unlocked: Optional[int] = None
     achievements_total: Optional[int] = None
     last_played: Optional[datetime] = None
+    #: A user-set override for which source is "the one I'm playing" — see
+    #: 0043. Takes priority over inferring it from last_played, which a
+    #: manually recorded copy never has.
+    is_current: bool = False
 
 class UserGameRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
