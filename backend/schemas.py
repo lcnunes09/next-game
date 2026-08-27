@@ -78,6 +78,14 @@ class UserGameSourceRead(BaseModel):
     #: "digital" | "physical" — see UserGameSource.format's own docstring on
     #: why this can't be inferred and is corrected per-source, not per-game.
     format: str
+    #: Per-source evidence — lets the UI show which platform a game's
+    #: combined totals actually came from instead of only the summed
+    #: total. Null across the board for a manually added copy that has
+    #: never actually synced (see UserGameSource's own nullability notes).
+    playtime_minutes: Optional[int] = None
+    achievements_unlocked: Optional[int] = None
+    achievements_total: Optional[int] = None
+    last_played: Optional[datetime] = None
 
 class UserGameRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)

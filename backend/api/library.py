@@ -232,6 +232,59 @@ def add_source(
     return ug
 
 
+@router.delete("/sources/{source_id}", response_model=UserGameRead)
+def remove_source(
+    source_id: int,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Drop one ownership record — the counterpart to add_source above, for
+    when a copy no longer applies (e.g. a physical disc that got sold).
+
+    Refuses to remove a game's only remaining source: a UserGame with zero
+    sources has no ownership evidence behind it at all, which nothing else
+    in this codebase expects (recompute() itself is a no-op on an empty
+    source list). If the game truly isn't owned anymore, hiding it is the
+    existing path for that, not deleting every source out from under it.
+    """
+    source = (
+        db.query(UserGameSource)
+        .join(UserGame, UserGame.id == UserGameSource.user_game_id)
+        .filter(UserGameSource.id == source_id, UserGame.user_id == user.id)
+        .first()
+    )
+    if source is None:
+        raise HTTPException(status_code=404, detail="Source not found")
+
+    user_game_id = source.user_game_id
+    remaining = (
+        db.query(UserGameSource)
+        .filter(UserGameSource.user_game_id == user_game_id)
+        .count()
+    )
+    if remaining <= 1:
+        raise HTTPException(
+            status_code=400,
+            detail="Can't remove the only copy of a game — hide the game instead if you no longer own it.",
+        )
+
+    db.delete(source)
+    db.flush()
+
+    ug = db.query(UserGame).filter(UserGame.id == user_game_id).first()
+    library_rollup.recompute(db, ug)
+    db.commit()
+
+    ug = (
+        db.query(UserGame)
+        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
+        .filter(UserGame.id == user_game_id)
+        .first()
+    )
+    return ug
+
+
 @router.post("/recalculate-statuses")
 def recalculate_statuses(user: User = Depends(current_user), db: Session = Depends(get_db)):
     """

@@ -555,6 +555,90 @@ class TestAddSource:
 
 
 @pytest.mark.asyncio
+class TestRemoveSource:
+    """
+    DELETE /api/library/sources/{source_id} — the counterpart to add_source:
+    drops one ownership record. Reported live: toggling a source's format
+    (PATCH) fails with a collision error when the target format already
+    exists as its own source — the user's actual intent in that case is to
+    remove the copy they no longer have, which nothing supported.
+    """
+
+    async def test_removes_a_source(self, client: AsyncClient, db):
+        from tests.conftest import make_user_game_source
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=570)
+        ug = make_user_game(db, user, game)
+        make_user_game_source(db, ug, platforms.STEAM)
+        physical = make_user_game_source(db, ug, platforms.PS4, format="physical")
+
+        response = await client.delete(f"/api/library/sources/{physical.id}")
+
+        assert response.status_code == 200
+        platforms_left = {s["platform"] for s in response.json()["sources"]}
+        assert platforms_left == {"steam"}
+
+    async def test_refuses_to_remove_the_only_source(self, client: AsyncClient, db):
+        from tests.conftest import make_user_game_source
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=None)
+        ug = make_user_game(db, user, game)
+        only = make_user_game_source(db, ug, platforms.PS5)
+
+        response = await client.delete(f"/api/library/sources/{only.id}")
+
+        assert response.status_code == 400
+        db.refresh(only)  # still there
+
+    async def test_recomputes_aggregates_after_removal(self, client: AsyncClient, db):
+        """Removing a source that was carrying real playtime/achievement
+        data must not leave the totals counting a row that no longer
+        exists."""
+        from tests.conftest import make_user_game_source
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=570)
+        ug = make_user_game(db, user, game)
+        make_user_game_source(db, ug, platforms.STEAM, playtime_minutes=120)
+        removed = make_user_game_source(
+            db, ug, platforms.PS4, format="physical", playtime_minutes=300,
+        )
+        from services import library_rollup
+        library_rollup.recompute(db, ug)
+        db.commit()
+        assert ug.playtime_minutes == 420
+
+        response = await client.delete(f"/api/library/sources/{removed.id}")
+
+        assert response.status_code == 200
+        assert response.json()["playtime_minutes"] == 120
+
+    async def test_unknown_source_returns_404(self, client: AsyncClient, db):
+        make_user(db)
+        response = await client.delete("/api/library/sources/999999")
+        assert response.status_code == 404
+
+    async def test_cannot_remove_another_users_source(self, client: AsyncClient, db):
+        from tests.conftest import make_user_game_source
+
+        other_user = User(display_name="Someone Else", avatar_url="", profile_url="")
+        db.add(other_user)
+        db.commit()
+        game = make_game(db, steam_appid=None)
+        other_ug = make_user_game(db, other_user, game)
+        make_user_game_source(db, other_ug, platforms.STEAM)
+        other_source = make_user_game_source(db, other_ug, platforms.PS5, format="physical")
+
+        make_user(db)  # the requesting user, unrelated to the source above
+        response = await client.delete(f"/api/library/sources/{other_source.id}")
+
+        assert response.status_code == 404
+        db.refresh(other_source)  # still there
+
+
+@pytest.mark.asyncio
 class TestRecalculateStatuses:
     @pytest.mark.parametrize(
         (

@@ -351,13 +351,22 @@ def make_user_game(
 
 
 def make_user_game_source(
-    db: Session, user_game, platform: str, platform_game_id: str | None = None, format: str = "digital",
+    db: Session,
+    user_game,
+    platform: str,
+    platform_game_id: str | None = None,
+    format: str = "digital",
+    playtime_minutes: int | None = None,
 ):
     """Insert a UserGameSource row — the per-platform evidence behind a UserGame's `.platforms` property."""
     from models import UserGameSource
 
     src = UserGameSource(
-        user_game_id=user_game.id, platform=platform, platform_game_id=platform_game_id, format=format,
+        user_game_id=user_game.id,
+        platform=platform,
+        platform_game_id=platform_game_id,
+        format=format,
+        playtime_minutes=playtime_minutes,
     )
     db.add(src)
     db.commit()
