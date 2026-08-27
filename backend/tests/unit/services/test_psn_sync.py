@@ -97,6 +97,84 @@ def test_a_fully_platinumed_game_is_played_not_playing(db):
     assert db.query(UserGame).one().status == "played"
 
 
+class TestConsoleSpecificSources:
+    """
+    A title's trophy data can report which specific console(s) it was
+    played on — real evidence, not a guess (see PSNTitle.consoles' own
+    docstring). One UserGameSource per console, not one row collapsing
+    both, so a cross-gen title's PS4 and PS5 activity are both visible.
+    """
+
+    def test_a_single_console_writes_one_source_with_that_platform(self, db):
+        user = make_user(db)
+
+        psn_sync.upsert_title(db, user, _title(consoles=frozenset({platforms.PS5}), playtime_minutes=500))
+        db.commit()
+
+        source = db.query(UserGameSource).one()
+        assert source.platform == platforms.PS5
+        assert source.format == "digital"
+
+    def test_a_cross_gen_title_writes_one_source_per_console(self, db):
+        user = make_user(db)
+
+        psn_sync.upsert_title(db, user, _title(
+            consoles=frozenset({platforms.PS4, platforms.PS5}), playtime_minutes=1000,
+        ))
+        db.commit()
+
+        sources = db.query(UserGameSource).all()
+        assert {s.platform for s in sources} == {platforms.PS4, platforms.PS5}
+        # Both rows describe the same underlying evidence — no reason for
+        # one console's row to see different playtime than the other's.
+        assert all(s.playtime_minutes == 1000 for s in sources)
+
+    def test_no_console_info_falls_back_to_the_generic_playstation_bucket(self, db):
+        """Unchanged behavior for a title trophy data has nothing
+        console-specific for — the pre-existing generic path."""
+        user = make_user(db)
+
+        psn_sync.upsert_title(db, user, _title(consoles=frozenset()))
+        db.commit()
+
+        assert db.query(UserGameSource).one().platform == platforms.PLAYSTATION
+
+    def test_a_resync_replaces_a_stale_generic_row_with_the_specific_console(self, db):
+        """
+        Regression test: a title synced before per-console tracking existed
+        left a generic "playstation" row. Once a later sync learns the real
+        console, the stale row must be cleaned up — left in place,
+        recompute() would sum both rows and double-count playtime.
+        """
+        user = make_user(db)
+        psn_sync.upsert_title(db, user, _title(consoles=frozenset(), playtime_minutes=100))
+        db.commit()
+        assert db.query(UserGameSource).one().platform == platforms.PLAYSTATION
+
+        psn_sync.upsert_title(db, user, _title(consoles=frozenset({platforms.PS5}), playtime_minutes=100))
+        db.commit()
+
+        sources = db.query(UserGameSource).all()
+        assert len(sources) == 1
+        assert sources[0].platform == platforms.PS5
+        assert db.query(UserGame).one().playtime_minutes == 100  # not 200 — no double count
+
+    def test_a_resync_with_still_no_console_info_does_not_touch_the_generic_row(self, db):
+        """The stale-row cleanup only fires once a specific console is
+        actually learned — a second sync with the same lack of info must
+        not delete the only row this title has."""
+        user = make_user(db)
+        psn_sync.upsert_title(db, user, _title(consoles=frozenset(), playtime_minutes=100))
+        db.commit()
+
+        psn_sync.upsert_title(db, user, _title(consoles=frozenset(), playtime_minutes=150))
+        db.commit()
+
+        source = db.query(UserGameSource).one()
+        assert source.platform == platforms.PLAYSTATION
+        assert source.playtime_minutes == 150
+
+
 class TestHeaderImageFallback:
     """
     IGDB's cover (via enrichment) is preferred when a confident match

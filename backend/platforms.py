@@ -40,3 +40,30 @@ def is_valid(platform: str) -> bool:
 
 def label(platform: str) -> str:
     return LABELS.get(platform, platform.title())
+
+
+# ── PlayStation console tracking ────────────────────────────────────────────
+# PLAYSTATION above identifies which service a library syncs from — one linked
+# PSN credential covers every PlayStation console a person has ever owned. The
+# constants below are a separate, finer-grained axis: which specific console a
+# game's ownership record is on, stored on GamePlatformRef.platform /
+# UserGameSource.platform instead of the account-level PLAYSTATION value those
+# tables used to hold exclusively. Sourced from PSNAWP's own title_platform
+# field on trophy data — real per-title evidence, not a guess: a cross-gen
+# title with one shared trophy list can legitimately carry both PS4 and PS5 at
+# once, so a title can resolve to more than one of these.
+PS4: Final = "ps4"
+PS5: Final = "ps5"
+PS3: Final = "ps3"
+PS_VITA: Final = "ps_vita"
+PSPC: Final = "pspc"
+
+PS_CONSOLES: Final[tuple[str, ...]] = (PS4, PS5, PS3, PS_VITA, PSPC)
+
+PS_CONSOLE_LABELS: Final[dict[str, str]] = {
+    PS4: "PS4",
+    PS5: "PS5",
+    PS3: "PS3",
+    PS_VITA: "PS Vita",
+    PSPC: "PS PC",
+}

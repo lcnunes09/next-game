@@ -24,13 +24,14 @@ def _title(name="Bloodborne", title_id="PPSA00001_00", hours=10, last_played=Non
     )
 
 
-def _trophy_title(name="Bloodborne", np_id="NPWR00001_00", earned=None, defined=None, title_icon_url=None):
+def _trophy_title(name="Bloodborne", np_id="NPWR00001_00", earned=None, defined=None, title_icon_url=None, title_platform=None):
     return SimpleNamespace(
         title_name=name,
         np_communication_id=np_id,
         earned_trophies=SimpleNamespace(**(earned or {"bronze": 0, "silver": 0, "gold": 0, "platinum": 0})),
         defined_trophies=SimpleNamespace(**(defined or {"bronze": 2, "silver": 7, "gold": 9, "platinum": 1})),
         title_icon_url=title_icon_url,
+        title_platform=title_platform if title_platform is not None else frozenset(),
     )
 
 
@@ -106,6 +107,60 @@ class TestTrophyTally:
     def test_completion_pct_is_none_without_any_defined_trophies(self):
         title = psn.PSNTitle(title_id="1", name="X")
         assert title.completion_pct is None
+
+
+# ── Console mapping ──────────────────────────────────────────────────────────
+# PSNAWP's title_platform field on trophy data — real per-title evidence of
+# which console(s) a title's trophies were earned on, confirmed to exist on
+# the real API. A cross-gen title with one shared trophy list can legitimately
+# report both PS4 and PS5 activity.
+
+class TestConsoleMapping:
+    def test_a_single_console_maps_to_our_platform_constant(self):
+        title = psn.PSNTitle(title_id="1", name="Returnal")
+        psn._apply_trophies(title, _trophy_title(title_platform=frozenset({"PS5"})))
+        assert title.consoles == frozenset({"ps5"})
+
+    def test_a_cross_gen_title_reports_both_consoles(self):
+        """The exact real-world case that makes this a frozenset, not a
+        single value: a shared trophy list spanning PS4 and PS5 activity."""
+        title = psn.PSNTitle(title_id="1", name="Elden Ring")
+        psn._apply_trophies(title, _trophy_title(title_platform=frozenset({"PS4", "PS5"})))
+        assert title.consoles == frozenset({"ps4", "ps5"})
+
+    def test_works_against_a_real_enum_like_value_attribute(self):
+        """PSNAWP's actual PlatformType is an enum with a .value attribute,
+        not a plain string — confirmed against the real library."""
+        title = psn.PSNTitle(title_id="1", name="Bloodborne")
+        psn._apply_trophies(title, _trophy_title(title_platform=(SimpleNamespace(value="PS4"),)))
+        assert title.consoles == frozenset({"ps4"})
+
+    def test_an_unrecognized_platform_type_is_dropped_not_raised(self):
+        """Forward-compatible: a future PSNAWP release adding a console this
+        map doesn't know about yet must not break sync for that title."""
+        title = psn.PSNTitle(title_id="1", name="Some Future Title")
+        psn._apply_trophies(title, _trophy_title(title_platform=frozenset({"PS7"})))
+        assert title.consoles == frozenset()
+
+    def test_no_title_platform_at_all_leaves_consoles_empty(self):
+        title = psn.PSNTitle(title_id="1", name="X")
+        psn._apply_trophies(title, SimpleNamespace(
+            title_name="X", np_communication_id="NPWR1",
+            earned_trophies={"bronze": 0, "silver": 0, "gold": 0, "platinum": 0},
+            defined_trophies={"bronze": 1, "silver": 0, "gold": 0, "platinum": 0},
+        ))
+        assert title.consoles == frozenset()
+
+    def test_console_is_still_captured_when_trophy_tiers_are_missing(self):
+        """_apply_trophies returns early when earned/defined trophy data is
+        absent — consoles must be set before that early return, not after."""
+        title = psn.PSNTitle(title_id="1", name="X")
+        psn._apply_trophies(title, SimpleNamespace(
+            title_name="X", np_communication_id="NPWR1",
+            earned_trophies=None, defined_trophies=None,
+            title_platform=frozenset({"PS5"}),
+        ))
+        assert title.consoles == frozenset({"ps5"})
 
 
 # ── Playtime parsing ─────────────────────────────────────────────────────────

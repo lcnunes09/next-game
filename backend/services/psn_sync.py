@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 import platforms
-from models import Game, GamePlatformRef, User, UserGame
+from models import Game, GamePlatformRef, User, UserGame, UserGameSource
 from services import library_rollup
 from services.psn import PSNTitle
 
@@ -87,22 +87,48 @@ def upsert_title(db: Session, user: User, title: PSNTitle) -> UserGame:
         db.add(user_game)
         db.flush()
 
-    library_rollup.upsert_source(
-        db,
-        user_game,
-        platforms.PLAYSTATION,
-        platform_game_id=title.title_id or None,
-        # None, never 0: a title with trophy progress but no title_stats
-        # match reports no playtime at all, and zero would assert the game
-        # was never touched.
-        playtime_minutes=title.playtime_minutes,
-        last_played=title.last_played,
-        achievements_unlocked=title.trophies_unlocked,
-        achievements_total=title.trophies_total,
-        completion_pct=title.completion_pct,
-        points_earned=title.points_earned,
-        points_total=title.points_total,
-    )
+    # Which specific console(s) this title's trophy data reports — real
+    # per-title evidence from PSNAWP (see PSNTitle.consoles' own docstring),
+    # not a guess. A cross-gen title with one shared trophy list can
+    # legitimately report both PS4 and PS5 activity, so this writes one
+    # UserGameSource per console rather than collapsing to one row. Falls
+    # back to the generic PLAYSTATION bucket when trophy data had nothing
+    # console-specific — better than silently dropping the ownership record.
+    consoles = title.consoles or frozenset({platforms.PLAYSTATION})
+    for console in consoles:
+        library_rollup.upsert_source(
+            db,
+            user_game,
+            console,
+            platform_game_id=title.title_id or None,
+            # None, never 0: a title with trophy progress but no title_stats
+            # match reports no playtime at all, and zero would assert the game
+            # was never touched.
+            playtime_minutes=title.playtime_minutes,
+            last_played=title.last_played,
+            achievements_unlocked=title.trophies_unlocked,
+            achievements_total=title.trophies_total,
+            completion_pct=title.completion_pct,
+            points_earned=title.points_earned,
+            points_total=title.points_total,
+        )
+
+    if consoles != {platforms.PLAYSTATION}:
+        # A sync from before per-console tracking existed may have left a
+        # generic PLAYSTATION row for this exact title, now superseded by
+        # the specific console(s) above. Left in place, recompute() would
+        # sum both and double-count playtime/achievements.
+        for stale in (
+            db.query(UserGameSource)
+            .filter(
+                UserGameSource.user_game_id == user_game.id,
+                UserGameSource.platform == platforms.PLAYSTATION,
+            )
+            .all()
+        ):
+            db.delete(stale)
+        db.flush()
+
     library_rollup.recompute(db, user_game)
     return user_game
 
