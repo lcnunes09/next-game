@@ -11,7 +11,13 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NODE_VERSION: "20"
+  # jsdom 30 (bumped in #77) bundles an undici build that needs a Node
+  # internal (webidl.util.markAsUncloneable) not present in Node 20 —
+  # confirmed by CI itself failing every worker with that exact error the
+  # moment jsdom 30 landed. @cucumber/cucumber@13 also already declares
+  # node: '22 || 24 || >=26' via its own engines field. 22 is the lowest
+  # version that satisfies both, and it's what local dev already runs.
+  NODE_VERSION: "22"
   PYTHON_VERSION: "3.12"
 
 jobs:
