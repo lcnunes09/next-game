@@ -199,11 +199,24 @@ def _times_from_entry(entry) -> dict:
     """A howlongtobeatpy result -> our field names, dropping a submitted-
     but-zero value the same as a missing one (0h isn't a real completion
     time). Shared by the automatic search path above and the manual-match
-    path below, so both apply the exact same rule."""
+    path below, so both apply the exact same rule.
+
+    hltb_coop: a co-op/multiplayer game (HLTB's game_type "multi") has no
+    main_story/main_extra/completionist at all — those are single-player
+    categories — its real time sits under coop_time/mp_time instead.
+    Confirmed live: "Project: Gorgon" (an MMO) has all three single-player
+    fields at 0.0, but a real 56.13h under "Co-Op" — a user pointed at HLTB's
+    own page to report this after the game showed no data. coop_time is
+    preferred when both are present; this app tracks completion for a
+    personal library, not competitive-vs-cooperative distinctions."""
     return {
         "hltb_main": entry.main_story if entry.main_story and entry.main_story > 0 else None,
         "hltb_extra": entry.main_extra if entry.main_extra and entry.main_extra > 0 else None,
         "hltb_completionist": entry.completionist if entry.completionist and entry.completionist > 0 else None,
+        "hltb_coop": (
+            entry.coop_time if entry.coop_time and entry.coop_time > 0
+            else (entry.mp_time if entry.mp_time and entry.mp_time > 0 else None)
+        ),
     }
 
 
@@ -229,6 +242,7 @@ async def enrich_game_hltb(
         game.hltb_main = times.get("hltb_main")
         game.hltb_extra = times.get("hltb_extra")
         game.hltb_completionist = times.get("hltb_completionist")
+        game.hltb_coop = times.get("hltb_coop")
         game.hltb_listed_no_data = not any(times.values())
     else:
         game.hltb_listed_no_data = False
@@ -279,6 +293,7 @@ async def apply_manual_hltb_match(
     game.hltb_main = times.get("hltb_main")
     game.hltb_extra = times.get("hltb_extra")
     game.hltb_completionist = times.get("hltb_completionist")
+    game.hltb_coop = times.get("hltb_coop")
     game.hltb_listed_no_data = not any(times.values())
     game.hltb_enriched_at = datetime.now(timezone.utc)
     db.commit()

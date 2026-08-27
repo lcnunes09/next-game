@@ -123,6 +123,8 @@ class TestFetchHltbTimes:
         prefix_match.main_story = 8.0
         prefix_match.main_extra = 12.0
         prefix_match.completionist = 20.0
+        prefix_match.coop_time = 0.0
+        prefix_match.mp_time = 0.0
 
         mock_instance = MagicMock()
         mock_instance.async_search = AsyncMock(return_value=[prefix_match])
@@ -131,7 +133,7 @@ class TestFetchHltbTimes:
         with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
             result = await fetch_hltb_times("Wagotabi")
 
-        assert result == {"hltb_main": 8.0, "hltb_extra": 12.0, "hltb_completionist": 20.0}
+        assert result == {"hltb_main": 8.0, "hltb_extra": 12.0, "hltb_completionist": 20.0, "hltb_coop": None}
 
     async def test_accepts_a_prefix_match_across_a_diacritic_HLTB_uses_but_steam_does_not(self):
         """
@@ -151,6 +153,8 @@ class TestFetchHltbTimes:
         diacritic_match.main_story = 33.04
         diacritic_match.main_extra = 40.5
         diacritic_match.completionist = 53.0
+        diacritic_match.coop_time = 0.0
+        diacritic_match.mp_time = 0.0
 
         mock_instance = MagicMock()
         mock_instance.async_search = AsyncMock(return_value=[diacritic_match])
@@ -159,7 +163,7 @@ class TestFetchHltbTimes:
         with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
             result = await fetch_hltb_times("Okami HD")
 
-        assert result == {"hltb_main": 33.04, "hltb_extra": 40.5, "hltb_completionist": 53.0}
+        assert result == {"hltb_main": 33.04, "hltb_extra": 40.5, "hltb_completionist": 53.0, "hltb_coop": None}
 
     async def test_does_not_accept_a_same_prefix_different_word_as_a_match(self):
         """
@@ -250,6 +254,8 @@ class TestFetchHltbTimes:
         good_match.main_story = 20.0
         good_match.main_extra = 35.0
         good_match.completionist = 50.0
+        good_match.coop_time = 0.0
+        good_match.mp_time = 0.0
 
         mock_instance = MagicMock()
         mock_instance.async_search = AsyncMock(return_value=[good_match])
@@ -282,6 +288,8 @@ class TestFetchHltbTimes:
         zero_hours_match.main_story = 0.0
         zero_hours_match.main_extra = 0.0
         zero_hours_match.completionist = 0.0
+        zero_hours_match.coop_time = 0.0
+        zero_hours_match.mp_time = 0.0
 
         mock_instance = MagicMock()
         mock_instance.async_search = AsyncMock(return_value=[zero_hours_match])
@@ -290,7 +298,7 @@ class TestFetchHltbTimes:
         with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
             result = await fetch_hltb_times("MUDANG: Two Hearts")
 
-        assert result == {"hltb_main": None, "hltb_extra": None, "hltb_completionist": None}
+        assert result == {"hltb_main": None, "hltb_extra": None, "hltb_completionist": None, "hltb_coop": None}
 
     async def test_a_confident_match_with_only_one_duration_field_still_counts_as_a_match(self):
         """The fix above must not overcorrect: one real submitted duration
@@ -303,6 +311,8 @@ class TestFetchHltbTimes:
         partial_match.main_story = None
         partial_match.main_extra = None
         partial_match.completionist = 12.0
+        partial_match.coop_time = 0.0
+        partial_match.mp_time = 0.0
 
         mock_instance = MagicMock()
         mock_instance.async_search = AsyncMock(return_value=[partial_match])
@@ -311,7 +321,60 @@ class TestFetchHltbTimes:
         with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
             result = await fetch_hltb_times("Some Niche Game")
 
-        assert result == {"hltb_main": None, "hltb_extra": None, "hltb_completionist": 12.0}
+        assert result == {"hltb_main": None, "hltb_extra": None, "hltb_completionist": 12.0, "hltb_coop": None}
+
+    async def test_a_multiplayer_game_with_no_single_player_time_still_returns_its_coop_time(self):
+        """
+        Regression test for a real user report: "Project: Gorgon" (an MMO)
+        matches HLTB confidently, but main_story/main_extra/completionist
+        are all 0 — those are single-player categories, and this game has
+        none. The real number sits under coop_time (56.13h, shown on HLTB's
+        own page as "Co-Op"), which nothing here read before this field
+        existed, so the game reported no data despite having real,
+        community-submitted hours.
+        """
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        multi_match = MagicMock()
+        multi_match.similarity = 1.0
+        multi_match.main_story = 0.0
+        multi_match.main_extra = 0.0
+        multi_match.completionist = 0.0
+        multi_match.coop_time = 56.13
+        multi_match.mp_time = 0.0
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(return_value=[multi_match])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            result = await fetch_hltb_times("Project: Gorgon")
+
+        assert result == {
+            "hltb_main": None, "hltb_extra": None, "hltb_completionist": None, "hltb_coop": 56.13,
+        }
+
+    async def test_falls_back_to_mp_time_when_coop_time_is_empty(self):
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        vs_match = MagicMock()
+        vs_match.similarity = 1.0
+        vs_match.main_story = 0.0
+        vs_match.main_extra = 0.0
+        vs_match.completionist = 0.0
+        vs_match.coop_time = 0.0
+        vs_match.mp_time = 12.5
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(return_value=[vs_match])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            result = await fetch_hltb_times("Some Versus Game")
+
+        assert result["hltb_coop"] == 12.5
 
     async def test_normalizes_unicode_dashes_before_searching(self):
         """
@@ -405,6 +468,8 @@ class TestFetchHltbTimes:
         good_match.main_story = 20.0
         good_match.main_extra = 30.0
         good_match.completionist = 45.0
+        good_match.coop_time = 0.0
+        good_match.mp_time = 0.0
 
         mock_instance = MagicMock()
         mock_instance.async_search = AsyncMock(side_effect=[[], [good_match]])
@@ -415,7 +480,7 @@ class TestFetchHltbTimes:
 
         assert mock_instance.async_search.await_args_list[0].args == ("SCUM",)
         assert mock_instance.async_search.await_args_list[1].args == ("Scum",)
-        assert result == {"hltb_main": 20.0, "hltb_extra": 30.0, "hltb_completionist": 45.0}
+        assert result == {"hltb_main": 20.0, "hltb_extra": 30.0, "hltb_completionist": 45.0, "hltb_coop": None}
 
     async def test_does_not_retry_an_all_caps_name_that_already_matched(self):
         """The fallback must not overcorrect: a genuine acronym title
@@ -430,6 +495,8 @@ class TestFetchHltbTimes:
         good_match.main_story = 33.0
         good_match.main_extra = 48.0
         good_match.completionist = 89.0
+        good_match.coop_time = 0.0
+        good_match.mp_time = 0.0
 
         mock_instance = MagicMock()
         mock_instance.async_search = AsyncMock(return_value=[good_match])
@@ -472,6 +539,8 @@ class TestFetchHltbTimes:
         good_match.main_story = 3.27
         good_match.main_extra = 5.59
         good_match.completionist = 18.02
+        good_match.coop_time = 0.0
+        good_match.mp_time = 0.0
 
         mock_instance = MagicMock()
         mock_instance.async_search = AsyncMock(side_effect=[[], [good_match]])
@@ -482,7 +551,7 @@ class TestFetchHltbTimes:
 
         assert mock_instance.async_search.await_args_list[0].args == ("Slay the Princess - The Pristine Cut",)
         assert mock_instance.async_search.await_args_list[1].args == ("Slay the Princess",)
-        assert result == {"hltb_main": 3.27, "hltb_extra": 5.59, "hltb_completionist": 18.02}
+        assert result == {"hltb_main": 3.27, "hltb_extra": 5.59, "hltb_completionist": 18.02, "hltb_coop": None}
 
     async def test_the_trailing_subtitle_fallback_only_drops_the_right_most_segment(self):
         """A name can have a real subtitle *and* an edition tag — dropping
@@ -496,6 +565,8 @@ class TestFetchHltbTimes:
         good_match.main_story = 10.0
         good_match.main_extra = None
         good_match.completionist = None
+        good_match.coop_time = 0.0
+        good_match.mp_time = 0.0
 
         mock_instance = MagicMock()
         mock_instance.async_search = AsyncMock(side_effect=[[], [good_match]])
@@ -563,6 +634,28 @@ class TestEnrichGameHltb:
             matched = await enrich_game_hltb(game, db)
 
         assert matched is True
+        assert game.hltb_listed_no_data is False
+
+    async def test_a_coop_only_match_is_saved_and_not_marked_listed_no_data(self, db):
+        """
+        Regression test for a real user report: "Project: Gorgon" (an MMO)
+        has real hours only under hltb_coop — enrich_game_hltb must save
+        that and report a real match, not "listed, no data" (which would
+        be wrong: there IS data, just not in the single-player fields).
+        """
+        game = make_game(db, steam_appid=406, name="Project: Gorgon", hltb_enriched_at=None)
+
+        with patch(
+            "api.hltb.fetch_hltb_times",
+            new=AsyncMock(return_value={
+                "hltb_main": None, "hltb_extra": None, "hltb_completionist": None, "hltb_coop": 56.13,
+            }),
+        ):
+            from api.hltb import enrich_game_hltb
+            matched = await enrich_game_hltb(game, db)
+
+        assert matched is True
+        assert game.hltb_coop == 56.13
         assert game.hltb_listed_no_data is False
 
     async def test_a_confident_match_with_zero_hours_is_marked_listed_no_data(self, db):
@@ -634,6 +727,8 @@ class TestApplyManualHltbMatch:
         entry.main_story = 21.36
         entry.main_extra = 28.34
         entry.completionist = 35.96
+        entry.coop_time = 0.0
+        entry.mp_time = 0.0
 
         mock_instance = MagicMock()
         mock_instance.async_search_from_id = AsyncMock(return_value=entry)
@@ -683,6 +778,8 @@ class TestApplyManualHltbMatch:
         entry.main_story = 0.0
         entry.main_extra = 0.0
         entry.completionist = 0.0
+        entry.coop_time = 0.0
+        entry.mp_time = 0.0
 
         mock_instance = MagicMock()
         mock_instance.async_search_from_id = AsyncMock(return_value=entry)

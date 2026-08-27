@@ -160,6 +160,7 @@ def _catalog_entry(game: Game, entry: UserGame | None, user: User) -> dict:
             "hltb_main": game.hltb_main,
             "hltb_extra": game.hltb_extra,
             "hltb_completionist": game.hltb_completionist,
+            "hltb_coop": game.hltb_coop,
             "hltb_listed_no_data": game.hltb_listed_no_data,
             "hltb_enriched_at": game.hltb_enriched_at.isoformat() if game.hltb_enriched_at else None,
             "steam_tags": game.steam_tags,

@@ -76,6 +76,12 @@ class Game(Base):
     hltb_main = Column(Float)
     hltb_extra = Column(Float)
     hltb_completionist = Column(Float)
+    # A co-op/multiplayer game's time, separate from the single-player
+    # fields above — confirmed live: "Project: Gorgon" (an MMO) has
+    # main_story/main_extra/completionist all 0 on HLTB, but a real 56h
+    # under "Co-Op" (howlongtobeatpy's coop_time/mp_time), which nothing
+    # here read before this column existed (see 0041_game_hltb_coop.py).
+    hltb_coop = Column(Float)
     # True when HLTB has a confident title match but no completion times
     # have been submitted for it yet — distinct from "no match at all"
     # (see 0040_game_hltb_listed_no_data.py). Null until the first check

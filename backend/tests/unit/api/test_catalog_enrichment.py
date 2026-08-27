@@ -746,6 +746,8 @@ class TestManualHltbMatch:
         entry.main_story = 21.36
         entry.main_extra = 28.34
         entry.completionist = 35.96
+        entry.coop_time = 0.0
+        entry.mp_time = 0.0
 
         mock_instance = MagicMock()
         mock_instance.async_search_from_id = AsyncMock(return_value=entry)
