@@ -26,7 +26,17 @@ interface GameDetailModalProps {
 
 export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, onUpdate }: GameDetailModalProps) {
   const [game, setGame] = useState(userGame?.game || gameOnly)
+  // isLibraryGame: a userGame object exists at all — true for a real
+  // library entry AND for a catalog row the user doesn't own yet (the
+  // catalog page always passes one, with in_library: false), since both
+  // need the Ownership section to add a copy.
+  // inLibrary: the game is genuinely owned — false only for an explicit
+  // in_library: false (a catalog row not yet owned, or a game just
+  // created via "add a game" before its first source is recorded).
+  // undefined means the normal /api/library route, which never returns
+  // an unowned row at all, so it's always genuinely owned there.
   const isLibraryGame = !!userGame
+  const inLibrary = isLibraryGame && userGame.in_library !== false
   
   const [saving, setSaving] = useState(false)
   const [recheckingHltb, setRecheckingHltb] = useState(false)
@@ -507,7 +517,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
 
           {/* Stats */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
-            {isLibraryGame && userGame && (
+            {inLibrary && userGame && (
               <StatBox icon={Clock} label="Played" value={formatPlaytime(userGame.playtime_minutes)} />
             )}
             {/* An MMO or co-op-only game has no "Main Story" at all on HLTB
@@ -601,7 +611,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
           )}
 
           {/* Achievements - Library only */}
-          {isLibraryGame && userGame && userGame.achievement_count > 0 && (
+          {inLibrary && userGame && userGame.achievement_count > 0 && (
             <div className="mb-4 rounded-lg bg-bg-elevated p-3">
               <div className="flex items-center justify-between mb-2 text-sm">
                 <span className="flex items-center gap-1.5 text-text-secondary">
@@ -629,6 +639,11 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
               are a sum across every pill here, not just one. */}
           {isLibraryGame && (
             <div className="mb-4">
+              {!inLibrary && (
+                <p className="mb-1.5 text-xs text-text-muted">
+                  Not in your library yet — add a copy below to start tracking it.
+                </p>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 {localSources.map((source) => {
                   const isPhysical = source.format === "physical"
@@ -917,8 +932,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             )}
           </div>
 
-          {/* Status selector - Library only */}
-          {isLibraryGame && (
+          {/* Status selector - owned games only */}
+          {inLibrary && (
             <div className="mb-4">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs text-text-muted font-medium uppercase tracking-wide">Status</span>
@@ -961,8 +976,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             </div>
           )}
 
-          {/* Rating + actions - Library only */}
-          {isLibraryGame && (
+          {/* Rating + actions - owned games only */}
+          {inLibrary && (
             <div className="flex items-center gap-2 border-t border-bg-border pt-4">
             {/* Star rating — highlights full sequence up to hovered/selected position */}
             <div

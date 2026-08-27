@@ -515,6 +515,15 @@ export const manualHltbMatch = (gameId: number, url: string): Promise<{ game: Ga
     body: JSON.stringify({ url }),
   })
 
+/** Creates a catalog entry from a pasted Steam store link, for a game the
+ *  search box can't find at all. Idempotent — an appid already in the
+ *  catalog is returned as-is, not duplicated. */
+export const addCatalogGame = (steamUrl: string): Promise<Game> =>
+  apiFetch(`/api/catalog/games`, {
+    method: "POST",
+    body: JSON.stringify({ steam_url: steamUrl }),
+  })
+
 // ── Profile & Reviews (Phase 1) ───────────────────────────────────────────────
 
 export interface UserProfile {

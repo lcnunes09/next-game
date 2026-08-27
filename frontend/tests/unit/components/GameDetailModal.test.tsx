@@ -1738,4 +1738,67 @@ describe("GameDetailModal", () => {
       expect(screen.getByRole("combobox", { name: "Which console?" })).toBeInTheDocument()
     })
   })
+
+  describe("A catalog game not yet owned", () => {
+    // The catalog page always passes a userGame object, even for a row the
+    // user doesn't own (in_library: false) — status/rating/hide/favorite/
+    // Save assume a real UserGame row exists server-side and would 404,
+    // so they must not render for one. Ownership still should, since
+    // add_source now creates the library entry on demand.
+    it("does not show the status selector", () => {
+      renderModal(makeUserGame({ in_library: false, sources: [] }))
+
+      expect(screen.queryByText("Status")).not.toBeInTheDocument()
+    })
+
+    it("does not show rating, favorite, hide, or Save", () => {
+      renderModal(makeUserGame({ in_library: false, sources: [] }))
+
+      expect(screen.queryByRole("button", { name: /save/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: /favorite/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: /hide/i })).not.toBeInTheDocument()
+    })
+
+    it("does not show the Played/achievements stat boxes", () => {
+      renderModal(makeUserGame({ in_library: false, sources: [], achievement_count: 5, achievement_unlocked: 2 }))
+
+      expect(screen.queryByText("Played")).not.toBeInTheDocument()
+      expect(screen.queryByText("Achievements")).not.toBeInTheDocument()
+    })
+
+    it("still shows the Ownership section with a hint to add a copy", () => {
+      renderModal(makeUserGame({ in_library: false, sources: [] }))
+
+      expect(screen.getByText(/not in your library yet/i)).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /add another copy/i })).toBeInTheDocument()
+    })
+
+    it("shows the full library UI once in_library is not explicitly false", () => {
+      renderModal(makeUserGame({ sources: [] }))
+
+      expect(screen.getByText("Status")).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /^save$/i })).toBeInTheDocument()
+    })
+
+    it("propagates a source add without an in_library: false flag, so the parent can flip it into the library", async () => {
+      // add_source's response is UserGameRead-shaped and never carries
+      // in_library at all — its absence (not false) is what the parent
+      // (e.g. the catalog page, via onUpdate) reads as "now genuinely
+      // owned" once it feeds this back in as the next userGame prop.
+      const { addSource } = await import("@/lib/api")
+      const ug = makeUserGame({ in_library: false, sources: [] })
+      const updated = { ...ug, sources: [{ id: 1, platform: "steam", format: "digital" }] }
+      delete (updated as { in_library?: boolean }).in_library
+      ;(addSource as ReturnType<typeof vi.fn>).mockResolvedValue(updated)
+
+      const { onUpdate } = renderModal(ug)
+      await userEvent.click(screen.getByRole("button", { name: /add another copy/i }))
+      await userEvent.click(screen.getByRole("button", { name: /^add$/i }))
+
+      await waitFor(() => {
+        expect(onUpdate).toHaveBeenCalledWith(updated)
+      })
+      expect(onUpdate.mock.calls[0][0]).not.toHaveProperty("in_library", false)
+    })
+  })
 })

@@ -9,8 +9,9 @@ import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Search, Database, Loader2, ArrowRight } from "lucide-react"
 import Link from "next/link"
+import { toast } from "sonner"
 import { getSession } from "@/lib/session"
-import { getCatalogGames, enrichCatalogGame, getMasterDbStatus, type MasterDbStatus } from "@/lib/api"
+import { getCatalogGames, enrichCatalogGame, getMasterDbStatus, addCatalogGame, type MasterDbStatus } from "@/lib/api"
 import { dedupeCatalogGames } from "@/lib/catalog"
 import type { UserGame } from "@/types"
 
@@ -40,6 +41,9 @@ export default function CatalogPage() {
   // Bumped when an ingestion finishes, to pull the freshly imported games in
   const [reloadKey, setReloadKey] = useState(0)
   const [enrichingGameId, setEnrichingGameId] = useState<number | null>(null)
+  const [showAddGame, setShowAddGame] = useState(false)
+  const [addGameUrl, setAddGameUrl] = useState("")
+  const [submittingAddGame, setSubmittingAddGame] = useState(false)
 
   useEffect(() => {
     getSession().then(setSession)
@@ -211,6 +215,45 @@ export default function CatalogPage() {
   // Deduplicate games (backend might return duplicates across pages)
   const uniqueGames = useMemo(() => dedupeCatalogGames(games), [games])
 
+  // The escape hatch for a game the search box can't find at all — e.g.
+  // owned only on a platform the catalog has no other way to identify it
+  // from. Opens the new game's modal directly rather than making the user
+  // re-search for the title they already just told us via the link, since
+  // this endpoint is idempotent — an appid already in the catalog is
+  // returned as-is, so this also works as "find my game by Steam link"
+  // even when a name search would have found it too.
+  async function handleAddCatalogGame() {
+    if (submittingAddGame || !addGameUrl.trim()) return
+    setSubmittingAddGame(true)
+    try {
+      const game = await addCatalogGame(addGameUrl.trim())
+      setShowAddGame(false)
+      setAddGameUrl("")
+      setSelectedGame({
+        id: 0,
+        playtime_minutes: 0,
+        playtime_2weeks: 0,
+        achievement_count: 0,
+        achievement_unlocked: 0,
+        achievement_score: 0,
+        status: "catalog",
+        status_locked: false,
+        is_favorite: false,
+        hidden: false,
+        personal_rating: null,
+        notes: null,
+        last_played: null,
+        in_library: false,
+        sources: [],
+        game,
+      })
+    } catch {
+      toast.error("Couldn't find that game on Steam — check the link and try again.")
+    } finally {
+      setSubmittingAddGame(false)
+    }
+  }
+
   if (!session) {
     return (
       <div className="min-h-screen bg-bg-base flex items-center justify-center">
@@ -312,7 +355,50 @@ export default function CatalogPage() {
           <div className="text-center py-12">
             <Database className="h-12 w-12 text-text-muted mx-auto mb-4" />
             {debouncedSearch ? (
-              <p className="text-text-muted">No games found matching your search</p>
+              <div className="mx-auto max-w-md">
+                <p className="text-text-muted mb-3">No games found matching your search</p>
+                {!showAddGame ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddGame(true)}
+                    className="text-sm text-purple-400 hover:text-purple-300 hover:underline"
+                  >
+                    Can&apos;t find it? Add it by Steam link
+                  </button>
+                ) : (
+                  <div className="flex flex-col items-center gap-2">
+                    <p className="text-xs text-text-muted">
+                      Own it on a platform the catalog doesn&apos;t know about yet? Paste its
+                      Steam store page link (or app id) to add it — even if you don&apos;t own it on Steam.
+                    </p>
+                    <div className="flex w-full items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={addGameUrl}
+                        onChange={(e) => setAddGameUrl(e.target.value)}
+                        onKeyDown={(e) => e.key === "Enter" && handleAddCatalogGame()}
+                        placeholder="https://store.steampowered.com/app/..."
+                        autoFocus
+                        className="min-w-0 flex-1 rounded border border-bg-border bg-bg-elevated px-2 py-1.5 text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-purple-500"
+                      />
+                      <Button
+                        onClick={handleAddCatalogGame}
+                        disabled={submittingAddGame || !addGameUrl.trim()}
+                        size="sm"
+                      >
+                        {submittingAddGame ? "Adding…" : "Add"}
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => { setShowAddGame(false); setAddGameUrl("") }}
+                        className="shrink-0 text-xs text-text-muted hover:text-text-secondary"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             ) : (
               <div className="mx-auto max-w-md">
                 <p className="text-text-primary font-medium mb-1">
