@@ -330,7 +330,11 @@ class TestFetchHltbTimes:
         with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
             await fetch_hltb_times("Slay the Princess – The Pristine Cut")
 
-        mock_instance.async_search.assert_awaited_once_with("Slay the Princess - The Pristine Cut")
+        # The dash-normalized name is the *first* attempt — this name also
+        # triggers the trailing-subtitle fallback (see its own tests below)
+        # since the mock reports no results either way, so a second call
+        # follows; only the first call's normalization is this test's concern.
+        assert mock_instance.async_search.await_args_list[0].args == ("Slay the Princess - The Pristine Cut",)
 
     async def test_normalizes_curly_quotes_before_searching(self):
         from unittest.mock import MagicMock
@@ -451,6 +455,72 @@ class TestFetchHltbTimes:
             result = await fetch_hltb_times("Some Obscure Game")
 
         mock_instance.async_search.assert_awaited_once_with("Some Obscure Game")
+        assert result is None
+
+    async def test_retries_without_a_trailing_subtitle_when_the_full_name_finds_nothing(self):
+        """
+        Regression test for a real user report: "Slay the Princess - The
+        Pristine Cut" finds 0 results verbatim, while "Slay the Princess"
+        alone finds the real listing at 1.0 similarity — HLTB tracks this
+        re-release under the base game's own entry, not a separate one.
+        """
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        good_match = MagicMock()
+        good_match.similarity = 1.0
+        good_match.main_story = 3.27
+        good_match.main_extra = 5.59
+        good_match.completionist = 18.02
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(side_effect=[[], [good_match]])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            result = await fetch_hltb_times("Slay the Princess - The Pristine Cut")
+
+        assert mock_instance.async_search.await_args_list[0].args == ("Slay the Princess - The Pristine Cut",)
+        assert mock_instance.async_search.await_args_list[1].args == ("Slay the Princess",)
+        assert result == {"hltb_main": 3.27, "hltb_extra": 5.59, "hltb_completionist": 18.02}
+
+    async def test_the_trailing_subtitle_fallback_only_drops_the_right_most_segment(self):
+        """A name can have a real subtitle *and* an edition tag — dropping
+        at the first separator would discard part of the actual title, not
+        just the noise at the end."""
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        good_match = MagicMock()
+        good_match.similarity = 1.0
+        good_match.main_story = 10.0
+        good_match.main_extra = None
+        good_match.completionist = None
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(side_effect=[[], [good_match]])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            await fetch_hltb_times("Foo: Real Subtitle - Some Bonus Pack")
+
+        assert mock_instance.async_search.await_args_list[1].args == ("Foo: Real Subtitle",)
+
+    async def test_does_not_retry_a_name_with_no_separator_to_strip(self):
+        """The fallback only fires when there's actually a colon/dash to
+        drop — a plain no-match name must not spend a second HLTB request
+        retrying itself unchanged."""
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(return_value=[])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            result = await fetch_hltb_times("Nonexistent Game XYZ")
+
+        mock_instance.async_search.assert_awaited_once_with("Nonexistent Game XYZ")
         assert result is None
 
     async def test_a_search_failure_propagates_instead_of_being_swallowed(self):

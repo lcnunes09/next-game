@@ -73,6 +73,33 @@ def _title_cased(name: str) -> str:
     return " ".join(word.capitalize() for word in name.split())
 
 
+#: A colon/dash-introduced segment right at the end of the name — the
+#: right-most one only, so a real subtitle that happens to come before an
+#: edition tag survives (see _without_trailing_subtitle's own docstring).
+_TRAILING_SEGMENT_RE = re.compile(r"^(.*\S)\s*[:\-]\s*[^:\-]+$")
+
+
+def _without_trailing_subtitle(name: str) -> Optional[str]:
+    """
+    Drop only the right-most colon/dash-introduced segment — "Slay the
+    Princess - The Pristine Cut" -> "Slay the Princess". Confirmed live:
+    the full name finds 0 results on HLTB, while "Slay the Princess" alone
+    finds the real listing at 1.0 similarity — HLTB tracks this re-release
+    under the base game's own entry, not a separate one.
+
+    Right-most segment only, never the first separator: a name can have a
+    real subtitle *and* an edition tag ("Dragon Quest XI S: Echoes of an
+    Elusive Age - Definitive Edition") — cutting at the first separator
+    would discard "Echoes of an Elusive Age", which is part of the actual
+    title, not noise.
+    """
+    match = _TRAILING_SEGMENT_RE.match(name)
+    if not match:
+        return None
+    stripped = match.group(1).strip()
+    return stripped or None
+
+
 def _fold(name: str) -> str:
     """Lowercase, accents stripped — "ŌKAMI" and "Okami" compare equal.
     Confirmed live: HLTB lists the game as "ŌKAMI" (macron over the O);
@@ -134,6 +161,14 @@ async def fetch_hltb_times(
     also all-caps and already matches verbatim; title-casing it first would
     have *weakened* that match (0.5 vs. 1.0, confirmed live) rather than
     fixed anything.
+
+    TRAILING_SUBTITLE_FALLBACK: "Slay the Princess - The Pristine Cut"
+    finds 0 results verbatim, while "Slay the Princess" alone finds the
+    real listing at 1.0 similarity — HLTB tracks this re-release under the
+    base game's own entry, not a separate one (search_term()'s own
+    trailing-separator trim doesn't help here: "The Pristine Cut" isn't a
+    noise phrase it knows to strip). Tried only once the whole name comes
+    up empty, same reasoning as the all-caps retry above.
     """
     await acquire_async(settings.redis_url, "hltb", lane=lane, timeout=timeout)
     from howlongtobeatpy import HowLongToBeat
@@ -143,6 +178,11 @@ async def fetch_hltb_times(
         fallback_name = _title_cased(search_name)
         await acquire_async(settings.redis_url, "hltb", lane=lane, timeout=timeout)
         results = await HowLongToBeat().async_search(fallback_name)
+    if not results:
+        trailing_stripped = _without_trailing_subtitle(search_name)
+        if trailing_stripped:
+            await acquire_async(settings.redis_url, "hltb", lane=lane, timeout=timeout)
+            results = await HowLongToBeat().async_search(trailing_stripped)
     if not results:
         return None
     best = max(results, key=lambda r: r.similarity)
