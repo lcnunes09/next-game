@@ -185,6 +185,66 @@ def update_source_format(
     return ug
 
 
+@router.patch("/sources/{source_id}/platform", response_model=UserGameRead)
+def correct_source_platform(
+    source_id: int,
+    platform: str = Body(..., embed=True),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Correct a source stuck on the generic PLAYSTATION bucket to a specific
+    console. Reported live: a real PSN sync can still land there — Ghost of
+    Tsushima's trophy data had nothing console-specific for PSNAWP's
+    title_platform to report at sync time (see psn_sync.upsert_title's own
+    fallback) — and unlike add_source, which only ever creates a brand new
+    row, there was no way to fix an *existing* one without deleting it and
+    losing everything already synced onto it (playtime, trophies, points).
+    This updates platform in place, so all of that stays intact.
+
+    Refuses to "correct" a source onto the generic PLAYSTATION value
+    itself — that would just recreate the exact confusion this endpoint
+    exists to resolve.
+    """
+    if platform == platforms.PLAYSTATION:
+        raise HTTPException(
+            status_code=400,
+            detail="Pick a specific console (PS4, PS5, ...), not the generic PlayStation value.",
+        )
+    if not platforms.is_valid_source(platform):
+        raise HTTPException(status_code=400, detail=f"Unrecognized platform: {platform!r}")
+
+    source = (
+        db.query(UserGameSource)
+        .join(UserGame, UserGame.id == UserGameSource.user_game_id)
+        .filter(UserGameSource.id == source_id, UserGame.user_id == user.id)
+        .first()
+    )
+    if source is None:
+        raise HTTPException(status_code=404, detail="Source not found")
+
+    user_game_id = source.user_game_id
+    format_label = source.format
+    platform_label = platforms.label(platform)
+    source.platform = platform
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=f"This game already has a {format_label} entry for {platform_label}.",
+        )
+
+    ug = (
+        db.query(UserGame)
+        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
+        .filter(UserGame.id == user_game_id)
+        .first()
+    )
+    return ug
+
+
 @router.post("/game/{game_id}/sources", response_model=UserGameRead)
 def add_source(
     game_id: int,
