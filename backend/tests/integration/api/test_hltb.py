@@ -133,6 +133,34 @@ class TestFetchHltbTimes:
 
         assert result == {"hltb_main": 8.0, "hltb_extra": 12.0, "hltb_completionist": 20.0}
 
+    async def test_accepts_a_prefix_match_across_a_diacritic_HLTB_uses_but_steam_does_not(self):
+        """
+        Regression test for a real user report: HLTB lists the game as
+        "ŌKAMI" (macron over the O); Steam's own name, "Okami HD", scores
+        only 0.435 similarity against it — low enough that only the
+        boundary-prefix fallback can save the match, and a plain .lower()
+        alone doesn't get there, since "okami hd" does not start with
+        "ōkami" while the two O's are different codepoints.
+        """
+        from unittest.mock import MagicMock
+        from api.hltb import fetch_hltb_times
+
+        diacritic_match = MagicMock()
+        diacritic_match.similarity = 0.435
+        diacritic_match.game_name = "ŌKAMI"
+        diacritic_match.main_story = 33.04
+        diacritic_match.main_extra = 40.5
+        diacritic_match.completionist = 53.0
+
+        mock_instance = MagicMock()
+        mock_instance.async_search = AsyncMock(return_value=[diacritic_match])
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            result = await fetch_hltb_times("Okami HD")
+
+        assert result == {"hltb_main": 33.04, "hltb_extra": 40.5, "hltb_completionist": 53.0}
+
     async def test_does_not_accept_a_same_prefix_different_word_as_a_match(self):
         """
         "Doom" must not match "Doomsday" — the next character continues the

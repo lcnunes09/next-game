@@ -3,6 +3,7 @@ HowLongToBeat integration.
 Uses howlongtobeatpy scraper library — cache aggressively, no official API.
 """
 import re
+import unicodedata
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -72,6 +73,17 @@ def _title_cased(name: str) -> str:
     return " ".join(word.capitalize() for word in name.split())
 
 
+def _fold(name: str) -> str:
+    """Lowercase, accents stripped — "ŌKAMI" and "Okami" compare equal.
+    Confirmed live: HLTB lists the game as "ŌKAMI" (macron over the O);
+    "Okami HD" scores only 0.435 similarity against it, low enough that
+    only the boundary-prefix fallback below can save the match, and a
+    plain .lower() alone doesn't get there — "okami hd" does not start
+    with "ōkami" as long as the two O's are different codepoints."""
+    text = unicodedata.normalize("NFKD", name)
+    return "".join(c for c in text if not unicodedata.combining(c)).strip().lower()
+
+
 def _is_boundary_prefix_match(name_a: str, name_b: str) -> bool:
     """
     True if the shorter of the two names is a prefix of the longer one,
@@ -81,7 +93,7 @@ def _is_boundary_prefix_match(name_a: str, name_b: str) -> bool:
     continues the same word) — accepting that would misattribute a
     completely different game's completion times.
     """
-    a, b = name_a.strip().lower(), name_b.strip().lower()
+    a, b = _fold(name_a), _fold(name_b)
     shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
     if len(shorter) < _HLTB_PREFIX_MIN_LENGTH or not longer.startswith(shorter):
         return False
