@@ -2,7 +2,7 @@
 
 import Image from "next/image"
 import { useState, useEffect } from "react"
-import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play } from "lucide-react"
+import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play, Wrench } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { Badge } from "@/components/ui/badge"
@@ -11,9 +11,9 @@ import { Progress } from "@/components/ui/progress"
 import { InfoTooltip } from "@/components/InfoTooltip"
 import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreColors } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
-import { ADDABLE_PLATFORM_CONFIG, platformConfig } from "@/lib/platforms"
+import { ADDABLE_PLATFORM_CONFIG, PS_CONSOLE_CONFIG, platformConfig } from "@/lib/platforms"
 import type { UserGame, UserGameSource, GameStatus } from "@/types"
-import { updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
+import { updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
 import { toast } from "sonner"
 
 interface GameDetailModalProps {
@@ -43,6 +43,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const [removingSourceId, setRemovingSourceId] = useState<number | null>(null)
   const [pendingRemoval, setPendingRemoval] = useState<UserGameSource | null>(null)
   const [settingCurrentId, setSettingCurrentId] = useState<number | null>(null)
+  const [fixingPlatformFor, setFixingPlatformFor] = useState<number | null>(null)
+  const [correctingPlatformId, setCorrectingPlatformId] = useState<number | null>(null)
   const [showAddSource, setShowAddSource] = useState(false)
   const [addSourcePlatform, setAddSourcePlatform] = useState<string>(ADDABLE_PLATFORM_CONFIG[0].value)
   const [addSourceFormat, setAddSourceFormat] = useState<"digital" | "physical">("physical")
@@ -405,6 +407,27 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     }
   }
 
+  // Corrects a source stuck on the generic "playstation" bucket (a real
+  // sync can still land there when trophy data had nothing console-
+  // specific) to whichever console the user actually owns it on. Updates
+  // the existing source in place — unlike remove-then-add-copy, this
+  // can't lose whatever playtime/trophies already synced onto it.
+  async function handleCorrectPlatform(source: UserGameSource, platform: string) {
+    if (correctingPlatformId !== null || !platform) return
+    setCorrectingPlatformId(source.id)
+    try {
+      const updated = await correctSourcePlatform(source.id, platform)
+      setLocalSources(updated.sources ?? [])
+      onUpdate?.(updated)
+      toast.success(`Set to ${platformConfig(platform)?.label ?? platform}`)
+      setFixingPlatformFor(null)
+    } catch {
+      toast.error("Couldn't update the console")
+    } finally {
+      setCorrectingPlatformId(null)
+    }
+  }
+
   async function toggleHidden() {
     if (!userGame || !game) return
     setSaving(true)
@@ -611,13 +634,15 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                   const isPhysical = source.format === "physical"
                   const label = platformConfig(source.platform)?.label ?? source.platform
                   const isCurrent = source.id === currentSourceId
+                  const isGenericPlaystation = source.platform === "playstation"
                   const busy =
                     togglingSourceId === source.id ||
                     removingSourceId === source.id ||
-                    settingCurrentId === source.id
+                    settingCurrentId === source.id ||
+                    correctingPlatformId === source.id
                   return (
+                    <div key={source.id} className="contents">
                     <div
-                      key={source.id}
                       className={cn(
                         "flex items-center gap-1 rounded-full border py-1 pl-2.5 pr-1 text-xs transition-colors",
                         isPhysical
@@ -636,6 +661,25 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                         {label} · {isPhysical ? "Physical" : "Digital"}
                         {isCurrent && <span className="ml-1 text-purple-400"> · playing here</span>}
                       </button>
+                      {/* Generic "playstation" is PSN sync's own fallback
+                          when a title's trophy data had nothing console-
+                          specific (see backend platforms.py's PS_CONSOLES
+                          docstring) — a real report, not a hypothetical:
+                          a synced source with real playtime/trophies
+                          landed here and had no way to be corrected to a
+                          specific console without losing that data. */}
+                      {isGenericPlaystation && (
+                        <button
+                          type="button"
+                          onClick={() => setFixingPlatformFor(fixingPlatformFor === source.id ? null : source.id)}
+                          disabled={busy}
+                          aria-label={`Set which PlayStation console ${game.name} is on`}
+                          title="Which console is this on?"
+                          className="rounded-full p-0.5 text-text-muted hover:bg-purple-500/20 hover:text-purple-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <Wrench className="h-3 w-3" />
+                        </button>
+                      )}
                       {/* Unlike the remove control and the breakdown info
                           icon below, this isn't gated on having 2+ sources:
                           a single manually recorded copy has no
@@ -668,6 +712,22 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                           <X className="h-3 w-3" />
                         </button>
                       )}
+                    </div>
+                    {isGenericPlaystation && fixingPlatformFor === source.id && (
+                      <select
+                        autoFocus
+                        disabled={busy}
+                        defaultValue=""
+                        onChange={(e) => handleCorrectPlatform(source, e.target.value)}
+                        aria-label="Which console?"
+                        className="rounded-full border border-purple-500/40 bg-bg-elevated px-2 py-1 text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-purple-500 disabled:opacity-50"
+                      >
+                        <option value="" disabled>Which console?</option>
+                        {PS_CONSOLE_CONFIG.map((p) => (
+                          <option key={p.value} value={p.value}>{p.label}</option>
+                        ))}
+                      </select>
+                    )}
                     </div>
                   )
                 })}

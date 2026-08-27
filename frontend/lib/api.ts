@@ -105,6 +105,13 @@ export function setSourceCurrent(sourceId: number, current: boolean): Promise<Us
   })
 }
 
+export function correctSourcePlatform(sourceId: number, platform: string): Promise<UserGame> {
+  return apiFetch<UserGame>(`/api/library/sources/${sourceId}/platform`, {
+    method: "PATCH",
+    body: JSON.stringify({ platform }),
+  })
+}
+
 export function triggerSync(
     opts?: { force?: boolean }
 ): Promise<{ status: string }> {

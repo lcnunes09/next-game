@@ -118,6 +118,18 @@ export const ADDABLE_PLATFORM_CONFIG: PlatformConfig[] = PLATFORM_CONFIG.filter(
   (p) => p.value !== "playstation"
 )
 
+const PS_CONSOLE_VALUES = new Set(["ps5", "ps4", "ps3", "ps2", "ps1", "ps_vita", "pspc"])
+
+/**
+ * The specific consoles a source stuck on generic "playstation" can be
+ * corrected to (see GameDetailModal's platform-fix control). Excludes
+ * "playstation" itself for the same reason ADDABLE_PLATFORM_CONFIG does,
+ * and excludes Steam/Xbox since this correction is PlayStation-only.
+ */
+export const PS_CONSOLE_CONFIG: PlatformConfig[] = PLATFORM_CONFIG.filter((p) =>
+  PS_CONSOLE_VALUES.has(p.value)
+)
+
 /**
  * The platforms a library entry came from.
  *

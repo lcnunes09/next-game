@@ -43,6 +43,7 @@ vi.mock("@/lib/api", () => ({
   addSource: vi.fn(),
   removeSource: vi.fn(),
   setSourceCurrent: vi.fn(),
+  correctSourcePlatform: vi.fn(),
 }))
 
 function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
@@ -1624,6 +1625,84 @@ describe("GameDetailModal", () => {
       await waitFor(() => {
         expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't update"))
       })
+    })
+  })
+
+  describe("Correcting a generic PlayStation source", () => {
+    // Regression coverage for a real report: a real PSN-synced source
+    // (Ghost of Tsushima, with real playtime/trophies attached) landed on
+    // generic "playstation" because its trophy data had nothing console-
+    // specific — there was no way to fix it to a specific console without
+    // deleting it and losing everything already synced onto it.
+    it("shows the fix-console control only on a generic playstation pill", () => {
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "playstation", format: "physical" },
+        ],
+      }))
+
+      expect(screen.getByRole("button", { name: /which playstation console/i })).toBeInTheDocument()
+    })
+
+    it("does not show it on a pill that already names a specific console", () => {
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "ps5", format: "physical" }] }))
+
+      expect(screen.queryByRole("button", { name: /which playstation console/i })).not.toBeInTheDocument()
+    })
+
+    it("reveals a console picker when clicked", async () => {
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "playstation", format: "physical" }] }))
+
+      await userEvent.click(screen.getByRole("button", { name: /which playstation console/i }))
+
+      expect(screen.getByRole("combobox", { name: "Which console?" })).toBeInTheDocument()
+    })
+
+    it("calls correctSourcePlatform with the chosen console", async () => {
+      const { correctSourcePlatform } = await import("@/lib/api")
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "playstation", format: "physical" }] }))
+
+      await userEvent.click(screen.getByRole("button", { name: /which playstation console/i }))
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Which console?" }), "ps5")
+
+      await waitFor(() => {
+        expect(correctSourcePlatform).toHaveBeenCalledWith(11, "ps5")
+      })
+    })
+
+    it("updates the pill, propagates onUpdate, and shows a toast on success", async () => {
+      const { correctSourcePlatform } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      const ug = makeUserGame({ sources: [{ id: 11, platform: "playstation", format: "physical" }] })
+      const updated = { ...ug, sources: [{ id: 11, platform: "ps5", format: "physical" }] }
+      ;(correctSourcePlatform as ReturnType<typeof vi.fn>).mockResolvedValue(updated)
+
+      const { onUpdate } = renderModal(ug)
+      await userEvent.click(screen.getByRole("button", { name: /which playstation console/i }))
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Which console?" }), "ps5")
+
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "PS5 · Physical" })).toBeInTheDocument()
+        expect(screen.queryByRole("button", { name: /which playstation console/i })).not.toBeInTheDocument()
+        expect(onUpdate).toHaveBeenCalledWith(updated)
+        expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("PS5"))
+      })
+    })
+
+    it("shows an error toast and keeps the picker open when the request fails", async () => {
+      const { correctSourcePlatform } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(correctSourcePlatform as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("conflict"))
+
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "playstation", format: "physical" }] }))
+      await userEvent.click(screen.getByRole("button", { name: /which playstation console/i }))
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Which console?" }), "ps5")
+
+      await waitFor(() => {
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't update"))
+      })
+      expect(screen.getByRole("combobox", { name: "Which console?" })).toBeInTheDocument()
     })
   })
 })
