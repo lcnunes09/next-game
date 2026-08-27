@@ -1,6 +1,6 @@
 import type { UserGame } from "@/types"
 
-export type Platform = "steam" | "xbox" | "playstation"
+export type Platform = "steam" | "xbox" | "playstation" | "ps5" | "ps4" | "ps3" | "ps_vita" | "pspc"
 
 export interface PlatformConfig {
   value: Platform
@@ -38,6 +38,46 @@ export const PLATFORM_CONFIG: PlatformConfig[] = [
     short: "PS",
     activeClass: "bg-indigo-500/15 text-indigo-300 border border-indigo-500/25",
     badgeClass: "bg-indigo-500/25 text-indigo-100 border-indigo-400/30",
+  },
+  // The four below are the specific-console evidence PSN sync writes per
+  // title (see backend platforms.py's PS_CONSOLES) — "playstation" above is
+  // now only a fallback for a title trophy data had nothing console-specific
+  // for. Same indigo family, since they're all still "PlayStation" at a
+  // glance, just distinguished enough to tell PS4 from PS5 on a card.
+  {
+    value: "ps5",
+    label: "PS5",
+    short: "PS5",
+    activeClass: "bg-indigo-500/15 text-indigo-300 border border-indigo-500/25",
+    badgeClass: "bg-indigo-500/25 text-indigo-100 border-indigo-400/30",
+  },
+  {
+    value: "ps4",
+    label: "PS4",
+    short: "PS4",
+    activeClass: "bg-blue-600/15 text-blue-300 border border-blue-600/25",
+    badgeClass: "bg-blue-600/25 text-blue-100 border-blue-500/30",
+  },
+  {
+    value: "ps3",
+    label: "PS3",
+    short: "PS3",
+    activeClass: "bg-slate-500/15 text-slate-300 border border-slate-500/25",
+    badgeClass: "bg-slate-500/25 text-slate-100 border-slate-400/30",
+  },
+  {
+    value: "ps_vita",
+    label: "PS Vita",
+    short: "Vita",
+    activeClass: "bg-violet-500/15 text-violet-300 border border-violet-500/25",
+    badgeClass: "bg-violet-500/25 text-violet-100 border-violet-400/30",
+  },
+  {
+    value: "pspc",
+    label: "PS PC",
+    short: "PS PC",
+    activeClass: "bg-cyan-500/15 text-cyan-300 border border-cyan-500/25",
+    badgeClass: "bg-cyan-500/25 text-cyan-100 border-cyan-400/30",
   },
 ]
 
