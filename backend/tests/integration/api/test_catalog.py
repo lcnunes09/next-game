@@ -216,6 +216,71 @@ class TestCatalogSourcesField:
 
 
 @pytest.mark.asyncio
+class TestCatalogWishlistField:
+    """
+    `is_wishlisted` drives the wishlist heart on catalog cards. Independent
+    of `in_library`/`sources` — a game can be both owned and wishlisted at
+    once (UserWishlist has no constraint against it), or wishlisted with
+    no UserGame row at all (the common case: a game you don't own yet).
+    """
+
+    async def test_a_wishlisted_row_is_flagged(self, client: AsyncClient, db):
+        from models import UserWishlist
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1551360, name="Forza Horizon 5")
+        db.add(UserWishlist(user_id=user.id, game_id=game.id))
+        db.commit()
+
+        rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Forza Horizon 5")
+
+        assert row["is_wishlisted"] is True
+
+    async def test_an_unwishlisted_row_is_not_flagged(self, client: AsyncClient, db):
+        make_user(db)
+        make_game(db, steam_appid=1551360, name="Forza Horizon 5")
+
+        rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Forza Horizon 5")
+
+        assert row["is_wishlisted"] is False
+
+    async def test_wishlisting_is_independent_of_owning(self, client: AsyncClient, db):
+        """A game can be both owned and wishlisted at once — no exclusion
+        between the two concepts."""
+        from models import UserWishlist
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1551360, name="Forza Horizon 5")
+        make_user_game(db, user, game)
+        db.add(UserWishlist(user_id=user.id, game_id=game.id))
+        db.commit()
+
+        rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Forza Horizon 5")
+
+        assert row["in_library"] is True
+        assert row["is_wishlisted"] is True
+
+    async def test_another_users_wishlist_does_not_leak(self, client: AsyncClient, db):
+        from models import User, UserWishlist
+
+        other_user = User(display_name="Someone Else", avatar_url="", profile_url="")
+        db.add(other_user)
+        db.commit()
+        game = make_game(db, steam_appid=1551360, name="Forza Horizon 5")
+        db.add(UserWishlist(user_id=other_user.id, game_id=game.id))
+        db.commit()
+
+        make_user(db)  # the requesting user, unrelated to the wishlist entry above
+        rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Forza Horizon 5")
+
+        assert row["is_wishlisted"] is False
+
+
+@pytest.mark.asyncio
 class TestAddCatalogGame:
     """
     POST /api/catalog/games — creates a catalog entry from a pasted Steam

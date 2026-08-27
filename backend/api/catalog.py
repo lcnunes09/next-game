@@ -15,7 +15,7 @@ from config import get_settings
 from database import get_db
 from api.deps import current_user
 from api.igdb import search_igdb_candidates, fetch_igdb_game, _apply_igdb_match
-from models import Game, GamePlatformRef, User, UserGame
+from models import Game, GamePlatformRef, User, UserGame, UserWishlist
 from schemas import UserGameRead, GameRead, UserGameSourceRead
 from services.game_features import fetch_steam_appdetails
 from services.igdb_match import search_term, cover_image_url
@@ -108,7 +108,19 @@ def get_catalog(
         .all()
     )
 
-    result = [_catalog_entry(game, entry, user) for game, entry in rows]
+    # One extra indexed query for the whole page rather than per-row — a
+    # personal wishlist is small, but N+1 here would still cost one query
+    # per game shown.
+    game_ids = [game.id for game, _ in rows]
+    wishlisted_ids = {
+        row.game_id for row in (
+            db.query(UserWishlist.game_id)
+            .filter(UserWishlist.user_id == user.id, UserWishlist.game_id.in_(game_ids))
+            .all()
+        )
+    } if game_ids else set()
+
+    result = [_catalog_entry(game, entry, user, game.id in wishlisted_ids) for game, entry in rows]
 
     elapsed = (time.time() - start_time) * 1000  # Convert to ms
     logger.info(
@@ -119,7 +131,7 @@ def get_catalog(
     return result
 
 
-def _catalog_entry(game: Game, entry: UserGame | None, user: User) -> dict:
+def _catalog_entry(game: Game, entry: UserGame | None, user: User, is_wishlisted: bool = False) -> dict:
     """
     One catalog row, shaped like a UserGame for the frontend.
 
@@ -132,6 +144,10 @@ def _catalog_entry(game: Game, entry: UserGame | None, user: User) -> dict:
         "user_id": user.id,
         "game_id": game.id,
         "in_library": entry is not None,
+        # Independent of in_library — the same catalog game_id can be both
+        # owned and wishlisted at once (UserWishlist has no such
+        # constraint), so this is its own flag, not derived from ownership.
+        "is_wishlisted": is_wishlisted,
         "platforms": entry.platforms if entry else [],
         # Drives the ownership pills in GameDetailModal — without this an
         # owned game opened from the catalog page (rather than /library)
