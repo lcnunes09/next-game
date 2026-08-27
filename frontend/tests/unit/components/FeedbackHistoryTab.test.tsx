@@ -8,9 +8,11 @@ import React from "react"
 import FeedbackHistoryTab from "@/components/FeedbackHistoryTab"
 import type { RecommendationFeedback } from "@/types"
 
-vi.mock("next/image", () => ({
-  default: (props: { src: string; alt: string }) => React.createElement("img", props),
-}))
+// next/image is mocked globally in vitest.setup.ts — this file used to
+// shadow it with a version that forwarded every prop (including Next-only
+// booleans like `unoptimized`/`fill`/`priority`) straight onto the native
+// <img>, which is what produced "Received `true` for a non-boolean
+// attribute `unoptimized`" in this file's test output.
 
 vi.mock("sonner", () => ({
   toast: {
