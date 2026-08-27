@@ -1,6 +1,6 @@
 # Build from repo root so we use the single package-lock.json (npm workspace).
 # docker-compose uses context: . and dockerfile: frontend/Dockerfile
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 
 WORKDIR /app
 
@@ -19,7 +19,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN mkdir -p frontend/public && cd frontend && npm run build
 
 # ── Production runner ──────────────────────────────────────────
-FROM node:20-alpine AS runner
+FROM node:22-alpine AS runner
 
 WORKDIR /app
 

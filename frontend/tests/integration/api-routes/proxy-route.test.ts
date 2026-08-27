@@ -1,0 +1,201 @@
+/**
+ * Integration tests for app/api/proxy/[...path]/route.ts
+ *
+ * Not to be confused with proxy.test.ts, which covers the root-level
+ * proxy.ts auth-gate middleware — a different file that happens to share
+ * the name. This one is the server-side handler that forwards an already-
+ * authenticated request on to FastAPI.
+ *
+ * Tests:
+ * - Returns 401 with no session, before ever touching the backend
+ * - Forwards to the correct upstream URL: BACKEND_URL + /api/<path> + query string
+ * - Sets the Authorization, Content-Type, and identity headers correctly
+ * - Identity headers come from the session, never from client-supplied data
+ * - GET/HEAD are forwarded without a body; POST/PATCH/PUT/DELETE forward the request body
+ * - Relays the upstream status and body back untouched
+ * - Returns 503 when the backend is unreachable, without leaking the raw error to the response
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { NextRequest } from "next/server"
+
+vi.mock("@/lib/auth", () => ({
+  getSession: vi.fn(),
+}))
+
+vi.mock("@/lib/secret", () => ({
+  getApiSecretKey: vi.fn().mockReturnValue("test-api-secret-key-32-chars-min!!"),
+}))
+
+const mockFetch = vi.fn()
+
+function makeRequest(
+  path: string[],
+  { method = "GET", search = "", body }: { method?: string; search?: string; body?: string } = {}
+) {
+  const url = `http://localhost:3000/api/proxy/${path.join("/")}${search}`
+  const request = new NextRequest(url, { method, body })
+  return { request, params: Promise.resolve({ path }) }
+}
+
+describe("Proxy route (app/api/proxy/[...path]/route.ts)", () => {
+  // The route itself logs unreachable-backend failures
+  // ("[proxy] upstream fetch failed:") — real, intentional logging for a
+  // genuine infra problem, left untouched. Silenced here only, so the one
+  // test that deliberately triggers it doesn't print in a clean run.
+  let errorSpy: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    // clearAllMocks resets call history without wiping mock return values —
+    // resetAllMocks would clear getApiSecretKey's mockReturnValue set up in
+    // the vi.mock factory above, and every request after the first would
+    // send "Bearer undefined".
+    vi.clearAllMocks()
+    global.fetch = mockFetch
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+  })
+  afterEach(() => {
+    errorSpy.mockRestore()
+  })
+
+  async function withSession(steamId = "76561198000000001") {
+    const { getSession } = await import("@/lib/auth")
+    ;(getSession as ReturnType<typeof vi.fn>).mockResolvedValue({
+      steamId,
+      name: "TestPlayer",
+      avatar: "",
+    })
+  }
+
+  it("returns 401 and never calls fetch when there is no session", async () => {
+    const { getSession } = await import("@/lib/auth")
+    ;(getSession as ReturnType<typeof vi.fn>).mockResolvedValue(null)
+
+    const { GET } = await import("../../../app/api/proxy/[...path]/route")
+    const { request, params } = makeRequest(["library"])
+    const res = await GET(request, { params })
+
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({ detail: "Unauthorized" })
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it("forwards to BACKEND_URL + /api/<path>, joining multi-segment paths", async () => {
+    await withSession()
+    mockFetch.mockResolvedValue(new Response("{}", { status: 200 }))
+
+    const { GET } = await import("../../../app/api/proxy/[...path]/route")
+    const { request, params } = makeRequest(["library", "sync"])
+    await GET(request, { params })
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      "http://localhost:8000/api/library/sync",
+      expect.anything()
+    )
+  })
+
+  it("appends the query string to the upstream URL", async () => {
+    await withSession()
+    mockFetch.mockResolvedValue(new Response("{}", { status: 200 }))
+
+    const { GET } = await import("../../../app/api/proxy/[...path]/route")
+    const { request, params } = makeRequest(["catalog"], { search: "?search=Elden+Ring&limit=8" })
+    await GET(request, { params })
+
+    const [calledUrl] = mockFetch.mock.calls[0]
+    expect(calledUrl).toBe("http://localhost:8000/api/catalog?search=Elden+Ring&limit=8")
+  })
+
+  it("sets the Authorization header from getApiSecretKey", async () => {
+    await withSession()
+    mockFetch.mockResolvedValue(new Response("{}", { status: 200 }))
+
+    const { GET } = await import("../../../app/api/proxy/[...path]/route")
+    const { request, params } = makeRequest(["library"])
+    await GET(request, { params })
+
+    const [, init] = mockFetch.mock.calls[0]
+    const headers = init.headers as Headers
+    expect(headers.get("Authorization")).toBe("Bearer test-api-secret-key-32-chars-min!!")
+  })
+
+  it("sets identity headers from the session, not from anything client-supplied", async () => {
+    // The route's own comment on this is explicit: identity must come from
+    // the signed session, never from the request — otherwise any client
+    // could ask for someone else's library and this proxy would attach
+    // the real API secret to that request on their behalf.
+    await withSession("76561198999999999")
+    mockFetch.mockResolvedValue(new Response("{}", { status: 200 }))
+
+    const { GET } = await import("../../../app/api/proxy/[...path]/route")
+    const { request, params } = makeRequest(["library"])
+    await GET(request, { params })
+
+    const [, init] = mockFetch.mock.calls[0]
+    const headers = init.headers as Headers
+    expect(headers.get("X-NextGame-Platform")).toBe("steam")
+    expect(headers.get("X-NextGame-Platform-User-Id")).toBe("76561198999999999")
+  })
+
+  it("does not send a body for a GET request", async () => {
+    await withSession()
+    mockFetch.mockResolvedValue(new Response("{}", { status: 200 }))
+
+    const { GET } = await import("../../../app/api/proxy/[...path]/route")
+    const { request, params } = makeRequest(["library"])
+    await GET(request, { params })
+
+    const [, init] = mockFetch.mock.calls[0]
+    expect(init.body).toBeUndefined()
+  })
+
+  it("forwards the request body for a POST request", async () => {
+    await withSession()
+    mockFetch.mockResolvedValue(new Response("{}", { status: 200 }))
+
+    const { POST } = await import("../../../app/api/proxy/[...path]/route")
+    const { request, params } = makeRequest(["catalog", "games"], {
+      method: "POST",
+      body: JSON.stringify({ steam_url: "1245620" }),
+    })
+    await POST(request, { params })
+
+    const [, init] = mockFetch.mock.calls[0]
+    expect(init.body).toBe(JSON.stringify({ steam_url: "1245620" }))
+  })
+
+  it("relays the upstream status and body back unchanged", async () => {
+    await withSession()
+    mockFetch.mockResolvedValue(new Response(JSON.stringify({ name: "Elden Ring" }), { status: 201 }))
+
+    const { GET } = await import("../../../app/api/proxy/[...path]/route")
+    const { request, params } = makeRequest(["catalog", "games", "1"])
+    const res = await GET(request, { params })
+
+    expect(res.status).toBe(201)
+    expect(await res.json()).toEqual({ name: "Elden Ring" })
+    expect(res.headers.get("Content-Type")).toBe("application/json")
+  })
+
+  it("relays a non-2xx upstream status (e.g. a 404 from FastAPI) unchanged", async () => {
+    await withSession()
+    mockFetch.mockResolvedValue(new Response(JSON.stringify({ detail: "Game not found" }), { status: 404 }))
+
+    const { GET } = await import("../../../app/api/proxy/[...path]/route")
+    const { request, params } = makeRequest(["catalog", "games", "999999"])
+    const res = await GET(request, { params })
+
+    expect(res.status).toBe(404)
+    expect(await res.json()).toEqual({ detail: "Game not found" })
+  })
+
+  it("returns 503 without leaking the raw error when the backend is unreachable", async () => {
+    await withSession()
+    mockFetch.mockRejectedValue(new Error("ECONNREFUSED"))
+
+    const { GET } = await import("../../../app/api/proxy/[...path]/route")
+    const { request, params } = makeRequest(["library"])
+    const res = await GET(request, { params })
+
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ detail: "Backend unreachable" })
+  })
+})

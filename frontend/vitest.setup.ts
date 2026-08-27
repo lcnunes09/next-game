@@ -1,8 +1,10 @@
 import * as dotenv from "dotenv"
 import * as path from "path"
 
-// Load root .env so BASE_URL and other vars are available to integration tests
-dotenv.config({ path: path.resolve(__dirname, "../.env") })
+// Load root .env so BASE_URL and other vars are available to integration tests.
+// quiet: true suppresses dotenv's own "injecting env... tip:" banner — see
+// the matching note in vitest.config.ts for why this runs once per file.
+dotenv.config({ path: path.resolve(__dirname, "../.env"), quiet: true })
 
 import "@testing-library/jest-dom"
 import React from "react"
@@ -130,7 +132,14 @@ afterAll(() => server.close())
 
 // Suppress console.error noise from React in tests (e.g. act() warnings)
 const originalError = console.error
-const COMPONENT_API_FAILURE_LOG = /^Failed to (remove like|like|remove dislike|dislike|remove from wishlist|add to wishlist|dismiss):/
+// Every component's catch block in this codebase logs the same way —
+// console.error("Failed to <thing>:", err) — deliberately, so a real
+// production error still reaches the browser console. Matching the shape
+// rather than an enumerated list of exact phrases means a newly written
+// component's own "Failed to ..." log doesn't have to be added here by
+// hand; this only silences the printed line in test output, never the
+// underlying test assertion, so a genuine bug still fails its test.
+const COMPONENT_API_FAILURE_LOG = /^Failed to /
 
 beforeAll(() => {
   console.error = (...args: unknown[]) => {
@@ -140,7 +149,7 @@ beforeAll(() => {
     ) {
       return
     }
-    // Intentional catch-path logs from card components when API mocks reject
+    // Intentional catch-path logs from components when API mocks reject
     if (typeof args[0] === "string" && COMPONENT_API_FAILURE_LOG.test(args[0])) {
       return
     }

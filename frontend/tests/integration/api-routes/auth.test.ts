@@ -10,7 +10,7 @@
  * - Refuses to sign in (with a specific reason) when the Steam profile cannot
  *   be resolved — no fabricated fallback identity
  */
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from "vitest"
 import { NextRequest } from "next/server"
 import { getBaseUrl } from "../../helpers/base-url"
 
@@ -40,6 +40,23 @@ function makeCallbackUrl(claimed_id: string, mode = "id_res") {
 }
 
 describe("Steam auth callback", () => {
+  // The route handler itself logs each step of the OAuth flow ("[Steam
+  // Callback] Verifying OpenID...", etc.) — real, intentional production
+  // logging for debugging a security-sensitive flow, not something to
+  // change. Silenced here only, so a clean local `npm test` run isn't
+  // buried in expected step-by-step noise from every one of this file's
+  // cases; left untouched everywhere else in the app.
+  let logSpy: ReturnType<typeof vi.spyOn>
+  let errorSpy: ReturnType<typeof vi.spyOn>
+  beforeAll(() => {
+    logSpy = vi.spyOn(console, "log").mockImplementation(() => {})
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+  })
+  afterAll(() => {
+    logSpy.mockRestore()
+    errorSpy.mockRestore()
+  })
+
   beforeEach(() => {
     // clearAllMocks resets call history without wiping mock return values —
     // resetAllMocks would clear the sessionCookieOptions return value, causing it to

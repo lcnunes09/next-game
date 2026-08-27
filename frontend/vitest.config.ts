@@ -4,7 +4,10 @@ import path from "path"
 import { config as loadEnv } from "dotenv"
 
 // Load .env (single source of truth). Pass BASE_URL to workers — no fallback.
-loadEnv({ path: path.resolve(__dirname, "../.env") })
+// quiet: true suppresses dotenv's own "injecting env... tip:" banner, which
+// otherwise reprints (with a different random tip) once per test file, since
+// each worker re-runs this config/setup in its own context.
+loadEnv({ path: path.resolve(__dirname, "../.env"), quiet: true })
 
 export default defineConfig({
   plugins: [react()],
@@ -12,6 +15,11 @@ export default defineConfig({
     environment: "jsdom",
     env: process.env.BASE_URL ? { BASE_URL: process.env.BASE_URL } : {},
     globals: true,
+    // "verbose": lists every individual test by name (one line each) as it
+    // finishes, without the default reporter's live-redrawing progress
+    // tree (the repeated "[queued]" / "3/16" blocks) — still prints full
+    // detail for any failure.
+    reporters: ["verbose"],
     setupFiles: ["./vitest.setup.ts"],
     include: ["tests/unit/**/*.test.{ts,tsx}", "tests/integration/**/*.test.{ts,tsx}"],
     exclude: ["tests/e2e/**", "node_modules/**"],
