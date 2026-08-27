@@ -1477,6 +1477,39 @@ describe("GameDetailModal", () => {
     })
   })
 
+  describe("Pill highlighting", () => {
+    // Regression coverage for a real report: the physical/digital pill
+    // background made every physical copy look "highlighted" regardless
+    // of whether it was actually being played, which read as confusing —
+    // the prominent highlight should track "playing here", not format.
+    it("highlights the current pill, not the physical one, when they differ", () => {
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital", is_current: true },
+          { id: 12, platform: "ps5", format: "physical" },
+        ],
+      }))
+
+      const currentPill = screen.getByRole("button", { name: /Steam · Digital/ }).parentElement
+      const physicalPill = screen.getByRole("button", { name: "PS5 · Physical" }).parentElement
+      expect(currentPill).toHaveClass("bg-purple-500/20")
+      expect(physicalPill).not.toHaveClass("bg-purple-500/20")
+      expect(physicalPill).not.toHaveClass("bg-amber-500/15")
+    })
+
+    it("highlights a current pill even when it's the physical one", () => {
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps5", format: "physical", is_current: true },
+        ],
+      }))
+
+      const currentPill = screen.getByRole("button", { name: /PS5 · Physical/ }).parentElement
+      expect(currentPill).toHaveClass("bg-purple-500/20")
+    })
+  })
+
   describe("Ownership breakdown", () => {
     // The totals shown elsewhere in the modal (Played, achievements) are a
     // sum across every source — this is where a user with data from more

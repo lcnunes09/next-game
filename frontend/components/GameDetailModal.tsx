@@ -645,10 +645,16 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                     <div
                       className={cn(
                         "flex items-center gap-1 rounded-full border py-1 pl-2.5 pr-1 text-xs transition-colors",
-                        isPhysical
-                          ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
-                          : "bg-bg-elevated text-text-secondary border-bg-border",
-                        isCurrent && "ring-1 ring-purple-500/50"
+                        // "Playing here" is the highlight that matters — digital
+                        // vs physical is real information but shouldn't compete
+                        // for attention, so it's a muted text tint on the word
+                        // itself (below) rather than a colored pill background.
+                        // Confirmed live as confusing the other way around: a
+                        // physical-only copy always looked "highlighted" even
+                        // when it wasn't the one being played.
+                        isCurrent
+                          ? "bg-purple-500/20 text-purple-100 border-purple-500/50"
+                          : "bg-bg-elevated text-text-secondary border-bg-border"
                       )}
                     >
                       <button
@@ -658,8 +664,11 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                         title={`Mark ${label} as ${isPhysical ? "digital" : "physical"}`}
                         className="hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        {label} · {isPhysical ? "Physical" : "Digital"}
-                        {isCurrent && <span className="ml-1 text-purple-400"> · playing here</span>}
+                        {label} ·{" "}
+                        <span className={isPhysical && !isCurrent ? "text-amber-400" : undefined}>
+                          {isPhysical ? "Physical" : "Digital"}
+                        </span>
+                        {isCurrent && <span className="ml-1 font-semibold"> · playing here</span>}
                       </button>
                       {/* Generic "playstation" is PSN sync's own fallback
                           when a title's trophy data had nothing console-
@@ -696,7 +705,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                         title={isCurrent ? "Playing here — click to unset" : "Mark as playing here"}
                         className={cn(
                           "rounded-full p-0.5 disabled:opacity-50 disabled:cursor-not-allowed",
-                          isCurrent ? "text-purple-400" : "text-text-muted hover:bg-purple-500/20 hover:text-purple-400"
+                          isCurrent ? "text-purple-100" : "text-text-muted hover:bg-purple-500/20 hover:text-purple-400"
                         )}
                       >
                         <Play className="h-3 w-3" fill={isCurrent ? "currentColor" : "none"} />
