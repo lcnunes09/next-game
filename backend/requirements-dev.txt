@@ -10,3 +10,8 @@ respx>=0.21.0
 factory-boy>=3.3.3
 hypothesis>=6.165.10
 fakeredis[lua]>=2.37.1
+
+# Silences starlette.testclient's deprecation warning ("install httpx2
+# instead") — TestClient itself still works fine on plain httpx, this
+# just satisfies the newer import path it now prefers.
+httpx2>=2.12.0
