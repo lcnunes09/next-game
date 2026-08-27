@@ -44,6 +44,7 @@ class GameRead(GameBase):
     hltb_main: Optional[float] = None
     hltb_extra: Optional[float] = None
     hltb_completionist: Optional[float] = None
+    hltb_listed_no_data: Optional[bool] = None
     hltb_enriched_at: Optional[datetime] = None
     igdb_enriched_at: Optional[datetime] = None
     # Real player-voted community tags (Souls-like, Roguelike, Difficult, ...)

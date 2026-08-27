@@ -160,6 +160,7 @@ def _catalog_entry(game: Game, entry: UserGame | None, user: User) -> dict:
             "hltb_main": game.hltb_main,
             "hltb_extra": game.hltb_extra,
             "hltb_completionist": game.hltb_completionist,
+            "hltb_listed_no_data": game.hltb_listed_no_data,
             "hltb_enriched_at": game.hltb_enriched_at.isoformat() if game.hltb_enriched_at else None,
             "steam_tags": game.steam_tags,
         },
@@ -265,6 +266,14 @@ async def enrich_catalog_game(
             from api.igdb import enrich_game
             matched = await enrich_game(game, db, lane=Lane.INTERACTIVE, timeout=_remaining())
             igdb_status = "matched" if matched else "no_match"
+            if matched:
+                # enrich_game can return a *different* row than `game` — a
+                # confident match can turn up an igdb_id another existing
+                # row already holds, which merges the two and deletes this
+                # one (see enrich_game's own docstring). Every step after
+                # this must keep working with whichever row actually
+                # survived, or the response serializes a deleted row.
+                game = matched
         except RateLimitTimeout:
             igdb_status = "rate_limited"
             logger.info("Catalog enrich: IGDB enrichment skipped for game_id=%s — rate limit budget exhausted", game_id)
@@ -277,7 +286,12 @@ async def enrich_catalog_game(
         try:
             from api.hltb import enrich_game_hltb
             matched = await enrich_game_hltb(game, db, lane=Lane.INTERACTIVE, timeout=_remaining())
-            hltb_status = "matched" if matched else "no_match"
+            if matched:
+                hltb_status = "matched"
+            elif game.hltb_listed_no_data:
+                hltb_status = "listed_no_data"
+            else:
+                hltb_status = "no_match"
         except RateLimitTimeout:
             hltb_status = "rate_limited"
             logger.info("Catalog enrich: HLTB enrichment skipped for game_id=%s — rate limit budget exhausted", game_id)
@@ -338,13 +352,68 @@ async def recheck_hltb(
     from api.hltb import enrich_game_hltb
     try:
         matched = await enrich_game_hltb(game, db, lane=Lane.INTERACTIVE, timeout=15.0)
-        hltb_status = "matched" if matched else "no_match"
+        if matched:
+            hltb_status = "matched"
+        elif game.hltb_listed_no_data:
+            # A confident title match with nothing submitted yet is a real,
+            # distinct outcome from no match at all — see hltb_listed_no_data's
+            # own docstring on the Game model. Reporting it as "no_match"
+            # told the user Recheck found nothing, when HLTB actually does
+            # have the game listed.
+            hltb_status = "listed_no_data"
+        else:
+            hltb_status = "no_match"
     except RateLimitTimeout:
         hltb_status = "rate_limited"
 
     db.refresh(game)
     return {
         "status": hltb_status,
+        "game_id": game_id,
+        "game": GameRead.model_validate(game).model_dump(mode="json"),
+    }
+
+
+@router.post("/recheck-igdb/{game_id}")
+async def recheck_igdb(
+    game_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """
+    Force a fresh IGDB match for one game, ignoring whatever
+    `igdb_enriched_at` already says. The manual escape hatch for a *wrong*
+    match — recheck_unmatched_task deliberately never re-verifies an
+    existing match (see its own docstring: "re-verifying an existing fuzzy
+    IGDB match... is a different, riskier operation"), so a game matched to
+    the wrong IGDB entry never gets revisited automatically. Confirmed
+    live: "NieR:Automata™" was matched via steam_appid to IGDB id 391942,
+    "Untitled NieR:Automata Project" — a placeholder entry with no rating
+    data — while IGDB's own external_games mapping for that Steam appid
+    now correctly points to the real "NieR: Automata" entry (IGDB's
+    community-editable data evidently changed after this game was first
+    matched). Interactive lane: a human is waiting on this one result.
+    """
+    game = db.query(Game).filter(Game.id == game_id).first()
+    if not game:
+        return {"status": "not_found", "game_id": game_id}
+
+    from api.igdb import enrich_game
+    try:
+        matched = await enrich_game(game, db, lane=Lane.INTERACTIVE, timeout=15.0)
+        igdb_status = "matched" if matched else "no_match"
+        if matched:
+            # enrich_game can return a *different* row than `game` when the
+            # fix involves merging into an existing duplicate (see its own
+            # docstring) — the response below must serialize whichever row
+            # actually survived, not the one that may have just been deleted.
+            game = matched
+    except RateLimitTimeout:
+        igdb_status = "rate_limited"
+
+    db.refresh(game)
+    return {
+        "status": igdb_status,
         "game_id": game_id,
         "game": GameRead.model_validate(game).model_dump(mode="json"),
     }

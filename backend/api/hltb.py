@@ -3,6 +3,7 @@ HowLongToBeat integration.
 Uses howlongtobeatpy scraper library — cache aggressively, no official API.
 """
 import re
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -73,10 +74,17 @@ def _is_boundary_prefix_match(name_a: str, name_b: str) -> bool:
 
 async def fetch_hltb_times(
     game_name: str, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
-) -> dict:
+) -> Optional[dict]:
     """
-    Search HLTB by name, return main/extra/completionist hours, or {} when
-    HLTB was searched successfully but has nothing confident enough.
+    Search HLTB by name. Returns None when there's no confident match at
+    all — genuinely not listed, or nothing similar enough to trust. Returns
+    a dict of hour fields (each possibly None) when there IS a confident
+    title match: the game is listed on HLTB, though HLTB itself may not yet
+    have any completion times submitted for it — a real, distinct state,
+    not the same as "not found" (confirmed live: "MUDANG: Two Hearts"
+    matches HLTB's own listing at 0.72 similarity, but every duration field
+    is 0). Collapsing that into "not found" told the user Recheck found
+    nothing, when HLTB actually does have the game.
 
     Deliberately does not catch exceptions from the search itself (a network
     timeout, a scraper break when HLTB changes their page format — the exact
@@ -94,37 +102,31 @@ async def fetch_hltb_times(
     search_name = _hltb_search_term(game_name)
     results = await HowLongToBeat().async_search(search_name)
     if not results:
-        return {}
+        return None
     best = max(results, key=lambda r: r.similarity)
     confident = best.similarity >= 0.7 or (
         best.similarity >= _HLTB_PREFIX_MIN_SIMILARITY
         and _is_boundary_prefix_match(search_name, best.game_name)
     )
     if not confident:
-        return {}
-    times = {
+        return None
+    return {
         "hltb_main": best.main_story if best.main_story and best.main_story > 0 else None,
         "hltb_extra": best.main_extra if best.main_extra and best.main_extra > 0 else None,
         "hltb_completionist": best.completionist if best.completionist and best.completionist > 0 else None,
     }
-    if not any(times.values()):
-        # A confident title match with zero submitted hours across the
-        # board is functionally the same as no match — confirmed live:
-        # "MUDANG: Two Hearts" matches HLTB's listing at 0.72 similarity,
-        # but every duration field is 0 (nobody has submitted a time for it
-        # yet). Returning the all-None dict here is truthy, so the caller
-        # (enrich_game_hltb) would report this as a successful match with
-        # nothing to actually show — Recheck told the user it found the
-        # game while the stat boxes stayed empty either way.
-        return {}
-    return times
 
 
 async def enrich_game_hltb(
     game: Game, db: Session, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
 ) -> bool:
     """
-    Fetch HLTB data for a game and save it. Returns True when matched.
+    Fetch HLTB data for a game and save it. Returns True when HLTB has
+    actual completion-time data to show — False both when there's no
+    confident match at all, and when there IS a confident match but no
+    hours have been submitted yet. `game.hltb_listed_no_data` records
+    which of those two is true, so a caller/UI can tell them apart instead
+    of reporting both identically as "not found".
 
     `hltb_enriched_at` is only stamped once `fetch_hltb_times` returns —
     success or a genuine "nothing confident enough" both reach here, but a
@@ -133,13 +135,16 @@ async def enrich_game_hltb(
     permanently recording a search failure as "HLTB checked, no data".
     """
     times = await fetch_hltb_times(game.name, lane=lane, timeout=timeout)
-    if times:
+    if times is not None:
         game.hltb_main = times.get("hltb_main")
         game.hltb_extra = times.get("hltb_extra")
         game.hltb_completionist = times.get("hltb_completionist")
+        game.hltb_listed_no_data = not any(times.values())
+    else:
+        game.hltb_listed_no_data = False
     game.hltb_enriched_at = datetime.now(timezone.utc)
     db.commit()
-    return bool(times)
+    return times is not None and any(times.values())
 
 
 @router.post("/enrich/{steam_appid}")

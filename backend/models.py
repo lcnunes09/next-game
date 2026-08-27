@@ -76,6 +76,11 @@ class Game(Base):
     hltb_main = Column(Float)
     hltb_extra = Column(Float)
     hltb_completionist = Column(Float)
+    # True when HLTB has a confident title match but no completion times
+    # have been submitted for it yet — distinct from "no match at all"
+    # (see 0040_game_hltb_listed_no_data.py). Null until the first check
+    # that actually reaches a confident-match decision either way.
+    hltb_listed_no_data = Column(Boolean, nullable=True)
 
     # How this game was matched to its IGDB record. Steam games match by app id
     # and are exact; anything else matches by name, where a wrong match is

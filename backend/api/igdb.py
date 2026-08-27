@@ -334,9 +334,21 @@ async def apply_manual_igdb_match(
 
 async def enrich_game(
     game: Game, db: Session, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
-) -> bool:
+) -> Optional[Game]:
     """
-    Fetch IGDB data for a game and save it. Returns True when matched.
+    Fetch IGDB data for a game and save it. Returns the enriched Game on a
+    confident match, None when nothing confident enough was found.
+
+    The returned Game is not always the `game` passed in: a confident match
+    can turn up an igdb_id a DIFFERENT existing row already holds (two Steam
+    purchases of the same title, or a stale duplicate left over from an
+    earlier matching pass) — _apply_igdb_match() merges them via
+    services.game_merge, and `game`'s own row is deleted. A caller that
+    keeps using its original `game` reference instead of this return value
+    is operating on a row that may no longer exist. Confirmed live: a
+    Recheck-match request for a wrongly-matched game correctly found and
+    merged the right row, but the caller serialized its stale `game`
+    reference back to the client, silently making the fix invisible.
 
     A Steam app id is an exact lookup. Without one — an Xbox title, say — the
     only handle is the name, so candidates are scored and a weak best match is
@@ -376,10 +388,9 @@ async def enrich_game(
         logger.info(
             "IGDB: no confident match for %r (best %.2f)", game.name, confidence
         )
-        return False
+        return None
 
-    _apply_igdb_match(game, db, igdb_data, confidence, method)
-    return True
+    return _apply_igdb_match(game, db, igdb_data, confidence, method)
 
 
 @router.post("/enrich/{steam_appid}")
@@ -388,8 +399,8 @@ async def enrich_game_endpoint(steam_appid: int, db: Session = Depends(get_db)):
     if not game:
         raise HTTPException(status_code=404, detail="Game not found")
 
-    success = await enrich_game(game, db)
-    return {"success": success, "game_id": game.id, "steam_appid": steam_appid}
+    matched = await enrich_game(game, db)
+    return {"success": matched is not None, "game_id": game.id, "steam_appid": steam_appid}
 
 
 @router.post("/enrich-all")
@@ -399,10 +410,10 @@ async def enrich_all_games(db: Session = Depends(get_db)):
     results = []
     for game in games:
         try:
-            success = await enrich_game(game, db, lane=Lane.BACKGROUND)
+            matched = await enrich_game(game, db, lane=Lane.BACKGROUND)
         except RateLimitTimeout:
             logger.info("IGDB /enrich-all stopping early — rate limit budget exhausted (%d/%d processed)",
                         len(results), len(games))
             break
-        results.append({"appid": game.steam_appid, "success": success})
+        results.append({"appid": game.steam_appid, "success": matched is not None})
     return {"enriched": len(results), "results": results}

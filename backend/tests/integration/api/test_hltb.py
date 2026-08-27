@@ -39,7 +39,7 @@ class TestEnrichHltbEndpoint:
     async def test_handles_game_with_no_hltb_match(self, client: AsyncClient, db):
         make_game(db, steam_appid=401, name="Obscure Game")
 
-        with patch("api.hltb.fetch_hltb_times", new=AsyncMock(return_value={})):
+        with patch("api.hltb.fetch_hltb_times", new=AsyncMock(return_value=None)):
             response = await client.post("/internal/hltb/enrich/401")
 
         assert response.status_code == 200
@@ -84,7 +84,7 @@ class TestFetchHltbTimes:
         with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
             result = await fetch_hltb_times("Nonexistent Game XYZ")
 
-        assert result == {}
+        assert result is None
 
     async def test_returns_empty_when_similarity_too_low_and_not_a_prefix_match(self):
         from unittest.mock import MagicMock
@@ -104,7 +104,7 @@ class TestFetchHltbTimes:
         with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
             result = await fetch_hltb_times("Obscure Game")
 
-        assert result == {}
+        assert result is None
 
     async def test_accepts_a_prefix_match_below_the_similarity_bar(self):
         """
@@ -161,7 +161,7 @@ class TestFetchHltbTimes:
         with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
             result = await fetch_hltb_times("Doom")
 
-        assert result == {}
+        assert result is None
 
     async def test_does_not_accept_a_prefix_match_below_hltbs_own_similarity_floor(self):
         """Even a clean prefix boundary must still clear HLTB's own 0.4
@@ -187,7 +187,7 @@ class TestFetchHltbTimes:
         with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
             result = await fetch_hltb_times("Ever")
 
-        assert result == {}
+        assert result is None
 
     async def test_does_not_accept_a_too_short_prefix_even_with_a_clean_boundary(self):
         """A short, generic query like "Up" is a clean boundary-prefix of
@@ -211,7 +211,7 @@ class TestFetchHltbTimes:
         with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
             result = await fetch_hltb_times("Up")
 
-        assert result == {}
+        assert result is None
 
     async def test_returns_times_for_good_match(self):
         from unittest.mock import MagicMock
@@ -234,16 +234,17 @@ class TestFetchHltbTimes:
         assert result["hltb_extra"] == 35.0
         assert result["hltb_completionist"] == 50.0
 
-    async def test_a_confident_match_with_zero_hours_everywhere_counts_as_no_match(self):
+    async def test_a_confident_match_with_zero_hours_everywhere_still_returns_the_match(self):
         """
         Regression test for a real user report: "MUDANG: Two Hearts" matches
         HLTB's own listing at 0.72 similarity (a confident match), but every
         duration field is 0 — nobody has submitted a completion time for it
-        yet. The old code returned {"hltb_main": None, "hltb_extra": None,
-        "hltb_completionist": None} here, a non-empty (truthy) dict, so the
-        caller reported this as a successful match with nothing to actually
-        show — a real report: Recheck's toast said "found" while the stat
-        boxes stayed empty either way.
+        yet. This is a distinct outcome from "no match at all" (None,
+        asserted elsewhere in this file): the game IS listed, it just has no
+        hours yet. Collapsing both into the same return value told the user
+        Recheck found nothing, when HLTB actually has the game — telling
+        them apart is enrich_game_hltb's job (see its own tests), which
+        needs the dict here, not None, to know a match happened.
         """
         from unittest.mock import MagicMock
         from api.hltb import fetch_hltb_times
@@ -261,7 +262,7 @@ class TestFetchHltbTimes:
         with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
             result = await fetch_hltb_times("MUDANG: Two Hearts")
 
-        assert result == {}
+        assert result == {"hltb_main": None, "hltb_extra": None, "hltb_completionist": None}
 
     async def test_a_confident_match_with_only_one_duration_field_still_counts_as_a_match(self):
         """The fix above must not overcorrect: one real submitted duration
@@ -386,3 +387,48 @@ class TestEnrichGameHltb:
                 await enrich_game_hltb(game, db)
 
         assert game.hltb_enriched_at is None
+
+    async def test_a_real_match_is_not_marked_listed_no_data(self, db):
+        game = make_game(db, steam_appid=403, name="Hollow Knight", hltb_enriched_at=None)
+
+        with patch(
+            "api.hltb.fetch_hltb_times",
+            new=AsyncMock(return_value={"hltb_main": 25.0, "hltb_extra": 40.0, "hltb_completionist": 55.0}),
+        ):
+            from api.hltb import enrich_game_hltb
+            matched = await enrich_game_hltb(game, db)
+
+        assert matched is True
+        assert game.hltb_listed_no_data is False
+
+    async def test_a_confident_match_with_zero_hours_is_marked_listed_no_data(self, db):
+        """
+        Regression test for a real user report: "MUDANG: Two Hearts" is
+        listed on HLTB (a confident title match) but has no submitted
+        completion times — enrich_game_hltb must record that distinction
+        (hltb_listed_no_data=True) rather than leave it indistinguishable
+        from a game HLTB has no match for at all.
+        """
+        game = make_game(db, steam_appid=404, name="MUDANG: Two Hearts", hltb_enriched_at=None)
+
+        with patch(
+            "api.hltb.fetch_hltb_times",
+            new=AsyncMock(return_value={"hltb_main": None, "hltb_extra": None, "hltb_completionist": None}),
+        ):
+            from api.hltb import enrich_game_hltb
+            matched = await enrich_game_hltb(game, db)
+
+        assert matched is False
+        assert game.hltb_listed_no_data is True
+        assert game.hltb_enriched_at is not None
+
+    async def test_no_match_at_all_is_not_marked_listed_no_data(self, db):
+        game = make_game(db, steam_appid=405, name="Some Unlisted Game", hltb_enriched_at=None)
+
+        with patch("api.hltb.fetch_hltb_times", new=AsyncMock(return_value=None)):
+            from api.hltb import enrich_game_hltb
+            matched = await enrich_game_hltb(game, db)
+
+        assert matched is False
+        assert game.hltb_listed_no_data is False
+        assert game.hltb_enriched_at is not None

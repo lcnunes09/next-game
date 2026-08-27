@@ -232,7 +232,7 @@ class TestIgdbEnrichment:
             g.genres = ["Action"]
             g.igdb_enriched_at = datetime.now(timezone.utc)
             db.commit()
-            return True
+            return g
         mock_enrich.side_effect = fake
 
         response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
@@ -253,7 +253,7 @@ class TestIgdbEnrichment:
         async def fake(g, db, **kwargs):
             g.igdb_enriched_at = datetime.now(timezone.utc)
             db.commit()
-            return False
+            return None
         mock_enrich.side_effect = fake
 
         response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
@@ -397,7 +397,7 @@ class TestPartialFailureIsolation:
         async def fake_igdb_enrich(g, db, **kwargs):
             g.igdb_enriched_at = datetime.now(timezone.utc)
             db.commit()
-            return True
+            return g
         mock_igdb_enrich.side_effect = fake_igdb_enrich
 
         async def fake_hltb(g, db, **kwargs):
@@ -564,6 +564,31 @@ class TestRecheckHltb:
         assert response.json()["status"] == "no_match"
 
     @patch("api.hltb.enrich_game_hltb")
+    def test_reports_listed_no_data_when_hltb_has_the_game_but_no_hours(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        """
+        Regression test for a real user report: "MUDANG: Two Hearts" IS
+        listed on HLTB (a confident title match) but has no submitted
+        completion times — reporting that identically to "no_match" told
+        the user Recheck found nothing, when HLTB actually has the game.
+        """
+        game = _make_game(
+            db_session, hltb_main=None, hltb_extra=None, hltb_completionist=None
+        )
+
+        async def fake(g, db, **kwargs):
+            g.hltb_enriched_at = datetime.now(timezone.utc)
+            g.hltb_listed_no_data = True
+            db.commit()
+            return False
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/recheck-hltb/{game.id}", headers=_AUTH)
+
+        assert response.json()["status"] == "listed_no_data"
+
+    @patch("api.hltb.enrich_game_hltb")
     def test_a_rate_limit_timeout_is_reported_not_raised(
         self, mock_enrich, client, test_user, db_session
     ):
@@ -586,5 +611,114 @@ class TestRecheckHltb:
     def test_recheck_requires_authentication(self, client, test_user, db_session):
         game = _make_game(db_session)
         response = client.post(f"/api/catalog/recheck-hltb/{game.id}")
+
+        assert response.status_code == 401
+
+
+class TestRecheckIgdb:
+    """
+    POST /api/catalog/recheck-igdb/{game_id} — the manual escape hatch for
+    a game matched to the *wrong* IGDB entry, since recheck_unmatched_task
+    deliberately never re-verifies an existing match (a riskier operation
+    than filling in a missing one — see that task's own docstring). Unlike
+    POST /enrich, this always calls through regardless of igdb_enriched_at
+    already being set.
+    """
+
+    @patch("api.igdb.enrich_game")
+    def test_forces_a_fresh_match_even_though_already_checked(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        game = _make_game(db_session)  # igdb_enriched_at already set by default
+
+        async def fake(g, db, **kwargs):
+            g.igdb_rating = 89.78
+            g.igdb_enriched_at = datetime.now(timezone.utc)
+            db.commit()
+            return g
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/recheck-igdb/{game.id}", headers=_AUTH)
+
+        data = response.json()
+        assert data["status"] == "matched"
+        assert data["game"]["igdb_rating"] == 89.78
+        mock_enrich.assert_called_once()
+        _, kwargs = mock_enrich.call_args
+        assert kwargs["lane"] is Lane.INTERACTIVE
+
+    @patch("api.igdb.enrich_game")
+    def test_serializes_the_surviving_row_when_the_match_merges_into_a_duplicate(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        """
+        Regression test for a real bug found live: enrich_game() can
+        resolve to an igdb_id a *different* existing row already holds — a
+        stale duplicate left over from an earlier matching pass — and
+        merges the two, deleting the row that was passed in (see
+        enrich_game's own docstring). The response must reflect whichever
+        row actually survived; serializing the original (now possibly
+        deleted) `game` reference silently made a real fix invisible.
+        """
+        stale_duplicate = _make_game(
+            db_session, steam_appid=227300, igdb_id=52973, name="Euro Truck Simulator 2 (stale)"
+        )
+        winner = _make_game(
+            db_session, steam_appid=227301, igdb_id=3070,
+            name="Euro Truck Simulator 2", igdb_rating=78.19,
+        )
+
+        async def fake(g, db, **kwargs):
+            # Simulates _apply_igdb_match's merge: the row passed in is not
+            # the one returned.
+            return winner
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/recheck-igdb/{stale_duplicate.id}", headers=_AUTH)
+
+        data = response.json()
+        assert data["status"] == "matched"
+        assert data["game"]["id"] == winner.id
+        assert data["game"]["igdb_rating"] == 78.19
+
+    @patch("api.igdb.enrich_game")
+    def test_reports_no_match_when_still_nothing_confident(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        game = _make_game(db_session)
+
+        async def fake(g, db, **kwargs):
+            g.igdb_enriched_at = datetime.now(timezone.utc)
+            db.commit()
+            return False
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/recheck-igdb/{game.id}", headers=_AUTH)
+
+        assert response.json()["status"] == "no_match"
+
+    @patch("api.igdb.enrich_game")
+    def test_a_rate_limit_timeout_is_reported_not_raised(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        game = _make_game(db_session)
+        mock_enrich.side_effect = RateLimitTimeout("no budget")
+
+        response = client.post(f"/api/catalog/recheck-igdb/{game.id}", headers=_AUTH)
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "rate_limited"
+
+    def test_recheck_nonexistent_game(self, client, test_user):
+        response = client.post("/api/catalog/recheck-igdb/99999", headers=_AUTH)
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "not_found"
+        assert data["game_id"] == 99999
+
+    def test_recheck_requires_authentication(self, client, test_user, db_session):
+        game = _make_game(db_session)
+        response = client.post(f"/api/catalog/recheck-igdb/{game.id}")
 
         assert response.status_code == 401
