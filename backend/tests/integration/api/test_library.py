@@ -550,10 +550,14 @@ class TestCorrectSourcePlatform:
 class TestAddSource:
     """
     POST /api/library/game/{game_id}/sources — records an additional copy
-    of a game already in the library. A real reported case: the same title
-    owned three separate ways at once (Steam digital, PS4 physical, PS4
-    digital) — none of the existing update paths could create that third
-    record; update_source_format above only edits an existing one.
+    of a game, creating the library entry itself (the UserGame row) if
+    this is the game's first recorded source. A real reported case for the
+    "additional copy" half: the same title owned three separate ways at
+    once (Steam digital, PS4 physical, PS4 digital) — none of the existing
+    update paths could create that third record; update_source_format
+    above only edits an existing one. The create-on-demand half exists for
+    a catalog-only game (found via search, or just added from a pasted
+    Steam link) that has a Game row but no UserGame row yet.
     """
 
     async def test_adds_a_new_platform_to_a_game_already_owned_elsewhere(self, client: AsyncClient, db):
@@ -652,7 +656,9 @@ class TestAddSource:
 
         assert response.status_code == 400
 
-    async def test_game_not_in_library_returns_404(self, client: AsyncClient, db):
+    async def test_unknown_game_returns_404(self, client: AsyncClient, db):
+        """Unlike the UserGame row, the Game row itself is never invented
+        by this endpoint — a game_id that names no real Game still 404s."""
         make_user(db)
 
         response = await client.post(
@@ -661,6 +667,29 @@ class TestAddSource:
         )
 
         assert response.status_code == 404
+
+    async def test_creates_the_library_entry_for_a_catalog_only_game(self, client: AsyncClient, db):
+        """The core create-on-demand case: a Game exists (from a catalog
+        search or add_catalog_game) but the user has never owned it."""
+        from models import UserGame
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1245620, name="Elden Ring")
+        assert not db.query(UserGame).filter(UserGame.game_id == game.id).count()
+
+        response = await client.post(
+            f"/api/library/game/{game.id}/sources",
+            json={"platform": platforms.PS5, "format": "physical"},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data["sources"]) == 1
+        assert data["sources"][0]["platform"] == "ps5"
+        assert data["sources"][0]["format"] == "physical"
+        ug = db.query(UserGame).filter(UserGame.user_id == user.id, UserGame.game_id == game.id).first()
+        assert ug is not None
+        assert ug.status == "backlog"
 
 
 @pytest.mark.asyncio

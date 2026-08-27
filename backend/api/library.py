@@ -254,13 +254,22 @@ def add_source(
     db: Session = Depends(get_db),
 ):
     """
-    Record an additional copy of a game already in the library — same game,
-    a different platform and/or format. A real, reported case: the same
-    title owned three separate ways at once (Steam digital, PS4 physical,
-    PS4 digital) — each is its own ownership record, and none of the
-    existing update paths can create a new one: update_user_game only
-    edits UserGame-level fields, and update_source_format above only flips
-    an *existing* source's format, it can't add one.
+    Record an additional copy of a game — same game, a different platform
+    and/or format. A real, reported case: the same title owned three
+    separate ways at once (Steam digital, PS4 physical, PS4 digital) —
+    each is its own ownership record, and none of the existing update
+    paths can create a new one: update_user_game only edits UserGame-level
+    fields, and update_source_format above only flips an *existing*
+    source's format, it can't add one.
+
+    Also creates the library entry itself (the UserGame row) if this game
+    isn't owned yet, rather than 404ing — this is the same endpoint the
+    catalog page's "+ Add another copy" calls whether the game is already
+    in the library or not, and a catalog-only game (found via search, or
+    just added via a pasted Steam link — see catalog.add_catalog_game)
+    genuinely has no UserGame row until its first source is recorded. The
+    Game itself must still exist, though: game_id doesn't get invented
+    here, only game_id -> UserGame.
 
     Idempotent by design, via library_rollup.upsert_source: calling this
     again with a platform/format combination the game is already recorded
@@ -271,13 +280,18 @@ def add_source(
     if not platforms.is_valid_source(platform):
         raise HTTPException(status_code=400, detail=f"Unrecognized platform: {platform!r}")
 
+    if not db.query(Game.id).filter(Game.id == game_id).first():
+        raise HTTPException(status_code=404, detail="Game not found")
+
     ug = (
         db.query(UserGame)
         .filter(UserGame.user_id == user.id, UserGame.game_id == game_id)
         .first()
     )
     if ug is None:
-        raise HTTPException(status_code=404, detail="Game not in library")
+        ug = UserGame(user_id=user.id, game_id=game_id)
+        db.add(ug)
+        db.flush()
 
     library_rollup.upsert_source(db, ug, platform, format=format)
     library_rollup.recompute(db, ug)

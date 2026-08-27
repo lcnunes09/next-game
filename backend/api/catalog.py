@@ -2,17 +2,21 @@
 Catalog API endpoints - browse master game database.
 """
 import logging
+import re
 import time
 from datetime import datetime, timezone
+from typing import Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, BackgroundTasks
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import and_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
+import platforms
 from config import get_settings
 from database import get_db
 from api.deps import current_user
-from models import Game, User, UserGame
-from schemas import UserGameRead, GameRead
+from models import Game, GamePlatformRef, User, UserGame
+from schemas import UserGameRead, GameRead, UserGameSourceRead
+from services.game_features import fetch_steam_appdetails
 from services.rate_limiter import Lane, RateLimitTimeout
 from services.redis_client import safe_redis_from_url
 
@@ -85,6 +89,10 @@ def get_catalog(
             UserGame,
             and_(UserGame.game_id == Game.id, UserGame.user_id == user.id),
         )
+        # sources drive the ownership pills on an owned catalog row —
+        # without eager loading, every owned row in the page costs its
+        # own extra query for entry.sources below.
+        .options(joinedload(UserGame.sources))
     )
 
     if search.strip():
@@ -123,6 +131,14 @@ def _catalog_entry(game: Game, entry: UserGame | None, user: User) -> dict:
         "game_id": game.id,
         "in_library": entry is not None,
         "platforms": entry.platforms if entry else [],
+        # Drives the ownership pills in GameDetailModal — without this an
+        # owned game opened from the catalog page (rather than /library)
+        # showed no pills at all, since this dict is hand-built and not
+        # shaped by UserGameRead the way library.py's responses are.
+        "sources": (
+            [UserGameSourceRead.model_validate(s).model_dump(mode="json") for s in entry.sources]
+            if entry else []
+        ),
         "steam_appid": game.steam_appid,
         "name": game.name,
         "header_image": game.header_image,
@@ -172,6 +188,73 @@ def _achievement_pct(entry: UserGame | None) -> float:
     if not entry or not entry.achievement_count:
         return 0.0
     return round(100.0 * (entry.achievement_unlocked or 0) / entry.achievement_count, 1)
+
+
+_STEAM_APP_URL_RE = re.compile(r"store\.steampowered\.com/app/(\d+)")
+
+
+def parse_steam_appid(text: str) -> Optional[int]:
+    """
+    A bare appid ("1245620") or a full store page URL — either is fine, since
+    "paste a link" is the friendlier ask but a user who already knows the
+    number shouldn't have to go find the page just to satisfy this parser.
+    """
+    text = text.strip()
+    if text.isdigit():
+        return int(text)
+    match = _STEAM_APP_URL_RE.search(text)
+    return int(match.group(1)) if match else None
+
+
+@router.post("/games", response_model=GameRead)
+def add_catalog_game(
+    steam_url: str = Body(..., embed=True),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """
+    Create a catalog entry for a game the search box can't find, identified
+    by a pasted Steam store link — the escape hatch for "I own this on PS5
+    but it's not in the catalog yet, and IGDB name-search in here would be
+    guesswork." Steam's public appdetails endpoint works for any app id
+    regardless of whether the current user owns it, unlike the owned-games
+    API used by a real Steam sync.
+
+    Idempotent: an appid the catalog already has is simply returned as-is,
+    not duplicated. Deliberately does not enrich IGDB/HLTB/tags data here —
+    GameDetailModal's own on-demand enrichment effect (POST
+    /api/catalog/enrich/{game_id}) already does that the moment this game's
+    detail modal opens, so doing it again here would just be a slower,
+    duplicate first response for no benefit.
+    """
+    appid = parse_steam_appid(steam_url)
+    if appid is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Couldn't find a Steam app id in that — paste the full store page link.",
+        )
+
+    existing = db.query(Game).filter(Game.steam_appid == appid).first()
+    if existing is not None:
+        return existing
+
+    try:
+        details = fetch_steam_appdetails(appid, lane=Lane.INTERACTIVE)
+    except RateLimitTimeout:
+        raise HTTPException(status_code=503, detail="Steam lookup is busy right now — try again in a moment.")
+    if details is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Couldn't find that game on Steam — check the link and try again.",
+        )
+
+    game = Game(steam_appid=appid, name=details["name"], header_image=details.get("header_image"))
+    db.add(game)
+    db.flush()
+    db.add(GamePlatformRef(game_id=game.id, platform=platforms.STEAM, platform_game_id=str(appid)))
+    db.commit()
+    db.refresh(game)
+    return game
 
 
 @router.post("/enrich/{game_id}")
