@@ -42,7 +42,7 @@
     "@tanstack/react-virtual": "^3.13.21",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "framer-motion": "^12.36.0",
+    "framer-motion": "^13.1.1",
     "jose": "^6.2.1",
     "lucide-react": "^1.7.0",
     "next": "^16.2.0",
