@@ -39,6 +39,7 @@ vi.mock("@/lib/api", () => ({
   recheckHltb: vi.fn(),
   recheckIgdb: vi.fn(),
   manualHltbMatch: vi.fn(),
+  updateSourceFormat: vi.fn(),
 }))
 
 function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
@@ -1106,6 +1107,98 @@ describe("GameDetailModal", () => {
       await waitFor(() => {
         expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't recheck"))
       })
+    })
+  })
+
+  describe("Ownership format toggle", () => {
+    // No sync provider can report digital vs physical on its own — this is
+    // a manual correction, available for any owned game on any platform.
+    it("shows a pill per source with its platform and format", () => {
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "ps5", format: "digital" },
+          { id: 12, platform: "steam", format: "digital" },
+        ],
+      }))
+
+      expect(screen.getByRole("button", { name: /PS5.*Digital/i })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /Steam.*Digital/i })).toBeInTheDocument()
+    })
+
+    it("does not show the ownership row for a catalog-only game", () => {
+      // gameOnly-mode games have no userGame/sources at all.
+      const onOpenChange = vi.fn()
+      render(
+        <GameDetailModal
+          game={makeUserGame().game}
+          open={true}
+          onOpenChange={onOpenChange}
+        />
+      )
+
+      expect(screen.queryByText(/Digital/i)).not.toBeInTheDocument()
+      expect(screen.queryByText(/Physical/i)).not.toBeInTheDocument()
+    })
+
+    it("clicking a digital pill marks it physical", async () => {
+      const { updateSourceFormat } = await import("@/lib/api")
+      ;(updateSourceFormat as ReturnType<typeof vi.fn>).mockResolvedValue({
+        ...makeUserGame(),
+        sources: [{ id: 11, platform: "ps5", format: "physical" }],
+      })
+
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "ps5", format: "digital" }] }))
+      await userEvent.click(screen.getByRole("button", { name: /PS5.*Digital/i }))
+
+      expect(updateSourceFormat).toHaveBeenCalledWith(11, "physical")
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: /PS5.*Physical/i })).toBeInTheDocument()
+      })
+    })
+
+    it("clicking a physical pill marks it digital", async () => {
+      const { updateSourceFormat } = await import("@/lib/api")
+      ;(updateSourceFormat as ReturnType<typeof vi.fn>).mockResolvedValue({
+        ...makeUserGame(),
+        sources: [{ id: 11, platform: "ps4", format: "digital" }],
+      })
+
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "ps4", format: "physical" }] }))
+      await userEvent.click(screen.getByRole("button", { name: /PS4.*Physical/i }))
+
+      expect(updateSourceFormat).toHaveBeenCalledWith(11, "digital")
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: /PS4.*Digital/i })).toBeInTheDocument()
+      })
+    })
+
+    it("propagates the update to the parent's list via onUpdate", async () => {
+      const { updateSourceFormat } = await import("@/lib/api")
+      const updated = { ...makeUserGame(), sources: [{ id: 11, platform: "ps5", format: "physical" }] }
+      ;(updateSourceFormat as ReturnType<typeof vi.fn>).mockResolvedValue(updated)
+
+      const { onUpdate } = renderModal(makeUserGame({ sources: [{ id: 11, platform: "ps5", format: "digital" }] }))
+      await userEvent.click(screen.getByRole("button", { name: /PS5.*Digital/i }))
+
+      await waitFor(() => {
+        expect(onUpdate).toHaveBeenCalledWith(updated)
+      })
+    })
+
+    it("shows an error toast when the update fails", async () => {
+      const { updateSourceFormat } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(updateSourceFormat as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("conflict"))
+
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "ps5", format: "digital" }] }))
+      await userEvent.click(screen.getByRole("button", { name: /PS5.*Digital/i }))
+
+      await waitFor(() => {
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("PS5"))
+      })
+      // The pill stays in its original state — the failed request must not
+      // have been applied optimistically.
+      expect(screen.getByRole("button", { name: /PS5.*Digital/i })).toBeInTheDocument()
     })
   })
 })

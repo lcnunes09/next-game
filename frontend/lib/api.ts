@@ -78,6 +78,13 @@ export function updateUserGame(
   })
 }
 
+export function updateSourceFormat(sourceId: number, format: "digital" | "physical"): Promise<UserGame> {
+  return apiFetch<UserGame>(`/api/library/sources/${sourceId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ format }),
+  })
+}
+
 export function triggerSync(
     opts?: { force?: boolean }
 ): Promise<{ status: string }> {

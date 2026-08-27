@@ -50,7 +50,16 @@ export interface UserGame {
   in_library?: boolean
   /** Platforms this entry has evidence from. Absent on routes that omit it. */
   platforms?: string[]
+  /** One row per platform this entry is owned on, each with its own digital/physical format — a game can be owned on the same platform both ways. Absent on routes that omit it. */
+  sources?: UserGameSource[]
   game: Game
+}
+
+export interface UserGameSource {
+  id: number
+  platform: string
+  /** "digital" | "physical" */
+  format: string
 }
 
 export interface Recommendation {

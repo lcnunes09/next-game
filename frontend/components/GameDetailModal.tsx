@@ -9,8 +9,9 @@ import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { cn, formatPlaytime, formatHltb, formatRating, genreColors } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
-import type { UserGame, GameStatus } from "@/types"
-import { updateUserGame, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
+import { platformConfig } from "@/lib/platforms"
+import type { UserGame, UserGameSource, GameStatus } from "@/types"
+import { updateUserGame, updateSourceFormat, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
 import { toast } from "sonner"
 
 interface GameDetailModalProps {
@@ -35,6 +36,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const [statusLocked, setStatusLocked] = useState(userGame?.status_locked ?? false)
   const [localRating, setLocalRating] = useState(userGame?.personal_rating ?? 0)
   const [localFavorite, setLocalFavorite] = useState(userGame?.is_favorite ?? false)
+  const [localSources, setLocalSources] = useState<UserGameSource[]>(userGame?.sources ?? [])
+  const [togglingSourceId, setTogglingSourceId] = useState<number | null>(null)
   const [hoverRating, setHoverRating] = useState(0)
   const [, setShowRarityInfo] = useState(false)
 
@@ -64,6 +67,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       setStatusLocked(userGame.status_locked)
       setLocalRating(userGame.personal_rating ?? 0)
       setLocalFavorite(userGame.is_favorite)
+      setLocalSources(userGame.sources ?? [])
       setHoverRating(0)
       setShowRarityInfo(false)
       setGame(userGame.game)
@@ -283,6 +287,27 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     }
   }
 
+  // Corrects whether one ownership record is digital or physical — the one
+  // fact no sync provider can report on its own (see the backend
+  // UserGameSource.format docstring). Per-source, not per-game: a title can
+  // be owned on the same platform both ways, or physically on one console
+  // and digitally on another.
+  async function handleToggleFormat(source: UserGameSource) {
+    if (togglingSourceId !== null) return
+    const nextFormat = source.format === "physical" ? "digital" : "physical"
+    setTogglingSourceId(source.id)
+    try {
+      const updated = await updateSourceFormat(source.id, nextFormat)
+      setLocalSources(updated.sources ?? [])
+      onUpdate?.(updated)
+    } catch {
+      const label = platformConfig(source.platform)?.label ?? source.platform
+      toast.error(`Couldn't update ${label} ownership`)
+    } finally {
+      setTogglingSourceId(null)
+    }
+  }
+
   async function toggleHidden() {
     if (!userGame || !game) return
     setSaving(true)
@@ -468,6 +493,35 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                 </span>
               </div>
               <Progress value={achievementPct} color={achievementPct === 100 ? "green" : "purple"} aria-label={`Achievement completion: ${achievementPct}%`} />
+            </div>
+          )}
+
+          {/* Ownership — Library only. One pill per platform this entry is
+              owned on; click to correct digital/physical, since no sync
+              provider can report that on its own. */}
+          {isLibraryGame && localSources.length > 0 && (
+            <div className="mb-4 flex flex-wrap gap-2">
+              {localSources.map((source) => {
+                const isPhysical = source.format === "physical"
+                const label = platformConfig(source.platform)?.label ?? source.platform
+                return (
+                  <button
+                    key={source.id}
+                    type="button"
+                    onClick={() => handleToggleFormat(source)}
+                    disabled={togglingSourceId === source.id}
+                    title={`Mark ${label} as ${isPhysical ? "digital" : "physical"}`}
+                    className={cn(
+                      "rounded-full border px-2.5 py-1 text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed",
+                      isPhysical
+                        ? "bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25"
+                        : "bg-bg-elevated text-text-secondary border-bg-border hover:border-purple-500/40"
+                    )}
+                  >
+                    {label} · {isPhysical ? "Physical" : "Digital"}
+                  </button>
+                )
+              })}
             </div>
           )}
 
