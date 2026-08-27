@@ -6,13 +6,13 @@ you own indistinguishable from one the database has never heard of — searching
 for it returned nothing, which reads as "we don't have it". Owned games are now
 returned and marked with `in_library` instead.
 """
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock
 
 import pytest
 from httpx import AsyncClient
 
 import platforms
-from services.rate_limiter import RateLimitTimeout
+from services.rate_limiter import Lane, RateLimitTimeout
 from tests.conftest import (
     DEFAULT_STEAM_ID,
     as_platform_user,
@@ -296,5 +296,121 @@ class TestAddCatalogGame:
         make_user(db)
         with patch("api.catalog.fetch_steam_appdetails", side_effect=RateLimitTimeout()):
             response = await client.post("/api/catalog/games", json={"steam_url": "1245620"})
+
+        assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+class TestSearchIgdbForCatalog:
+    """
+    GET /api/catalog/search-igdb — live IGDB search for "add a game",
+    replacing having to paste a Steam link. Nothing is written to the
+    database here; results are unmatched IGDB hits for the user to pick
+    from before POST /api/catalog/games/from-igdb creates anything.
+    """
+
+    async def test_returns_shaped_results(self, client: AsyncClient, db):
+        make_user(db)
+        candidates = [{
+            "id": 119133,
+            "name": "Elden Ring",
+            "cover": {"url": "//images.igdb.com/igdb/image/upload/t_thumb/abc.jpg"},
+            "first_release_date": 1645833600,  # 2022-02-25
+        }]
+        with patch("api.catalog.search_igdb_candidates", new=AsyncMock(return_value=candidates)):
+            response = await client.get("/api/catalog/search-igdb", params={"q": "Elden Ring"})
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data == [{
+            "igdb_id": 119133,
+            "name": "Elden Ring",
+            "cover_image": "https://images.igdb.com/igdb/image/upload/t_cover_big/abc.jpg",
+            "release_year": 2022,
+        }]
+
+    async def test_release_year_is_null_for_an_unreleased_game(self, client: AsyncClient, db):
+        """The whole point of IGDB search over Steam search: an
+        unreleased/announced title has no first_release_date at all, and
+        nothing here filters it out."""
+        make_user(db)
+        candidates = [{"id": 999, "name": "Some Announced Sequel", "cover": None, "first_release_date": None}]
+        with patch("api.catalog.search_igdb_candidates", new=AsyncMock(return_value=candidates)):
+            response = await client.get("/api/catalog/search-igdb", params={"q": "Some Announced Sequel"})
+
+        assert response.status_code == 200
+        assert response.json()[0]["release_year"] is None
+
+    async def test_uses_the_interactive_lane(self, client: AsyncClient, db):
+        make_user(db)
+        with patch("api.catalog.search_igdb_candidates", new=AsyncMock(return_value=[])) as mocked:
+            await client.get("/api/catalog/search-igdb", params={"q": "Elden Ring"})
+
+        assert mocked.call_args.kwargs["lane"] is Lane.INTERACTIVE
+
+    async def test_returns_empty_list_for_blank_query_without_calling_igdb(self, client: AsyncClient, db):
+        make_user(db)
+        with patch("api.catalog.search_igdb_candidates", new=AsyncMock()) as mocked:
+            response = await client.get("/api/catalog/search-igdb", params={"q": "  "})
+
+        assert response.status_code == 200
+        assert response.json() == []
+        mocked.assert_not_called()
+
+    async def test_rejects_a_query_under_the_minimum_length(self, client: AsyncClient, db):
+        make_user(db)
+        response = await client.get("/api/catalog/search-igdb", params={"q": "a"})
+        assert response.status_code == 422
+
+    async def test_returns_503_when_the_rate_limiter_times_out(self, client: AsyncClient, db):
+        make_user(db)
+        with patch("api.catalog.search_igdb_candidates", new=AsyncMock(side_effect=RateLimitTimeout())):
+            response = await client.get("/api/catalog/search-igdb", params={"q": "Elden Ring"})
+
+        assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+class TestAddCatalogGameFromIgdb:
+    """
+    POST /api/catalog/games/from-igdb — creates a catalog entry from a
+    picked search-igdb result. Idempotent by igdb_id, the same shape as
+    add_catalog_game's idempotency by steam_appid.
+    """
+
+    async def test_creates_a_game_from_an_igdb_id(self, client: AsyncClient, db):
+        make_user(db)
+        igdb_data = {"id": 119133, "name": "Elden Ring", "genres": [{"name": "RPG"}]}
+        with patch("api.catalog.fetch_igdb_game", new=AsyncMock(return_value=igdb_data)):
+            response = await client.post("/api/catalog/games/from-igdb", json={"igdb_id": 119133})
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["name"] == "Elden Ring"
+        assert data["igdb_id"] == 119133
+        assert data["genres"] == ["RPG"]
+
+    async def test_is_idempotent_for_an_igdb_id_already_in_the_catalog(self, client: AsyncClient, db):
+        make_user(db)
+        make_game(db, steam_appid=None, name="Elden Ring", igdb_id=119133)
+
+        with patch("api.catalog.fetch_igdb_game", new=AsyncMock()) as mocked:
+            response = await client.post("/api/catalog/games/from-igdb", json={"igdb_id": 119133})
+
+        assert response.status_code == 200
+        assert response.json()["name"] == "Elden Ring"
+        mocked.assert_not_called()
+
+    async def test_returns_404_when_igdb_has_nothing_for_that_id(self, client: AsyncClient, db):
+        make_user(db)
+        with patch("api.catalog.fetch_igdb_game", new=AsyncMock(return_value=None)):
+            response = await client.post("/api/catalog/games/from-igdb", json={"igdb_id": 999999999})
+
+        assert response.status_code == 404
+
+    async def test_returns_503_when_the_rate_limiter_times_out(self, client: AsyncClient, db):
+        make_user(db)
+        with patch("api.catalog.fetch_igdb_game", new=AsyncMock(side_effect=RateLimitTimeout())):
+            response = await client.post("/api/catalog/games/from-igdb", json={"igdb_id": 119133})
 
         assert response.status_code == 503
