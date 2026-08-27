@@ -9,9 +9,9 @@ import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { cn, formatPlaytime, formatHltb, formatRating, genreColors } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
-import { platformConfig } from "@/lib/platforms"
+import { PLATFORM_CONFIG, platformConfig } from "@/lib/platforms"
 import type { UserGame, UserGameSource, GameStatus } from "@/types"
-import { updateUserGame, updateSourceFormat, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
+import { updateUserGame, updateSourceFormat, addSource, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
 import { toast } from "sonner"
 
 interface GameDetailModalProps {
@@ -38,6 +38,10 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const [localFavorite, setLocalFavorite] = useState(userGame?.is_favorite ?? false)
   const [localSources, setLocalSources] = useState<UserGameSource[]>(userGame?.sources ?? [])
   const [togglingSourceId, setTogglingSourceId] = useState<number | null>(null)
+  const [showAddSource, setShowAddSource] = useState(false)
+  const [addSourcePlatform, setAddSourcePlatform] = useState<string>(PLATFORM_CONFIG[0].value)
+  const [addSourceFormat, setAddSourceFormat] = useState<"digital" | "physical">("physical")
+  const [submittingAddSource, setSubmittingAddSource] = useState(false)
   const [hoverRating, setHoverRating] = useState(0)
   const [, setShowRarityInfo] = useState(false)
 
@@ -308,6 +312,26 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     }
   }
 
+  // Records an additional copy of this game — the escape hatch for owning
+  // it more than one way at once (Steam digital, and separately PS4
+  // physical and PS4 digital, say). The toggle above can only flip an
+  // *existing* source's format; it can't create the third record.
+  async function handleAddSource() {
+    if (submittingAddSource || !game) return
+    setSubmittingAddSource(true)
+    try {
+      const updated = await addSource(game.id, addSourcePlatform, addSourceFormat)
+      setLocalSources(updated.sources ?? [])
+      onUpdate?.(updated)
+      toast.success(`Added ${platformConfig(addSourcePlatform)?.label ?? addSourcePlatform} (${addSourceFormat}) to "${game.name}"`)
+      setShowAddSource(false)
+    } catch {
+      toast.error("Couldn't add that copy")
+    } finally {
+      setSubmittingAddSource(false)
+    }
+  }
+
   async function toggleHidden() {
     if (!userGame || !game) return
     setSaving(true)
@@ -498,30 +522,80 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
 
           {/* Ownership — Library only. One pill per platform this entry is
               owned on; click to correct digital/physical, since no sync
-              provider can report that on its own. */}
-          {isLibraryGame && localSources.length > 0 && (
-            <div className="mb-4 flex flex-wrap gap-2">
-              {localSources.map((source) => {
-                const isPhysical = source.format === "physical"
-                const label = platformConfig(source.platform)?.label ?? source.platform
-                return (
+              provider can report that on its own. "+ Add" records a
+              genuinely separate copy — the same title can be owned three
+              ways at once (Steam digital, PS4 physical, PS4 digital), each
+              its own pill, not something the toggle alone can create. */}
+          {isLibraryGame && (
+            <div className="mb-4">
+              <div className="flex flex-wrap items-center gap-2">
+                {localSources.map((source) => {
+                  const isPhysical = source.format === "physical"
+                  const label = platformConfig(source.platform)?.label ?? source.platform
+                  return (
+                    <button
+                      key={source.id}
+                      type="button"
+                      onClick={() => handleToggleFormat(source)}
+                      disabled={togglingSourceId === source.id}
+                      title={`Mark ${label} as ${isPhysical ? "digital" : "physical"}`}
+                      className={cn(
+                        "rounded-full border px-2.5 py-1 text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed",
+                        isPhysical
+                          ? "bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25"
+                          : "bg-bg-elevated text-text-secondary border-bg-border hover:border-purple-500/40"
+                      )}
+                    >
+                      {label} · {isPhysical ? "Physical" : "Digital"}
+                    </button>
+                  )
+                })}
+                {!showAddSource && (
                   <button
-                    key={source.id}
                     type="button"
-                    onClick={() => handleToggleFormat(source)}
-                    disabled={togglingSourceId === source.id}
-                    title={`Mark ${label} as ${isPhysical ? "digital" : "physical"}`}
-                    className={cn(
-                      "rounded-full border px-2.5 py-1 text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed",
-                      isPhysical
-                        ? "bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25"
-                        : "bg-bg-elevated text-text-secondary border-bg-border hover:border-purple-500/40"
-                    )}
+                    onClick={() => setShowAddSource(true)}
+                    className="rounded-full border border-dashed border-bg-border px-2.5 py-1 text-xs text-text-muted hover:border-purple-500/40 hover:text-text-secondary"
                   >
-                    {label} · {isPhysical ? "Physical" : "Digital"}
+                    + Add another copy
                   </button>
-                )
-              })}
+                )}
+              </div>
+              {showAddSource && (
+                <div className="mt-2 flex items-center gap-1.5">
+                  <select
+                    value={addSourcePlatform}
+                    onChange={(e) => setAddSourcePlatform(e.target.value)}
+                    className="rounded border border-bg-border bg-bg-elevated px-2 py-1 text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-purple-500"
+                  >
+                    {PLATFORM_CONFIG.map((p) => (
+                      <option key={p.value} value={p.value}>{p.label}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={addSourceFormat}
+                    onChange={(e) => setAddSourceFormat(e.target.value as "digital" | "physical")}
+                    className="rounded border border-bg-border bg-bg-elevated px-2 py-1 text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-purple-500"
+                  >
+                    <option value="physical">Physical</option>
+                    <option value="digital">Digital</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleAddSource}
+                    disabled={submittingAddSource}
+                    className="shrink-0 text-xs text-purple-400 hover:text-purple-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {submittingAddSource ? "Adding…" : "Add"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddSource(false)}
+                    className="shrink-0 text-xs text-text-muted hover:text-text-secondary"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

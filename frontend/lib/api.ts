@@ -85,6 +85,13 @@ export function updateSourceFormat(sourceId: number, format: "digital" | "physic
   })
 }
 
+export function addSource(gameId: number, platform: string, format: "digital" | "physical"): Promise<UserGame> {
+  return apiFetch<UserGame>(`/api/library/game/${gameId}/sources`, {
+    method: "POST",
+    body: JSON.stringify({ platform, format }),
+  })
+}
+
 export function triggerSync(
     opts?: { force?: boolean }
 ): Promise<{ status: string }> {
