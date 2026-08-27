@@ -9,12 +9,12 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
 import { UnmatchedIgdbModal } from "@/components/UnmatchedIgdbModal"
-import { cn } from "@/lib/utils"
+import { cn, formatLocalDate } from "@/lib/utils"
 import {
   getDatasetStats, getModelStatus, pullLibraryReviews, cancelPullLibrary, getPullStatus,
   expandDataset, getExpandStatus, searchDataset, getDatasetExportUrl,
   triggerEmbed, getEmbedStatus, type EmbedStatus,
-  getHltbEnrichmentStatus, triggerHltbEnrichment, cancelHltbEnrichment, type HltbEnrichmentStatus,
+  getHltbEnrichmentStatus, cancelHltbEnrichment, type HltbEnrichmentStatus,
   getRecheckUnmatchedStatus, triggerRecheckUnmatched, cancelRecheckUnmatched, type RecheckUnmatchedStatus,
 } from "@/lib/api"
 import type {
@@ -22,213 +22,173 @@ import type {
 } from "@/lib/api"
 import type { SessionData } from "@/lib/session"
 
-// ── HLTB Enrichment section component ────────────────────────────────────────
-function HltbEnrichmentSection() {
-  const [status, setStatus] = useState<HltbEnrichmentStatus | null>(null)
-  const [loading, setLoading] = useState(false)
-
-  // Poll while running
-  useEffect(() => {
-    if (status?.status !== "running") return
-    const id = setInterval(async () => {
-      const s = await getHltbEnrichmentStatus().catch(() => null)
-      if (s) setStatus(s)
-      if (s?.status !== "running") clearInterval(id)
-    }, 3000)
-    return () => clearInterval(id)
-  }, [status?.status])
-
-  // Load initial status
-  useEffect(() => {
-    getHltbEnrichmentStatus().then(setStatus).catch(() => {})
-  }, [])
-
-  async function handleEnrich() {
-    setLoading(true)
-    const res = await triggerHltbEnrichment().catch(() => null)
-    if (res) {
-      // Immediately poll for status
-      const s = await getHltbEnrichmentStatus().catch(() => null)
-      if (s) setStatus(s)
-    }
-    setLoading(false)
-  }
-
-  async function handleCancel() {
-    await cancelHltbEnrichment().catch(() => null)
-    // Status will update on the next poll cycle
-  }
-
-  const pct = status?.total ? Math.round(((status.done ?? 0) / status.total) * 100) : 0
-
-  return (
-    <div className="flex items-start justify-between gap-4">
-      <div className="flex-1 min-w-0">
-        {status && (
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-xs text-text-secondary flex-wrap">
-              {status.status === "running" && (
-                <><Loader2 className="h-3 w-3 animate-spin text-blue-400" />
-                Enriching {status.done}/{status.total} games ({pct}%)… {status.total_unenriched} total remaining</>
-              )}
-              {status.status === "complete" && (
-                <><CheckCircle2 className="h-3 w-3 text-green-400" />
-                All games have HLTB data — recommendations now show playtime estimates.</>
-              )}
-              {status.status === "idle" && status.total_unenriched > 0 && status.blocked_by && (
-                <><Loader2 className="h-3 w-3 animate-spin text-blue-400" />
-                {status.total_unenriched} games need HLTB enrichment — waiting on Recheck Unmatched Games to
-                finish with the shared HowLongToBeat rate limit.</>
-              )}
-              {status.status === "idle" && status.total_unenriched > 0 && !status.blocked_by && (
-                <><AlertTriangle className="h-3 w-3 text-amber-400" />
-                {status.total_unenriched} games need HLTB enrichment. Click <strong>Enrich HLTB</strong> to start (rate-limited, won&apos;t block the app).</>
-              )}
-            </div>
-            {status.status === "running" && (
-              <div className="h-1.5 w-full rounded-full bg-bg-elevated overflow-hidden">
-                <div
-                  className="h-full bg-blue-500 transition-all duration-500"
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
-            )}
-            {status.message && status.status !== "running" && !status.blocked_by && (
-              <p className="text-xs text-text-muted">{status.message}</p>
-            )}
-          </div>
-        )}
-      </div>
-      <div className="flex flex-col gap-1.5 shrink-0">
-        <Button
-          size="sm"
-          onClick={handleEnrich}
-          disabled={loading || status?.status === "running" || status?.total_unenriched === 0}
-        >
-          {status?.status === "running"
-            ? <><Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />Enriching…</>
-            : "Enrich HLTB"}
-        </Button>
-        {status?.status === "running" && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleCancel}
-            className="text-red-400 border-red-400/30 hover:bg-red-400/10 hover:text-red-300"
-          >
-            Stop
-          </Button>
-        )}
-      </div>
-    </div>
-  )
-}
-
-// ── Recheck unmatched games section component ─────────────────────────────────
-function RecheckUnmatchedSection() {
-  const [status, setStatus] = useState<RecheckUnmatchedStatus | null>(null)
-  const [loading, setLoading] = useState(false)
+// ── Catalog Enrichment section component ────────────────────────────────────
+//
+// IGDB matching, HowLongToBeat playtime, and Steam appid backfill for every
+// game in the catalog — unrelated to the review dataset above (that trains
+// AI chat/recommendation explanations; this powers browsing, filtering, and
+// the game detail modal).
+//
+// Two backend passes share this UI because they share one thing that matters
+// to a user watching this screen: the same rate-limited HowLongToBeat budget
+// (see HLTB_BUCKET_LOCK_KEY server-side). New games — never checked before —
+// are handled entirely by the hourly schedule (celery_app.py's beat_schedule)
+// with no manual trigger: a click couldn't get a specific game done sooner
+// (that's the on-demand path in catalog.py, via the INTERACTIVE lane) or
+// raise the shared rate limit, so it would only change *when* the next batch
+// runs, not what it does. "Retry failed" re-attempts games that were checked
+// and came up empty (across IGDB, HLTB, and Steam appid together) — a fix or
+// an upstream site change only helps a game once it's asked again, and
+// nothing does that on its own, so it stays manually triggered. Only one
+// pass can hold the shared bucket at a time, so this section shows ONE
+// status line and ONE Stop button for whichever is actually active.
+function CatalogEnrichmentSection({ datasetStats }: { datasetStats: DatasetStats | null }) {
+  const [hltbStatus, setHltbStatus] = useState<HltbEnrichmentStatus | null>(null)
+  const [recheckStatus, setRecheckStatus] = useState<RecheckUnmatchedStatus | null>(null)
+  const [loadingRetry, setLoadingRetry] = useState(false)
   const [manualMatchOpen, setManualMatchOpen] = useState(false)
 
-  // Poll while running
-  useEffect(() => {
-    if (status?.status !== "running") return
-    const id = setInterval(async () => {
-      const s = await getRecheckUnmatchedStatus().catch(() => null)
-      if (s) setStatus(s)
-      if (s?.status !== "running") clearInterval(id)
-    }, 3000)
-    return () => clearInterval(id)
-  }, [status?.status])
+  const hltbRunning = hltbStatus?.status === "running"
+  const recheckRunning = recheckStatus?.status === "running"
+  const anyRunning = hltbRunning || recheckRunning
 
-  // Load initial status
+  async function refresh() {
+    const [h, r] = await Promise.all([
+      getHltbEnrichmentStatus().catch(() => null),
+      getRecheckUnmatchedStatus().catch(() => null),
+    ])
+    if (h) setHltbStatus(h)
+    if (r) setRecheckStatus(r)
+  }
+
+  // Load initial status, then poll continuously — even while idle, so a
+  // "waiting on the other pass" handoff (blocked_by) or an
+  // externally-triggered run (the hourly schedule) shows up without a page
+  // refresh.
   useEffect(() => {
-    getRecheckUnmatchedStatus().then(setStatus).catch(() => {})
+    getHltbEnrichmentStatus().then(setHltbStatus).catch(() => {})
+    getRecheckUnmatchedStatus().then(setRecheckStatus).catch(() => {})
   }, [])
 
-  async function handleRecheck() {
-    setLoading(true)
+  useEffect(() => {
+    const id = setInterval(() => { refresh() }, 3000)
+    return () => clearInterval(id)
+  }, [])
+
+  async function handleStartRetry() {
+    setLoadingRetry(true)
     const res = await triggerRecheckUnmatched().catch(() => null)
-    if (res) {
-      const s = await getRecheckUnmatchedStatus().catch(() => null)
-      if (s) setStatus(s)
-    }
-    setLoading(false)
+    if (res) setRecheckStatus(await getRecheckUnmatchedStatus().catch(() => null))
+    setLoadingRetry(false)
   }
 
-  async function handleCancel() {
-    await cancelRecheckUnmatched().catch(() => null)
-    // Status will update on the next poll cycle
+  async function handleStop() {
+    // Whichever pass actually holds the shared bucket is the one worth
+    // cancelling — the other, if "running" from the user's last click, is
+    // really just waiting and will self-skip on its own.
+    if (recheckRunning) await cancelRecheckUnmatched().catch(() => null)
+    else if (hltbRunning) await cancelHltbEnrichment().catch(() => null)
   }
 
-  const pct = status?.batch_total ? Math.round(((status.done ?? 0) / status.batch_total) * 100) : 0
+  const hltbPct = hltbStatus?.total ? Math.round(((hltbStatus.done ?? 0) / hltbStatus.total) * 100) : 0
+  const recheckPct = recheckStatus?.batch_total ? Math.round(((recheckStatus.done ?? 0) / recheckStatus.batch_total) * 100) : 0
+  const activePct = recheckRunning ? recheckPct : hltbPct
 
   return (
-    <div className="flex items-start justify-between gap-4">
-      <div className="flex-1 min-w-0">
-        {status && (
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-xs text-text-secondary flex-wrap">
-              {status.status === "running" && (
-                <><Loader2 className="h-3 w-3 animate-spin text-blue-400" />
-                Rechecking {status.done}/{status.batch_total} games ({pct}%)… (HLTB games wait their turn if
-                Enrich HLTB is already using the shared rate limit)</>
-              )}
-              {status.status === "complete" && (
-                <><CheckCircle2 className="h-3 w-3 text-green-400" />
-                Nothing to recheck — every game has either matched or been asked recently.</>
-              )}
-              {status.status === "idle" && status.total > 0 && (
-                <><AlertTriangle className="h-3 w-3 text-amber-400" />
-                {status.igdb_no_match} with no IGDB match · {status.hltb_no_match} with no HLTB data
-                {status.appid_no_match > 0 && ` · ${status.appid_no_match} with no Steam listing`}.
-                Worth another look after a matching fix or a library update — nothing retries these on its own.</>
-              )}
-            </div>
-            {status.status === "running" && (
-              <div className="h-1.5 w-full rounded-full bg-bg-elevated overflow-hidden">
-                <div
-                  className="h-full bg-blue-500 transition-all duration-500"
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
-            )}
-            {status.igdb_no_match > 0 && (
-              <button
-                onClick={() => setManualMatchOpen(true)}
-                className="text-xs text-purple-400 hover:underline"
-              >
-                Match {status.igdb_no_match} game{status.igdb_no_match === 1 ? "" : "s"} manually
-              </button>
-            )}
+    <div className="space-y-4">
+      {/* HLTB coverage across the whole catalog, from the hourly schedule,
+          Retry failed, or someone opening a game — whichever last touched it. */}
+      {datasetStats && (
+        <div>
+          <p className="text-xs text-text-muted">
+            HLTB coverage:{" "}
+            <span className="text-cyan-400 font-medium">
+              {datasetStats.hltb_with_data.toLocaleString()}/{datasetStats.total_catalog_games.toLocaleString()}
+            </span>{" "}
+            games ({((datasetStats.hltb_with_data / datasetStats.total_catalog_games) * 100).toFixed(1)}%)
+          </p>
+          <div className="mt-1.5 h-1 w-full rounded-full bg-bg-elevated overflow-hidden">
+            <div
+              className="h-full bg-cyan-500 rounded-full transition-all duration-700"
+              style={{ width: `${((datasetStats.hltb_with_data / datasetStats.total_catalog_games) * 100).toFixed(1)}%` }}
+            />
           </div>
-        )}
-      </div>
-      <div className="flex flex-col gap-1.5 shrink-0">
+          {hltbStatus?.last_checked_at && (
+            <p className="text-xs text-text-muted/70 mt-1">
+              Last checked {formatLocalDate(hltbStatus.last_checked_at)}.
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* One status line for whichever pass is actually active */}
+      {(anyRunning || hltbStatus?.blocked_by) && (
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2 text-xs text-text-secondary flex-wrap">
+            <Loader2 className="h-3 w-3 animate-spin text-blue-400" />
+            {recheckRunning && <>Retrying games that came up empty before — {recheckStatus?.done}/{recheckStatus?.batch_total} ({recheckPct}%)</>}
+            {!recheckRunning && hltbRunning && (
+              <>Automatic hourly HowLongToBeat check — {hltbStatus?.done?.toLocaleString()}/{hltbStatus?.total?.toLocaleString()} games ({hltbPct}%)</>
+            )}
+            {!anyRunning && hltbStatus?.blocked_by && <>Waiting for the shared HowLongToBeat rate limit to free up…</>}
+          </div>
+          {anyRunning && (
+            <div className="h-1.5 w-full rounded-full bg-bg-elevated overflow-hidden">
+              <div className="h-full bg-blue-500 transition-all duration-500" style={{ width: `${activePct}%` }} />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Retry failed */}
+      <div className="flex items-start justify-between gap-4 py-3">
+        <div className="flex-1 min-w-0">
+          <p className="font-medium text-text-primary text-sm">Retry failed</p>
+          <p className="text-xs text-text-muted mt-0.5">
+            {recheckStatus
+              ? recheckStatus.total > 0
+                ? <>{recheckStatus.igdb_no_match} with no IGDB match · {recheckStatus.hltb_no_match} with no HLTB data
+                  {recheckStatus.appid_no_match > 0 && ` · ${recheckStatus.appid_no_match} with no Steam listing`}.</>
+                : "Nothing to retry — every game has matched or been asked recently."
+              : "Loading…"}
+          </p>
+          <p className="text-xs text-text-muted/70 mt-0.5">
+            Manual only — nothing retries these on a schedule.
+          </p>
+          {recheckStatus && recheckStatus.igdb_no_match > 0 && (
+            <button
+              onClick={() => setManualMatchOpen(true)}
+              className="mt-1 text-xs text-purple-400 hover:underline"
+            >
+              Match {recheckStatus.igdb_no_match} game{recheckStatus.igdb_no_match === 1 ? "" : "s"} manually
+            </button>
+          )}
+        </div>
         <Button
           size="sm"
-          onClick={handleRecheck}
-          disabled={loading || status?.status === "running" || status?.total === 0}
+          onClick={handleStartRetry}
+          disabled={loadingRetry || anyRunning || !recheckStatus || recheckStatus.total === 0}
+          className="shrink-0"
         >
-          {status?.status === "running"
-            ? <><Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />Rechecking…</>
-            : "Recheck Unmatched"}
+          Retry Failed
         </Button>
-        {status?.status === "running" && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleCancel}
-            className="text-red-400 border-red-400/30 hover:bg-red-400/10 hover:text-red-300"
-          >
-            Stop
-          </Button>
-        )}
       </div>
+
+      {anyRunning && (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={handleStop}
+          className="text-red-400 border-red-400/30 hover:bg-red-400/10 hover:text-red-300"
+        >
+          Stop
+        </Button>
+      )}
+
       <UnmatchedIgdbModal
         open={manualMatchOpen}
         onOpenChange={setManualMatchOpen}
-        onMatched={() => getRecheckUnmatchedStatus().then(setStatus).catch(() => {})}
+        onMatched={refresh}
       />
     </div>
   )
@@ -485,28 +445,6 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
               <StatCard label="Total reviews" value={datasetStats.total_reviews.toLocaleString()} color="green" />
               <StatCard label="Training pairs" value={datasetStats.training_pairs.toLocaleString()} color="blue" />
               <StatCard label="Positive reviews" value={`${datasetStats.positive_reviews.toLocaleString()} ✓`} color="yellow" />
-            </div>
-            <div className="mb-4">
-              <div className="rounded-lg border border-bg-border bg-bg-elevated/30 p-3">
-                <div className="text-xs text-text-muted mb-1">HLTB Enrichment (Catalog Games)</div>
-                <div className="flex items-baseline gap-2">
-                  <span className="text-lg font-orbitron text-cyan-400">
-                    {datasetStats.hltb_with_data.toLocaleString()}
-                  </span>
-                  <span className="text-xs text-text-muted">
-                    / {datasetStats.total_catalog_games.toLocaleString()} games
-                  </span>
-                </div>
-                <div className="mt-2 h-1 w-full rounded-full bg-bg-elevated overflow-hidden">
-                  <div 
-                    className="h-full bg-cyan-500 rounded-full transition-all duration-700"
-                    style={{ width: `${(datasetStats.hltb_with_data / datasetStats.total_catalog_games * 100).toFixed(1)}%` }}
-                  />
-                </div>
-                <p className="text-xs text-text-muted mt-2">
-                  {((datasetStats.hltb_with_data / datasetStats.total_catalog_games) * 100).toFixed(1)}% with data · {datasetStats.hltb_enriched_games.toLocaleString()} checked · auto-enriches when you open catalog games
-                </p>
-              </div>
             </div>
             <div className="flex gap-4 text-xs text-text-muted">
               <span>Library: {datasetStats.library_reviews.toLocaleString()} reviews</span>
@@ -766,40 +704,20 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
         )}
       </section>
 
-      {/* HLTB Enrichment */}
+      {/* Catalog Enrichment */}
       <section className="rounded-xl border border-bg-border bg-bg-surface p-6 space-y-4">
-        <h2 className="text-sm font-medium text-text-muted uppercase tracking-wide">HLTB Enrichment</h2>
-        <p className="text-xs text-text-muted leading-relaxed">
-          Fetches playtime estimates from HowLongToBeat.com for all games in the catalog.
-          <strong className="text-amber-400"> Rate-limited (1 game every 2 seconds)</strong> to avoid
-          blocking the application. Safe to run in the background while using the app.
-        </p>
+        <div>
+          <h2 className="text-sm font-medium text-text-muted uppercase tracking-wide">Catalog Enrichment</h2>
+          <p className="text-xs text-text-muted leading-relaxed mt-1">
+            IGDB genres/themes, HowLongToBeat playtime, and Steam listings for every game in the
+            catalog — separate from the review dataset above, this powers browsing, filtering,
+            and the game detail modal, not AI chat. <strong className="text-amber-400">Rate-limited
+            (1 HowLongToBeat lookup every 2 seconds)</strong> to stay safe with the external sites;
+            safe to run in the background while using the app.
+          </p>
+        </div>
 
-        <HltbEnrichmentSection />
-      </section>
-
-      {/* Recheck unmatched games */}
-      <section className="rounded-xl border border-bg-border bg-bg-surface p-6 space-y-4">
-        <h2 className="text-sm font-medium text-text-muted uppercase tracking-wide">Recheck Unmatched Games</h2>
-        <p className="text-xs text-text-muted leading-relaxed">
-          Re-attempts IGDB, HowLongToBeat, and Steam appid lookups for games that came up
-          empty on a previous check. Nothing retries these on its own — a matching-quality
-          fix or an upstream library update only helps a game once it&apos;s asked again.
-        </p>
-
-        <RecheckUnmatchedSection />
-      </section>
-
-      {/* Embeddings */}
-      <section className="rounded-xl border border-bg-border bg-bg-surface p-6 space-y-4">
-        <h2 className="text-sm font-medium text-text-muted uppercase tracking-wide">Generate Embeddings</h2>
-        <p className="text-xs text-text-muted leading-relaxed">
-          Converts every review into a mathematical vector so the AI can find reviews
-          that match <em>your taste</em>, not just the most-upvoted ones. Run this after pulling
-          reviews to make AI insights significantly more personal.
-        </p>
-
-        <EmbedSection />
+        <CatalogEnrichmentSection datasetStats={datasetStats} />
       </section>
 
       {/* Export */}

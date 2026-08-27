@@ -10,7 +10,7 @@ import { Progress } from "@/components/ui/progress"
 import { cn, formatPlaytime, formatHltb, formatRating, genreColors } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
 import type { UserGame, GameStatus } from "@/types"
-import { updateUserGame } from "@/lib/api"
+import { updateUserGame, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
 import { toast } from "sonner"
 
 interface GameDetailModalProps {
@@ -26,12 +26,36 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const isLibraryGame = !!userGame
   
   const [saving, setSaving] = useState(false)
+  const [recheckingHltb, setRecheckingHltb] = useState(false)
+  const [showHltbLinkInput, setShowHltbLinkInput] = useState(false)
+  const [hltbLinkInput, setHltbLinkInput] = useState("")
+  const [submittingHltbLink, setSubmittingHltbLink] = useState(false)
+  const [recheckingIgdb, setRecheckingIgdb] = useState(false)
   const [localStatus, setLocalStatus] = useState<GameStatus>(userGame?.status ?? "backlog")
   const [statusLocked, setStatusLocked] = useState(userGame?.status_locked ?? false)
   const [localRating, setLocalRating] = useState(userGame?.personal_rating ?? 0)
   const [localFavorite, setLocalFavorite] = useState(userGame?.is_favorite ?? false)
   const [hoverRating, setHoverRating] = useState(0)
   const [, setShowRarityInfo] = useState(false)
+
+  // Merges a partial game update into local state and, for a library game,
+  // into the parent's list too. The second half is not optional: the
+  // re-sync effect below resets `game` from the `userGame` prop every time
+  // this modal opens, so an update that only touched local state (as both
+  // callers below used to) looked correct in the moment but silently
+  // vanished the instant the modal was closed and reopened — confirmed
+  // live via a real Recheck HLTB click that "didn't persist". It did
+  // persist server-side; nothing had told the library page's list about it.
+  function applyGameUpdate(forGameId: number, updatedFields: Partial<import("@/types").Game>) {
+    setGame(prev => {
+      if (!prev || prev.id !== forGameId) return prev
+      const merged = { ...prev, ...updatedFields }
+      if (userGame) {
+        onUpdate?.({ ...userGame, game: merged })
+      }
+      return merged
+    })
+  }
 
   // Re-sync all local state whenever a different game is opened or the modal re-opens
   useEffect(() => {
@@ -91,11 +115,11 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             toast(`No IGDB match found for "${gameName}"`)
           }
           if (!result.game) return
-          // Only apply if we're still looking at the game this request was
-          // for — without this check, a slow response landing after the
-          // user has already switched to a different game overwrites
+          // applyGameUpdate's own id check covers "still looking at the
+          // same game" — without it, a slow response landing after the
+          // user has already switched to a different game would overwrite
           // whatever is on screen with the stale game's data instead.
-          setGame(prev => (prev && prev.id === gameId) ? { ...prev, ...result.game } : prev)
+          applyGameUpdate(gameId, result.game)
         })
         .catch(() => {
           if (!cancelled) toast.error(`Couldn't check for updated info on "${gameName}"`)
@@ -118,9 +142,102 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   // Derived from the game's own state, not a one-off request result — this
   // shows correctly whether HowLongToBeat was just checked this session or
   // was already like this from an earlier attempt, unlike a toast, which
-  // only ever fires once, right when a fresh check happens.
-  const hltbNotFound =
-    !!game.hltb_enriched_at && !game.hltb_main && !game.hltb_extra && !game.hltb_completionist
+  // only ever fires once, right when a fresh check happens. Empty across
+  // all four fields can mean two different things — genuinely no match at
+  // all, or a confident match with nothing submitted yet (see
+  // hltb_listed_no_data's own docstring on the Game model) — so the caption
+  // below branches on which, rather than telling the user "not found" for
+  // a game that HLTB does list. hltb_coop counts too: an MMO or co-op-only
+  // game can have real hours there with every single-player field empty.
+  const hltbNoTimes =
+    !!game.hltb_enriched_at && !game.hltb_main && !game.hltb_extra
+    && !game.hltb_completionist && !game.hltb_coop
+
+  // Manual escape hatch for hltbNoTimes: forces a fresh lookup even though
+  // hltb_enriched_at is already set, unlike the on-demand effect above,
+  // which only fires when a field is still empty. A past search failure
+  // could have been wrongly recorded as a genuine miss, or HLTB could have
+  // added the game since the last check — either way, the user decides
+  // when it's worth asking again rather than this retrying on its own.
+  const handleRecheckHltb = async () => {
+    if (recheckingHltb) return
+    const gameId = game.id
+    const gameName = game.name
+    setRecheckingHltb(true)
+    try {
+      const result = await recheckHltb(gameId)
+      applyGameUpdate(gameId, result.game)
+      if (result.status === "matched") {
+        toast.success(`Found HowLongToBeat times for "${gameName}"`)
+      } else if (result.status === "listed_no_data") {
+        toast(`"${gameName}" is on HowLongToBeat, but no completion times have been submitted yet`)
+      } else if (result.status === "no_match") {
+        toast(`Still nothing on HowLongToBeat for "${gameName}"`)
+      } else if (result.status === "rate_limited") {
+        toast.error("HowLongToBeat is busy right now — try again in a moment.")
+      }
+    } catch {
+      toast.error(`Couldn't recheck "${gameName}" on HowLongToBeat`)
+    } finally {
+      setRecheckingHltb(false)
+    }
+  }
+
+  // The escape hatch for a game HLTB lists under a genuinely different
+  // title Recheck can never bridge safely (confirmed live: "Sword and
+  // Fairy 7" is listed as "Sword and Fairy: Together Forever" — a search
+  // does surface it, but only at 0.667 similarity, below the bar needed to
+  // accept it automatically without risking a match to a different game in
+  // the same numbered series).
+  const handleManualHltbMatch = async () => {
+    if (submittingHltbLink || !hltbLinkInput.trim()) return
+    const gameId = game.id
+    const gameName = game.name
+    setSubmittingHltbLink(true)
+    try {
+      const result = await manualHltbMatch(gameId, hltbLinkInput.trim())
+      applyGameUpdate(gameId, result.game)
+      toast.success(`Matched "${gameName}" on HowLongToBeat`)
+      setShowHltbLinkInput(false)
+      setHltbLinkInput("")
+    } catch {
+      toast.error("Couldn't match that link — check it's a real howlongtobeat.com/game/... page.")
+    } finally {
+      setSubmittingHltbLink(false)
+    }
+  }
+
+  // No rating shown doesn't distinguish "genuinely unrated" from "matched
+  // to the wrong IGDB entry" (confirmed live: "NieR:Automata™" matched via
+  // steam_appid to an IGDB placeholder entry with no rating data, while the
+  // real "NieR: Automata" entry — which IGDB's own external_games mapping
+  // for that Steam appid now correctly points to — has one). Recheck is
+  // phrased neutrally rather than as a "not found" claim for the same
+  // reason: a small, unrated indie game is a common, entirely correct case
+  // this would otherwise misdiagnose.
+  const igdbNoRating = !!game.igdb_enriched_at && !game.igdb_rating
+
+  const handleRecheckIgdb = async () => {
+    if (recheckingIgdb) return
+    const gameId = game.id
+    const gameName = game.name
+    setRecheckingIgdb(true)
+    try {
+      const result = await recheckIgdb(gameId)
+      applyGameUpdate(gameId, result.game)
+      if (result.status === "matched") {
+        toast.success(`Refreshed IGDB match for "${gameName}"`)
+      } else if (result.status === "no_match") {
+        toast(`No confident IGDB match for "${gameName}"`)
+      } else if (result.status === "rate_limited") {
+        toast.error("IGDB is busy right now — try again in a moment.")
+      }
+    } catch {
+      toast.error(`Couldn't recheck "${gameName}" on IGDB`)
+    } finally {
+      setRecheckingIgdb(false)
+    }
+  }
 
   function handleStatusClick(value: GameStatus) {
     setLocalStatus(value)
@@ -247,13 +364,94 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             {isLibraryGame && userGame && (
               <StatBox icon={Clock} label="Played" value={formatPlaytime(userGame.playtime_minutes)} />
             )}
-            <StatBox icon={Gamepad2} label="Main Story" value={game.hltb_main ? formatHltb(game.hltb_main) : "—"} color="green" />
+            {/* An MMO or co-op-only game has no "Main Story" at all on HLTB
+                — its real time sits under hltb_coop instead (confirmed
+                live: "Project: Gorgon" has a real 56h Co-Op time with
+                every single-player field empty). Swaps the label rather
+                than adding a 4th box, since the two are mutually exclusive
+                in practice. */}
+            <StatBox
+              icon={Gamepad2}
+              label={game.hltb_main || !game.hltb_coop ? "Main Story" : "Co-Op"}
+              value={game.hltb_main ? formatHltb(game.hltb_main) : (game.hltb_coop ? formatHltb(game.hltb_coop) : "—")}
+              color="green"
+            />
             <StatBox icon={Gamepad2} label="Main + Extra" value={game.hltb_extra ? formatHltb(game.hltb_extra) : "—"} color="green" />
             <StatBox icon={Gamepad2} label="Completionist" value={game.hltb_completionist ? formatHltb(game.hltb_completionist) : "—"} />
             <StatBox icon={Star} label="IGDB" value={game.igdb_rating ? formatRating(game.igdb_rating) : "—"} color="yellow" />
           </div>
-          {hltbNotFound && (
-            <p className="-mt-2 mb-4 text-xs text-text-muted">Not found on HowLongToBeat.</p>
+          {hltbNoTimes && (
+            <div className="-mt-2 mb-4">
+              <p className="text-xs text-text-muted flex items-center gap-1.5 flex-wrap">
+                {game.hltb_listed_no_data
+                  ? "Listed on HowLongToBeat, but no completion times submitted yet."
+                  : "Not found on HowLongToBeat."}
+                <button
+                  type="button"
+                  onClick={handleRecheckHltb}
+                  disabled={recheckingHltb}
+                  className="inline-flex items-center gap-1 text-cyan-400 hover:text-cyan-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <RotateCcw className={cn("h-3 w-3", recheckingHltb && "animate-spin")} />
+                  {recheckingHltb ? "Rechecking…" : "Recheck"}
+                </button>
+                {/* Games under a genuinely different HLTB title (see
+                    handleManualHltbMatch's docstring) — Recheck can't bridge
+                    that, so this is the actual fix for that case, not
+                    offered when HLTB is already correctly matched with
+                    nothing submitted yet. */}
+                {!game.hltb_listed_no_data && !showHltbLinkInput && (
+                  <button
+                    type="button"
+                    onClick={() => setShowHltbLinkInput(true)}
+                    className="text-text-muted underline decoration-dotted hover:text-text-secondary"
+                  >
+                    Paste a link instead
+                  </button>
+                )}
+              </p>
+              {showHltbLinkInput && (
+                <div className="mt-1.5 flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={hltbLinkInput}
+                    onChange={(e) => setHltbLinkInput(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && handleManualHltbMatch()}
+                    placeholder="https://howlongtobeat.com/game/..."
+                    className="flex-1 min-w-0 rounded border border-bg-border bg-bg-elevated px-2 py-1 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleManualHltbMatch}
+                    disabled={submittingHltbLink || !hltbLinkInput.trim()}
+                    className="shrink-0 text-xs text-cyan-400 hover:text-cyan-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {submittingHltbLink ? "Matching…" : "Match"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setShowHltbLinkInput(false); setHltbLinkInput("") }}
+                    className="shrink-0 text-xs text-text-muted hover:text-text-secondary"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+          {igdbNoRating && (
+            <p className="-mt-2 mb-4 text-xs text-text-muted flex items-center gap-1.5">
+              No IGDB rating available.
+              <button
+                type="button"
+                onClick={handleRecheckIgdb}
+                disabled={recheckingIgdb}
+                className="inline-flex items-center gap-1 text-cyan-400 hover:text-cyan-300 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <RotateCcw className={cn("h-3 w-3", recheckingIgdb && "animate-spin")} />
+                {recheckingIgdb ? "Rechecking…" : "Recheck match"}
+              </button>
+            </p>
           )}
 
           {/* Achievements - Library only */}

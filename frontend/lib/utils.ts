@@ -35,6 +35,19 @@ export function formatRating(rating: number | null | undefined): string {
   return `${Math.round(rating)}/100`
 }
 
+/** The backend returns naive UTC strings (no tz suffix). Appending "Z" tells
+ * JavaScript to treat the value as UTC so toLocale* converts to local time
+ * correctly. */
+export function formatLocalDate(iso: string): string {
+  const utc = iso.endsWith("Z") || /[+-]\d{2}:\d{2}$/.test(iso) ? iso : iso + "Z"
+  const d = new Date(utc)
+  return (
+    d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) +
+    " · " +
+    d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+  )
+}
+
 export function getStatusLabel(status: GameStatus | string): string {
   const labels: Record<string, string> = {
     played: "Played",

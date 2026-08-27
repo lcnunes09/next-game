@@ -368,13 +368,17 @@ export interface HltbEnrichmentStatus {
   // HowLongToBeat rate-limit bucket instead — this task will pick up once
   // that releases it.
   blocked_by?: string
+  // Most recent hltb_enriched_at across the whole catalog, from ANY source
+  // (this task, the hourly schedule that runs it, Recheck Unmatched's
+  // retry pass, or someone opening a game) — null if nothing has ever
+  // been checked. The one signal that proves background work is
+  // happening between runs, when there's otherwise nothing "in progress"
+  // to show.
+  last_checked_at?: string | null
 }
 
 export const getHltbEnrichmentStatus = (): Promise<HltbEnrichmentStatus> =>
   apiFetch("/api/dataset/hltb-enrichment-status")
-
-export const triggerHltbEnrichment = (): Promise<{ status: string }> =>
-  apiFetch("/api/dataset/enrich-hltb", { method: "POST" })
 
 export const cancelHltbEnrichment = (): Promise<{ status: string }> =>
   apiFetch("/api/dataset/cancel-hltb-enrichment", { method: "POST" })
@@ -419,6 +423,9 @@ export const manualIgdbMatch = (gameId: number, url: string): Promise<{ game: Ga
     body: JSON.stringify({ url }),
   })
 
+export const ignoreIgdbMatch = (gameId: number): Promise<{ status: string; game_id: number }> =>
+  apiFetch(`/api/dataset/ignore-igdb-match/${gameId}`, { method: "POST" })
+
 // ── Master Database ───────────────────────────────────────────────────────────
 
 export interface MasterDbProgress {
@@ -459,6 +466,20 @@ export const getCatalogGames = (
 export const enrichCatalogGame = (gameId: number): Promise<{ status: string; game_id: number }> => {
   return apiFetch(`/api/catalog/enrich/${gameId}`, { method: "POST" })
 }
+
+export const recheckHltb = (gameId: number): Promise<{ status: string; game_id: number; game: Game }> => {
+  return apiFetch(`/api/catalog/recheck-hltb/${gameId}`, { method: "POST" })
+}
+
+export const recheckIgdb = (gameId: number): Promise<{ status: string; game_id: number; game: Game }> => {
+  return apiFetch(`/api/catalog/recheck-igdb/${gameId}`, { method: "POST" })
+}
+
+export const manualHltbMatch = (gameId: number, url: string): Promise<{ game: Game }> =>
+  apiFetch(`/api/catalog/manual-hltb-match/${gameId}`, {
+    method: "POST",
+    body: JSON.stringify({ url }),
+  })
 
 // ── Profile & Reviews (Phase 1) ───────────────────────────────────────────────
 

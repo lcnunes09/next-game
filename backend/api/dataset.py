@@ -549,21 +549,16 @@ async def model_status():
 
 
 # ── HLTB Enrichment ──────────────────────────────────────────────────────────
-
-@router.post("/enrich-hltb")
-def trigger_hltb_enrichment(background_tasks: BackgroundTasks, batch_size: int = Query(100, le=500)):
-    """
-    Manually trigger HLTB enrichment task. Processes games in batches with rate limiting.
-    Default batch: 100 games (takes ~3-4 minutes with 2s delay between games).
-    """
-    try:
-        from tasks.sync_tasks import enrich_hltb_task
-        enrich_hltb_task.delay(batch_size=batch_size)
-        return {"status": "queued", "message": f"HLTB enrichment queued (batch size: {batch_size})"}
-    except Exception as e:
-        logger.warning("Failed to queue HLTB enrichment: %s", e)
-        raise HTTPException(status_code=503, detail="Could not queue enrichment. Is Celery running?")
-
+#
+# No manual "start" endpoint on purpose: enrich_hltb_task already runs hourly
+# on its own (see celery_app.py's beat_schedule), always at the same
+# rate-limited pace regardless of who queues it — a manual trigger couldn't
+# get a specific game done sooner (that's what the on-demand path in
+# catalog.py's enrich_catalog_game is for, via the INTERACTIVE lane) or
+# raise the overall throughput (still capped at the same shared bucket), so
+# it would only ever change *when* the next scheduled batch happens, not
+# what it does. Still cancellable below, since the scheduled run itself can
+# be mid-flight when a user wants it stopped.
 
 @router.post("/cancel-hltb-enrichment")
 def cancel_hltb_enrichment():
@@ -582,11 +577,21 @@ def hltb_enrichment_status(db: Session = Depends(get_db)):
     """
     Return HLTB enrichment progress: total unenriched, currently processing, and task ID.
     Uses Redis to track real-time progress from the Celery task.
+
+    Always includes `last_checked_at` — the most recent hltb_enriched_at
+    across the whole catalog, from ANY source (this task, the hourly Beat
+    schedule that runs it, Recheck Unmatched's retry pass, or someone
+    opening a game). Between runs there is deliberately nothing "in
+    progress" to show — enrich_hltb_task only runs manually or once an hour
+    (:30 past) — so this is the one signal that proves background work is
+    actually happening rather than the whole system having gone silent.
     """
     from services.redis_client import safe_redis_from_url
 
     # Get total unenriched count
     total_unenriched = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).count()
+    last_checked_at = db.query(func.max(Game.hltb_enriched_at)).scalar()
+    last_checked_at_iso = last_checked_at.isoformat() if last_checked_at else None
 
     # Check Redis for active task progress
     try:
@@ -604,6 +609,7 @@ def hltb_enrichment_status(db: Session = Depends(get_db)):
                     "total": int(batch_total),
                     "task_id": task_id,
                     "total_unenriched": total_unenriched,
+                    "last_checked_at": last_checked_at_iso,
                 }
         # Not running here, but the shared HLTB bucket might be held by
         # Recheck Unmatched's own HLTB phase instead — worth surfacing so
@@ -616,6 +622,7 @@ def hltb_enrichment_status(db: Session = Depends(get_db)):
                 "message": f"{total_unenriched} games need HLTB enrichment. Waiting — "
                            f"Recheck Unmatched Games is currently using the HowLongToBeat rate limit.",
                 "blocked_by": bucket_holder.decode(),
+                "last_checked_at": last_checked_at_iso,
             }
     except Exception:
         pass
@@ -625,13 +632,15 @@ def hltb_enrichment_status(db: Session = Depends(get_db)):
         return {
             "status": "idle",
             "total_unenriched": total_unenriched,
-            "message": f"{total_unenriched} games need HLTB enrichment. Click 'Enrich HLTB' to start."
+            "message": f"{total_unenriched} games need HLTB enrichment. Click 'Enrich HLTB' to start.",
+            "last_checked_at": last_checked_at_iso,
         }
     else:
         return {
             "status": "complete",
             "total_unenriched": 0,
-            "message": "All games have HLTB data."
+            "message": "All games have HLTB data.",
+            "last_checked_at": last_checked_at_iso,
         }
 
 
@@ -777,3 +786,24 @@ async def manual_igdb_match(game_id: int, url: str = Body(..., embed=True), db: 
     except RateLimitTimeout:
         raise HTTPException(status_code=503, detail="IGDB is busy right now — try again in a moment.")
     return {"game": GameRead.model_validate(game).model_dump(mode="json")}
+
+
+@router.post("/ignore-igdb-match/{game_id}")
+def ignore_igdb_match(game_id: int, db: Session = Depends(get_db)):
+    """
+    Permanently dismiss a game from the manual-match backlog — for things
+    that genuinely will never be on IGDB (a launcher/companion app synced
+    from Steam as if it were a game, a mod, a demo IGDB doesn't index
+    separately). "ignored" is deliberately a distinct value from "none":
+    both are excluded from `unmatched_igdb_games`/`igdb_no_match`/
+    `recheck_unmatched_task`'s candidates (all three only ever select
+    "none"/NULL), but recheck_unmatched_task resets "none" back to NULL to
+    retry it — it never touches "ignored", so this game is never re-queued
+    the way a genuine "checked, came up empty" game is.
+    """
+    game = db.query(Game).filter(Game.id == game_id).first()
+    if not game:
+        raise HTTPException(status_code=404, detail="Game not found")
+    game.igdb_match_method = "ignored"
+    db.commit()
+    return {"status": "ignored", "game_id": game_id}

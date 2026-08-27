@@ -76,12 +76,23 @@ class Game(Base):
     hltb_main = Column(Float)
     hltb_extra = Column(Float)
     hltb_completionist = Column(Float)
+    # A co-op/multiplayer game's time, separate from the single-player
+    # fields above — confirmed live: "Project: Gorgon" (an MMO) has
+    # main_story/main_extra/completionist all 0 on HLTB, but a real 56h
+    # under "Co-Op" (howlongtobeatpy's coop_time/mp_time), which nothing
+    # here read before this column existed (see 0041_game_hltb_coop.py).
+    hltb_coop = Column(Float)
+    # True when HLTB has a confident title match but no completion times
+    # have been submitted for it yet — distinct from "no match at all"
+    # (see 0040_game_hltb_listed_no_data.py). Null until the first check
+    # that actually reaches a confident-match decision either way.
+    hltb_listed_no_data = Column(Boolean, nullable=True)
 
     # How this game was matched to its IGDB record. Steam games match by app id
     # and are exact; anything else matches by name, where a wrong match is
     # silent — see services/igdb_match.py.
     igdb_match_confidence = Column(Float, nullable=True)
-    igdb_match_method = Column(String(20), nullable=True)  # steam_appid|name_exact|name_fuzzy|none
+    igdb_match_method = Column(String(20), nullable=True)  # steam_appid|name_exact|name_fuzzy|manual|conflict|ignored|none
 
     # Enrichment timestamps
     igdb_enriched_at = Column(DateTime, nullable=True)

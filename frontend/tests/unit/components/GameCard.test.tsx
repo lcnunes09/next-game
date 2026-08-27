@@ -111,6 +111,61 @@ describe("GameCard", () => {
     expect(screen.getByText(/25\.0h/)).toBeInTheDocument()
   })
 
+  it("falls back to Completionist time when Main Story is missing", () => {
+    // Regression test for a real report: a game with only one HLTB stat
+    // submitted (common for a niche or newly-listed title) showed nothing
+    // at all on the card, since the old gate only checked hltb_main.
+    const ug = makeUserGame()
+    ug.game.hltb_main = null
+    ug.game.hltb_extra = null
+    ug.game.hltb_completionist = 40.0
+    render(<GameCard userGame={ug} />)
+    expect(screen.getByText(/HLTB/)).toBeInTheDocument()
+    expect(screen.getByText(/40\.0h/)).toBeInTheDocument()
+  })
+
+  it("falls back to Co-Op time for an MMO with no single-player HLTB fields", () => {
+    // Regression test for a real user report: "Project: Gorgon" (an MMO)
+    // has a real 56h under HLTB's "Co-Op" category, with every
+    // single-player field empty.
+    const ug = makeUserGame()
+    ug.game.hltb_main = null
+    ug.game.hltb_extra = null
+    ug.game.hltb_completionist = null
+    ug.game.hltb_coop = 56.13
+    render(<GameCard userGame={ug} />)
+    expect(screen.getByText(/HLTB/)).toBeInTheDocument()
+    expect(screen.getByText(/56\.1h/)).toBeInTheDocument()
+  })
+
+  it("falls back to Main + Extra time when Main Story is missing", () => {
+    const ug = makeUserGame()
+    ug.game.hltb_main = null
+    ug.game.hltb_extra = 30.0
+    ug.game.hltb_completionist = null
+    render(<GameCard userGame={ug} />)
+    expect(screen.getByText(/30\.0h/)).toBeInTheDocument()
+  })
+
+  it("prefers Main Story over the other two when all three are present", () => {
+    const ug = makeUserGame()
+    ug.game.hltb_main = 10.0
+    ug.game.hltb_extra = 15.0
+    ug.game.hltb_completionist = 20.0
+    render(<GameCard userGame={ug} />)
+    expect(screen.getByText(/10\.0h/)).toBeInTheDocument()
+    expect(screen.queryByText(/15\.0h/)).not.toBeInTheDocument()
+  })
+
+  it("shows no HLTB stat when all three are missing", () => {
+    const ug = makeUserGame()
+    ug.game.hltb_main = null
+    ug.game.hltb_extra = null
+    ug.game.hltb_completionist = null
+    render(<GameCard userGame={ug} />)
+    expect(screen.queryByText(/HLTB/)).not.toBeInTheDocument()
+  })
+
   it("shows achievement percentage", () => {
     render(<GameCard userGame={makeUserGame({ achievement_count: 10, achievement_unlocked: 5 })} />)
     expect(screen.getByText("50%")).toBeInTheDocument()

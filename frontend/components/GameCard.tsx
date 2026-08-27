@@ -33,6 +33,14 @@ export function GameCard({
     ? Math.round((achievement_unlocked / achievement_count) * 100)
     : 0
 
+  // Prefer Main Story, since it's the most broadly comparable figure across
+  // games, but fall back to whichever HLTB stat the game actually has — a
+  // real, common case for a niche or newly-listed title with only a
+  // Completionist time submitted. Gating on hltb_main alone hid the stat
+  // entirely for those games instead of showing what's there. hltb_coop
+  // last: an MMO or co-op-only game has no single-player fields at all.
+  const hltbDisplay = game.hltb_main || game.hltb_extra || game.hltb_completionist || game.hltb_coop
+
   async function handleFavorite(e: React.MouseEvent) {
     e.stopPropagation()
     if (!onFavoriteToggle || game.id == null) return
@@ -181,9 +189,9 @@ export function GameCard({
             </span>
           )}
 
-          {game.hltb_main && (
+          {hltbDisplay && (
             <span className="flex items-center gap-1 text-green-500">
-              HLTB {formatHltb(game.hltb_main)}
+              HLTB {formatHltb(hltbDisplay)}
             </span>
           )}
 

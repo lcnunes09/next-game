@@ -396,8 +396,8 @@ class TestEnrichGame:
         with patch("api.igdb.find_igdb_id_by_steam", return_value=1234):
             with patch("api.igdb.fetch_igdb_game", return_value=mock_igdb_data):
                 success = await enrich_game(game, db)
-                
-                assert success is True
+
+                assert success is game
                 assert game.igdb_id == 1234
                 assert game.description == "MOBA game"
                 assert game.genres == ["MOBA"]
@@ -421,7 +421,7 @@ class TestEnrichGame:
             with patch("api.igdb.search_igdb_candidates", return_value=[mock_igdb_data]):
                 success = await enrich_game(game, db)
 
-                assert success is True
+                assert success is game
                 assert game.igdb_id == 5678
                 # a name match is recorded as such, never as an exact id lookup
                 assert game.igdb_match_method == "name_exact"
@@ -437,7 +437,7 @@ class TestEnrichGame:
             with patch("api.igdb.search_igdb_candidates", return_value=[]):
                 success = await enrich_game(game, db)
 
-                assert success is False
+                assert success is None
                 assert game.igdb_enriched_at is not None
                 assert game.igdb_match_method == "none"
                 assert game.igdb_id is None
@@ -647,8 +647,8 @@ class TestEnrichAllGames:
                 game.igdb_id = 1234
                 game.igdb_enriched_at = datetime.now(timezone.utc)
                 db.commit()
-                return True
-            return False
+                return game
+            return None
         
         with patch("api.igdb.enrich_game", side_effect=mock_enrich):
             response = await client.post("/internal/igdb/enrich-all")

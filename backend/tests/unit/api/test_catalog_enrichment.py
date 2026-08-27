@@ -232,7 +232,7 @@ class TestIgdbEnrichment:
             g.genres = ["Action"]
             g.igdb_enriched_at = datetime.now(timezone.utc)
             db.commit()
-            return True
+            return g
         mock_enrich.side_effect = fake
 
         response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
@@ -253,7 +253,7 @@ class TestIgdbEnrichment:
         async def fake(g, db, **kwargs):
             g.igdb_enriched_at = datetime.now(timezone.utc)
             db.commit()
-            return False
+            return None
         mock_enrich.side_effect = fake
 
         response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
@@ -397,7 +397,7 @@ class TestPartialFailureIsolation:
         async def fake_igdb_enrich(g, db, **kwargs):
             g.igdb_enriched_at = datetime.now(timezone.utc)
             db.commit()
-            return True
+            return g
         mock_igdb_enrich.side_effect = fake_igdb_enrich
 
         async def fake_hltb(g, db, **kwargs):
@@ -509,3 +509,308 @@ def test_enrich_requires_authentication(client, test_user, db_session):
     response = client.post(f"/api/catalog/enrich/{game.id}")
 
     assert response.status_code == 401
+
+
+class TestRecheckHltb:
+    """
+    POST /api/catalog/recheck-hltb/{game_id} — the manual escape hatch for
+    a game already marked hltb_enriched_at but showing no times, since that
+    state can mean either "genuinely nothing on HLTB" or "a past search
+    failure got recorded as a genuine miss" (see fetch_hltb_times's
+    docstring). Unlike POST /enrich, this always calls through regardless
+    of hltb_enriched_at already being set.
+    """
+
+    @patch("api.hltb.enrich_game_hltb")
+    def test_forces_a_fresh_lookup_even_though_already_checked(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        game = _make_game(
+            db_session, hltb_main=None, hltb_extra=None, hltb_completionist=None
+        )  # hltb_enriched_at already set — the exact "not found" state
+
+        async def fake(g, db, **kwargs):
+            g.hltb_main = 12.0
+            g.hltb_enriched_at = datetime.now(timezone.utc)
+            db.commit()
+            return True
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/recheck-hltb/{game.id}", headers=_AUTH)
+
+        data = response.json()
+        assert data["status"] == "matched"
+        assert data["game"]["hltb_main"] == 12.0
+        mock_enrich.assert_called_once()
+        _, kwargs = mock_enrich.call_args
+        assert kwargs["lane"] is Lane.INTERACTIVE
+
+    @patch("api.hltb.enrich_game_hltb")
+    def test_reports_no_match_when_still_genuinely_nothing(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        game = _make_game(
+            db_session, hltb_main=None, hltb_extra=None, hltb_completionist=None
+        )
+
+        async def fake(g, db, **kwargs):
+            g.hltb_enriched_at = datetime.now(timezone.utc)
+            db.commit()
+            return False
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/recheck-hltb/{game.id}", headers=_AUTH)
+
+        assert response.json()["status"] == "no_match"
+
+    @patch("api.hltb.enrich_game_hltb")
+    def test_reports_listed_no_data_when_hltb_has_the_game_but_no_hours(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        """
+        Regression test for a real user report: "MUDANG: Two Hearts" IS
+        listed on HLTB (a confident title match) but has no submitted
+        completion times — reporting that identically to "no_match" told
+        the user Recheck found nothing, when HLTB actually has the game.
+        """
+        game = _make_game(
+            db_session, hltb_main=None, hltb_extra=None, hltb_completionist=None
+        )
+
+        async def fake(g, db, **kwargs):
+            g.hltb_enriched_at = datetime.now(timezone.utc)
+            g.hltb_listed_no_data = True
+            db.commit()
+            return False
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/recheck-hltb/{game.id}", headers=_AUTH)
+
+        assert response.json()["status"] == "listed_no_data"
+
+    @patch("api.hltb.enrich_game_hltb")
+    def test_a_rate_limit_timeout_is_reported_not_raised(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        game = _make_game(db_session)
+        mock_enrich.side_effect = RateLimitTimeout("no budget")
+
+        response = client.post(f"/api/catalog/recheck-hltb/{game.id}", headers=_AUTH)
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "rate_limited"
+
+    def test_recheck_nonexistent_game(self, client, test_user):
+        response = client.post("/api/catalog/recheck-hltb/99999", headers=_AUTH)
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "not_found"
+        assert data["game_id"] == 99999
+
+    def test_recheck_requires_authentication(self, client, test_user, db_session):
+        game = _make_game(db_session)
+        response = client.post(f"/api/catalog/recheck-hltb/{game.id}")
+
+        assert response.status_code == 401
+
+
+class TestRecheckIgdb:
+    """
+    POST /api/catalog/recheck-igdb/{game_id} — the manual escape hatch for
+    a game matched to the *wrong* IGDB entry, since recheck_unmatched_task
+    deliberately never re-verifies an existing match (a riskier operation
+    than filling in a missing one — see that task's own docstring). Unlike
+    POST /enrich, this always calls through regardless of igdb_enriched_at
+    already being set.
+    """
+
+    @patch("api.igdb.enrich_game")
+    def test_forces_a_fresh_match_even_though_already_checked(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        game = _make_game(db_session)  # igdb_enriched_at already set by default
+
+        async def fake(g, db, **kwargs):
+            g.igdb_rating = 89.78
+            g.igdb_enriched_at = datetime.now(timezone.utc)
+            db.commit()
+            return g
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/recheck-igdb/{game.id}", headers=_AUTH)
+
+        data = response.json()
+        assert data["status"] == "matched"
+        assert data["game"]["igdb_rating"] == 89.78
+        mock_enrich.assert_called_once()
+        _, kwargs = mock_enrich.call_args
+        assert kwargs["lane"] is Lane.INTERACTIVE
+
+    @patch("api.igdb.enrich_game")
+    def test_serializes_the_surviving_row_when_the_match_merges_into_a_duplicate(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        """
+        Regression test for a real bug found live: enrich_game() can
+        resolve to an igdb_id a *different* existing row already holds — a
+        stale duplicate left over from an earlier matching pass — and
+        merges the two, deleting the row that was passed in (see
+        enrich_game's own docstring). The response must reflect whichever
+        row actually survived; serializing the original (now possibly
+        deleted) `game` reference silently made a real fix invisible.
+        """
+        stale_duplicate = _make_game(
+            db_session, steam_appid=227300, igdb_id=52973, name="Euro Truck Simulator 2 (stale)"
+        )
+        winner = _make_game(
+            db_session, steam_appid=227301, igdb_id=3070,
+            name="Euro Truck Simulator 2", igdb_rating=78.19,
+        )
+
+        async def fake(g, db, **kwargs):
+            # Simulates _apply_igdb_match's merge: the row passed in is not
+            # the one returned.
+            return winner
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/recheck-igdb/{stale_duplicate.id}", headers=_AUTH)
+
+        data = response.json()
+        assert data["status"] == "matched"
+        assert data["game"]["id"] == winner.id
+        assert data["game"]["igdb_rating"] == 78.19
+
+    @patch("api.igdb.enrich_game")
+    def test_reports_no_match_when_still_nothing_confident(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        game = _make_game(db_session)
+
+        async def fake(g, db, **kwargs):
+            g.igdb_enriched_at = datetime.now(timezone.utc)
+            db.commit()
+            return False
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/recheck-igdb/{game.id}", headers=_AUTH)
+
+        assert response.json()["status"] == "no_match"
+
+    @patch("api.igdb.enrich_game")
+    def test_a_rate_limit_timeout_is_reported_not_raised(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        game = _make_game(db_session)
+        mock_enrich.side_effect = RateLimitTimeout("no budget")
+
+        response = client.post(f"/api/catalog/recheck-igdb/{game.id}", headers=_AUTH)
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "rate_limited"
+
+    def test_recheck_nonexistent_game(self, client, test_user):
+        response = client.post("/api/catalog/recheck-igdb/99999", headers=_AUTH)
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "not_found"
+        assert data["game_id"] == 99999
+
+    def test_recheck_requires_authentication(self, client, test_user, db_session):
+        game = _make_game(db_session)
+        response = client.post(f"/api/catalog/recheck-igdb/{game.id}")
+
+        assert response.status_code == 401
+
+
+class TestManualHltbMatch:
+    """
+    POST /api/catalog/manual-hltb-match/{game_id} — applies a
+    howlongtobeat.com/game/<id> link a human found themselves, for a game
+    the automatic search/scoring can't place safely (a genuine alternate
+    title, e.g. "Sword and Fairy 7" listed on HLTB as "Sword and Fairy:
+    Together Forever" — a real user report). Trusts the pasted link at
+    full confidence, skipping fetch_hltb_times()'s search and scoring.
+    """
+
+    def test_a_valid_link_matches_the_game(self, client, test_user, db_session):
+        from unittest.mock import MagicMock, AsyncMock
+
+        game = _make_game(
+            db_session, name="Sword and Fairy 7",
+            hltb_main=None, hltb_extra=None, hltb_completionist=None, hltb_enriched_at=None,
+        )
+
+        entry = MagicMock()
+        entry.main_story = 21.36
+        entry.main_extra = 28.34
+        entry.completionist = 35.96
+        entry.coop_time = 0.0
+        entry.mp_time = 0.0
+
+        mock_instance = MagicMock()
+        mock_instance.async_search_from_id = AsyncMock(return_value=entry)
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            response = client.post(
+                f"/api/catalog/manual-hltb-match/{game.id}",
+                json={"url": "https://howlongtobeat.com/game/99305"},
+                headers=_AUTH,
+            )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["game"]["hltb_main"] == 21.36
+        assert data["game"]["hltb_extra"] == 28.34
+        assert data["game"]["hltb_completionist"] == 35.96
+        mock_instance.async_search_from_id.assert_awaited_once_with("99305")
+
+    def test_an_invalid_url_returns_400(self, client, test_user, db_session):
+        game = _make_game(db_session)
+
+        response = client.post(
+            f"/api/catalog/manual-hltb-match/{game.id}",
+            json={"url": "https://store.steampowered.com/app/1332010"},
+            headers=_AUTH,
+        )
+
+        assert response.status_code == 400
+
+    def test_an_id_with_no_hltb_match_returns_400(self, client, test_user, db_session):
+        from unittest.mock import MagicMock, AsyncMock
+
+        game = _make_game(db_session)
+
+        mock_instance = MagicMock()
+        mock_instance.async_search_from_id = AsyncMock(return_value=None)
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            response = client.post(
+                f"/api/catalog/manual-hltb-match/{game.id}",
+                json={"url": "https://howlongtobeat.com/game/999999999"},
+                headers=_AUTH,
+            )
+
+        assert response.status_code == 400
+
+    def test_an_unknown_game_id_returns_404(self, client, test_user):
+        response = client.post(
+            "/api/catalog/manual-hltb-match/999999",
+            json={"url": "https://howlongtobeat.com/game/99305"},
+            headers=_AUTH,
+        )
+
+        assert response.status_code == 404
+
+    def test_requires_authentication(self, client, test_user, db_session):
+        game = _make_game(db_session)
+
+        response = client.post(
+            f"/api/catalog/manual-hltb-match/{game.id}",
+            json={"url": "https://howlongtobeat.com/game/99305"},
+        )
+
+        assert response.status_code == 401

@@ -2,11 +2,11 @@
 
 import Image from "next/image"
 import { useEffect, useState } from "react"
-import { CheckCircle2, ExternalLink, Loader2, Search } from "lucide-react"
+import { CheckCircle2, EyeOff, ExternalLink, Loader2, Search } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { getUnmatchedIgdbGames, manualIgdbMatch, type UnmatchedIgdbGame } from "@/lib/api"
+import { getUnmatchedIgdbGames, manualIgdbMatch, ignoreIgdbMatch, type UnmatchedIgdbGame } from "@/lib/api"
 import { toast } from "sonner"
 
 interface Props {
@@ -23,6 +23,7 @@ export function UnmatchedIgdbModal({ open, onOpenChange, onMatched }: Props) {
   const [query, setQuery] = useState("")
   const [urls, setUrls] = useState<Record<number, string>>({})
   const [submitting, setSubmitting] = useState<number | null>(null)
+  const [ignoring, setIgnoring] = useState<number | null>(null)
   const [errors, setErrors] = useState<Record<number, string>>({})
 
   useEffect(() => {
@@ -47,6 +48,20 @@ export function UnmatchedIgdbModal({ open, onOpenChange, onMatched }: Props) {
       setErrors((prev) => ({ ...prev, [game.id]: "Couldn't match that link — check it's a real igdb.com/games/... page." }))
     } finally {
       setSubmitting(null)
+    }
+  }
+
+  async function handleIgnore(game: UnmatchedIgdbGame) {
+    setIgnoring(game.id)
+    try {
+      await ignoreIgdbMatch(game.id)
+      setGames((prev) => (prev ? prev.filter((g) => g.id !== game.id) : prev))
+      toast(`Won't ask about "${game.name}" again`)
+      onMatched?.()
+    } catch {
+      toast.error(`Couldn't dismiss "${game.name}" — try again`)
+    } finally {
+      setIgnoring(null)
     }
   }
 
@@ -135,9 +150,20 @@ export function UnmatchedIgdbModal({ open, onOpenChange, onMatched }: Props) {
                     size="sm"
                     className="h-7 shrink-0"
                     onClick={() => handleMatch(game)}
-                    disabled={submitting === game.id || !(urls[game.id] || "").trim()}
+                    disabled={submitting === game.id || ignoring === game.id || !(urls[game.id] || "").trim()}
                   >
                     {submitting === game.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Match"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Not a real game — stop asking about "${game.name}"`}
+                    title="Not a real game — stop asking about this one"
+                    className="h-7 shrink-0 px-2 text-text-muted hover:text-red-300"
+                    onClick={() => handleIgnore(game)}
+                    disabled={submitting === game.id || ignoring === game.id}
+                  >
+                    {ignoring === game.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <EyeOff className="h-3.5 w-3.5" />}
                   </Button>
                 </div>
                 {errors[game.id] && <p className="mt-1 text-xs text-red-400">{errors[game.id]}</p>}

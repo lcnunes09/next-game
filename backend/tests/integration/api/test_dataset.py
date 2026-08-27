@@ -13,7 +13,7 @@ Tests all endpoints:
 - POST /embed
 - GET /embed-status
 - GET /model-status
-- POST /enrich-hltb
+- POST /cancel-hltb-enrichment
 - GET /hltb-enrichment-status
 """
 import os
@@ -741,42 +741,6 @@ class TestModelStatus:
 
 
 @pytest.mark.asyncio
-class TestHLTBEnrichment:
-    async def test_triggers_hltb_enrichment_task(self, client: AsyncClient):
-        mock_task = MagicMock()
-        mock_task.delay = MagicMock()
-        
-        with patch("tasks.sync_tasks.enrich_hltb_task", mock_task):
-            response = await client.post("/api/dataset/enrich-hltb?batch_size=50")
-            assert response.status_code == 200
-            data = response.json()
-            assert data["status"] == "queued"
-            assert "batch size: 50" in data["message"]
-            mock_task.delay.assert_called_once_with(batch_size=50)
-
-    async def test_uses_default_batch_size(self, client: AsyncClient):
-        mock_task = MagicMock()
-        mock_task.delay = MagicMock()
-        
-        with patch("tasks.sync_tasks.enrich_hltb_task", mock_task):
-            response = await client.post("/api/dataset/enrich-hltb")
-            assert response.status_code == 200
-            mock_task.delay.assert_called_once_with(batch_size=100)
-
-    async def test_rejects_batch_size_above_500(self, client: AsyncClient):
-        response = await client.post("/api/dataset/enrich-hltb?batch_size=600")
-        assert response.status_code == 422
-
-    async def test_returns_503_when_celery_unavailable(self, client: AsyncClient):
-        mock_task = MagicMock()
-        mock_task.delay.side_effect = Exception("Celery not running")
-        with patch("tasks.sync_tasks.enrich_hltb_task", mock_task):
-            response = await client.post("/api/dataset/enrich-hltb")
-            assert response.status_code == 503
-            assert "celery" in response.json()["detail"].lower()
-
-
-@pytest.mark.asyncio
 class TestCancelHltbEnrichment:
     async def test_sets_the_cancel_flag(self, client: AsyncClient):
         mock_redis = MagicMock()
@@ -864,6 +828,34 @@ class TestHLTBEnrichmentStatus:
         assert data["status"] == "idle"
         assert "Recheck Unmatched" in data["message"]
         assert data["blocked_by"] == "recheck_unmatched_task:abc123"
+
+    async def test_last_checked_at_is_null_when_nothing_has_ever_been_checked(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        make_game(db, steam_appid=570, hltb_enriched_at=None)
+
+        response = await client.get("/api/dataset/hltb-enrichment-status")
+        assert response.json()["last_checked_at"] is None
+
+    async def test_last_checked_at_reflects_the_most_recent_check_from_any_source(self, client: AsyncClient, db: Session):
+        """
+        Regression test for a real user question: between runs there is
+        nothing "in progress" to show (enrich_hltb_task only runs manually
+        or once an hour) — this is the one signal proving background work
+        actually happened, so it must reflect the MOST RECENT check across
+        every game, not just the last-triggered task's own games.
+        """
+        from tests.conftest import make_game
+
+        older = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        newer = datetime(2026, 1, 2, tzinfo=timezone.utc)
+        make_game(db, steam_appid=570, name="Older", hltb_enriched_at=older)
+        make_game(db, steam_appid=730, name="Newer", hltb_enriched_at=newer)
+        make_game(db, steam_appid=999, name="Never checked", hltb_enriched_at=None)
+
+        response = await client.get("/api/dataset/hltb-enrichment-status")
+        data = response.json()
+        assert data["last_checked_at"].startswith("2026-01-02")
 
 
 @pytest.mark.asyncio
@@ -1088,4 +1080,54 @@ class TestManualIgdbMatch:
             "/api/dataset/manual-igdb-match/999999",
             json={"url": "https://www.igdb.com/games/stray"},
         )
+        assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+class TestIgnoreIgdbMatch:
+    async def test_marks_the_game_ignored(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        game = make_game(db, name="XBPlay", igdb_enriched_at=datetime.now(timezone.utc), igdb_match_method="none")
+
+        response = await client.post(f"/api/dataset/ignore-igdb-match/{game.id}")
+
+        assert response.status_code == 200
+        assert response.json() == {"status": "ignored", "game_id": game.id}
+        db.refresh(game)
+        assert game.igdb_match_method == "ignored"
+
+    async def test_removes_the_game_from_the_unmatched_list(self, client: AsyncClient, db: Session):
+        from tests.conftest import make_game
+
+        game = make_game(db, name="XBPlay", igdb_enriched_at=datetime.now(timezone.utc), igdb_match_method="none")
+
+        await client.post(f"/api/dataset/ignore-igdb-match/{game.id}")
+        response = await client.get("/api/dataset/unmatched-igdb-games")
+
+        assert response.json()["total"] == 0
+
+    async def test_an_ignored_game_is_not_picked_up_by_recheck_unmatched(self, client: AsyncClient, db: Session):
+        """
+        recheck_unmatched_task's igdb_candidates query uses the exact same
+        filter as unmatched-igdb-games — this is really the same guarantee
+        as the list test above, checked at the query level so a future
+        change to one filter without the other gets caught here too.
+        """
+        from tests.conftest import make_game
+        from models import Game
+
+        game = make_game(db, name="XBPlay", igdb_enriched_at=datetime.now(timezone.utc), igdb_match_method="none")
+
+        await client.post(f"/api/dataset/ignore-igdb-match/{game.id}")
+
+        candidates = (
+            db.query(Game)
+            .filter(Game.igdb_enriched_at.isnot(None), Game.igdb_match_method.in_(["none", None]))
+            .all()
+        )
+        assert game.id not in [g.id for g in candidates]
+
+    async def test_an_unknown_game_id_returns_404(self, client: AsyncClient, db: Session):
+        response = await client.post("/api/dataset/ignore-igdb-match/999999")
         assert response.status_code == 404
