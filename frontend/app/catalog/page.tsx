@@ -518,6 +518,7 @@ export default function CatalogPage() {
                                     fill
                                     sizes="36px"
                                     className="object-cover"
+                                    unoptimized
                                   />
                                 )}
                               </div>
