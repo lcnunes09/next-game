@@ -19,6 +19,8 @@ export interface Game {
   hltb_main: number | null
   hltb_extra: number | null
   hltb_completionist: number | null
+  /** True when HLTB has a confident title match but no completion times have been submitted yet — distinct from no match at all. */
+  hltb_listed_no_data?: boolean | null
   igdb_enriched_at: string | null
   hltb_enriched_at: string | null
   /** Real player-voted community tags (Souls-like, Roguelike, Difficult, ...) — distinct from genres/themes above, which are IGDB's own categorization. */

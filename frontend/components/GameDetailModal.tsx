@@ -10,7 +10,7 @@ import { Progress } from "@/components/ui/progress"
 import { cn, formatPlaytime, formatHltb, formatRating, genreColors } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
 import type { UserGame, GameStatus } from "@/types"
-import { updateUserGame, recheckHltb } from "@/lib/api"
+import { updateUserGame, recheckHltb, recheckIgdb } from "@/lib/api"
 import { toast } from "sonner"
 
 interface GameDetailModalProps {
@@ -27,6 +27,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   
   const [saving, setSaving] = useState(false)
   const [recheckingHltb, setRecheckingHltb] = useState(false)
+  const [recheckingIgdb, setRecheckingIgdb] = useState(false)
   const [localStatus, setLocalStatus] = useState<GameStatus>(userGame?.status ?? "backlog")
   const [statusLocked, setStatusLocked] = useState(userGame?.status_locked ?? false)
   const [localRating, setLocalRating] = useState(userGame?.personal_rating ?? 0)
@@ -138,11 +139,16 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   // Derived from the game's own state, not a one-off request result — this
   // shows correctly whether HowLongToBeat was just checked this session or
   // was already like this from an earlier attempt, unlike a toast, which
-  // only ever fires once, right when a fresh check happens.
-  const hltbNotFound =
+  // only ever fires once, right when a fresh check happens. Empty across
+  // all three fields can mean two different things — genuinely no match at
+  // all, or a confident match with nothing submitted yet (see
+  // hltb_listed_no_data's own docstring on the Game model) — so the caption
+  // below branches on which, rather than telling the user "not found" for
+  // a game that HLTB does list.
+  const hltbNoTimes =
     !!game.hltb_enriched_at && !game.hltb_main && !game.hltb_extra && !game.hltb_completionist
 
-  // Manual escape hatch for hltbNotFound: forces a fresh lookup even though
+  // Manual escape hatch for hltbNoTimes: forces a fresh lookup even though
   // hltb_enriched_at is already set, unlike the on-demand effect above,
   // which only fires when a field is still empty. A past search failure
   // could have been wrongly recorded as a genuine miss, or HLTB could have
@@ -158,6 +164,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       applyGameUpdate(gameId, result.game)
       if (result.status === "matched") {
         toast.success(`Found HowLongToBeat times for "${gameName}"`)
+      } else if (result.status === "listed_no_data") {
+        toast(`"${gameName}" is on HowLongToBeat, but no completion times have been submitted yet`)
       } else if (result.status === "no_match") {
         toast(`Still nothing on HowLongToBeat for "${gameName}"`)
       } else if (result.status === "rate_limited") {
@@ -167,6 +175,38 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       toast.error(`Couldn't recheck "${gameName}" on HowLongToBeat`)
     } finally {
       setRecheckingHltb(false)
+    }
+  }
+
+  // No rating shown doesn't distinguish "genuinely unrated" from "matched
+  // to the wrong IGDB entry" (confirmed live: "NieR:Automata™" matched via
+  // steam_appid to an IGDB placeholder entry with no rating data, while the
+  // real "NieR: Automata" entry — which IGDB's own external_games mapping
+  // for that Steam appid now correctly points to — has one). Recheck is
+  // phrased neutrally rather than as a "not found" claim for the same
+  // reason: a small, unrated indie game is a common, entirely correct case
+  // this would otherwise misdiagnose.
+  const igdbNoRating = !!game.igdb_enriched_at && !game.igdb_rating
+
+  const handleRecheckIgdb = async () => {
+    if (recheckingIgdb) return
+    const gameId = game.id
+    const gameName = game.name
+    setRecheckingIgdb(true)
+    try {
+      const result = await recheckIgdb(gameId)
+      applyGameUpdate(gameId, result.game)
+      if (result.status === "matched") {
+        toast.success(`Refreshed IGDB match for "${gameName}"`)
+      } else if (result.status === "no_match") {
+        toast(`No confident IGDB match for "${gameName}"`)
+      } else if (result.status === "rate_limited") {
+        toast.error("IGDB is busy right now — try again in a moment.")
+      }
+    } catch {
+      toast.error(`Couldn't recheck "${gameName}" on IGDB`)
+    } finally {
+      setRecheckingIgdb(false)
     }
   }
 
@@ -300,9 +340,11 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             <StatBox icon={Gamepad2} label="Completionist" value={game.hltb_completionist ? formatHltb(game.hltb_completionist) : "—"} />
             <StatBox icon={Star} label="IGDB" value={game.igdb_rating ? formatRating(game.igdb_rating) : "—"} color="yellow" />
           </div>
-          {hltbNotFound && (
+          {hltbNoTimes && (
             <p className="-mt-2 mb-4 text-xs text-text-muted flex items-center gap-1.5">
-              Not found on HowLongToBeat.
+              {game.hltb_listed_no_data
+                ? "Listed on HowLongToBeat, but no completion times submitted yet."
+                : "Not found on HowLongToBeat."}
               <button
                 type="button"
                 onClick={handleRecheckHltb}
@@ -311,6 +353,20 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
               >
                 <RotateCcw className={cn("h-3 w-3", recheckingHltb && "animate-spin")} />
                 {recheckingHltb ? "Rechecking…" : "Recheck"}
+              </button>
+            </p>
+          )}
+          {igdbNoRating && (
+            <p className="-mt-2 mb-4 text-xs text-text-muted flex items-center gap-1.5">
+              No IGDB rating available.
+              <button
+                type="button"
+                onClick={handleRecheckIgdb}
+                disabled={recheckingIgdb}
+                className="inline-flex items-center gap-1 text-cyan-400 hover:text-cyan-300 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <RotateCcw className={cn("h-3 w-3", recheckingIgdb && "animate-spin")} />
+                {recheckingIgdb ? "Rechecking…" : "Recheck match"}
               </button>
             </p>
           )}

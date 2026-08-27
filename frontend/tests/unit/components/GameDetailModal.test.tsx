@@ -37,6 +37,7 @@ vi.mock("@/lib/api", () => ({
   // quietly instead of an unhandled rejection when tests use that case.
   apiFetch: vi.fn().mockResolvedValue({}),
   recheckHltb: vi.fn(),
+  recheckIgdb: vi.fn(),
 }))
 
 function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
@@ -75,6 +76,7 @@ function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
       hltb_main: null,
       hltb_extra: null,
       hltb_completionist: null,
+      hltb_listed_no_data: null,
       igdb_enriched_at: null,
       hltb_enriched_at: null,
       steam_tags: null,
@@ -665,6 +667,28 @@ describe("GameDetailModal", () => {
 
       expect(screen.queryByText(/not found on howlongtobeat/i)).not.toBeInTheDocument()
     })
+
+    it("shows a distinct message when HLTB has the game but no submitted times", () => {
+      // Regression test for a real user report: "MUDANG: Two Hearts" IS
+      // listed on HLTB (a confident title match), just with no completion
+      // times submitted yet — "Not found on HowLongToBeat" reads as "this
+      // game isn't on HLTB at all", which is wrong here.
+      renderModal(
+        makeUserGame({
+          game: {
+            ...makeUserGame().game,
+            hltb_enriched_at: "2026-01-01T00:00:00Z",
+            hltb_main: null,
+            hltb_extra: null,
+            hltb_completionist: null,
+            hltb_listed_no_data: true,
+          },
+        })
+      )
+
+      expect(screen.getByText(/listed on howlongtobeat, but no completion times/i)).toBeInTheDocument()
+      expect(screen.queryByText(/^not found on howlongtobeat/i)).not.toBeInTheDocument()
+    })
   })
 
   describe("Recheck HLTB link", () => {
@@ -774,6 +798,27 @@ describe("GameDetailModal", () => {
       })
     })
 
+    it("shows a distinct toast and caption when a recheck finds the game listed but with no times", async () => {
+      // Regression test for a real user report: a "listed_no_data" result
+      // must not be told to the user the same way as a genuine no_match —
+      // HLTB does have "MUDANG: Two Hearts", just nothing submitted yet.
+      const { recheckHltb } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(recheckHltb as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "listed_no_data",
+        game_id: 1,
+        game: { ...makeStuckGame().game, hltb_listed_no_data: true },
+      })
+
+      renderModal(makeStuckGame({ game: { ...makeStuckGame().game, name: "MUDANG: Two Hearts" } }))
+      await userEvent.click(screen.getByRole("button", { name: /recheck/i }))
+
+      await waitFor(() => {
+        expect(toast).toHaveBeenCalledWith(expect.stringContaining("no completion times have been submitted"))
+        expect(screen.getByText(/listed on howlongtobeat, but no completion times/i)).toBeInTheDocument()
+      })
+    })
+
     it("shows an error toast when the recheck request itself fails", async () => {
       const { recheckHltb } = await import("@/lib/api")
       const { toast } = await import("sonner")
@@ -781,6 +826,108 @@ describe("GameDetailModal", () => {
 
       renderModal(makeStuckGame())
       await userEvent.click(screen.getByRole("button", { name: /recheck/i }))
+
+      await waitFor(() => {
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't recheck"))
+      })
+    })
+  })
+
+  describe("Recheck IGDB match", () => {
+    function makeUnratedGame(overrides: Partial<UserGame> = {}) {
+      return makeUserGame({
+        game: {
+          ...makeUserGame().game,
+          igdb_enriched_at: "2026-01-01T00:00:00Z",
+          igdb_rating: null,
+          hltb_enriched_at: "2026-01-01T00:00:00Z",
+          hltb_main: 12.5, // keeps the HLTB caption from also appearing in these tests
+        },
+        ...overrides,
+      })
+    }
+
+    it("shows a Recheck match link when IGDB has no rating", () => {
+      renderModal(makeUnratedGame())
+      expect(screen.getByRole("button", { name: /recheck match/i })).toBeInTheDocument()
+    })
+
+    it("does not show the link when IGDB has not been checked yet", () => {
+      renderModal(makeUnratedGame({ game: { ...makeUnratedGame().game, igdb_enriched_at: null } }))
+      expect(screen.queryByRole("button", { name: /recheck match/i })).not.toBeInTheDocument()
+    })
+
+    it("does not show the link once a rating is present", () => {
+      renderModal(makeUnratedGame({ game: { ...makeUnratedGame().game, igdb_rating: 85 } }))
+      expect(screen.queryByRole("button", { name: /recheck match/i })).not.toBeInTheDocument()
+    })
+
+    it("clicking Recheck match calls recheckIgdb and updates the rating on success", async () => {
+      const { recheckIgdb } = await import("@/lib/api")
+      ;(recheckIgdb as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "matched",
+        game_id: 1,
+        game: { ...makeUnratedGame().game, igdb_rating: 89.78 },
+      })
+
+      renderModal(makeUnratedGame())
+      await userEvent.click(screen.getByRole("button", { name: /recheck match/i }))
+
+      await waitFor(() => {
+        expect(recheckIgdb).toHaveBeenCalledWith(1)
+        expect(screen.getByText("90/100")).toBeInTheDocument()
+      })
+    })
+
+    it("propagates a successful recheck to the parent's list via onUpdate", async () => {
+      // Regression test for a real user report: "NieR:Automata™" was
+      // matched via steam_appid to an IGDB placeholder entry with no rating
+      // — the same "update never reaches the library list" gap the HLTB
+      // Recheck link had (see the applyGameUpdate tests above).
+      const { recheckIgdb } = await import("@/lib/api")
+      ;(recheckIgdb as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "matched",
+        game_id: 1,
+        game: { ...makeUnratedGame().game, igdb_rating: 89.78 },
+      })
+
+      const { onUpdate } = renderModal(makeUnratedGame())
+      await userEvent.click(screen.getByRole("button", { name: /recheck match/i }))
+
+      await waitFor(() => {
+        expect(onUpdate).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: 1,
+            game: expect.objectContaining({ igdb_rating: 89.78 }),
+          })
+        )
+      })
+    })
+
+    it("shows a toast when there's still no confident match", async () => {
+      const { recheckIgdb } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(recheckIgdb as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "no_match",
+        game_id: 1,
+        game: { ...makeUnratedGame().game },
+      })
+
+      renderModal(makeUnratedGame({ game: { ...makeUnratedGame().game, name: "Obscure Title" } }))
+      await userEvent.click(screen.getByRole("button", { name: /recheck match/i }))
+
+      await waitFor(() => {
+        expect(toast).toHaveBeenCalledWith(expect.stringContaining("No confident IGDB match"))
+      })
+    })
+
+    it("shows an error toast when the recheck request itself fails", async () => {
+      const { recheckIgdb } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(recheckIgdb as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("network error"))
+
+      renderModal(makeUnratedGame())
+      await userEvent.click(screen.getByRole("button", { name: /recheck match/i }))
 
       await waitFor(() => {
         expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't recheck"))
