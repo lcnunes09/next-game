@@ -67,3 +67,15 @@ PS_CONSOLE_LABELS: Final[dict[str, str]] = {
     PS_VITA: "PS Vita",
     PSPC: "PS PC",
 }
+
+#: Every value UserGameSource.platform can legitimately hold — the
+#: account-level platforms above, plus the PlayStation console breakdown.
+#: Distinct from ALL/IMPLEMENTED, which describe sync-able *accounts*, not
+#: the finer per-game evidence those accounts (or a manual "I also own this
+#: on ___" entry) can produce. A game can genuinely be owned three separate
+#: ways — Steam digital, PS4 physical, PS4 digital — each its own source.
+SOURCE_PLATFORMS: Final[tuple[str, ...]] = ALL + PS_CONSOLES
+
+
+def is_valid_source(platform: str) -> bool:
+    return platform in SOURCE_PLATFORMS

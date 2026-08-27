@@ -13,6 +13,7 @@ import platforms
 from services import sync_state
 from models import User, UserGame, UserGameSource, Game
 from schemas import UserGameRead, UserGameUpdate, VALID_STATUSES
+from services import library_rollup
 from services.library_rollup import compute_auto_status
 
 router = APIRouter()
@@ -179,6 +180,53 @@ def update_source_format(
         db.query(UserGame)
         .options(joinedload(UserGame.game), joinedload(UserGame.sources))
         .filter(UserGame.id == user_game_id)
+        .first()
+    )
+    return ug
+
+
+@router.post("/game/{game_id}/sources", response_model=UserGameRead)
+def add_source(
+    game_id: int,
+    platform: str = Body(...),
+    format: str = Body("digital"),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Record an additional copy of a game already in the library — same game,
+    a different platform and/or format. A real, reported case: the same
+    title owned three separate ways at once (Steam digital, PS4 physical,
+    PS4 digital) — each is its own ownership record, and none of the
+    existing update paths can create a new one: update_user_game only
+    edits UserGame-level fields, and update_source_format above only flips
+    an *existing* source's format, it can't add one.
+
+    Idempotent by design, via library_rollup.upsert_source: calling this
+    again with a platform/format combination the game is already recorded
+    under updates that row in place rather than erroring or duplicating it.
+    """
+    if format not in ("digital", "physical"):
+        raise HTTPException(status_code=400, detail="format must be 'digital' or 'physical'")
+    if not platforms.is_valid_source(platform):
+        raise HTTPException(status_code=400, detail=f"Unrecognized platform: {platform!r}")
+
+    ug = (
+        db.query(UserGame)
+        .filter(UserGame.user_id == user.id, UserGame.game_id == game_id)
+        .first()
+    )
+    if ug is None:
+        raise HTTPException(status_code=404, detail="Game not in library")
+
+    library_rollup.upsert_source(db, ug, platform, format=format)
+    library_rollup.recompute(db, ug)
+    db.commit()
+
+    ug = (
+        db.query(UserGame)
+        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
+        .filter(UserGame.id == ug.id)
         .first()
     )
     return ug

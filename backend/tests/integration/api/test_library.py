@@ -438,6 +438,123 @@ class TestUpdateSourceFormat:
 
 
 @pytest.mark.asyncio
+class TestAddSource:
+    """
+    POST /api/library/game/{game_id}/sources — records an additional copy
+    of a game already in the library. A real reported case: the same title
+    owned three separate ways at once (Steam digital, PS4 physical, PS4
+    digital) — none of the existing update paths could create that third
+    record; update_source_format above only edits an existing one.
+    """
+
+    async def test_adds_a_new_platform_to_a_game_already_owned_elsewhere(self, client: AsyncClient, db):
+        from tests.conftest import make_user_game_source
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=570)
+        ug = make_user_game(db, user, game)
+        make_user_game_source(db, ug, platforms.STEAM)
+
+        response = await client.post(
+            f"/api/library/game/{game.id}/sources",
+            json={"platform": platforms.PS4, "format": "physical"},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        by_platform = {s["platform"]: s["format"] for s in data["sources"]}
+        assert by_platform == {"steam": "digital", "ps4": "physical"}
+
+    async def test_the_same_platform_can_be_added_twice_with_different_formats(self, client: AsyncClient, db):
+        """The exact real report this endpoint exists for: PS4 physical
+        *and* PS4 digital, both genuinely owned at once."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=None)
+        ug = make_user_game(db, user, game)
+
+        await client.post(
+            f"/api/library/game/{game.id}/sources",
+            json={"platform": platforms.PS4, "format": "physical"},
+        )
+        response = await client.post(
+            f"/api/library/game/{game.id}/sources",
+            json={"platform": platforms.PS4, "format": "digital"},
+        )
+
+        assert response.status_code == 200
+        formats = sorted(s["format"] for s in response.json()["sources"] if s["platform"] == "ps4")
+        assert formats == ["digital", "physical"]
+
+    async def test_defaults_to_digital_when_format_is_omitted(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=None)
+        make_user_game(db, user, game)
+
+        response = await client.post(
+            f"/api/library/game/{game.id}/sources",
+            json={"platform": platforms.PS5},
+        )
+
+        assert response.status_code == 200
+        source = next(s for s in response.json()["sources"] if s["platform"] == "ps5")
+        assert source["format"] == "digital"
+
+    async def test_calling_it_again_with_the_same_platform_and_format_is_a_no_op(self, client: AsyncClient, db):
+        """Idempotent by design — via upsert_source's find-or-create, not a
+        second row."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=None)
+        make_user_game(db, user, game)
+
+        await client.post(
+            f"/api/library/game/{game.id}/sources",
+            json={"platform": platforms.PS5, "format": "physical"},
+        )
+        response = await client.post(
+            f"/api/library/game/{game.id}/sources",
+            json={"platform": platforms.PS5, "format": "physical"},
+        )
+
+        assert response.status_code == 200
+        matching = [s for s in response.json()["sources"] if s["platform"] == "ps5"]
+        assert len(matching) == 1
+
+    async def test_rejects_an_invalid_format(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=None)
+        make_user_game(db, user, game)
+
+        response = await client.post(
+            f"/api/library/game/{game.id}/sources",
+            json={"platform": platforms.PS5, "format": "cartridge"},
+        )
+
+        assert response.status_code == 400
+
+    async def test_rejects_an_unrecognized_platform(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=None)
+        make_user_game(db, user, game)
+
+        response = await client.post(
+            f"/api/library/game/{game.id}/sources",
+            json={"platform": "nintendo_switch", "format": "physical"},
+        )
+
+        assert response.status_code == 400
+
+    async def test_game_not_in_library_returns_404(self, client: AsyncClient, db):
+        make_user(db)
+
+        response = await client.post(
+            "/api/library/game/999999/sources",
+            json={"platform": platforms.PS5, "format": "physical"},
+        )
+
+        assert response.status_code == 404
+
+
+@pytest.mark.asyncio
 class TestRecalculateStatuses:
     @pytest.mark.parametrize(
         (
