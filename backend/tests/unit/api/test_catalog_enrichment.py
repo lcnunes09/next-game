@@ -722,3 +722,93 @@ class TestRecheckIgdb:
         response = client.post(f"/api/catalog/recheck-igdb/{game.id}")
 
         assert response.status_code == 401
+
+
+class TestManualHltbMatch:
+    """
+    POST /api/catalog/manual-hltb-match/{game_id} — applies a
+    howlongtobeat.com/game/<id> link a human found themselves, for a game
+    the automatic search/scoring can't place safely (a genuine alternate
+    title, e.g. "Sword and Fairy 7" listed on HLTB as "Sword and Fairy:
+    Together Forever" — a real user report). Trusts the pasted link at
+    full confidence, skipping fetch_hltb_times()'s search and scoring.
+    """
+
+    def test_a_valid_link_matches_the_game(self, client, test_user, db_session):
+        from unittest.mock import MagicMock, AsyncMock
+
+        game = _make_game(
+            db_session, name="Sword and Fairy 7",
+            hltb_main=None, hltb_extra=None, hltb_completionist=None, hltb_enriched_at=None,
+        )
+
+        entry = MagicMock()
+        entry.main_story = 21.36
+        entry.main_extra = 28.34
+        entry.completionist = 35.96
+
+        mock_instance = MagicMock()
+        mock_instance.async_search_from_id = AsyncMock(return_value=entry)
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            response = client.post(
+                f"/api/catalog/manual-hltb-match/{game.id}",
+                json={"url": "https://howlongtobeat.com/game/99305"},
+                headers=_AUTH,
+            )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["game"]["hltb_main"] == 21.36
+        assert data["game"]["hltb_extra"] == 28.34
+        assert data["game"]["hltb_completionist"] == 35.96
+        mock_instance.async_search_from_id.assert_awaited_once_with("99305")
+
+    def test_an_invalid_url_returns_400(self, client, test_user, db_session):
+        game = _make_game(db_session)
+
+        response = client.post(
+            f"/api/catalog/manual-hltb-match/{game.id}",
+            json={"url": "https://store.steampowered.com/app/1332010"},
+            headers=_AUTH,
+        )
+
+        assert response.status_code == 400
+
+    def test_an_id_with_no_hltb_match_returns_400(self, client, test_user, db_session):
+        from unittest.mock import MagicMock, AsyncMock
+
+        game = _make_game(db_session)
+
+        mock_instance = MagicMock()
+        mock_instance.async_search_from_id = AsyncMock(return_value=None)
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            response = client.post(
+                f"/api/catalog/manual-hltb-match/{game.id}",
+                json={"url": "https://howlongtobeat.com/game/999999999"},
+                headers=_AUTH,
+            )
+
+        assert response.status_code == 400
+
+    def test_an_unknown_game_id_returns_404(self, client, test_user):
+        response = client.post(
+            "/api/catalog/manual-hltb-match/999999",
+            json={"url": "https://howlongtobeat.com/game/99305"},
+            headers=_AUTH,
+        )
+
+        assert response.status_code == 404
+
+    def test_requires_authentication(self, client, test_user, db_session):
+        game = _make_game(db_session)
+
+        response = client.post(
+            f"/api/catalog/manual-hltb-match/{game.id}",
+            json={"url": "https://howlongtobeat.com/game/99305"},
+        )
+
+        assert response.status_code == 401

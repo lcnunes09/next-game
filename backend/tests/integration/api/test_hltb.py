@@ -596,3 +596,100 @@ class TestEnrichGameHltb:
         assert matched is False
         assert game.hltb_listed_no_data is False
         assert game.hltb_enriched_at is not None
+
+
+@pytest.mark.asyncio
+class TestParseHltbId:
+    async def test_extracts_the_id_from_a_real_link(self):
+        from api.hltb import parse_hltb_id
+
+        assert parse_hltb_id("https://howlongtobeat.com/game/99305") == "99305"
+
+    async def test_extracts_the_id_when_a_slug_follows(self):
+        from api.hltb import parse_hltb_id
+
+        assert parse_hltb_id("https://howlongtobeat.com/game/99305/Sword-and-Fairy-7") == "99305"
+
+    async def test_returns_none_for_an_unrelated_url(self):
+        from api.hltb import parse_hltb_id
+
+        assert parse_hltb_id("https://store.steampowered.com/app/1332010") is None
+
+    async def test_returns_none_for_empty_input(self):
+        from api.hltb import parse_hltb_id
+
+        assert parse_hltb_id("") is None
+        assert parse_hltb_id(None) is None
+
+
+@pytest.mark.asyncio
+class TestApplyManualHltbMatch:
+    async def test_applies_the_linked_entry_at_full_confidence(self, db):
+        from unittest.mock import MagicMock
+        from api.hltb import apply_manual_hltb_match
+
+        game = make_game(db, name="Sword and Fairy 7", hltb_enriched_at=None)
+
+        entry = MagicMock()
+        entry.main_story = 21.36
+        entry.main_extra = 28.34
+        entry.completionist = 35.96
+
+        mock_instance = MagicMock()
+        mock_instance.async_search_from_id = AsyncMock(return_value=entry)
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            result = await apply_manual_hltb_match(game, db, "https://howlongtobeat.com/game/99305")
+
+        assert result.hltb_main == 21.36
+        assert result.hltb_extra == 28.34
+        assert result.hltb_completionist == 35.96
+        assert result.hltb_listed_no_data is False
+        assert result.hltb_enriched_at is not None
+        mock_instance.async_search_from_id.assert_awaited_once_with("99305")
+
+    async def test_raises_for_an_unrecognized_url(self, db):
+        from api.hltb import apply_manual_hltb_match, HltbUrlError
+
+        game = make_game(db, hltb_enriched_at=None)
+
+        with pytest.raises(HltbUrlError):
+            await apply_manual_hltb_match(game, db, "https://store.steampowered.com/app/1332010")
+
+    async def test_raises_when_the_id_resolves_to_nothing(self, db):
+        from unittest.mock import MagicMock
+        from api.hltb import apply_manual_hltb_match, HltbUrlError
+
+        game = make_game(db, hltb_enriched_at=None)
+
+        mock_instance = MagicMock()
+        mock_instance.async_search_from_id = AsyncMock(return_value=None)
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            with pytest.raises(HltbUrlError):
+                await apply_manual_hltb_match(game, db, "https://howlongtobeat.com/game/999999999")
+
+    async def test_marks_listed_no_data_when_the_linked_entry_has_zero_hours(self, db):
+        """The same rule fetch_hltb_times applies: a confident match with
+        nothing submitted yet is a distinct outcome from no match at all."""
+        from unittest.mock import MagicMock
+        from api.hltb import apply_manual_hltb_match
+
+        game = make_game(db, hltb_enriched_at=None)
+
+        entry = MagicMock()
+        entry.main_story = 0.0
+        entry.main_extra = 0.0
+        entry.completionist = 0.0
+
+        mock_instance = MagicMock()
+        mock_instance.async_search_from_id = AsyncMock(return_value=entry)
+        mock_cls = MagicMock(return_value=mock_instance)
+
+        with patch("howlongtobeatpy.HowLongToBeat", mock_cls):
+            result = await apply_manual_hltb_match(game, db, "https://howlongtobeat.com/game/12345")
+
+        assert result.hltb_main is None
+        assert result.hltb_listed_no_data is True

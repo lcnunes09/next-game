@@ -4,7 +4,7 @@ Catalog API endpoints - browse master game database.
 import logging
 import time
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, Query, BackgroundTasks
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, BackgroundTasks
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
@@ -372,6 +372,35 @@ async def recheck_hltb(
         "game_id": game_id,
         "game": GameRead.model_validate(game).model_dump(mode="json"),
     }
+
+
+@router.post("/manual-hltb-match/{game_id}")
+async def manual_hltb_match(
+    game_id: int,
+    url: str = Body(..., embed=True),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """
+    Apply a howlongtobeat.com/game/<id> link a human found themselves —
+    the escape hatch for a game the automatic search/scoring can't place
+    safely, most often a genuine alternate title HLTB uses (see
+    apply_manual_hltb_match's own docstring for the real case that
+    prompted this: "Sword and Fairy 7", listed on HLTB as "Sword and
+    Fairy: Together Forever").
+    """
+    game = db.query(Game).filter(Game.id == game_id).first()
+    if not game:
+        raise HTTPException(status_code=404, detail="Game not found")
+
+    from api.hltb import apply_manual_hltb_match, HltbUrlError
+    try:
+        game = await apply_manual_hltb_match(game, db, url)
+    except HltbUrlError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RateLimitTimeout:
+        raise HTTPException(status_code=503, detail="HowLongToBeat is busy right now — try again in a moment.")
+    return {"game": GameRead.model_validate(game).model_dump(mode="json")}
 
 
 @router.post("/recheck-igdb/{game_id}")

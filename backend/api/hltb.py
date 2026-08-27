@@ -192,10 +192,18 @@ async def fetch_hltb_times(
     )
     if not confident:
         return None
+    return _times_from_entry(best)
+
+
+def _times_from_entry(entry) -> dict:
+    """A howlongtobeatpy result -> our field names, dropping a submitted-
+    but-zero value the same as a missing one (0h isn't a real completion
+    time). Shared by the automatic search path above and the manual-match
+    path below, so both apply the exact same rule."""
     return {
-        "hltb_main": best.main_story if best.main_story and best.main_story > 0 else None,
-        "hltb_extra": best.main_extra if best.main_extra and best.main_extra > 0 else None,
-        "hltb_completionist": best.completionist if best.completionist and best.completionist > 0 else None,
+        "hltb_main": entry.main_story if entry.main_story and entry.main_story > 0 else None,
+        "hltb_extra": entry.main_extra if entry.main_extra and entry.main_extra > 0 else None,
+        "hltb_completionist": entry.completionist if entry.completionist and entry.completionist > 0 else None,
     }
 
 
@@ -227,6 +235,54 @@ async def enrich_game_hltb(
     game.hltb_enriched_at = datetime.now(timezone.utc)
     db.commit()
     return times is not None and any(times.values())
+
+
+class HltbUrlError(ValueError):
+    """A pasted URL wasn't a resolvable howlongtobeat.com/game/<id> link, or
+    the id doesn't resolve to a real HLTB entry."""
+
+
+_HLTB_ID_RE = re.compile(r"howlongtobeat\.com/game/(\d+)", re.IGNORECASE)
+
+
+def parse_hltb_id(url: str) -> Optional[str]:
+    match = _HLTB_ID_RE.search((url or "").strip())
+    return match.group(1) if match else None
+
+
+async def apply_manual_hltb_match(
+    game: Game, db: Session, url: str, *, lane: Lane = Lane.INTERACTIVE, timeout: float = 30.0
+) -> Game:
+    """
+    A human found the real HLTB page themselves — the fallback for a game
+    the automatic search/scoring can't place safely, most often a genuine
+    alternate title HLTB uses that shares no real text with the storefront
+    name. Confirmed live: "Sword and Fairy 7" is listed on HLTB as "Sword
+    and Fairy: Together Forever" — a search for "Sword and Fairy 7" does
+    surface it, but only at 0.667 similarity, below the confidence bar a
+    numbered sequel needs to accept safely ("Sword and Fairy 6"/"4"/"2" are
+    all separate, real games in the same series a looser bar would risk
+    matching instead — a wrong match is worse than no match). Skips
+    fetch_hltb_times()'s search and scoring entirely and trusts the pasted
+    link at full confidence, the same trust level apply_manual_igdb_match
+    gives a pasted IGDB link.
+    """
+    hltb_id = parse_hltb_id(url)
+    if not hltb_id:
+        raise HltbUrlError(f"That doesn't look like a howlongtobeat.com/game/... link: {url!r}")
+    await acquire_async(settings.redis_url, "hltb", lane=lane, timeout=timeout)
+    from howlongtobeatpy import HowLongToBeat
+    entry = await HowLongToBeat().async_search_from_id(hltb_id)
+    if not entry:
+        raise HltbUrlError(f"No HowLongToBeat game found for id {hltb_id!r}")
+    times = _times_from_entry(entry)
+    game.hltb_main = times.get("hltb_main")
+    game.hltb_extra = times.get("hltb_extra")
+    game.hltb_completionist = times.get("hltb_completionist")
+    game.hltb_listed_no_data = not any(times.values())
+    game.hltb_enriched_at = datetime.now(timezone.utc)
+    db.commit()
+    return game
 
 
 @router.post("/enrich/{steam_appid}")
