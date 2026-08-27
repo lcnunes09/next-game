@@ -22,6 +22,17 @@ describe("platformConfig", () => {
     // A new backend platform must render no badge rather than crash the card.
     expect(platformConfig("nintendo")).toBeUndefined()
   })
+
+  it("knows the specific PlayStation consoles PSN sync can report", () => {
+    // See backend platforms.py's PS_CONSOLES — real per-title evidence from
+    // PSNAWP's title_platform, distinct from the generic "playstation"
+    // fallback above.
+    expect(platformConfig("ps5")?.label).toBe("PS5")
+    expect(platformConfig("ps4")?.label).toBe("PS4")
+    expect(platformConfig("ps3")?.label).toBe("PS3")
+    expect(platformConfig("ps_vita")?.label).toBe("PS Vita")
+    expect(platformConfig("pspc")?.label).toBe("PS PC")
+  })
 })
 
 describe("platformsOf", () => {
@@ -53,6 +64,15 @@ describe("availablePlatforms", () => {
     const result = availablePlatforms([on("steam", "xbox")])
 
     expect(result.map((p) => p.value)).toEqual(["steam", "xbox"])
+  })
+
+  it("shows PS4 and PS5 as distinct filters for a cross-gen game owned on both", () => {
+    // A shared trophy list can report both console's activity for one
+    // title — this must read as two distinct, filterable platforms, not
+    // collapse into one generic "playstation" entry.
+    const result = availablePlatforms([on("ps4", "ps5")])
+
+    expect(result.map((p) => p.value)).toEqual(["ps5", "ps4"])
   })
 
   it("keeps a stable order regardless of what the library returns first", () => {

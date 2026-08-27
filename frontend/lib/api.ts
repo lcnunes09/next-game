@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game } from "@/types"
+import type { UserGame, Recommendation, LibraryStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
 
@@ -75,6 +75,40 @@ export function updateUserGame(
   return apiFetch<UserGame>(`/api/library/game/${gameId}`, {
     method: "PATCH",
     body: JSON.stringify(data),
+  })
+}
+
+export function updateSourceFormat(sourceId: number, format: "digital" | "physical"): Promise<UserGame> {
+  return apiFetch<UserGame>(`/api/library/sources/${sourceId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ format }),
+  })
+}
+
+export function addSource(gameId: number, platform: string, format: "digital" | "physical"): Promise<UserGame> {
+  return apiFetch<UserGame>(`/api/library/game/${gameId}/sources`, {
+    method: "POST",
+    body: JSON.stringify({ platform, format }),
+  })
+}
+
+export function removeSource(sourceId: number): Promise<UserGame> {
+  return apiFetch<UserGame>(`/api/library/sources/${sourceId}`, {
+    method: "DELETE",
+  })
+}
+
+export function setSourceCurrent(sourceId: number, current: boolean): Promise<UserGame> {
+  return apiFetch<UserGame>(`/api/library/sources/${sourceId}/current`, {
+    method: "PATCH",
+    body: JSON.stringify({ current }),
+  })
+}
+
+export function correctSourcePlatform(sourceId: number, platform: string): Promise<UserGame> {
+  return apiFetch<UserGame>(`/api/library/sources/${sourceId}/platform`, {
+    method: "PATCH",
+    body: JSON.stringify({ platform }),
   })
 }
 
@@ -479,6 +513,27 @@ export const manualHltbMatch = (gameId: number, url: string): Promise<{ game: Ga
   apiFetch(`/api/catalog/manual-hltb-match/${gameId}`, {
     method: "POST",
     body: JSON.stringify({ url }),
+  })
+
+/** Creates a catalog entry from a pasted Steam store link, for a game the
+ *  search box can't find at all. Idempotent — an appid already in the
+ *  catalog is returned as-is, not duplicated. */
+export const addCatalogGame = (steamUrl: string): Promise<Game> =>
+  apiFetch(`/api/catalog/games`, {
+    method: "POST",
+    body: JSON.stringify({ steam_url: steamUrl }),
+  })
+
+/** Live IGDB search for "add a game" — the primary path, ahead of pasting
+ *  a Steam link. Caller is responsible for debouncing; the backend enforces
+ *  a 2-character minimum but not a request rate. */
+export const searchIgdb = (query: string): Promise<IgdbSearchResult[]> =>
+  apiFetch(`/api/catalog/search-igdb?q=${encodeURIComponent(query)}`)
+
+export const addCatalogGameFromIgdb = (igdbId: number): Promise<Game> =>
+  apiFetch(`/api/catalog/games/from-igdb`, {
+    method: "POST",
+    body: JSON.stringify({ igdb_id: igdbId }),
   })
 
 // ── Profile & Reviews (Phase 1) ───────────────────────────────────────────────

@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
+import platforms
 from config import get_settings
 from services import psn_rate_limit
 from services.igdb_match import normalise
@@ -72,6 +73,15 @@ class PSNTitle:
     #: IGDB's cover is preferred when a match exists, this fills the gap when
     #: one doesn't.
     image_url: Optional[str] = None
+    #: Which specific console(s) this title's trophy data reports —
+    #: platforms.PS4/PS5/PS3/PS_VITA/PSPC, from PSNAWP's own title_platform
+    #: field. Real per-title evidence, not a guess: a cross-gen title with
+    #: one shared trophy list can legitimately carry both PS4 and PS5 at
+    #: once, so this can hold more than one value. Empty when trophy data
+    #: had nothing recognized (an unmatched title, or a PlatformType this
+    #: app doesn't know about yet) — the caller falls back to the generic
+    #: platforms.PLAYSTATION bucket in that case.
+    consoles: frozenset[str] = field(default_factory=frozenset)
 
     @property
     def completion_pct(self) -> Optional[float]:
@@ -214,7 +224,33 @@ def fetch_library(npsso: str, limit: Optional[int] = None) -> dict:
     return {"titles": titles}
 
 
+#: PSNAWP's own PlatformType.value strings -> our platform constants. Not
+#: every PlatformType maps to something this app tracks yet (UNKNOWN has no
+#: sensible mapping); an unrecognized value is simply dropped rather than
+#: raising, so a future PSNAWP release adding a new console doesn't break
+#: sync — it just falls back to the generic PLAYSTATION bucket for that
+#: title until this map is updated.
+_PSN_CONSOLE_MAP = {
+    "PS5": platforms.PS5,
+    "PS4": platforms.PS4,
+    "PS3": platforms.PS3,
+    "PSVITA": platforms.PS_VITA,
+    "PSPC": platforms.PSPC,
+}
+
+
+def _consoles_from_trophy_title(trophy_title) -> frozenset[str]:
+    raw = getattr(trophy_title, "title_platform", None) or ()
+    return frozenset(
+        _PSN_CONSOLE_MAP[value]
+        for p in raw
+        if (value := getattr(p, "value", p)) in _PSN_CONSOLE_MAP
+    )
+
+
 def _apply_trophies(title: PSNTitle, trophy_title) -> None:
+    title.consoles = _consoles_from_trophy_title(trophy_title)
+
     earned = getattr(trophy_title, "earned_trophies", None)
     defined = getattr(trophy_title, "defined_trophies", None)
     if earned is None or defined is None:

@@ -2,15 +2,18 @@
 
 import Image from "next/image"
 import { useState, useEffect } from "react"
-import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users } from "lucide-react"
+import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play, Wrench } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
-import { cn, formatPlaytime, formatHltb, formatRating, genreColors } from "@/lib/utils"
+import { InfoTooltip } from "@/components/InfoTooltip"
+import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreColors } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
-import type { UserGame, GameStatus } from "@/types"
-import { updateUserGame, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
+import { ADDABLE_PLATFORM_CONFIG, PS_CONSOLE_CONFIG, platformConfig } from "@/lib/platforms"
+import type { UserGame, UserGameSource, GameStatus } from "@/types"
+import { updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
 import { toast } from "sonner"
 
 interface GameDetailModalProps {
@@ -23,7 +26,17 @@ interface GameDetailModalProps {
 
 export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, onUpdate }: GameDetailModalProps) {
   const [game, setGame] = useState(userGame?.game || gameOnly)
+  // isLibraryGame: a userGame object exists at all — true for a real
+  // library entry AND for a catalog row the user doesn't own yet (the
+  // catalog page always passes one, with in_library: false), since both
+  // need the Ownership section to add a copy.
+  // inLibrary: the game is genuinely owned — false only for an explicit
+  // in_library: false (a catalog row not yet owned, or a game just
+  // created via "add a game" before its first source is recorded).
+  // undefined means the normal /api/library route, which never returns
+  // an unowned row at all, so it's always genuinely owned there.
   const isLibraryGame = !!userGame
+  const inLibrary = isLibraryGame && userGame.in_library !== false
   
   const [saving, setSaving] = useState(false)
   const [recheckingHltb, setRecheckingHltb] = useState(false)
@@ -35,6 +48,17 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const [statusLocked, setStatusLocked] = useState(userGame?.status_locked ?? false)
   const [localRating, setLocalRating] = useState(userGame?.personal_rating ?? 0)
   const [localFavorite, setLocalFavorite] = useState(userGame?.is_favorite ?? false)
+  const [localSources, setLocalSources] = useState<UserGameSource[]>(userGame?.sources ?? [])
+  const [togglingSourceId, setTogglingSourceId] = useState<number | null>(null)
+  const [removingSourceId, setRemovingSourceId] = useState<number | null>(null)
+  const [pendingRemoval, setPendingRemoval] = useState<UserGameSource | null>(null)
+  const [settingCurrentId, setSettingCurrentId] = useState<number | null>(null)
+  const [fixingPlatformFor, setFixingPlatformFor] = useState<number | null>(null)
+  const [correctingPlatformId, setCorrectingPlatformId] = useState<number | null>(null)
+  const [showAddSource, setShowAddSource] = useState(false)
+  const [addSourcePlatform, setAddSourcePlatform] = useState<string>(ADDABLE_PLATFORM_CONFIG[0].value)
+  const [addSourceFormat, setAddSourceFormat] = useState<"digital" | "physical">("physical")
+  const [submittingAddSource, setSubmittingAddSource] = useState(false)
   const [hoverRating, setHoverRating] = useState(0)
   const [, setShowRarityInfo] = useState(false)
 
@@ -64,6 +88,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       setStatusLocked(userGame.status_locked)
       setLocalRating(userGame.personal_rating ?? 0)
       setLocalFavorite(userGame.is_favorite)
+      setLocalSources(userGame.sources ?? [])
       setHoverRating(0)
       setShowRarityInfo(false)
       setGame(userGame.game)
@@ -138,6 +163,23 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     userGame && userGame.achievement_count > 0
       ? Math.round((userGame.achievement_unlocked / userGame.achievement_count) * 100)
       : 0
+
+  // Which pill to mark "playing here". A user-set is_current always wins —
+  // it exists specifically because a manually recorded copy has no
+  // last_played at all (nothing synced it), so auto-detection alone could
+  // never mark a physical-only game as being played. Falling back to
+  // whichever source has the most recent last_played only applies when
+  // nothing has been manually set. ISO date strings compare correctly as
+  // plain strings as long as they're all the same (naive UTC) format,
+  // which the backend guarantees, so no Date parsing is needed to find
+  // the max.
+  const manualCurrentId = localSources.find((s) => s.is_current)?.id ?? null
+  const autoRecentId = localSources.reduce<{ id: number; last: string } | null>((acc, s) => {
+    if (!s.last_played) return acc
+    if (!acc || s.last_played > acc.last) return { id: s.id, last: s.last_played }
+    return acc
+  }, null)?.id ?? null
+  const currentSourceId = manualCurrentId ?? autoRecentId
 
   // Derived from the game's own state, not a one-off request result — this
   // shows correctly whether HowLongToBeat was just checked this session or
@@ -283,6 +325,119 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     }
   }
 
+  // Corrects whether one ownership record is digital or physical — the one
+  // fact no sync provider can report on its own (see the backend
+  // UserGameSource.format docstring). Per-source, not per-game: a title can
+  // be owned on the same platform both ways, or physically on one console
+  // and digitally on another.
+  async function handleToggleFormat(source: UserGameSource) {
+    if (togglingSourceId !== null) return
+    const nextFormat = source.format === "physical" ? "digital" : "physical"
+    setTogglingSourceId(source.id)
+    try {
+      const updated = await updateSourceFormat(source.id, nextFormat)
+      setLocalSources(updated.sources ?? [])
+      onUpdate?.(updated)
+    } catch {
+      const label = platformConfig(source.platform)?.label ?? source.platform
+      toast.error(`Couldn't update ${label} ownership`)
+    } finally {
+      setTogglingSourceId(null)
+    }
+  }
+
+  // Records an additional copy of this game — the escape hatch for owning
+  // it more than one way at once (Steam digital, and separately PS4
+  // physical and PS4 digital, say). The toggle above can only flip an
+  // *existing* source's format; it can't create the third record.
+  async function handleAddSource() {
+    if (submittingAddSource || !game) return
+    setSubmittingAddSource(true)
+    try {
+      const updated = await addSource(game.id, addSourcePlatform, addSourceFormat)
+      setLocalSources(updated.sources ?? [])
+      onUpdate?.(updated)
+      toast.success(`Added ${platformConfig(addSourcePlatform)?.label ?? addSourcePlatform} (${addSourceFormat}) to "${game.name}"`)
+      setShowAddSource(false)
+    } catch {
+      toast.error("Couldn't add that copy")
+    } finally {
+      setSubmittingAddSource(false)
+    }
+  }
+
+  // Drops one ownership record entirely — distinct from the toggle above,
+  // which only flips an *existing* source's format and fails with a
+  // collision error if the target format already exists as its own
+  // source (the real case that surfaced this: no way to say "I no longer
+  // have the physical copy" once the digital one was also on record).
+  // The actual removal happens in confirmRemoveSource, via the in-app
+  // ConfirmDialog below — this just opens it.
+  function handleRemoveSource(source: UserGameSource) {
+    if (removingSourceId !== null) return
+    setPendingRemoval(source)
+  }
+
+  async function confirmRemoveSource() {
+    const source = pendingRemoval
+    if (!source || !game) return
+    const label = platformConfig(source.platform)?.label ?? source.platform
+    const formatLabel = source.format === "physical" ? "Physical" : "Digital"
+    setRemovingSourceId(source.id)
+    try {
+      const updated = await removeSource(source.id)
+      setLocalSources(updated.sources ?? [])
+      onUpdate?.(updated)
+      toast.success(`Removed ${label} · ${formatLabel}`)
+    } catch {
+      toast.error(`Couldn't remove ${label} · ${formatLabel}`)
+    } finally {
+      setRemovingSourceId(null)
+    }
+  }
+
+  // Sets (or clears) the user-facing "playing here" marker on one source —
+  // see currentSourceId's own comment for why this can't be inferred alone.
+  // Clicking the marker on the already-current pill clears it, reverting
+  // to auto-detection from last_played; clicking a different pill's marker
+  // moves it there instead (the backend clears every sibling first).
+  async function handleSetCurrent(source: UserGameSource) {
+    if (settingCurrentId !== null) return
+    const label = platformConfig(source.platform)?.label ?? source.platform
+    const nextCurrent = !source.is_current
+    setSettingCurrentId(source.id)
+    try {
+      const updated = await setSourceCurrent(source.id, nextCurrent)
+      setLocalSources(updated.sources ?? [])
+      onUpdate?.(updated)
+    } catch {
+      toast.error(`Couldn't update ${label}`)
+    } finally {
+      setSettingCurrentId(null)
+    }
+  }
+
+  // Corrects a source stuck on the generic "playstation" bucket (a real
+  // sync can still land there when trophy data had nothing console-
+  // specific) to whichever console the user actually owns it on. Updates
+  // the existing source in place — unlike remove-then-add-copy, this
+  // can't lose whatever playtime/trophies already synced onto it.
+  async function handleCorrectPlatform(source: UserGameSource, platform: string) {
+    if (correctingPlatformId !== null || !platform) return
+    setCorrectingPlatformId(source.id)
+    try {
+      const updated = await correctSourcePlatform(source.id, platform)
+      setLocalSources(updated.sources ?? [])
+      onUpdate?.(updated)
+      toast.success(`Set to ${platformConfig(platform)?.label ?? platform}`)
+      setFixingPlatformFor(null)
+    } catch {
+      toast.error("Couldn't update the console")
+    } finally {
+      setCorrectingPlatformId(null)
+    }
+  }
+
   async function toggleHidden() {
     if (!userGame || !game) return
     setSaving(true)
@@ -300,6 +455,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   }
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl">
         {/*
@@ -361,7 +517,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
 
           {/* Stats */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
-            {isLibraryGame && userGame && (
+            {inLibrary && userGame && (
               <StatBox icon={Clock} label="Played" value={formatPlaytime(userGame.playtime_minutes)} />
             )}
             {/* An MMO or co-op-only game has no "Main Story" at all on HLTB
@@ -455,7 +611,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
           )}
 
           {/* Achievements - Library only */}
-          {isLibraryGame && userGame && userGame.achievement_count > 0 && (
+          {inLibrary && userGame && userGame.achievement_count > 0 && (
             <div className="mb-4 rounded-lg bg-bg-elevated p-3">
               <div className="flex items-center justify-between mb-2 text-sm">
                 <span className="flex items-center gap-1.5 text-text-secondary">
@@ -468,6 +624,212 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                 </span>
               </div>
               <Progress value={achievementPct} color={achievementPct === 100 ? "green" : "purple"} aria-label={`Achievement completion: ${achievementPct}%`} />
+            </div>
+          )}
+
+          {/* Ownership — Library only. One pill per platform this entry is
+              owned on; click the label to correct digital/physical, since no
+              sync provider can report that on its own; the × drops a copy
+              that no longer applies. "+ Add" records a genuinely separate
+              copy — the same title can be owned three ways at once (Steam
+              digital, PS4 physical, PS4 digital), each its own pill, not
+              something the toggle alone can create. The most recently
+              played source is marked "playing here" and the info icon
+              breaks the combined totals above down by source, since those
+              are a sum across every pill here, not just one. */}
+          {isLibraryGame && (
+            <div className="mb-4">
+              {!inLibrary && (
+                <p className="mb-1.5 text-xs text-text-muted">
+                  Not in your library yet — add a copy below to start tracking it.
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {localSources.map((source) => {
+                  const isPhysical = source.format === "physical"
+                  const label = platformConfig(source.platform)?.label ?? source.platform
+                  const isCurrent = source.id === currentSourceId
+                  const isGenericPlaystation = source.platform === "playstation"
+                  const busy =
+                    togglingSourceId === source.id ||
+                    removingSourceId === source.id ||
+                    settingCurrentId === source.id ||
+                    correctingPlatformId === source.id
+                  return (
+                    <div key={source.id} className="contents">
+                    <div
+                      className={cn(
+                        "flex items-center gap-1 rounded-full border py-1 pl-2.5 pr-1 text-xs transition-colors",
+                        // "Playing here" is the highlight that matters — digital
+                        // vs physical is real information but shouldn't compete
+                        // for attention, so it's a muted text tint on the word
+                        // itself (below) rather than a colored pill background.
+                        // Confirmed live as confusing the other way around: a
+                        // physical-only copy always looked "highlighted" even
+                        // when it wasn't the one being played.
+                        isCurrent
+                          ? "bg-purple-500/20 text-purple-100 border-purple-500/50"
+                          : "bg-bg-elevated text-text-secondary border-bg-border"
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleToggleFormat(source)}
+                        disabled={busy}
+                        title={`Mark ${label} as ${isPhysical ? "digital" : "physical"}`}
+                        className="hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {label} ·{" "}
+                        <span className={isPhysical && !isCurrent ? "text-amber-400" : undefined}>
+                          {isPhysical ? "Physical" : "Digital"}
+                        </span>
+                        {isCurrent && <span className="ml-1 font-semibold"> · playing here</span>}
+                      </button>
+                      {/* Generic "playstation" is PSN sync's own fallback
+                          when a title's trophy data had nothing console-
+                          specific (see backend platforms.py's PS_CONSOLES
+                          docstring) — a real report, not a hypothetical:
+                          a synced source with real playtime/trophies
+                          landed here and had no way to be corrected to a
+                          specific console without losing that data. */}
+                      {isGenericPlaystation && (
+                        <button
+                          type="button"
+                          onClick={() => setFixingPlatformFor(fixingPlatformFor === source.id ? null : source.id)}
+                          disabled={busy}
+                          aria-label={`Set which PlayStation console ${game.name} is on`}
+                          title="Which console is this on?"
+                          className="rounded-full p-0.5 text-text-muted hover:bg-purple-500/20 hover:text-purple-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <Wrench className="h-3 w-3" />
+                        </button>
+                      )}
+                      {/* Unlike the remove control and the breakdown info
+                          icon below, this isn't gated on having 2+ sources:
+                          a single manually recorded copy has no
+                          last_played either, so it's just as unable to be
+                          auto-detected as "playing here" as any one pill
+                          in a multi-source game — a real report (a
+                          physical-only PS5 copy, one source total). */}
+                      <button
+                        type="button"
+                        onClick={() => handleSetCurrent(source)}
+                        disabled={busy}
+                        aria-pressed={isCurrent}
+                        aria-label={isCurrent ? `Stop marking ${label} as playing here` : `Mark ${label} as playing here`}
+                        title={isCurrent ? "Playing here — click to unset" : "Mark as playing here"}
+                        className={cn(
+                          "rounded-full p-0.5 disabled:opacity-50 disabled:cursor-not-allowed",
+                          isCurrent ? "text-purple-100" : "text-text-muted hover:bg-purple-500/20 hover:text-purple-400"
+                        )}
+                      >
+                        <Play className="h-3 w-3" fill={isCurrent ? "currentColor" : "none"} />
+                      </button>
+                      {localSources.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveSource(source)}
+                          disabled={busy}
+                          aria-label={`Remove ${label} ${isPhysical ? "physical" : "digital"} copy`}
+                          className="rounded-full p-0.5 text-text-muted hover:bg-red-500/20 hover:text-red-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                    {isGenericPlaystation && fixingPlatformFor === source.id && (
+                      <select
+                        autoFocus
+                        disabled={busy}
+                        defaultValue=""
+                        onChange={(e) => handleCorrectPlatform(source, e.target.value)}
+                        aria-label="Which console?"
+                        className="rounded-full border border-purple-500/40 bg-bg-elevated px-2 py-1 text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-purple-500 disabled:opacity-50"
+                      >
+                        <option value="" disabled>Which console?</option>
+                        {PS_CONSOLE_CONFIG.map((p) => (
+                          <option key={p.value} value={p.value}>{p.label}</option>
+                        ))}
+                      </select>
+                    )}
+                    </div>
+                  )
+                })}
+                {!showAddSource && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddSource(true)}
+                    className="rounded-full border border-dashed border-bg-border px-2.5 py-1 text-xs text-text-muted hover:border-purple-500/40 hover:text-text-secondary"
+                  >
+                    + Add another copy
+                  </button>
+                )}
+                {localSources.length > 1 && (
+                  <InfoTooltip ariaLabel="Where these totals come from">
+                    <p className="mb-1.5 font-medium text-text-primary">
+                      Combined from {localSources.length} sources
+                    </p>
+                    <div className="space-y-1">
+                      {localSources.map((s) => {
+                        const label = platformConfig(s.platform)?.label ?? s.platform
+                        const formatLabel = s.format === "physical" ? "Physical" : "Digital"
+                        return (
+                          <div key={s.id}>
+                            <div className="flex items-center justify-between gap-3">
+                              <span>
+                                {label} · {formatLabel}
+                                {s.id === currentSourceId && <span className="text-purple-400"> — playing here</span>}
+                              </span>
+                              <span className="shrink-0 text-text-muted">
+                                {s.playtime_minutes != null ? formatPlaytime(s.playtime_minutes) : "no data"}
+                              </span>
+                            </div>
+                            {s.last_played && (
+                              <p className="text-[11px] text-text-muted">Last played {formatLocalDate(s.last_played)}</p>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </InfoTooltip>
+                )}
+              </div>
+              {showAddSource && (
+                <div className="mt-2 flex items-center gap-1.5">
+                  <select
+                    value={addSourcePlatform}
+                    onChange={(e) => setAddSourcePlatform(e.target.value)}
+                    className="rounded border border-bg-border bg-bg-elevated px-2 py-1 text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-purple-500"
+                  >
+                    {ADDABLE_PLATFORM_CONFIG.map((p) => (
+                      <option key={p.value} value={p.value}>{p.label}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={addSourceFormat}
+                    onChange={(e) => setAddSourceFormat(e.target.value as "digital" | "physical")}
+                    className="rounded border border-bg-border bg-bg-elevated px-2 py-1 text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-purple-500"
+                  >
+                    <option value="physical">Physical</option>
+                    <option value="digital">Digital</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleAddSource}
+                    disabled={submittingAddSource}
+                    className="shrink-0 text-xs text-purple-400 hover:text-purple-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {submittingAddSource ? "Adding…" : "Add"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddSource(false)}
+                    className="shrink-0 text-xs text-text-muted hover:text-text-secondary"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -570,8 +932,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             )}
           </div>
 
-          {/* Status selector - Library only */}
-          {isLibraryGame && (
+          {/* Status selector - owned games only */}
+          {inLibrary && (
             <div className="mb-4">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs text-text-muted font-medium uppercase tracking-wide">Status</span>
@@ -614,8 +976,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             </div>
           )}
 
-          {/* Rating + actions - Library only */}
-          {isLibraryGame && (
+          {/* Rating + actions - owned games only */}
+          {inLibrary && (
             <div className="flex items-center gap-2 border-t border-bg-border pt-4">
             {/* Star rating — highlights full sequence up to hovered/selected position */}
             <div
@@ -674,6 +1036,22 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
         </div>
       </DialogContent>
     </Dialog>
+    <ConfirmDialog
+      open={pendingRemoval !== null}
+      onOpenChange={(next) => {
+        if (!next) setPendingRemoval(null)
+      }}
+      title="Remove this copy?"
+      description={
+        pendingRemoval
+          ? `Remove ${platformConfig(pendingRemoval.platform)?.label ?? pendingRemoval.platform} · ${pendingRemoval.format === "physical" ? "Physical" : "Digital"} from "${game.name}"? This can't be undone.`
+          : ""
+      }
+      confirmLabel="Remove"
+      destructive
+      onConfirm={confirmRemoveSource}
+    />
+    </>
   )
 }
 

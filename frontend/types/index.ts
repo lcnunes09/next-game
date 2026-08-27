@@ -29,6 +29,15 @@ export interface Game {
   steam_tags: string[] | null
 }
 
+/** One live IGDB search hit — not yet a catalog Game, just a pick candidate. */
+export interface IgdbSearchResult {
+  igdb_id: number
+  name: string
+  cover_image: string | null
+  /** Null for an unreleased/unannounced title — IGDB carries those same as released games. */
+  release_year: number | null
+}
+
 export type GameStatus = "backlog" | "playing" | "played" | "paused" | "abandoned" | "catalog"
 export type SortBy = "playtime" | "name" | "rating" | "last_played"
 
@@ -48,9 +57,29 @@ export interface UserGame {
   last_played: string | null
   /** Catalog rows only: the game is already in this user's library. */
   in_library?: boolean
+  /** Catalog rows only: on the wishlist — independent of in_library, since
+   *  a game can be both owned and wishlisted at once. */
+  is_wishlisted?: boolean
   /** Platforms this entry has evidence from. Absent on routes that omit it. */
   platforms?: string[]
+  /** One row per platform this entry is owned on, each with its own digital/physical format — a game can be owned on the same platform both ways. Absent on routes that omit it. */
+  sources?: UserGameSource[]
   game: Game
+}
+
+export interface UserGameSource {
+  id: number
+  platform: string
+  /** "digital" | "physical" */
+  format: string
+  /** Per-source evidence — null/absent for a manually added copy that's never synced. */
+  playtime_minutes?: number | null
+  achievements_unlocked?: number | null
+  achievements_total?: number | null
+  last_played?: string | null
+  /** A user-set override for "the one I'm playing" — takes priority over
+   *  guessing it from last_played, which a manually added copy never has. */
+  is_current?: boolean
 }
 
 export interface Recommendation {

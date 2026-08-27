@@ -150,6 +150,44 @@ def resolve_steam_appid_by_name(
         return None
 
 
+def fetch_steam_appdetails(
+    appid: int, *, lane: Lane = Lane.INTERACTIVE, timeout: float = 30.0
+) -> Optional[dict]:
+    """
+    Look up a Steam app's own name/header image by id, regardless of
+    whether the current user owns it — needed for a game identified by a
+    pasted store.steampowered.com link but owned on a different platform
+    (a PS5-only title, say), where Steam's owned-games API has nothing to
+    offer at all.
+
+    Returns None for a delisted/invalid/regionally-unavailable appid
+    (Steam's own `success: false` on that id) as well as on any network
+    failure — both read the same to a caller deciding whether to create a
+    catalog entry, so there is no need to distinguish them here.
+    """
+    try:
+        acquire(settings.redis_url, "steam_store", lane=lane, timeout=timeout)
+        response = httpx.get(
+            "https://store.steampowered.com/api/appdetails",
+            params={"appids": appid, "cc": "us", "l": "en"},
+            timeout=10.0,
+        )
+        response.raise_for_status()
+        entry = response.json().get(str(appid)) or {}
+        if not entry.get("success"):
+            return None
+        data = entry.get("data") or {}
+        name = data.get("name")
+        if not name:
+            return None
+        return {"name": name, "header_image": data.get("header_image")}
+    except RateLimitTimeout:
+        raise
+    except Exception as e:
+        logger.warning("Steam appdetails lookup failed for appid=%s: %s", appid, e)
+        return None
+
+
 def calculate_popularity_score(review_count: Optional[int]) -> Optional[float]:
     """
     Normalize review count into a 0-1 popularity score.

@@ -266,6 +266,44 @@ class TestGeneralisedSyncStatus:
 
         assert response.json()["status"] != "syncing"
 
+    async def test_playstation_game_count_includes_console_specific_sources(self, client: AsyncClient, db):
+        """
+        Regression test: PSN sync now writes a specific console (ps4/ps5/...)
+        per title, not the generic PLAYSTATION bucket this route is called
+        with — an exact-match filter would undercount every PlayStation
+        library the moment its games sync with real console data.
+        """
+        from tests.conftest import make_game, make_user_game, make_user_game_source
+
+        user = make_user(db)
+        sync_state.ensure_account(db, user, platforms.PLAYSTATION, "id-1")
+        ps5_game = make_user_game(db, user, make_game(db, steam_appid=None, name="A PS5 Game"))
+        make_user_game_source(db, ps5_game, platforms.PS5)
+        ps4_game = make_user_game(db, user, make_game(db, steam_appid=None, name="A PS4 Game"))
+        make_user_game_source(db, ps4_game, platforms.PS4)
+        generic_game = make_user_game(db, user, make_game(db, steam_appid=None, name="Not Yet Resynced"))
+        make_user_game_source(db, generic_game, platforms.PLAYSTATION)
+        db.commit()
+
+        response = await client.get(f"/api/platforms/{platforms.PLAYSTATION}/sync-status")
+
+        assert response.json()["game_count"] == 3
+
+    async def test_xbox_game_count_is_unaffected_by_the_playstation_console_family(self, client: AsyncClient, db):
+        """The console-family widening is PlayStation-specific — Xbox has no
+        equivalent split and must keep counting by exact platform match."""
+        from tests.conftest import make_game, make_user_game, make_user_game_source
+
+        user = make_user(db)
+        sync_state.ensure_account(db, user, platforms.XBOX, "id-1")
+        xbox_game = make_user_game(db, user, make_game(db, steam_appid=None, name="An Xbox Game"))
+        make_user_game_source(db, xbox_game, platforms.XBOX)
+        db.commit()
+
+        response = await client.get(f"/api/platforms/{platforms.XBOX}/sync-status")
+
+        assert response.json()["game_count"] == 1
+
 
 @pytest.mark.asyncio
 class TestGeneralisedSyncTrigger:

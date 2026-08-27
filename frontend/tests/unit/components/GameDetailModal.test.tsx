@@ -39,6 +39,11 @@ vi.mock("@/lib/api", () => ({
   recheckHltb: vi.fn(),
   recheckIgdb: vi.fn(),
   manualHltbMatch: vi.fn(),
+  updateSourceFormat: vi.fn(),
+  addSource: vi.fn(),
+  removeSource: vi.fn(),
+  setSourceCurrent: vi.fn(),
+  correctSourcePlatform: vi.fn(),
 }))
 
 function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
@@ -1106,6 +1111,694 @@ describe("GameDetailModal", () => {
       await waitFor(() => {
         expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't recheck"))
       })
+    })
+  })
+
+  describe("Ownership format toggle", () => {
+    // No sync provider can report digital vs physical on its own — this is
+    // a manual correction, available for any owned game on any platform.
+    it("shows a pill per source with its platform and format", () => {
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "ps5", format: "digital" },
+          { id: 12, platform: "steam", format: "digital" },
+        ],
+      }))
+
+      expect(screen.getByRole("button", { name: "PS5 · Digital" })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Steam · Digital" })).toBeInTheDocument()
+    })
+
+    it("does not show the ownership row for a catalog-only game", () => {
+      // gameOnly-mode games have no userGame/sources at all.
+      const onOpenChange = vi.fn()
+      render(
+        <GameDetailModal
+          game={makeUserGame().game}
+          open={true}
+          onOpenChange={onOpenChange}
+        />
+      )
+
+      expect(screen.queryByText(/Digital/i)).not.toBeInTheDocument()
+      expect(screen.queryByText(/Physical/i)).not.toBeInTheDocument()
+    })
+
+    it("clicking a digital pill marks it physical", async () => {
+      const { updateSourceFormat } = await import("@/lib/api")
+      ;(updateSourceFormat as ReturnType<typeof vi.fn>).mockResolvedValue({
+        ...makeUserGame(),
+        sources: [{ id: 11, platform: "ps5", format: "physical" }],
+      })
+
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "ps5", format: "digital" }] }))
+      await userEvent.click(screen.getByRole("button", { name: /PS5.*Digital/i }))
+
+      expect(updateSourceFormat).toHaveBeenCalledWith(11, "physical")
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: /PS5.*Physical/i })).toBeInTheDocument()
+      })
+    })
+
+    it("clicking a physical pill marks it digital", async () => {
+      const { updateSourceFormat } = await import("@/lib/api")
+      ;(updateSourceFormat as ReturnType<typeof vi.fn>).mockResolvedValue({
+        ...makeUserGame(),
+        sources: [{ id: 11, platform: "ps4", format: "digital" }],
+      })
+
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "ps4", format: "physical" }] }))
+      await userEvent.click(screen.getByRole("button", { name: /PS4.*Physical/i }))
+
+      expect(updateSourceFormat).toHaveBeenCalledWith(11, "digital")
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: /PS4.*Digital/i })).toBeInTheDocument()
+      })
+    })
+
+    it("propagates the update to the parent's list via onUpdate", async () => {
+      const { updateSourceFormat } = await import("@/lib/api")
+      const updated = { ...makeUserGame(), sources: [{ id: 11, platform: "ps5", format: "physical" }] }
+      ;(updateSourceFormat as ReturnType<typeof vi.fn>).mockResolvedValue(updated)
+
+      const { onUpdate } = renderModal(makeUserGame({ sources: [{ id: 11, platform: "ps5", format: "digital" }] }))
+      await userEvent.click(screen.getByRole("button", { name: /PS5.*Digital/i }))
+
+      await waitFor(() => {
+        expect(onUpdate).toHaveBeenCalledWith(updated)
+      })
+    })
+
+    it("shows an error toast when the update fails", async () => {
+      const { updateSourceFormat } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(updateSourceFormat as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("conflict"))
+
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "ps5", format: "digital" }] }))
+      await userEvent.click(screen.getByRole("button", { name: /PS5.*Digital/i }))
+
+      await waitFor(() => {
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("PS5"))
+      })
+      // The pill stays in its original state — the failed request must not
+      // have been applied optimistically.
+      expect(screen.getByRole("button", { name: /PS5.*Digital/i })).toBeInTheDocument()
+    })
+  })
+
+  describe("Add another copy", () => {
+    // Regression coverage for a real report: the same title genuinely
+    // owned three separate ways at once (Steam digital, PS4 physical, PS4
+    // digital) — the format toggle alone can only flip an existing pill,
+    // it can't create a new one.
+    it("shows an Add another copy button for a library game", () => {
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "steam", format: "digital" }] }))
+
+      expect(screen.getByRole("button", { name: /add another copy/i })).toBeInTheDocument()
+    })
+
+    it("does not show it for a catalog-only game", () => {
+      render(
+        <GameDetailModal
+          game={makeUserGame().game}
+          open={true}
+          onOpenChange={vi.fn()}
+        />
+      )
+
+      expect(screen.queryByRole("button", { name: /add another copy/i })).not.toBeInTheDocument()
+    })
+
+    it("reveals a platform/format form when clicked", async () => {
+      renderModal(makeUserGame({ sources: [] }))
+
+      await userEvent.click(screen.getByRole("button", { name: /add another copy/i }))
+
+      expect(screen.getByRole("button", { name: /^add$/i })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /cancel/i })).toBeInTheDocument()
+    })
+
+    it("does not offer generic PlayStation as a platform to add — only specific consoles", async () => {
+      // Regression coverage: picking generic "PlayStation" here is what
+      // produced a confusing "PlayStation · Physical" pill sitting
+      // alongside "PS5 · Physical" — the console breakdown exists
+      // precisely so a manual entry never has to fall back to the vague
+      // account-level bucket.
+      renderModal(makeUserGame({ sources: [] }))
+
+      await userEvent.click(screen.getByRole("button", { name: /add another copy/i }))
+
+      const options = screen.getAllByRole("option").map((o) => o.textContent)
+      expect(options).not.toContain("PlayStation")
+      expect(options).toEqual(expect.arrayContaining(["PS5", "PS4", "PS3", "PS2", "PS1"]))
+    })
+
+    it("cancel hides the form without submitting anything", async () => {
+      const { addSource } = await import("@/lib/api")
+      renderModal(makeUserGame({ sources: [] }))
+
+      await userEvent.click(screen.getByRole("button", { name: /add another copy/i }))
+      await userEvent.click(screen.getByRole("button", { name: /cancel/i }))
+
+      expect(screen.queryByRole("button", { name: /^add$/i })).not.toBeInTheDocument()
+      expect(addSource).not.toHaveBeenCalled()
+    })
+
+    it("submitting calls addSource with the game id, chosen platform and format", async () => {
+      const { addSource } = await import("@/lib/api")
+      const ug = makeUserGame({ sources: [] })
+      ;(addSource as ReturnType<typeof vi.fn>).mockResolvedValue({
+        ...ug,
+        sources: [{ id: 21, platform: "ps4", format: "physical" }],
+      })
+
+      renderModal(ug)
+      await userEvent.click(screen.getByRole("button", { name: /add another copy/i }))
+      await userEvent.selectOptions(screen.getByDisplayValue("Steam"), "ps4")
+      await userEvent.click(screen.getByRole("button", { name: /^add$/i }))
+
+      await waitFor(() => {
+        expect(addSource).toHaveBeenCalledWith(1, "ps4", "physical")
+      })
+    })
+
+    it("adds a new pill and closes the form on success", async () => {
+      const { addSource } = await import("@/lib/api")
+      const ug = makeUserGame({ sources: [{ id: 11, platform: "steam", format: "digital" }] })
+      ;(addSource as ReturnType<typeof vi.fn>).mockResolvedValue({
+        ...ug,
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 22, platform: "ps4", format: "physical" },
+        ],
+      })
+
+      renderModal(ug)
+      await userEvent.click(screen.getByRole("button", { name: /add another copy/i }))
+      await userEvent.click(screen.getByRole("button", { name: /^add$/i }))
+
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "PS4 · Physical" })).toBeInTheDocument()
+        expect(screen.getByRole("button", { name: "Steam · Digital" })).toBeInTheDocument()
+        expect(screen.queryByRole("button", { name: /^add$/i })).not.toBeInTheDocument()
+      })
+    })
+
+    it("propagates the update to the parent's list via onUpdate", async () => {
+      const { addSource } = await import("@/lib/api")
+      const ug = makeUserGame({ sources: [] })
+      const updated = { ...ug, sources: [{ id: 22, platform: "ps5", format: "digital" }] }
+      ;(addSource as ReturnType<typeof vi.fn>).mockResolvedValue(updated)
+
+      const { onUpdate } = renderModal(ug)
+      await userEvent.click(screen.getByRole("button", { name: /add another copy/i }))
+      await userEvent.click(screen.getByRole("button", { name: /^add$/i }))
+
+      await waitFor(() => {
+        expect(onUpdate).toHaveBeenCalledWith(updated)
+      })
+    })
+
+    it("shows an error toast and keeps the form open when the request fails", async () => {
+      const { addSource } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(addSource as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("conflict"))
+
+      renderModal(makeUserGame({ sources: [] }))
+      await userEvent.click(screen.getByRole("button", { name: /add another copy/i }))
+      await userEvent.click(screen.getByRole("button", { name: /^add$/i }))
+
+      await waitFor(() => {
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't add"))
+      })
+      expect(screen.getByRole("button", { name: /^add$/i })).toBeInTheDocument()
+    })
+  })
+
+  describe("Remove a copy", () => {
+    // Regression coverage for a real report: toggling a source's format
+    // (PATCH) fails with a collision error when the target format already
+    // exists as its own source — the user's actual intent was to remove
+    // the copy they no longer have, which nothing supported until now.
+    it("does not show a remove control when it is the game's only source", () => {
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "steam", format: "digital" }] }))
+
+      expect(screen.queryByRole("button", { name: /remove steam digital copy/i })).not.toBeInTheDocument()
+    })
+
+    it("shows a remove control on every pill once there are two or more sources", () => {
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps4", format: "physical" },
+        ],
+      }))
+
+      expect(screen.getByRole("button", { name: /remove steam digital copy/i })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /remove ps4 physical copy/i })).toBeInTheDocument()
+    })
+
+    it("opens an in-app confirm dialog instead of the browser's native one", async () => {
+      const confirmSpy = vi.spyOn(window, "confirm")
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps4", format: "physical" },
+        ],
+      }))
+
+      await userEvent.click(screen.getByRole("button", { name: /remove ps4 physical copy/i }))
+
+      expect(confirmSpy).not.toHaveBeenCalled()
+      expect(screen.getByText(/remove ps4 · physical from/i)).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument()
+    })
+
+    it("does nothing if the user cancels the confirm dialog", async () => {
+      const { removeSource } = await import("@/lib/api")
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps4", format: "physical" },
+        ],
+      }))
+
+      await userEvent.click(screen.getByRole("button", { name: /remove ps4 physical copy/i }))
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }))
+
+      expect(removeSource).not.toHaveBeenCalled()
+      expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument()
+    })
+
+    it("calls removeSource with the source id once confirmed", async () => {
+      const { removeSource } = await import("@/lib/api")
+      const ug = makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps4", format: "physical" },
+        ],
+      })
+      ;(removeSource as ReturnType<typeof vi.fn>).mockResolvedValue({
+        ...ug,
+        sources: [{ id: 11, platform: "steam", format: "digital" }],
+      })
+
+      renderModal(ug)
+      await userEvent.click(screen.getByRole("button", { name: /remove ps4 physical copy/i }))
+      await userEvent.click(screen.getByRole("button", { name: "Remove" }))
+
+      await waitFor(() => {
+        expect(removeSource).toHaveBeenCalledWith(12)
+      })
+    })
+
+    it("drops the pill and shows a confirmation toast on success", async () => {
+      const { removeSource } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      const ug = makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps4", format: "physical" },
+        ],
+      })
+      ;(removeSource as ReturnType<typeof vi.fn>).mockResolvedValue({
+        ...ug,
+        sources: [{ id: 11, platform: "steam", format: "digital" }],
+      })
+
+      renderModal(ug)
+      await userEvent.click(screen.getByRole("button", { name: /remove ps4 physical copy/i }))
+      await userEvent.click(screen.getByRole("button", { name: "Remove" }))
+
+      await waitFor(() => {
+        expect(screen.queryByRole("button", { name: "PS4 · Physical" })).not.toBeInTheDocument()
+        expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("Removed"))
+      })
+    })
+
+    it("propagates the update to the parent's list via onUpdate", async () => {
+      const { removeSource } = await import("@/lib/api")
+      const ug = makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps4", format: "physical" },
+        ],
+      })
+      const updated = { ...ug, sources: [{ id: 11, platform: "steam", format: "digital" }] }
+      ;(removeSource as ReturnType<typeof vi.fn>).mockResolvedValue(updated)
+
+      const { onUpdate } = renderModal(ug)
+      await userEvent.click(screen.getByRole("button", { name: /remove ps4 physical copy/i }))
+      await userEvent.click(screen.getByRole("button", { name: "Remove" }))
+
+      await waitFor(() => {
+        expect(onUpdate).toHaveBeenCalledWith(updated)
+      })
+    })
+
+    it("shows an error toast and keeps the pill when the request fails", async () => {
+      const { removeSource } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(removeSource as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("network"))
+
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps4", format: "physical" },
+        ],
+      }))
+      await userEvent.click(screen.getByRole("button", { name: /remove ps4 physical copy/i }))
+      await userEvent.click(screen.getByRole("button", { name: "Remove" }))
+
+      await waitFor(() => {
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't remove"))
+      })
+      expect(screen.getByRole("button", { name: "PS4 · Physical" })).toBeInTheDocument()
+    })
+  })
+
+  describe("Pill highlighting", () => {
+    // Regression coverage for a real report: the physical/digital pill
+    // background made every physical copy look "highlighted" regardless
+    // of whether it was actually being played, which read as confusing —
+    // the prominent highlight should track "playing here", not format.
+    it("highlights the current pill, not the physical one, when they differ", () => {
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital", is_current: true },
+          { id: 12, platform: "ps5", format: "physical" },
+        ],
+      }))
+
+      const currentPill = screen.getByRole("button", { name: /Steam · Digital/ }).parentElement
+      const physicalPill = screen.getByRole("button", { name: "PS5 · Physical" }).parentElement
+      expect(currentPill).toHaveClass("bg-purple-500/20")
+      expect(physicalPill).not.toHaveClass("bg-purple-500/20")
+      expect(physicalPill).not.toHaveClass("bg-amber-500/15")
+    })
+
+    it("highlights a current pill even when it's the physical one", () => {
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps5", format: "physical", is_current: true },
+        ],
+      }))
+
+      const currentPill = screen.getByRole("button", { name: /PS5 · Physical/ }).parentElement
+      expect(currentPill).toHaveClass("bg-purple-500/20")
+    })
+  })
+
+  describe("Ownership breakdown", () => {
+    // The totals shown elsewhere in the modal (Played, achievements) are a
+    // sum across every source — this is where a user with data from more
+    // than one platform can see which platform contributed what.
+    it("does not show a breakdown control with only one source", () => {
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "steam", format: "digital" }] }))
+
+      expect(screen.queryByRole("button", { name: /where these totals come from/i })).not.toBeInTheDocument()
+    })
+
+    it("shows a breakdown control once there are two or more sources", () => {
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital", last_played: "2026-08-20T00:00:00" },
+          { id: 12, platform: "ps4", format: "physical", last_played: "2026-08-25T00:00:00" },
+        ],
+      }))
+
+      expect(screen.getByRole("button", { name: /where these totals come from/i })).toBeInTheDocument()
+    })
+
+    it("marks the source with the most recent last_played as playing here", () => {
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital", last_played: "2026-08-20T00:00:00" },
+          { id: 12, platform: "ps4", format: "physical", last_played: "2026-08-25T00:00:00" },
+        ],
+      }))
+
+      const ps4Pill = screen.getByRole("button", { name: /PS4 · Physical/ })
+      expect(ps4Pill).toHaveTextContent(/playing here/i)
+      const steamPill = screen.getByRole("button", { name: "Steam · Digital" })
+      expect(steamPill).not.toHaveTextContent(/playing here/i)
+    })
+  })
+
+  describe("Manually marking a source as playing here", () => {
+    // Regression coverage for a real report: a physical-only copy has no
+    // last_played at all (nothing synced it), so auto-detection alone
+    // could never mark it as being played — there was no way to say
+    // "I'm playing this one" for a manually recorded copy.
+    it("is_current overrides which pill auto-detection would have picked", () => {
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital", last_played: "2026-08-25T00:00:00" },
+          { id: 12, platform: "ps5", format: "physical", is_current: true },
+        ],
+      }))
+
+      expect(screen.getByRole("button", { name: /PS5 · Physical/ })).toHaveTextContent(/playing here/i)
+      expect(screen.getByRole("button", { name: "Steam · Digital" })).not.toHaveTextContent(/playing here/i)
+    })
+
+    it("shows the marker even for a game with only one source", async () => {
+      // The exact real report: a physical-only PS5 copy — one source
+      // total — had no way to be marked as being played, because the
+      // marker used to be gated behind having 2+ sources, the same as
+      // the remove control and the breakdown info icon. Unlike those two,
+      // marking "playing here" is meaningful even with a single source.
+      const { setSourceCurrent } = await import("@/lib/api")
+      renderModal(makeUserGame({
+        sources: [{ id: 11, platform: "ps5", format: "physical" }],
+      }))
+
+      const marker = screen.getByRole("button", { name: "Mark PS5 as playing here" })
+      expect(marker).toBeInTheDocument()
+
+      await userEvent.click(marker)
+
+      await waitFor(() => {
+        expect(setSourceCurrent).toHaveBeenCalledWith(11, true)
+      })
+    })
+
+    it("calls setSourceCurrent(id, true) when marking a pill as playing here", async () => {
+      const { setSourceCurrent } = await import("@/lib/api")
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps5", format: "physical" },
+        ],
+      }))
+
+      await userEvent.click(screen.getByRole("button", { name: "Mark PS5 as playing here" }))
+
+      await waitFor(() => {
+        expect(setSourceCurrent).toHaveBeenCalledWith(12, true)
+      })
+    })
+
+    it("calls setSourceCurrent(id, false) when unmarking the current pill", async () => {
+      const { setSourceCurrent } = await import("@/lib/api")
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps5", format: "physical", is_current: true },
+        ],
+      }))
+
+      await userEvent.click(screen.getByRole("button", { name: "Stop marking PS5 as playing here" }))
+
+      await waitFor(() => {
+        expect(setSourceCurrent).toHaveBeenCalledWith(12, false)
+      })
+    })
+
+    it("updates the pills and propagates onUpdate on success", async () => {
+      const { setSourceCurrent } = await import("@/lib/api")
+      const ug = makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps5", format: "physical" },
+        ],
+      })
+      const updated = {
+        ...ug,
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps5", format: "physical", is_current: true },
+        ],
+      }
+      ;(setSourceCurrent as ReturnType<typeof vi.fn>).mockResolvedValue(updated)
+
+      const { onUpdate } = renderModal(ug)
+      await userEvent.click(screen.getByRole("button", { name: "Mark PS5 as playing here" }))
+
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: /PS5 · Physical/ })).toHaveTextContent(/playing here/i)
+        expect(onUpdate).toHaveBeenCalledWith(updated)
+      })
+    })
+
+    it("shows an error toast when the request fails", async () => {
+      const { setSourceCurrent } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(setSourceCurrent as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("network"))
+
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "ps5", format: "physical" },
+        ],
+      }))
+      await userEvent.click(screen.getByRole("button", { name: "Mark PS5 as playing here" }))
+
+      await waitFor(() => {
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't update"))
+      })
+    })
+  })
+
+  describe("Correcting a generic PlayStation source", () => {
+    // Regression coverage for a real report: a real PSN-synced source
+    // (Ghost of Tsushima, with real playtime/trophies attached) landed on
+    // generic "playstation" because its trophy data had nothing console-
+    // specific — there was no way to fix it to a specific console without
+    // deleting it and losing everything already synced onto it.
+    it("shows the fix-console control only on a generic playstation pill", () => {
+      renderModal(makeUserGame({
+        sources: [
+          { id: 11, platform: "steam", format: "digital" },
+          { id: 12, platform: "playstation", format: "physical" },
+        ],
+      }))
+
+      expect(screen.getByRole("button", { name: /which playstation console/i })).toBeInTheDocument()
+    })
+
+    it("does not show it on a pill that already names a specific console", () => {
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "ps5", format: "physical" }] }))
+
+      expect(screen.queryByRole("button", { name: /which playstation console/i })).not.toBeInTheDocument()
+    })
+
+    it("reveals a console picker when clicked", async () => {
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "playstation", format: "physical" }] }))
+
+      await userEvent.click(screen.getByRole("button", { name: /which playstation console/i }))
+
+      expect(screen.getByRole("combobox", { name: "Which console?" })).toBeInTheDocument()
+    })
+
+    it("calls correctSourcePlatform with the chosen console", async () => {
+      const { correctSourcePlatform } = await import("@/lib/api")
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "playstation", format: "physical" }] }))
+
+      await userEvent.click(screen.getByRole("button", { name: /which playstation console/i }))
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Which console?" }), "ps5")
+
+      await waitFor(() => {
+        expect(correctSourcePlatform).toHaveBeenCalledWith(11, "ps5")
+      })
+    })
+
+    it("updates the pill, propagates onUpdate, and shows a toast on success", async () => {
+      const { correctSourcePlatform } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      const ug = makeUserGame({ sources: [{ id: 11, platform: "playstation", format: "physical" }] })
+      const updated = { ...ug, sources: [{ id: 11, platform: "ps5", format: "physical" }] }
+      ;(correctSourcePlatform as ReturnType<typeof vi.fn>).mockResolvedValue(updated)
+
+      const { onUpdate } = renderModal(ug)
+      await userEvent.click(screen.getByRole("button", { name: /which playstation console/i }))
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Which console?" }), "ps5")
+
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "PS5 · Physical" })).toBeInTheDocument()
+        expect(screen.queryByRole("button", { name: /which playstation console/i })).not.toBeInTheDocument()
+        expect(onUpdate).toHaveBeenCalledWith(updated)
+        expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("PS5"))
+      })
+    })
+
+    it("shows an error toast and keeps the picker open when the request fails", async () => {
+      const { correctSourcePlatform } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(correctSourcePlatform as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("conflict"))
+
+      renderModal(makeUserGame({ sources: [{ id: 11, platform: "playstation", format: "physical" }] }))
+      await userEvent.click(screen.getByRole("button", { name: /which playstation console/i }))
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Which console?" }), "ps5")
+
+      await waitFor(() => {
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't update"))
+      })
+      expect(screen.getByRole("combobox", { name: "Which console?" })).toBeInTheDocument()
+    })
+  })
+
+  describe("A catalog game not yet owned", () => {
+    // The catalog page always passes a userGame object, even for a row the
+    // user doesn't own (in_library: false) — status/rating/hide/favorite/
+    // Save assume a real UserGame row exists server-side and would 404,
+    // so they must not render for one. Ownership still should, since
+    // add_source now creates the library entry on demand.
+    it("does not show the status selector", () => {
+      renderModal(makeUserGame({ in_library: false, sources: [] }))
+
+      expect(screen.queryByText("Status")).not.toBeInTheDocument()
+    })
+
+    it("does not show rating, favorite, hide, or Save", () => {
+      renderModal(makeUserGame({ in_library: false, sources: [] }))
+
+      expect(screen.queryByRole("button", { name: /save/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: /favorite/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: /hide/i })).not.toBeInTheDocument()
+    })
+
+    it("does not show the Played/achievements stat boxes", () => {
+      renderModal(makeUserGame({ in_library: false, sources: [], achievement_count: 5, achievement_unlocked: 2 }))
+
+      expect(screen.queryByText("Played")).not.toBeInTheDocument()
+      expect(screen.queryByText("Achievements")).not.toBeInTheDocument()
+    })
+
+    it("still shows the Ownership section with a hint to add a copy", () => {
+      renderModal(makeUserGame({ in_library: false, sources: [] }))
+
+      expect(screen.getByText(/not in your library yet/i)).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /add another copy/i })).toBeInTheDocument()
+    })
+
+    it("shows the full library UI once in_library is not explicitly false", () => {
+      renderModal(makeUserGame({ sources: [] }))
+
+      expect(screen.getByText("Status")).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /^save$/i })).toBeInTheDocument()
+    })
+
+    it("propagates a source add without an in_library: false flag, so the parent can flip it into the library", async () => {
+      // add_source's response is UserGameRead-shaped and never carries
+      // in_library at all — its absence (not false) is what the parent
+      // (e.g. the catalog page, via onUpdate) reads as "now genuinely
+      // owned" once it feeds this back in as the next userGame prop.
+      const { addSource } = await import("@/lib/api")
+      const ug = makeUserGame({ in_library: false, sources: [] })
+      const updated = { ...ug, sources: [{ id: 1, platform: "steam", format: "digital" }] }
+      delete (updated as { in_library?: boolean }).in_library
+      ;(addSource as ReturnType<typeof vi.fn>).mockResolvedValue(updated)
+
+      const { onUpdate } = renderModal(ug)
+      await userEvent.click(screen.getByRole("button", { name: /add another copy/i }))
+      await userEvent.click(screen.getByRole("button", { name: /^add$/i }))
+
+      await waitFor(() => {
+        expect(onUpdate).toHaveBeenCalledWith(updated)
+      })
+      expect(onUpdate.mock.calls[0][0]).not.toHaveProperty("in_library", false)
     })
   })
 })

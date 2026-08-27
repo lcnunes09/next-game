@@ -1,6 +1,6 @@
 import type { UserGame } from "@/types"
 
-export type Platform = "steam" | "xbox" | "playstation"
+export type Platform = "steam" | "xbox" | "playstation" | "ps5" | "ps4" | "ps3" | "ps2" | "ps1" | "ps_vita" | "pspc"
 
 export interface PlatformConfig {
   value: Platform
@@ -39,6 +39,64 @@ export const PLATFORM_CONFIG: PlatformConfig[] = [
     activeClass: "bg-indigo-500/15 text-indigo-300 border border-indigo-500/25",
     badgeClass: "bg-indigo-500/25 text-indigo-100 border-indigo-400/30",
   },
+  // The four below are the specific-console evidence PSN sync writes per
+  // title (see backend platforms.py's PS_CONSOLES) — "playstation" above is
+  // now only a fallback for a title trophy data had nothing console-specific
+  // for. Same indigo family, since they're all still "PlayStation" at a
+  // glance, just distinguished enough to tell PS4 from PS5 on a card.
+  {
+    value: "ps5",
+    label: "PS5",
+    short: "PS5",
+    activeClass: "bg-indigo-500/15 text-indigo-300 border border-indigo-500/25",
+    badgeClass: "bg-indigo-500/25 text-indigo-100 border-indigo-400/30",
+  },
+  {
+    value: "ps4",
+    label: "PS4",
+    short: "PS4",
+    activeClass: "bg-blue-600/15 text-blue-300 border border-blue-600/25",
+    badgeClass: "bg-blue-600/25 text-blue-100 border-blue-500/30",
+  },
+  {
+    value: "ps3",
+    label: "PS3",
+    short: "PS3",
+    activeClass: "bg-slate-500/15 text-slate-300 border border-slate-500/25",
+    badgeClass: "bg-slate-500/25 text-slate-100 border-slate-400/30",
+  },
+  // PS1/PS2 have no PSN sync behind them — Sony's trophy system doesn't
+  // cover them — so they only ever come from a manually recorded copy (see
+  // GameDetailModal's "+ Add another copy"). See backend platforms.py's
+  // PS_CONSOLES docstring.
+  {
+    value: "ps2",
+    label: "PS2",
+    short: "PS2",
+    activeClass: "bg-stone-500/15 text-stone-300 border border-stone-500/25",
+    badgeClass: "bg-stone-500/25 text-stone-100 border-stone-400/30",
+  },
+  {
+    value: "ps1",
+    label: "PS1",
+    short: "PS1",
+    activeClass: "bg-zinc-500/15 text-zinc-300 border border-zinc-500/25",
+    badgeClass: "bg-zinc-500/25 text-zinc-100 border-zinc-400/30",
+  },
+  {
+    value: "ps_vita",
+    label: "PS Vita",
+    short: "Vita",
+    activeClass: "bg-violet-500/15 text-violet-300 border border-violet-500/25",
+    badgeClass: "bg-violet-500/25 text-violet-100 border-violet-400/30",
+  },
+  {
+    value: "pspc",
+    label: "PS PC",
+    short: "PS PC",
+    activeClass: "bg-cyan-500/15 text-cyan-300 border border-cyan-500/25",
+    badgeClass: "bg-cyan-500/25 text-cyan-100 border-cyan-400/30",
+  },
 ]
 
 const BY_VALUE = new Map(PLATFORM_CONFIG.map((p) => [p.value, p]))
@@ -46,6 +104,31 @@ const BY_VALUE = new Map(PLATFORM_CONFIG.map((p) => [p.value, p]))
 export function platformConfig(value: string): PlatformConfig | undefined {
   return BY_VALUE.get(value as Platform)
 }
+
+/**
+ * Platforms worth offering when manually recording a copy of a game.
+ *
+ * Excludes "playstation" — that generic value only exists as PSN sync's own
+ * fallback for a title its trophy data had no specific console evidence for
+ * (see backend platforms.py's PS_CONSOLES docstring). Picking it by hand
+ * defeats the entire point of tracking consoles individually, so a manual
+ * add always names a real console instead.
+ */
+export const ADDABLE_PLATFORM_CONFIG: PlatformConfig[] = PLATFORM_CONFIG.filter(
+  (p) => p.value !== "playstation"
+)
+
+const PS_CONSOLE_VALUES = new Set(["ps5", "ps4", "ps3", "ps2", "ps1", "ps_vita", "pspc"])
+
+/**
+ * The specific consoles a source stuck on generic "playstation" can be
+ * corrected to (see GameDetailModal's platform-fix control). Excludes
+ * "playstation" itself for the same reason ADDABLE_PLATFORM_CONFIG does,
+ * and excludes Steam/Xbox since this correction is PlayStation-only.
+ */
+export const PS_CONSOLE_CONFIG: PlatformConfig[] = PLATFORM_CONFIG.filter((p) =>
+  PS_CONSOLE_VALUES.has(p.value)
+)
 
 /**
  * The platforms a library entry came from.

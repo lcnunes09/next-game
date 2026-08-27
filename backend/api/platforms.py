@@ -332,10 +332,19 @@ def platform_sync_status(platform: str, user: User = Depends(current_user), db: 
         account.sync_started_at = None
         db.commit()
 
+    # PSN sync now writes a specific console (ps4/ps5/...) per title, not the
+    # generic PLAYSTATION bucket this route is called with — an exact-match
+    # filter would undercount every PlayStation library the moment its games
+    # sync with real console data. See platforms.PS_CONSOLES' own docstring.
+    platform_values = (
+        (platforms.PLAYSTATION, *platforms.PS_CONSOLES)
+        if platform == platforms.PLAYSTATION
+        else (platform,)
+    )
     game_count = (
         db.query(UserGameSource)
         .join(UserGame, UserGame.id == UserGameSource.user_game_id)
-        .filter(UserGame.user_id == user.id, UserGameSource.platform == platform)
+        .filter(UserGame.user_id == user.id, UserGameSource.platform.in_(platform_values))
         .count()
     )
     if account.sync_started_at is not None:

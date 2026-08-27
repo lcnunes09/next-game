@@ -6,15 +6,20 @@ you own indistinguishable from one the database has never heard of — searching
 for it returned nothing, which reads as "we don't have it". Owned games are now
 returned and marked with `in_library` instead.
 """
+from unittest.mock import patch, AsyncMock
+
 import pytest
 from httpx import AsyncClient
 
+import platforms
+from services.rate_limiter import Lane, RateLimitTimeout
 from tests.conftest import (
     DEFAULT_STEAM_ID,
     as_platform_user,
     make_game,
     make_user,
     make_user_game,
+    make_user_game_source,
 )
 
 
@@ -176,3 +181,301 @@ class TestPagination:
         rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
 
         assert len([r for r in rows if r["game"]["name"] == "Forza Horizon 5"]) == 1
+
+
+@pytest.mark.asyncio
+class TestCatalogSourcesField:
+    """
+    `sources` drives the ownership pills in GameDetailModal. Without it, an
+    owned game opened from the catalog page (rather than /library) showed
+    no pills at all — this dict is hand-built, not shaped by UserGameRead
+    the way library.py's own responses are.
+    """
+
+    async def test_an_owned_row_carries_its_sources(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1551360, name="Forza Horizon 5")
+        ug = make_user_game(db, user, game)
+        make_user_game_source(db, ug, platforms.STEAM, format="physical")
+
+        rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Forza Horizon 5")
+
+        assert len(row["sources"]) == 1
+        assert row["sources"][0]["platform"] == "steam"
+        assert row["sources"][0]["format"] == "physical"
+
+    async def test_an_unowned_row_has_an_empty_sources_list(self, client: AsyncClient, db):
+        make_user(db)
+        make_game(db, steam_appid=1551360, name="Forza Horizon 5")
+
+        rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Forza Horizon 5")
+
+        assert row["sources"] == []
+
+
+@pytest.mark.asyncio
+class TestCatalogWishlistField:
+    """
+    `is_wishlisted` drives the wishlist heart on catalog cards. Independent
+    of `in_library`/`sources` — a game can be both owned and wishlisted at
+    once (UserWishlist has no constraint against it), or wishlisted with
+    no UserGame row at all (the common case: a game you don't own yet).
+    """
+
+    async def test_a_wishlisted_row_is_flagged(self, client: AsyncClient, db):
+        from models import UserWishlist
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1551360, name="Forza Horizon 5")
+        db.add(UserWishlist(user_id=user.id, game_id=game.id))
+        db.commit()
+
+        rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Forza Horizon 5")
+
+        assert row["is_wishlisted"] is True
+
+    async def test_an_unwishlisted_row_is_not_flagged(self, client: AsyncClient, db):
+        make_user(db)
+        make_game(db, steam_appid=1551360, name="Forza Horizon 5")
+
+        rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Forza Horizon 5")
+
+        assert row["is_wishlisted"] is False
+
+    async def test_wishlisting_is_independent_of_owning(self, client: AsyncClient, db):
+        """A game can be both owned and wishlisted at once — no exclusion
+        between the two concepts."""
+        from models import UserWishlist
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1551360, name="Forza Horizon 5")
+        make_user_game(db, user, game)
+        db.add(UserWishlist(user_id=user.id, game_id=game.id))
+        db.commit()
+
+        rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Forza Horizon 5")
+
+        assert row["in_library"] is True
+        assert row["is_wishlisted"] is True
+
+    async def test_another_users_wishlist_does_not_leak(self, client: AsyncClient, db):
+        from models import User, UserWishlist
+
+        other_user = User(display_name="Someone Else", avatar_url="", profile_url="")
+        db.add(other_user)
+        db.commit()
+        game = make_game(db, steam_appid=1551360, name="Forza Horizon 5")
+        db.add(UserWishlist(user_id=other_user.id, game_id=game.id))
+        db.commit()
+
+        make_user(db)  # the requesting user, unrelated to the wishlist entry above
+        rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Forza Horizon 5")
+
+        assert row["is_wishlisted"] is False
+
+
+@pytest.mark.asyncio
+class TestAddCatalogGame:
+    """
+    POST /api/catalog/games — creates a catalog entry from a pasted Steam
+    link, for a game the search box can't find at all. The escape hatch
+    for "I own this on PS5 but it's not in the catalog yet."
+    """
+
+    async def test_creates_a_game_from_a_steam_url(self, client: AsyncClient, db):
+        make_user(db)
+        with patch(
+            "api.catalog.fetch_steam_appdetails",
+            return_value={"name": "Elden Ring", "header_image": "https://x/header.jpg"},
+        ) as mocked:
+            response = await client.post(
+                "/api/catalog/games",
+                json={"steam_url": "https://store.steampowered.com/app/1245620/ELDEN_RING/"},
+            )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["name"] == "Elden Ring"
+        assert data["steam_appid"] == 1245620
+        assert data["header_image"] == "https://x/header.jpg"
+        mocked.assert_called_once()
+
+    async def test_accepts_a_bare_appid(self, client: AsyncClient, db):
+        make_user(db)
+        with patch(
+            "api.catalog.fetch_steam_appdetails",
+            return_value={"name": "Elden Ring", "header_image": None},
+        ):
+            response = await client.post("/api/catalog/games", json={"steam_url": "1245620"})
+
+        assert response.status_code == 200
+        assert response.json()["steam_appid"] == 1245620
+
+    async def test_creates_a_game_platform_ref_for_future_steam_sync_matching(self, client: AsyncClient, db):
+        from models import GamePlatformRef
+
+        make_user(db)
+        with patch(
+            "api.catalog.fetch_steam_appdetails",
+            return_value={"name": "Elden Ring", "header_image": None},
+        ):
+            await client.post("/api/catalog/games", json={"steam_url": "1245620"})
+
+        ref = db.query(GamePlatformRef).filter(GamePlatformRef.platform_game_id == "1245620").first()
+        assert ref is not None
+        assert ref.platform == platforms.STEAM
+
+    async def test_is_idempotent_for_an_appid_already_in_the_catalog(self, client: AsyncClient, db):
+        make_user(db)
+        make_game(db, steam_appid=1245620, name="Elden Ring")
+
+        with patch("api.catalog.fetch_steam_appdetails") as mocked:
+            response = await client.post("/api/catalog/games", json={"steam_url": "1245620"})
+
+        assert response.status_code == 200
+        assert response.json()["name"] == "Elden Ring"
+        mocked.assert_not_called()  # already in the catalog — no Steam lookup needed
+
+    async def test_rejects_text_with_no_appid_in_it(self, client: AsyncClient, db):
+        make_user(db)
+        with patch("api.catalog.fetch_steam_appdetails") as mocked:
+            response = await client.post("/api/catalog/games", json={"steam_url": "not a steam link"})
+
+        assert response.status_code == 400
+        mocked.assert_not_called()
+
+    async def test_returns_400_when_steam_has_nothing_for_that_appid(self, client: AsyncClient, db):
+        make_user(db)
+        with patch("api.catalog.fetch_steam_appdetails", return_value=None):
+            response = await client.post("/api/catalog/games", json={"steam_url": "999999999"})
+
+        assert response.status_code == 400
+
+    async def test_returns_503_when_the_rate_limiter_times_out(self, client: AsyncClient, db):
+        make_user(db)
+        with patch("api.catalog.fetch_steam_appdetails", side_effect=RateLimitTimeout()):
+            response = await client.post("/api/catalog/games", json={"steam_url": "1245620"})
+
+        assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+class TestSearchIgdbForCatalog:
+    """
+    GET /api/catalog/search-igdb — live IGDB search for "add a game",
+    replacing having to paste a Steam link. Nothing is written to the
+    database here; results are unmatched IGDB hits for the user to pick
+    from before POST /api/catalog/games/from-igdb creates anything.
+    """
+
+    async def test_returns_shaped_results(self, client: AsyncClient, db):
+        make_user(db)
+        candidates = [{
+            "id": 119133,
+            "name": "Elden Ring",
+            "cover": {"url": "//images.igdb.com/igdb/image/upload/t_thumb/abc.jpg"},
+            "first_release_date": 1645833600,  # 2022-02-25
+        }]
+        with patch("api.catalog.search_igdb_candidates", new=AsyncMock(return_value=candidates)):
+            response = await client.get("/api/catalog/search-igdb", params={"q": "Elden Ring"})
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data == [{
+            "igdb_id": 119133,
+            "name": "Elden Ring",
+            "cover_image": "https://images.igdb.com/igdb/image/upload/t_cover_big/abc.jpg",
+            "release_year": 2022,
+        }]
+
+    async def test_release_year_is_null_for_an_unreleased_game(self, client: AsyncClient, db):
+        """The whole point of IGDB search over Steam search: an
+        unreleased/announced title has no first_release_date at all, and
+        nothing here filters it out."""
+        make_user(db)
+        candidates = [{"id": 999, "name": "Some Announced Sequel", "cover": None, "first_release_date": None}]
+        with patch("api.catalog.search_igdb_candidates", new=AsyncMock(return_value=candidates)):
+            response = await client.get("/api/catalog/search-igdb", params={"q": "Some Announced Sequel"})
+
+        assert response.status_code == 200
+        assert response.json()[0]["release_year"] is None
+
+    async def test_uses_the_interactive_lane(self, client: AsyncClient, db):
+        make_user(db)
+        with patch("api.catalog.search_igdb_candidates", new=AsyncMock(return_value=[])) as mocked:
+            await client.get("/api/catalog/search-igdb", params={"q": "Elden Ring"})
+
+        assert mocked.call_args.kwargs["lane"] is Lane.INTERACTIVE
+
+    async def test_returns_empty_list_for_blank_query_without_calling_igdb(self, client: AsyncClient, db):
+        make_user(db)
+        with patch("api.catalog.search_igdb_candidates", new=AsyncMock()) as mocked:
+            response = await client.get("/api/catalog/search-igdb", params={"q": "  "})
+
+        assert response.status_code == 200
+        assert response.json() == []
+        mocked.assert_not_called()
+
+    async def test_rejects_a_query_under_the_minimum_length(self, client: AsyncClient, db):
+        make_user(db)
+        response = await client.get("/api/catalog/search-igdb", params={"q": "a"})
+        assert response.status_code == 422
+
+    async def test_returns_503_when_the_rate_limiter_times_out(self, client: AsyncClient, db):
+        make_user(db)
+        with patch("api.catalog.search_igdb_candidates", new=AsyncMock(side_effect=RateLimitTimeout())):
+            response = await client.get("/api/catalog/search-igdb", params={"q": "Elden Ring"})
+
+        assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+class TestAddCatalogGameFromIgdb:
+    """
+    POST /api/catalog/games/from-igdb — creates a catalog entry from a
+    picked search-igdb result. Idempotent by igdb_id, the same shape as
+    add_catalog_game's idempotency by steam_appid.
+    """
+
+    async def test_creates_a_game_from_an_igdb_id(self, client: AsyncClient, db):
+        make_user(db)
+        igdb_data = {"id": 119133, "name": "Elden Ring", "genres": [{"name": "RPG"}]}
+        with patch("api.catalog.fetch_igdb_game", new=AsyncMock(return_value=igdb_data)):
+            response = await client.post("/api/catalog/games/from-igdb", json={"igdb_id": 119133})
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["name"] == "Elden Ring"
+        assert data["igdb_id"] == 119133
+        assert data["genres"] == ["RPG"]
+
+    async def test_is_idempotent_for_an_igdb_id_already_in_the_catalog(self, client: AsyncClient, db):
+        make_user(db)
+        make_game(db, steam_appid=None, name="Elden Ring", igdb_id=119133)
+
+        with patch("api.catalog.fetch_igdb_game", new=AsyncMock()) as mocked:
+            response = await client.post("/api/catalog/games/from-igdb", json={"igdb_id": 119133})
+
+        assert response.status_code == 200
+        assert response.json()["name"] == "Elden Ring"
+        mocked.assert_not_called()
+
+    async def test_returns_404_when_igdb_has_nothing_for_that_id(self, client: AsyncClient, db):
+        make_user(db)
+        with patch("api.catalog.fetch_igdb_game", new=AsyncMock(return_value=None)):
+            response = await client.post("/api/catalog/games/from-igdb", json={"igdb_id": 999999999})
+
+        assert response.status_code == 404
+
+    async def test_returns_503_when_the_rate_limiter_times_out(self, client: AsyncClient, db):
+        make_user(db)
+        with patch("api.catalog.fetch_igdb_game", new=AsyncMock(side_effect=RateLimitTimeout())):
+            response = await client.post("/api/catalog/games/from-igdb", json={"igdb_id": 119133})
+
+        assert response.status_code == 503

@@ -2,7 +2,8 @@ import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, BackgroundTasks
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from typing import Optional
 
@@ -10,8 +11,9 @@ from database import get_db
 from api.deps import current_steam_id, current_user
 import platforms
 from services import sync_state
-from models import User, UserGame, Game
+from models import User, UserGame, UserGameSource, Game
 from schemas import UserGameRead, UserGameUpdate, VALID_STATUSES
+from services import library_rollup
 from services.library_rollup import compute_auto_status
 
 router = APIRouter()
@@ -128,6 +130,278 @@ def update_user_game(
 
     db.commit()
     db.refresh(ug)
+    return ug
+
+
+@router.patch("/sources/{source_id}", response_model=UserGameRead)
+def update_source_format(
+    source_id: int,
+    format: str = Body(..., embed=True),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Correct whether one ownership record is digital or physical — the one
+    fact no sync provider can report on its own (see UserGameSource.format's
+    own docstring). Available for any owned game on any platform, not just
+    manually-added ones: Steam/Xbox default to digital because that's always
+    true, but PlayStation's "majority digital, some physical" split can only
+    be corrected by a human who actually knows which is which.
+
+    Targets a specific source by id, not by (game_id, platform): format is
+    part of what makes a source unique, so "the ps5 source" can mean two
+    different rows if a game is owned on ps5 both ways at once.
+    """
+    if format not in ("digital", "physical"):
+        raise HTTPException(status_code=400, detail="format must be 'digital' or 'physical'")
+
+    source = (
+        db.query(UserGameSource)
+        .join(UserGame, UserGame.id == UserGameSource.user_game_id)
+        .filter(UserGameSource.id == source_id, UserGame.user_id == user.id)
+        .first()
+    )
+    if source is None:
+        raise HTTPException(status_code=404, detail="Source not found")
+
+    user_game_id = source.user_game_id
+    platform_label = platforms.label(source.platform)
+    source.format = format
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=f"This game already has a {format} entry for {platform_label}.",
+        )
+
+    ug = (
+        db.query(UserGame)
+        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
+        .filter(UserGame.id == user_game_id)
+        .first()
+    )
+    return ug
+
+
+@router.patch("/sources/{source_id}/platform", response_model=UserGameRead)
+def correct_source_platform(
+    source_id: int,
+    platform: str = Body(..., embed=True),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Correct a source stuck on the generic PLAYSTATION bucket to a specific
+    console. Reported live: a real PSN sync can still land there — Ghost of
+    Tsushima's trophy data had nothing console-specific for PSNAWP's
+    title_platform to report at sync time (see psn_sync.upsert_title's own
+    fallback) — and unlike add_source, which only ever creates a brand new
+    row, there was no way to fix an *existing* one without deleting it and
+    losing everything already synced onto it (playtime, trophies, points).
+    This updates platform in place, so all of that stays intact.
+
+    Refuses to "correct" a source onto the generic PLAYSTATION value
+    itself — that would just recreate the exact confusion this endpoint
+    exists to resolve.
+    """
+    if platform == platforms.PLAYSTATION:
+        raise HTTPException(
+            status_code=400,
+            detail="Pick a specific console (PS4, PS5, ...), not the generic PlayStation value.",
+        )
+    if not platforms.is_valid_source(platform):
+        raise HTTPException(status_code=400, detail=f"Unrecognized platform: {platform!r}")
+
+    source = (
+        db.query(UserGameSource)
+        .join(UserGame, UserGame.id == UserGameSource.user_game_id)
+        .filter(UserGameSource.id == source_id, UserGame.user_id == user.id)
+        .first()
+    )
+    if source is None:
+        raise HTTPException(status_code=404, detail="Source not found")
+
+    user_game_id = source.user_game_id
+    format_label = source.format
+    platform_label = platforms.label(platform)
+    source.platform = platform
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=f"This game already has a {format_label} entry for {platform_label}.",
+        )
+
+    ug = (
+        db.query(UserGame)
+        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
+        .filter(UserGame.id == user_game_id)
+        .first()
+    )
+    return ug
+
+
+@router.post("/game/{game_id}/sources", response_model=UserGameRead)
+def add_source(
+    game_id: int,
+    platform: str = Body(...),
+    format: str = Body("digital"),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Record an additional copy of a game — same game, a different platform
+    and/or format. A real, reported case: the same title owned three
+    separate ways at once (Steam digital, PS4 physical, PS4 digital) —
+    each is its own ownership record, and none of the existing update
+    paths can create a new one: update_user_game only edits UserGame-level
+    fields, and update_source_format above only flips an *existing*
+    source's format, it can't add one.
+
+    Also creates the library entry itself (the UserGame row) if this game
+    isn't owned yet, rather than 404ing — this is the same endpoint the
+    catalog page's "+ Add another copy" calls whether the game is already
+    in the library or not, and a catalog-only game (found via search, or
+    just added via a pasted Steam link — see catalog.add_catalog_game)
+    genuinely has no UserGame row until its first source is recorded. The
+    Game itself must still exist, though: game_id doesn't get invented
+    here, only game_id -> UserGame.
+
+    Idempotent by design, via library_rollup.upsert_source: calling this
+    again with a platform/format combination the game is already recorded
+    under updates that row in place rather than erroring or duplicating it.
+    """
+    if format not in ("digital", "physical"):
+        raise HTTPException(status_code=400, detail="format must be 'digital' or 'physical'")
+    if not platforms.is_valid_source(platform):
+        raise HTTPException(status_code=400, detail=f"Unrecognized platform: {platform!r}")
+
+    if not db.query(Game.id).filter(Game.id == game_id).first():
+        raise HTTPException(status_code=404, detail="Game not found")
+
+    ug = (
+        db.query(UserGame)
+        .filter(UserGame.user_id == user.id, UserGame.game_id == game_id)
+        .first()
+    )
+    if ug is None:
+        ug = UserGame(user_id=user.id, game_id=game_id)
+        db.add(ug)
+        db.flush()
+
+    library_rollup.upsert_source(db, ug, platform, format=format)
+    library_rollup.recompute(db, ug)
+    db.commit()
+
+    ug = (
+        db.query(UserGame)
+        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
+        .filter(UserGame.id == ug.id)
+        .first()
+    )
+    return ug
+
+
+@router.delete("/sources/{source_id}", response_model=UserGameRead)
+def remove_source(
+    source_id: int,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Drop one ownership record — the counterpart to add_source above, for
+    when a copy no longer applies (e.g. a physical disc that got sold).
+
+    Refuses to remove a game's only remaining source: a UserGame with zero
+    sources has no ownership evidence behind it at all, which nothing else
+    in this codebase expects (recompute() itself is a no-op on an empty
+    source list). If the game truly isn't owned anymore, hiding it is the
+    existing path for that, not deleting every source out from under it.
+    """
+    source = (
+        db.query(UserGameSource)
+        .join(UserGame, UserGame.id == UserGameSource.user_game_id)
+        .filter(UserGameSource.id == source_id, UserGame.user_id == user.id)
+        .first()
+    )
+    if source is None:
+        raise HTTPException(status_code=404, detail="Source not found")
+
+    user_game_id = source.user_game_id
+    remaining = (
+        db.query(UserGameSource)
+        .filter(UserGameSource.user_game_id == user_game_id)
+        .count()
+    )
+    if remaining <= 1:
+        raise HTTPException(
+            status_code=400,
+            detail="Can't remove the only copy of a game — hide the game instead if you no longer own it.",
+        )
+
+    db.delete(source)
+    db.flush()
+
+    ug = db.query(UserGame).filter(UserGame.id == user_game_id).first()
+    library_rollup.recompute(db, ug)
+    db.commit()
+
+    ug = (
+        db.query(UserGame)
+        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
+        .filter(UserGame.id == user_game_id)
+        .first()
+    )
+    return ug
+
+
+@router.patch("/sources/{source_id}/current", response_model=UserGameRead)
+def set_source_current(
+    source_id: int,
+    current: bool = Body(..., embed=True),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Mark (or unmark) one source as "the one I'm playing" — a user-set fact,
+    not something inferred. The auto-detected version of this (whichever
+    source has the most recent last_played) breaks down for a manually
+    recorded copy: it never has a last_played at all, since nothing synced
+    it, so a physical-only game had no way to be marked as played.
+
+    At most one source per game should be current. Rather than a DB
+    constraint, that's enforced here by always clearing every sibling
+    before setting this one — see 0043's own docstring for why.
+    """
+    source = (
+        db.query(UserGameSource)
+        .join(UserGame, UserGame.id == UserGameSource.user_game_id)
+        .filter(UserGameSource.id == source_id, UserGame.user_id == user.id)
+        .first()
+    )
+    if source is None:
+        raise HTTPException(status_code=404, detail="Source not found")
+
+    user_game_id = source.user_game_id
+    if current:
+        (
+            db.query(UserGameSource)
+            .filter(UserGameSource.user_game_id == user_game_id, UserGameSource.id != source_id)
+            .update({"is_current": False})
+        )
+    source.is_current = current
+    db.commit()
+
+    ug = (
+        db.query(UserGame)
+        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
+        .filter(UserGame.id == user_game_id)
+        .first()
+    )
     return ug
 
 

@@ -50,6 +50,7 @@ def upsert_source(
     user_game: UserGame,
     platform: str,
     *,
+    format: str = "digital",
     platform_game_id: Optional[str] = None,
     playtime_minutes: Optional[int] = None,
     last_played: Optional[datetime] = None,
@@ -60,17 +61,27 @@ def upsert_source(
     points_total: Optional[int] = None,
     platform_extra: Optional[dict] = None,
 ) -> UserGameSource:
-    """Record what one platform knows about one of the user's games."""
+    """
+    Record what one platform knows about one of the user's games.
+
+    format defaults to "digital" because no sync provider can report
+    anything else on its own — a caller only ever passes "physical" for a
+    manually-added or manually-corrected entry (see UserGameSource.format's
+    own docstring). Part of the lookup/create key alongside platform, so a
+    physical and a digital copy on the same platform land in two rows, not
+    one overwriting the other.
+    """
     source = (
         db.query(UserGameSource)
         .filter(
             UserGameSource.user_game_id == user_game.id,
             UserGameSource.platform == platform,
+            UserGameSource.format == format,
         )
         .first()
     )
     if source is None:
-        source = UserGameSource(user_game_id=user_game.id, platform=platform)
+        source = UserGameSource(user_game_id=user_game.id, platform=platform, format=format)
         db.add(source)
 
     if platform_game_id is not None:

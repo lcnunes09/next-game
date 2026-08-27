@@ -605,14 +605,30 @@ class UserGameSource(Base):
     """
     __tablename__ = "user_game_sources"
     __table_args__ = (
-        UniqueConstraint("user_game_id", "platform", name="uq_user_game_source_platform"),
+        UniqueConstraint("user_game_id", "platform", "format", name="uq_user_game_source_platform_format"),
         Index("ix_user_game_sources_user_game_id", "user_game_id"),
     )
 
     id = Column(Integer, primary_key=True, index=True)
     user_game_id = Column(Integer, ForeignKey("user_games.id", ondelete="CASCADE"), nullable=False)
     platform = Column(String(20), nullable=False)
+    # "digital" | "physical" — an independent axis from platform: the same
+    # title can be owned on one console digitally and another physically (a
+    # PS4 disc alongside a PS5 digital copy), or even the same console both
+    # ways. No sync provider can report this on its own (PSN's API in
+    # particular has no purchase-format field at all) — every sync writes
+    # "digital" and it stays user-correctable from there. See 0042.
+    format = Column(String(10), nullable=False, server_default="digital")
     platform_game_id = Column(String(64), nullable=True)
+
+    # A user-set override for which source is "the one I'm playing" — see
+    # 0043. Without this, "currently playing" could only ever be inferred
+    # from last_played, which a manually recorded copy never has (nothing
+    # synced it), leaving a physical-only game with no way to be marked as
+    # played at all. At most one source per UserGame should carry this;
+    # enforced by set_source_current always clearing siblings first, not by
+    # a DB constraint (see that migration's docstring for why).
+    is_current = Column(Boolean, nullable=False, default=False, server_default="false")
 
     playtime_minutes = Column(Integer, nullable=True)   # null != 0 — see docstring
     last_played = Column(DateTime, nullable=True)

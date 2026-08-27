@@ -15,6 +15,7 @@ from services.game_features import (
     calculate_sentiment_score,
     extract_steam_tags,
     resolve_steam_appid_by_name,
+    fetch_steam_appdetails,
     enrich_game_features,
     _normalize_edition_suffix,
 )
@@ -77,6 +78,22 @@ class TestRateLimitBuckets:
 
         with pytest.raises(RateLimitTimeout):
             resolve_steam_appid_by_name("Some Game")
+
+    def test_fetch_steam_appdetails_acquires_the_steam_store_bucket_too(self, monkeypatch):
+        """Same host as storesearch above — must draw from the same
+        shared bucket, not an independent one."""
+        calls = []
+        monkeypatch.setattr(game_features, "acquire", lambda *a, **k: calls.append((a, k)))
+        with respx.mock:
+            respx.get("https://store.steampowered.com/api/appdetails").mock(
+                return_value=httpx.Response(200, json={"1245620": {"success": False}})
+            )
+            fetch_steam_appdetails(1245620, lane=Lane.INTERACTIVE)
+
+        assert len(calls) == 1
+        args, kwargs = calls[0]
+        assert args[1] == "steam_store"
+        assert kwargs["lane"] is Lane.INTERACTIVE
 
 
 class TestExtractSteamTags:
@@ -319,6 +336,60 @@ class TestResolveSteamAppidByName:
             )
             appid = resolve_steam_appid_by_name("Elden Ring")
         assert appid is None
+
+
+class TestFetchSteamAppdetails:
+    """
+    Looks up any Steam app by id via the public storefront, regardless of
+    whether the current user owns it — for a game identified by a pasted
+    store link but owned on a different platform, where the owned-games
+    API (used by resolve_steam_appid_by_name's neighbor, a real Steam
+    sync) has nothing to offer at all.
+    """
+
+    def test_returns_name_and_header_image_on_success(self):
+        with respx.mock:
+            respx.get("https://store.steampowered.com/api/appdetails").mock(
+                return_value=httpx.Response(200, json={
+                    "1245620": {
+                        "success": True,
+                        "data": {"name": "ELDEN RING", "header_image": "https://x/header.jpg"},
+                    },
+                })
+            )
+            details = fetch_steam_appdetails(1245620)
+        assert details == {"name": "ELDEN RING", "header_image": "https://x/header.jpg"}
+
+    def test_returns_none_when_steam_reports_success_false(self):
+        """A delisted or region-unavailable appid — Steam's own signal
+        that there's nothing usable here, not a network failure."""
+        with respx.mock:
+            respx.get("https://store.steampowered.com/api/appdetails").mock(
+                return_value=httpx.Response(200, json={"999999999": {"success": False}})
+            )
+            details = fetch_steam_appdetails(999999999)
+        assert details is None
+
+    def test_returns_none_when_the_appid_key_is_entirely_missing(self):
+        with respx.mock:
+            respx.get("https://store.steampowered.com/api/appdetails").mock(
+                return_value=httpx.Response(200, json={})
+            )
+            details = fetch_steam_appdetails(1245620)
+        assert details is None
+
+    def test_returns_none_on_network_failure(self):
+        with respx.mock:
+            respx.get("https://store.steampowered.com/api/appdetails").mock(
+                side_effect=httpx.ConnectError("down")
+            )
+            details = fetch_steam_appdetails(1245620)
+        assert details is None
+
+    def test_reraises_rate_limit_timeout_instead_of_swallowing_it(self, monkeypatch):
+        monkeypatch.setattr(game_features, "acquire", lambda *a, **k: (_ for _ in ()).throw(RateLimitTimeout()))
+        with pytest.raises(RateLimitTimeout):
+            fetch_steam_appdetails(1245620)
 
 
 class TestEnrichGameFeatures:

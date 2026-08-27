@@ -2,17 +2,23 @@
 Catalog API endpoints - browse master game database.
 """
 import logging
+import re
 import time
 from datetime import datetime, timezone
+from typing import Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, BackgroundTasks
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import and_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
+import platforms
 from config import get_settings
 from database import get_db
 from api.deps import current_user
-from models import Game, User, UserGame
-from schemas import UserGameRead, GameRead
+from api.igdb import search_igdb_candidates, fetch_igdb_game, _apply_igdb_match
+from models import Game, GamePlatformRef, User, UserGame, UserWishlist
+from schemas import UserGameRead, GameRead, UserGameSourceRead
+from services.game_features import fetch_steam_appdetails
+from services.igdb_match import search_term, cover_image_url
 from services.rate_limiter import Lane, RateLimitTimeout
 from services.redis_client import safe_redis_from_url
 
@@ -85,6 +91,10 @@ def get_catalog(
             UserGame,
             and_(UserGame.game_id == Game.id, UserGame.user_id == user.id),
         )
+        # sources drive the ownership pills on an owned catalog row —
+        # without eager loading, every owned row in the page costs its
+        # own extra query for entry.sources below.
+        .options(joinedload(UserGame.sources))
     )
 
     if search.strip():
@@ -98,7 +108,19 @@ def get_catalog(
         .all()
     )
 
-    result = [_catalog_entry(game, entry, user) for game, entry in rows]
+    # One extra indexed query for the whole page rather than per-row — a
+    # personal wishlist is small, but N+1 here would still cost one query
+    # per game shown.
+    game_ids = [game.id for game, _ in rows]
+    wishlisted_ids = {
+        row.game_id for row in (
+            db.query(UserWishlist.game_id)
+            .filter(UserWishlist.user_id == user.id, UserWishlist.game_id.in_(game_ids))
+            .all()
+        )
+    } if game_ids else set()
+
+    result = [_catalog_entry(game, entry, user, game.id in wishlisted_ids) for game, entry in rows]
 
     elapsed = (time.time() - start_time) * 1000  # Convert to ms
     logger.info(
@@ -109,7 +131,7 @@ def get_catalog(
     return result
 
 
-def _catalog_entry(game: Game, entry: UserGame | None, user: User) -> dict:
+def _catalog_entry(game: Game, entry: UserGame | None, user: User, is_wishlisted: bool = False) -> dict:
     """
     One catalog row, shaped like a UserGame for the frontend.
 
@@ -122,7 +144,19 @@ def _catalog_entry(game: Game, entry: UserGame | None, user: User) -> dict:
         "user_id": user.id,
         "game_id": game.id,
         "in_library": entry is not None,
+        # Independent of in_library — the same catalog game_id can be both
+        # owned and wishlisted at once (UserWishlist has no such
+        # constraint), so this is its own flag, not derived from ownership.
+        "is_wishlisted": is_wishlisted,
         "platforms": entry.platforms if entry else [],
+        # Drives the ownership pills in GameDetailModal — without this an
+        # owned game opened from the catalog page (rather than /library)
+        # showed no pills at all, since this dict is hand-built and not
+        # shaped by UserGameRead the way library.py's responses are.
+        "sources": (
+            [UserGameSourceRead.model_validate(s).model_dump(mode="json") for s in entry.sources]
+            if entry else []
+        ),
         "steam_appid": game.steam_appid,
         "name": game.name,
         "header_image": game.header_image,
@@ -172,6 +206,160 @@ def _achievement_pct(entry: UserGame | None) -> float:
     if not entry or not entry.achievement_count:
         return 0.0
     return round(100.0 * (entry.achievement_unlocked or 0) / entry.achievement_count, 1)
+
+
+_STEAM_APP_URL_RE = re.compile(r"store\.steampowered\.com/app/(\d+)")
+
+
+def parse_steam_appid(text: str) -> Optional[int]:
+    """
+    A bare appid ("1245620") or a full store page URL — either is fine, since
+    "paste a link" is the friendlier ask but a user who already knows the
+    number shouldn't have to go find the page just to satisfy this parser.
+    """
+    text = text.strip()
+    if text.isdigit():
+        return int(text)
+    match = _STEAM_APP_URL_RE.search(text)
+    return int(match.group(1)) if match else None
+
+
+@router.post("/games", response_model=GameRead)
+def add_catalog_game(
+    steam_url: str = Body(..., embed=True),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """
+    Create a catalog entry for a game the search box can't find, identified
+    by a pasted Steam store link. The fallback path — search_igdb (below)
+    is friendlier for most games, but a Steam link stays useful when IGDB's
+    name search ranks the right result poorly, or the game's Steam listing
+    is what the user actually has open in front of them. Steam's public
+    appdetails endpoint works for any app id regardless of whether the
+    current user owns it, unlike the owned-games API used by a real Steam
+    sync.
+
+    Idempotent: an appid the catalog already has is simply returned as-is,
+    not duplicated. Deliberately does not enrich IGDB/HLTB/tags data here —
+    GameDetailModal's own on-demand enrichment effect (POST
+    /api/catalog/enrich/{game_id}) already does that the moment this game's
+    detail modal opens, so doing it again here would just be a slower,
+    duplicate first response for no benefit.
+    """
+    appid = parse_steam_appid(steam_url)
+    if appid is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Couldn't find a Steam app id in that — paste the full store page link.",
+        )
+
+    existing = db.query(Game).filter(Game.steam_appid == appid).first()
+    if existing is not None:
+        return existing
+
+    try:
+        details = fetch_steam_appdetails(appid, lane=Lane.INTERACTIVE)
+    except RateLimitTimeout:
+        raise HTTPException(status_code=503, detail="Steam lookup is busy right now — try again in a moment.")
+    if details is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Couldn't find that game on Steam — check the link and try again.",
+        )
+
+    game = Game(steam_appid=appid, name=details["name"], header_image=details.get("header_image"))
+    db.add(game)
+    db.flush()
+    db.add(GamePlatformRef(game_id=game.id, platform=platforms.STEAM, platform_game_id=str(appid)))
+    db.commit()
+    db.refresh(game)
+    return game
+
+
+@router.get("/search-igdb")
+async def search_igdb_for_catalog(
+    q: str = Query(default="", min_length=2, description="Game name to search IGDB for"),
+    user: User = Depends(current_user),
+):
+    """
+    Live IGDB search for "add a game" — replaces having to paste a Steam
+    link with typing a name, the friendlier path for the common case (the
+    game just isn't in this app's curated catalog import yet) and the only
+    real option for a game that hasn't released — IGDB carries announced/
+    upcoming titles same as released ones, with no release-date filtering
+    anywhere in this query.
+
+    Interactive lane, so this queues ahead of background enrichment jobs
+    on the same shared igdb bucket rather than behind them — the whole
+    reason that lane distinction exists. A short 5s timeout (well under
+    the 30s default) means a rare exhausted-budget moment fails fast with
+    a clear 503 instead of leaving a search box spinning.
+
+    Results are unmatched IGDB search hits, not Game rows — nothing is
+    written to the database here. Picking one calls
+    POST /api/catalog/games/from-igdb to actually create the entry.
+    """
+    if not q.strip():
+        return []
+    try:
+        candidates = await search_igdb_candidates(search_term(q), limit=8, lane=Lane.INTERACTIVE, timeout=5.0)
+    except RateLimitTimeout:
+        raise HTTPException(status_code=503, detail="IGDB search is busy right now — try again in a moment.")
+
+    results = []
+    for c in candidates:
+        release_ts = c.get("first_release_date")
+        results.append({
+            "igdb_id": c.get("id"),
+            "name": c.get("name"),
+            "cover_image": cover_image_url(c.get("cover")),
+            "release_year": datetime.fromtimestamp(release_ts, tz=timezone.utc).year if release_ts else None,
+        })
+    return results
+
+
+@router.post("/games/from-igdb", response_model=GameRead)
+async def add_catalog_game_from_igdb(
+    igdb_id: int = Body(..., embed=True),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """
+    Create a catalog entry from a picked search-igdb result — the second
+    half of the search flow above. Idempotent by igdb_id, same as
+    add_catalog_game is by steam_appid: a game already in the catalog
+    (this same igdb_id, or the same title reached separately via Steam and
+    already carrying this igdb_id) is returned as-is, not duplicated.
+
+    Deliberately fetches full detail (genres, themes, developer, rating,
+    ...) inline rather than deferring to on-open enrichment the way
+    add_catalog_game does for Steam: the user picked this game FROM its
+    IGDB name/cover/year already, so a second IGDB round trip to fill in
+    the rest is small and immediate, versus reusing whatever thin dict
+    search-igdb already returned and leaving it looking sparse until the
+    modal's own enrichment effect catches up.
+    """
+    existing = db.query(Game).filter(Game.igdb_id == igdb_id).first()
+    if existing is not None:
+        return existing
+
+    try:
+        igdb_data = await fetch_igdb_game(igdb_id, lane=Lane.INTERACTIVE, timeout=8.0)
+    except RateLimitTimeout:
+        raise HTTPException(status_code=503, detail="IGDB lookup is busy right now — try again in a moment.")
+    if igdb_data is None:
+        raise HTTPException(status_code=404, detail="That game is no longer on IGDB.")
+
+    game = Game(igdb_id=igdb_id, name=igdb_data.get("name") or "Unknown game")
+    db.add(game)
+    db.flush()
+    # Fills in genres/themes/rating/etc and folds this into an existing row
+    # instead if igdb_id somehow already belongs to one (see the function's
+    # own docstring on why `game` must already be flushed before this call).
+    game = _apply_igdb_match(game, db, igdb_data, confidence=1.0, method="manual")
+    db.refresh(game)
+    return game
 
 
 @router.post("/enrich/{game_id}")
