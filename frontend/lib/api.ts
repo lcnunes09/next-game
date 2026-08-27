@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game } from "@/types"
+import type { UserGame, Recommendation, LibraryStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
 
@@ -522,6 +522,18 @@ export const addCatalogGame = (steamUrl: string): Promise<Game> =>
   apiFetch(`/api/catalog/games`, {
     method: "POST",
     body: JSON.stringify({ steam_url: steamUrl }),
+  })
+
+/** Live IGDB search for "add a game" — the primary path, ahead of pasting
+ *  a Steam link. Caller is responsible for debouncing; the backend enforces
+ *  a 2-character minimum but not a request rate. */
+export const searchIgdb = (query: string): Promise<IgdbSearchResult[]> =>
+  apiFetch(`/api/catalog/search-igdb?q=${encodeURIComponent(query)}`)
+
+export const addCatalogGameFromIgdb = (igdbId: number): Promise<Game> =>
+  apiFetch(`/api/catalog/games/from-igdb`, {
+    method: "POST",
+    body: JSON.stringify({ igdb_id: igdbId }),
   })
 
 // ── Profile & Reviews (Phase 1) ───────────────────────────────────────────────

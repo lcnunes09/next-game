@@ -29,6 +29,15 @@ export interface Game {
   steam_tags: string[] | null
 }
 
+/** One live IGDB search hit — not yet a catalog Game, just a pick candidate. */
+export interface IgdbSearchResult {
+  igdb_id: number
+  name: string
+  cover_image: string | null
+  /** Null for an unreleased/unannounced title — IGDB carries those same as released games. */
+  release_year: number | null
+}
+
 export type GameStatus = "backlog" | "playing" | "played" | "paused" | "abandoned" | "catalog"
 export type SortBy = "playtime" | "name" | "rating" | "last_played"
 

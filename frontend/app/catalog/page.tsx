@@ -1,19 +1,29 @@
 "use client"
 
 import { useEffect, useState, useMemo, useCallback } from "react"
+import Image from "next/image"
 import { NavBar } from "@/components/NavBar"
 import { GameCard } from "@/components/GameCard"
 import { GameDetailModal } from "@/components/GameDetailModal"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
-import { Search, Database, Loader2, ArrowRight } from "lucide-react"
+import { Search, Database, Loader2, ArrowRight, Heart, Gamepad2 } from "lucide-react"
 import Link from "next/link"
 import { toast } from "sonner"
 import { getSession } from "@/lib/session"
-import { getCatalogGames, enrichCatalogGame, getMasterDbStatus, addCatalogGame, type MasterDbStatus } from "@/lib/api"
+import {
+  getCatalogGames,
+  enrichCatalogGame,
+  getMasterDbStatus,
+  addCatalogGame,
+  searchIgdb,
+  addCatalogGameFromIgdb,
+  addToWishlist,
+  type MasterDbStatus,
+} from "@/lib/api"
 import { dedupeCatalogGames } from "@/lib/catalog"
-import type { UserGame } from "@/types"
+import type { UserGame, IgdbSearchResult } from "@/types"
 
 interface Session {
   steamId: string
@@ -42,6 +52,17 @@ export default function CatalogPage() {
   const [reloadKey, setReloadKey] = useState(0)
   const [enrichingGameId, setEnrichingGameId] = useState<number | null>(null)
   const [showAddGame, setShowAddGame] = useState(false)
+  // Search-as-you-type against IGDB — the primary "add a game" path.
+  const [addGameQuery, setAddGameQuery] = useState("")
+  const [debouncedAddGameQuery, setDebouncedAddGameQuery] = useState("")
+  const [igdbResults, setIgdbResults] = useState<IgdbSearchResult[]>([])
+  const [searchingIgdb, setSearchingIgdb] = useState(false)
+  // Which result (by igdb_id) is mid-request — disables both its buttons
+  // without disabling every other result in the list.
+  const [resolvingIgdbId, setResolvingIgdbId] = useState<number | null>(null)
+  // Paste-a-Steam-link stays as a fallback for when IGDB's name search
+  // ranks the right result poorly, or turns up nothing at all.
+  const [showSteamLinkFallback, setShowSteamLinkFallback] = useState(false)
   const [addGameUrl, setAddGameUrl] = useState("")
   const [submittingAddGame, setSubmittingAddGame] = useState(false)
 
@@ -89,6 +110,41 @@ export default function CatalogPage() {
     }, 300)
     return () => clearTimeout(timer)
   }, [searchQuery])
+
+  // Debounce the IGDB "add a game" search a little more conservatively
+  // (400ms vs. 300ms for the local catalog search above) since this one
+  // hits a real rate-limited external API instead of the local DB — the
+  // shared igdb bucket refills at 3.5/sec, so waiting for a pause in
+  // typing rather than firing on every keystroke keeps this well under
+  // what even the background enrichment jobs already draw from it.
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedAddGameQuery(addGameQuery), 400)
+    return () => clearTimeout(timer)
+  }, [addGameQuery])
+
+  useEffect(() => {
+    const query = debouncedAddGameQuery.trim()
+    if (query.length < 2) {
+      setIgdbResults([])
+      setSearchingIgdb(false)
+      return
+    }
+    let cancelled = false
+    setSearchingIgdb(true)
+    searchIgdb(query)
+      .then((results) => {
+        if (!cancelled) setIgdbResults(results)
+      })
+      .catch(() => {
+        if (!cancelled) setIgdbResults([])
+      })
+      .finally(() => {
+        if (!cancelled) setSearchingIgdb(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [debouncedAddGameQuery])
 
   // Poll for HLTB enrichment completion
   useEffect(() => {
@@ -222,35 +278,90 @@ export default function CatalogPage() {
   // this endpoint is idempotent — an appid already in the catalog is
   // returned as-is, so this also works as "find my game by Steam link"
   // even when a name search would have found it too.
+  // Shared by every "add a game" path (Steam link, IGDB pick) — opens the
+  // new game's detail modal directly instead of making the user re-search
+  // for the title they just identified, with a synthetic in_library:false
+  // wrapper matching the shape GET /api/catalog itself uses for an
+  // unowned row (see backend _catalog_entry), so GameDetailModal's own
+  // inLibrary gating and Ownership section behave identically either way.
+  function openGameInLibraryModal(game: import("@/types").Game) {
+    setSelectedGame({
+      id: 0,
+      playtime_minutes: 0,
+      playtime_2weeks: 0,
+      achievement_count: 0,
+      achievement_unlocked: 0,
+      achievement_score: 0,
+      status: "catalog",
+      status_locked: false,
+      is_favorite: false,
+      hidden: false,
+      personal_rating: null,
+      notes: null,
+      last_played: null,
+      in_library: false,
+      sources: [],
+      game,
+    })
+  }
+
+  function closeAddGamePanel() {
+    setShowAddGame(false)
+    setAddGameQuery("")
+    setDebouncedAddGameQuery("")
+    setIgdbResults([])
+    setShowSteamLinkFallback(false)
+    setAddGameUrl("")
+  }
+
   async function handleAddCatalogGame() {
     if (submittingAddGame || !addGameUrl.trim()) return
     setSubmittingAddGame(true)
     try {
       const game = await addCatalogGame(addGameUrl.trim())
-      setShowAddGame(false)
-      setAddGameUrl("")
-      setSelectedGame({
-        id: 0,
-        playtime_minutes: 0,
-        playtime_2weeks: 0,
-        achievement_count: 0,
-        achievement_unlocked: 0,
-        achievement_score: 0,
-        status: "catalog",
-        status_locked: false,
-        is_favorite: false,
-        hidden: false,
-        personal_rating: null,
-        notes: null,
-        last_played: null,
-        in_library: false,
-        sources: [],
-        game,
-      })
+      closeAddGamePanel()
+      openGameInLibraryModal(game)
     } catch {
       toast.error("Couldn't find that game on Steam — check the link and try again.")
     } finally {
       setSubmittingAddGame(false)
+    }
+  }
+
+  // The result the user actually meant is picked from IGDB search now
+  // (see the two debounced effects above) rather than requiring a pasted
+  // link — search-igdb only returns unmatched hits, so this step is what
+  // actually creates the catalog entry, same idempotent-by-igdb_id
+  // contract as the Steam-link path has by steam_appid.
+  async function handleAddToLibraryFromIgdb(result: IgdbSearchResult) {
+    if (resolvingIgdbId !== null) return
+    setResolvingIgdbId(result.igdb_id)
+    try {
+      const game = await addCatalogGameFromIgdb(result.igdb_id)
+      closeAddGamePanel()
+      openGameInLibraryModal(game)
+    } catch {
+      toast.error(`Couldn't add "${result.name}"`)
+    } finally {
+      setResolvingIgdbId(null)
+    }
+  }
+
+  // Purpose 2 of "add a game": not owned, not released (or just not
+  // bought yet) — reuses the existing Discover wishlist (UserWishlist),
+  // same table and endpoints the recommendations page's own wishlist tab
+  // already reads from, so a game added here shows up there too.
+  async function handleAddToWishlistFromIgdb(result: IgdbSearchResult) {
+    if (resolvingIgdbId !== null) return
+    setResolvingIgdbId(result.igdb_id)
+    try {
+      const game = await addCatalogGameFromIgdb(result.igdb_id)
+      await addToWishlist(game.id)
+      toast.success(`Added "${result.name}" to your wishlist`)
+    } catch {
+      toast.error(`Couldn't add "${result.name}" to your wishlist`)
+    } finally {
+      setResolvingIgdbId(null)
     }
   }
 
@@ -363,35 +474,123 @@ export default function CatalogPage() {
                     onClick={() => setShowAddGame(true)}
                     className="text-sm text-purple-400 hover:text-purple-300 hover:underline"
                   >
-                    Can&apos;t find it? Add it by Steam link
+                    Can&apos;t find it? Search IGDB to add it
                   </button>
                 ) : (
-                  <div className="flex flex-col items-center gap-2">
-                    <p className="text-xs text-text-muted">
-                      Own it on a platform the catalog doesn&apos;t know about yet? Paste its
-                      Steam store page link (or app id) to add it — even if you don&apos;t own it on Steam.
+                  <div className="text-left">
+                    <p className="mb-2 text-center text-xs text-text-muted">
+                      Own it physically, or want to track a game that hasn&apos;t released yet?
+                      Search for it and add it to your library or wishlist.
                     </p>
-                    <div className="flex w-full items-center gap-1.5">
+                    <div className="relative">
+                      <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" />
                       <input
                         type="text"
-                        value={addGameUrl}
-                        onChange={(e) => setAddGameUrl(e.target.value)}
-                        onKeyDown={(e) => e.key === "Enter" && handleAddCatalogGame()}
-                        placeholder="https://store.steampowered.com/app/..."
+                        value={addGameQuery}
+                        onChange={(e) => setAddGameQuery(e.target.value)}
+                        placeholder="Search for a game..."
                         autoFocus
-                        className="min-w-0 flex-1 rounded border border-bg-border bg-bg-elevated px-2 py-1.5 text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-purple-500"
+                        className="w-full rounded border border-bg-border bg-bg-elevated py-1.5 pl-8 pr-2 text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-purple-500"
                       />
-                      <Button
-                        onClick={handleAddCatalogGame}
-                        disabled={submittingAddGame || !addGameUrl.trim()}
-                        size="sm"
-                      >
-                        {submittingAddGame ? "Adding…" : "Add"}
-                      </Button>
+                    </div>
+
+                    {searchingIgdb && (
+                      <div className="flex items-center justify-center gap-1.5 py-3 text-xs text-text-muted">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        Searching...
+                      </div>
+                    )}
+
+                    {!searchingIgdb && igdbResults.length > 0 && (
+                      <ul className="mt-2 max-h-80 space-y-1 overflow-y-auto">
+                        {igdbResults.map((result) => {
+                          const busy = resolvingIgdbId === result.igdb_id
+                          return (
+                            <li
+                              key={result.igdb_id}
+                              className="flex items-center gap-2 rounded-lg border border-bg-border bg-bg-elevated p-2"
+                            >
+                              <div className="relative h-12 w-9 shrink-0 overflow-hidden rounded bg-bg-base">
+                                {result.cover_image && (
+                                  <Image
+                                    src={result.cover_image}
+                                    alt=""
+                                    fill
+                                    sizes="36px"
+                                    className="object-cover"
+                                  />
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-xs font-medium text-text-primary">{result.name}</p>
+                                <p className="text-[11px] text-text-muted">
+                                  {result.release_year ?? "Unreleased"}
+                                </p>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleAddToWishlistFromIgdb(result)}
+                                  disabled={busy}
+                                  title="Add to wishlist"
+                                  aria-label={`Add ${result.name} to wishlist`}
+                                  className="rounded-full p-1.5 text-text-muted hover:bg-pink-500/20 hover:text-pink-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                  <Heart className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAddToLibraryFromIgdb(result)}
+                                  disabled={busy}
+                                  title="Add to library"
+                                  aria-label={`Add ${result.name} to library`}
+                                  className="rounded-full p-1.5 text-text-muted hover:bg-purple-500/20 hover:text-purple-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                  <Gamepad2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    )}
+
+                    {!searchingIgdb && debouncedAddGameQuery.trim().length >= 2 && igdbResults.length === 0 && (
+                      <p className="py-3 text-center text-xs text-text-muted">Nothing found on IGDB either</p>
+                    )}
+
+                    <div className="mt-3 flex items-center justify-between border-t border-bg-border pt-2">
+                      {!showSteamLinkFallback ? (
+                        <button
+                          type="button"
+                          onClick={() => setShowSteamLinkFallback(true)}
+                          className="text-[11px] text-text-muted hover:text-text-secondary hover:underline"
+                        >
+                          Or paste a Steam link instead
+                        </button>
+                      ) : (
+                        <div className="flex w-full items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={addGameUrl}
+                            onChange={(e) => setAddGameUrl(e.target.value)}
+                            onKeyDown={(e) => e.key === "Enter" && handleAddCatalogGame()}
+                            placeholder="https://store.steampowered.com/app/..."
+                            className="min-w-0 flex-1 rounded border border-bg-border bg-bg-elevated px-2 py-1.5 text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-purple-500"
+                          />
+                          <Button
+                            onClick={handleAddCatalogGame}
+                            disabled={submittingAddGame || !addGameUrl.trim()}
+                            size="sm"
+                          >
+                            {submittingAddGame ? "Adding…" : "Add"}
+                          </Button>
+                        </div>
+                      )}
                       <button
                         type="button"
-                        onClick={() => { setShowAddGame(false); setAddGameUrl("") }}
-                        className="shrink-0 text-xs text-text-muted hover:text-text-secondary"
+                        onClick={closeAddGamePanel}
+                        className="shrink-0 pl-2 text-[11px] text-text-muted hover:text-text-secondary"
                       >
                         Cancel
                       </button>
