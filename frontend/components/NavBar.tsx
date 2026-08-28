@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
 import {
   Gamepad2, Library, Sparkles, BarChart3, MessageSquare,
-  Settings, LogOut, ChevronDown, Database, Lightbulb,
+  Settings, LogOut, ChevronDown, Database, Lightbulb, Heart,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { clearSessionCache } from "@/lib/session"
@@ -15,6 +15,7 @@ import type { Session } from "@/lib/auth"
 const NAV_ITEMS = [
   { href: "/library",         label: "Library",  icon: Library },
   { href: "/catalog",         label: "Catalog",  icon: Database },
+  { href: "/wishlist",        label: "Wishlist", icon: Heart },
   { href: "/recommendations", label: "For You",  icon: Sparkles },
   { href: "/insights",        label: "Insights", icon: Lightbulb },
   { href: "/stats",           label: "Stats",    icon: BarChart3 },

@@ -42,7 +42,10 @@ describe("NavBar", () => {
     // Check for navigation text (there will be multiple instances)
     const forYouTexts = screen.getAllByText("For You")
     expect(forYouTexts.length).toBeGreaterThanOrEqual(1)
-    
+
+    const wishlistTexts = screen.getAllByText("Wishlist")
+    expect(wishlistTexts.length).toBeGreaterThanOrEqual(1)
+
     const statsTexts = screen.getAllByText("Stats")
     expect(statsTexts.length).toBeGreaterThanOrEqual(1)
     

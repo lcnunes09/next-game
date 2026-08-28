@@ -1,7 +1,8 @@
 "use client"
 
 import { useState, useEffect, useRef, useMemo } from "react"
-import { Sparkles, RefreshCw, MessageSquare, AlertCircle, CheckCircle2, BookOpen, Compass, Heart, Hourglass } from "lucide-react"
+import Link from "next/link"
+import { Sparkles, RefreshCw, MessageSquare, AlertCircle, CheckCircle2, BookOpen, Compass, Hourglass } from "lucide-react"
 import { NavBar } from "@/components/NavBar"
 import { RecommendationCard } from "@/components/RecommendationCard"
 import { DiscoverCard } from "@/components/DiscoverCard"
@@ -11,7 +12,6 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
-import { ADDABLE_PLATFORM_CONFIG } from "@/lib/platforms"
 import type { Recommendation, DiscoverItem, WishlistItem, UserGame, RecommendationFeedback, ContinuePlayingItem } from "@/types"
 import {
   getRecommendations,
@@ -44,8 +44,10 @@ export default function RecommendationsPage() {
   const [moodQuery, setMoodQuery] = useState("")
   const [moodResult, setMoodResult] = useState("")
   const [moodLoading, setMoodLoading] = useState(false)
-  const [activeTab, setActiveTab] = useState<"library" | "discover" | "wishlist" | "continuing">("library")
+  const [activeTab, setActiveTab] = useState<"library" | "discover" | "continuing">("library")
   const [discoverItems, setDiscoverItems] = useState<DiscoverItem[]>([])
+  // Fetched here too (not just on the standalone Wishlist page) so Discover
+  // can exclude already-wishlisted games and mark isInWishlist on its cards.
   const [wishlist, setWishlist] = useState<WishlistItem[]>([])
   const [continuePlaying, setContinuePlaying] = useState<ContinuePlayingItem[]>([])
   const [loadingContinuePlaying, setLoadingContinuePlaying] = useState(false)
@@ -54,30 +56,6 @@ export default function RecommendationsPage() {
     const wl = new Set(wishlist.map((w) => w.game_id))
     return discoverItems.filter((d) => !wl.has(d.game_id))
   }, [discoverItems, wishlist])
-  const [platformFilter, setPlatformFilter] = useState<string | "all">("all")
-  /** Wishlist grouped by intended platform. "Not set" always included — it's every new item's default landing spot and must stay discoverable. */
-  const wishlistSections = useMemo(() => {
-    const byPlatform = new Map<string, WishlistItem[]>()
-    const notSet: WishlistItem[] = []
-    for (const w of wishlist) {
-      if (w.intended_platform) {
-        const arr = byPlatform.get(w.intended_platform) ?? []
-        arr.push(w)
-        byPlatform.set(w.intended_platform, arr)
-      } else {
-        notSet.push(w)
-      }
-    }
-    const sections: { value: string; label: string; items: WishlistItem[] }[] = ADDABLE_PLATFORM_CONFIG
-      .filter((p) => byPlatform.has(p.value))
-      .map((p) => ({ value: p.value, label: p.label, items: byPlatform.get(p.value)! }))
-    sections.push({ value: "", label: "Not set", items: notSet })
-    return sections
-  }, [wishlist])
-  const visibleWishlistSections = useMemo(
-    () => (platformFilter === "all" ? wishlistSections : wishlistSections.filter((s) => s.value === platformFilter)),
-    [wishlistSections, platformFilter]
-  )
   const [loadingDiscover, setLoadingDiscover] = useState(false)
   const [discoverRefreshing, setDiscoverRefreshing] = useState(false)
   const [enrichingHltb, setEnrichingHltb] = useState(false)
@@ -275,7 +253,7 @@ export default function RecommendationsPage() {
   }
 
   useEffect(() => {
-    if ((activeTab !== "discover" && activeTab !== "wishlist") || !steamId) return
+    if (activeTab !== "discover" || !steamId) return
     setLoadingDiscover(true)
     Promise.all([getDiscoverRecommendations(20), getWishlist(), getFeedbackHistory()])
       .then(([discover, list, feedbacks]) => {
@@ -396,17 +374,14 @@ export default function RecommendationsPage() {
       return
     }
 
-    if (activeTab === "discover" || activeTab === "wishlist") {
+    if (activeTab === "discover") {
       if (discoverRefreshing) return
       setDiscoverRefreshing(true)
-      const onWishlistTab = activeTab === "wishlist"
       try {
         await refreshDiscover()
         setBanner({
           type: "info",
-          message: onWishlistTab
-            ? "Catalog is refreshing in the background (1–2 min). Your wishlist will reload when complete."
-            : "Discover catalog is refreshing in the background (1–2 min). Will auto-reload when complete.",
+          message: "Discover catalog is refreshing in the background (1–2 min). Will auto-reload when complete.",
         })
 
         setTimeout(async () => {
@@ -424,18 +399,11 @@ export default function RecommendationsPage() {
               discover.filter((d) => !dismissedIds.has(d.game_id) && !wishlistIds.has(d.game_id)),
             )
             setWishlist(list)
-            setBanner({
-              type: "success",
-              message: onWishlistTab
-                ? "Catalog refreshed. Wishlist is up to date."
-                : "Discover catalog refreshed successfully!",
-            })
+            setBanner({ type: "success", message: "Discover catalog refreshed successfully!" })
           } catch {
             setBanner({
               type: "warn",
-              message: onWishlistTab
-                ? "Refresh finished, but couldn't reload data. Try refreshing the page."
-                : "Discover refresh completed, but couldn't reload data. Try refreshing the page.",
+              message: "Discover refresh completed, but couldn't reload data. Try refreshing the page.",
             })
           } finally {
             setDiscoverRefreshing(false)
@@ -443,12 +411,7 @@ export default function RecommendationsPage() {
         }, 120000)
       } catch {
         setDiscoverRefreshing(false)
-        setBanner({
-          type: "error",
-          message: onWishlistTab
-            ? "Couldn't start catalog refresh. Check that Celery is running."
-            : "Couldn't start discover refresh. Check that Celery is running.",
-        })
+        setBanner({ type: "error", message: "Couldn't start discover refresh. Check that Celery is running." })
       }
       return
     }
@@ -535,12 +498,8 @@ export default function RecommendationsPage() {
                     ? "Reloading"
                     : "Reload continue playing"
                   : discoverRefreshing
-                    ? activeTab === "wishlist"
-                      ? "Refreshing catalog"
-                      : "Refreshing discover catalog"
-                    : activeTab === "wishlist"
-                      ? "Refresh catalog for wishlist"
-                      : "Refresh discover catalog"
+                    ? "Refreshing discover catalog"
+                    : "Refresh discover catalog"
             }
           >
             <RefreshCw className={cn("h-3.5 w-3.5", isRefreshingCurrentTab && "animate-spin")} />
@@ -558,7 +517,7 @@ export default function RecommendationsPage() {
           </Button>
         </div>
 
-        {/* Tabs: Library | Discover | Wishlist */}
+        {/* Tabs: Library | Discover | Continue playing */}
         <div className="rounded-lg border border-bg-border bg-bg-elevated/50 p-1">
           <div
             className="flex flex-wrap gap-1"
@@ -595,20 +554,6 @@ export default function RecommendationsPage() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab("wishlist")}
-              className={`flex items-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-colors ${
-                activeTab === "wishlist"
-                  ? "bg-purple-600/20 text-purple-400"
-                  : "text-text-muted hover:bg-bg-border/50 hover:text-text-secondary"
-              }`}
-              aria-selected={activeTab === "wishlist"}
-              role="tab"
-            >
-              <Heart className="h-4 w-4" />
-              Wishlist
-            </button>
-            <button
-              type="button"
               onClick={() => setActiveTab("continuing")}
               className={`flex items-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-colors ${
                 activeTab === "continuing"
@@ -640,7 +585,7 @@ export default function RecommendationsPage() {
 
         {/* HLTB Enrichment indicator */}
         {(enrichingHltb && activeTab === "library") ||
-        (enrichingDiscoverHltb && (activeTab === "discover" || activeTab === "wishlist")) ? (
+        (enrichingDiscoverHltb && activeTab === "discover") ? (
           <div className="flex items-start gap-2.5 rounded-lg border border-cyan-500/20 bg-cyan-500/10 px-4 py-3 text-sm text-cyan-300">
             <BookOpen className="h-4 w-4 mt-0.5 shrink-0 animate-pulse" />
             <span>
@@ -656,15 +601,14 @@ export default function RecommendationsPage() {
             <span>
               Discover picks are not saved. Use the heart on a card to add it to your wishlist — view saved games on the
               {" "}
-              <button
-                type="button"
-                onClick={() => setActiveTab("wishlist")}
+              <Link
+                href="/wishlist"
                 className="text-amber-200 underline underline-offset-2 hover:text-amber-100"
               >
                 Wishlist
-              </button>
+              </Link>
               {" "}
-              tab.
+              page.
             </span>
           </div>
         )}
@@ -704,7 +648,7 @@ export default function RecommendationsPage() {
           )}
         </div>
 
-        {/* Recs list (Library) | Discover | Wishlist */}
+        {/* Recs list (Library) | Discover */}
         {activeTab === "library" && (
           <>
             {loading ? (
@@ -792,95 +736,6 @@ export default function RecommendationsPage() {
                       setDiscoverItems((prev) => prev.filter((d) => d.game_id !== gameId))
                     }}
                   />
-                ))}
-              </div>
-            )}
-          </>
-        )}
-
-        {activeTab === "wishlist" && (
-          <>
-            {loadingDiscover ? (
-              <div className="space-y-3">
-                {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
-              </div>
-            ) : wishlist.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-12 text-center rounded-xl border border-bg-border bg-bg-card">
-                <Heart className="h-10 w-10 text-red-500/30 mb-3" />
-                <h3 className="font-orbitron text-lg text-text-primary mb-2">Your wishlist is empty</h3>
-                <p className="text-text-muted text-sm max-w-md">
-                  On the Discover tab, open a game and tap the heart to save catalog titles you&apos;re interested in.
-                  They&apos;ll show up here.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {/* Filter chips — narrow to one section; "All" restores every section */}
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPlatformFilter("all")}
-                    className={cn(
-                      "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                      platformFilter === "all"
-                        ? "border-purple-500/60 bg-purple-500/20 text-purple-200"
-                        : "border-bg-border text-text-muted hover:text-text-primary"
-                    )}
-                  >
-                    All ({wishlist.length})
-                  </button>
-                  {wishlistSections.map((s) => (
-                    <button
-                      key={s.value || "not-set"}
-                      type="button"
-                      onClick={() => setPlatformFilter(s.value)}
-                      className={cn(
-                        "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                        platformFilter === s.value
-                          ? "border-purple-500/60 bg-purple-500/20 text-purple-200"
-                          : "border-bg-border text-text-muted hover:text-text-primary"
-                      )}
-                    >
-                      {s.label} ({s.items.length})
-                    </button>
-                  ))}
-                </div>
-
-                {visibleWishlistSections.map((section) => (
-                  <div key={section.value || "not-set"} className="space-y-3">
-                    <h3 className="text-sm font-medium text-text-secondary">
-                      {section.label} <span className="text-text-muted">({section.items.length})</span>
-                    </h3>
-                    {section.items.length === 0 ? (
-                      <p className="text-xs text-text-muted">Nothing here yet.</p>
-                    ) : (
-                      section.items.map((w, i) => (
-                        <DiscoverCard
-                          key={w.game_id}
-                          item={w}
-                          index={i}
-                          isInWishlist
-                          hideTasteMetrics
-                          showPlatformPicker
-                          initialFeedback={feedbackMap.get(w.game_id)}
-                          onFeedbackChange={(gameId, feedback) => {
-                            setFeedbackMap((prev) => {
-                              const next = new Map(prev)
-                              if (feedback) {
-                                next.set(gameId, feedback)
-                              } else {
-                                next.delete(gameId)
-                              }
-                              return next
-                            })
-                          }}
-                          onWishlistChange={() => {
-                            getWishlist().then(setWishlist).catch(() => {})
-                          }}
-                        />
-                      ))
-                    )}
-                  </div>
                 ))}
               </div>
             )}
