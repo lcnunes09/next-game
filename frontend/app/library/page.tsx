@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useMemo, useCallback } from "react"
 import { useWindowVirtualizer } from "@tanstack/react-virtual"
+import { toast } from "sonner"
 import { RefreshCw, Loader2, AlertCircle, Gamepad2, RotateCcw } from "lucide-react"
 import { NavBar } from "@/components/NavBar"
 import { FilterBar, type FilterState } from "@/components/FilterBar"
@@ -11,11 +12,11 @@ import { StatsOverview } from "@/components/StatsOverview"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { UserGame, LibraryStats, GameStatus } from "@/types"
-import { getLibrary, getStats, triggerSync, getSyncStatus, recalculateStatuses, ApiError } from "@/lib/api"
+import { getLibrary, getCatalogGames, getStats, triggerSync, getSyncStatus, recalculateStatuses, ApiError } from "@/lib/api"
 import { getSession } from "@/lib/session"
 import { loadVisibleStatuses } from "@/lib/statuses"
 import { availablePlatforms, platformsOf } from "@/lib/platforms"
-import { availableSubscriptionFilters, gameMatchesSubscriptionFilter } from "@/lib/subscriptions"
+import { availableSubscriptionFilters, gameMatchesSubscriptionFilter, isSubscriptionFilterValue } from "@/lib/subscriptions"
 import { formatLocalDate } from "@/lib/utils"
 
 const DEFAULT_FILTERS: FilterState = {
@@ -109,6 +110,10 @@ export default function LibraryPage() {
   const [steamId, setSteamId] = useState("")
   const [session, setSession] = useState<{ steamId: string; name: string; avatar: string } | null>(null)
   const [allGames, setAllGames] = useState<UserGame[]>([])
+  // Populated only while a subscription tab (Game Pass, PS Plus) is
+  // selected — the whole catalog for that subscription, so the filter can
+  // show titles never played, not just the overlap with owned games.
+  const [subscriptionCatalogGames, setSubscriptionCatalogGames] = useState<UserGame[]>([])
   const [stats, setStats] = useState<LibraryStats | null>(null)
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS)
   const [pageState, setPageState] = useState<PageState>("loading")
@@ -139,11 +144,39 @@ export default function LibraryPage() {
   const gridRef = useRef<HTMLDivElement>(null)
   const columns = useColumnCount()
 
+  // Fetch the full subscription catalog only when that filter tab is
+  // active — a real platform or "All" never needs it, and switching to a
+  // different subscription simply replaces this state.
+  useEffect(() => {
+    if (!isSubscriptionFilterValue(filters.platform)) {
+      setSubscriptionCatalogGames([])
+      return
+    }
+    let cancelled = false
+    getCatalogGames({ subscription: filters.platform, limit: 1000 })
+      .then((games) => {
+        if (!cancelled) setSubscriptionCatalogGames(games)
+      })
+      .catch(() => {
+        if (!cancelled) setSubscriptionCatalogGames([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [filters.platform])
+
   // ── Client-side filter + search + sort ────────────────────────────────────
   const visibleGames = useMemo(() => {
-    const afterFavorites = filters.favorites_only
-      ? allGames.filter((g) => g.is_favorite)
+    // A subscription filter browses the whole catalog, not just what's
+    // already owned — the catalog fetch already reports in_library
+    // correctly, so the owned version (real playtime/status/platforms,
+    // already in allGames) is never duplicated.
+    const baseGames = isSubscriptionFilterValue(filters.platform)
+      ? [...allGames, ...subscriptionCatalogGames.filter((g) => !g.in_library)]
       : allGames
+    const afterFavorites = filters.favorites_only
+      ? baseGames.filter((g) => g.is_favorite)
+      : baseGames
     const afterStatus = filters.status
       ? afterFavorites.filter((g) => g.status === filters.status)
       : afterFavorites
@@ -162,7 +195,7 @@ export default function LibraryPage() {
       ? afterPlatform.filter((g) => matchesSearch(g, filters.search))
       : afterPlatform
     return sortGames(afterSearch, filters.sort_by)
-  }, [allGames, filters])
+  }, [allGames, subscriptionCatalogGames, filters])
 
   // From the whole library, not the filtered view: deriving these from
   // visibleGames would make the tabs vanish the moment one was selected.
@@ -493,11 +526,44 @@ export default function LibraryPage() {
                       >
                         {rows[vRow.index].map((ug) => (
                           <GameCard
-                            key={ug.id}
+                            key={ug.game.id}
                             userGame={ug}
                             priority={vRow.index < priorityVirtualRows}
+                            // A landscape Steam banner cropped into a
+                            // portrait frame just loses a bit off the
+                            // sides — tolerable, and how Catalog's grid
+                            // already treats every card uniformly. Mixing
+                            // per-card aspect ratios instead left rows
+                            // visibly jagged wherever a landscape card
+                            // (Steam) sat next to a portrait one (IGDB
+                            // cover, or Xbox/PSN's own square icons —
+                            // confirmed square, not landscape, by fetching
+                            // real examples), since each row's height
+                            // follows its tallest card.
+                            usePortraitCover
                             onClick={() => { setSelectedGame(ug); setModalOpen(true) }}
-                            onFavoriteToggle={(updated) => handleGameUpdate(updated)}
+                            // Favoriting only makes sense for something you
+                            // actually own — a Game-Pass-catalog card that
+                            // was never played has no UserGame row for
+                            // updateUserGame to find. A real owned row from
+                            // GET /api/library never sets in_library at all
+                            // (that's a catalog-only field), so only an
+                            // explicit `false` (a merged-in, unowned
+                            // subscription row) disables this.
+                            onFavoriteToggle={ug.in_library !== false ? (updated) => handleGameUpdate(updated) : undefined}
+                            onWishlistToggle={(gameId, isWishlisted) => {
+                              setAllGames((prev) =>
+                                prev.map((g) => (g.game.id === gameId ? { ...g, is_wishlisted: isWishlisted } : g))
+                              )
+                              setSubscriptionCatalogGames((prev) =>
+                                prev.map((g) => (g.game.id === gameId ? { ...g, is_wishlisted: isWishlisted } : g))
+                              )
+                              toast.success(
+                                isWishlisted
+                                  ? `Added "${ug.game.name}" to your wishlist`
+                                  : `Removed "${ug.game.name}" from your wishlist`
+                              )
+                            }}
                           />
                         ))}
                       </div>

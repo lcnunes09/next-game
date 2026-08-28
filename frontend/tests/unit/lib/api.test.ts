@@ -619,6 +619,12 @@ describe("getCatalogGames", () => {
     const result = await getCatalogGames({ offset: 20, limit: 50 })
     expect(result).toHaveLength(3)
   })
+
+  it("passes the subscription parameter", async () => {
+    const { getCatalogGames } = await import("@/lib/api")
+    const result = await getCatalogGames({ subscription: "gamepass" })
+    expect(result).toHaveLength(3)
+  })
 })
 
 describe("enrichCatalogGame", () => {

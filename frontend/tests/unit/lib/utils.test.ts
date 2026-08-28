@@ -1,10 +1,23 @@
 /**
  * Unit tests for lib/utils.ts
  *
- * Covers: formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo
+ * Covers: formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl
  */
 import { describe, it, expect } from "vitest"
-import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo } from "@/lib/utils"
+import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl } from "@/lib/utils"
+
+describe("steamLibraryCoverUrl", () => {
+  it("builds the deterministic portrait cover URL from a Steam appid", () => {
+    expect(steamLibraryCoverUrl(570)).toBe(
+      "https://cdn.cloudflare.steamstatic.com/steam/apps/570/library_600x900_2x.jpg"
+    )
+  })
+
+  it("returns null for a non-Steam game", () => {
+    expect(steamLibraryCoverUrl(null)).toBeNull()
+    expect(steamLibraryCoverUrl(undefined)).toBeNull()
+  })
+})
 
 describe("formatPlaytime", () => {
   it("shows minutes only when under 60", () => {

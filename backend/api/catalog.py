@@ -8,14 +8,15 @@ from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, BackgroundTasks
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import and_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, joinedload
 import platforms
+import subscriptions
 from config import get_settings
 from database import get_db
 from api.deps import current_user
 from api.igdb import search_igdb_candidates, fetch_igdb_game, _apply_igdb_match
-from models import Game, GamePlatformRef, User, UserGame, UserWishlist
+from models import Game, GamePlatformRef, SubscriptionCatalogEntry, User, UserGame, UserWishlist
 from schemas import UserGameRead, GameRead, UserGameSourceRead
 from services.game_features import fetch_steam_appdetails
 from services.igdb_match import search_term, cover_image_url
@@ -65,10 +66,22 @@ def _enrich_recently_attempted(game_id: int) -> bool:
     return not acquired
 
 
+#: Maps the frontend's collapsed filter vocabulary ("gamepass" covers both
+#: tiers, matching lib/subscriptions.ts's gameMatchesSubscriptionFilter) to
+#: the real SubscriptionCatalogEntry.source values it should query.
+_SUBSCRIPTION_FILTER_SOURCES = {
+    "gamepass": (subscriptions.GAMEPASS_CONSOLE, subscriptions.GAMEPASS_PC),
+    "ps_plus": (subscriptions.PS_PLUS,),
+}
+
+
 @router.get("")
 def get_catalog(
     search: str = Query(default="", description="Search query for game name"),
-    limit: int = Query(default=50, le=200),
+    subscription: Optional[str] = Query(
+        default=None, description="Restrict to games in this subscription's catalog: gamepass, ps_plus"
+    ),
+    limit: int = Query(default=50, le=1000),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
@@ -80,6 +93,11 @@ def get_catalog(
     carry `in_library` plus their real library values. Hiding them made a game
     you own indistinguishable from one the catalog has never heard of: searching
     for it returned nothing at all, which reads as "not in the database".
+
+    subscription=gamepass/ps_plus narrows to games actually in that catalog
+    right now (owned or not) — the Library page's Game Pass/PS Plus filter
+    tabs use this to show what's playable via the subscription, not just
+    the overlap with what's already been played.
     """
     start_time = time.time()
 
@@ -100,6 +118,16 @@ def get_catalog(
     if search.strip():
         query = query.filter(Game.name.ilike(f"%{search.lower()}%"))
 
+    if subscription:
+        sources = _SUBSCRIPTION_FILTER_SOURCES.get(subscription)
+        if not sources:
+            raise HTTPException(status_code=400, detail=f"Unrecognized subscription: {subscription!r}")
+        subscribed_game_ids = db.query(SubscriptionCatalogEntry.game_id).filter(
+            SubscriptionCatalogEntry.source.in_(sources),
+            or_(SubscriptionCatalogEntry.user_id.is_(None), SubscriptionCatalogEntry.user_id == user.id),
+        )
+        query = query.filter(Game.id.in_(subscribed_game_ids))
+
     rows = (
         query
         .order_by(Game.release_year.desc().nullslast(), Game.igdb_rating.desc().nullslast())
@@ -108,9 +136,9 @@ def get_catalog(
         .all()
     )
 
-    # One extra indexed query for the whole page rather than per-row — a
-    # personal wishlist is small, but N+1 here would still cost one query
-    # per game shown.
+    # Two extra indexed queries for the whole page rather than per-row — a
+    # personal wishlist/subscription list is small, but N+1 here would still
+    # cost one query per game shown.
     game_ids = [game.id for game, _ in rows]
     wishlisted_ids = {
         row.game_id for row in (
@@ -119,8 +147,24 @@ def get_catalog(
             .all()
         )
     } if game_ids else set()
+    subscription_sources_by_game: dict[int, list[str]] = {}
+    if game_ids:
+        for entry in (
+            db.query(SubscriptionCatalogEntry)
+            .filter(
+                SubscriptionCatalogEntry.game_id.in_(game_ids),
+                or_(SubscriptionCatalogEntry.user_id.is_(None), SubscriptionCatalogEntry.user_id == user.id),
+            )
+            .all()
+        ):
+            subscription_sources_by_game.setdefault(entry.game_id, []).append(entry.source)
 
-    result = [_catalog_entry(game, entry, user, game.id in wishlisted_ids) for game, entry in rows]
+    result = [
+        _catalog_entry(
+            game, entry, user, game.id in wishlisted_ids, subscription_sources_by_game.get(game.id)
+        )
+        for game, entry in rows
+    ]
 
     elapsed = (time.time() - start_time) * 1000  # Convert to ms
     logger.info(
@@ -131,7 +175,13 @@ def get_catalog(
     return result
 
 
-def _catalog_entry(game: Game, entry: UserGame | None, user: User, is_wishlisted: bool = False) -> dict:
+def _catalog_entry(
+    game: Game,
+    entry: UserGame | None,
+    user: User,
+    is_wishlisted: bool = False,
+    subscription_sources: list[str] | None = None,
+) -> dict:
     """
     One catalog row, shaped like a UserGame for the frontend.
 
@@ -148,6 +198,10 @@ def _catalog_entry(game: Game, entry: UserGame | None, user: User, is_wishlisted
         # owned and wishlisted at once (UserWishlist has no such
         # constraint), so this is its own flag, not derived from ownership.
         "is_wishlisted": is_wishlisted,
+        # Independent of ownership too — a game can be on Game Pass whether
+        # or not this user has played it; the Library page's subscription
+        # filter tabs use this on unowned rows to browse the full catalog.
+        "subscription_sources": subscription_sources or None,
         "platforms": entry.platforms if entry else [],
         # Drives the ownership pills in GameDetailModal — without this an
         # owned game opened from the catalog page (rather than /library)
