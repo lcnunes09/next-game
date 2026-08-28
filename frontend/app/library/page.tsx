@@ -529,6 +529,18 @@ export default function LibraryPage() {
                             key={ug.game.id}
                             userGame={ug}
                             priority={vRow.index < priorityVirtualRows}
+                            // A landscape Steam banner cropped into a
+                            // portrait frame just loses a bit off the
+                            // sides — tolerable, and how Catalog's grid
+                            // already treats every card uniformly. Mixing
+                            // per-card aspect ratios instead left rows
+                            // visibly jagged wherever a landscape card
+                            // (Steam) sat next to a portrait one (IGDB
+                            // cover, or Xbox/PSN's own square icons —
+                            // confirmed square, not landscape, by fetching
+                            // real examples), since each row's height
+                            // follows its tallest card.
+                            usePortraitCover
                             onClick={() => { setSelectedGame(ug); setModalOpen(true) }}
                             // Favoriting only makes sense for something you
                             // actually own — a Game-Pass-catalog card that
