@@ -82,6 +82,34 @@ class TestSyncSource:
         assert db.query(SubscriptionCatalogEntry).count() == 1
 
     @respx.mock
+    async def test_links_to_an_owned_game_despite_the_catalogs_own_edition_suffix(self, db):
+        """The real reported bug: Microsoft's own catalog title carries an
+        edition suffix ("Avowed Standard Edition") the user's actual owned
+        Xbox library entry ("Avowed") never has — the sync must link to that
+        existing row, not silently create a second, never-owned one."""
+        owned = make_game(db, steam_appid=None, name="Avowed")
+
+        respx.get(url__regex=r"https://catalog\.gamepass\.com/sigls/v2.*").mock(
+            return_value=httpx.Response(200, json=[
+                {"siglId": "abc", "title": "All Console Games"},
+                {"id": "9NPDN9R45JX4"},
+            ])
+        )
+        respx.get(url__regex=r"https://displaycatalog\.mp\.microsoft\.com/v7\.0/products.*").mock(
+            return_value=httpx.Response(200, json={
+                "Products": [
+                    {"ProductId": "9NPDN9R45JX4", "LocalizedProperties": [{"ProductTitle": "Avowed Standard Edition"}]},
+                ]
+            })
+        )
+
+        await gamepass_sync.sync_source(db, subscriptions.GAMEPASS_CONSOLE)
+
+        assert db.query(Game).filter(Game.name == "Avowed Standard Edition").count() == 0
+        entry = db.query(SubscriptionCatalogEntry).filter_by(game_id=owned.id).one()
+        assert entry.source == subscriptions.GAMEPASS_CONSOLE
+
+    @respx.mock
     async def test_removes_entries_no_longer_in_the_catalog(self, db):
         stale_game = make_game(db, steam_appid=1, name="Left The Catalog")
         db.add(SubscriptionCatalogEntry(

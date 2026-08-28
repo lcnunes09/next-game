@@ -17,7 +17,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 import subscriptions
-from services.subscription_matching import find_or_create_game, sweep_stale_entries, upsert_entry
+from services.subscription_matching import build_normalised_index, find_or_create_game, sweep_stale_entries, upsert_entry
 
 logger = logging.getLogger(__name__)
 
@@ -67,9 +67,16 @@ async def _resolve_titles(ids: list[str]) -> list[str]:
     return titles
 
 
-async def sync_source(db: Session, source: str) -> dict:
-    """Sync one Game Pass catalog (console/pc/eaPlay). Idempotent."""
+async def sync_source(db: Session, source: str, index: dict[str, int] | None = None) -> dict:
+    """Sync one Game Pass catalog (console/pc/eaPlay). Idempotent.
+
+    index is the normalised-name lookup from build_normalised_index() —
+    accepted as a param (not built here) so sync_all() can build it once and
+    share it across all three catalogs instead of re-scanning the games
+    table per source."""
     run_started_at = datetime.now(timezone.utc)
+    if index is None:
+        index = build_normalised_index(db)
 
     ids = await _fetch_catalog_ids(source)
     titles = await _resolve_titles(ids)
@@ -80,7 +87,7 @@ async def sync_source(db: Session, source: str) -> dict:
     # hits the unique constraint before the first insert has flushed.
     seen_game_ids: set[int] = set()
     for title in titles:
-        game = find_or_create_game(db, title)
+        game = find_or_create_game(db, title, index)
         if game.id in seen_game_ids:
             continue
         seen_game_ids.add(game.id)
@@ -97,7 +104,8 @@ async def sync_source(db: Session, source: str) -> dict:
 
 
 async def sync_all(db: Session) -> dict:
+    index = build_normalised_index(db)
     results = {}
     for source in SIGL_IDS:
-        results[source] = await sync_source(db, source)
+        results[source] = await sync_source(db, source, index)
     return results

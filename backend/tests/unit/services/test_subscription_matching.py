@@ -15,9 +15,26 @@ from services import subscription_matching
 from tests.conftest import make_game, make_user
 
 
+class TestBuildNormalisedIndex:
+    def test_indexes_every_existing_game_by_normalised_name(self, db):
+        make_game(db, steam_appid=1, name="Hades")
+        make_game(db, steam_appid=2, name="Hades II")
+        index = subscription_matching.build_normalised_index(db)
+        assert set(index.keys()) >= {"hades", "hades ii"}
+
+    def test_two_games_sharing_a_normalised_name_do_not_crash_the_index(self, db):
+        """A rare pre-existing duplicate must not raise — first one found wins,
+        the same "good enough" tolerance the rest of this module already has."""
+        make_game(db, steam_appid=1, name="Cocoon")
+        make_game(db, steam_appid=2, name="COCOON")
+        index = subscription_matching.build_normalised_index(db)
+        assert "cocoon" in index
+
+
 class TestFindOrCreateGame:
     def test_creates_a_new_game_when_no_match_exists(self, db):
-        game = subscription_matching.find_or_create_game(db, "A Brand New Title")
+        index = subscription_matching.build_normalised_index(db)
+        game = subscription_matching.find_or_create_game(db, "A Brand New Title", index)
         db.commit()
         assert game.id is not None
         assert game.name == "A Brand New Title"
@@ -25,9 +42,40 @@ class TestFindOrCreateGame:
 
     def test_matches_an_existing_game_case_insensitively(self, db):
         existing = make_game(db, steam_appid=999, name="Baldur's Gate 3")
-        found = subscription_matching.find_or_create_game(db, "baldur's gate 3")
+        index = subscription_matching.build_normalised_index(db)
+        found = subscription_matching.find_or_create_game(db, "baldur's gate 3", index)
         assert found.id == existing.id
         assert db.query(Game).filter(Game.name.ilike("baldur's gate 3")).count() == 1
+
+    def test_matches_despite_a_catalog_edition_suffix_the_owned_copy_lacks(self, db):
+        """The real bug: Microsoft's Game Pass catalog names almost always
+        carry an edition suffix ("Avowed Standard Edition") the user's owned
+        Xbox library entry never does ("Avowed") — a plain exact match missed
+        this, silently creating a duplicate, never-owned Game row instead."""
+        existing = make_game(db, steam_appid=None, name="Avowed")
+        index = subscription_matching.build_normalised_index(db)
+        found = subscription_matching.find_or_create_game(db, "Avowed Standard Edition", index)
+        assert found.id == existing.id
+        assert db.query(Game).filter(Game.name == "Avowed Standard Edition").count() == 0
+
+    def test_matches_despite_trademark_symbols(self, db):
+        existing = make_game(db, steam_appid=None, name="LEGO Star Wars: The Skywalker Saga")
+        index = subscription_matching.build_normalised_index(db)
+        found = subscription_matching.find_or_create_game(
+            db, "LEGO® Star Wars™: The Skywalker Saga", index
+        )
+        assert found.id == existing.id
+
+    def test_a_newly_created_game_is_added_to_the_index_so_the_same_run_does_not_duplicate_it(self, db):
+        """Two catalog ids can resolve to the same title within one sync run
+        (a bundle and its base game) — the second lookup must reuse the row
+        the first lookup just created, not create a second one."""
+        index = subscription_matching.build_normalised_index(db)
+        first = subscription_matching.find_or_create_game(db, "Some New Game", index)
+        db.commit()
+        second = subscription_matching.find_or_create_game(db, "some new game", index)
+        assert first.id == second.id
+        assert db.query(Game).filter(Game.name.ilike("some new game")).count() == 1
 
 
 class TestUpsertEntry:

@@ -37,7 +37,7 @@ from config import get_settings
 from models import GamePlatformRef, PlatformAccount
 from services import psn_rate_limit
 from services.psn import PSNAuthenticationError, _make_client
-from services.subscription_matching import find_or_create_game, sweep_stale_entries, upsert_entry
+from services.subscription_matching import build_normalised_index, find_or_create_game, sweep_stale_entries, upsert_entry
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -107,12 +107,12 @@ def fetch_full_catalog(npsso: str) -> list[dict]:
     return games
 
 
-def _find_or_create_game(db: Session, title: dict):
+def _find_or_create_game(db: Session, title: dict, index: dict[str, int]):
     """Short-circuits on GamePlatformRef when this account's own PSN library
     sync already resolved an identity for this title (the common case: a
     subscription title the user has actually played) — psn_sync.py's own
-    _find_game pattern, reused. Falls back to name matching for titles the
-    account never played."""
+    _find_game pattern, reused. Falls back to normalised-name matching for
+    titles the account never played."""
     title_id = title.get("titleId")
     if title_id:
         ref = (
@@ -125,12 +125,13 @@ def _find_or_create_game(db: Session, title: dict):
         )
         if ref:
             return ref.game
-    return find_or_create_game(db, title["name"])
+    return find_or_create_game(db, title["name"], index)
 
 
 def sync_catalog(db: Session, account: PlatformAccount) -> dict:
     """Sync one account's PS Plus catalog. Idempotent, scoped to account.user_id."""
     run_started_at = datetime.now(timezone.utc)
+    index = build_normalised_index(db)
 
     games = fetch_full_catalog(account.oauth_token)
 
@@ -138,7 +139,7 @@ def sync_catalog(db: Session, account: PlatformAccount) -> dict:
     for title in games:
         if not title.get("name"):
             continue
-        game = _find_or_create_game(db, title)
+        game = _find_or_create_game(db, title, index)
         if game.id in seen_game_ids:
             continue
         seen_game_ids.add(game.id)
