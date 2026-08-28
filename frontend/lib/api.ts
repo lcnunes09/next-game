@@ -201,6 +201,16 @@ export function removeFromWishlist(gameId: number): Promise<{ status: string; ga
   )
 }
 
+export function setWishlistPlatform(
+  gameId: number,
+  platform: string | null
+): Promise<{ game_id: number; intended_platform: string | null }> {
+  return apiFetch<{ game_id: number; intended_platform: string | null }>(
+    `/api/recommendations/discover/wishlist/${gameId}/platform`,
+    { method: "PATCH", body: JSON.stringify({ platform }) }
+  )
+}
+
 export function refreshRecommendations(): Promise<{ status: string }> {
   return apiFetch<{ status: string }>(`/api/recommendations/refresh`, { method: "POST" })
 }

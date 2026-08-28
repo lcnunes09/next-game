@@ -260,6 +260,10 @@ class UserWishlist(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     game_id = Column(Integer, ForeignKey("games.id"), nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    # Which platform the user intends to play this on once they get it —
+    # null means not decided yet. Same string-column-validated-in-Python
+    # convention as UserGameSource.platform (see platforms.is_valid_source).
+    intended_platform = Column(String(20), nullable=True)
 
     user = relationship("User", back_populates="wishlist")
     game = relationship("Game", back_populates="wishlist")

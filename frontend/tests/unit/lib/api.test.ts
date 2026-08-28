@@ -248,6 +248,10 @@ const server = setupServer(
   mswDelete(`recommendations/discover/wishlist/570`, () =>
     HttpResponse.json({ status: "removed", game_id: 570 })
   ),
+  mswPatch(`recommendations/discover/wishlist/570/platform`, async ({ request }) => {
+    const body = (await request.json()) as { platform: string | null }
+    return HttpResponse.json({ game_id: 570, intended_platform: body.platform })
+  }),
   mswGet(`recommendations/discover/explanation/570`, () =>
     HttpResponse.json({ explanation: "This game matches your taste profile.", game_id: 570 })
   ),
@@ -674,6 +678,20 @@ describe("removeFromWishlist", () => {
     const result = await removeFromWishlist(570)
     expect(result.status).toBe("removed")
     expect(result.game_id).toBe(570)
+  })
+})
+
+describe("setWishlistPlatform", () => {
+  it("sends the chosen platform and returns the update", async () => {
+    const { setWishlistPlatform } = await import("@/lib/api")
+    const result = await setWishlistPlatform(570, "ps5")
+    expect(result).toEqual({ game_id: 570, intended_platform: "ps5" })
+  })
+
+  it("sends null to clear the platform back to Not set", async () => {
+    const { setWishlistPlatform } = await import("@/lib/api")
+    const result = await setWishlistPlatform(570, null)
+    expect(result.intended_platform).toBeNull()
   })
 })
 

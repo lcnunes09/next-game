@@ -163,6 +163,8 @@ export interface DiscoverItem {
   strength_factors?: Record<string, string> | null  // Human-readable factor breakdown
   /** Which subscriptions grant access (e.g. ["gamepass_console"]) — null/absent for the general catalog pool. */
   subscription_sources?: string[] | null
+  /** Wishlist rows only: which platform the user intends to play this on once they get it. Always null on a plain discover row. */
+  intended_platform?: string | null
   game?: Game | null
 }
 

@@ -26,6 +26,7 @@ vi.mock("@/components/ui/progress", () => ({
 
 const mockAddToWishlist = vi.fn()
 const mockRemoveFromWishlist = vi.fn()
+const mockSetWishlistPlatform = vi.fn()
 const mockGetDiscoverExplanation = vi.fn()
 const mockGiveFeedback = vi.fn()
 const mockRemoveFeedback = vi.fn()
@@ -33,6 +34,7 @@ const mockRemoveFeedback = vi.fn()
 vi.mock("@/lib/api", () => ({
   addToWishlist: (...args: unknown[]) => mockAddToWishlist(...args),
   removeFromWishlist: (...args: unknown[]) => mockRemoveFromWishlist(...args),
+  setWishlistPlatform: (...args: unknown[]) => mockSetWishlistPlatform(...args),
   getDiscoverExplanation: (...args: unknown[]) => mockGetDiscoverExplanation(...args),
   giveFeedback: (...args: unknown[]) => mockGiveFeedback(...args),
   removeFeedback: (...args: unknown[]) => mockRemoveFeedback(...args),
@@ -137,6 +139,7 @@ describe("DiscoverCard", () => {
     vi.clearAllMocks()
     mockAddToWishlist.mockResolvedValue({ status: "added", game_id: 10 })
     mockRemoveFromWishlist.mockResolvedValue({ status: "removed", game_id: 10 })
+    mockSetWishlistPlatform.mockResolvedValue({ game_id: 10, intended_platform: "steam" })
     mockGetDiscoverExplanation.mockResolvedValue({ explanation: "This game matches your preferences for RPGs and open-world games." })
     mockGiveFeedback.mockResolvedValue(mockFeedback)
     mockRemoveFeedback.mockResolvedValue({ status: "removed" })
@@ -536,6 +539,61 @@ describe("DiscoverCard", () => {
       await waitFor(() => {
         expect(mockRemoveFromWishlist).toHaveBeenCalled()
         expect(mockToastError).toHaveBeenCalledWith("Failed to update wishlist")
+      })
+    })
+  })
+
+  describe("Intended platform picker", () => {
+    it("is hidden by default (Discover tab is unaffected)", () => {
+      render(<DiscoverCard item={mockItem} isInWishlist />)
+      expect(screen.queryByLabelText("Intended platform")).not.toBeInTheDocument()
+    })
+
+    it("renders when showPlatformPicker is true", () => {
+      render(<DiscoverCard item={mockItem} isInWishlist showPlatformPicker />)
+      expect(screen.getByLabelText("Intended platform")).toBeInTheDocument()
+    })
+
+    it("defaults to Not set when intended_platform is null", () => {
+      render(<DiscoverCard item={mockItem} isInWishlist showPlatformPicker />)
+      expect(screen.getByLabelText("Intended platform")).toHaveValue("")
+    })
+
+    it("reflects an already-set intended_platform", () => {
+      render(
+        <DiscoverCard item={{ ...mockItem, intended_platform: "ps5" }} isInWishlist showPlatformPicker />
+      )
+      expect(screen.getByLabelText("Intended platform")).toHaveValue("ps5")
+    })
+
+    it("calls setWishlistPlatform with the chosen platform", async () => {
+      const onWishlistChange = vi.fn()
+      render(
+        <DiscoverCard item={mockItem} isInWishlist showPlatformPicker onWishlistChange={onWishlistChange} />
+      )
+      await user.selectOptions(screen.getByLabelText("Intended platform"), "steam")
+      await waitFor(() => {
+        expect(mockSetWishlistPlatform).toHaveBeenCalledWith(10, "steam")
+        expect(onWishlistChange).toHaveBeenCalled()
+      })
+    })
+
+    it("calls setWishlistPlatform with null when Not set is chosen", async () => {
+      render(
+        <DiscoverCard item={{ ...mockItem, intended_platform: "steam" }} isInWishlist showPlatformPicker />
+      )
+      await user.selectOptions(screen.getByLabelText("Intended platform"), "Not set")
+      await waitFor(() => {
+        expect(mockSetWishlistPlatform).toHaveBeenCalledWith(10, null)
+      })
+    })
+
+    it("shows a toast on failure", async () => {
+      mockSetWishlistPlatform.mockRejectedValueOnce(new Error("API Error"))
+      render(<DiscoverCard item={mockItem} isInWishlist showPlatformPicker />)
+      await user.selectOptions(screen.getByLabelText("Intended platform"), "steam")
+      await waitFor(() => {
+        expect(mockToastError).toHaveBeenCalledWith("Couldn't update platform")
       })
     })
   })

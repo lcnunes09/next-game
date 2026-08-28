@@ -14,7 +14,7 @@ from models import Recommendation, RecommendationFeedback
 import platforms
 from services import sync_state
 
-from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game, make_user_game_source
+from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game, make_user_game_source, make_wishlist
 
 
 STEAM_ID = "76561198000000001"
@@ -261,6 +261,74 @@ class TestWishlist:
         response = await client.post(f"/api/recommendations/discover/wishlist/99999")
         assert response.status_code == 404
         assert response.json()["detail"] == "Game not found"
+
+    async def test_wishlist_row_reports_no_intended_platform_by_default(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Undecided Game")
+        make_wishlist(db, user, game)
+        response = await client.get(f"/api/recommendations/discover/wishlist")
+        assert response.json()[0]["intended_platform"] is None
+
+    async def test_set_wishlist_platform(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="PS5 Game")
+        make_wishlist(db, user, game)
+
+        response = await client.patch(
+            f"/api/recommendations/discover/wishlist/{game.id}/platform",
+            json={"platform": platforms.PS5},
+        )
+        assert response.status_code == 200
+        assert response.json() == {"game_id": game.id, "intended_platform": platforms.PS5}
+
+        listed = await client.get(f"/api/recommendations/discover/wishlist")
+        assert listed.json()[0]["intended_platform"] == platforms.PS5
+
+    async def test_clear_wishlist_platform_back_to_not_set(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Reconsidering")
+        make_wishlist(db, user, game, intended_platform=platforms.STEAM)
+
+        response = await client.patch(
+            f"/api/recommendations/discover/wishlist/{game.id}/platform",
+            json={"platform": None},
+        )
+        assert response.status_code == 200
+        assert response.json()["intended_platform"] is None
+
+        listed = await client.get(f"/api/recommendations/discover/wishlist")
+        assert listed.json()[0]["intended_platform"] is None
+
+    async def test_set_wishlist_platform_rejects_generic_playstation(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=100)
+        make_wishlist(db, user, game)
+
+        response = await client.patch(
+            f"/api/recommendations/discover/wishlist/{game.id}/platform",
+            json={"platform": platforms.PLAYSTATION},
+        )
+        assert response.status_code == 400
+
+    async def test_set_wishlist_platform_rejects_invalid_value(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=100)
+        make_wishlist(db, user, game)
+
+        response = await client.patch(
+            f"/api/recommendations/discover/wishlist/{game.id}/platform",
+            json={"platform": "nintendo"},
+        )
+        assert response.status_code == 400
+
+    async def test_set_wishlist_platform_404_when_not_in_wishlist(self, client: AsyncClient, db):
+        make_user(db)
+        game = make_game(db, steam_appid=100)
+        response = await client.patch(
+            f"/api/recommendations/discover/wishlist/{game.id}/platform",
+            json={"platform": platforms.STEAM},
+        )
+        assert response.status_code == 404
 
 
 @pytest.mark.asyncio

@@ -22,11 +22,13 @@ import {
   ThumbsDown,
   MoreHorizontal,
   X,
+  Joystick,
 } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
 import { Button } from "@/components/ui/button"
-import { getDiscoverExplanation, giveFeedback, addToWishlist, removeFromWishlist } from "@/lib/api"
+import { getDiscoverExplanation, giveFeedback, addToWishlist, removeFromWishlist, setWishlistPlatform } from "@/lib/api"
 import { cn, formatHltb, scoreToPercent, genreColors } from "@/lib/utils"
+import { ADDABLE_PLATFORM_CONFIG } from "@/lib/platforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import type { DiscoverItem as DiscoverItemType } from "@/types"
 import { SimpleMarkdown } from "@/components/SimpleMarkdown"
@@ -42,6 +44,8 @@ interface DiscoverCardProps {
   isInWishlist?: boolean
   /** Wishlist-only rows have no discover scores — hide taste/strength UI instead of showing 0% */
   hideTasteMetrics?: boolean
+  /** Wishlist-tab-only: renders the intended-platform selector. */
+  showPlatformPicker?: boolean
   initialFeedback?: RecommendationFeedback
   onWishlistChange?: () => void
   onFeedbackChange?: (gameId: number, feedback: RecommendationFeedback | null) => void
@@ -54,6 +58,7 @@ export function DiscoverCard({
   index = 0,
   isInWishlist = false,
   hideTasteMetrics = false,
+  showPlatformPicker = false,
   initialFeedback,
   onWishlistChange,
   onFeedbackChange,
@@ -119,6 +124,15 @@ export function DiscoverCard({
       onWishlistChange()
     } catch {
       // Error feedback could be added (e.g. toast)
+    }
+  }
+
+  async function handlePlatformChange(platform: string) {
+    try {
+      await setWishlistPlatform(item.game_id, platform || null)
+      onWishlistChange?.()
+    } catch {
+      toast.error("Couldn't update platform")
     }
   }
 
@@ -258,6 +272,25 @@ export function DiscoverCard({
               </div>
             )}
           </div>
+
+          {/* Intended platform — wishlist tab only */}
+          {showPlatformPicker && (
+            <div className="flex items-center gap-2 text-xs">
+              <Joystick className="h-3.5 w-3.5 text-text-muted shrink-0" />
+              <span className="text-text-muted">Play on</span>
+              <select
+                value={item.intended_platform ?? ""}
+                onChange={(e) => handlePlatformChange(e.target.value)}
+                aria-label="Intended platform"
+                className="rounded border border-bg-border bg-bg-elevated px-1.5 py-0.5 text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-purple-500"
+              >
+                <option value="">Not set</option>
+                {ADDABLE_PLATFORM_CONFIG.map((p) => (
+                  <option key={p.value} value={p.value}>{p.label}</option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Taste fit row (catalog discover — not a guarantee) */}
           {!hideTasteMetrics && (
