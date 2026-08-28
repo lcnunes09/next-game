@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
+import { ADDABLE_PLATFORM_CONFIG } from "@/lib/platforms"
 import type { Recommendation, DiscoverItem, WishlistItem, UserGame, RecommendationFeedback, ContinuePlayingItem } from "@/types"
 import {
   getRecommendations,
@@ -53,6 +54,30 @@ export default function RecommendationsPage() {
     const wl = new Set(wishlist.map((w) => w.game_id))
     return discoverItems.filter((d) => !wl.has(d.game_id))
   }, [discoverItems, wishlist])
+  const [platformFilter, setPlatformFilter] = useState<string | "all">("all")
+  /** Wishlist grouped by intended platform. "Not set" always included — it's every new item's default landing spot and must stay discoverable. */
+  const wishlistSections = useMemo(() => {
+    const byPlatform = new Map<string, WishlistItem[]>()
+    const notSet: WishlistItem[] = []
+    for (const w of wishlist) {
+      if (w.intended_platform) {
+        const arr = byPlatform.get(w.intended_platform) ?? []
+        arr.push(w)
+        byPlatform.set(w.intended_platform, arr)
+      } else {
+        notSet.push(w)
+      }
+    }
+    const sections: { value: string; label: string; items: WishlistItem[] }[] = ADDABLE_PLATFORM_CONFIG
+      .filter((p) => byPlatform.has(p.value))
+      .map((p) => ({ value: p.value, label: p.label, items: byPlatform.get(p.value)! }))
+    sections.push({ value: "", label: "Not set", items: notSet })
+    return sections
+  }, [wishlist])
+  const visibleWishlistSections = useMemo(
+    () => (platformFilter === "all" ? wishlistSections : wishlistSections.filter((s) => s.value === platformFilter)),
+    [wishlistSections, platformFilter]
+  )
   const [loadingDiscover, setLoadingDiscover] = useState(false)
   const [discoverRefreshing, setDiscoverRefreshing] = useState(false)
   const [enrichingHltb, setEnrichingHltb] = useState(false)
@@ -789,29 +814,73 @@ export default function RecommendationsPage() {
                 </p>
               </div>
             ) : (
-              <div className="space-y-3">
-                {wishlist.map((w, i) => (
-                  <DiscoverCard
-                    key={w.game_id}
-                    item={w}
-                    index={i}
-                    isInWishlist
-                    initialFeedback={feedbackMap.get(w.game_id)}
-                    onFeedbackChange={(gameId, feedback) => {
-                      setFeedbackMap((prev) => {
-                        const next = new Map(prev)
-                        if (feedback) {
-                          next.set(gameId, feedback)
-                        } else {
-                          next.delete(gameId)
-                        }
-                        return next
-                      })
-                    }}
-                    onWishlistChange={() => {
-                      getWishlist().then(setWishlist).catch(() => {})
-                    }}
-                  />
+              <div className="space-y-4">
+                {/* Filter chips — narrow to one section; "All" restores every section */}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPlatformFilter("all")}
+                    className={cn(
+                      "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                      platformFilter === "all"
+                        ? "border-purple-500/60 bg-purple-500/20 text-purple-200"
+                        : "border-bg-border text-text-muted hover:text-text-primary"
+                    )}
+                  >
+                    All ({wishlist.length})
+                  </button>
+                  {wishlistSections.map((s) => (
+                    <button
+                      key={s.value || "not-set"}
+                      type="button"
+                      onClick={() => setPlatformFilter(s.value)}
+                      className={cn(
+                        "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                        platformFilter === s.value
+                          ? "border-purple-500/60 bg-purple-500/20 text-purple-200"
+                          : "border-bg-border text-text-muted hover:text-text-primary"
+                      )}
+                    >
+                      {s.label} ({s.items.length})
+                    </button>
+                  ))}
+                </div>
+
+                {visibleWishlistSections.map((section) => (
+                  <div key={section.value || "not-set"} className="space-y-3">
+                    <h3 className="text-sm font-medium text-text-secondary">
+                      {section.label} <span className="text-text-muted">({section.items.length})</span>
+                    </h3>
+                    {section.items.length === 0 ? (
+                      <p className="text-xs text-text-muted">Nothing here yet.</p>
+                    ) : (
+                      section.items.map((w, i) => (
+                        <DiscoverCard
+                          key={w.game_id}
+                          item={w}
+                          index={i}
+                          isInWishlist
+                          hideTasteMetrics
+                          showPlatformPicker
+                          initialFeedback={feedbackMap.get(w.game_id)}
+                          onFeedbackChange={(gameId, feedback) => {
+                            setFeedbackMap((prev) => {
+                              const next = new Map(prev)
+                              if (feedback) {
+                                next.set(gameId, feedback)
+                              } else {
+                                next.delete(gameId)
+                              }
+                              return next
+                            })
+                          }}
+                          onWishlistChange={() => {
+                            getWishlist().then(setWishlist).catch(() => {})
+                          }}
+                        />
+                      ))
+                    )}
+                  </div>
                 ))}
               </div>
             )}
