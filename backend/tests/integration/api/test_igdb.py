@@ -193,7 +193,9 @@ class TestSearchIGDBCandidates:
             mock_query.return_value = []
             await search_igdb_candidates("LEGO® Star Wars™: The Skywalker Saga")
 
-            query = mock_query.call_args[0][1]
+            # A `[]` result also triggers the wildcard fallback (a second
+            # call) — this test targets the primary `search` call specifically.
+            query = mock_query.call_args_list[0][0][1]
             assert "LEGO Star Wars: The Skywalker Saga" in query
             assert "™" not in query and "®" not in query
 
@@ -204,8 +206,10 @@ class TestSearchIGDBCandidates:
             mock_query.return_value = []
             await search_igdb_candidates('Game with "quotes"')
 
+            # A `[]` result also triggers the wildcard fallback (a second
+            # call) — this test targets the primary `search` call specifically.
             search_line = [
-                line for line in mock_query.call_args[0][1].split("\n") if "search" in line
+                line for line in mock_query.call_args_list[0][0][1].split("\n") if "search" in line
             ][0]
             assert search_line.count('"') == 2  # only the ones wrapping the term
 
@@ -214,6 +218,40 @@ class TestSearchIGDBCandidates:
 
         with patch("api.igdb.igdb_query", return_value=[]):
             assert await search_igdb_candidates("Nonexistent Game") == []
+
+    async def test_falls_back_to_a_wildcard_match_when_search_finds_nothing(self):
+        """
+        Regression test for a real report: IGDB's `search` operator returns
+        zero results for a query ending in an incomplete word ("Star Wars
+        Zero Compa"), even though the very next keystroke ("...Company")
+        matches correctly. Verified live against the real IGDB API.
+        `where name ~ *"..."*` is a substring filter IGDB also supports —
+        it has no relevance ranking of its own, so this only kicks in once
+        `search` has already come up empty.
+        """
+        from api.igdb import search_igdb_candidates
+
+        fallback_hit = [{"id": 340113, "name": "Star Wars Zero Company"}]
+        with patch("api.igdb.igdb_query", side_effect=[[], fallback_hit]) as mock_query:
+            results = await search_igdb_candidates("Star Wars Zero Compa")
+
+        assert results == fallback_hit
+        assert mock_query.call_count == 2
+
+        fallback_query = mock_query.call_args_list[1].args[1]
+        assert 'where name ~ *"Star Wars Zero Compa"*' in fallback_query
+        assert "sort" in fallback_query
+
+    async def test_does_not_fall_back_when_search_already_found_something(self):
+        """The wildcard fallback only exists to cover `search`'s zero-result
+        case — it must not run (and cost an extra request) when `search`
+        already returned candidates, however few."""
+        from api.igdb import search_igdb_candidates
+
+        with patch("api.igdb.igdb_query", return_value=[{"id": 1, "name": "Cocoon"}]) as mock_query:
+            await search_igdb_candidates("Cocoon")
+
+        assert mock_query.call_count == 1
 
     async def test_requests_more_than_eight_candidates_by_default(self):
         """
@@ -229,7 +267,9 @@ class TestSearchIGDBCandidates:
         with patch("api.igdb.igdb_query", return_value=[]) as mock_query:
             await search_igdb_candidates("Stray")
 
-        query_string = mock_query.call_args.args[1]
+        # A `[]` result also triggers the wildcard fallback (a second call) —
+        # this test targets the primary `search` call specifically.
+        query_string = mock_query.call_args_list[0].args[1]
         limit_line = [line for line in query_string.split("\n") if "limit" in line][0]
         limit = int(limit_line.strip().rstrip(";").split()[-1])
         assert limit > 8

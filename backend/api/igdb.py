@@ -182,7 +182,26 @@ async def search_igdb_candidates(
         """,
         lane=lane, timeout=timeout,
     )
-    return results or []
+    if results:
+        return results
+
+    # IGDB's `search` operator requires each word to be reasonably complete —
+    # "Star Wars Zero Compa" (a real in-progress keystroke, one letter short
+    # of "Company") returns nothing, even though "Star Wars Zero Company" and
+    # even bare "Star Wars Zero" both match correctly. `where name ~ *"..."*`
+    # is a substring/wildcard filter IGDB also supports — no relevance
+    # ranking of its own (hence the popularity sort), but a real hit here
+    # beats zero hits from `search` on a mid-word query.
+    return await igdb_query(
+        "games",
+        f"""
+        where name ~ *"{escaped}"*;
+        fields {_GAME_DETAIL_FIELDS};
+        sort total_rating_count desc;
+        limit {limit};
+        """,
+        lane=lane, timeout=timeout,
+    ) or []
 
 
 def parse_igdb_data(igdb_data: dict) -> dict:

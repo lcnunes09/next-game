@@ -12,6 +12,7 @@ import { Search, Database, Loader2, ArrowRight, Heart, Gamepad2 } from "lucide-r
 import Link from "next/link"
 import { toast } from "sonner"
 import { getSession } from "@/lib/session"
+import { cn } from "@/lib/utils"
 import {
   getCatalogGames,
   enrichCatalogGame,
@@ -20,6 +21,7 @@ import {
   searchIgdb,
   addCatalogGameFromIgdb,
   addToWishlist,
+  removeFromWishlist,
   type MasterDbStatus,
 } from "@/lib/api"
 import { dedupeCatalogGames } from "@/lib/catalog"
@@ -56,6 +58,11 @@ export default function CatalogPage() {
   const [addGameQuery, setAddGameQuery] = useState("")
   const [debouncedAddGameQuery, setDebouncedAddGameQuery] = useState("")
   const [igdbResults, setIgdbResults] = useState<IgdbSearchResult[]>([])
+  // igdb_id -> catalog game id, present once a search result has been
+  // wishlisted this session — an IgdbSearchResult has no catalog id (and no
+  // is_wishlisted flag) until addCatalogGameFromIgdb() creates the row, so
+  // this can't be derived from the result itself and needs its own state.
+  const [igdbWishlisted, setIgdbWishlisted] = useState<Record<number, number>>({})
   const [searchingIgdb, setSearchingIgdb] = useState(false)
   // Which result (by igdb_id) is mid-request — disables both its buttons
   // without disabling every other result in the list.
@@ -355,11 +362,23 @@ export default function CatalogPage() {
     if (resolvingIgdbId !== null) return
     setResolvingIgdbId(result.igdb_id)
     try {
-      const game = await addCatalogGameFromIgdb(result.igdb_id)
-      await addToWishlist(game.id)
-      toast.success(`Added "${result.name}" to your wishlist`)
+      const wishlistedGameId = igdbWishlisted[result.igdb_id]
+      if (wishlistedGameId) {
+        await removeFromWishlist(wishlistedGameId)
+        setIgdbWishlisted((prev) => {
+          const next = { ...prev }
+          delete next[result.igdb_id]
+          return next
+        })
+        toast.success(`Removed "${result.name}" from your wishlist`)
+      } else {
+        const game = await addCatalogGameFromIgdb(result.igdb_id)
+        await addToWishlist(game.id)
+        setIgdbWishlisted((prev) => ({ ...prev, [result.igdb_id]: game.id }))
+        toast.success(`Added "${result.name}" to your wishlist`)
+      }
     } catch {
-      toast.error(`Couldn't add "${result.name}" to your wishlist`)
+      toast.error(`Couldn't update "${result.name}"'s wishlist status`)
     } finally {
       setResolvingIgdbId(null)
     }
@@ -505,6 +524,7 @@ export default function CatalogPage() {
                       <ul className="mt-2 max-h-80 space-y-1 overflow-y-auto">
                         {igdbResults.map((result) => {
                           const busy = resolvingIgdbId === result.igdb_id
+                          const isWishlisted = result.igdb_id in igdbWishlisted
                           return (
                             <li
                               key={result.igdb_id}
@@ -518,6 +538,7 @@ export default function CatalogPage() {
                                     fill
                                     sizes="36px"
                                     className="object-cover"
+                                    unoptimized
                                   />
                                 )}
                               </div>
@@ -532,11 +553,16 @@ export default function CatalogPage() {
                                   type="button"
                                   onClick={() => handleAddToWishlistFromIgdb(result)}
                                   disabled={busy}
-                                  title="Add to wishlist"
-                                  aria-label={`Add ${result.name} to wishlist`}
-                                  className="rounded-full p-1.5 text-text-muted hover:bg-pink-500/20 hover:text-pink-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                                  title={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
+                                  aria-label={`${isWishlisted ? "Remove" : "Add"} ${result.name} ${isWishlisted ? "from" : "to"} wishlist`}
+                                  className={cn(
+                                    "rounded-full p-1.5 disabled:opacity-50 disabled:cursor-not-allowed",
+                                    isWishlisted
+                                      ? "text-pink-400"
+                                      : "text-text-muted hover:bg-pink-500/20 hover:text-pink-400"
+                                  )}
                                 >
-                                  <Heart className="h-3.5 w-3.5" />
+                                  <Heart className={cn("h-3.5 w-3.5", isWishlisted && "fill-pink-400")} />
                                 </button>
                                 <button
                                   type="button"
