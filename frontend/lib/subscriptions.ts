@@ -95,6 +95,12 @@ export function gameMatchesSubscriptionFilter(sources: string[] | null | undefin
   return false
 }
 
+/** Is this filter value a subscription (not a real platform)? Drives the
+ * Library page's "browse the whole catalog, not just played titles" mode. */
+export function isSubscriptionFilterValue(value: string): boolean {
+  return SUBSCRIPTION_FILTER_CONFIG.some((s) => s.value === value)
+}
+
 /**
  * Only offer a chip for a subscription actually present among these games —
  * same "don't offer a tab that always returns nothing" rule

@@ -497,10 +497,11 @@ export const cancelMasterDbIngestion = (): Promise<{ status: string; message: st
 // ── Catalog ───────────────────────────────────────────────────────────────────
 
 export const getCatalogGames = (
-    opts: { search?: string; limit?: number; offset?: number } = {}
+    opts: { search?: string; subscription?: string; limit?: number; offset?: number } = {}
 ): Promise<UserGame[]> => {
   const params = new URLSearchParams()
   if (opts.search) params.set("search", opts.search)
+  if (opts.subscription) params.set("subscription", opts.subscription)
   if (opts.limit) params.set("limit", String(opts.limit))
   if (opts.offset) params.set("offset", String(opts.offset))
   const qs = params.toString()

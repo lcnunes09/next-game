@@ -10,6 +10,7 @@ import {
   SUBSCRIPTION_FILTER_CONFIG,
   gameMatchesSubscriptionFilter,
   availableSubscriptionFilters,
+  isSubscriptionFilterValue,
 } from "@/lib/subscriptions"
 
 describe("gameMatchesSubscriptionFilter", () => {
@@ -67,5 +68,21 @@ describe("availableSubscriptionFilters", () => {
     const result = availableSubscriptionFilters([{ subscription_sources: ["ps_plus"] }])
     expect(result).toHaveLength(1)
     expect(SUBSCRIPTION_FILTER_CONFIG.length).toBeGreaterThan(1)
+  })
+})
+
+describe("isSubscriptionFilterValue", () => {
+  it("recognizes gamepass and ps_plus", () => {
+    expect(isSubscriptionFilterValue("gamepass")).toBe(true)
+    expect(isSubscriptionFilterValue("ps_plus")).toBe(true)
+  })
+
+  it("does not treat a real platform as a subscription", () => {
+    expect(isSubscriptionFilterValue("steam")).toBe(false)
+    expect(isSubscriptionFilterValue("xbox")).toBe(false)
+  })
+
+  it("does not treat an empty selection (All) as a subscription", () => {
+    expect(isSubscriptionFilterValue("")).toBe(false)
   })
 })
