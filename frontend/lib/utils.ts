@@ -6,6 +6,23 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/**
+ * Steam's real vertical cover art — a deterministic CDN path from the
+ * appid, same construction as header_image's own URL (see backend
+ * api/steam.py). NOT the same as the stored capsule_image field, which
+ * despite its name is Steam's tiny 32x32 profile icon (img_icon_url), not
+ * cover art — confirmed by fetching a real example. This is the portrait
+ * (600x900) artwork Steam's own client shows in library/grid view; using
+ * it instead of the landscape header_image is what GameCard's portrait
+ * framing actually needs — cropping a 460x215 banner into a 3:4 frame
+ * left almost nothing recognizable.
+ */
+export function steamLibraryCoverUrl(steamAppid: number | null | undefined): string | null {
+  return steamAppid
+    ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${steamAppid}/library_600x900_2x.jpg`
+    : null
+}
+
 export function formatPlaytime(minutes: number): string {
   if (minutes < 60) return `${minutes}m`
   const h = Math.floor(minutes / 60)

@@ -75,6 +75,45 @@ describe("GameCard", () => {
     expect(screen.getByRole("heading", { name: "Dota 2" })).toBeInTheDocument()
   })
 
+  describe("Cover image", () => {
+    it("uses header_image directly in landscape mode, even with a Steam appid", () => {
+      const ug = makeUserGame({
+        game: { ...makeUserGame().game, steam_appid: 570, header_image: "https://cdn.example.com/header.jpg" },
+      })
+      render(<GameCard userGame={ug} />)
+      expect(screen.getByRole("img", { name: "Dota 2" })).toHaveAttribute("src", "https://cdn.example.com/header.jpg")
+    })
+
+    it("uses Steam's real portrait cover in portrait mode when a Steam appid is present", () => {
+      // header_image is a landscape banner (460x215) — cropped into the
+      // portrait frame it loses almost everything recognizable. Steam's
+      // real portrait cover lives at a separate, deterministic URL.
+      const ug = makeUserGame({
+        game: { ...makeUserGame().game, steam_appid: 570, header_image: "https://cdn.example.com/header.jpg" },
+      })
+      render(<GameCard userGame={ug} usePortraitCover />)
+      expect(screen.getByRole("img", { name: "Dota 2" })).toHaveAttribute(
+        "src",
+        "https://cdn.cloudflare.steamstatic.com/steam/apps/570/library_600x900_2x.jpg"
+      )
+    })
+
+    it("falls back to header_image in portrait mode when there is no Steam appid", () => {
+      const ug = makeUserGame({
+        game: { ...makeUserGame().game, steam_appid: null, header_image: "https://images.igdb.com/cover.jpg" },
+      })
+      render(<GameCard userGame={ug} usePortraitCover />)
+      expect(screen.getByRole("img", { name: "Dota 2" })).toHaveAttribute("src", "https://images.igdb.com/cover.jpg")
+    })
+
+    it("shows the fallback icon when neither a Steam appid nor header_image is available", () => {
+      const ug = makeUserGame({ game: { ...makeUserGame().game, steam_appid: null, header_image: null } })
+      render(<GameCard userGame={ug} usePortraitCover />)
+      expect(screen.queryByRole("img", { name: "Dota 2" })).not.toBeInTheDocument()
+      expect(screen.getByText("🎮")).toBeInTheDocument()
+    })
+  })
+
   it("renders status badge", () => {
     render(<GameCard userGame={makeUserGame({ status: "playing" })} />)
     expect(screen.getByText("Playing")).toBeInTheDocument()

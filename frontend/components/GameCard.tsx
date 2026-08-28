@@ -1,9 +1,10 @@
 "use client"
 
+import { useState } from "react"
 import Image from "next/image"
 import { Clock, Trophy, Star, Check, Heart } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
-import { cn, formatPlaytime, formatHltb, getStatusLabel } from "@/lib/utils"
+import { cn, formatPlaytime, formatHltb, getStatusLabel, steamLibraryCoverUrl } from "@/lib/utils"
 import { platformConfig, platformsOf } from "@/lib/platforms"
 import type { UserGame } from "@/types"
 import { toast } from "sonner"
@@ -32,6 +33,15 @@ export function GameCard({
 }: GameCardProps) {
   const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite, in_library, is_wishlisted } = userGame
   const platforms = platformsOf(userGame)
+
+  // header_image is a landscape banner (460x215) — fine for the default
+  // landscape frame, but cropped into portrait it loses almost everything
+  // recognizable. Steam's real portrait cover lives at a separate,
+  // deterministic URL; falls back to header_image if that specific asset
+  // doesn't exist for this appid (rare, but not guaranteed for every app).
+  const [portraitCoverFailed, setPortraitCoverFailed] = useState(false)
+  const portraitCoverUrl = !portraitCoverFailed ? steamLibraryCoverUrl(game.steam_appid) : null
+  const coverImage = (usePortraitCover && portraitCoverUrl) || game.header_image
 
   const achievementPct = achievement_count > 0
     ? Math.round((achievement_unlocked / achievement_count) * 100)
@@ -82,9 +92,9 @@ export function GameCard({
     >
       {/* Cover image */}
       <div className={`relative w-full overflow-hidden bg-bg-elevated ${usePortraitCover ? "aspect-3/4" : "aspect-460/215"}`}>
-        {game.header_image ? (
+        {coverImage ? (
           <Image
-            src={game.header_image}
+            src={coverImage}
             alt={game.name}
             fill
             sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
@@ -92,6 +102,9 @@ export function GameCard({
             priority={priority}
             loading={priority ? undefined : "lazy"}
             unoptimized
+            onError={() => {
+              if (usePortraitCover && portraitCoverUrl) setPortraitCoverFailed(true)
+            }}
           />
         ) : (
           <div className="absolute inset-0 bg-linear-to-br from-purple-900/30 via-bg-elevated to-bg-elevated flex flex-col items-center justify-center gap-1">
