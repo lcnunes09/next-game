@@ -281,6 +281,122 @@ class TestCatalogWishlistField:
 
 
 @pytest.mark.asyncio
+class TestCatalogSubscriptionFilter:
+    """
+    subscription=gamepass/ps_plus lets the Library page browse the whole
+    subscription catalog, not just games the user has already played —
+    the reported gap: "Replaced" is on Game Pass but the user never played
+    it, so it didn't show anywhere.
+    """
+
+    async def test_an_unowned_gamepass_game_appears_when_filtered(self, client: AsyncClient, db):
+        import subscriptions
+        from models import SubscriptionCatalogEntry
+
+        make_user(db)
+        game = make_game(db, steam_appid=None, name="Replaced")
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.GAMEPASS_CONSOLE, user_id=None))
+        db.commit()
+
+        rows = (await client.get("/api/catalog", params={"subscription": "gamepass"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Replaced")
+
+        assert row["in_library"] is False
+        assert row["subscription_sources"] == [subscriptions.GAMEPASS_CONSOLE]
+
+    async def test_an_owned_gamepass_game_reports_its_real_values(self, client: AsyncClient, db):
+        import subscriptions
+        from models import SubscriptionCatalogEntry
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=None, name="Avowed")
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        make_user_game_source(db, ug, platforms.XBOX)
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.GAMEPASS_CONSOLE, user_id=None))
+        db.commit()
+
+        rows = (await client.get("/api/catalog", params={"subscription": "gamepass"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Avowed")
+
+        assert row["in_library"] is True
+        assert row["playtime_minutes"] == 300
+        assert row["platforms"] == [platforms.XBOX]
+
+    async def test_a_game_not_in_the_catalog_is_excluded_when_filtered(self, client: AsyncClient, db):
+        make_user(db)
+        make_game(db, steam_appid=1551360, name="Not On Game Pass")
+
+        rows = (await client.get("/api/catalog", params={"subscription": "gamepass"})).json()
+
+        assert all(r["game"]["name"] != "Not On Game Pass" for r in rows)
+
+    async def test_gamepass_filter_includes_both_console_and_pc_tiers(self, client: AsyncClient, db):
+        import subscriptions
+        from models import SubscriptionCatalogEntry
+
+        make_user(db)
+        pc_only = make_game(db, steam_appid=None, name="PC Game Pass Only")
+        db.add(SubscriptionCatalogEntry(game_id=pc_only.id, source=subscriptions.GAMEPASS_PC, user_id=None))
+        db.commit()
+
+        rows = (await client.get("/api/catalog", params={"subscription": "gamepass"})).json()
+
+        assert any(r["game"]["name"] == "PC Game Pass Only" for r in rows)
+
+    async def test_gamepass_filter_excludes_ea_play(self, client: AsyncClient, db):
+        """EA Play stays its own distinct concept — not folded into "gamepass",
+        matching the frontend's own gameMatchesSubscriptionFilter collapsing."""
+        import subscriptions
+        from models import SubscriptionCatalogEntry
+
+        make_user(db)
+        ea_play_only = make_game(db, steam_appid=None, name="EA Play Only")
+        db.add(SubscriptionCatalogEntry(game_id=ea_play_only.id, source=subscriptions.GAMEPASS_EA_PLAY, user_id=None))
+        db.commit()
+
+        rows = (await client.get("/api/catalog", params={"subscription": "gamepass"})).json()
+
+        assert all(r["game"]["name"] != "EA Play Only" for r in rows)
+
+    async def test_another_users_ps_plus_entry_does_not_leak_in(self, client: AsyncClient, db):
+        import subscriptions
+        from models import SubscriptionCatalogEntry, User
+
+        other_user = User(display_name="Someone Else", avatar_url="", profile_url="")
+        db.add(other_user)
+        db.commit()
+        game = make_game(db, steam_appid=None, name="Someone Else's PS Plus Game")
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.PS_PLUS, user_id=other_user.id))
+        db.commit()
+
+        make_user(db)
+        rows = (await client.get("/api/catalog", params={"subscription": "ps_plus"})).json()
+
+        assert all(r["game"]["name"] != "Someone Else's PS Plus Game" for r in rows)
+
+    async def test_an_unrecognized_subscription_value_is_rejected(self, client: AsyncClient, db):
+        make_user(db)
+        response = await client.get("/api/catalog", params={"subscription": "nintendo-switch-online"})
+        assert response.status_code == 400
+
+    async def test_subscription_sources_is_reported_even_without_the_filter_param(self, client: AsyncClient, db):
+        """A plain, unfiltered catalog browse still reports subscription
+        membership per row — not gated behind the filter param itself."""
+        import subscriptions
+        from models import SubscriptionCatalogEntry
+
+        make_user(db)
+        game = make_game(db, steam_appid=1551360, name="Forza Horizon 5")
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.GAMEPASS_CONSOLE, user_id=None))
+        db.commit()
+
+        rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Forza Horizon 5")
+
+        assert row["subscription_sources"] == [subscriptions.GAMEPASS_CONSOLE]
+
+
+@pytest.mark.asyncio
 class TestAddCatalogGame:
     """
     POST /api/catalog/games — creates a catalog entry from a pasted Steam
