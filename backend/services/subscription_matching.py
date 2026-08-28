@@ -1,32 +1,64 @@
 """
 Shared game-matching for subscription catalog syncs (Game Pass, PS Plus).
 
-Deliberately shallow: find an existing Game by exact (case-insensitive) name,
-or create a bare row exactly like xbox_sync.upsert_game / psn_sync.upsert_game
-already do. IGDB metadata then arrives for free via the existing hourly
-enrich_igdb_task, which enriches any Game with igdb_enriched_at IS NULL
-regardless of where it came from — no need for a subscription sync to call
-IGDB search itself. A same-titled row that turns out to be a different game
-is exactly what services/game_merge.py's conflict guard already exists to
-catch; sync-time matching doesn't need to be more precise than Xbox/PSN sync
-already is.
+Matches an existing Game by normalised name — the same igdb_match.normalise()
+already used for Steam/PSN/IGDB joins — or creates a bare row exactly like
+xbox_sync.upsert_game / psn_sync.upsert_game already do. IGDB metadata then
+arrives for free via the existing hourly enrich_igdb_task, which enriches
+any Game with igdb_enriched_at IS NULL regardless of where it came from — no
+need for a subscription sync to call IGDB search itself.
+
+A plain case-insensitive exact match was tried first and found to miss most
+real matches: Microsoft's own Game Pass catalog titles almost always carry
+an edition suffix the user's owned copy never does ("Avowed" is listed as
+"Avowed Standard Edition", "Forza Horizon 5" as "Forza Horizon 5 Standard
+Edition") — confirmed live against a real account, where only 12 of 24
+owned Xbox games matched under exact comparison despite most of the rest
+genuinely being on Game Pass. normalise() already strips exactly this noise
+("standard edition", "legendary edition", trademark symbols, ...) since it
+was built to solve the identical problem for Xbox/PSN → IGDB matching.
+
+This still doesn't bridge every case — "Ryse: Legendary Edition" (Microsoft's
+catalog name) has no shared word with "Ryse: Son of Rome" (Xbox's own
+library name) once "Legendary Edition" is stripped as noise rather than a
+real subtitle, so the two don't collapse to the same key. A same-titled row
+that turns out to be a different game is exactly what services/game_merge.py's
+conflict guard already exists to catch; sync-time matching doesn't need to
+be more precise than Xbox/PSN sync already is.
 """
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from models import Game, SubscriptionCatalogEntry
+from services.igdb_match import normalise
 
 
-def find_or_create_game(db: Session, title: str) -> Game:
-    game = db.query(Game).filter(func.lower(Game.name) == title.lower()).first()
-    if game:
-        return game
+def build_normalised_index(db: Session) -> dict[str, int]:
+    """One-time index of every existing game's normalised name -> id, built
+    once per sync run rather than queried per title — the games table is
+    small enough (low five figures) for an in-memory pass to be far cheaper
+    than a query per catalog title, and it lets find_or_create_game() do a
+    dict lookup instead of a per-title SQL query."""
+    index: dict[str, int] = {}
+    for game_id, name in db.query(Game.id, Game.name).all():
+        key = normalise(name)
+        if key and key not in index:
+            index[key] = game_id
+    return index
+
+
+def find_or_create_game(db: Session, title: str, index: dict[str, int]) -> Game:
+    key = normalise(title)
+    game_id = index.get(key)
+    if game_id is not None:
+        return db.get(Game, game_id)
     game = Game(name=title)
     db.add(game)
     db.flush()
+    if key:
+        index[key] = game.id
     return game
 
 
