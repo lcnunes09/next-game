@@ -95,4 +95,21 @@ describe("availablePlatforms", () => {
     expect(result).toHaveLength(1)
     expect(PLATFORM_CONFIG.length).toBeGreaterThan(1)
   })
+
+  it("never offers the generic PlayStation bucket as a filter, even when a straggler row still carries it", () => {
+    // PSN sync falls back to "playstation" when trophy data has no
+    // console-specific evidence — picking a specific console always beats
+    // it when available, but a straggler row can still exist. It must
+    // never become a filter tab of its own; such a row stays visible under
+    // "All" only.
+    const result = availablePlatforms([on("playstation"), on("steam")])
+
+    expect(result.map((p) => p.value)).toEqual(["steam"])
+  })
+
+  it("still offers ps5/ps4 filters alongside a straggler generic row", () => {
+    const result = availablePlatforms([on("playstation"), on("ps5")])
+
+    expect(result.map((p) => p.value)).toEqual(["ps5"])
+  })
 })

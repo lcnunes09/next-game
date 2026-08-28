@@ -15,6 +15,7 @@ import { getLibrary, getStats, triggerSync, getSyncStatus, recalculateStatuses, 
 import { getSession } from "@/lib/session"
 import { loadVisibleStatuses } from "@/lib/statuses"
 import { availablePlatforms, platformsOf } from "@/lib/platforms"
+import { availableSubscriptionFilters, gameMatchesSubscriptionFilter } from "@/lib/subscriptions"
 import { formatLocalDate } from "@/lib/utils"
 
 const DEFAULT_FILTERS: FilterState = {
@@ -147,9 +148,15 @@ export default function LibraryPage() {
       ? afterFavorites.filter((g) => g.status === filters.status)
       : afterFavorites
     // A game owned on two platforms matches either filter — it is one entry
-    // with two sources, and hiding it under "Xbox" would be a lie.
+    // with two sources, and hiding it under "Xbox" would be a lie. Same
+    // logic extends to a subscription: an Xbox game that's also on Game
+    // Pass matches both the "Xbox" and "Game Pass" filters.
     const afterPlatform = filters.platform
-      ? afterStatus.filter((g) => platformsOf(g).includes(filters.platform))
+      ? afterStatus.filter(
+          (g) =>
+            platformsOf(g).includes(filters.platform) ||
+            gameMatchesSubscriptionFilter(g.subscription_sources, filters.platform)
+        )
       : afterStatus
     const afterSearch = filters.search.trim()
       ? afterPlatform.filter((g) => matchesSearch(g, filters.search))
@@ -159,7 +166,12 @@ export default function LibraryPage() {
 
   // From the whole library, not the filtered view: deriving these from
   // visibleGames would make the tabs vanish the moment one was selected.
-  const platformChoices = useMemo(() => availablePlatforms(allGames), [allGames])
+  // Subscription chips (Game Pass, PS Plus) trail the real platforms,
+  // matching how they were asked for.
+  const platformChoices = useMemo(
+    () => [...availablePlatforms(allGames), ...availableSubscriptionFilters(allGames)],
+    [allGames]
+  )
 
   const rows = useMemo<UserGame[][]>(() => {
     const result: UserGame[][] = []

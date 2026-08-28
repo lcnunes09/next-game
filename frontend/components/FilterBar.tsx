@@ -4,7 +4,6 @@ import { Search, SlidersHorizontal, X, Star } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
-import type { PlatformConfig } from "@/lib/platforms"
 import type { GameStatus, SortBy } from "@/types"
 
 export interface FilterState {
@@ -23,11 +22,12 @@ interface FilterBarProps {
   /** Which status tabs to show; defaults to all if omitted */
   visibleStatuses?: GameStatus[]
   /**
-   * Platforms worth offering. Derived from the library by the caller — a tab
-   * for a platform you have not linked would always return nothing. One
-   * platform is not a choice, so the row only appears from two.
+   * Platform and subscription tabs worth offering (a Library game can match
+   * either kind). Derived from the library by the caller — a tab for
+   * something you have not linked/subscribed to would always return
+   * nothing. One tab is not a choice, so the row only appears from two.
    */
-  availablePlatforms?: PlatformConfig[]
+  availablePlatforms?: { value: string; label: string; activeClass: string }[]
 }
 
 const SORT_OPTIONS: { value: SortBy; label: string }[] = [
