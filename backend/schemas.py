@@ -163,6 +163,9 @@ class DiscoverItemRead(BaseModel):
     # Which subscriptions grant access to this game (e.g. ["gamepass_console"]),
     # empty/absent for games reachable only through the general catalog pool.
     subscription_sources: Optional[list[str]] = None
+    # Wishlist rows only: which platform the user intends to play this on
+    # once they get it. Always null for a plain (not-yet-wishlisted) discover row.
+    intended_platform: Optional[str] = None
     game: Optional[GameRead] = None
 
 

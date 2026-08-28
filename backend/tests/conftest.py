@@ -374,6 +374,17 @@ def make_user_game_source(
     return src
 
 
+def make_wishlist(db: Session, user, game, intended_platform: str | None = None):
+    """Insert a UserWishlist row."""
+    from models import UserWishlist
+
+    w = UserWishlist(user_id=user.id, game_id=game.id, intended_platform=intended_platform)
+    db.add(w)
+    db.commit()
+    db.refresh(w)
+    return w
+
+
 def make_recommendation_delivered(
     db: Session,
     user,

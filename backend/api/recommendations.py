@@ -3,10 +3,11 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Body
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, or_
 
+import platforms
 from database import get_db
 from api.deps import current_steam_id
 from api.steam import get_or_create_user_for_session
@@ -370,7 +371,12 @@ def get_wishlist(db: Session = Depends(get_db), steam_id: str = Depends(current_
             user_avg_playtime=user_avg_playtime_hours,
         )
         strength_factors_dict = format_strength_factors(strength_factors_obj)
-        r = {**r, "strength_score": strength_score, "strength_factors": strength_factors_dict}
+        r = {
+            **r,
+            "strength_score": strength_score,
+            "strength_factors": strength_factors_dict,
+            "intended_platform": w.intended_platform,
+        }
         out.append(DiscoverItemRead(**r, game=GameRead.model_validate(game) if game else None))
     return out
 
@@ -400,6 +406,35 @@ def remove_from_wishlist(game_id: int, db: Session = Depends(get_db), steam_id: 
     if not deleted:
         raise HTTPException(status_code=404, detail="Not in wishlist")
     return {"status": "removed", "game_id": game_id}
+
+
+@router.patch("/discover/wishlist/{game_id}/platform")
+def set_wishlist_platform(
+    game_id: int,
+    platform: str | None = Body(None, embed=True),
+    db: Session = Depends(get_db),
+    steam_id: str = Depends(current_steam_id),
+):
+    """Set (or clear, with platform=null) which platform the user intends
+    to play a wishlisted game on once they get it. Deliberately its own
+    endpoint rather than a body param on add_to_wishlist — every
+    add-to-wishlist click across the app must stay instant, never
+    interrupted by a platform picker."""
+    user = get_or_create_user_for_session(db, steam_id)
+    if platform is not None:
+        if platform == platforms.PLAYSTATION:
+            raise HTTPException(
+                status_code=400,
+                detail="Pick a specific platform (PS5, PS4, ...), not generic PlayStation.",
+            )
+        if not platforms.is_valid_source(platform):
+            raise HTTPException(status_code=400, detail=f"Unrecognized platform: {platform!r}")
+    w = db.query(UserWishlist).filter(UserWishlist.user_id == user.id, UserWishlist.game_id == game_id).first()
+    if w is None:
+        raise HTTPException(status_code=404, detail="Not in wishlist")
+    w.intended_platform = platform
+    db.commit()
+    return {"game_id": game_id, "intended_platform": platform}
 
 
 @router.get("/continue-playing", response_model=list[ContinuePlayingItemRead])
