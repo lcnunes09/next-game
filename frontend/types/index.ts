@@ -64,6 +64,8 @@ export interface UserGame {
   platforms?: string[]
   /** One row per platform this entry is owned on, each with its own digital/physical format — a game can be owned on the same platform both ways. Absent on routes that omit it. */
   sources?: UserGameSource[]
+  /** Which subscription catalogs (Game Pass, PS Plus) this owned game also happens to be in right now — informational, ownership already stands on its own. Absent/null on routes that omit it. */
+  subscription_sources?: string[] | null
   game: Game
 }
 

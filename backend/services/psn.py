@@ -77,10 +77,13 @@ class PSNTitle:
     #: platforms.PS4/PS5/PS3/PS_VITA/PSPC, from PSNAWP's own title_platform
     #: field. Real per-title evidence, not a guess: a cross-gen title with
     #: one shared trophy list can legitimately carry both PS4 and PS5 at
-    #: once, so this can hold more than one value. Empty when trophy data
-    #: had nothing recognized (an unmatched title, or a PlatformType this
-    #: app doesn't know about yet) — the caller falls back to the generic
-    #: platforms.PLAYSTATION bucket in that case.
+    #: once, so this can hold more than one value. When trophy data has
+    #: nothing recognized (an unmatched title, or a PlatformType this app
+    #: doesn't know about yet), fetch_library() falls back to title_stats'
+    #: own category field (see _console_from_category) — a second signal
+    #: that only distinguishes PS4/PS5, not the older consoles. Still empty
+    #: after both means the caller falls back to the generic
+    #: platforms.PLAYSTATION bucket.
     consoles: frozenset[str] = field(default_factory=frozenset)
 
     @property
@@ -197,6 +200,8 @@ def fetch_library(npsso: str, limit: Optional[int] = None) -> dict:
         )
         if match is not None:
             _apply_trophies(title, match)
+        if not title.consoles:
+            title.consoles = _console_from_category(primary)
         titles.append(title)
 
     unmatched_trophy_titles = [
@@ -275,3 +280,22 @@ def _apply_trophies(title: PSNTitle, trophy_title) -> None:
     title.trophies_unlocked, title.points_earned = tally(earned)
     title.trophies_total, title.points_total = tally(defined)
     title.np_communication_id = getattr(trophy_title, "np_communication_id", None)
+
+
+#: title_stats()'s own PlatformCategory.value strings -> our platform
+#: constants. A second, independent per-title console signal — distinct
+#: from trophy data's title_platform above — that only distinguishes PS4
+#: from PS5 (Sony reports nothing finer here), used as a fallback when a
+#: played title has no trophy match at all, or a matched one reported
+#: nothing recognized (see PSNTitle.consoles's docstring).
+_PSN_CATEGORY_MAP = {
+    "ps4_game": platforms.PS4,
+    "ps5_native_game": platforms.PS5,
+}
+
+
+def _console_from_category(stats) -> frozenset[str]:
+    category = getattr(stats, "category", None)
+    value = getattr(category, "value", category)
+    console = _PSN_CATEGORY_MAP.get(value)
+    return frozenset({console}) if console else frozenset()

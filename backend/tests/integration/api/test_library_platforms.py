@@ -10,6 +10,8 @@ import pytest
 from httpx import AsyncClient
 
 import platforms
+import subscriptions
+from models import SubscriptionCatalogEntry
 from services import library_rollup
 from tests.conftest import make_game, make_user, make_user_game
 
@@ -106,3 +108,48 @@ class TestPlatformsOnOtherLibraryRoutes:
         row = (await client.get("/api/catalog", params={"search": "Unowned"})).json()[0]
 
         assert row["platforms"] == []
+
+
+@pytest.mark.asyncio
+class TestSubscriptionSourcesOnLibraryEntries:
+    async def test_an_owned_game_on_the_global_gamepass_catalog_reports_it(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, name="Starfield")
+        _with_sources(db, user, game, platforms.XBOX)
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.GAMEPASS_CONSOLE, user_id=None))
+        db.commit()
+
+        row = (await client.get("/api/library")).json()[0]
+
+        assert row["subscription_sources"] == [subscriptions.GAMEPASS_CONSOLE]
+
+    async def test_an_owned_game_not_in_any_subscription_catalog_reports_null(self, client: AsyncClient, db):
+        user = make_user(db)
+        _with_sources(db, user, make_game(db, name="Hades"), platforms.STEAM)
+
+        row = (await client.get("/api/library")).json()[0]
+
+        assert row["subscription_sources"] is None
+
+    async def test_another_users_ps_plus_entry_does_not_leak_in(self, client: AsyncClient, db):
+        user = make_user(db)
+        other_user = make_user(db, steam_id="76561198099999999")
+        game = make_game(db, name="Returnal")
+        _with_sources(db, user, game, platforms.PS5)
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.PS_PLUS, user_id=other_user.id))
+        db.commit()
+
+        row = (await client.get("/api/library")).json()[0]
+
+        assert row["subscription_sources"] is None
+
+    async def test_this_users_own_ps_plus_entry_is_included(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, name="Returnal")
+        _with_sources(db, user, game, platforms.PS5)
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source=subscriptions.PS_PLUS, user_id=user.id))
+        db.commit()
+
+        row = (await client.get("/api/library")).json()[0]
+
+        assert row["subscription_sources"] == [subscriptions.PS_PLUS]

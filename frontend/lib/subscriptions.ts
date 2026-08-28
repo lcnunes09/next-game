@@ -60,3 +60,50 @@ export function dedupedSubscriptionBadges(sources: string[] | null | undefined):
   }
   return out
 }
+
+export interface SubscriptionFilterConfig {
+  value: string
+  label: string
+  activeClass: string
+}
+
+/**
+ * The two subscription filter chips a Library game can also match, on top
+ * of its actual platform. "Game Pass" collapses the console/PC tiers
+ * (matching how their badges already share one "Game Pass" short label) —
+ * EA Play stays its own distinct badge and isn't offered as a filter. A
+ * game satisfies both its platform tab and a subscription tab at once —
+ * owning it on Xbox and it being on Game Pass isn't either/or.
+ */
+export const SUBSCRIPTION_FILTER_CONFIG: SubscriptionFilterConfig[] = [
+  {
+    value: "gamepass",
+    label: "Game Pass",
+    activeClass: "bg-green-600/15 text-green-400 border border-green-600/25",
+  },
+  {
+    value: "ps_plus",
+    label: "PS Plus",
+    activeClass: "bg-indigo-500/15 text-indigo-300 border border-indigo-500/25",
+  },
+]
+
+export function gameMatchesSubscriptionFilter(sources: string[] | null | undefined, value: string): boolean {
+  if (!sources) return false
+  if (value === "gamepass") return sources.includes("gamepass_console") || sources.includes("gamepass_pc")
+  if (value === "ps_plus") return sources.includes("ps_plus")
+  return false
+}
+
+/**
+ * Only offer a chip for a subscription actually present among these games —
+ * same "don't offer a tab that always returns nothing" rule
+ * availablePlatforms() follows for real platforms.
+ */
+export function availableSubscriptionFilters(
+  games: { subscription_sources?: string[] | null }[]
+): SubscriptionFilterConfig[] {
+  return SUBSCRIPTION_FILTER_CONFIG.filter((s) =>
+    games.some((g) => gameMatchesSubscriptionFilter(g.subscription_sources, s.value))
+  )
+}

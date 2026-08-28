@@ -113,6 +113,10 @@ class UserGameRead(BaseModel):
     #: both ways (a PS4 disc and a separately-linked PS4 digital purchase),
     #: so this is a list, not a single value alongside `platforms` above.
     sources: list[UserGameSourceRead] = []
+    #: Which subscription catalogs (Game Pass, PS Plus) this owned game also
+    #: happens to be in right now — informational, ownership already stands
+    #: on its own. None when it's in no subscription catalog.
+    subscription_sources: Optional[list[str]] = None
     game: GameRead
 
 

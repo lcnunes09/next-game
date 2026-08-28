@@ -14,13 +14,14 @@ import pytest
 from services import psn
 
 
-def _title(name="Bloodborne", title_id="PPSA00001_00", hours=10, last_played=None, image_url=None):
+def _title(name="Bloodborne", title_id="PPSA00001_00", hours=10, last_played=None, image_url=None, category=None):
     return SimpleNamespace(
         name=name,
         title_id=title_id,
         play_duration=timedelta(hours=hours),
         last_played_date_time=last_played or datetime(2026, 8, 1, tzinfo=timezone.utc),
         image_url=image_url,
+        category=category,
     )
 
 
@@ -161,6 +162,88 @@ class TestConsoleMapping:
             title_platform=frozenset({"PS5"}),
         ))
         assert title.consoles == frozenset({"ps5"})
+
+
+# ── Category fallback ────────────────────────────────────────────────────────
+# title_stats()'s own category field — a second, independent per-title
+# console signal from PSNAWP, distinct from trophy data's title_platform.
+# Used only when trophy data left consoles empty: a played title with no
+# trophy match at all, or a matched one whose title_platform reported
+# nothing recognized.
+
+class TestCategoryFallback:
+    def test_a_ps5_category_resolves_a_title_with_no_trophy_match(self, monkeypatch):
+        client = _FakeClient(titles=[_title(name="Returnal", category="ps5_native_game")], trophy_titles=[])
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["titles"][0].consoles == frozenset({"ps5"})
+
+    def test_a_ps4_category_resolves_a_title_with_no_trophy_match(self, monkeypatch):
+        client = _FakeClient(titles=[_title(name="Bloodborne", category="ps4_game")], trophy_titles=[])
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["titles"][0].consoles == frozenset({"ps4"})
+
+    def test_real_trophy_based_consoles_are_never_overridden_by_category(self, monkeypatch):
+        """A conflicting category must never win over real trophy evidence —
+        the fallback only fires when trophy data left consoles empty."""
+        client = _FakeClient(
+            titles=[_title(name="Elden Ring", category="ps5_native_game")],
+            trophy_titles=[_trophy_title(name="Elden Ring", title_platform=frozenset({"PS4"}))],
+        )
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["titles"][0].consoles == frozenset({"ps4"})
+
+    def test_a_trophy_matched_title_with_unrecognized_platform_still_falls_back_to_category(self, monkeypatch):
+        client = _FakeClient(
+            titles=[_title(name="Some Future Title", category="ps5_native_game")],
+            trophy_titles=[_trophy_title(name="Some Future Title", title_platform=frozenset({"PS7"}))],
+        )
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["titles"][0].consoles == frozenset({"ps5"})
+
+    def test_an_unknown_category_and_no_trophy_match_leaves_consoles_empty(self, monkeypatch):
+        """The irreducible case: PS3/Vita/PSPC titles (category doesn't
+        distinguish these) with no trophy match still land generic — no
+        signal exists to resolve them from."""
+        client = _FakeClient(titles=[_title(name="Old PS3 Game", category="unknown")], trophy_titles=[])
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["titles"][0].consoles == frozenset()
+
+    def test_no_category_at_all_leaves_consoles_empty(self, monkeypatch):
+        client = _FakeClient(titles=[_title(name="No Category Field")], trophy_titles=[])
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["titles"][0].consoles == frozenset()
+
+    def test_works_against_a_real_enum_like_category_value(self, monkeypatch):
+        """PSNAWP's real PlatformCategory is an enum with a .value attribute,
+        not a plain string — same defensive shape as title_platform's own
+        enum members."""
+        client = _FakeClient(
+            titles=[_title(name="Ghost of Tsushima", category=SimpleNamespace(value="ps4_game"))],
+            trophy_titles=[],
+        )
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["titles"][0].consoles == frozenset({"ps4"})
 
 
 # ── Playtime parsing ─────────────────────────────────────────────────────────

@@ -145,9 +145,14 @@ export function platformsOf(userGame: Pick<UserGame, "platforms">): string[] {
  * Which platforms are worth offering as filters.
  *
  * Derived from the library rather than hardcoded: a filter for a platform you
- * have not linked is a tab that always returns nothing.
+ * have not linked is a tab that always returns nothing. Filters over
+ * ADDABLE_PLATFORM_CONFIG (excludes generic "playstation"), not the full
+ * PLATFORM_CONFIG — that generic bucket should never be offered as a filter
+ * even for a straggler row PSN sync couldn't resolve to a specific console
+ * (see backend platforms.py's PS_CONSOLES docstring); such a row still shows
+ * under "All", just not under any specific platform tab.
  */
 export function availablePlatforms(games: Pick<UserGame, "platforms">[]): PlatformConfig[] {
   const present = new Set(games.flatMap(platformsOf))
-  return PLATFORM_CONFIG.filter((p) => present.has(p.value))
+  return ADDABLE_PLATFORM_CONFIG.filter((p) => present.has(p.value))
 }

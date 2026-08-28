@@ -3,6 +3,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, BackgroundTasks
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from typing import Optional
@@ -11,7 +12,7 @@ from database import get_db
 from api.deps import current_steam_id, current_user
 import platforms
 from services import sync_state
-from models import User, UserGame, UserGameSource, Game
+from models import User, UserGame, UserGameSource, Game, SubscriptionCatalogEntry
 from schemas import UserGameRead, UserGameUpdate, VALID_STATUSES
 from services import library_rollup
 from services.library_rollup import compute_auto_status
@@ -36,6 +37,29 @@ def _base_library_query(user: User, db: Session, include_hidden: bool = False):
     return q
 
 
+def _attach_subscription_sources(db: Session, user: User, games: list[UserGame]) -> None:
+    """Which subscription catalogs each of these owned games also happens to
+    be in right now — informational, ownership already stands on its own.
+    Same batched shape as recommendations.py uses for Discover/Continue-playing.
+    Sets a transient (non-mapped) attribute; UserGameRead reads it via
+    from_attributes."""
+    game_ids = [ug.game_id for ug in games]
+    if not game_ids:
+        return
+    by_game: dict[int, list[str]] = {}
+    for entry in (
+        db.query(SubscriptionCatalogEntry)
+        .filter(
+            SubscriptionCatalogEntry.game_id.in_(game_ids),
+            or_(SubscriptionCatalogEntry.user_id.is_(None), SubscriptionCatalogEntry.user_id == user.id),
+        )
+        .all()
+    ):
+        by_game.setdefault(entry.game_id, []).append(entry.source)
+    for ug in games:
+        ug.subscription_sources = by_game.get(ug.game_id) or None
+
+
 @router.get("", response_model=list[UserGameRead])
 def get_library(
     user: User = Depends(current_user),
@@ -45,7 +69,9 @@ def get_library(
     db: Session = Depends(get_db),
 ):
     query = _base_library_query(user, db, include_hidden)
-    return query.offset(offset).limit(limit).all()
+    games = query.offset(offset).limit(limit).all()
+    _attach_subscription_sources(db, user, games)
+    return games
 
 
 @router.get("/hidden", response_model=list[UserGameRead])
