@@ -44,6 +44,9 @@ vi.mock("@/lib/api", () => ({
   removeSource: vi.fn(),
   setSourceCurrent: vi.fn(),
   correctSourcePlatform: vi.fn(),
+  getReviewForGame: vi.fn().mockRejectedValue(new Error("404")),
+  createReview: vi.fn(),
+  updateReview: vi.fn(),
 }))
 
 function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
@@ -112,8 +115,9 @@ describe("GameDetailModal", () => {
     // resetAllMocks wipes the module-level default set in vi.mock above —
     // re-establish it so the background-enrichment effect (unrelated to
     // what most tests exercise) resolves quietly instead of throwing.
-    const { apiFetch } = await import("@/lib/api")
+    const { apiFetch, getReviewForGame } = await import("@/lib/api")
     ;(apiFetch as ReturnType<typeof vi.fn>).mockResolvedValue({})
+    ;(getReviewForGame as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("404"))
   })
 
   it("renders nothing when userGame is null", () => {
@@ -1759,6 +1763,12 @@ describe("GameDetailModal", () => {
       expect(screen.queryByRole("button", { name: /hide/i })).not.toBeInTheDocument()
     })
 
+    it("does not show the review form", () => {
+      renderModal(makeUserGame({ in_library: false, sources: [] }))
+
+      expect(screen.queryByText(/Write Review for/i)).not.toBeInTheDocument()
+    })
+
     it("does not show the Played/achievements stat boxes", () => {
       renderModal(makeUserGame({ in_library: false, sources: [], achievement_count: 5, achievement_unlocked: 2 }))
 
@@ -1799,6 +1809,33 @@ describe("GameDetailModal", () => {
         expect(onUpdate).toHaveBeenCalledWith(updated)
       })
       expect(onUpdate.mock.calls[0][0]).not.toHaveProperty("in_library", false)
+    })
+  })
+
+  describe("Review form", () => {
+    it("shows the review form, below the rating, for an owned game", async () => {
+      renderModal(makeUserGame())
+
+      await waitFor(() => {
+        expect(screen.getByText(/Write Review for Dota 2/i)).toBeInTheDocument()
+      })
+    })
+
+    it("loads and pre-fills an existing review", async () => {
+      const { getReviewForGame } = await import("@/lib/api")
+      ;(getReviewForGame as ReturnType<typeof vi.fn>).mockResolvedValue({
+        id: 1, user_id: 1, game_id: 1,
+        review_text: "One of the best MOBAs out there.",
+        rating: 9, would_recommend: true,
+        created_at: "2024-01-01T00:00:00Z", updated_at: "2024-01-01T00:00:00Z",
+      })
+
+      renderModal(makeUserGame())
+
+      await waitFor(() => {
+        expect(screen.getByText(/Edit Review for Dota 2/i)).toBeInTheDocument()
+      })
+      expect(screen.getByDisplayValue("One of the best MOBAs out there.")).toBeInTheDocument()
     })
   })
 })

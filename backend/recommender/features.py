@@ -18,45 +18,48 @@ def calculate_implicit_score(
     personal_rating: Optional[int],
     status: str,
     achievement_progress: float,
+    would_recommend: Optional[bool] = None,
 ) -> float:
     """
     Calculate implicit feedback score for a played game.
-    
+
     Positive signals:
     - High playtime (logarithmic scale)
     - Favorite status (+5)
     - High personal rating
     - Played/playing status
     - High achievement completion
-    
+    - Would recommend it, per a written review (+2)
+
     Negative signals:
     - Abandoned status (-3)
     - Low personal rating
     - Low playtime with abandoned
-    
+    - Would not recommend it, per a written review (-2)
+
     Returns:
         Float score, typically in range [-5, 15]
     """
     if playtime_minutes == 0:
         return 0.0
-    
+
     score = 0.0
-    
+
     # Playtime contribution (logarithmic scale)
     # 30 min = ~1.0, 120 min = ~2.0, 600 min = ~2.8
     score += math.log(1 + playtime_minutes / 30)
-    
+
     # Favorite boost
     if is_favorite:
         score += 5.0
-    
+
     # Personal rating (1-10 scale)
     if personal_rating is not None:
         if personal_rating >= 7:
             score += (personal_rating - 6) * 1.5
         elif personal_rating <= 4:
             score -= (5 - personal_rating) * 1.5
-    
+
     # Status signals
     if status == "played":
         score += 2.0
@@ -66,13 +69,23 @@ def calculate_implicit_score(
         score -= 3.0
     elif status == "paused":
         score -= 1.0
-    
+
     # Achievement completion (0-1 scale)
     if achievement_progress >= 0.8:
         score += 2.0
     elif achievement_progress >= 0.5:
         score += 1.0
-    
+
+    # A written review's would_recommend — a distinct, explicit signal
+    # from personal_rating (same review can rate a game 6/10 "decent but
+    # not really my thing" and still say no, or rate it lower yet still
+    # recommend it to the right person). Smaller magnitude than favorite
+    # since it's a lighter-weight opt-in action.
+    if would_recommend is True:
+        score += 2.0
+    elif would_recommend is False:
+        score -= 2.0
+
     return round(score, 2)
 
 

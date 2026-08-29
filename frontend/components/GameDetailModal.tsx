@@ -5,6 +5,7 @@ import { useState, useEffect } from "react"
 import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play, Wrench } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
+import { ReviewForm } from "@/components/ReviewForm"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
@@ -1031,6 +1032,17 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                 {saving ? "Saving…" : "Save"}
               </Button>
             </div>
+            </div>
+          )}
+
+          {/* Review — owned games only, below the rating */}
+          {inLibrary && game && (
+            <div className="pt-4">
+              <ReviewForm
+                gameId={game.id}
+                gameName={game.name}
+                onSuccess={() => toast.success(`Review saved for "${game.name}"`)}
+              />
             </div>
           )}
         </div>
