@@ -66,6 +66,10 @@ export interface UserGame {
   sources?: UserGameSource[]
   /** Which subscription catalogs (Game Pass, PS Plus) this owned game also happens to be in right now — informational, ownership already stands on its own. Absent/null on routes that omit it. */
   subscription_sources?: string[] | null
+  /** Catalog rows only: like/dislike given on this game — from anywhere
+   *  (a delivered recommendation, Discover, or the catalog itself), it's
+   *  the same taste signal. Absent/null on routes that omit it. */
+  feedback_type?: "like" | "dislike" | null
   game: Game
 }
 

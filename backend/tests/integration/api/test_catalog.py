@@ -281,6 +281,101 @@ class TestCatalogWishlistField:
 
 
 @pytest.mark.asyncio
+class TestCatalogFeedbackField:
+    """
+    `feedback_type` surfaces like/dislike given on this game from ANY
+    source — a delivered recommendation, Discover, or catalog browsing
+    itself — since RecommendationFeedback.recommendation_id is nullable and
+    it's the same taste signal either way.
+    """
+
+    async def test_a_liked_row_is_flagged(self, client: AsyncClient, db):
+        from models import RecommendationFeedback
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1551360, name="Forza Horizon 5")
+        db.add(RecommendationFeedback(user_id=user.id, game_id=game.id, feedback_type="like"))
+        db.commit()
+
+        rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Forza Horizon 5")
+
+        assert row["feedback_type"] == "like"
+
+    async def test_a_disliked_row_is_flagged(self, client: AsyncClient, db):
+        from models import RecommendationFeedback
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1551360, name="Forza Horizon 5")
+        db.add(RecommendationFeedback(user_id=user.id, game_id=game.id, feedback_type="dislike"))
+        db.commit()
+
+        rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Forza Horizon 5")
+
+        assert row["feedback_type"] == "dislike"
+
+    async def test_a_row_with_no_feedback_is_null(self, client: AsyncClient, db):
+        make_user(db)
+        make_game(db, steam_appid=1551360, name="Forza Horizon 5")
+
+        rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Forza Horizon 5")
+
+        assert row["feedback_type"] is None
+
+    async def test_a_soft_deleted_feedback_row_does_not_leak(self, client: AsyncClient, db):
+        """removeFeedback soft-deletes (removed_at set) rather than deleting
+        the row — an undone like/dislike must not still show as active."""
+        from datetime import datetime, timezone
+        from models import RecommendationFeedback
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1551360, name="Forza Horizon 5")
+        db.add(RecommendationFeedback(
+            user_id=user.id, game_id=game.id, feedback_type="like",
+            removed_at=datetime.now(timezone.utc),
+        ))
+        db.commit()
+
+        rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Forza Horizon 5")
+
+        assert row["feedback_type"] is None
+
+    async def test_a_dismiss_is_not_reported_as_feedback_type(self, client: AsyncClient, db):
+        """"dismiss" isn't shown here — it's discover-only bookkeeping, not
+        a like/dislike opinion to surface on a catalog card."""
+        from models import RecommendationFeedback
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1551360, name="Forza Horizon 5")
+        db.add(RecommendationFeedback(user_id=user.id, game_id=game.id, feedback_type="dismiss"))
+        db.commit()
+
+        rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Forza Horizon 5")
+
+        assert row["feedback_type"] is None
+
+    async def test_another_users_feedback_does_not_leak(self, client: AsyncClient, db):
+        from models import RecommendationFeedback, User
+
+        other_user = User(display_name="Someone Else", avatar_url="", profile_url="")
+        db.add(other_user)
+        db.commit()
+        game = make_game(db, steam_appid=1551360, name="Forza Horizon 5")
+        db.add(RecommendationFeedback(user_id=other_user.id, game_id=game.id, feedback_type="like"))
+        db.commit()
+
+        make_user(db)  # the requesting user, unrelated to the feedback above
+        rows = (await client.get("/api/catalog", params={"search": "Forza"})).json()
+        row = next(r for r in rows if r["game"]["name"] == "Forza Horizon 5")
+
+        assert row["feedback_type"] is None
+
+
+@pytest.mark.asyncio
 class TestCatalogSubscriptionFilter:
     """
     subscription=gamepass/ps_plus lets the Library page browse the whole
