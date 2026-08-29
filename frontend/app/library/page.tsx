@@ -170,9 +170,16 @@ export default function LibraryPage() {
     // A subscription filter browses the whole catalog, not just what's
     // already owned — the catalog fetch already reports in_library
     // correctly, so the owned version (real playtime/status/platforms,
-    // already in allGames) is never duplicated.
+    // already in allGames) is never duplicated. allGames itself never sets
+    // in_library at all (only the catalog endpoint does) — stamping it
+    // true here, only in this browse context, is what lets GameCard's
+    // existing "In Library" badge (built for the Catalog page) show up
+    // on an owned game while browsing Game Pass/PS Plus, same as there.
     const baseGames = isSubscriptionFilterValue(filters.platform)
-      ? [...allGames, ...subscriptionCatalogGames.filter((g) => !g.in_library)]
+      ? [
+          ...allGames.map((g) => ({ ...g, in_library: true })),
+          ...subscriptionCatalogGames.filter((g) => !g.in_library),
+        ]
       : allGames
     const afterFavorites = filters.favorites_only
       ? baseGames.filter((g) => g.is_favorite)
