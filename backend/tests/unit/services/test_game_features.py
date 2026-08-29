@@ -17,6 +17,7 @@ from services.game_features import (
     resolve_steam_appid_by_name,
     fetch_steam_appdetails,
     enrich_game_features,
+    real_review_vote_counts,
     _normalize_edition_suffix,
 )
 
@@ -481,3 +482,73 @@ class TestEnrichGameFeatures:
             # function skipped the lookup entirely.
             enrich_game_features(game, db)
         assert game.steam_tags == []
+
+
+class TestRealReviewVoteCounts:
+    def test_returns_none_when_no_reviews_ingested_yet(self, db: Session):
+        assert real_review_vote_counts(db, 1245620) is None
+
+    def test_counts_positive_and_negative_votes(self, db: Session):
+        from models import GameReview
+        db.add_all([
+            GameReview(steam_appid=1245620, game_name="Elden Ring", review_id="1", review_text="great", voted_up=True, source="library"),
+            GameReview(steam_appid=1245620, game_name="Elden Ring", review_id="2", review_text="great", voted_up=True, source="library"),
+            GameReview(steam_appid=1245620, game_name="Elden Ring", review_id="3", review_text="bad", voted_up=False, source="library"),
+        ])
+        db.commit()
+        assert real_review_vote_counts(db, 1245620) == (2, 1)
+
+    def test_only_counts_reviews_for_the_requested_game(self, db: Session):
+        from models import GameReview
+        db.add_all([
+            GameReview(steam_appid=1245620, game_name="Elden Ring", review_id="1", review_text="great", voted_up=True, source="library"),
+            GameReview(steam_appid=570, game_name="Dota 2", review_id="2", review_text="great", voted_up=True, source="library"),
+        ])
+        db.commit()
+        assert real_review_vote_counts(db, 1245620) == (1, 0)
+
+
+class TestEnrichGameFeaturesSentiment:
+    """review_sentiment_score feeds a real ranking boost/penalty
+    (rec_strength.py) — it must prefer real Steam review data over the
+    IGDB-rating placeholder whenever real reviews exist."""
+
+    def test_prefers_real_review_data_over_the_igdb_proxy(self, db: Session):
+        from models import GameReview
+        game = make_game(db, steam_appid=1245620, name="Elden Ring", steam_tags=[], igdb_rating=95.0)
+        db.add_all([
+            GameReview(steam_appid=1245620, game_name="Elden Ring", review_id="1", review_text="great", voted_up=True, source="library"),
+            GameReview(steam_appid=1245620, game_name="Elden Ring", review_id="2", review_text="great", voted_up=True, source="library"),
+            GameReview(steam_appid=1245620, game_name="Elden Ring", review_id="3", review_text="bad", voted_up=False, source="library"),
+        ])
+        db.commit()
+
+        enrich_game_features(game, db)
+
+        # 2 positive, 1 negative -> (2/3) - (1/3) = 1/3, not the IGDB proxy (0.9)
+        assert game.review_sentiment_score == pytest.approx(1 / 3)
+
+    def test_falls_back_to_the_igdb_proxy_when_no_reviews_exist_yet(self, db: Session):
+        game = make_game(db, steam_appid=1245620, name="Elden Ring", steam_tags=[], igdb_rating=90.0)
+        enrich_game_features(game, db)
+        assert game.review_sentiment_score == pytest.approx((90.0 - 50) / 50)
+
+    def test_real_review_data_overrides_a_previously_stamped_igdb_proxy(self, db: Session):
+        """Regression: the old guard only ever set review_sentiment_score
+        once (`if game.review_sentiment_score is None`) — once the IGDB
+        proxy was stamped on an earlier enrichment pass, real reviews
+        arriving later via enrich_reviews_task could never override it."""
+        from models import GameReview
+        game = make_game(
+            db, steam_appid=1245620, name="Elden Ring", steam_tags=[], igdb_rating=20.0,
+            review_sentiment_score=(20.0 - 50) / 50,
+        )
+        db.add(GameReview(
+            steam_appid=1245620, game_name="Elden Ring", review_id="1",
+            review_text="great", voted_up=True, source="library",
+        ))
+        db.commit()
+
+        enrich_game_features(game, db)
+
+        assert game.review_sentiment_score == 1.0
