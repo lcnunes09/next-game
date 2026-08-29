@@ -93,6 +93,7 @@ def _parse_catalog_game(igdb_game: dict, cover_map: Optional[dict] = None) -> di
         "header_image": header_image,
         "category": igdb_game.get("category"),
         "age_ratings": age_ratings if age_ratings else None,
+        "igdb_version_parent": igdb_game.get("version_parent"),
     }
 
 
@@ -142,6 +143,7 @@ def _upsert_catalog_game(db: Session, parsed: dict) -> Game:
         igdb_aggregated_rating=parsed.get("igdb_aggregated_rating"),
         category=parsed.get("category"),
         age_ratings=parsed.get("age_ratings"),
+        igdb_version_parent=parsed.get("igdb_version_parent"),
         igdb_enriched_at=datetime.now(timezone.utc),
     )
     db.add(game)
@@ -172,7 +174,7 @@ async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
         "fields id,name,summary,cover.url,genres.name,themes.name,game_modes.name,"
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
-        "external_games.uid,external_games.external_game_source,category,age_ratings.rating; "
+        "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent; "
         "where rating != null & cover != null & category = 0 & themes != (42); "
         "sort rating desc; "
         f"limit {limit}; offset {offset};"
@@ -397,7 +399,7 @@ async def _fetch_master_batch(offset: int, limit: int) -> list[dict]:
         "platforms.name,player_perspectives.name,involved_companies.company.name,"
         "involved_companies.developer,involved_companies.publisher,"
         "rating,rating_count,aggregated_rating,first_release_date,"
-        "external_games.uid,external_games.external_game_source,category,age_ratings.rating; "
+        "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent; "
         "where "
         "rating != null & "                        # Must have rating
         "cover != null & "                         # Must have cover image
@@ -410,6 +412,51 @@ async def _fetch_master_batch(offset: int, limit: int) -> list[dict]:
     
     # Note: category filter removed because IGDB doesn't populate it for most games
     # DLC filtering will be done in _cleanup_unwanted_games() using other heuristics
-    
+
     results = await igdb_query("games", query)
     return results if isinstance(results, list) else []
+
+
+async def backfill_version_parent(db: Session, game_ids: Optional[list[int]] = None) -> int:
+    """
+    One-time targeted backfill: fetch IGDB's `version_parent` for games that
+    were IGDB-enriched before this app's queries requested that field (see
+    0046_game_igdb_version_parent). A scoped re-fetch, not a full
+    re-enrichment — asks IGDB for only `id, version_parent` per batch,
+    through the same rate-limited `igdb_query` chokepoint every other IGDB
+    caller uses.
+
+    Pass `game_ids` to backfill exactly those rows (e.g. one user's owned
+    library, the only case that matters for keeping sibling editions out of
+    that user's discover pool); omit to backfill every IGDB-matched row.
+    """
+    from api.igdb import igdb_query
+
+    query = db.query(Game).filter(Game.igdb_id.isnot(None), Game.igdb_enriched_at.isnot(None))
+    if game_ids is not None:
+        query = query.filter(Game.id.in_(game_ids))
+    games = query.all()
+    if not games:
+        return 0
+
+    by_igdb_id = {g.igdb_id: g for g in games}
+    igdb_ids = list(by_igdb_id.keys())
+
+    updated = 0
+    for i in range(0, len(igdb_ids), BATCH_SIZE):
+        chunk = igdb_ids[i:i + BATCH_SIZE]
+        ids_str = ",".join(str(x) for x in chunk)
+        results = await igdb_query(
+            "games",
+            f"fields id,version_parent; where id = ({ids_str}); limit {BATCH_SIZE};",
+        )
+        for row in results or []:
+            game = by_igdb_id.get(row.get("id"))
+            version_parent = row.get("version_parent")
+            if game is not None and game.igdb_version_parent != version_parent:
+                game.igdb_version_parent = version_parent
+                updated += 1
+
+    db.commit()
+    logger.info("IGDB version_parent backfill: %d/%d games updated", updated, len(games))
+    return updated

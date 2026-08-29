@@ -6,9 +6,11 @@ from services.igdb_catalog import (
     _extract_steam_appid,
     _parse_catalog_game,
     _upsert_catalog_game,
+    backfill_version_parent,
     fetch_catalog_batch,
     ingest_catalog,
 )
+from tests.conftest import make_game
 
 
 class TestExtractSteamAppid:
@@ -158,6 +160,43 @@ class TestUpsertCatalogGame:
         assert game.name == "Updated Name"
         assert game.igdb_rating == 85.0
         assert game.igdb_enriched_at is not None
+
+
+@pytest.mark.asyncio
+class TestBackfillVersionParent:
+    async def test_populates_version_parent_for_a_scoped_edition(self, db):
+        game = make_game(db, steam_appid=1, igdb_id=113345, name="NieR:Automata - YoRHa Edition")
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = [{"id": 113345, "version_parent": 11208}]
+            updated = await backfill_version_parent(db, game_ids=[game.id])
+
+        assert updated == 1
+        db.refresh(game)
+        assert game.igdb_version_parent == 11208
+
+    async def test_ignores_unenriched_and_unmatched_games(self, db):
+        unmatched = make_game(db, steam_appid=2, igdb_id=None, name="Not Yet Matched")
+        unenriched = make_game(db, steam_appid=3, igdb_id=555, name="Not Enriched", igdb_enriched_at=None)
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            updated = await backfill_version_parent(db, game_ids=[unmatched.id, unenriched.id])
+
+        assert updated == 0
+        mock_query.assert_not_called()
+
+    async def test_batches_requests_past_the_igdb_page_size(self, db):
+        games = [
+            make_game(db, steam_appid=100 + i, igdb_id=1000 + i, name=f"Game {i}")
+            for i in range(3)
+        ]
+        with patch("services.igdb_catalog.BATCH_SIZE", 2), \
+             patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.side_effect = [
+                [{"id": 1000, "version_parent": None}, {"id": 1001, "version_parent": None}],
+                [{"id": 1002, "version_parent": None}],
+            ]
+            await backfill_version_parent(db, game_ids=[g.id for g in games])
+
+        assert mock_query.call_count == 2
 
 
 @pytest.mark.asyncio

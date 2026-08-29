@@ -71,6 +71,13 @@ class Game(Base):
     igdb_aggregated_rating = Column(Float)
     category = Column(Integer, nullable=True)  # 0=main_game, 1=dlc_addon, 2=expansion, etc.
     age_ratings = Column(ARRAY(Integer), nullable=True)  # ESRB/PEGI rating IDs
+    # IGDB id of the base game this is an edition/version of (e.g. NieR:Automata's
+    # "Become as Gods Edition" -> NieR:Automata's own igdb_id). Null for the base
+    # game itself and for anything IGDB doesn't track a version relationship for.
+    # Precise, not fuzzy — unlike title matching, distinguishes an edition from a
+    # sequel ("God of War" is never a version_parent of "God of War Ragnarök").
+    # Used to keep an owned game's other editions out of discover.
+    igdb_version_parent = Column(Integer, nullable=True)
 
     # HowLongToBeat
     hltb_main = Column(Float)

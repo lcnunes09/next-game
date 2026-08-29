@@ -320,6 +320,26 @@ def _wishlisted_game_ids(user: User, db: Session) -> set[int]:
     }
 
 
+def _owned_canonical_igdb_ids(user: User, db: Session) -> set[int]:
+    """
+    Canonical IGDB id for every owned, IGDB-matched game — its own igdb_id,
+    or its igdb_version_parent when it IS a version/edition of a base game
+    (e.g. NieR:Automata's "YoRHa Edition" -> NieR:Automata's own igdb_id).
+
+    Lets a discover candidate that is a *sibling* edition of something
+    already owned (different Game row, different igdb_id, same base game)
+    get excluded too — the plain owned-game-id check below only catches the
+    exact row already owned, not a different edition of it.
+    """
+    rows = (
+        db.query(func.coalesce(Game.igdb_version_parent, Game.igdb_id))
+        .join(UserGame, UserGame.game_id == Game.id)
+        .filter(UserGame.user_id == user.id, Game.igdb_id.isnot(None))
+        .all()
+    )
+    return {r[0] for r in rows if r[0] is not None}
+
+
 def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
     """
     Games to consider for discover: not in the user's library, IGDB-enriched,
@@ -330,6 +350,7 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
     settings = get_settings()
     dismissed_ids = _dismissed_game_ids(user, db)
     wishlist_ids = _wishlisted_game_ids(user, db)
+    owned_canonical_ids = _owned_canonical_igdb_ids(user, db)
 
     # Get candidates (IGDB-enriched, not in library, not DLC, not dismissed)
     candidates = (
@@ -337,6 +358,10 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
         .filter(
             Game.igdb_enriched_at.isnot(None),
             ~exists().where(and_(UserGame.user_id == user.id, UserGame.game_id == Game.id)),
+            # A different edition of an already-owned game (e.g. an owned
+            # game's version_parent, or the same version_parent as one) —
+            # a different Game row, so the exact-id check above misses it.
+            ~func.coalesce(Game.igdb_version_parent, Game.igdb_id).in_(owned_canonical_ids),
             # Filter out DLC: category 0 = main game, 1 = DLC, 2 = expansion, etc.
             # NULL category is allowed (not yet enriched with category data)
             (Game.category == 0) | (Game.category.is_(None)),
@@ -392,6 +417,7 @@ def get_subscription_candidate_game_ids(user: User, db: Session) -> set[int]:
 
     dismissed_ids = _dismissed_game_ids(user, db)
     wishlist_ids = _wishlisted_game_ids(user, db)
+    owned_canonical_ids = _owned_canonical_igdb_ids(user, db)
 
     candidates = (
         db.query(Game)
@@ -400,6 +426,7 @@ def get_subscription_candidate_game_ids(user: User, db: Session) -> set[int]:
             or_(*conditions),
             Game.igdb_enriched_at.isnot(None),
             ~exists().where(and_(UserGame.user_id == user.id, UserGame.game_id == Game.id)),
+            ~func.coalesce(Game.igdb_version_parent, Game.igdb_id).in_(owned_canonical_ids),
             (Game.category == 0) | (Game.category.is_(None)),
         )
         .all()

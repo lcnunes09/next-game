@@ -740,6 +740,53 @@ class TestGetDiscoverCandidateGameIds:
         candidates = get_discover_candidate_game_ids(user, db)
         assert catalog.id not in candidates
 
+    def test_excludes_a_sibling_edition_of_an_owned_game(self, db: Session):
+        """Owning "NieR:Automata - YoRHa Edition" (igdb_version_parent
+        pointing at the base game's igdb_id) must keep "Become as Gods
+        Edition" (same version_parent, different Game row/igdb_id) out of
+        discover — they're the same underlying game, not two different ones."""
+        owned_edition = make_game(
+            db, steam_appid=1, igdb_id=113345, name="NieR:Automata - YoRHa Edition",
+            igdb_version_parent=11208,
+        )
+        user = make_user(db)
+        make_user_game(db, user, owned_edition, playtime_minutes=6000)
+        other_edition = make_game(
+            db, steam_appid=None, igdb_id=103294, name="NieR: Automata - Become as Gods Edition",
+            igdb_version_parent=11208, igdb_rating=90.0,
+        )
+        candidates = get_discover_candidate_game_ids(user, db)
+        assert other_edition.id not in candidates
+
+    def test_excludes_the_base_game_when_an_edition_is_owned(self, db: Session):
+        """Same relationship, reversed direction: owning an edition whose
+        version_parent IS the base game's igdb_id must also exclude the
+        base game itself from discover."""
+        owned_edition = make_game(
+            db, steam_appid=1, igdb_id=113345, name="NieR:Automata - YoRHa Edition",
+            igdb_version_parent=11208,
+        )
+        user = make_user(db)
+        make_user_game(db, user, owned_edition, playtime_minutes=6000)
+        base_game = make_game(
+            db, steam_appid=None, igdb_id=11208, name="NieR:Automata", igdb_rating=90.0,
+        )
+        candidates = get_discover_candidate_game_ids(user, db)
+        assert base_game.id not in candidates
+
+    def test_does_not_exclude_a_genuinely_different_sequel(self, db: Session):
+        """A sequel has no version_parent pointing at the earlier game —
+        must never be conflated with an edition. Owning "God of War" must
+        not suppress "God of War Ragnarök" from discover."""
+        god_of_war = make_game(db, steam_appid=1, igdb_id=25076, name="God of War")
+        user = make_user(db)
+        make_user_game(db, user, god_of_war, playtime_minutes=3000)
+        ragnarok = make_game(
+            db, steam_appid=None, igdb_id=119171, name="God of War Ragnarök", igdb_rating=95.0,
+        )
+        candidates = get_discover_candidate_game_ids(user, db)
+        assert ragnarok.id in candidates
+
 
 class TestGetSubscriptionCandidateGameIds:
     def _profile(self, db, user, **overrides):
@@ -861,6 +908,25 @@ class TestGetSubscriptionCandidateGameIds:
         self._profile(db, user, has_gamepass=True, gamepass_tier="console")
 
         assert game.id in get_subscription_candidate_game_ids(user, db)
+
+    def test_excludes_a_sibling_edition_of_an_owned_game(self, db: Session):
+        from models import SubscriptionCatalogEntry
+
+        owned_edition = make_game(
+            db, steam_appid=1, igdb_id=113345, name="NieR:Automata - YoRHa Edition",
+            igdb_version_parent=11208,
+        )
+        user = make_user(db)
+        make_user_game(db, user, owned_edition, playtime_minutes=6000)
+        other_edition = make_game(
+            db, steam_appid=None, igdb_id=103294, name="NieR: Automata - Become as Gods Edition",
+            igdb_version_parent=11208,
+        )
+        db.add(SubscriptionCatalogEntry(game_id=other_edition.id, source=subscriptions.GAMEPASS_CONSOLE))
+        db.commit()
+        self._profile(db, user, has_gamepass=True, gamepass_tier="console")
+
+        assert other_edition.id not in get_subscription_candidate_game_ids(user, db)
 
 
 class TestGenerateDiscoverRecommendations:
