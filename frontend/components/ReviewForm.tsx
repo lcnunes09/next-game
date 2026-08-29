@@ -16,7 +16,6 @@ interface ReviewFormProps {
 
 export function ReviewForm({ gameId, gameName, onSuccess, onCancel }: ReviewFormProps) {
   const [reviewText, setReviewText] = useState("")
-  const [rating, setRating] = useState<number | null>(null)
   const [wouldRecommend, setWouldRecommend] = useState<boolean | null>(null)
   const [loading, setLoading] = useState(false)
   const [existingReview, setExistingReview] = useState<UserReview | null>(null)
@@ -28,7 +27,6 @@ export function ReviewForm({ gameId, gameName, onSuccess, onCancel }: ReviewForm
         const review = await getReviewForGame(gameId)
         setExistingReview(review)
         setReviewText(review.review_text)
-        setRating(review.rating)
         setWouldRecommend(review.would_recommend)
       } catch {
         // No existing review, that's fine
@@ -51,7 +49,6 @@ export function ReviewForm({ gameId, gameName, onSuccess, onCancel }: ReviewForm
       const data = {
         game_id: gameId,
         review_text: reviewText,
-        rating: rating || undefined,
         would_recommend: wouldRecommend === null ? undefined : wouldRecommend,
       }
 
@@ -87,30 +84,6 @@ export function ReviewForm({ gameId, gameName, onSuccess, onCancel }: ReviewForm
         <p className="text-sm text-text-secondary">
           Share your thoughts to help improve recommendations
         </p>
-      </div>
-
-      {/* Rating */}
-      <div className="space-y-2">
-        <label className="block text-sm font-medium text-text-primary">
-          Rating (1-10)
-        </label>
-        <div className="flex gap-2">
-          {Array.from({ length: 10 }, (_, i) => i + 1).map(val => (
-            <button
-              key={val}
-              type="button"
-              onClick={() => setRating(val)}
-              className={cn(
-                "w-10 h-10 rounded-lg border transition-all text-sm font-medium",
-                rating === val
-                  ? "border-purple-500 bg-purple-500 text-white"
-                  : "border-bg-border bg-bg-base hover:border-purple-500/50 text-text-secondary"
-              )}
-            >
-              {val}
-            </button>
-          ))}
-        </div>
       </div>
 
       {/* Would Recommend */}

@@ -68,7 +68,7 @@ describe("ReviewForm", () => {
     expect(screen.getByDisplayValue("Great game!")).toBeInTheDocument()
   })
 
-  it("allows selecting rating", async () => {
+  it("does not show a separate rating input — the star rating above already covers it", async () => {
     server.use(
       mswGet(`reviews/game/${GAME_ID}`, () => {
         return new HttpResponse(null, { status: 404 })
@@ -83,13 +83,10 @@ describe("ReviewForm", () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText("Rating (1-10)")).toBeInTheDocument()
+      expect(screen.getByText("Write Review for Dota 2")).toBeInTheDocument()
     })
 
-    const rating8 = screen.getByRole("button", { name: "8" })
-    await user.click(rating8)
-
-    expect(rating8).toHaveClass("border-purple-500")
+    expect(screen.queryByText("Rating (1-10)")).not.toBeInTheDocument()
   })
 
   it("allows selecting would recommend", async () => {
