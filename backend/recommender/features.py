@@ -373,21 +373,25 @@ def normalize_features(features: dict[str, float]) -> dict[str, float]:
 def extract_feedback_genre_preferences(feedback_games: list[dict]) -> dict[str, float]:
     """
     Extract genre preferences from explicit feedback (likes/dislikes).
-    
+    "dismiss" (e.g. suppressing a duplicate/wrong edition of an owned game)
+    carries no taste signal and must not be treated as a dislike.
+
     Args:
         feedback_games: List of dicts with 'genres' and 'feedback_type'
-    
+
     Returns:
         Dict mapping genre -> preference score (+1 for like, -1 for dislike)
     """
     genre_scores = {}
     genre_counts = {}
-    
+
     for game in feedback_games:
-        genres = game.get("genres", [])
         feedback_type = game.get("feedback_type", "")
+        if feedback_type not in ("like", "dislike"):
+            continue
         score = 1.0 if feedback_type == "like" else -1.0
-        
+        genres = game.get("genres", [])
+
         for genre in genres:
             if genre not in genre_scores:
                 genre_scores[genre] = 0

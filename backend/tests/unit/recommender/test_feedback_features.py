@@ -52,6 +52,21 @@ def test_extract_feedback_genre_preferences_empty():
     assert prefs == {}
 
 
+def test_extract_feedback_genre_preferences_ignores_dismiss():
+    """Dismissing a recommendation (e.g. a duplicate/wrong edition of an
+    already-owned game) must not count as a genre dislike — it carries no
+    taste signal, unlike an explicit thumbs-down."""
+    feedback_games = [
+        {"genres": ["RPG", "Action"], "feedback_type": "dismiss"},
+        {"genres": ["RPG"], "feedback_type": "like"},
+    ]
+
+    prefs = extract_feedback_genre_preferences(feedback_games)
+
+    assert prefs == {"RPG": 1.0}
+    assert "Action" not in prefs
+
+
 def test_calculate_feedback_genre_overlap_all_liked():
     feedback_prefs = {"RPG": 1.0, "Adventure": 1.0}
     candidate_genres = ["RPG", "Adventure"]
