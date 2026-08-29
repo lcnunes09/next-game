@@ -34,8 +34,7 @@ _UNIQUE_FIELDS = ("steam_appid", "igdb_id")
 
 #: Tables that reference a game and have no per-user uniqueness to reconcile —
 #: their rows can simply be repointed.
-_SIMPLE_TABLES = ("recommendation_delivered", "recommendation_feedback",
-                  "user_game_feedback", "user_review")
+_SIMPLE_TABLES = ("recommendation_delivered", "recommendation_feedback", "user_review")
 
 
 def conflicts(db: Session, loser: Game, winner: Game) -> Optional[str]:

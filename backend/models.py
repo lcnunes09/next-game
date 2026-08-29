@@ -390,28 +390,6 @@ class UserReview(Base):
     game = relationship("Game")
 
 
-class UserGameFeedback(Base):
-    """
-    Explicit feedback on recommended games (Phase 1).
-    Thumbs up/down, dismissals, saves for learning.
-    """
-    __tablename__ = "user_game_feedback"
-    __table_args__ = (
-        UniqueConstraint("user_id", "game_id", name="uq_user_game_feedback"),
-        Index("ix_user_game_feedback_user_id", "user_id"),
-        Index("ix_user_game_feedback_game_id", "game_id"),
-    )
-
-    id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    game_id = Column(Integer, ForeignKey("games.id"), nullable=False)
-    feedback_type = Column(String(20), nullable=False)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-
-    user = relationship("User")
-    game = relationship("Game")
-
-
 class RecommendationFeedback(Base):
     """
     Explicit user feedback on recommendations (Phase 0A-v2).

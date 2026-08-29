@@ -349,18 +349,6 @@ class UserReviewRead(BaseModel):
     updated_at: datetime
     game: Optional[GameRead] = None
 
-class UserGameFeedbackCreate(BaseModel):
-    game_id: int
-    feedback_type: str
-
-class UserGameFeedbackRead(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    user_id: int
-    game_id: int
-    feedback_type: str
-    created_at: datetime
-
 class RankingConfigCreate(BaseModel):
     version: str
     content_weight: float

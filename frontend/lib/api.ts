@@ -583,14 +583,6 @@ export interface UserReview {
   }
 }
 
-export interface UserGameFeedback {
-  id: number
-  user_id: number
-  game_id: number
-  feedback_type: string
-  created_at: string
-}
-
 export const getProfile = (): Promise<UserProfile> =>
   apiFetch(`/api/profile`)
 
@@ -644,13 +636,6 @@ export const submitQuestionnaire = (responses: Record<string, string | number | 
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(responses),
-  })
-
-export const submitFeedback = (gameId: number, feedbackType: string): Promise<UserGameFeedback> =>
-  apiFetch(`/api/profile/feedback`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ game_id: gameId, feedback_type: feedbackType }),
   })
 
 export const getUserReviews = (): Promise<UserReview[]> =>

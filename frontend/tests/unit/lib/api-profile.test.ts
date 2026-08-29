@@ -6,7 +6,6 @@ import {
   updateProfile,
   getQuestionnaire,
   submitQuestionnaire,
-  submitFeedback,
   getUserReviews,
   createReview,
   updateReview,
@@ -97,25 +96,6 @@ describe("Profile API", () => {
 
     const result = await submitQuestionnaire(responses)
     expect(result).toEqual(mockProfile)
-  })
-
-  it("submitFeedback sends POST request", async () => {
-    const mockFeedback = {
-      id: 1,
-      user_id: 1,
-      game_id: 570,
-      feedback_type: "thumbs_up",
-      created_at: "2024-01-01T00:00:00Z",
-    }
-
-    server.use(
-      mswPost(`profile/feedback`, () => {
-        return HttpResponse.json(mockFeedback)
-      })
-    )
-
-    const result = await submitFeedback(570, "thumbs_up")
-    expect(result).toEqual(mockFeedback)
   })
 })
 
