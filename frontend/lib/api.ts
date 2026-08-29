@@ -661,6 +661,13 @@ export const updateReview = (gameId: number, data: { review_text?: string; ratin
 export const deleteReview = (gameId: number): Promise<{ status: string; game_id: number }> =>
   apiFetch(`/api/reviews/game/${gameId}`, { method: "DELETE" })
 
+export const improveReviewText = (reviewText: string): Promise<{ improved_text: string }> =>
+  apiFetch(`/api/reviews/improve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ review_text: reviewText }),
+  })
+
 
 // --- Recommendation Feedback (Phase 0A-v2) ---
 

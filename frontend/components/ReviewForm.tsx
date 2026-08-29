@@ -1,9 +1,16 @@
 "use client"
 
 import { useState, useEffect, useRef, useCallback } from "react"
-import { ThumbsUp, ThumbsDown, Check, Loader2 } from "lucide-react"
+import { ThumbsUp, ThumbsDown, Check, Loader2, Sparkles, Lightbulb, ChevronDown, ChevronUp } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { createReview, updateReview, getReviewForGame } from "@/lib/api"
+import { createReview, updateReview, getReviewForGame, improveReviewText } from "@/lib/api"
+
+const REVIEW_TIPS = [
+  "What specifically stood out — story, combat, pacing, art, or music?",
+  "How does it compare to other games you've played?",
+  "Who (or what mood) would this game actually suit?",
+  "Anything that almost made you stop playing?",
+]
 
 interface ReviewFormProps {
   gameId: number
@@ -22,6 +29,10 @@ export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
   const [wouldRecommend, setWouldRecommend] = useState<boolean | null>(null)
   const [loadingExisting, setLoadingExisting] = useState(true)
   const [saveState, setSaveState] = useState<SaveState>("idle")
+  const [tipsOpen, setTipsOpen] = useState(true)
+  const [improving, setImproving] = useState(false)
+  const [suggestion, setSuggestion] = useState<string | null>(null)
+  const [improveError, setImproveError] = useState<string | null>(null)
 
   // review_text is required by the API — would_recommend alone (typed
   // before any text exists) has nothing to attach to yet, so it just sits
@@ -48,6 +59,8 @@ export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
     setLoadingExisting(true)
     setReviewText("")
     setWouldRecommend(null)
+    setSuggestion(null)
+    setImproveError(null)
     hasExistingReviewRef.current = false
     lastSavedRef.current = { reviewText: "", wouldRecommend: null }
 
@@ -132,6 +145,34 @@ export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
     save(reviewText, value)
   }
 
+  async function handleImprove() {
+    if (!reviewText.trim() || improving) return
+    setImproving(true)
+    setImproveError(null)
+    try {
+      const { improved_text } = await improveReviewText(reviewText)
+      setSuggestion(improved_text)
+    } catch (error) {
+      console.error("Failed to improve review:", error)
+      setImproveError("Couldn't check your review right now.")
+    } finally {
+      setImproving(false)
+    }
+  }
+
+  function acceptSuggestion() {
+    if (!suggestion) return
+    setReviewText(suggestion)
+    // A deliberate accept, same as a would-recommend click — save right
+    // away rather than waiting out the typing debounce.
+    save(suggestion, wouldRecommend)
+    setSuggestion(null)
+  }
+
+  function dismissSuggestion() {
+    setSuggestion(null)
+  }
+
   if (loadingExisting) {
     return (
       <div className="p-6 bg-bg-elevated border border-bg-border rounded-lg">
@@ -205,9 +246,32 @@ export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
 
       {/* Review Text */}
       <div className="space-y-2">
-        <label className="block text-sm font-medium text-text-primary">
-          Your Review
-        </label>
+        <div className="flex items-center justify-between">
+          <label className="block text-sm font-medium text-text-primary">
+            Your Review
+          </label>
+          <button
+            type="button"
+            onClick={() => setTipsOpen((open) => !open)}
+            className="flex items-center gap-1 text-xs text-text-muted hover:text-text-secondary"
+          >
+            <Lightbulb className="h-3.5 w-3.5" />
+            Tips
+            {tipsOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+          </button>
+        </div>
+
+        {tipsOpen && (
+          <ul className="rounded-lg border border-bg-border bg-bg-base px-4 py-3 space-y-1.5 text-xs text-text-secondary">
+            {REVIEW_TIPS.map((tip) => (
+              <li key={tip} className="flex gap-2">
+                <span className="text-purple-400">•</span>
+                {tip}
+              </li>
+            ))}
+          </ul>
+        )}
+
         <textarea
           value={reviewText}
           onChange={(e) => setReviewText(e.target.value)}
@@ -215,9 +279,52 @@ export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
           className="w-full h-32 px-4 py-3 bg-bg-base border border-bg-border rounded-lg text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-purple-500 resize-none"
           maxLength={2000}
         />
-        <p className="text-xs text-text-muted">
-          {reviewText.length}/2000 characters
-        </p>
+
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs text-text-muted">
+            {reviewText.length}/2000 characters
+          </p>
+          <button
+            type="button"
+            onClick={handleImprove}
+            disabled={!reviewText.trim() || improving}
+            className="flex items-center gap-1.5 text-xs font-medium text-purple-400 hover:text-purple-300 disabled:opacity-40 disabled:hover:text-purple-400"
+          >
+            {improving ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            {improving ? "Checking…" : "Check my writing"}
+          </button>
+        </div>
+        {improveError && <p className="text-xs text-red-400">{improveError}</p>}
+
+        {suggestion && (
+          <div className="rounded-lg border border-purple-500/30 bg-purple-500/5 p-4 space-y-3">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-purple-400">
+              <Sparkles className="h-3.5 w-3.5" />
+              Suggested rewrite
+            </div>
+            <p className="text-sm text-text-primary whitespace-pre-wrap">{suggestion}</p>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={acceptSuggestion}
+                className="text-xs font-medium text-purple-400 hover:text-purple-300"
+              >
+                Use this
+              </button>
+              <button
+                type="button"
+                onClick={dismissSuggestion}
+                className="text-xs font-medium text-text-muted hover:text-text-secondary"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

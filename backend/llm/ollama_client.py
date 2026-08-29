@@ -271,6 +271,39 @@ Rules:
         return f"You've put {hours}h into {game_name} and it's been {staleness} — still matches what you're into."
 
 
+def improve_review_text(review_text: str) -> str:
+    """Grammar/clarity pass on a player's own review draft.
+
+    Unlike the other functions here, this one does NOT catch its own
+    exceptions — it's triggered by an explicit "check my review" click, so
+    the caller (the API endpoint) needs to know a failure happened rather
+    than receive an indistinguishable-from-success echo of the input.
+    """
+    prompt = f"""Player's draft review:
+\"\"\"{review_text}\"\"\"
+
+Task: Rewrite ONLY to fix grammar, spelling, and awkward phrasing.
+Rules:
+- Preserve the player's own opinions, tone, and meaning exactly — do not add, remove, soften, or exaggerate any claim they didn't make
+- Do not add new details, comparisons, or praise/criticism they didn't write
+- Keep it roughly the same length
+- Return ONLY the corrected review text — no preamble, quotes, or explanation"""
+
+    client = _get_client()
+    response = client.chat(
+        model=_resolve_model(),
+        messages=[
+            {
+                "role": "system",
+                "content": "You are a careful copy editor. You fix grammar and clarity without changing meaning, tone, or opinions.",
+            },
+            {"role": "user", "content": prompt},
+        ],
+        options={"temperature": 0.2, "num_predict": 600},
+    )
+    return response["message"]["content"].strip()
+
+
 def chat(message: str, context_games: Optional[list] = None) -> str:
     """General gaming Q&A with optional game context."""
     context_str = ""
