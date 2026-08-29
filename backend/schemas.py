@@ -349,6 +349,12 @@ class UserReviewRead(BaseModel):
     updated_at: datetime
     game: Optional[GameRead] = None
 
+class ReviewImproveRequest(BaseModel):
+    review_text: str
+
+class ReviewImproveResponse(BaseModel):
+    improved_text: str
+
 class RankingConfigCreate(BaseModel):
     version: str
     content_weight: float

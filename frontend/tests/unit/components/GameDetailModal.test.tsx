@@ -8,9 +8,8 @@
  * - Clicking a status button marks it as selected
  * - Reset-to-auto button appears after a status is manually chosen
  * - Reset-to-auto restores auto-detected status
- * - Save button calls updateUserGame with current state and closes modal
- * - Favorite toggle persists in the UI (reflected when Save is called)
- * - Hide button calls updateUserGame with hidden: true
+ * - Status/rating/favorite auto-save (debounced) — no Save button
+ * - Hide button calls updateUserGame with hidden: true, modal stays open
  * - Unhide button calls updateUserGame with hidden: false
  * - Rating shows /10 label when a star is clicked
  */
@@ -44,6 +43,9 @@ vi.mock("@/lib/api", () => ({
   removeSource: vi.fn(),
   setSourceCurrent: vi.fn(),
   correctSourcePlatform: vi.fn(),
+  getReviewForGame: vi.fn().mockRejectedValue(new Error("404")),
+  createReview: vi.fn(),
+  updateReview: vi.fn(),
 }))
 
 function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
@@ -112,8 +114,13 @@ describe("GameDetailModal", () => {
     // resetAllMocks wipes the module-level default set in vi.mock above —
     // re-establish it so the background-enrichment effect (unrelated to
     // what most tests exercise) resolves quietly instead of throwing.
-    const { apiFetch } = await import("@/lib/api")
+    const { apiFetch, getReviewForGame, updateUserGame } = await import("@/lib/api")
     ;(apiFetch as ReturnType<typeof vi.fn>).mockResolvedValue({})
+    ;(getReviewForGame as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("404"))
+    // Default resolution so an auto-save incidental to a test that isn't
+    // about saving (or the flush-on-unmount effect, at teardown) doesn't
+    // throw — tests that care about the payload override this themselves.
+    ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(makeUserGame())
   })
 
   it("renders nothing when userGame is null", () => {
@@ -209,65 +216,63 @@ describe("GameDetailModal", () => {
     expect(screen.queryByText("Reset to auto")).not.toBeInTheDocument()
   })
 
-  it("Save button calls updateUserGame with current state and closes the modal", async () => {
-    const { updateUserGame } = await import("@/lib/api")
-    ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(makeUserGame())
-
-    const { onOpenChange } = renderModal(makeUserGame())
-    await userEvent.click(screen.getByRole("button", { name: "Save" }))
-
-    await waitFor(() => {
-      expect(updateUserGame).toHaveBeenCalledWith(1,
-        expect.objectContaining({ status: "playing" })
-      )
-      expect(onOpenChange).toHaveBeenCalledWith(false)
-    })
+  it("does not show a Save button — status/rating/favorite save automatically", async () => {
+    renderModal(makeUserGame())
+    expect(screen.queryByRole("button", { name: /^save$/i })).not.toBeInTheDocument()
   })
 
-  it("saving a manually selected status sends status_locked: true", async () => {
+  it("auto-saves a status change shortly after clicking it, without a button click", async () => {
     const { updateUserGame } = await import("@/lib/api")
-    ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(makeUserGame({ status: "paused" }))
+
+    renderModal(makeUserGame())
+    await userEvent.click(screen.getByRole("button", { name: "Played" }))
+
+    await waitFor(() => {
+      expect(updateUserGame).toHaveBeenCalledWith(1, expect.objectContaining({ status: "played" }))
+    }, { timeout: 2000 })
+    expect(screen.getByText("Saved")).toBeInTheDocument()
+  })
+
+  it("auto-saving a manually selected status sends status_locked: true", async () => {
+    const { updateUserGame } = await import("@/lib/api")
 
     renderModal(makeUserGame({ status: "playing", status_locked: true }))
     await userEvent.click(screen.getByRole("button", { name: "Paused" }))
-    await userEvent.click(screen.getByRole("button", { name: "Save" }))
 
     await waitFor(() => {
       expect(updateUserGame).toHaveBeenCalledWith(
         1,
         expect.objectContaining({ status: "paused", status_locked: true })
       )
-    })
+    }, { timeout: 2000 })
   })
 
-  it("saving after Reset to auto sends status_locked: false", async () => {
-    // The bug this guards: Save always locked the status server-side, even
+  it("auto-saving after Reset to auto sends status_locked: false", async () => {
+    // The bug this guards: a save always locked the status server-side, even
     // right after Reset to auto set statusLocked to false locally — the
     // backend never found out, and silently re-locked it.
     const { updateUserGame } = await import("@/lib/api")
-    ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(makeUserGame())
 
     renderModal(makeUserGame({ status: "paused", status_locked: true, playtime_minutes: 0 }))
     await userEvent.click(screen.getByText("Reset to auto"))
-    await userEvent.click(screen.getByRole("button", { name: "Save" }))
 
     await waitFor(() => {
       expect(updateUserGame).toHaveBeenCalledWith(
         1,
         expect.objectContaining({ status_locked: false })
       )
-    })
+    }, { timeout: 2000 })
   })
 
-  it("onUpdate callback is called with the result after a successful Save", async () => {
+  it("onUpdate callback is called with the result after a successful auto-save", async () => {
     const updatedGame = makeUserGame({ status: "played" })
     const { updateUserGame } = await import("@/lib/api")
     ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(updatedGame)
 
     const { onUpdate } = renderModal(makeUserGame())
-    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+    await userEvent.click(screen.getByRole("button", { name: "Played" }))
 
-    await waitFor(() => expect(onUpdate).toHaveBeenCalledWith(updatedGame))
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledWith(updatedGame), { timeout: 2000 })
   })
 
   it("Favorite button toggles text between Favorite and Favorited", async () => {
@@ -278,7 +283,18 @@ describe("GameDetailModal", () => {
     expect(screen.getByText("Favorited")).toBeInTheDocument()
   })
 
-  it("Hide button calls updateUserGame with hidden: true", async () => {
+  it("auto-saves a favorite toggle", async () => {
+    const { updateUserGame } = await import("@/lib/api")
+
+    renderModal(makeUserGame({ is_favorite: false }))
+    await userEvent.click(screen.getByTitle(/Mark as favorite/i))
+
+    await waitFor(() => {
+      expect(updateUserGame).toHaveBeenCalledWith(1, expect.objectContaining({ is_favorite: true }))
+    }, { timeout: 2000 })
+  })
+
+  it("Hide button calls updateUserGame with hidden: true and leaves the modal open", async () => {
     const { updateUserGame } = await import("@/lib/api")
     ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(makeUserGame({ hidden: true }))
 
@@ -289,8 +305,11 @@ describe("GameDetailModal", () => {
       expect(updateUserGame).toHaveBeenCalledWith(1,
         expect.objectContaining({ hidden: true })
       )
-      expect(onOpenChange).toHaveBeenCalledWith(false)
     })
+    // Hiding is just another attribute change now — closing is a separate,
+    // deliberate action (X / Escape / outside click), same as everything
+    // else in this section.
+    expect(onOpenChange).not.toHaveBeenCalled()
   })
 
   it("Unhide button calls updateUserGame with hidden: false", async () => {
@@ -339,7 +358,9 @@ describe("GameDetailModal", () => {
     })
   })
 
-  it("Save works for an Xbox/PlayStation game with no steam_appid", async () => {
+  it("auto-save works for an Xbox/PlayStation game with no steam_appid", async () => {
+    // Identified by game.id, not steam_appid — Xbox/PlayStation games have
+    // no steam_appid at all and must not be blocked from saving.
     const { updateUserGame } = await import("@/lib/api")
     const xboxGame = makeUserGame({
       game: { ...makeUserGame().game, steam_appid: null },
@@ -347,11 +368,11 @@ describe("GameDetailModal", () => {
     ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(xboxGame)
 
     renderModal(xboxGame)
-    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+    await userEvent.click(screen.getByTitle(/Mark as favorite/i))
 
     await waitFor(() => {
       expect(updateUserGame).toHaveBeenCalled()
-    })
+    }, { timeout: 2000 })
   })
 
   it("clicking a rating star shows the /10 label", async () => {
@@ -376,7 +397,7 @@ describe("GameDetailModal", () => {
     expect(screen.queryByText("5/10")).not.toBeInTheDocument()
   })
 
-  it("saving a deselected rating sends an explicit null, not undefined", async () => {
+  it("auto-saving a deselected rating sends an explicit null, not undefined", async () => {
     // JSON.stringify drops undefined keys entirely — the backend would then
     // see the field as "never sent" and leave the old rating untouched,
     // which is exactly why a cleared rating didn't used to persist.
@@ -388,14 +409,13 @@ describe("GameDetailModal", () => {
     renderModal(game)
     const stars = screen.getAllByText("★")
     await userEvent.click(stars[4]) // 5th star already selected → deselects to 0
-    await userEvent.click(screen.getByRole("button", { name: "Save" }))
 
     await waitFor(() => {
       expect(updateUserGame).toHaveBeenCalledWith(
         1,
         expect.objectContaining({ personal_rating: null })
       )
-    })
+    }, { timeout: 2000 })
     const sentBody = (updateUserGame as ReturnType<typeof vi.fn>).mock.calls[0][1]
     expect("personal_rating" in sentBody).toBe(true)
     expect(sentBody.personal_rating).not.toBeUndefined()
@@ -1759,6 +1779,12 @@ describe("GameDetailModal", () => {
       expect(screen.queryByRole("button", { name: /hide/i })).not.toBeInTheDocument()
     })
 
+    it("does not show the review form", () => {
+      renderModal(makeUserGame({ in_library: false, sources: [] }))
+
+      expect(screen.queryByText(/Review for/i)).not.toBeInTheDocument()
+    })
+
     it("does not show the Played/achievements stat boxes", () => {
       renderModal(makeUserGame({ in_library: false, sources: [], achievement_count: 5, achievement_unlocked: 2 }))
 
@@ -1777,7 +1803,7 @@ describe("GameDetailModal", () => {
       renderModal(makeUserGame({ sources: [] }))
 
       expect(screen.getByText("Status")).toBeInTheDocument()
-      expect(screen.getByRole("button", { name: /^save$/i })).toBeInTheDocument()
+      expect(screen.getByTitle(/Mark as favorite/i)).toBeInTheDocument()
     })
 
     it("propagates a source add without an in_library: false flag, so the parent can flip it into the library", async () => {
@@ -1799,6 +1825,33 @@ describe("GameDetailModal", () => {
         expect(onUpdate).toHaveBeenCalledWith(updated)
       })
       expect(onUpdate.mock.calls[0][0]).not.toHaveProperty("in_library", false)
+    })
+  })
+
+  describe("Review form", () => {
+    it("shows the review form, below the rating, for an owned game", async () => {
+      renderModal(makeUserGame())
+
+      await waitFor(() => {
+        expect(screen.getByText(/Review for Dota 2/i)).toBeInTheDocument()
+      })
+    })
+
+    it("loads and pre-fills an existing review", async () => {
+      const { getReviewForGame } = await import("@/lib/api")
+      ;(getReviewForGame as ReturnType<typeof vi.fn>).mockResolvedValue({
+        id: 1, user_id: 1, game_id: 1,
+        review_text: "One of the best MOBAs out there.",
+        rating: 9, would_recommend: true,
+        created_at: "2024-01-01T00:00:00Z", updated_at: "2024-01-01T00:00:00Z",
+      })
+
+      renderModal(makeUserGame())
+
+      await waitFor(() => {
+        expect(screen.getByText(/Review for Dota 2/i)).toBeInTheDocument()
+      })
+      expect(screen.getByDisplayValue("One of the best MOBAs out there.")).toBeInTheDocument()
     })
   })
 })

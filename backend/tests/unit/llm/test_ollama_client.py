@@ -16,6 +16,7 @@ from llm.ollama_client import (
     generate_continue_playing_nudge,
     chat,
     mood_search,
+    improve_review_text,
     FALLBACK_MODEL,
     SYSTEM_PROMPT,
 )
@@ -638,4 +639,51 @@ class TestMoodSearch:
                 mood_search("test", None)
                 call_args = mock_client.chat.call_args
                 assert call_args[1]["options"]["temperature"] == 0.85
+
+
+class TestImproveReviewText:
+    def test_returns_corrected_text(self) -> None:
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {
+            "message": {"content": "This game has great combat and a gripping story."}
+        }
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                result = improve_review_text("this game have great combat and gripping story")
+
+        assert result == "This game has great combat and a gripping story."
+        mock_client.chat.assert_called_once()
+
+    def test_includes_original_text_and_editing_rules_in_prompt(self) -> None:
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Fixed."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                improve_review_text("i liek this game its rly good")
+
+        call_args = mock_client.chat.call_args
+        prompt = call_args[1]["messages"][1]["content"]
+        assert "i liek this game its rly good" in prompt
+        assert "do not add" in prompt.lower()
+
+    def test_uses_low_temperature_for_a_conservative_edit(self) -> None:
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Fixed."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                improve_review_text("some review text")
+
+        call_args = mock_client.chat.call_args
+        assert call_args[1]["options"]["temperature"] == 0.2
+
+    def test_propagates_ollama_errors_instead_of_swallowing_them(self) -> None:
+        """Unlike the other functions here, callers need to know a failure
+        happened rather than receive an input-echoing false success — the
+        API endpoint is what decides how to surface it."""
+        with patch("llm.ollama_client._get_client", side_effect=Exception("Ollama unreachable")):
+            with pytest.raises(Exception, match="Ollama unreachable"):
+                improve_review_text("some review text")
                 assert call_args[1]["options"]["num_predict"] == 500

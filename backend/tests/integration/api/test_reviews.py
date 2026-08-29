@@ -2,6 +2,8 @@
 Integration tests for review API (Phase 1).
 """
 
+from unittest.mock import patch
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.orm import Session
@@ -311,3 +313,40 @@ async def test_delete_review_404_no_review(client: AsyncClient, db: Session):
     response = await client.delete(f"/api/reviews/game/{game.id}")
     assert response.status_code == 404
     assert response.json()["detail"] == "Review not found"
+
+
+@pytest.mark.asyncio
+async def test_improve_review(client: AsyncClient, db: Session):
+    user = make_user(db)
+
+    with patch("api.reviews.improve_review_text", return_value="This game is great.") as mock_improve:
+        response = await client.post(
+            "/api/reviews/improve",
+            json={"review_text": "this game is grate"},
+        )
+
+    assert response.status_code == 200
+    assert response.json() == {"improved_text": "This game is great."}
+    mock_improve.assert_called_once_with("this game is grate")
+
+
+@pytest.mark.asyncio
+async def test_improve_review_rejects_empty_text(client: AsyncClient, db: Session):
+    user = make_user(db)
+
+    response = await client.post("/api/reviews/improve", json={"review_text": "   "})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Review text is empty"
+
+
+@pytest.mark.asyncio
+async def test_improve_review_returns_503_when_ollama_fails(client: AsyncClient, db: Session):
+    user = make_user(db)
+
+    with patch("api.reviews.improve_review_text", side_effect=Exception("connection refused")):
+        response = await client.post(
+            "/api/reviews/improve",
+            json={"review_text": "some review text"},
+        )
+
+    assert response.status_code == 503

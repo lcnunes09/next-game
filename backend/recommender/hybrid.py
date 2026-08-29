@@ -16,7 +16,7 @@ from config import get_settings
 from models import (
     User, UserGame, Game, Recommendation, RankingConfig, UserProfile,
     RecommendationFeedback, UserWishlist, SubscriptionCatalogEntry,
-    RecommendationDelivered,
+    RecommendationDelivered, UserReview,
 )
 from recommender.content_model import (
     load_content_model,
@@ -127,6 +127,20 @@ def _wishlist_pseudo_games(user: User, db: Session, played_game_ids: set[int]) -
     ]
 
 
+def _would_recommend_by_game(user: User, db: Session) -> dict[int, bool]:
+    """game_id -> would_recommend, from the user's own written reviews —
+    a distinct, explicit signal from personal_rating (a review can rate a
+    game 6/10 and still say no, or the reverse)."""
+    return {
+        row.game_id: row.would_recommend
+        for row in (
+            db.query(UserReview.game_id, UserReview.would_recommend)
+            .filter(UserReview.user_id == user.id, UserReview.would_recommend.isnot(None))
+            .all()
+        )
+    }
+
+
 def build_user_profile_dict(user: User, db: Session) -> dict:
     """
     Build user profile dictionary for feature engineering.
@@ -160,7 +174,8 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
     genre_playtimes = {}   # genre → total hours
     themes_played = set()  # all unique themes
     total_playtime = 0.0
-    
+    would_recommend_by_game = _would_recommend_by_game(user, db)
+
     for ug in played_games_rows:
         if not ug.game:
             continue
@@ -170,6 +185,7 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
             personal_rating=ug.personal_rating,
             status=ug.status,
             achievement_progress=ug.achievement_score or 0.0,
+            would_recommend=would_recommend_by_game.get(ug.game_id),
         )
         taste_weight = blend_taste_signal(
             implicit_score, ug.last_played, recency_emphasis
@@ -1119,6 +1135,7 @@ def retrain_models(db: Session):
             played_games_data = []
             played_game_ids: set[int] = set()
             user_games = db.query(UserGame).filter(UserGame.user_id == user.id).all()
+            would_recommend_by_game = _would_recommend_by_game(user, db)
 
             for ug in user_games:
                 if ug.playtime_minutes < 30:
@@ -1139,6 +1156,7 @@ def retrain_models(db: Session):
                     personal_rating=ug.personal_rating,
                     status=ug.status,
                     achievement_progress=ug.achievement_score or 0.0,
+                    would_recommend=would_recommend_by_game.get(ug.game_id),
                 )
                 played_games_data.append({
                     "genres": game.genres or [],

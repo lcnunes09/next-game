@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session, joinedload
 from database import get_db
 from api.deps import current_steam_id, current_user
 from models import User, Game, UserReview
-from schemas import UserReviewCreate, UserReviewUpdate, UserReviewRead
+from schemas import UserReviewCreate, UserReviewUpdate, UserReviewRead, ReviewImproveRequest, ReviewImproveResponse
+from llm.ollama_client import improve_review_text
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -121,6 +122,23 @@ def update_review(game_id: int, payload: UserReviewUpdate, db: Session = Depends
         .first()
     )
     return review
+
+
+@router.post("/improve", response_model=ReviewImproveResponse)
+def improve_review(payload: ReviewImproveRequest, steam_id: str = Depends(current_steam_id), user: User = Depends(current_user)):
+    """Grammar/clarity pass on the user's in-progress review text via the local LLM."""
+
+    text = payload.review_text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Review text is empty")
+
+    try:
+        improved = improve_review_text(text)
+    except Exception:
+        logger.warning("Review improve request failed", exc_info=True)
+        raise HTTPException(status_code=503, detail="Couldn't reach the AI assistant. Try again in a moment.")
+
+    return ReviewImproveResponse(improved_text=improved)
 
 
 @router.delete("/game/{game_id}")

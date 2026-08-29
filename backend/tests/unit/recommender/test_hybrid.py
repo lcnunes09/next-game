@@ -30,6 +30,7 @@ from recommender.hybrid import (
     blend_semantic_similarity,
     _repeat_delivery_penalties,
     _wishlist_pseudo_games,
+    _would_recommend_by_game,
     _ROTATION_PENALTY_PER_REPEAT,
     _ROTATION_PENALTY_CAP,
     WISHLIST_IMPLICIT_SCORE,
@@ -102,6 +103,56 @@ class TestWishlistPseudoGames:
         assert "Puzzle" not in profile["genre_playcounts"]
         assert "Relaxing" not in profile["themes_played"]
         assert profile["total_playtime"] == 2.0  # 120 min, wishlist contributes 0
+
+
+class TestWouldRecommendByGame:
+    """A written review's would_recommend feeds calculate_implicit_score
+    as a distinct signal from personal_rating."""
+
+    def test_maps_game_id_to_would_recommend(self, db: Session):
+        from models import UserReview
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        db.add(UserReview(user_id=user.id, game_id=game.id, review_text="Loved it", would_recommend=True))
+        db.commit()
+
+        assert _would_recommend_by_game(user, db) == {game.id: True}
+
+    def test_a_review_with_no_recommend_opinion_is_omitted(self, db: Session):
+        """would_recommend is optional on a review — None means "no opinion
+        given", not "would not recommend", and must not be conflated with
+        an explicit False (which does lower the score)."""
+        from models import UserReview
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        db.add(UserReview(user_id=user.id, game_id=game.id, review_text="Mixed feelings", would_recommend=None))
+        db.commit()
+
+        assert _would_recommend_by_game(user, db) == {}
+
+    def test_build_user_profile_dict_reflects_a_positive_review(self, db: Session):
+        """genre_prefs for a single-game genre should match
+        calculate_implicit_score's own output for that exact would_recommend
+        value — confirming the review actually flows through, not just that
+        _would_recommend_by_game itself works in isolation."""
+        from models import UserReview
+        from recommender.features import calculate_implicit_score
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, genres=["Metroidvania"])
+        make_user_game(db, user, game, playtime_minutes=120, status="played")
+        db.add(UserReview(user_id=user.id, game_id=game.id, review_text="Great!", would_recommend=True))
+        db.commit()
+
+        profile = build_user_profile_dict(user, db)
+
+        expected = calculate_implicit_score(
+            playtime_minutes=120, is_favorite=False, personal_rating=None,
+            status="played", achievement_progress=0.0, would_recommend=True,
+        )
+        assert profile["genre_prefs"]["Metroidvania"] == pytest.approx(expected)
 
 
 class TestBlendSemanticSimilarity:

@@ -67,6 +67,47 @@ def test_calculate_implicit_score_no_playtime():
     assert score == 0
 
 
+def test_calculate_implicit_score_would_recommend_boosts_score():
+    """A review saying "yes, recommend this" is a distinct signal from
+    personal_rating — same base inputs, higher score with it than without."""
+    base = calculate_implicit_score(
+        playtime_minutes=120, is_favorite=False, personal_rating=None,
+        status="played", achievement_progress=0.0,
+    )
+    with_yes = calculate_implicit_score(
+        playtime_minutes=120, is_favorite=False, personal_rating=None,
+        status="played", achievement_progress=0.0, would_recommend=True,
+    )
+    assert with_yes == pytest.approx(base + 2.0)
+
+
+def test_calculate_implicit_score_would_not_recommend_lowers_score():
+    base = calculate_implicit_score(
+        playtime_minutes=120, is_favorite=False, personal_rating=None,
+        status="played", achievement_progress=0.0,
+    )
+    with_no = calculate_implicit_score(
+        playtime_minutes=120, is_favorite=False, personal_rating=None,
+        status="played", achievement_progress=0.0, would_recommend=False,
+    )
+    assert with_no == pytest.approx(base - 2.0)
+
+
+def test_calculate_implicit_score_no_review_is_unchanged():
+    """No review written (would_recommend=None, the default) must not
+    silently penalize or boost a game — it's absence of signal, not a
+    negative one."""
+    base = calculate_implicit_score(
+        playtime_minutes=120, is_favorite=False, personal_rating=None,
+        status="played", achievement_progress=0.0,
+    )
+    explicit_none = calculate_implicit_score(
+        playtime_minutes=120, is_favorite=False, personal_rating=None,
+        status="played", achievement_progress=0.0, would_recommend=None,
+    )
+    assert explicit_none == base
+
+
 def test_extract_user_genre_preferences():
     """Should extract genre weights from played games."""
     played_games = [
