@@ -7,27 +7,27 @@ import { mswGet } from "../../mocks/msw-handlers"
 import { OnboardingModal } from "@/components/OnboardingModal"
 import type { UserGame } from "@/types"
 
-const mockUserGames: UserGame[] = [
-  {
-    id: 1,
-    playtime_minutes: 300,
+function makeUserGame(id: number, name: string, isFavorite = false): UserGame {
+  return {
+    id,
+    playtime_minutes: 300 - id, // distinct, descending so ordering is deterministic
     playtime_2weeks: 60,
     achievement_count: 10,
     achievement_unlocked: 5,
     achievement_score: 0.5,
     status: "playing",
     status_locked: false,
-    is_favorite: false,
+    is_favorite: isFavorite,
     hidden: false,
     personal_rating: null,
     notes: null,
     last_played: null,
     game: {
-      id: 1,
-      steam_appid: 570,
+      id,
+      steam_appid: 570 + id,
       igdb_id: null,
-      name: "Dota 2",
-      header_image: "https://example.com/dota2.jpg",
+      name,
+      header_image: `https://example.com/${id}.jpg`,
       capsule_image: null,
       genres: ["MOBA"],
       themes: [],
@@ -47,7 +47,16 @@ const mockUserGames: UserGame[] = [
       hltb_completionist: null,
       steam_tags: null,
     },
-  },
+  }
+}
+
+// 5 games, none favorited — the minimum needed to advance past step 2.
+const mockUserGames: UserGame[] = [
+  makeUserGame(1, "Dota 2"),
+  makeUserGame(2, "Half-Life 2"),
+  makeUserGame(3, "Portal 2"),
+  makeUserGame(4, "Team Fortress 2"),
+  makeUserGame(5, "Left 4 Dead 2"),
 ]
 
 const mockQuestionnaire = {
@@ -308,12 +317,92 @@ describe("OnboardingModal", () => {
     await user.click(screen.getByRole("button", { name: /next/i }))
 
     await waitFor(() => expect(screen.getByText("Dota 2")).toBeInTheDocument())
-    await user.click(screen.getByText("Dota 2"))
+    for (const name of ["Dota 2", "Half-Life 2", "Portal 2", "Team Fortress 2", "Left 4 Dead 2"]) {
+      await user.click(screen.getByText(name))
+    }
     await user.click(screen.getByRole("button", { name: /next/i }))
 
     await waitFor(() => {
       expect(screen.getByText(/Step 3: Describe Your Taste/)).toBeInTheDocument()
     })
+  })
+
+  it("blocks advancing past step 2 until the minimum number of games is selected", async () => {
+    const user = userEvent.setup()
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {})
+    render(
+      <OnboardingModal
+        isOpen={true}
+        onClose={() => {}}
+        onComplete={() => {}}
+        userGames={mockUserGames}
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText("Story-driven")).toBeInTheDocument())
+    await user.click(screen.getByText("Story-driven"))
+    await user.click(screen.getByText("Action"))
+    await user.click(screen.getByRole("button", { name: "1" }))
+    await user.click(screen.getByRole("button", { name: /next/i }))
+
+    await waitFor(() => expect(screen.getByText("Dota 2")).toBeInTheDocument())
+    await user.click(screen.getByText("Dota 2"))
+    await user.click(screen.getByText("Half-Life 2"))
+    await user.click(screen.getByRole("button", { name: /next/i }))
+
+    expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining("at least 5"))
+    // Still on step 2 — the alert blocked the transition.
+    expect(screen.getByText(/Step 2: Pick Your Favorites/)).toBeInTheDocument()
+
+    alertSpy.mockRestore()
+  })
+
+  it("carries forward already-favorited games and reports an add/remove diff on complete", async () => {
+    const user = userEvent.setup()
+    const onComplete = vi.fn()
+    const gamesWithExistingFavorites: UserGame[] = [
+      makeUserGame(1, "Dota 2", true),
+      makeUserGame(2, "Half-Life 2", true),
+      makeUserGame(3, "Portal 2", true),
+      makeUserGame(4, "Team Fortress 2", true),
+      makeUserGame(5, "Left 4 Dead 2", true),
+      makeUserGame(6, "Counter-Strike 2", false),
+    ]
+
+    render(
+      <OnboardingModal
+        isOpen={true}
+        onClose={() => {}}
+        onComplete={onComplete}
+        userGames={gamesWithExistingFavorites}
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText("Story-driven")).toBeInTheDocument())
+    await user.click(screen.getByText("Story-driven"))
+    await user.click(screen.getByText("Action"))
+    await user.click(screen.getByRole("button", { name: "1" }))
+    await user.click(screen.getByRole("button", { name: /next/i }))
+
+    // Already-favorited games are pre-checked without any click.
+    await waitFor(() => expect(screen.getByText("Dota 2")).toBeInTheDocument())
+    expect(screen.getByText("Dota 2").closest("button")).toHaveClass("border-purple-500")
+    expect(screen.getByText("Counter-Strike 2").closest("button")).not.toHaveClass("border-purple-500")
+
+    // Add a new one, remove a pre-seeded one — still 5 total, satisfies the minimum.
+    await user.click(screen.getByText("Counter-Strike 2"))
+    await user.click(screen.getByText("Dota 2"))
+    await user.click(screen.getByRole("button", { name: /next/i }))
+
+    await waitFor(() => expect(screen.getByText(/Step 3: Describe Your Taste/)).toBeInTheDocument())
+    await user.click(screen.getByRole("button", { name: /complete/i }))
+
+    expect(onComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        favoritesToAdd: [6],
+        favoritesToRemove: [1],
+      })
+    )
   })
 
   it("calls onComplete with data when Complete clicked", async () => {
@@ -335,7 +424,9 @@ describe("OnboardingModal", () => {
     await user.click(screen.getByRole("button", { name: /next/i }))
 
     await waitFor(() => expect(screen.getByText("Dota 2")).toBeInTheDocument())
-    await user.click(screen.getByText("Dota 2"))
+    for (const name of ["Dota 2", "Half-Life 2", "Portal 2", "Team Fortress 2", "Left 4 Dead 2"]) {
+      await user.click(screen.getByText(name))
+    }
     await user.click(screen.getByRole("button", { name: /next/i }))
 
     await waitFor(() => expect(screen.getByText(/Step 3: Describe Your Taste/)).toBeInTheDocument())
@@ -344,7 +435,8 @@ describe("OnboardingModal", () => {
     expect(onComplete).toHaveBeenCalledWith(
       expect.objectContaining({
         questionnaireResponses: expect.any(Object),
-        selectedGames: [1],
+        favoritesToAdd: [1, 2, 3, 4, 5],
+        favoritesToRemove: [],
         tasteDescription: "",
       })
     )

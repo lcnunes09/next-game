@@ -215,7 +215,8 @@ export default function RecommendationsPage() {
       const results = await Promise.allSettled([
         submitQuestionnaire(data.questionnaireResponses),
         ...(data.tasteDescription.trim() ? [updateProfile({ taste_description: data.tasteDescription })] : []),
-        ...data.selectedGames.map((gameId) => updateUserGame(gameId, { is_favorite: true })),
+        ...data.favoritesToAdd.map((gameId) => updateUserGame(gameId, { is_favorite: true })),
+        ...data.favoritesToRemove.map((gameId) => updateUserGame(gameId, { is_favorite: false })),
       ])
       const failures = results.filter((r) => r.status === "rejected")
       if (failures.length > 0) {
