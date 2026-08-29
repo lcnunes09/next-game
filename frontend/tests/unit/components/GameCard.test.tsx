@@ -23,6 +23,8 @@ vi.mock("@/lib/api", () => ({
   updateUserGame: vi.fn(),
   addToWishlist: vi.fn(),
   removeFromWishlist: vi.fn(),
+  giveFeedback: vi.fn(),
+  removeFeedback: vi.fn(),
 }))
 
 function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
@@ -351,6 +353,76 @@ describe("GameCard", () => {
       )
       expect(screen.getByTitle(/Add to favorites/i)).toBeInTheDocument()
       expect(screen.getByTitle(/Add to wishlist/i)).toBeInTheDocument()
+    })
+  })
+
+  describe("like/dislike feedback — catalog page only", () => {
+    it("is not shown when onFeedbackChange is not provided", () => {
+      render(<GameCard userGame={makeUserGame()} />)
+      expect(screen.queryByTitle(/like/i)).not.toBeInTheDocument()
+    })
+
+    it("is shown when onFeedbackChange is provided", () => {
+      render(<GameCard userGame={makeUserGame()} onFeedbackChange={vi.fn()} />)
+      expect(screen.getByTitle(/^Like —/i)).toBeInTheDocument()
+      expect(screen.getByTitle(/^Dislike —/i)).toBeInTheDocument()
+    })
+
+    it("calls giveFeedback and onFeedbackChange(id, 'like') when liking an unrated game", async () => {
+      const onFeedbackChange = vi.fn()
+      const { giveFeedback } = await import("@/lib/api")
+      ;(giveFeedback as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 1, feedback_type: "like" })
+
+      render(<GameCard userGame={makeUserGame({ feedback_type: null })} onFeedbackChange={onFeedbackChange} />)
+      await userEvent.click(screen.getByTitle(/^Like —/i))
+
+      await waitFor(() => {
+        expect(giveFeedback).toHaveBeenCalledWith(1, "like")
+        expect(onFeedbackChange).toHaveBeenCalledWith(1, "like")
+      })
+    })
+
+    it("calls removeFeedback and onFeedbackChange(id, null) when un-liking an already-liked game", async () => {
+      const onFeedbackChange = vi.fn()
+      const { removeFeedback } = await import("@/lib/api")
+      ;(removeFeedback as ReturnType<typeof vi.fn>).mockResolvedValue(undefined)
+
+      render(<GameCard userGame={makeUserGame({ feedback_type: "like" })} onFeedbackChange={onFeedbackChange} />)
+      await userEvent.click(screen.getByTitle(/Remove like/i))
+
+      await waitFor(() => {
+        expect(removeFeedback).toHaveBeenCalledWith(1)
+        expect(onFeedbackChange).toHaveBeenCalledWith(1, null)
+      })
+    })
+
+    it("switches straight from like to dislike in one click", async () => {
+      const onFeedbackChange = vi.fn()
+      const { giveFeedback } = await import("@/lib/api")
+      ;(giveFeedback as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 1, feedback_type: "dislike" })
+
+      render(<GameCard userGame={makeUserGame({ feedback_type: "like" })} onFeedbackChange={onFeedbackChange} />)
+      await userEvent.click(screen.getByTitle(/^Dislike —/i))
+
+      await waitFor(() => {
+        expect(giveFeedback).toHaveBeenCalledWith(1, "dislike")
+        expect(onFeedbackChange).toHaveBeenCalledWith(1, "dislike")
+      })
+    })
+
+    it("shows an error toast and does not call onFeedbackChange when the request fails", async () => {
+      const onFeedbackChange = vi.fn()
+      const { giveFeedback } = await import("@/lib/api")
+      ;(giveFeedback as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("network error"))
+      const { toast } = await import("sonner")
+
+      render(<GameCard userGame={makeUserGame({ feedback_type: null })} onFeedbackChange={onFeedbackChange} />)
+      await userEvent.click(screen.getByTitle(/^Like —/i))
+
+      await waitFor(() => {
+        expect(toast.error).toHaveBeenCalledWith("Failed to save feedback")
+      })
+      expect(onFeedbackChange).not.toHaveBeenCalled()
     })
   })
 })

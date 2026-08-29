@@ -49,6 +49,14 @@ celery_app.conf.beat_schedule = {
         "task": "tasks.sync_tasks.enrich_reviews_task",
         "schedule": crontab(minute=15),
     },
+    # Defined since the semantic-diversity-badge work but never scheduled —
+    # metadata_embedding sat populated for ~3% of the catalog (whatever a
+    # few manual runs covered) until this was added. Needed for real:
+    # discover ranking now blends embedding similarity into content_score.
+    "embed-game-metadata-hourly": {
+        "task": "tasks.sync_tasks.embed_game_metadata_task",
+        "schedule": crontab(minute=20),
+    },
     "ingest-catalog-weekly": {
         "task": "tasks.sync_tasks.ingest_catalog_task",
         "schedule": crontab(hour=4, minute=0, day_of_week=0),

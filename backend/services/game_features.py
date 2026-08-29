@@ -10,7 +10,7 @@ from typing import Optional
 import httpx
 from sqlalchemy.orm import Session
 
-from models import Game
+from models import Game, GameReview
 from config import get_settings
 from services.rate_limiter import acquire, Lane, RateLimitTimeout
 
@@ -227,6 +227,25 @@ def calculate_sentiment_score(positive_reviews: Optional[int], negative_reviews:
     return pct_positive - pct_negative
 
 
+def real_review_vote_counts(db: Session, steam_appid: int) -> Optional[tuple[int, int]]:
+    """
+    (positive, negative) counts from actual ingested Steam reviews
+    (GameReview.voted_up) for this game, or None if enrich_reviews_task
+    hasn't reached it yet — it runs hourly across the whole Steam-appid
+    catalog, so coverage grows on its own; this just reports what exists
+    right now.
+    """
+    positive = db.query(GameReview).filter(
+        GameReview.steam_appid == steam_appid, GameReview.voted_up.is_(True)
+    ).count()
+    negative = db.query(GameReview).filter(
+        GameReview.steam_appid == steam_appid, GameReview.voted_up.is_(False)
+    ).count()
+    if positive + negative == 0:
+        return None
+    return positive, negative
+
+
 def enrich_game_features(
     game: Game, db: Session, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
 ) -> None:
@@ -273,11 +292,19 @@ def enrich_game_features(
     if game.popularity_score is None and game.igdb_rating_count is not None:
         game.popularity_score = calculate_popularity_score(game.igdb_rating_count)
     
-    # Calculate sentiment score (requires Steam review data - placeholder for now)
-    # TODO: Integrate with Steam review API or use existing GameReview data
-    if game.review_sentiment_score is None:
-        # For now, use IGDB rating as a proxy (normalized to -1 to 1)
-        if game.igdb_rating is not None:
-            game.review_sentiment_score = (game.igdb_rating - 50) / 50
+    # Calculate sentiment score. Real Steam review data always wins over
+    # the IGDB-rating proxy below — checked unconditionally, not gated on
+    # review_sentiment_score already being None, since enrich_reviews_task
+    # ingests reviews for a game asynchronously and may catch up well
+    # after this function first ran (and set the proxy) for it.
+    review_counts = real_review_vote_counts(db, game.steam_appid)
+    if review_counts is not None:
+        real_sentiment = calculate_sentiment_score(*review_counts)
+        if real_sentiment is not None:
+            game.review_sentiment_score = real_sentiment
+    elif game.review_sentiment_score is None and game.igdb_rating is not None:
+        # No real reviews ingested yet — IGDB rating as a rough proxy
+        # (normalized to -1..1) until enrich_reviews_task reaches this game.
+        game.review_sentiment_score = (game.igdb_rating - 50) / 50
     
     db.commit()

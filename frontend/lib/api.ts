@@ -583,14 +583,6 @@ export interface UserReview {
   }
 }
 
-export interface UserGameFeedback {
-  id: number
-  user_id: number
-  game_id: number
-  feedback_type: string
-  created_at: string
-}
-
 export const getProfile = (): Promise<UserProfile> =>
   apiFetch(`/api/profile`)
 
@@ -623,18 +615,27 @@ export interface QuestionnaireQuestion {
 export const getQuestionnaire = (): Promise<{ questions: QuestionnaireQuestion[] }> =>
   apiFetch("/api/profile/questionnaire")
 
+export interface TastePreviewEntry {
+  name: string
+  score: number
+  /** Inferred from playtime/ratings/favorites — pre-check as a starting point, not a final answer. */
+  suggested: boolean
+}
+
+export interface TastePreview {
+  genres: TastePreviewEntry[]
+  themes: TastePreviewEntry[]
+  has_play_history: boolean
+}
+
+export const getTastePreview = (): Promise<TastePreview> =>
+  apiFetch("/api/profile/taste-preview")
+
 export const submitQuestionnaire = (responses: Record<string, string | number | string[]>): Promise<UserProfile> =>
   apiFetch(`/api/profile/questionnaire`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(responses),
-  })
-
-export const submitFeedback = (gameId: number, feedbackType: string): Promise<UserGameFeedback> =>
-  apiFetch(`/api/profile/feedback`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ game_id: gameId, feedback_type: feedbackType }),
   })
 
 export const getUserReviews = (): Promise<UserReview[]> =>

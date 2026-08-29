@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import Image from "next/image"
-import { Clock, Trophy, Star, Check, Heart } from "lucide-react"
+import { Clock, Trophy, Star, Check, Heart, ThumbsUp, ThumbsDown } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { cn, formatPlaytime, formatHltb, getStatusLabel, steamLibraryCoverUrl } from "@/lib/utils"
 import { platformConfig, platformsOf } from "@/lib/platforms"
@@ -16,6 +16,10 @@ interface GameCardProps {
   /** Catalog grid only — toggles this game's wishlist membership. Receives
    *  the new state so the parent can update its own list without a refetch. */
   onWishlistToggle?: (gameId: number, isWishlisted: boolean) => void
+  /** Catalog grid only — like/dislike as recommendation-system input for a
+   *  game found by browsing rather than being suggested. Receives the new
+   *  state (null when toggling the same feedback off again). */
+  onFeedbackChange?: (gameId: number, feedbackType: "like" | "dislike" | null) => void
   hideBadge?: boolean
   usePortraitCover?: boolean
   /** Library grid: true for covers in the first ~viewport of virtual rows (LCP). */
@@ -27,11 +31,12 @@ export function GameCard({
   onClick,
   onFavoriteToggle,
   onWishlistToggle,
+  onFeedbackChange,
   hideBadge,
   usePortraitCover,
   priority = false,
 }: GameCardProps) {
-  const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite, in_library, is_wishlisted } = userGame
+  const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite, in_library, is_wishlisted, feedback_type } = userGame
   const platforms = platformsOf(userGame)
 
   // header_image is a landscape banner (460x215) — fine for the default
@@ -77,6 +82,19 @@ export function GameCard({
       onWishlistToggle(game.id, next)
     } catch {
       toast.error(next ? "Failed to add to wishlist" : "Failed to remove from wishlist")
+    }
+  }
+
+  async function handleFeedback(e: React.MouseEvent, type: "like" | "dislike") {
+    e.stopPropagation()
+    if (!onFeedbackChange || game.id == null) return
+    const next = feedback_type === type ? null : type
+    try {
+      const { giveFeedback, removeFeedback } = await import("@/lib/api")
+      await (next ? giveFeedback(game.id, next) : removeFeedback(game.id))
+      onFeedbackChange(game.id, next)
+    } catch {
+      toast.error("Failed to save feedback")
     }
   }
 
@@ -134,12 +152,40 @@ export function GameCard({
           </div>
         )}
 
-        {/* Favorite / wishlist buttons — bottom-left, visible on hover or
-            when active. Each only renders if the parent wired its
-            handler, so a page that doesn't use one (e.g. the catalog
+        {/* Favorite / wishlist / like-dislike buttons — bottom-left, visible
+            on hover or when active. Each only renders if the parent wired
+            its handler, so a page that doesn't use one (e.g. the catalog
             page never passes onFavoriteToggle) just doesn't show it. */}
-        {(onFavoriteToggle || onWishlistToggle) && (
+        {(onFavoriteToggle || onWishlistToggle || onFeedbackChange) && (
           <div className="absolute bottom-2 left-2 flex items-center gap-1">
+            {onFeedbackChange && (
+              <>
+                <button
+                  onClick={(e) => handleFeedback(e, "like")}
+                  title={feedback_type === "like" ? "Remove like" : "Like — recommend more like this"}
+                  className={cn(
+                    "flex items-center justify-center rounded-full p-1.5 backdrop-blur-sm transition-all duration-200",
+                    feedback_type === "like"
+                      ? "bg-green-500/20 border border-green-500/40 opacity-100"
+                      : "bg-black/50 border border-white/10 opacity-0 group-hover:opacity-100"
+                  )}
+                >
+                  <ThumbsUp className={cn("h-3.5 w-3.5", feedback_type === "like" ? "fill-green-400 text-green-400" : "text-white/70")} />
+                </button>
+                <button
+                  onClick={(e) => handleFeedback(e, "dislike")}
+                  title={feedback_type === "dislike" ? "Remove dislike" : "Dislike — recommend less like this"}
+                  className={cn(
+                    "flex items-center justify-center rounded-full p-1.5 backdrop-blur-sm transition-all duration-200",
+                    feedback_type === "dislike"
+                      ? "bg-red-500/20 border border-red-500/40 opacity-100"
+                      : "bg-black/50 border border-white/10 opacity-0 group-hover:opacity-100"
+                  )}
+                >
+                  <ThumbsDown className={cn("h-3.5 w-3.5", feedback_type === "dislike" ? "fill-red-400 text-red-400" : "text-white/70")} />
+                </button>
+              </>
+            )}
             {onFavoriteToggle && (
               <button
                 onClick={handleFavorite}

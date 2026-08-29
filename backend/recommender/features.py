@@ -267,31 +267,45 @@ def calculate_questionnaire_match_score(
     
     score = 0.0
     total_checks = 0
-    
-    # Genre match
-    fav_genres = responses.get("favorite_genres", [])
+
+    # Genre match — real key is q5_genres (multi-select, real schema in
+    # services/questionnaire.py); values are IGDB vocabulary once sourced
+    # from the inferred-preference confirm step (see api/profile.py
+    # taste-preview), matching game_genres directly.
+    fav_genres = responses.get("q5_genres", [])
     if fav_genres and game_genres:
         genre_overlap = len(set(fav_genres) & set(game_genres))
         score += genre_overlap / len(fav_genres)
         total_checks += 1
-    
-    # Theme match
-    fav_themes = responses.get("favorite_themes", [])
+
+    # Theme match — real key is q6_themes
+    fav_themes = responses.get("q6_themes", [])
     if fav_themes and game_themes:
         theme_overlap = len(set(fav_themes) & set(game_themes))
         score += theme_overlap / len(fav_themes)
         total_checks += 1
-    
-    # Multiplayer preference
-    multiplayer_pref = responses.get("multiplayer", "")
+
+    # Multiplayer preference — real key is q4_multiplayer, a full-sentence
+    # single_choice value (see services/questionnaire.py), not "yes"/"no"/"both".
+    # "Prefer single-player but open to co-op" is treated as single-player-
+    # primary since that's the stated preference.
+    multiplayer_pref = responses.get("q4_multiplayer", "")
     if multiplayer_pref and game_modes:
-        if multiplayer_pref == "yes" and any("Multiplayer" in mode or "Co-op" in mode for mode in game_modes):
+        wants_multiplayer = multiplayer_pref in (
+            "Love them - mostly play multiplayer",
+            "Enjoy them - mix of single and multiplayer",
+        )
+        wants_singleplayer = multiplayer_pref in (
+            "Strictly single-player",
+            "Prefer single-player but open to co-op",
+        )
+        if wants_multiplayer and any("Multiplayer" in mode or "Co-op" in mode for mode in game_modes):
             score += 1.0
             total_checks += 1
-        elif multiplayer_pref == "no" and any("Single player" in mode for mode in game_modes):
+        elif wants_singleplayer and any("Single player" in mode for mode in game_modes):
             score += 1.0
             total_checks += 1
-        elif multiplayer_pref == "both":
+        elif multiplayer_pref == "No strong preference":
             score += 0.5
             total_checks += 1
     
@@ -359,21 +373,25 @@ def normalize_features(features: dict[str, float]) -> dict[str, float]:
 def extract_feedback_genre_preferences(feedback_games: list[dict]) -> dict[str, float]:
     """
     Extract genre preferences from explicit feedback (likes/dislikes).
-    
+    "dismiss" (e.g. suppressing a duplicate/wrong edition of an owned game)
+    carries no taste signal and must not be treated as a dislike.
+
     Args:
         feedback_games: List of dicts with 'genres' and 'feedback_type'
-    
+
     Returns:
         Dict mapping genre -> preference score (+1 for like, -1 for dislike)
     """
     genre_scores = {}
     genre_counts = {}
-    
+
     for game in feedback_games:
-        genres = game.get("genres", [])
         feedback_type = game.get("feedback_type", "")
+        if feedback_type not in ("like", "dislike"):
+            continue
         score = 1.0 if feedback_type == "like" else -1.0
-        
+        genres = game.get("genres", [])
+
         for genre in genres:
             if genre not in genre_scores:
                 genre_scores[genre] = 0

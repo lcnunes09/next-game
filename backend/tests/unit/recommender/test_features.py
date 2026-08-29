@@ -119,21 +119,21 @@ def test_calculate_theme_match_score():
 
 
 def test_calculate_questionnaire_match_score():
-    """Should match questionnaire responses with game features."""
+    """Should match questionnaire responses (real q1-q8 schema) with game features."""
     questionnaire_responses = json.dumps({
-        "favorite_genres": ["Action", "RPG"],
-        "favorite_themes": ["Fantasy"],
-        "playstyle": "story",
-        "session_length": "medium",
-        "difficulty": "normal",
-        "multiplayer": "no",
-        "completion": "main_story",
-        "discovery": "similar",
+        "q1_gameplay_preference": ["Story-driven and narrative-focused"],
+        "q2_game_length": "Long (20-50 hours) - I want depth",
+        "q3_difficulty": "Normal - Balanced challenge",
+        "q4_multiplayer": "Strictly single-player",
+        "q5_genres": ["Action", "RPG"],
+        "q6_themes": ["Fantasy"],
+        "q7_graphics_importance": 3,
+        "q8_replayability": "Sometimes, if I really loved it",
     })
     game_genres = ["Action", "RPG"]
     game_themes = ["Fantasy", "Open world"]
     game_modes = ["Single player"]
-    
+
     score = calculate_questionnaire_match_score(
         questionnaire_responses,
         game_genres,
@@ -142,6 +142,32 @@ def test_calculate_questionnaire_match_score():
     )
     assert 0 <= score <= 1
     assert score > 0.5
+
+
+def test_calculate_questionnaire_match_score_multiplayer_mismatch():
+    """A single-player-only user shouldn't get multiplayer credit for a
+    multiplayer-only game, even with genre/theme overlap."""
+    questionnaire_responses = json.dumps({
+        "q1_gameplay_preference": ["Story-driven and narrative-focused"],
+        "q2_game_length": "Long (20-50 hours) - I want depth",
+        "q3_difficulty": "Normal - Balanced challenge",
+        "q4_multiplayer": "Strictly single-player",
+        "q5_genres": ["Action"],
+        "q6_themes": ["Fantasy"],
+        "q7_graphics_importance": 3,
+        "q8_replayability": "Sometimes, if I really loved it",
+    })
+
+    score = calculate_questionnaire_match_score(
+        questionnaire_responses,
+        ["Action"],
+        ["Fantasy"],
+        ["Multiplayer", "Co-op"],
+    )
+    # Genre + theme still match (2 checks); multiplayer contributes nothing
+    # since neither branch fires for "Strictly single-player" vs a
+    # multiplayer-only game.
+    assert score == 1.0
 
 
 def test_calculate_questionnaire_match_score_no_questionnaire():
@@ -195,14 +221,14 @@ def test_build_feature_vector():
         "genre_prefs": {"Action": 8.0, "RPG": 6.0},
         "theme_prefs": {"Fantasy": 9.0},
         "questionnaire_responses": json.dumps({
-            "favorite_genres": ["Action", "RPG"],
-            "favorite_themes": ["Fantasy"],
-            "playstyle": "story",
-            "session_length": "medium",
-            "difficulty": "normal",
-            "multiplayer": "no",
-            "completion": "main_story",
-            "discovery": "similar",
+            "q1_gameplay_preference": ["Story-driven and narrative-focused"],
+            "q2_game_length": "Long (20-50 hours) - I want depth",
+            "q3_difficulty": "Normal - Balanced challenge",
+            "q4_multiplayer": "Strictly single-player",
+            "q5_genres": ["Action", "RPG"],
+            "q6_themes": ["Fantasy"],
+            "q7_graphics_importance": 3,
+            "q8_replayability": "Sometimes, if I really loved it",
         }),
     }
     

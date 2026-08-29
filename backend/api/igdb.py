@@ -119,7 +119,8 @@ _GAME_DETAIL_FIELDS = """
   aggregated_rating,
   first_release_date,
   category,
-  age_ratings.rating
+  age_ratings.rating,
+  version_parent
 """
 
 
@@ -247,6 +248,7 @@ def parse_igdb_data(igdb_data: dict) -> dict:
         "igdb_aggregated_rating": igdb_data.get("aggregated_rating"),
         "category": igdb_data.get("category"),
         "age_ratings": age_ratings if age_ratings else None,
+        "igdb_version_parent": igdb_data.get("version_parent"),
     }
 
 

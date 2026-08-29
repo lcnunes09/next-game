@@ -16,7 +16,7 @@ from config import get_settings
 from database import get_db
 from api.deps import current_user
 from api.igdb import search_igdb_candidates, fetch_igdb_game, _apply_igdb_match
-from models import Game, GamePlatformRef, SubscriptionCatalogEntry, User, UserGame, UserWishlist
+from models import Game, GamePlatformRef, RecommendationFeedback, SubscriptionCatalogEntry, User, UserGame, UserWishlist
 from schemas import UserGameRead, GameRead, UserGameSourceRead
 from services.game_features import fetch_steam_appdetails
 from services.igdb_match import search_term, cover_image_url
@@ -159,9 +159,27 @@ def get_catalog(
         ):
             subscription_sources_by_game.setdefault(entry.game_id, []).append(entry.source)
 
+    # Like/dislike given from anywhere (a delivered recommendation, Discover,
+    # or straight from browsing here) is the same taste signal either way —
+    # recommendation_id is nullable precisely so this isn't a separate table.
+    feedback_by_game: dict[int, str] = {}
+    if game_ids:
+        for row in (
+            db.query(RecommendationFeedback.game_id, RecommendationFeedback.feedback_type)
+            .filter(
+                RecommendationFeedback.user_id == user.id,
+                RecommendationFeedback.game_id.in_(game_ids),
+                RecommendationFeedback.feedback_type.in_(("like", "dislike")),
+                RecommendationFeedback.removed_at.is_(None),
+            )
+            .all()
+        ):
+            feedback_by_game[row.game_id] = row.feedback_type
+
     result = [
         _catalog_entry(
-            game, entry, user, game.id in wishlisted_ids, subscription_sources_by_game.get(game.id)
+            game, entry, user, game.id in wishlisted_ids, subscription_sources_by_game.get(game.id),
+            feedback_by_game.get(game.id),
         )
         for game, entry in rows
     ]
@@ -181,6 +199,7 @@ def _catalog_entry(
     user: User,
     is_wishlisted: bool = False,
     subscription_sources: list[str] | None = None,
+    feedback_type: str | None = None,
 ) -> dict:
     """
     One catalog row, shaped like a UserGame for the frontend.
@@ -202,6 +221,10 @@ def _catalog_entry(
         # or not this user has played it; the Library page's subscription
         # filter tabs use this on unowned rows to browse the full catalog.
         "subscription_sources": subscription_sources or None,
+        # Independent of ownership and of the like/dislike a delivered
+        # recommendation may separately carry — the same feedback row either
+        # way, just surfaced here for a game found by browsing the catalog.
+        "feedback_type": feedback_type,
         "platforms": entry.platforms if entry else [],
         # Drives the ownership pills in GameDetailModal — without this an
         # owned game opened from the catalog page (rather than /library)

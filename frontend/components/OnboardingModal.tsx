@@ -1,10 +1,11 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef, useMemo } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { X, ChevronRight, ChevronLeft, Sparkles, Star } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { getTastePreview, type TastePreview } from "@/lib/api"
 import type { UserGame } from "@/types"
 
 interface OnboardingModalProps {
@@ -16,9 +17,12 @@ interface OnboardingModalProps {
 
 export interface OnboardingData {
   questionnaireResponses: Record<string, string | number | string[]>
-  selectedGames: number[]
+  favoritesToAdd: number[]
+  favoritesToRemove: number[]
   tasteDescription: string
 }
+
+const MIN_FAVORITE_GAMES = 5
 
 interface Question {
   id: string
@@ -36,12 +40,48 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
   const [selectedGames, setSelectedGames] = useState<number[]>([])
   const [tasteDescription, setTasteDescription] = useState("")
   const [loading, setLoading] = useState(true)
+  const [tastePreview, setTastePreview] = useState<TastePreview | null>(null)
+  const seededTasteRef = useRef(false)
+  const initialFavoriteIdsRef = useRef<number[]>([])
+
+  const candidateGames = useMemo(
+    () =>
+      userGames
+        .filter(ug => ug.playtime_minutes > 0)
+        .sort((a, b) => b.playtime_minutes - a.playtime_minutes)
+        .slice(0, 50),
+    [userGames]
+  )
 
   useEffect(() => {
     if (isOpen) {
+      seededTasteRef.current = false
+      // Pre-select games already favorited in the library — the user
+      // shouldn't have to re-pick what they've already told us elsewhere.
+      const alreadyFavorited = candidateGames.filter(ug => ug.is_favorite).map(ug => ug.game.id)
+      setSelectedGames(alreadyFavorited)
+      initialFavoriteIdsRef.current = alreadyFavorited
       fetchQuestionnaire()
+      fetchTastePreview()
     }
+    // candidateGames intentionally omitted — seeding should only run once
+    // per open, not re-run if the userGames prop happens to change mid-flow.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen])
+
+  // Pre-seed q5/q6 with inferred picks once both have loaded, so "confirm"
+  // doesn't require the user to re-answer what we already infer. Runs once
+  // per open — later user edits must not be clobbered by a re-run.
+  useEffect(() => {
+    if (seededTasteRef.current) return
+    if (questions.length === 0 || !tastePreview?.has_play_history) return
+    seededTasteRef.current = true
+    setResponses(prev => ({
+      ...prev,
+      q5_genres: tastePreview.genres.filter(g => g.suggested).map(g => g.name),
+      q6_themes: tastePreview.themes.filter(t => t.suggested).map(t => t.name),
+    }))
+  }, [questions, tastePreview])
 
   async function fetchQuestionnaire() {
     try {
@@ -52,6 +92,14 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
       console.error("Failed to fetch questionnaire:", error)
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function fetchTastePreview() {
+    try {
+      setTastePreview(await getTastePreview())
+    } catch (error) {
+      console.error("Failed to fetch taste preview:", error)
     }
   }
 
@@ -71,12 +119,8 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
   }
 
   function toggleGameSelection(gameId: number) {
-    setSelectedGames(prev => 
-      prev.includes(gameId)
-        ? prev.filter(id => id !== gameId)
-        : prev.length < 5
-        ? [...prev, gameId]
-        : prev
+    setSelectedGames(prev =>
+      prev.includes(gameId) ? prev.filter(id => id !== gameId) : [...prev, gameId]
     )
   }
 
@@ -97,11 +141,11 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
       }
     }
     
-    if (step === 2 && selectedGames.length === 0) {
-      alert("Please select at least one game (up to 5)")
+    if (step === 2 && selectedGames.length < MIN_FAVORITE_GAMES) {
+      alert(`Please select at least ${MIN_FAVORITE_GAMES} games`)
       return
     }
-    
+
     setStep(step + 1)
   }
 
@@ -110,9 +154,11 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
   }
 
   function handleComplete() {
+    const initial = initialFavoriteIdsRef.current
     onComplete({
       questionnaireResponses: responses,
-      selectedGames,
+      favoritesToAdd: selectedGames.filter(id => !initial.includes(id)),
+      favoritesToRemove: initial.filter(id => !selectedGames.includes(id)),
       tasteDescription,
     })
   }
@@ -209,29 +255,44 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
                         </div>
                       )}
 
-                      {q.type === "multiple_choice" && (
-                        <div className="grid grid-cols-2 gap-2">
-                          {q.options?.map(option => {
-                            const currentResponse = responses[q.id]
-                            const selected = Array.isArray(currentResponse) && currentResponse.includes(option)
-                            return (
-                              <button
-                                key={option}
-                                type="button"
-                                onClick={() => toggleMultipleChoice(q.id, option)}
-                                className={cn(
-                                  "px-4 py-3 rounded-lg border transition-all text-sm",
-                                  selected
-                                    ? "border-purple-500 bg-purple-500/10 text-text-primary"
-                                    : "border-bg-border bg-bg-base hover:border-purple-500/50 text-text-secondary"
-                                )}
-                              >
-                                {option}
-                              </button>
-                            )
-                          })}
-                        </div>
-                      )}
+                      {q.type === "multiple_choice" && (() => {
+                        const isInferred = (q.id === "q5_genres" || q.id === "q6_themes") && tastePreview?.has_play_history
+                        const options = isInferred
+                          ? (q.id === "q5_genres" ? tastePreview!.genres : tastePreview!.themes).map(e => e.name)
+                          : q.options ?? []
+                        return (
+                          <div className="space-y-2">
+                            {isInferred && (
+                              <p className="text-xs text-text-muted">
+                                Based on what you&apos;ve played, we think you like these — playtime alone
+                                doesn&apos;t always mean you loved it, so uncheck anything that&apos;s off
+                                and add what&apos;s missing.
+                              </p>
+                            )}
+                            <div className="grid grid-cols-2 gap-2">
+                              {options.map(option => {
+                                const currentResponse = responses[q.id]
+                                const selected = Array.isArray(currentResponse) && currentResponse.includes(option)
+                                return (
+                                  <button
+                                    key={option}
+                                    type="button"
+                                    onClick={() => toggleMultipleChoice(q.id, option)}
+                                    className={cn(
+                                      "px-4 py-3 rounded-lg border transition-all text-sm",
+                                      selected
+                                        ? "border-purple-500 bg-purple-500/10 text-text-primary"
+                                        : "border-bg-border bg-bg-base hover:border-purple-500/50 text-text-secondary"
+                                    )}
+                                  >
+                                    {option}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )
+                      })()}
 
                       {q.type === "scale" && (
                         <div className="flex items-center gap-4">
@@ -272,29 +333,34 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
                   <div>
                     <h3 className="text-lg font-semibold text-text-primary mb-2">Step 2: Pick Your Favorites</h3>
                     <p className="text-sm text-text-secondary">
-                      Select up to 5 games you love from your library ({selectedGames.length}/5 selected)
+                      Select at least {MIN_FAVORITE_GAMES} games you love from your library — the more, the
+                      better we understand your taste ({selectedGames.length} selected
+                      {selectedGames.length < MIN_FAVORITE_GAMES
+                        ? `, ${MIN_FAVORITE_GAMES - selectedGames.length} more needed`
+                        : ""}
+                      )
                     </p>
+                    {initialFavoriteIdsRef.current.length > 0 && (
+                      <p className="text-xs text-text-muted mt-1">
+                        We&apos;ve pre-selected games you&apos;ve already favorited — add more or remove any
+                        that don&apos;t fit.
+                      </p>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-2 gap-3 max-h-96 overflow-y-auto">
-                          {userGames
-                      .filter(ug => ug.playtime_minutes > 0)
-                      .sort((a, b) => b.playtime_minutes - a.playtime_minutes)
-                      .slice(0, 50)
-                      .map(ug => {
+                    {candidateGames.map(ug => {
                         const selected = selectedGames.includes(ug.game.id)
                         return (
                           <button
                             key={ug.game.id}
                             type="button"
                             onClick={() => toggleGameSelection(ug.game.id)}
-                            disabled={!selected && selectedGames.length >= 5}
                             className={cn(
                               "relative flex items-center gap-3 p-3 rounded-lg border transition-all text-left",
                               selected
                                 ? "border-purple-500 bg-purple-500/10"
-                                : "border-bg-border bg-bg-base hover:border-purple-500/50",
-                              !selected && selectedGames.length >= 5 && "opacity-50 cursor-not-allowed"
+                                : "border-bg-border bg-bg-base hover:border-purple-500/50"
                             )}
                           >
                             {ug.game.header_image && (

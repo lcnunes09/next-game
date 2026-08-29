@@ -26,6 +26,7 @@ import {
   getProfile,
   submitQuestionnaire,
   updateProfile,
+  updateUserGame,
   getLibrary,
   getFeedbackHistory,
 } from "@/lib/api"
@@ -208,17 +209,20 @@ export default function RecommendationsPage() {
     if (!steamId) return
     
     try {
-      // Submit questionnaire
-      await submitQuestionnaire(data.questionnaireResponses)
-      
-      // Update taste description if provided
-      if (data.tasteDescription.trim()) {
-        await updateProfile({ taste_description: data.tasteDescription })
+      // Independent writes (questionnaire, taste description, per-game
+      // favorite) — run in parallel, and don't let one failure block the
+      // rest of onboarding from completing (best-effort personalization).
+      const results = await Promise.allSettled([
+        submitQuestionnaire(data.questionnaireResponses),
+        ...(data.tasteDescription.trim() ? [updateProfile({ taste_description: data.tasteDescription })] : []),
+        ...data.favoritesToAdd.map((gameId) => updateUserGame(gameId, { is_favorite: true })),
+        ...data.favoritesToRemove.map((gameId) => updateUserGame(gameId, { is_favorite: false })),
+      ])
+      const failures = results.filter((r) => r.status === "rejected")
+      if (failures.length > 0) {
+        console.error("Onboarding: some submissions failed", failures)
       }
-      
-      // Mark selected games as favorites
-      // TODO: Add API endpoint to bulk-update favorites once library API supports it
-      
+
       setShowOnboarding(false)
       
       // Load recommendations and feedback now that profile is complete

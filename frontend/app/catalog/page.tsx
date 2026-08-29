@@ -686,6 +686,14 @@ export default function CatalogPage() {
                       isWishlisted ? `Added "${game.game.name}" to your wishlist` : `Removed "${game.game.name}" from your wishlist`
                     )
                   }}
+                  onFeedbackChange={(gameId, feedbackType) => {
+                    setGames((prev) =>
+                      prev.map((g) => (g.game.id === gameId ? { ...g, feedback_type: feedbackType } : g))
+                    )
+                    if (feedbackType === "like") toast.success(`Liked "${game.game.name}" — we'll recommend more like this`)
+                    else if (feedbackType === "dislike") toast.success(`Disliked "${game.game.name}" — we'll recommend less like this`)
+                    else toast.success("Feedback removed")
+                  }}
                   hideBadge={true}
                   usePortraitCover={true}
                 />
