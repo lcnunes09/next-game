@@ -1,70 +1,119 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import { ThumbsUp, ThumbsDown, Save } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { useState, useEffect, useRef, useCallback } from "react"
+import { ThumbsUp, ThumbsDown, Check, Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { createReview, updateReview, getReviewForGame } from "@/lib/api"
-import type { UserReview } from "@/lib/api"
 
 interface ReviewFormProps {
   gameId: number
   gameName: string
-  onSuccess?: () => void
-  onCancel?: () => void
 }
 
-export function ReviewForm({ gameId, gameName, onSuccess, onCancel }: ReviewFormProps) {
+//: How long to wait after the user stops typing before saving — long
+// enough not to fire on every keystroke, short enough that "did it save?"
+// never becomes a real question.
+const AUTOSAVE_DELAY_MS = 1200
+
+type SaveState = "idle" | "saving" | "saved" | "error"
+
+export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
   const [reviewText, setReviewText] = useState("")
   const [wouldRecommend, setWouldRecommend] = useState<boolean | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [existingReview, setExistingReview] = useState<UserReview | null>(null)
   const [loadingExisting, setLoadingExisting] = useState(true)
+  const [saveState, setSaveState] = useState<SaveState>("idle")
+
+  // review_text is required by the API — would_recommend alone (typed
+  // before any text exists) has nothing to attach to yet, so it just sits
+  // in state until text is written; save() below is a no-op until then.
+  const hasExistingReviewRef = useRef(false)
+  const lastSavedRef = useRef<{ reviewText: string; wouldRecommend: boolean | null }>({
+    reviewText: "", wouldRecommend: null,
+  })
+  // Mirrors state for the unmount-flush effect, which must read the very
+  // latest values without re-running (and re-arming a fresh timer) on
+  // every keystroke the way including them in its own deps would.
+  const latestRef = useRef({ reviewText: "", wouldRecommend: null as boolean | null })
+  useEffect(() => {
+    latestRef.current = { reviewText, wouldRecommend }
+  }, [reviewText, wouldRecommend])
 
   useEffect(() => {
     async function loadExistingReview() {
       try {
         const review = await getReviewForGame(gameId)
-        setExistingReview(review)
         setReviewText(review.review_text)
         setWouldRecommend(review.would_recommend)
+        hasExistingReviewRef.current = true
+        lastSavedRef.current = { reviewText: review.review_text, wouldRecommend: review.would_recommend }
       } catch {
-        // No existing review, that's fine
+        // No existing review, that's fine — starts in create mode.
       } finally {
         setLoadingExisting(false)
       }
     }
-    
     loadExistingReview()
   }, [gameId])
 
-  async function handleSubmit() {
-    if (!reviewText.trim()) {
-      alert("Please write a review")
-      return
+  const save = useCallback(async (text: string, recommend: boolean | null) => {
+    if (!text.trim()) return
+    if (text === lastSavedRef.current.reviewText && recommend === lastSavedRef.current.wouldRecommend) return
+
+    setSaveState("saving")
+    const data = {
+      game_id: gameId,
+      review_text: text,
+      would_recommend: recommend === null ? undefined : recommend,
     }
-
-    setLoading(true)
     try {
-      const data = {
-        game_id: gameId,
-        review_text: reviewText,
-        would_recommend: wouldRecommend === null ? undefined : wouldRecommend,
-      }
-
-      if (existingReview) {
+      if (hasExistingReviewRef.current) {
         await updateReview(gameId, data)
       } else {
         await createReview(data)
+        hasExistingReviewRef.current = true
       }
-
-      if (onSuccess) onSuccess()
+      lastSavedRef.current = { reviewText: text, wouldRecommend: recommend }
+      setSaveState("saved")
     } catch (error) {
       console.error("Failed to save review:", error)
-      alert("Failed to save review. Please try again.")
-    } finally {
-      setLoading(false)
+      setSaveState("error")
     }
+  }, [gameId])
+
+  // Debounced auto-save while typing.
+  useEffect(() => {
+    if (loadingExisting) return
+    const timer = setTimeout(() => save(reviewText, wouldRecommend), AUTOSAVE_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [reviewText, wouldRecommend, loadingExisting, save])
+
+  // Flush any not-yet-debounced change when the form leaves the tree —
+  // closing the card (Radix unmounts DialogContent's children) or
+  // navigating away must not silently drop the last few keystrokes.
+  useEffect(() => {
+    return () => {
+      const { reviewText: text, wouldRecommend: recommend } = latestRef.current
+      if (!text.trim()) return
+      if (text === lastSavedRef.current.reviewText && recommend === lastSavedRef.current.wouldRecommend) return
+      const data = {
+        game_id: gameId,
+        review_text: text,
+        would_recommend: recommend === null ? undefined : recommend,
+      }
+      // Fire-and-forget — nothing left to show an error in once the form
+      // has left the tree, but the request (and its rejection, if the
+      // retry fails too) must still be handled, not left unhandled.
+      const flush = hasExistingReviewRef.current ? updateReview(gameId, data) : createReview(data)
+      flush.catch((error) => console.error("Failed to save review on close:", error))
+    }
+    // Runs once, on unmount only — deliberately not re-run per keystroke.
+  }, [gameId])
+
+  function handleWouldRecommend(value: boolean) {
+    setWouldRecommend(value)
+    // A toggle click is a discrete, deliberate action — save it right
+    // away rather than waiting out the typing debounce above.
+    save(reviewText, value)
   }
 
   if (loadingExisting) {
@@ -77,13 +126,30 @@ export function ReviewForm({ gameId, gameName, onSuccess, onCancel }: ReviewForm
 
   return (
     <div className="p-6 bg-bg-elevated border border-bg-border rounded-lg space-y-6">
-      <div>
-        <h3 className="text-lg font-semibold text-text-primary mb-1">
-          {existingReview ? "Edit" : "Write"} Review for {gameName}
-        </h3>
-        <p className="text-sm text-text-secondary">
-          Share your thoughts to help improve recommendations
-        </p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-lg font-semibold text-text-primary mb-1">
+            Review for {gameName}
+          </h3>
+          <p className="text-sm text-text-secondary">
+            Share your thoughts to help improve recommendations
+          </p>
+        </div>
+        <div className="flex items-center gap-1.5 pt-1 text-xs text-text-muted shrink-0" aria-live="polite">
+          {saveState === "saving" && (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Saving…
+            </>
+          )}
+          {saveState === "saved" && (
+            <>
+              <Check className="h-3.5 w-3.5 text-green-400" />
+              Saved
+            </>
+          )}
+          {saveState === "error" && <span className="text-red-400">Failed to save</span>}
+        </div>
       </div>
 
       {/* Would Recommend */}
@@ -94,7 +160,7 @@ export function ReviewForm({ gameId, gameName, onSuccess, onCancel }: ReviewForm
         <div className="flex gap-3">
           <button
             type="button"
-            onClick={() => setWouldRecommend(true)}
+            onClick={() => handleWouldRecommend(true)}
             className={cn(
               "flex items-center gap-2 px-4 py-2 rounded-lg border transition-all",
               wouldRecommend === true
@@ -107,7 +173,7 @@ export function ReviewForm({ gameId, gameName, onSuccess, onCancel }: ReviewForm
           </button>
           <button
             type="button"
-            onClick={() => setWouldRecommend(false)}
+            onClick={() => handleWouldRecommend(false)}
             className={cn(
               "flex items-center gap-2 px-4 py-2 rounded-lg border transition-all",
               wouldRecommend === false
@@ -136,27 +202,6 @@ export function ReviewForm({ gameId, gameName, onSuccess, onCancel }: ReviewForm
         <p className="text-xs text-text-muted">
           {reviewText.length}/2000 characters
         </p>
-      </div>
-
-      {/* Actions */}
-      <div className="flex items-center justify-end gap-3">
-        {onCancel && (
-          <Button
-            variant="ghost"
-            onClick={onCancel}
-            disabled={loading}
-          >
-            Cancel
-          </Button>
-        )}
-        <Button
-          onClick={handleSubmit}
-          disabled={loading || !reviewText.trim()}
-          className="gap-2 bg-purple-600 hover:bg-purple-700"
-        >
-          <Save className="h-4 w-4" />
-          {loading ? "Saving..." : existingReview ? "Update Review" : "Save Review"}
-        </Button>
       </div>
     </div>
   )

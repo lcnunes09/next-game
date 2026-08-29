@@ -1766,7 +1766,7 @@ describe("GameDetailModal", () => {
     it("does not show the review form", () => {
       renderModal(makeUserGame({ in_library: false, sources: [] }))
 
-      expect(screen.queryByText(/Write Review for/i)).not.toBeInTheDocument()
+      expect(screen.queryByText(/Review for/i)).not.toBeInTheDocument()
     })
 
     it("does not show the Played/achievements stat boxes", () => {
@@ -1817,7 +1817,7 @@ describe("GameDetailModal", () => {
       renderModal(makeUserGame())
 
       await waitFor(() => {
-        expect(screen.getByText(/Write Review for Dota 2/i)).toBeInTheDocument()
+        expect(screen.getByText(/Review for Dota 2/i)).toBeInTheDocument()
       })
     })
 
@@ -1833,7 +1833,7 @@ describe("GameDetailModal", () => {
       renderModal(makeUserGame())
 
       await waitFor(() => {
-        expect(screen.getByText(/Edit Review for Dota 2/i)).toBeInTheDocument()
+        expect(screen.getByText(/Review for Dota 2/i)).toBeInTheDocument()
       })
       expect(screen.getByDisplayValue("One of the best MOBAs out there.")).toBeInTheDocument()
     })

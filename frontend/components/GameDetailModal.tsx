@@ -1038,11 +1038,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
           {/* Review — owned games only, below the rating */}
           {inLibrary && game && (
             <div className="pt-4">
-              <ReviewForm
-                gameId={game.id}
-                gameName={game.name}
-                onSuccess={() => toast.success(`Review saved for "${game.name}"`)}
-              />
+              <ReviewForm gameId={game.id} gameName={game.name} />
             </div>
           )}
         </div>

@@ -1,10 +1,10 @@
-import { describe, it, expect, beforeAll, afterEach, afterAll } from "vitest"
-import { render, screen, waitFor } from "@testing-library/react"
+import { describe, it, expect, vi, beforeAll, afterEach, afterAll, beforeEach } from "vitest"
+import { render, screen, waitFor, cleanup } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { HttpResponse } from "msw"
 import { setupServer } from "msw/node"
 import { ReviewForm } from "@/components/ReviewForm"
-import { mswGet, mswPost } from "../../mocks/msw-handlers"
+import { mswGet, mswPost, mswPatch } from "../../mocks/msw-handlers"
 
 const GAME_ID = 570
 
@@ -15,8 +15,6 @@ afterEach(() => server.resetHandlers())
 afterAll(() => server.close())
 
 describe("ReviewForm", () => {
-  const user = userEvent.setup()
-
   it("renders form for new review", async () => {
     server.use(
       mswGet(`reviews/game/${GAME_ID}`, () => {
@@ -24,25 +22,51 @@ describe("ReviewForm", () => {
       })
     )
 
-    render(
-      <ReviewForm
-        gameId={GAME_ID}
-        gameName="Dota 2"
-      />
-    )
+    render(<ReviewForm gameId={GAME_ID} gameName="Dota 2" />)
 
     await waitFor(() => {
-      expect(screen.getByText("Write Review for Dota 2")).toBeInTheDocument()
+      expect(screen.getByText("Review for Dota 2")).toBeInTheDocument()
     })
   })
 
-  it("loads existing review and shows edit mode", async () => {
+  it("does not show a separate rating input — the star rating above already covers it", async () => {
+    server.use(
+      mswGet(`reviews/game/${GAME_ID}`, () => {
+        return new HttpResponse(null, { status: 404 })
+      })
+    )
+
+    render(<ReviewForm gameId={GAME_ID} gameName="Dota 2" />)
+
+    await waitFor(() => {
+      expect(screen.getByText("Review for Dota 2")).toBeInTheDocument()
+    })
+    expect(screen.queryByText("Rating (1-10)")).not.toBeInTheDocument()
+  })
+
+  it("does not show a Save button — saving is automatic", async () => {
+    server.use(
+      mswGet(`reviews/game/${GAME_ID}`, () => {
+        return new HttpResponse(null, { status: 404 })
+      })
+    )
+
+    render(<ReviewForm gameId={GAME_ID} gameName="Dota 2" />)
+
+    await waitFor(() => {
+      expect(screen.getByText("Review for Dota 2")).toBeInTheDocument()
+    })
+    expect(screen.queryByRole("button", { name: /save/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /cancel/i })).not.toBeInTheDocument()
+  })
+
+  it("loads an existing review and pre-fills it", async () => {
     const existingReview = {
       id: 1,
       user_id: 1,
       game_id: GAME_ID,
       review_text: "Great game!",
-      rating: 9,
+      rating: null,
       would_recommend: true,
       created_at: "2024-01-01T00:00:00Z",
       updated_at: "2024-01-01T00:00:00Z",
@@ -54,54 +78,24 @@ describe("ReviewForm", () => {
       })
     )
 
-    render(
-      <ReviewForm
-        gameId={GAME_ID}
-        gameName="Dota 2"
-      />
-    )
+    render(<ReviewForm gameId={GAME_ID} gameName="Dota 2" />)
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Review for Dota 2")).toBeInTheDocument()
+      expect(screen.getByDisplayValue("Great game!")).toBeInTheDocument()
     })
-
-    expect(screen.getByDisplayValue("Great game!")).toBeInTheDocument()
-  })
-
-  it("does not show a separate rating input — the star rating above already covers it", async () => {
-    server.use(
-      mswGet(`reviews/game/${GAME_ID}`, () => {
-        return new HttpResponse(null, { status: 404 })
-      })
-    )
-
-    render(
-      <ReviewForm
-        gameId={GAME_ID}
-        gameName="Dota 2"
-      />
-    )
-
-    await waitFor(() => {
-      expect(screen.getByText("Write Review for Dota 2")).toBeInTheDocument()
-    })
-
-    expect(screen.queryByText("Rating (1-10)")).not.toBeInTheDocument()
+    expect(screen.getByText("Yes").closest("button")).toHaveClass("border-green-500")
   })
 
   it("allows selecting would recommend", async () => {
     server.use(
       mswGet(`reviews/game/${GAME_ID}`, () => {
         return new HttpResponse(null, { status: 404 })
-      })
+      }),
+      mswPost("reviews", () => HttpResponse.json({ id: 1 })),
     )
+    const user = userEvent.setup()
 
-    render(
-      <ReviewForm
-        gameId={GAME_ID}
-        gameName="Dota 2"
-      />
-    )
+    render(<ReviewForm gameId={GAME_ID} gameName="Dota 2" />)
 
     await waitFor(() => {
       expect(screen.getByText("Would you recommend this game?")).toBeInTheDocument()
@@ -113,63 +107,123 @@ describe("ReviewForm", () => {
     expect(yesButton).toHaveClass("border-green-500")
   })
 
-  it("submits new review", async () => {
-    server.use(
-      mswGet(`reviews/game/${GAME_ID}`, () => {
-        return new HttpResponse(null, { status: 404 })
-      }),
-      mswPost(`reviews`, () => {
-        return HttpResponse.json({ id: 1, review_text: "Amazing game!", rating: 10 })
+  describe("auto-save", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+    })
+
+    afterEach(() => {
+      cleanup()
+      vi.useRealTimers()
+    })
+
+    it("saves automatically after the user stops typing, with no button click", async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      let capturedBody: unknown = null
+      server.use(
+        mswGet(`reviews/game/${GAME_ID}`, () => new HttpResponse(null, { status: 404 })),
+        mswPost("reviews", async ({ request }) => {
+          capturedBody = await request.json()
+          return HttpResponse.json({ id: 1 })
+        }),
+      )
+
+      render(<ReviewForm gameId={GAME_ID} gameName="Dota 2" />)
+      await waitFor(() => expect(screen.getByText("Review for Dota 2")).toBeInTheDocument())
+
+      const textarea = screen.getByPlaceholderText(/What did you think/)
+      await user.type(textarea, "Amazing game!")
+
+      expect(capturedBody).toBeNull() // not yet — still within the debounce window
+
+      await vi.advanceTimersByTimeAsync(1300)
+
+      await waitFor(() => {
+        expect(capturedBody).toMatchObject({ game_id: GAME_ID, review_text: "Amazing game!" })
       })
-    )
-
-    let successCalled = false
-
-    render(
-      <ReviewForm
-        gameId={GAME_ID}
-        gameName="Dota 2"
-        onSuccess={() => { successCalled = true }}
-      />
-    )
-
-    await waitFor(() => {
-      expect(screen.getByPlaceholderText(/What did you think/)).toBeInTheDocument()
+      expect(screen.getByText("Saved")).toBeInTheDocument()
     })
 
-    const textarea = screen.getByPlaceholderText(/What did you think/)
-    await user.type(textarea, "Amazing game!")
+    it("saves immediately on a would_recommend click when review text already exists, without waiting for the debounce", async () => {
+      let capturedBody: unknown = null
+      server.use(
+        mswGet(`reviews/game/${GAME_ID}`, () =>
+          HttpResponse.json({
+            id: 1, user_id: 1, game_id: GAME_ID, review_text: "Solid game.",
+            rating: null, would_recommend: null,
+            created_at: "2024-01-01T00:00:00Z", updated_at: "2024-01-01T00:00:00Z",
+          })
+        ),
+        mswPatch(`reviews/game/${GAME_ID}`, async ({ request }) => {
+          capturedBody = await request.json()
+          return HttpResponse.json({ id: 1 })
+        }),
+      )
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
 
-    const saveButton = screen.getByText("Save Review")
-    await user.click(saveButton)
+      render(<ReviewForm gameId={GAME_ID} gameName="Dota 2" />)
+      await waitFor(() => expect(screen.getByDisplayValue("Solid game.")).toBeInTheDocument())
 
-    await waitFor(() => {
-      expect(successCalled).toBe(true)
-    })
-  })
+      await user.click(screen.getByText("Yes").closest("button")!)
 
-  it("calls onCancel when cancel button is clicked", async () => {
-    server.use(
-      mswGet(`reviews/game/${GAME_ID}`, () => {
-        return new HttpResponse(null, { status: 404 })
+      await waitFor(() => {
+        expect(capturedBody).toMatchObject({ would_recommend: true })
       })
-    )
-
-    let cancelCalled = false
-
-    render(
-      <ReviewForm
-        gameId={GAME_ID}
-        gameName="Dota 2"
-        onCancel={() => { cancelCalled = true }}
-      />
-    )
-
-    await waitFor(() => {
-      expect(screen.getByText("Cancel")).toBeInTheDocument()
     })
 
-    await user.click(screen.getByText("Cancel"))
-    expect(cancelCalled).toBe(true)
+    it("flushes an unsaved change when the form unmounts (card closed) before the debounce fires", async () => {
+      let capturedBody: unknown = null
+      server.use(
+        mswGet(`reviews/game/${GAME_ID}`, () => new HttpResponse(null, { status: 404 })),
+        mswPost("reviews", async ({ request }) => {
+          capturedBody = await request.json()
+          return HttpResponse.json({ id: 1 })
+        }),
+      )
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+
+      const { unmount } = render(<ReviewForm gameId={GAME_ID} gameName="Dota 2" />)
+      await waitFor(() => expect(screen.getByText("Review for Dota 2")).toBeInTheDocument())
+
+      const textarea = screen.getByPlaceholderText(/What did you think/)
+      await user.type(textarea, "Great!")
+
+      // Close the card immediately — well within the debounce window.
+      unmount()
+
+      await waitFor(() => {
+        expect(capturedBody).toMatchObject({ game_id: GAME_ID, review_text: "Great!" })
+      })
+    })
+
+    it("shows an error state, and retries on unmount rather than silently dropping the change, when saving fails", async () => {
+      // A failed attempt never updates lastSavedRef (only a successful one
+      // does), so the flush-on-unmount effect still sees the change as
+      // unsaved and tries again when the card closes — verified explicitly
+      // here rather than left as an unasserted side effect.
+      let attempts = 0
+      server.use(
+        mswGet(`reviews/game/${GAME_ID}`, () => new HttpResponse(null, { status: 404 })),
+        mswPost("reviews", () => {
+          attempts += 1
+          return HttpResponse.json({ detail: "Server error" }, { status: 500 })
+        }),
+      )
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime, delay: null })
+
+      const { unmount } = render(<ReviewForm gameId={GAME_ID} gameName="Dota 2" />)
+      await waitFor(() => expect(screen.getByText("Review for Dota 2")).toBeInTheDocument())
+
+      await user.type(screen.getByPlaceholderText(/What did you think/), "Broken save test")
+      await vi.advanceTimersByTimeAsync(1300)
+
+      await waitFor(() => {
+        expect(screen.getByText("Failed to save")).toBeInTheDocument()
+      })
+      expect(attempts).toBe(1)
+
+      unmount()
+      await waitFor(() => expect(attempts).toBe(2))
+    })
   })
 })
