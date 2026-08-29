@@ -39,9 +39,22 @@ export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
   }, [reviewText, wouldRecommend])
 
   useEffect(() => {
+    // GameDetailModal is one persistent instance reused across different
+    // games (no `key` prop), so this component doesn't remount when the
+    // game changes — without resetting here, switching to a game with no
+    // review left the *previous* game's text on screen and its "has a
+    // review" flag set, sending an update (404) instead of a create.
+    let cancelled = false
+    setLoadingExisting(true)
+    setReviewText("")
+    setWouldRecommend(null)
+    hasExistingReviewRef.current = false
+    lastSavedRef.current = { reviewText: "", wouldRecommend: null }
+
     async function loadExistingReview() {
       try {
         const review = await getReviewForGame(gameId)
+        if (cancelled) return // a slower fetch for a game the user has since left
         setReviewText(review.review_text)
         setWouldRecommend(review.would_recommend)
         hasExistingReviewRef.current = true
@@ -49,10 +62,13 @@ export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
       } catch {
         // No existing review, that's fine — starts in create mode.
       } finally {
-        setLoadingExisting(false)
+        if (!cancelled) setLoadingExisting(false)
       }
     }
     loadExistingReview()
+    return () => {
+      cancelled = true
+    }
   }, [gameId])
 
   const save = useCallback(async (text: string, recommend: boolean | null) => {

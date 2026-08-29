@@ -1,13 +1,12 @@
 "use client"
 
 import Image from "next/image"
-import { useState, useEffect } from "react"
-import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play, Wrench } from "lucide-react"
+import { useState, useEffect, useRef } from "react"
+import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play, Wrench, Check, Loader2 } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { ReviewForm } from "@/components/ReviewForm"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { InfoTooltip } from "@/components/InfoTooltip"
 import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreColors } from "@/lib/utils"
@@ -62,6 +61,26 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const [submittingAddSource, setSubmittingAddSource] = useState(false)
   const [hoverRating, setHoverRating] = useState(0)
   const [, setShowRarityInfo] = useState(false)
+  const [fieldsSaveState, setFieldsSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle")
+
+  // Status/rating/favorite auto-save (see the debounced effect below) needs
+  // to know what's already persisted, so it can skip a no-op save and so
+  // the re-sync effect (switching games, or reopening) doesn't itself look
+  // like an unsaved local change. Mirrored into a second ref for the
+  // unmount-flush effect, which must read the latest values without being
+  // re-armed on every keystroke/click the way including them in its own
+  // deps would cause.
+  type TrackedFields = { status: GameStatus; statusLocked: boolean; rating: number; favorite: boolean }
+  const lastSavedFieldsRef = useRef<TrackedFields>({
+    status: userGame?.status ?? "backlog",
+    statusLocked: userGame?.status_locked ?? false,
+    rating: userGame?.personal_rating ?? 0,
+    favorite: userGame?.is_favorite ?? false,
+  })
+  const latestFieldsRef = useRef<TrackedFields>(lastSavedFieldsRef.current)
+  useEffect(() => {
+    latestFieldsRef.current = { status: localStatus, statusLocked, rating: localRating, favorite: localFavorite }
+  }, [localStatus, statusLocked, localRating, localFavorite])
 
   // Merges a partial game update into local state and, for a library game,
   // into the parent's list too. The second half is not optional: the
@@ -93,6 +112,16 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       setHoverRating(0)
       setShowRarityInfo(false)
       setGame(userGame.game)
+      // The values above are what's already persisted — without this, the
+      // auto-save effect would see them as "changed" relative to whatever
+      // the *previous* game's tracked fields were and fire a spurious save.
+      lastSavedFieldsRef.current = {
+        status: userGame.status,
+        statusLocked: userGame.status_locked,
+        rating: userGame.personal_rating ?? 0,
+        favorite: userGame.is_favorite,
+      }
+      setFieldsSaveState("idle")
     } else if (gameOnly && open) {
       setGame(gameOnly)
     }
@@ -157,6 +186,85 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, game?.id, game?.igdb_enriched_at, game?.hltb_enriched_at, game?.steam_tags])
+
+  // status/rating/favorite auto-save, batched into one PATCH — mirrors what
+  // the old manual Save button sent, just triggered by the change itself.
+  // A short debounce (not ReviewForm's 1200ms — these are discrete clicks,
+  // not typing) coalesces "adjust everything in one sitting" into a single
+  // request instead of one per field.
+  const AUTOSAVE_FIELDS_DELAY_MS = 500
+
+  async function saveFields(fields: TrackedFields) {
+    if (!userGame || !game) return
+    const { status, statusLocked: locked, rating, favorite } = fields
+    if (
+      status === lastSavedFieldsRef.current.status &&
+      locked === lastSavedFieldsRef.current.statusLocked &&
+      rating === lastSavedFieldsRef.current.rating &&
+      favorite === lastSavedFieldsRef.current.favorite
+    ) return
+
+    setFieldsSaveState("saving")
+    try {
+      const updated = await updateUserGame(game.id, {
+        status,
+        // Without this, a save always locked the status server-side — even
+        // right after "Reset to auto," which set statusLocked to false
+        // locally but never told the backend, so the next save silently
+        // re-locked it to the client's guessed status instead of resetting.
+        status_locked: locked,
+        // 0 means "deselected" in this UI's star picker — sent as an
+        // explicit null so the backend clears the rating, not `undefined`,
+        // which JSON.stringify would drop entirely and never reach it.
+        personal_rating: rating || null,
+        is_favorite: favorite,
+      })
+      lastSavedFieldsRef.current = fields
+      onUpdate?.(updated)
+      setFieldsSaveState("saved")
+    } catch {
+      toast.error("Failed to save changes")
+      setFieldsSaveState("error")
+    }
+  }
+
+  useEffect(() => {
+    // Skips the initial mount/re-sync — those values are already what's
+    // persisted (see lastSavedFieldsRef's reset in the re-sync effect).
+    const timer = setTimeout(() => {
+      saveFields({ status: localStatus, statusLocked, rating: localRating, favorite: localFavorite })
+    }, AUTOSAVE_FIELDS_DELAY_MS)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [localStatus, statusLocked, localRating, localFavorite])
+
+  // Flush a not-yet-debounced change when the modal closes (Radix unmounts
+  // DialogContent's children) — closing right after a click must not
+  // silently drop it.
+  useEffect(() => {
+    return () => {
+      const fields = latestFieldsRef.current
+      if (
+        fields.status === lastSavedFieldsRef.current.status &&
+        fields.statusLocked === lastSavedFieldsRef.current.statusLocked &&
+        fields.rating === lastSavedFieldsRef.current.rating &&
+        fields.favorite === lastSavedFieldsRef.current.favorite
+      ) return
+      if (!userGame || !game) return
+      updateUserGame(game.id, {
+        status: fields.status,
+        status_locked: fields.statusLocked,
+        personal_rating: fields.rating || null,
+        is_favorite: fields.favorite,
+      }).catch((error) => console.error("Failed to save changes on close:", error))
+    }
+    // Keyed on game.id, not []: this modal is one persistent instance
+    // reused across different games (no `key` prop at the call site), so
+    // switching games without ever closing the modal must flush the game
+    // being *left*, using that game's own id — not fire once against
+    // whatever game happened to be open when this effect was first set up.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [game?.id])
 
   if (!game) return null
 
@@ -298,34 +406,6 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     else setLocalStatus("playing")
   }
 
-  async function handleSave() {
-    // Identified by game.id, not steam_appid — Xbox/PlayStation games have
-    // no steam_appid at all and must not be blocked from saving.
-    if (!userGame || !game) return
-    setSaving(true)
-    try {
-      const updated = await updateUserGame(game.id, {
-        status: localStatus,
-        // Without this, Save always locked the status server-side — even
-        // right after "Reset to auto," which set statusLocked to false
-        // locally but never told the backend, so the next save silently
-        // re-locked it to the client's guessed status instead of resetting.
-        status_locked: statusLocked,
-        // 0 means "deselected" in this UI's star picker — sent as an
-        // explicit null so the backend clears the rating, not `undefined`,
-        // which JSON.stringify would drop entirely and never reach it.
-        personal_rating: localRating || null,
-        is_favorite: localFavorite,
-      })
-      onUpdate?.(updated)
-      onOpenChange(false)
-    } catch {
-      toast.error("Failed to save changes")
-    } finally {
-      setSaving(false)
-    }
-  }
-
   // Corrects whether one ownership record is digital or physical — the one
   // fact no sync provider can report on its own (see the backend
   // UserGameSource.format docstring). Per-source, not per-game: a title can
@@ -447,7 +527,6 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
         hidden: !userGame.hidden,
       })
       onUpdate?.(updated)
-      onOpenChange(false)
     } catch {
       toast.error(userGame.hidden ? "Failed to unhide game" : "Failed to hide game")
     } finally {
@@ -1028,9 +1107,21 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                 {userGame.hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
                 {userGame.hidden ? "Unhide" : "Hide"}
               </button>
-              <Button onClick={handleSave} disabled={saving} size="sm">
-                {saving ? "Saving…" : "Save"}
-              </Button>
+              <div className="flex items-center gap-1.5 text-xs text-text-muted" aria-live="polite">
+                {fieldsSaveState === "saving" && (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Saving…
+                  </>
+                )}
+                {fieldsSaveState === "saved" && (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-green-400" />
+                    Saved
+                  </>
+                )}
+                {fieldsSaveState === "error" && <span className="text-red-400">Failed to save</span>}
+              </div>
             </div>
             </div>
           )}
