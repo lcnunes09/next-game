@@ -1063,6 +1063,35 @@ class TestGenerateDiscoverRecommendations:
             recs = generate_discover_recommendations(user, db, n=20)
         assert recs == []
 
+    def test_dedupes_two_unowned_editions_of_the_same_game(self, db: Session):
+        """Two separate Game rows for the same underlying release (e.g. a
+        base game and its GOTY Edition, sharing igdb_version_parent) must
+        not both occupy a slot in one batch — get_discover_candidate_game_ids
+        only keeps a sibling of something *owned* out of the pool; nothing
+        else stopped two unowned siblings from both being candidates."""
+        user = make_user(db)
+        seed_game = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed_game, playtime_minutes=60)
+
+        base_edition = make_game(
+            db, steam_appid=None, igdb_id=3025, name="Shadow of Mordor",
+            genres=["Action"], igdb_rating=70.0,
+        )
+        goty_edition = make_game(
+            db, steam_appid=None, igdb_id=25773, name="Shadow of Mordor - GOTY",
+            genres=["Action"], igdb_rating=85.0, igdb_version_parent=3025,
+        )
+
+        with (
+            patch("recommender.hybrid.recommend_content", return_value=[(base_edition.id, 0.5), (goty_edition.id, 0.9)]),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})),
+            patch("recommender.hybrid._semantic_similarity_for", return_value=None),
+        ):
+            recs = generate_discover_recommendations(user, db, n=5)
+
+        assert len(recs) == 1
+        assert recs[0]["game_id"] == goty_edition.id  # the higher-scored one survives
+
     def test_includes_a_subscription_only_game_alongside_the_discover_pool(self, db: Session):
         """
         The actual union, not just the two resolver functions individually —

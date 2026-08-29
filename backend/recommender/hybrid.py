@@ -569,6 +569,35 @@ def _semantic_similarity_for(game: Game, user_taste_embedding) -> Optional[float
     return cosine_similarity_vectors(candidate_embedding, user_taste_embedding)
 
 
+def _dedupe_editions(scored: list[tuple], games_by_id: dict) -> list[tuple]:
+    """
+    Keep only the best-scored representative per "same underlying game"
+    family — two unowned editions of the same release (e.g. Shadow of
+    Mordor and its Game of the Year Edition) are separate Game rows and
+    can both score well independently, so without this both occupy a slot
+    in the same batch as if they were different games. The exclusion in
+    get_discover_candidate_game_ids only keeps a sibling of something
+    *owned* out of the pool in the first place — it does nothing once two
+    unowned siblings are both already candidates.
+
+    Assumes `scored` is already sorted descending by score, so the first
+    occurrence of a canonical id is the one worth keeping. Canonical id
+    mirrors the coalesce(igdb_version_parent, igdb_id) used for the owned-
+    edition exclusion, falling back further to the row's own id so a game
+    IGDB has no match for at all never collides with anything else.
+    """
+    seen_canonical_ids = set()
+    deduped = []
+    for entry in scored:
+        game = games_by_id[entry[0]]
+        canonical_id = game.igdb_version_parent or game.igdb_id or f"g{game.id}"
+        if canonical_id in seen_canonical_ids:
+            continue
+        seen_canonical_ids.add(canonical_id)
+        deduped.append(entry)
+    return deduped
+
+
 def blend_semantic_similarity(content_score: float, semantic_sim: Optional[float]) -> float:
     """
     TF-IDF (exact genre/theme/tag/mode overlap) and embedding similarity
@@ -766,6 +795,7 @@ def _generate_ranked_recommendations(
         ))
 
     scored.sort(key=lambda x: x[1], reverse=True)
+    scored = _dedupe_editions(scored, games_by_id)
 
     # λ = exploration_preference (0.0 = pure diversity, 1.0 = pure relevance).
     # Matches UserProfile.exploration_preference's own default — see there for why.
