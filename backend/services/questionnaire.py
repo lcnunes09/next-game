@@ -22,8 +22,8 @@ class QuestionnaireQuestion(BaseModel):
 QUESTIONNAIRE: List[QuestionnaireQuestion] = [
     QuestionnaireQuestion(
         id="q1_gameplay_preference",
-        text="What type of gameplay do you prefer?",
-        type="single_choice",
+        text="What type of gameplay do you prefer? (Select all that apply)",
+        type="multiple_choice",
         options=[
             "Story-driven and narrative-focused",
             "Competitive and skill-based",
@@ -123,7 +123,7 @@ QUESTIONNAIRE: List[QuestionnaireQuestion] = [
 
 class QuestionnaireResponse(BaseModel):
     """User's response to the questionnaire."""
-    q1_gameplay_preference: str
+    q1_gameplay_preference: List[str]
     q2_game_length: str
     q3_difficulty: str
     q4_multiplayer: str
@@ -132,7 +132,7 @@ class QuestionnaireResponse(BaseModel):
     q7_graphics_importance: int = Field(ge=1, le=5)
     q8_replayability: str
 
-    @field_validator("q5_genres", "q6_themes")
+    @field_validator("q1_gameplay_preference", "q5_genres", "q6_themes")
     @classmethod
     def validate_multiple_choice(cls, v):
         if not v or len(v) == 0:

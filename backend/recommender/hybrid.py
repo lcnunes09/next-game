@@ -1029,11 +1029,14 @@ def retrain_models(db: Session):
                         disliked_developers.add(fb.game.developer)
             
             feedback_genre_prefs = extract_feedback_genre_preferences(feedback_games_data)
-            
+
+            user_profile_row = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+            questionnaire_responses = user_profile_row.questionnaire_responses if user_profile_row else None
+
             user_profile_dict = {
                 "genre_prefs": genre_prefs,
                 "theme_prefs": theme_prefs,
-                "questionnaire_responses": None,
+                "questionnaire_responses": questionnaire_responses,
                 "feedback_genre_prefs": feedback_genre_prefs,
                 "liked_developers": liked_developers,
                 "disliked_developers": disliked_developers,

@@ -22,6 +22,7 @@ from schemas import (
     UserGameFeedbackRead,
 )
 from services.questionnaire import get_questionnaire, validate_questionnaire_responses
+from recommender.hybrid import build_user_profile_dict
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -31,6 +32,36 @@ logger = logging.getLogger(__name__)
 def get_questionnaire_definition():
     """Get the taste questionnaire definition."""
     return {"questions": get_questionnaire()}
+
+
+def _rank_taste_entries(prefs: dict[str, float], top: list[str]) -> list[dict]:
+    """All observed genres/themes ranked by inferred score, each flagged
+    `suggested` when it's both in the top-N and positively scored — a
+    frequent-but-abandoned genre must never get pre-checked just because
+    it's frequent."""
+    suggested_set = {name for name in top if prefs.get(name, 0) > 0}
+    return [
+        {"name": name, "score": score, "suggested": name in suggested_set}
+        for name, score in sorted(prefs.items(), key=lambda kv: kv[1], reverse=True)
+    ]
+
+
+@router.get("/taste-preview")
+def get_taste_preview(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+    """
+    Inferred genre/theme preferences from playtime/ratings/favorites, for
+    the onboarding questionnaire's confirm-not-reask step — playtime alone
+    can mislead (a heavily-played but never-favorited/rated game still
+    scores nonzero), so this is a starting point for the user to correct,
+    not a final answer.
+    """
+    user = get_or_create_user_for_session(db, steam_id)
+    profile = build_user_profile_dict(user, db)
+    return {
+        "genres": _rank_taste_entries(profile["genre_prefs"], profile["top_genres"]),
+        "themes": _rank_taste_entries(profile["theme_prefs"], profile["top_themes"]),
+        "has_play_history": profile["total_played_games"] > 0,
+    }
 
 
 @router.get("", response_model=UserProfileRead)

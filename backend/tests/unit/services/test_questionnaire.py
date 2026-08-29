@@ -31,7 +31,7 @@ class TestQuestionnaire:
 
     def test_valid_responses_pass_validation(self):
         valid_responses = {
-            "q1_gameplay_preference": "Story-driven and narrative-focused",
+            "q1_gameplay_preference": ["Story-driven and narrative-focused"],
             "q2_game_length": "Medium (5-20 hours) - A good weekend game",
             "q3_difficulty": "Normal - Balanced challenge",
             "q4_multiplayer": "Prefer single-player but open to co-op",
@@ -44,7 +44,7 @@ class TestQuestionnaire:
 
     def test_missing_required_field_fails(self):
         incomplete_responses = {
-            "q1_gameplay_preference": "Story-driven and narrative-focused",
+            "q1_gameplay_preference": ["Story-driven and narrative-focused"],
             # Missing other required fields
         }
         with pytest.raises(ValueError):
@@ -52,7 +52,7 @@ class TestQuestionnaire:
 
     def test_empty_multiple_choice_fails(self):
         responses = {
-            "q1_gameplay_preference": "Story-driven and narrative-focused",
+            "q1_gameplay_preference": ["Story-driven and narrative-focused"],
             "q2_game_length": "Medium (5-20 hours) - A good weekend game",
             "q3_difficulty": "Normal - Balanced challenge",
             "q4_multiplayer": "Prefer single-player but open to co-op",
@@ -64,9 +64,23 @@ class TestQuestionnaire:
         with pytest.raises(ValueError):
             validate_questionnaire_responses(responses)
 
+    def test_empty_gameplay_preference_fails(self):
+        responses = {
+            "q1_gameplay_preference": [],  # Empty list not allowed
+            "q2_game_length": "Medium (5-20 hours) - A good weekend game",
+            "q3_difficulty": "Normal - Balanced challenge",
+            "q4_multiplayer": "Prefer single-player but open to co-op",
+            "q5_genres": ["Action"],
+            "q6_themes": ["Fantasy"],
+            "q7_graphics_importance": 3,
+            "q8_replayability": "Sometimes, if I really loved it",
+        }
+        with pytest.raises(ValueError):
+            validate_questionnaire_responses(responses)
+
     def test_invalid_scale_value_fails(self):
         responses = {
-            "q1_gameplay_preference": "Story-driven and narrative-focused",
+            "q1_gameplay_preference": ["Story-driven and narrative-focused"],
             "q2_game_length": "Medium (5-20 hours) - A good weekend game",
             "q3_difficulty": "Normal - Balanced challenge",
             "q4_multiplayer": "Prefer single-player but open to co-op",
@@ -81,10 +95,11 @@ class TestQuestionnaire:
     def test_questionnaire_definition_structure(self):
         assert len(QUESTIONNAIRE) == 8
         
-        # Check first question
+        # Check first question — multiple_choice since the categories
+        # (story-driven, strategic, exploration...) aren't mutually exclusive
         q1 = QUESTIONNAIRE[0]
         assert q1.id == "q1_gameplay_preference"
-        assert q1.type == "single_choice"
+        assert q1.type == "multiple_choice"
         assert len(q1.options) == 5
         
         # Check multiple choice question

@@ -1,10 +1,11 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { X, ChevronRight, ChevronLeft, Sparkles, Star } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { getTastePreview, type TastePreview } from "@/lib/api"
 import type { UserGame } from "@/types"
 
 interface OnboardingModalProps {
@@ -36,12 +37,30 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
   const [selectedGames, setSelectedGames] = useState<number[]>([])
   const [tasteDescription, setTasteDescription] = useState("")
   const [loading, setLoading] = useState(true)
+  const [tastePreview, setTastePreview] = useState<TastePreview | null>(null)
+  const seededTasteRef = useRef(false)
 
   useEffect(() => {
     if (isOpen) {
+      seededTasteRef.current = false
       fetchQuestionnaire()
+      fetchTastePreview()
     }
   }, [isOpen])
+
+  // Pre-seed q5/q6 with inferred picks once both have loaded, so "confirm"
+  // doesn't require the user to re-answer what we already infer. Runs once
+  // per open — later user edits must not be clobbered by a re-run.
+  useEffect(() => {
+    if (seededTasteRef.current) return
+    if (questions.length === 0 || !tastePreview?.has_play_history) return
+    seededTasteRef.current = true
+    setResponses(prev => ({
+      ...prev,
+      q5_genres: tastePreview.genres.filter(g => g.suggested).map(g => g.name),
+      q6_themes: tastePreview.themes.filter(t => t.suggested).map(t => t.name),
+    }))
+  }, [questions, tastePreview])
 
   async function fetchQuestionnaire() {
     try {
@@ -52,6 +71,14 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
       console.error("Failed to fetch questionnaire:", error)
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function fetchTastePreview() {
+    try {
+      setTastePreview(await getTastePreview())
+    } catch (error) {
+      console.error("Failed to fetch taste preview:", error)
     }
   }
 
@@ -209,29 +236,44 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
                         </div>
                       )}
 
-                      {q.type === "multiple_choice" && (
-                        <div className="grid grid-cols-2 gap-2">
-                          {q.options?.map(option => {
-                            const currentResponse = responses[q.id]
-                            const selected = Array.isArray(currentResponse) && currentResponse.includes(option)
-                            return (
-                              <button
-                                key={option}
-                                type="button"
-                                onClick={() => toggleMultipleChoice(q.id, option)}
-                                className={cn(
-                                  "px-4 py-3 rounded-lg border transition-all text-sm",
-                                  selected
-                                    ? "border-purple-500 bg-purple-500/10 text-text-primary"
-                                    : "border-bg-border bg-bg-base hover:border-purple-500/50 text-text-secondary"
-                                )}
-                              >
-                                {option}
-                              </button>
-                            )
-                          })}
-                        </div>
-                      )}
+                      {q.type === "multiple_choice" && (() => {
+                        const isInferred = (q.id === "q5_genres" || q.id === "q6_themes") && tastePreview?.has_play_history
+                        const options = isInferred
+                          ? (q.id === "q5_genres" ? tastePreview!.genres : tastePreview!.themes).map(e => e.name)
+                          : q.options ?? []
+                        return (
+                          <div className="space-y-2">
+                            {isInferred && (
+                              <p className="text-xs text-text-muted">
+                                Based on what you&apos;ve played, we think you like these — playtime alone
+                                doesn&apos;t always mean you loved it, so uncheck anything that&apos;s off
+                                and add what&apos;s missing.
+                              </p>
+                            )}
+                            <div className="grid grid-cols-2 gap-2">
+                              {options.map(option => {
+                                const currentResponse = responses[q.id]
+                                const selected = Array.isArray(currentResponse) && currentResponse.includes(option)
+                                return (
+                                  <button
+                                    key={option}
+                                    type="button"
+                                    onClick={() => toggleMultipleChoice(q.id, option)}
+                                    className={cn(
+                                      "px-4 py-3 rounded-lg border transition-all text-sm",
+                                      selected
+                                        ? "border-purple-500 bg-purple-500/10 text-text-primary"
+                                        : "border-bg-border bg-bg-base hover:border-purple-500/50 text-text-secondary"
+                                    )}
+                                  >
+                                    {option}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )
+                      })()}
 
                       {q.type === "scale" && (
                         <div className="flex items-center gap-4">

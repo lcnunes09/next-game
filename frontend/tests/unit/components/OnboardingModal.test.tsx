@@ -74,9 +74,14 @@ const mockQuestionnaire = {
   ],
 }
 
+const emptyTastePreview = { genres: [], themes: [], has_play_history: false }
+
 const server = setupServer(
   mswGet("profile/questionnaire", () => {
     return HttpResponse.json(mockQuestionnaire)
+  }),
+  mswGet("profile/taste-preview", () => {
+    return HttpResponse.json(emptyTastePreview)
   })
 )
 
@@ -175,6 +180,54 @@ describe("OnboardingModal", () => {
 
     expect(action.closest("button")).toHaveClass("border-purple-500")
     expect(rpg.closest("button")).toHaveClass("border-purple-500")
+  })
+
+  it("pre-checks inferred genres and shows the confirm copy for q5_genres", async () => {
+    server.use(
+      mswGet("profile/questionnaire", () =>
+        HttpResponse.json({
+          questions: [
+            {
+              id: "q5_genres",
+              text: "Which genres do you enjoy?",
+              type: "multiple_choice",
+              options: ["Action", "RPG", "Strategy"],
+            },
+          ],
+        })
+      ),
+      mswGet("profile/taste-preview", () =>
+        HttpResponse.json({
+          genres: [
+            { name: "Role-playing (RPG)", score: 8.4, suggested: true },
+            { name: "Shooter", score: -1.2, suggested: false },
+          ],
+          themes: [],
+          has_play_history: true,
+        })
+      )
+    )
+
+    render(
+      <OnboardingModal
+        isOpen={true}
+        onClose={() => {}}
+        onComplete={() => {}}
+        userGames={mockUserGames}
+      />
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText(/Based on what you've played/)).toBeInTheDocument()
+    })
+
+    // Pre-checking happens in a separate effect (after both the questions
+    // and taste-preview fetches resolve), one render tick after the confirm
+    // copy itself appears — wait for the checked class, not just the copy.
+    await waitFor(() => {
+      expect(screen.getByText("Role-playing (RPG)").closest("button")).toHaveClass("border-purple-500")
+    })
+    expect(screen.getByText("Shooter").closest("button")).not.toHaveClass("border-purple-500")
   })
 
   it("calls onClose when skip button is clicked", async () => {

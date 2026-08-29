@@ -267,31 +267,45 @@ def calculate_questionnaire_match_score(
     
     score = 0.0
     total_checks = 0
-    
-    # Genre match
-    fav_genres = responses.get("favorite_genres", [])
+
+    # Genre match — real key is q5_genres (multi-select, real schema in
+    # services/questionnaire.py); values are IGDB vocabulary once sourced
+    # from the inferred-preference confirm step (see api/profile.py
+    # taste-preview), matching game_genres directly.
+    fav_genres = responses.get("q5_genres", [])
     if fav_genres and game_genres:
         genre_overlap = len(set(fav_genres) & set(game_genres))
         score += genre_overlap / len(fav_genres)
         total_checks += 1
-    
-    # Theme match
-    fav_themes = responses.get("favorite_themes", [])
+
+    # Theme match — real key is q6_themes
+    fav_themes = responses.get("q6_themes", [])
     if fav_themes and game_themes:
         theme_overlap = len(set(fav_themes) & set(game_themes))
         score += theme_overlap / len(fav_themes)
         total_checks += 1
-    
-    # Multiplayer preference
-    multiplayer_pref = responses.get("multiplayer", "")
+
+    # Multiplayer preference — real key is q4_multiplayer, a full-sentence
+    # single_choice value (see services/questionnaire.py), not "yes"/"no"/"both".
+    # "Prefer single-player but open to co-op" is treated as single-player-
+    # primary since that's the stated preference.
+    multiplayer_pref = responses.get("q4_multiplayer", "")
     if multiplayer_pref and game_modes:
-        if multiplayer_pref == "yes" and any("Multiplayer" in mode or "Co-op" in mode for mode in game_modes):
+        wants_multiplayer = multiplayer_pref in (
+            "Love them - mostly play multiplayer",
+            "Enjoy them - mix of single and multiplayer",
+        )
+        wants_singleplayer = multiplayer_pref in (
+            "Strictly single-player",
+            "Prefer single-player but open to co-op",
+        )
+        if wants_multiplayer and any("Multiplayer" in mode or "Co-op" in mode for mode in game_modes):
             score += 1.0
             total_checks += 1
-        elif multiplayer_pref == "no" and any("Single player" in mode for mode in game_modes):
+        elif wants_singleplayer and any("Single player" in mode for mode in game_modes):
             score += 1.0
             total_checks += 1
-        elif multiplayer_pref == "both":
+        elif multiplayer_pref == "No strong preference":
             score += 0.5
             total_checks += 1
     

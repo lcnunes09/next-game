@@ -623,6 +623,22 @@ export interface QuestionnaireQuestion {
 export const getQuestionnaire = (): Promise<{ questions: QuestionnaireQuestion[] }> =>
   apiFetch("/api/profile/questionnaire")
 
+export interface TastePreviewEntry {
+  name: string
+  score: number
+  /** Inferred from playtime/ratings/favorites — pre-check as a starting point, not a final answer. */
+  suggested: boolean
+}
+
+export interface TastePreview {
+  genres: TastePreviewEntry[]
+  themes: TastePreviewEntry[]
+  has_play_history: boolean
+}
+
+export const getTastePreview = (): Promise<TastePreview> =>
+  apiFetch("/api/profile/taste-preview")
+
 export const submitQuestionnaire = (responses: Record<string, string | number | string[]>): Promise<UserProfile> =>
   apiFetch(`/api/profile/questionnaire`, {
     method: "POST",
