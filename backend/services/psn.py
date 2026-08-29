@@ -74,14 +74,17 @@ class PSNTitle:
     #: one doesn't.
     image_url: Optional[str] = None
     #: Which specific console(s) this title's trophy data reports —
-    #: platforms.PS4/PS5/PS3/PS_VITA/PSPC, from PSNAWP's own title_platform
-    #: field. Real per-title evidence, not a guess: a cross-gen title with
-    #: one shared trophy list can legitimately carry both PS4 and PS5 at
-    #: once, so this can hold more than one value. When trophy data has
-    #: nothing recognized (an unmatched title, or a PlatformType this app
-    #: doesn't know about yet), fetch_library() falls back to title_stats'
-    #: own category field (see _console_from_category) — a second signal
-    #: that only distinguishes PS4/PS5, not the older consoles. Still empty
+    #: platforms.PS4/PS5/PS3/PS_VITA, from PSNAWP's own title_platform field
+    #: (documented there as "platforms this title belongs to" — a cross-gen
+    #: title with one shared trophy list can legitimately carry both PS4
+    #: and PS5 at once, so this can hold more than one value; see
+    #: _PSN_CONSOLE_MAP for why "PSPC" specifically is never included here,
+    #: even though PSNAWP reports it — that value describes the trophy
+    #: list, not confirmed account evidence). When trophy data has nothing
+    #: recognized (an unmatched title, or a PlatformType this app doesn't
+    #: know about yet), fetch_library() falls back to title_stats' own
+    #: category field (see _console_from_category) — a second signal that
+    #: only distinguishes PS4/PS5, not the older consoles. Still empty
     #: after both means the caller falls back to the generic
     #: platforms.PLAYSTATION bucket.
     consoles: frozenset[str] = field(default_factory=frozenset)
@@ -235,12 +238,22 @@ def fetch_library(npsso: str, limit: Optional[int] = None) -> dict:
 #: raising, so a future PSNAWP release adding a new console doesn't break
 #: sync — it just falls back to the generic PLAYSTATION bucket for that
 #: title until this map is updated.
+#:
+#: Deliberately excludes "PSPC": PSNAWP's own docstring defines
+#: title_platform as "platforms this title belongs to" — metadata about
+#: the trophy list itself, not confirmed evidence of which platform the
+#: account actually played on. Confirmed live and wrong: Ghost of Tsushima,
+#: Marvel's Spider-Man 2, and God of War Ragnarök all reported "PSPC"
+#: purely because Sony unifies the PS5 and PC versions under one shared
+#: trophy list — not because the account has ever touched the PC release.
+#: A PC copy can still be recorded manually (see GameDetailModal's "+ Add
+#: another copy"), which is real user-confirmed evidence; PSN sync just
+#: can't derive it from this field.
 _PSN_CONSOLE_MAP = {
     "PS5": platforms.PS5,
     "PS4": platforms.PS4,
     "PS3": platforms.PS3,
     "PSVITA": platforms.PS_VITA,
-    "PSPC": platforms.PSPC,
 }
 
 
