@@ -4,6 +4,7 @@ library based on similarity to their most-played (enjoyed) games.
 Also supports discover: recommend games outside the user's library (catalog pool).
 """
 import logging
+from typing import Optional
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, exists, func, or_
 from datetime import datetime, timezone
@@ -34,7 +35,7 @@ from recommender.features import (
     build_feature_vector,
 )
 from recommender.logistic_ranker import load_ranker_model, predict_scores
-from recommender.diversity import mmr_rerank, calculate_diversity_badge_multifactor
+from recommender.diversity import mmr_rerank, calculate_diversity_badge_multifactor, cosine_similarity_vectors
 from services.embeddings import embed_text
 from services.game_embeddings import get_game_embedding, embed_game_metadata
 
@@ -95,6 +96,35 @@ def get_active_ranking_config(db: Session) -> RankingWeights:
         learned=default_config.learned_weight,
         novelty=default_config.novelty_weight,
     )
+
+
+# A wishlisted game the user hasn't played yet is real, explicit positive
+# signal ("I want this") — weaker than confirmed enjoyment (no playtime/
+# rating/favorite behind it), so a modest fixed score, not scaled like
+# calculate_implicit_score's [-5, 15] range.
+WISHLIST_IMPLICIT_SCORE = 3.0
+
+
+def _wishlist_pseudo_games(user: User, db: Session, played_game_ids: set[int]) -> list[dict]:
+    """
+    Wishlisted-but-unplayed games, shaped like `played_games` entries so
+    they blend into extract_user_genre_preferences/theme_preferences
+    alongside real play data — never into played_games itself, and never
+    into genre_playcounts/playtimes/themes_played (those drive diversity
+    novelty scoring and must stay play-history-only). A game already
+    counted via real playtime is skipped here so it isn't weighted twice.
+    """
+    rows = (
+        db.query(UserWishlist)
+        .options(joinedload(UserWishlist.game))
+        .filter(UserWishlist.user_id == user.id)
+        .all()
+    )
+    return [
+        {"genres": w.game.genres or [], "themes": w.game.themes or [], "implicit_score": WISHLIST_IMPLICIT_SCORE}
+        for w in rows
+        if w.game and w.game_id not in played_game_ids
+    ]
 
 
 def build_user_profile_dict(user: User, db: Session) -> dict:
@@ -161,9 +191,12 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
         for theme in (ug.game.themes or []):
             themes_played.add(theme)
     
-    # Extract preferences
-    genre_prefs = extract_user_genre_preferences(played_games)
-    theme_prefs = extract_user_theme_preferences(played_games)
+    # Extract preferences — wishlist entries blend in here only, not into
+    # played_games or the playcounts/playtimes/themes_played tracked above.
+    played_game_ids = {ug.game_id for ug in played_games_rows}
+    wishlist_games = _wishlist_pseudo_games(user, db, played_game_ids)
+    genre_prefs = extract_user_genre_preferences(played_games + wishlist_games)
+    theme_prefs = extract_user_theme_preferences(played_games + wishlist_games)
     
     # Extract top genres as a list (sorted by weight, take top 10)
     top_genres = sorted(genre_prefs.items(), key=lambda x: x[1], reverse=True)[:10]
@@ -497,14 +530,20 @@ def _hybrid_score(
     )
 
 
-def _diversity_badge_for(game: Game, user_taste_embedding, user_profile_dict: dict):
-    """Multi-factor diversity badge for one candidate. Returns (badge, score)."""
+def _candidate_embedding_for(game: Game):
+    """A game's metadata embedding — the stored one if enriched (the
+    embed-game-metadata-hourly task backfills these), else computed on the
+    fly and not saved, to avoid transaction issues during generation."""
     candidate_embedding = get_game_embedding(game)
     if candidate_embedding is None:
-        # Embed on the fly — don't save, to avoid transaction issues during generation
         candidate_embedding = embed_game_metadata(game)
+    return candidate_embedding
+
+
+def _diversity_badge_for(game: Game, user_taste_embedding, user_profile_dict: dict):
+    """Multi-factor diversity badge for one candidate. Returns (badge, score)."""
     return calculate_diversity_badge_multifactor(
-        candidate_embedding=candidate_embedding,
+        candidate_embedding=_candidate_embedding_for(game),
         user_taste_embedding=user_taste_embedding,
         candidate_genres=game.genres or [],
         candidate_themes=game.themes or [],
@@ -514,6 +553,36 @@ def _diversity_badge_for(game: Game, user_taste_embedding, user_profile_dict: di
         total_played_games=user_profile_dict.get("total_played_games", 0),
         total_playtime=user_profile_dict.get("total_playtime", 0.0),
     )
+
+
+def _semantic_similarity_for(game: Game, user_taste_embedding) -> Optional[float]:
+    """Cosine similarity between a candidate's metadata embedding and the
+    user's taste embedding, or None when either is unavailable (a brand-new
+    user with no taste embedding yet, or a candidate with too little
+    metadata to embed at all — calculate_diversity_badge_multifactor's own
+    "Insufficient data" case)."""
+    if user_taste_embedding is None:
+        return None
+    candidate_embedding = _candidate_embedding_for(game)
+    if candidate_embedding is None:
+        return None
+    return cosine_similarity_vectors(candidate_embedding, user_taste_embedding)
+
+
+def blend_semantic_similarity(content_score: float, semantic_sim: Optional[float]) -> float:
+    """
+    TF-IDF (exact genre/theme/tag/mode overlap) and embedding similarity
+    (meaning-level closeness TF-IDF's bag-of-words can miss — two games
+    that "feel" similar without sharing exact tag words) are two views of
+    the same "how content-similar is this" question, so this blends them
+    rather than adding a whole new axis to _hybrid_score/RankingConfig.
+    A 70/30 split keeps the newer, less-proven signal from dominating the
+    established one; content_score passes through unchanged when no
+    semantic score is available.
+    """
+    if semantic_sim is None:
+        return content_score
+    return 0.7 * content_score + 0.3 * semantic_sim
 
 
 def _result_row(
@@ -668,6 +737,7 @@ def _generate_ranked_recommendations(
     ranker_model, feature_names, _ = load_ranker_model(str(RANKER_MODEL_PATH))
     using_learned_ranker = ranker_model is not None
     user_profile_dict = build_user_profile_dict(user, db)
+    user_taste_embedding = user_profile_dict.get("taste_embedding")
 
     candidate_games = db.query(Game).filter(Game.id.in_(list(content_scores))).all()
     games_by_id = {game.id: game for game in candidate_games}
@@ -681,6 +751,9 @@ def _generate_ranked_recommendations(
     scored = []
     for game in candidate_games:
         content_score = content_scores.get(game.id, 0.0)
+        content_score = blend_semantic_similarity(
+            content_score, _semantic_similarity_for(game, user_taste_embedding)
+        )
         learned_score = learned_scores.get(game.id, content_score)  # Fallback to content
         novelty_score = 1.0 - (game.popularity_score or 0.5)  # Less popular = more novel
         hybrid_score = _hybrid_score(weights, using_learned_ranker, content_score, learned_score, novelty_score)
@@ -724,7 +797,6 @@ def _generate_ranked_recommendations(
         score_key="score",
     )
 
-    user_taste_embedding = user_profile_dict.get("taste_embedding")
     logger.info(
         "Generating semantic diversity badges (%s) for user %s: λ=%.2f, has_taste_embedding=%s",
         context,
@@ -938,6 +1010,9 @@ def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) 
     results: list[dict] = []
     for game in candidate_games:
         content_score = content_scores.get(game.id, 0.0)
+        content_score = blend_semantic_similarity(
+            content_score, _semantic_similarity_for(game, user_taste_embedding)
+        )
         learned_score = learned_scores.get(game.id, content_score)
         novelty_score = 1.0 - (game.popularity_score or 0.5)
         diversity_badge, diversity_score = _diversity_badge_for(
@@ -1012,22 +1087,38 @@ def retrain_models(db: Session):
         try:
             # Build user profile
             played_games_data = []
+            played_game_ids: set[int] = set()
             user_games = db.query(UserGame).filter(UserGame.user_id == user.id).all()
-            
+
             for ug in user_games:
                 if ug.playtime_minutes < 30:
                     continue
                 game = ug.game
                 if not game:
                     continue
+                played_game_ids.add(ug.game_id)
+                # Real implicit_score, not just playtime_minutes — this key
+                # is what extract_user_genre_preferences/theme_preferences
+                # actually read (`game.get("implicit_score", 0)`); passing
+                # playtime_minutes here made every genre/theme preference
+                # train on a flat 0.0, silently zeroing the learned ranker's
+                # genre_match/theme_match features for every user.
+                implicit_score = calculate_implicit_score(
+                    playtime_minutes=ug.playtime_minutes,
+                    is_favorite=ug.is_favorite,
+                    personal_rating=ug.personal_rating,
+                    status=ug.status,
+                    achievement_progress=ug.achievement_score or 0.0,
+                )
                 played_games_data.append({
                     "genres": game.genres or [],
                     "themes": game.themes or [],
-                    "playtime_minutes": ug.playtime_minutes,
+                    "implicit_score": implicit_score,
                 })
-            
-            genre_prefs = extract_user_genre_preferences(played_games_data)
-            theme_prefs = extract_user_theme_preferences(played_games_data)
+
+            wishlist_games_data = _wishlist_pseudo_games(user, db, played_game_ids)
+            genre_prefs = extract_user_genre_preferences(played_games_data + wishlist_games_data)
+            theme_prefs = extract_user_theme_preferences(played_games_data + wishlist_games_data)
             
             # Get feedback data (Phase 0A-v2)
             from models import RecommendationFeedback

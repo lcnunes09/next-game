@@ -26,13 +26,90 @@ from recommender.hybrid import (
     save_recommendations,
     retrain_models,
     score_wishlist_discover_games,
+    build_user_profile_dict,
+    blend_semantic_similarity,
     _repeat_delivery_penalties,
+    _wishlist_pseudo_games,
     _ROTATION_PENALTY_PER_REPEAT,
     _ROTATION_PENALTY_CAP,
+    WISHLIST_IMPLICIT_SCORE,
     MIN_PLAYTIME_SEED,
     HIGH_RATING_THRESHOLD,
     CONTINUE_PLAYING_MIN_STALENESS_DAYS,
 )
+
+
+class TestWishlistPseudoGames:
+    """Wishlisted-but-unplayed games blend into genre_prefs/theme_prefs as
+    a modest positive signal — never into played_games itself, and never
+    into the playcounts/playtimes/themes_played that drive diversity
+    novelty scoring (a wanted game isn't a played one)."""
+
+    def test_an_unplayed_wishlisted_game_contributes_its_genres(self, db: Session):
+        from models import UserWishlist
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, genres=["Puzzle"], themes=["Relaxing"])
+        db.add(UserWishlist(user_id=user.id, game_id=game.id))
+        db.commit()
+
+        pseudo = _wishlist_pseudo_games(user, db, played_game_ids=set())
+        assert len(pseudo) == 1
+        assert pseudo[0]["genres"] == ["Puzzle"]
+        assert pseudo[0]["implicit_score"] == WISHLIST_IMPLICIT_SCORE
+
+    def test_a_wishlisted_and_already_played_game_is_skipped(self, db: Session):
+        """Its real implicit_score (from calculate_implicit_score) already
+        counts via played_games — adding it again here would double-weight
+        that one game's genres relative to every other played game."""
+        from models import UserWishlist
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, genres=["Puzzle"])
+        make_user_game(db, user, game, playtime_minutes=600)
+        db.add(UserWishlist(user_id=user.id, game_id=game.id))
+        db.commit()
+
+        pseudo = _wishlist_pseudo_games(user, db, played_game_ids={game.id})
+        assert pseudo == []
+
+    def test_build_user_profile_dict_reflects_wishlist_genres_with_no_play_history(self, db: Session):
+        from models import UserWishlist
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, genres=["Puzzle"], themes=["Relaxing"])
+        db.add(UserWishlist(user_id=user.id, game_id=game.id))
+        db.commit()
+
+        profile = build_user_profile_dict(user, db)
+        assert profile["genre_prefs"]["Puzzle"] == WISHLIST_IMPLICIT_SCORE
+        assert profile["theme_prefs"]["Relaxing"] == WISHLIST_IMPLICIT_SCORE
+
+    def test_build_user_profile_dict_playcounts_and_playtime_ignore_wishlist(self, db: Session):
+        """The exact fields diversity-novelty scoring reads must stay
+        play-history-only, unaffected by a wishlist entry with no playtime."""
+        from models import UserWishlist
+
+        user = make_user(db)
+        played = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, played, playtime_minutes=120)
+        wished = make_game(db, steam_appid=2, genres=["Puzzle"], themes=["Relaxing"])
+        db.add(UserWishlist(user_id=user.id, game_id=wished.id))
+        db.commit()
+
+        profile = build_user_profile_dict(user, db)
+        assert profile["total_played_games"] == 1
+        assert "Puzzle" not in profile["genre_playcounts"]
+        assert "Relaxing" not in profile["themes_played"]
+        assert profile["total_playtime"] == 2.0  # 120 min, wishlist contributes 0
+
+
+class TestBlendSemanticSimilarity:
+    def test_none_passes_content_score_through_unchanged(self):
+        assert blend_semantic_similarity(0.42, None) == 0.42
+
+    def test_blends_at_the_documented_70_30_split(self):
+        assert blend_semantic_similarity(0.5, 0.9) == pytest.approx(0.7 * 0.5 + 0.3 * 0.9)
 
 
 class TestGetSeedGameIds:
@@ -201,9 +278,13 @@ class TestGenerateRecommendations:
         # trained learned ranker — explicit, not just "whatever happens to be
         # on disk," since a real dev-container run can leave a real model
         # file behind and change this test's expected fallback score).
+        # Also neutralize semantic blending — this test is about the IGDB
+        # fallback score, not real embedding-model output, which would make
+        # the expected score depend on the actual installed model.
         with (
             patch("recommender.hybrid.recommend_content", return_value=[]),
             patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})),
+            patch("recommender.hybrid._semantic_similarity_for", return_value=None),
         ):
             results = generate_recommendations(user, db)
 
@@ -610,6 +691,31 @@ class TestRetrainModels:
         ):
             retrain_models(db)
 
+    def test_played_games_data_carries_a_real_implicit_score(self, db: Session):
+        """Regression: this loop used to build played_games_data with a
+        "playtime_minutes" key, but extract_user_genre_preferences reads
+        "implicit_score" (`game.get("implicit_score", 0)`) — every genre
+        the learned ranker trained on landed at a flat 0.0, regardless of
+        how much a game was actually played/favorited/rated."""
+        from unittest.mock import patch, MagicMock
+        from recommender.features import extract_user_genre_preferences as real_extract
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, genres=["RPG"])
+        make_user_game(db, user, game, playtime_minutes=600, is_favorite=True, personal_rating=9, status="played")
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch("recommender.hybrid.extract_user_genre_preferences", wraps=real_extract) as mock_extract,
+        ):
+            retrain_models(db)
+
+        played_games_data = mock_extract.call_args[0][0]
+        rpg_entries = [g for g in played_games_data if "RPG" in g["genres"]]
+        assert rpg_entries
+        assert rpg_entries[0]["implicit_score"] > 0
+
 
 class TestColdStartWeakNegatives:
     """
@@ -941,6 +1047,7 @@ class TestGenerateDiscoverRecommendations:
         with (
             patch("recommender.hybrid.recommend_content", return_value=[(catalog_game.id, 0.9)]),
             patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})),
+            patch("recommender.hybrid._semantic_similarity_for", return_value=None),
         ):
             recs = generate_discover_recommendations(user, db, n=5)
         assert len(recs) == 1
@@ -1001,7 +1108,8 @@ class TestScoreWishlistDiscoverGames:
         )
         with patch("recommender.hybrid.load_content_model", return_value=(None, None, None)):
             with patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})):
-                out = score_wishlist_discover_games(user, db, [catalog_game.id])
+                with patch("recommender.hybrid._semantic_similarity_for", return_value=None):
+                    out = score_wishlist_discover_games(user, db, [catalog_game.id])
         assert len(out) == 1
         assert out[0]["game_id"] == catalog_game.id
         assert out[0]["name"] == "Wishlist Me"
