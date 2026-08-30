@@ -30,10 +30,27 @@ MIN_CONFIDENCE = 0.82
 _SERIES_TOKEN = re.compile(r"^(?:\d+|[ivxlcdm]+)$")
 
 #: Edition and platform noise that says nothing about which game this is.
+#:
+#: "remastered"/"remaster" are deliberately NOT here, unlike the edition
+#: words below — those really are just a cosmetic SKU label IGDB folds into
+#: one entry either way, so stripping them (plus the whole-word-prefix bonus
+#: in similarity() below) is enough to match "Foo Ultimate Edition" to
+#: IGDB's plain "Foo". A remaster is different often enough to matter: IGDB
+#: sometimes catalogs it as its own distinct entry (confirmed live —
+#: "Mystic Pillars: Remastered", igdb id 291150, is a separate entry from
+#: base "Mystic Pillars", id 127589, linked only via parent_game). Stripping
+#: "remastered" made both the query and that exact-named candidate collapse
+#: to the identical normalised string "mystic pillars" — the same as the
+#: base game's own name — so similarity() short-circuited to an EXACT tie
+#: between the two, and best_match() silently picked whichever IGDB
+#: happened to list first. A title that legitimately has no dedicated
+#: remaster entry on IGDB still matches fine via the prefix-bonus rule
+#: without needing this stripped — confirmed against three real owned
+#: "... Remastered" titles that were already correctly matched.
 _NOISE = (
     "ultimate edition", "premium edition", "deluxe edition", "definitive edition",
     "complete edition", "standard edition", "game of the year edition", "goty edition",
-    "anniversary edition", "enhanced edition", "remastered", "remaster",
+    "anniversary edition", "enhanced edition",
     "for windows", "windows edition", "win10", "pc edition", "console edition",
     "digital edition", "gold edition", "legendary edition",
     # PSN lists a game's trophy list as its own catalog entry under a

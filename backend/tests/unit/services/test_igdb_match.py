@@ -84,6 +84,36 @@ def test_an_edition_suffix_still_matches():
     assert score >= MIN_CONFIDENCE
 
 
+def test_a_remaster_prefers_its_own_dedicated_igdb_entry_over_the_base_game():
+    """
+    IGDB sometimes catalogs a remaster as its own distinct entry rather than
+    folding it into the base game's — confirmed live: "Mystic Pillars:
+    Remastered" (igdb id 291150) is separate from base "Mystic Pillars" (id
+    127589), linked only via parent_game. Stripping "remastered" as noise
+    (as the other edition words below still are) made both the query and
+    the exact-named remaster candidate collapse to the identical normalised
+    string as the base game's own name, so similarity() short-circuited to
+    an EXACT tie and best_match() picked whichever candidate IGDB happened
+    to list first — the base game, silently the wrong one.
+    """
+    candidates = [_candidate("Mystic Pillars"), _candidate("Mystic Pillars: Remastered")]
+    match, score, method = best_match("Mystic Pillars - Remastered", candidates)
+    assert match is not None
+    assert match["name"] == "Mystic Pillars: Remastered"
+    assert score == EXACT
+
+
+def test_a_remaster_with_no_dedicated_igdb_entry_still_matches_the_base_game():
+    """The common case — IGDB folds a remaster into one entry with the base
+    game — must still work via the whole-word-prefix bonus, without needing
+    "remastered" stripped as noise."""
+    match, score, method = best_match(
+        "Assassin's Creed III Remastered", [_candidate("Assassin's Creed III")]
+    )
+    assert match is not None
+    assert score >= MIN_CONFIDENCE
+
+
 def test_an_arabic_and_roman_numeral_entry_are_the_same_game():
     """A platform catalog spells the series number differently than IGDB's
     canonical title — "Assassin's Creed 2" locally, "Assassin's Creed II" on
