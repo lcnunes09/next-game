@@ -373,12 +373,22 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     if (recheckingIgdb) return
     const gameId = game.id
     const gameName = game.name
+    const previousIgdbId = game.igdb_id
     setRecheckingIgdb(true)
     try {
       const result = await recheckIgdb(gameId)
       applyGameUpdate(gameId, result.game)
       if (result.status === "matched") {
-        toast.success(`Refreshed IGDB match for "${gameName}"`)
+        const sameEntry = result.game.igdb_id === previousIgdbId
+        const stillNoRating = result.game.igdb_rating == null && result.game.igdb_aggregated_rating == null
+        if (sameEntry && stillNoRating) {
+          // A genuinely unrated title on IGDB is a common, correct outcome,
+          // not a failure to fix — "Refreshed" here would claim a fix that
+          // didn't happen, since nothing about the match actually changed.
+          toast(`"${gameName}" is still matched the same way on IGDB — it just has no rating there.`)
+        } else {
+          toast.success(`Refreshed IGDB match for "${gameName}"`)
+        }
       } else if (result.status === "no_match") {
         toast(`No confident IGDB match for "${gameName}"`)
       } else if (result.status === "rate_limited") {
