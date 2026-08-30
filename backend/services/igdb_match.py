@@ -46,6 +46,12 @@ _NOISE = (
     # of them one of these markers rather than an actually-obscure game.
     "cross-gen bundle", "cross-gen edition", "digital version",
     "game preview", "windows version", "windows",
+    # Same failure mode, confirmed live: "Assassin's Creed Freedom Cry -
+    # Standalone" (the DLC sold on its own, as opposed to bundled with the
+    # base game) returned zero IGDB search candidates with the word present,
+    # one without it — "standalone" is a store-listing distinction, not
+    # part of the game's actual name.
+    "standalone",
 )
 
 #: A single platform name, matched as its own word so "pc" never eats part of

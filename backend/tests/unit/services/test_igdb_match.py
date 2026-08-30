@@ -213,6 +213,17 @@ def test_bare_windows_is_stripped_as_platform_noise():
     assert search_term("Cooking Simulator Windows") == "Cooking Simulator"
 
 
+def test_standalone_suffix_is_stripped_as_store_listing_noise():
+    """
+    Confirmed live: "Assassin's Creed Freedom Cry - Standalone" (the DLC sold
+    on its own) returned zero IGDB search candidates with the word present,
+    one without it — same zero-results failure mode as the other noise
+    phrases above, not a fuzzy-matching problem.
+    """
+    assert search_term("Assassin's Creed Freedom Cry - Standalone") == "Assassin's Creed Freedom Cry -"
+    assert normalise("Assassin's Creed Freedom Cry - Standalone") == normalise("Assassin's Creed: Freedom Cry")
+
+
 def test_a_title_stripped_down_to_nothing_falls_back_to_the_original():
     """Defensive, mirroring the platform-suffix fallback above: a query that
     strips to empty is worse than the un-stripped original, never better."""
