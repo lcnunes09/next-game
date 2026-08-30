@@ -27,7 +27,7 @@ import {
 import { Progress } from "@/components/ui/progress"
 import { Button } from "@/components/ui/button"
 import { getDiscoverExplanation, giveFeedback, addToWishlist, removeFromWishlist, setWishlistPlatform } from "@/lib/api"
-import { cn, formatHltb, scoreToPercent, genreColors } from "@/lib/utils"
+import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating } from "@/lib/utils"
 import { ADDABLE_PLATFORM_CONFIG } from "@/lib/platforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import type { DiscoverItem as DiscoverItemType } from "@/types"
@@ -74,6 +74,7 @@ export function DiscoverCard({
   const headerImage = item.header_image ?? game?.header_image
   const steamAppid = item.steam_appid ?? game?.steam_appid ?? null
   const igdbId = game?.igdb_id ?? null
+  const igdbRating = displayIgdbRating(game)
   const subscriptionBadges = dedupedSubscriptionBadges(item.subscription_sources)
   
   // Like / dislike / wishlist — shared with RecommendationCard
@@ -357,7 +358,7 @@ export function DiscoverCard({
           )}
 
           {/* HLTB + IGDB row */}
-          {((game?.hltb_main ?? game?.hltb_extra ?? game?.hltb_completionist) != null || game?.igdb_rating != null) && (
+          {((game?.hltb_main ?? game?.hltb_extra ?? game?.hltb_completionist) != null || igdbRating != null) && (
             <div className="flex items-center gap-3 text-xs flex-wrap">
               {game?.hltb_main != null && game.hltb_main > 0 && (
                 <span className="flex items-center gap-1 text-text-muted" title="Main story (HowLongToBeat)">
@@ -380,13 +381,20 @@ export function DiscoverCard({
                   <span>{formatHltb(game.hltb_completionist)}</span>
                 </span>
               )}
-              {game?.igdb_rating != null && (
+              {igdbRating != null && (
                 <span className="flex items-center gap-1 text-text-muted ml-auto">
                   <Star className="h-3 w-3 text-yellow-500/70" />
-                  <span>{Math.round(game.igdb_rating)}</span>
+                  <span>{Math.round(igdbRating.value)}</span>
                   <InfoTooltip>
-                    <p className="font-medium text-text-primary mb-1">IGDB Community Score</p>
-                    <p>Score out of 100 from IGDB (Internet Game Database), based on community ratings. 70+ is generally well-received; 85+ is considered excellent.</p>
+                    <p className="font-medium text-text-primary mb-1">
+                      {igdbRating.isCritic ? "IGDB Critic Score" : "IGDB Community Score"}
+                    </p>
+                    <p>
+                      {igdbRating.isCritic
+                        ? "Score out of 100 from IGDB (Internet Game Database), aggregated from external critic reviews — this title doesn't have enough IGDB user votes yet for a community score."
+                        : "Score out of 100 from IGDB (Internet Game Database), based on community ratings."}{" "}
+                      70+ is generally well-received; 85+ is considered excellent.
+                    </p>
                   </InfoTooltip>
                 </span>
               )}

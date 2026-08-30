@@ -84,6 +84,25 @@ def test_an_edition_suffix_still_matches():
     assert score >= MIN_CONFIDENCE
 
 
+def test_an_arabic_and_roman_numeral_entry_are_the_same_game():
+    """A platform catalog spells the series number differently than IGDB's
+    canonical title — "Assassin's Creed 2" locally, "Assassin's Creed II" on
+    IGDB — and that must not be treated as a different entry in the series."""
+    assert similarity("Assassin's Creed 2", "Assassin's Creed II") >= MIN_CONFIDENCE
+    assert similarity("Final Fantasy 7", "Final Fantasy VII") >= MIN_CONFIDENCE
+    match, score, method = best_match("Assassin's Creed 2", [_candidate("Assassin's Creed II")])
+    assert match is not None
+    assert score >= MIN_CONFIDENCE
+
+
+def test_numeral_equivalence_does_not_defeat_the_series_disambiguation():
+    """The roman/arabic equivalence must compare *values*, not just accept
+    any numeral pairing — a real difference in series number still
+    disqualifies the match even when one side spells it in roman numerals."""
+    assert similarity("Final Fantasy 7", "Final Fantasy XV") < MIN_CONFIDENCE
+    assert similarity("Assassin's Creed 2", "Assassin's Creed III") < MIN_CONFIDENCE
+
+
 def test_the_best_candidate_wins_not_the_first():
     """
     IGDB's own ordering is not reliable: searching "Cocoon" returns "Jade
@@ -194,6 +213,17 @@ def test_bare_windows_is_stripped_as_platform_noise():
     assert search_term("Cooking Simulator Windows") == "Cooking Simulator"
 
 
+def test_standalone_suffix_is_stripped_as_store_listing_noise():
+    """
+    Confirmed live: "Assassin's Creed Freedom Cry - Standalone" (the DLC sold
+    on its own) returned zero IGDB search candidates with the word present,
+    one without it — same zero-results failure mode as the other noise
+    phrases above, not a fuzzy-matching problem.
+    """
+    assert search_term("Assassin's Creed Freedom Cry - Standalone") == "Assassin's Creed Freedom Cry -"
+    assert normalise("Assassin's Creed Freedom Cry - Standalone") == normalise("Assassin's Creed: Freedom Cry")
+
+
 def test_a_title_stripped_down_to_nothing_falls_back_to_the_original():
     """Defensive, mirroring the platform-suffix fallback above: a query that
     strips to empty is worse than the un-stripped original, never better."""
@@ -235,3 +265,27 @@ class TestCoverImageUrl:
 
         assert cover_image_url(None) is None
         assert cover_image_url({}) is None
+
+
+class TestArtworkImageUrl:
+    def test_takes_the_first_artwork_and_upgrades_to_widescreen(self):
+        from services.igdb_match import artwork_image_url
+
+        artworks = [
+            {"url": "//images.igdb.com/igdb/image/upload/t_thumb/art1.jpg"},
+            {"url": "//images.igdb.com/igdb/image/upload/t_thumb/art2.jpg"},
+        ]
+        assert artwork_image_url(artworks) == "https://images.igdb.com/igdb/image/upload/t_1080p/art1.jpg"
+
+    def test_a_protocol_relative_url_gets_https_added(self):
+        from services.igdb_match import artwork_image_url
+
+        artworks = [{"url": "//images.igdb.com/igdb/image/upload/t_1080p/xyz.jpg"}]
+        assert artwork_image_url(artworks).startswith("https://")
+
+    def test_no_artworks_is_none_not_an_error(self):
+        from services.igdb_match import artwork_image_url
+
+        assert artwork_image_url(None) is None
+        assert artwork_image_url([]) is None
+        assert artwork_image_url([{}]) is None

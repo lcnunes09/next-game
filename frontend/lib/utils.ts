@@ -52,6 +52,23 @@ export function formatRating(rating: number | null | undefined): string {
   return `${Math.round(rating)}/100`
 }
 
+/**
+ * IGDB's user rating (`igdb_rating`) only populates once a game has enough
+ * IGDB-user votes — a small or newer title can sit with none while still
+ * carrying a critic score (`igdb_aggregated_rating`, pulled from external
+ * review sites) that populates independently. Every rating display should
+ * fall back to the critic score rather than show nothing when that's all
+ * IGDB actually has (e.g. https://www.igdb.com/games/ballionaire).
+ */
+export function displayIgdbRating(
+  game: { igdb_rating: number | null; igdb_aggregated_rating: number | null } | null | undefined
+): { value: number; isCritic: boolean } | null {
+  if (!game) return null
+  if (game.igdb_rating != null) return { value: game.igdb_rating, isCritic: false }
+  if (game.igdb_aggregated_rating != null) return { value: game.igdb_aggregated_rating, isCritic: true }
+  return null
+}
+
 /** The backend returns naive UTC strings (no tz suffix). Appending "Z" tells
  * JavaScript to treat the value as UTC so toLocale* converts to local time
  * correctly. */

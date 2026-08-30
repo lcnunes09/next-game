@@ -4,7 +4,7 @@ import { useState } from "react"
 import Image from "next/image"
 import { Clock, Trophy, Star, Check, Heart, ThumbsUp, ThumbsDown } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
-import { cn, formatPlaytime, formatHltb, getStatusLabel, steamLibraryCoverUrl } from "@/lib/utils"
+import { cn, formatPlaytime, formatHltb, getStatusLabel, steamLibraryCoverUrl, displayIgdbRating } from "@/lib/utils"
 import { platformConfig, platformsOf } from "@/lib/platforms"
 import type { UserGame } from "@/types"
 import { toast } from "sonner"
@@ -51,6 +51,8 @@ export function GameCard({
   const achievementPct = achievement_count > 0
     ? Math.round((achievement_unlocked / achievement_count) * 100)
     : 0
+
+  const igdbRating = displayIgdbRating(game)
 
   // Prefer Main Story, since it's the most broadly comparable figure across
   // games, but fall back to whichever HLTB stat the game actually has — a
@@ -297,10 +299,10 @@ export function GameCard({
               <Trophy className="h-3 w-3 text-yellow-500/60" />
               {achievementPct}%
             </span>
-          ) : game.igdb_rating ? (
-            <span className="flex items-center gap-1 ml-auto" title="IGDB Rating">
+          ) : igdbRating ? (
+            <span className="flex items-center gap-1 ml-auto" title={igdbRating.isCritic ? "IGDB Critic Rating" : "IGDB Rating"}>
               <Star className="h-3 w-3 text-yellow-500/60" />
-              {Math.round(game.igdb_rating)}/100
+              {Math.round(igdbRating.value)}/100
             </span>
           ) : null}
         </div>

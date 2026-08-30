@@ -197,6 +197,52 @@ def test_recommendations_and_wishlist_do_not_break(db):
     assert db.query(UserWishlist).one().game_id == catalog.id
 
 
+def test_subscription_catalog_membership_moves_to_the_winner(db):
+    """
+    game_id is ON DELETE CASCADE on subscription_catalog_entries — without an
+    explicit repoint, deleting the loser silently drops its Game Pass/PS Plus
+    membership instead of carrying it over. Real case: an owned title stuck
+    unmatched by IGDB never reached this merge path at all, so it kept
+    showing up under Game Pass with no genres/rating; the moment a name-
+    matching fix let it match and merge, it vanished from Game Pass entirely.
+    """
+    from models import SubscriptionCatalogEntry
+    import subscriptions
+
+    user = make_user(db)
+    catalog = _catalog_game(db)
+    owned, _ = _owned_xbox_game(db, user)
+    db.add(SubscriptionCatalogEntry(game_id=owned.id, source=subscriptions.GAMEPASS_CONSOLE))
+    db.commit()
+
+    game_merge.merge(db, loser=owned, winner=catalog)
+    db.commit()
+
+    entry = db.query(SubscriptionCatalogEntry).one()
+    assert entry.game_id == catalog.id
+
+
+def test_a_subscription_catalog_clash_keeps_the_winners_row(db):
+    """Both rows already carry the same (source, user_id) entry — the loser's
+    duplicate must be dropped, not violate the unique index by moving in."""
+    from models import SubscriptionCatalogEntry
+    import subscriptions
+
+    user = make_user(db)
+    catalog = _catalog_game(db)
+    owned, _ = _owned_xbox_game(db, user)
+    db.add(SubscriptionCatalogEntry(game_id=catalog.id, source=subscriptions.GAMEPASS_CONSOLE))
+    db.add(SubscriptionCatalogEntry(game_id=owned.id, source=subscriptions.GAMEPASS_CONSOLE))
+    db.commit()
+
+    game_merge.merge(db, loser=owned, winner=catalog)
+    db.commit()
+
+    entries = db.query(SubscriptionCatalogEntry).all()
+    assert len(entries) == 1
+    assert entries[0].game_id == catalog.id
+
+
 def test_the_winner_takes_details_it_was_missing(db):
     user = make_user(db)
     catalog = _catalog_game(db)

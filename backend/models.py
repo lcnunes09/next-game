@@ -57,6 +57,14 @@ class Game(Base):
     header_image = Column(String(500))
     capsule_image = Column(String(500))
     description = Column(Text)
+    # IGDB's widescreen artwork (~16:9) — Steam's own header_image is already
+    # a real banner, but Xbox/PlayStation titles land in header_image via
+    # their platform sync (a tile/icon, not a banner) or via IGDB's cover
+    # (portrait box art) — neither is banner-shaped. This is the one
+    # genuinely universal wide image across all three platforms, once a
+    # game is IGDB-matched. Never overwrites header_image; the modal hero
+    # prefers it when present and falls back otherwise.
+    igdb_artwork_url = Column(String(500), nullable=True)
 
     # IGDB enrichment
     genres = Column(ARRAY(String), default=[])

@@ -70,6 +70,7 @@ function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
       name: "Dota 2",
       header_image: null,
       capsule_image: null,
+      igdb_artwork_url: null,
       description: "A great game.",
       genres: ["Strategy", "Action"],
       themes: [],
@@ -1039,6 +1040,7 @@ describe("GameDetailModal", () => {
           ...makeUserGame().game,
           igdb_enriched_at: "2026-01-01T00:00:00Z",
           igdb_rating: null,
+          igdb_aggregated_rating: null, // a critic score alone also counts as "rated" now
           hltb_enriched_at: "2026-01-01T00:00:00Z",
           hltb_main: 12.5, // keeps the HLTB caption from also appearing in these tests
         },
@@ -1131,6 +1133,17 @@ describe("GameDetailModal", () => {
       await waitFor(() => {
         expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't recheck"))
       })
+    })
+
+    it("falls back to the critic score when IGDB has no user rating yet", () => {
+      // Real case: a small/newer title (e.g. Ballionaire on IGDB) can carry
+      // a critic ("aggregated") rating well before it accumulates enough
+      // IGDB user votes for a community rating — that's not "unrated".
+      renderModal(makeUnratedGame({ game: { ...makeUnratedGame().game, igdb_aggregated_rating: 76.6 } }))
+
+      expect(screen.getByText("77/100")).toBeInTheDocument()
+      expect(screen.getByText("IGDB Crit.")).toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: /recheck match/i })).not.toBeInTheDocument()
     })
   })
 

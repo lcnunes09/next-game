@@ -20,6 +20,7 @@ from models import (
     Game,
     GamePlatformRef,
     Recommendation,
+    SubscriptionCatalogEntry,
     UserGame,
     UserGameSource,
     UserWishlist,
@@ -114,6 +115,7 @@ def merge(db: Session, loser: Game, winner: Game) -> Game:
     _merge_library_entries(db, loser, winner)
     _merge_recommendations(db, loser, winner)
     _merge_wishlist(db, loser, winner)
+    _merge_subscription_catalog(db, loser, winner)
     _repoint_simple_tables(db, loser, winner)
     _fill_gaps(db, loser, winner)
 
@@ -248,6 +250,32 @@ def _merge_wishlist(db: Session, loser: Game, winner: Game) -> None:
             .first()
         )
         db.delete(item) if clash else setattr(item, "game_id", winner.id)
+    db.flush()
+
+
+def _merge_subscription_catalog(db: Session, loser: Game, winner: Game) -> None:
+    """
+    Repoint Game Pass / PS Plus catalog membership.
+
+    game_id is ON DELETE CASCADE on this table — without repointing first,
+    `db.delete(loser)` below silently drops the loser's catalog membership
+    instead of moving it, and a title that was correctly showing up under
+    Game Pass disappears from it the moment it gets IGDB-matched and merged
+    into an existing row. Confirmed live: a title stuck unmatched (so never
+    reaching this merge path at all) started vanishing from Game Pass the
+    day a matching fix let it match and merge for the first time.
+
+    Uniqueness is per (game_id, source) for global rows (user_id is null —
+    Game Pass) and per (game_id, source, user_id) for account-scoped ones
+    (PS Plus) — filtering on all three either way finds the real clash.
+    """
+    for entry in db.query(SubscriptionCatalogEntry).filter_by(game_id=loser.id).all():
+        clash = (
+            db.query(SubscriptionCatalogEntry)
+            .filter_by(game_id=winner.id, source=entry.source, user_id=entry.user_id)
+            .first()
+        )
+        db.delete(entry) if clash else setattr(entry, "game_id", winner.id)
     db.flush()
 
 
