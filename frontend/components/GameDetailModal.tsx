@@ -552,7 +552,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             that same field, and IGDB's own cover fallback is portrait box
             art) — prefer it, falling back to header_image when a game
             isn't IGDB-matched yet. */}
-        <div className="relative h-44 w-full overflow-hidden rounded-t-xl">
+        <div className="relative h-60 w-full overflow-hidden rounded-t-xl">
           {game.igdb_artwork_url || game.header_image ? (
             <Image
               src={game.igdb_artwork_url || game.header_image!}
