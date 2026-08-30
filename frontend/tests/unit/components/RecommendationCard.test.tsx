@@ -58,6 +58,7 @@ function makeRec(overrides: Partial<Recommendation> = {}): Recommendation {
       name: "Hollow Knight",
       header_image: "https://cdn.akamai.steamstatic.com/steam/apps/570/header.jpg",
       capsule_image: null,
+      igdb_artwork_url: null,
       description: "A challenging 2D action-adventure",
       genres: ["Platform", "Adventure"],
       themes: ["Fantasy"],

@@ -75,6 +75,7 @@ const mockItem: DiscoverItem = {
     name: "Elden Ring",
     header_image: "https://cdn.akamai.steamstatic.com/steam/apps/1245620/header.jpg",
     capsule_image: null,
+    igdb_artwork_url: null,
     description: null,
     genres: ["RPG", "Action"],
     themes: ["Fantasy", "Open World"],

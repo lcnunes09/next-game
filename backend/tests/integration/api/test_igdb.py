@@ -319,8 +319,9 @@ class TestParseIGDBData:
             "first_release_date": 1303171200,  # 2011-04-19
             "category": 0,
             "age_ratings": [{"rating": 3}],
+            "artworks": [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/art.jpg"}],
         }
-        
+
         parsed = parse_igdb_data(igdb_data)
         assert parsed["igdb_id"] == 1234
         assert parsed["description"] == "A puzzle platformer"
@@ -336,6 +337,7 @@ class TestParseIGDBData:
         assert parsed["igdb_aggregated_rating"] == 93.0
         assert parsed["category"] == 0
         assert parsed["age_ratings"] == [3]
+        assert parsed["igdb_artwork_url"] == "https://images.igdb.com/igdb/image/upload/t_1080p/art.jpg"
 
     def test_handles_missing_optional_fields(self):
         from api.igdb import parse_igdb_data
@@ -349,6 +351,7 @@ class TestParseIGDBData:
         assert parsed["developer"] is None
         assert parsed["publisher"] is None
         assert parsed["release_year"] is None
+        assert parsed["igdb_artwork_url"] is None
 
     def test_handles_age_ratings_as_integers(self):
         from api.igdb import parse_igdb_data
@@ -386,6 +389,24 @@ class TestEnrichGameHeaderImage:
                 await enrich_game(game, db)
 
         assert game.header_image == "https://images.igdb.com/igdb/image/upload/t_cover_big/abc.jpg"
+
+    async def test_a_confident_match_also_fills_in_the_widescreen_artwork(self, db: Session):
+        """The wide artwork isn't aliased onto header_image (unlike the cover
+        fallback above) — it's its own field, so it can be used for the
+        hero image without header_image's "banner or box art" ambiguity."""
+        from tests.conftest import make_game
+        from api.igdb import enrich_game
+
+        game = make_game(db, steam_appid=None, name="Hollow Knight", igdb_enriched_at=None, header_image=None)
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
+            with patch("api.igdb.search_igdb_candidates", return_value=[{
+                "id": 1234, "name": "Hollow Knight",
+                "artworks": [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/wide.jpg"}],
+            }]):
+                await enrich_game(game, db)
+
+        assert game.igdb_artwork_url == "https://images.igdb.com/igdb/image/upload/t_1080p/wide.jpg"
 
     async def test_an_existing_header_image_is_never_replaced(self, db: Session):
         """The regression this guards against: Steam's banner must survive

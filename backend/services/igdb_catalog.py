@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 
 from config import get_settings
 from models import Game
-from services.igdb_match import cover_image_url
+from services.igdb_match import cover_image_url, artwork_image_url
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +66,7 @@ def _parse_catalog_game(igdb_game: dict, cover_map: Optional[dict] = None) -> di
         release_year = datetime.fromtimestamp(release_ts, tz=timezone.utc).year
 
     header_image = cover_image_url(igdb_game.get("cover"), cover_map)
+    igdb_artwork_url = artwork_image_url(igdb_game.get("artworks"))
 
     # Extract age ratings (to filter adult content)
     age_ratings = []
@@ -91,6 +92,7 @@ def _parse_catalog_game(igdb_game: dict, cover_map: Optional[dict] = None) -> di
         "igdb_aggregated_rating": igdb_game.get("aggregated_rating"),
         "steam_appid": _extract_steam_appid(igdb_game),
         "header_image": header_image,
+        "igdb_artwork_url": igdb_artwork_url,
         "category": igdb_game.get("category"),
         "age_ratings": age_ratings if age_ratings else None,
         "igdb_version_parent": igdb_game.get("version_parent"),
@@ -131,6 +133,7 @@ def _upsert_catalog_game(db: Session, parsed: dict) -> Game:
         name=parsed["name"],
         description=parsed.get("description"),
         header_image=parsed.get("header_image"),
+        igdb_artwork_url=parsed.get("igdb_artwork_url"),
         genres=parsed.get("genres") or [],
         themes=parsed.get("themes") or [],
         game_modes=parsed.get("game_modes") or [],
@@ -171,7 +174,7 @@ async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
     from api.igdb import igdb_query
 
     query = (
-        "fields id,name,summary,cover.url,genres.name,themes.name,game_modes.name,"
+        "fields id,name,summary,cover.url,artworks.url,genres.name,themes.name,game_modes.name,"
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
         "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent; "
@@ -395,7 +398,7 @@ async def _fetch_master_batch(offset: int, limit: int) -> list[dict]:
     from api.igdb import igdb_query
     
     query = (
-        "fields id,name,summary,cover.url,genres.name,themes.name,game_modes.name,"
+        "fields id,name,summary,cover.url,artworks.url,genres.name,themes.name,game_modes.name,"
         "platforms.name,player_perspectives.name,involved_companies.company.name,"
         "involved_companies.developer,involved_companies.publisher,"
         "rating,rating_count,aggregated_rating,first_release_date,"

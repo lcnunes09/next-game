@@ -49,6 +49,7 @@ function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
       name: "Dota 2",
       header_image: null,
       capsule_image: null,
+      igdb_artwork_url: null,
       description: null,
       genres: ["Action", "Strategy"],
       themes: [],
@@ -456,6 +457,23 @@ describe("GameCard - Catalog HLTB Enrichment Scenarios", () => {
     expect(screen.getByRole("img", { name: "Dig Island" })).toBeInTheDocument()
     // Should show IGDB rating (rounded to 75)
     expect(screen.getByText(/75\/100/)).toBeInTheDocument()
+  })
+
+  it("falls back to the critic score when IGDB has no user rating", () => {
+    const game = makeUserGame({
+      status: "catalog",
+      achievement_count: 0,
+      game: {
+        ...makeUserGame().game,
+        name: "Ballionaire",
+        igdb_rating: null,
+        igdb_aggregated_rating: 82.0,
+      },
+    })
+
+    render(<GameCard userGame={game} onClick={() => {}} />)
+
+    expect(screen.getByText(/82\/100/)).toBeInTheDocument()
   })
 
   it("displays game with successful HLTB enrichment", () => {

@@ -5,7 +5,7 @@ import { useState } from "react"
 import { motion } from "framer-motion"
 import { Sparkles, ChevronDown, BookOpen, Map, Trophy, Star, ExternalLink, RefreshCw, Target, Compass, Gem, HelpCircle, ThumbsUp, ThumbsDown, Heart, MoreHorizontal, X } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
-import { cn, formatHltb, scoreToPercent, genreColors } from "@/lib/utils"
+import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating } from "@/lib/utils"
 import type { Recommendation } from "@/types"
 import { getExplanation, giveFeedback } from "@/lib/api"
 import { SimpleMarkdown } from "@/components/SimpleMarkdown"
@@ -51,6 +51,7 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
   // Game details modal
   const [showDetailsModal, setShowDetailsModal] = useState(false)
   const game = rec.game
+  const igdbRating = displayIgdbRating(game)
   const matchPct = scoreToPercent(rec.score)
   const imagePriority = index < PRIORITY_IMAGE_COUNT
   const steamAppid = rec.steam_appid ?? game?.steam_appid ?? null
@@ -295,13 +296,20 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
                 <span>{formatHltb(game.hltb_completionist)}</span>
               </span>
             ) : null}
-            {game?.igdb_rating ? (
+            {igdbRating ? (
               <span className="flex items-center gap-1 text-text-muted ml-auto">
                 <Star className="h-3 w-3 text-yellow-500/70" />
-                <span>{Math.round(game.igdb_rating)}</span>
-                <InfoTooltip ariaLabel="About IGDB community score">
-                  <p className="font-medium text-text-primary mb-1">IGDB Community Score</p>
-                  <p>Score out of 100 from IGDB (Internet Game Database), based on community ratings. 70+ is generally well-received; 85+ is considered excellent.</p>
+                <span>{Math.round(igdbRating.value)}</span>
+                <InfoTooltip ariaLabel={igdbRating.isCritic ? "About IGDB critic score" : "About IGDB community score"}>
+                  <p className="font-medium text-text-primary mb-1">
+                    {igdbRating.isCritic ? "IGDB Critic Score" : "IGDB Community Score"}
+                  </p>
+                  <p>
+                    {igdbRating.isCritic
+                      ? "Score out of 100 from IGDB (Internet Game Database), aggregated from external critic reviews — this title doesn't have enough IGDB user votes yet for a community score."
+                      : "Score out of 100 from IGDB (Internet Game Database), based on community ratings."}{" "}
+                    70+ is generally well-received; 85+ is considered excellent.
+                  </p>
                 </InfoTooltip>
               </span>
             ) : null}

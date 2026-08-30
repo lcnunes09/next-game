@@ -83,6 +83,19 @@ class TestParseCatalogGame:
         out = _parse_catalog_game(igdb, cover_map)
         assert out["header_image"] == "https://images.igdb.com/igdb/image/upload/t_cover_big/abc123xyz.jpg"
 
+    def test_igdb_artwork_url_from_artworks(self):
+        igdb = {
+            "id": 302, "name": "With Artwork",
+            "artworks": [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/wide.jpg"}],
+        }
+        out = _parse_catalog_game(igdb)
+        assert out["igdb_artwork_url"] == "https://images.igdb.com/igdb/image/upload/t_1080p/wide.jpg"
+
+    def test_no_artworks_is_none(self):
+        igdb = {"id": 303, "name": "No Artwork"}
+        out = _parse_catalog_game(igdb)
+        assert out.get("igdb_artwork_url") is None
+
 
 class TestUpsertCatalogGame:
     def test_insert_new_by_igdb_id(self, db):

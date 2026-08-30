@@ -25,6 +25,9 @@ class GameBase(BaseModel):
     name: str
     header_image: Optional[str] = None
     capsule_image: Optional[str] = None
+    #: IGDB's widescreen artwork — the universal wide image across all three
+    #: platforms once IGDB-matched; header_image is Steam-only banner-shaped.
+    igdb_artwork_url: Optional[str] = None
 
 class GameRead(GameBase):
     model_config = ConfigDict(from_attributes=True)

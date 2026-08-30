@@ -5,6 +5,10 @@ export interface Game {
   name: string
   header_image: string | null
   capsule_image: string | null
+  /** IGDB's widescreen artwork (~16:9) — the universal wide image across
+   *  Steam/Xbox/PlayStation once IGDB-matched; header_image is only a real
+   *  banner for Steam, a tile/icon for Xbox/PlayStation. */
+  igdb_artwork_url: string | null
   description: string | null
   genres: string[]
   themes: string[]

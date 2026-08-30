@@ -9,7 +9,7 @@ import { ReviewForm } from "@/components/ReviewForm"
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { InfoTooltip } from "@/components/InfoTooltip"
-import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreColors } from "@/lib/utils"
+import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreColors, displayIgdbRating } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
 import { ADDABLE_PLATFORM_CONFIG, PS_CONSOLE_CONFIG, platformConfig } from "@/lib/platforms"
 import type { UserGame, UserGameSource, GameStatus } from "@/types"
@@ -366,7 +366,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   // phrased neutrally rather than as a "not found" claim for the same
   // reason: a small, unrated indie game is a common, entirely correct case
   // this would otherwise misdiagnose.
-  const igdbNoRating = !!game.igdb_enriched_at && !game.igdb_rating
+  const igdbRating = displayIgdbRating(game)
+  const igdbNoRating = !!game.igdb_enriched_at && !igdbRating
 
   const handleRecheckIgdb = async () => {
     if (recheckingIgdb) return
@@ -545,11 +546,16 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
         <DialogDescription className="sr-only">
           Library details for {game.name}: playtime, achievements, status, and personal rating.
         </DialogDescription>
-        {/* Hero */}
+        {/* Hero — IGDB's widescreen artwork is the only genuinely banner-
+            shaped image across all three platforms (Steam's header_image is
+            a real banner too, but Xbox/PlayStation sync a tile/icon into
+            that same field, and IGDB's own cover fallback is portrait box
+            art) — prefer it, falling back to header_image when a game
+            isn't IGDB-matched yet. */}
         <div className="relative h-44 w-full overflow-hidden rounded-t-xl">
-          {game.header_image ? (
+          {game.igdb_artwork_url || game.header_image ? (
             <Image
-              src={game.header_image}
+              src={game.igdb_artwork_url || game.header_image!}
               alt={game.name}
               fill
               sizes="(max-width: 42rem) 100vw, 42rem"
@@ -614,7 +620,12 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             />
             <StatBox icon={Gamepad2} label="Main + Extra" value={game.hltb_extra ? formatHltb(game.hltb_extra) : "—"} color="green" />
             <StatBox icon={Gamepad2} label="Completionist" value={game.hltb_completionist ? formatHltb(game.hltb_completionist) : "—"} />
-            <StatBox icon={Star} label="IGDB" value={game.igdb_rating ? formatRating(game.igdb_rating) : "—"} color="yellow" />
+            <StatBox
+              icon={Star}
+              label={igdbRating?.isCritic ? "IGDB Crit." : "IGDB"}
+              value={igdbRating ? formatRating(igdbRating.value) : "—"}
+              color="yellow"
+            />
           </div>
           {hltbNoTimes && (
             <div className="-mt-2 mb-4">
@@ -1048,11 +1059,6 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                 )
               })}
             </div>
-            {!statusLocked && (
-              <p className="mt-1.5 text-xs text-text-muted">
-                Auto-detected from Steam. Click a status to override.
-              </p>
-            )}
             </div>
           )}
 

@@ -29,6 +29,7 @@ function makeUserGame(id: number, name: string, isFavorite = false): UserGame {
       name,
       header_image: `https://example.com/${id}.jpg`,
       capsule_image: null,
+      igdb_artwork_url: null,
       genres: ["MOBA"],
       themes: [],
       game_modes: [],

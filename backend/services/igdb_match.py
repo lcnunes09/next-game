@@ -72,8 +72,11 @@ def normalise(name: str) -> str:
     Reduce a title to what actually identifies it.
 
     Accents are folded, symbols dropped, edition noise removed. Roman numerals
-    are deliberately *not* rewritten: "Final Fantasy VII" and "Final Fantasy XV"
-    must stay distinct.
+    are deliberately *not* rewritten here: "Final Fantasy VII" and "Final
+    Fantasy XV" must stay distinct titles, not collapse into the same string.
+    (Their *series numbers* are still compared for equality separately, in
+    `_series_tokens` below — that's what lets "Assassin's Creed 2" match
+    "Assassin's Creed II" while still keeping VII and XV apart.)
     """
     if not name:
         return ""
@@ -191,9 +194,43 @@ def similarity(a: str, b: str) -> float:
     return round(ratio, 4)
 
 
+_ROMAN_VALUES = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
+
+
+def _roman_to_int(token: str) -> Optional[int]:
+    """Best-effort roman-numeral value, or None if `token` isn't one.
+
+    Not strict about malformed forms (IIII, VX, ...) — a catalog title is
+    either a real roman numeral or, per the module docstring, this whole
+    token class already accepts some accidental all-ivxlcdm words, so the
+    conversion just needs to not crash on those, not police them.
+    """
+    total = 0
+    prev = 0
+    for ch in reversed(token):
+        value = _ROMAN_VALUES.get(ch)
+        if value is None:
+            return None
+        total += value if value >= prev else -value
+        prev = max(prev, value)
+    return total or None
+
+
 def _series_tokens(words: list[str]) -> list[str]:
-    """The numerals in a title, in order — what tells entries in a series apart."""
-    return [w for w in words if _SERIES_TOKEN.match(w)]
+    """The numerals in a title, in order, canonicalised to a plain number so
+    a title written as "2" and one written as "II" identify the same entry —
+    what tells entries in a series apart, not how that entry's number happens
+    to be spelled on this particular storefront."""
+    tokens = []
+    for w in words:
+        if not _SERIES_TOKEN.match(w):
+            continue
+        if w.isdigit():
+            tokens.append(str(int(w)))
+        else:
+            roman_value = _roman_to_int(w)
+            tokens.append(str(roman_value) if roman_value is not None else w)
+    return tokens
 
 
 def best_match(
@@ -275,3 +312,23 @@ def cover_image_url(cover, cover_map: Optional[dict] = None) -> Optional[str]:
         if image_id:
             return IGDB_COVER_URL_TEMPLATE.format(image_id=image_id)
     return None
+
+
+def artwork_image_url(artworks) -> Optional[str]:
+    """
+    A game's widescreen artwork (~16:9), from IGDB's `artworks` field.
+
+    Unlike `cover` (portrait box art) or a platform's own header_image
+    (a real banner for Steam, but a tile/icon for Xbox/PlayStation), this is
+    the one genuinely universal wide image across all three platforms once a
+    game is IGDB-matched — used for the game detail modal's hero image.
+    IGDB orders `artworks` with its own featured piece first.
+    """
+    if not artworks:
+        return None
+    first = artworks[0] if isinstance(artworks, list) else artworks
+    if not isinstance(first, dict) or not first.get("url"):
+        return None
+    url = first["url"] if first["url"].startswith("http") else f"https:{first['url']}"
+    # Replace t_thumb with t_1080p for a real widescreen banner (1920x1080 vs 90x128).
+    return url.replace("/t_thumb/", "/t_1080p/")

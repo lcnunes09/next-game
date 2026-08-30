@@ -41,6 +41,7 @@ function mockGame(overrides: Partial<UserGame["game"]> = {}): UserGame["game"] {
     name: "Hollow Knight",
     header_image: "https://cdn.cloudflare.steamstatic.com/steam/apps/570/header.jpg",
     capsule_image: null,
+    igdb_artwork_url: null,
     description: "A challenging metroidvania set in an ancient underground kingdom.",
     genres: ["Platform", "Adventure", "Indie"],
     themes: ["Fantasy", "Action"],
