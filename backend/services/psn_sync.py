@@ -23,44 +23,54 @@ logger = logging.getLogger(__name__)
 
 
 def _find_game(db: Session, title: PSNTitle) -> Game | None:
-    if not title.title_id:
-        return None
-    ref = (
-        db.query(GamePlatformRef)
-        .filter(
-            GamePlatformRef.platform == platforms.PLAYSTATION,
-            GamePlatformRef.platform_game_id == title.title_id,
+    # title_id (title_stats) and np_communication_id (trophy_titles) are two
+    # separate Sony id namespaces (see services/psn.py's module docstring) —
+    # a trophy-only title (no title_id at all, since it never matched a
+    # played-titles entry by name) has only the latter. Without this
+    # fallback, every sync re-ran _find_game with title_id="" and always
+    # missed, so upsert_game always created a brand new Game for the same
+    # real trophy-only title on every single sync — confirmed live: a title
+    # whose trophy-list name shares no words with its playtime-list name
+    # (so the name-join in psn.py never connects them) kept spawning a
+    # fresh duplicate row each time, not just the same duplicate twice.
+    for identifier in (title.title_id, title.np_communication_id):
+        if not identifier:
+            continue
+        ref = (
+            db.query(GamePlatformRef)
+            .filter(
+                GamePlatformRef.platform == platforms.PLAYSTATION,
+                GamePlatformRef.platform_game_id == identifier,
+            )
+            .first()
         )
-        .first()
-    )
-    return ref.game if ref else None
+        if ref:
+            return ref.game
+    return None
 
 
 def upsert_game(db: Session, title: PSNTitle) -> Game:
     """
-    Find or create the Game behind a PSN title, keyed by its PSN title id.
+    Find or create the Game behind a PSN title, keyed by its PSN title id
+    (or, absent one, its np_communication_id — see _find_game).
 
     Matching to an existing Steam/Xbox game by name is deliberately not
     attempted here, the same call the Xbox sync made: a wrong name match
     silently gives a game the wrong metadata. IGDB matching with a confidence
     score already exists and runs over every unenriched game regardless of
     platform — nothing PSN-specific needed there.
-
-    A trophy-only title (no title_id, matched by name against trophy data
-    with no corresponding played-titles entry) always creates a new row: there
-    is no id to look an existing one up by, and this only happens for a title
-    this account has no other record of yet.
     """
     game = _find_game(db, title)
     if game is None:
         game = Game(name=title.name)
         db.add(game)
         db.flush()
-        if title.title_id:
+        identifier = title.title_id or title.np_communication_id
+        if identifier:
             db.add(GamePlatformRef(
                 game_id=game.id,
                 platform=platforms.PLAYSTATION,
-                platform_game_id=title.title_id,
+                platform_game_id=identifier,
             ))
 
     game.name = title.name or game.name
@@ -100,7 +110,7 @@ def upsert_title(db: Session, user: User, title: PSNTitle) -> UserGame:
             db,
             user_game,
             console,
-            platform_game_id=title.title_id or None,
+            platform_game_id=title.title_id or title.np_communication_id or None,
             # None, never 0: a title with trophy progress but no title_stats
             # match reports no playtime at all, and zero would assert the game
             # was never touched.

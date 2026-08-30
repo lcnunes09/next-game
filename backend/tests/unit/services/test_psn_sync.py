@@ -56,6 +56,49 @@ def test_a_trophy_only_title_has_no_platform_ref(db):
     assert db.query(UserGame).one().game.name == "Crimson Desert"
 
 
+def test_a_trophy_only_title_with_a_np_communication_id_gets_a_platform_ref(db):
+    """
+    Sony's trophy_titles data always carries its own np_communication_id
+    (see psn.py's _apply_trophies), even for a title with no title_stats
+    match — that's a real, stable id to key a GamePlatformRef on, distinct
+    from title_id but just as usable. Without this, every sync re-created a
+    brand new Game for the same real trophy-only title, since _find_game had
+    no id to look the existing one up by.
+    """
+    user = make_user(db)
+
+    psn_sync.upsert_title(db, user, _title(
+        title_id="", name="Mystic Pillars - Remastered",
+        np_communication_id="NPWR30000_00", trophies_unlocked=20, trophies_total=20,
+    ))
+    db.commit()
+
+    ref = db.query(GamePlatformRef).one()
+    assert ref.platform_game_id == "NPWR30000_00"
+
+
+def test_a_second_sync_of_a_trophy_only_title_finds_the_same_game(db):
+    """Re-syncing a trophy-only title must update the existing row via its
+    np_communication_id, not spawn a fresh duplicate every time."""
+    user = make_user(db)
+
+    psn_sync.upsert_title(db, user, _title(
+        title_id="", name="Mystic Pillars - Remastered",
+        np_communication_id="NPWR30000_00", trophies_unlocked=10, trophies_total=20,
+    ))
+    db.commit()
+
+    psn_sync.upsert_title(db, user, _title(
+        title_id="", name="Mystic Pillars - Remastered",
+        np_communication_id="NPWR30000_00", trophies_unlocked=20, trophies_total=20,
+    ))
+    db.commit()
+
+    assert db.query(Game).count() == 1
+    assert db.query(UserGame).count() == 1
+    assert db.query(UserGameSource).one().achievements_unlocked == 20
+
+
 def test_playtime_none_is_stored_as_none_not_zero(db):
     """None means unknown, not "never played" — a stored 0 would tell the
     recommender the game was never touched."""
