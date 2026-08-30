@@ -2,7 +2,7 @@
 Game metadata embedding service for semantic similarity.
 
 Uses sentence-transformers (all-MiniLM-L6-v2) to embed game metadata
-(genres, themes, tags, summary) for semantic diversity badge calculation.
+(genres, themes, tags, description) for semantic diversity badge calculation.
 """
 import logging
 import numpy as np
@@ -43,12 +43,12 @@ def build_game_metadata_text(game: Game) -> str:
         # Use top 10 tags only (most relevant)
         parts.append(" ".join(game.steam_tags[:10]))
     
-    # IGDB summary (if available - not all games have it)
-    if hasattr(game, 'summary') and game.summary:
-        # Use first 200 characters of summary
-        summary_snippet = game.summary[:200].strip()
-        if summary_snippet:
-            parts.append(summary_snippet)
+    # IGDB description (if available - not all games have it)
+    if game.description:
+        # Use first 200 characters of the description
+        description_snippet = game.description[:200].strip()
+        if description_snippet:
+            parts.append(description_snippet)
     
     return " ".join(parts)
 

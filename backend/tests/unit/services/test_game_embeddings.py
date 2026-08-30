@@ -25,12 +25,12 @@ from models import Game
 
 
 class TestBuildGameMetadataText:
-    def test_combines_genres_themes_tags_and_summary(self):
+    def test_combines_genres_themes_tags_and_description(self):
         game = MagicMock(spec=Game)
         game.genres = ["Action", "RPG"]
         game.themes = ["Fantasy", "Open World"]
         game.steam_tags = ["Singleplayer", "Story Rich", "Great Soundtrack"]
-        game.summary = "An epic adventure in a fantasy world with dragons and magic."
+        game.description = "An epic adventure in a fantasy world with dragons and magic."
         
         text = build_game_metadata_text(game)
         
@@ -48,7 +48,7 @@ class TestBuildGameMetadataText:
         game.genres = []
         game.themes = []
         game.steam_tags = [f"Tag{i}" for i in range(20)]
-        game.summary = None
+        game.description = None
         
         text = build_game_metadata_text(game)
         
@@ -58,24 +58,27 @@ class TestBuildGameMetadataText:
         assert "Tag10" not in text
         assert "Tag19" not in text
 
-    def test_truncates_summary_to_200_chars(self):
+    def test_truncates_description_to_200_chars(self):
         game = MagicMock(spec=Game)
         game.genres = []
         game.themes = []
         game.steam_tags = []
-        game.summary = "A" * 300
+        game.description = "A" * 300
         
         text = build_game_metadata_text(game)
-        
-        # Summary should be truncated
-        assert len(text) <= 200
+
+        # Description should be present, truncated to 200 chars — not just
+        # absent (a length check alone would pass even if description were
+        # silently dropped entirely, which is exactly the bug this guards).
+        assert "A" in text
+        assert len(text) == 200
 
     def test_handles_missing_metadata_gracefully(self):
         game = MagicMock(spec=Game)
         game.genres = None
         game.themes = None
         game.steam_tags = None
-        game.summary = None
+        game.description = None
         
         text = build_game_metadata_text(game)
         
@@ -86,7 +89,7 @@ class TestBuildGameMetadataText:
         game.genres = []
         game.themes = []
         game.steam_tags = []
-        game.summary = ""
+        game.description = ""
         
         text = build_game_metadata_text(game)
         
@@ -100,7 +103,7 @@ class TestEmbedGameMetadata:
         game.genres = ["Puzzle", "Platform"]
         game.themes = ["Science"]
         game.steam_tags = []
-        game.summary = None
+        game.description = None
         
         mock_embedding = np.random.rand(384).astype(np.float32)
         
@@ -117,7 +120,7 @@ class TestEmbedGameMetadata:
         game.genres = ["Action"]  # Only 1 word
         game.themes = None
         game.steam_tags = None
-        game.summary = None
+        game.description = None
         
         embedding = embed_game_metadata(game)
         
@@ -129,7 +132,7 @@ class TestEmbedGameMetadata:
         game.genres = []
         game.themes = []
         game.steam_tags = []
-        game.summary = "A"  # Only 1 word
+        game.description = "A"  # Only 1 word
         
         embedding = embed_game_metadata(game)
         
@@ -141,7 +144,7 @@ class TestEmbedGameMetadata:
         game.genres = ["Puzzle", "Platform"]
         game.themes = []
         game.steam_tags = []
-        game.summary = None
+        game.description = None
         
         with patch("services.game_embeddings.embed_text", side_effect=Exception("Embedding failed")):
             embedding = embed_game_metadata(game)
