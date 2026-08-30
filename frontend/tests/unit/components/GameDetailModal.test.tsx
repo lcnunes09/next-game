@@ -1080,6 +1080,29 @@ describe("GameDetailModal", () => {
       })
     })
 
+    it("does not claim success when the recheck confirms the same match and it's still unrated", async () => {
+      // Real user report: "Asleep: Act 1" was confidently matched
+      // (igdb_id present, genres/tags/developer all correct) but IGDB
+      // simply has no rating for it — clicking Recheck re-confirmed the
+      // exact same match, yet the old wording ("Refreshed IGDB match")
+      // implied something had been fixed, when nothing had changed at all.
+      const { recheckIgdb } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      ;(recheckIgdb as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "matched",
+        game_id: 1,
+        game: { ...makeUnratedGame().game, igdb_id: 291150 },
+      })
+
+      renderModal(makeUnratedGame({ game: { ...makeUnratedGame().game, igdb_id: 291150 } }))
+      await userEvent.click(screen.getByRole("button", { name: /recheck match/i }))
+
+      await waitFor(() => {
+        expect(toast).toHaveBeenCalledWith(expect.stringContaining("still matched the same way"))
+      })
+      expect(toast.success).not.toHaveBeenCalled()
+    })
+
     it("propagates a successful recheck to the parent's list via onUpdate", async () => {
       // Regression test for a real user report: "NieR:Automata™" was
       // matched via steam_appid to an IGDB placeholder entry with no rating
