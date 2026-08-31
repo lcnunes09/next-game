@@ -375,6 +375,18 @@ class TestGetCandidateGameIds:
         candidates = get_candidate_game_ids(user, db, seed_ids=set())
         assert game.id in candidates
 
+    def test_zero_playtime_playing_game_not_a_candidate(self, db: Session):
+        """A PSN trophy-only sync artifact can have status="playing" with
+        playtime_minutes=0 (achievements unlocked but no tracked playtime) —
+        it's actively engaged, not untouched backlog, so it shouldn't be
+        suggested as something new to try. It belongs in Continue Playing
+        once real playtime/last_played data exists, not here."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=7)
+        make_user_game(db, user, game, playtime_minutes=0, status="playing")
+        candidates = get_candidate_game_ids(user, db, seed_ids=set())
+        assert game.id not in candidates
+
 
 class TestGenerateRecommendations:
     def test_returns_empty_when_no_seeds(self, db: Session):

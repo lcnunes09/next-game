@@ -329,6 +329,7 @@ def get_candidate_game_ids(user: User, db: Session, seed_ids: set[int]) -> set[i
         .filter(
             UserGame.user_id == user.id,
             UserGame.playtime_minutes == 0,
+            UserGame.status == "backlog",
             UserGame.hidden.is_(False),
         )
         .all()
