@@ -153,6 +153,23 @@ class TestStripCrossAttributedSentences:
         assert "Assassin's Creed Shadows" not in result
         assert "great soundtrack" in result
 
+    def test_matches_a_dlc_named_game_by_its_base_game_alias(self) -> None:
+        """Confirmed live: the stored name is "Vampire Crawlers: The Turbo
+        Wildcard from Vampire Survivors", but the model referred to it as
+        just "Vampire Survivors" (the base game) — the mismatch silently
+        broke the name match, letting a fabricated "Souls-like" claim
+        through undetected in production."""
+        vampire_crawlers = MagicMock()
+        vampire_crawlers.name = "Vampire Crawlers: The Turbo Wildcard from Vampire Survivors"
+        text = (
+            "Hero's Adventure: Road to Passion is a wuxia RPG. "
+            "It stands out as a souls-like game, similar to Vampire Survivors. "
+            "It also has multiple endings."
+        )
+        result = _strip_cross_attributed_sentences(text, "Hero's Adventure: Road to Passion", [vampire_crawlers])
+        assert "Vampire Survivors" not in result
+        assert "multiple endings" in result
+
 
 class TestGenerateExplanation:
     def test_generates_explanation_with_complete_profile(self) -> None:
@@ -281,6 +298,70 @@ class TestGenerateExplanation:
 
         prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
         assert "Most similar to this specific pick: Ori and the Blind Forest (5h)" in prompt
+
+    def test_most_similar_to_states_the_real_shared_genres_and_themes(self) -> None:
+        """Confirmed live: recommending Hero's Adventure: Road to Passion
+        (real genres: RPG, Simulator, Turn-based strategy, Adventure,
+        Indie) on the basis of its similarity to a game named only
+        "Vampire Survivors" in the prompt, the model called that game
+        "role-playing genre" to justify the comparison — its real genres
+        were Strategy/Turn-based strategy/Adventure/Indie/Card & Board
+        Game, no RPG at all. Nothing in the prompt had ever stated the
+        seed game's actual genres, so the model guessed from its own
+        training. Stating the real, computed overlap removes the need to
+        guess — and gives a specific, real reason instead of a vague one."""
+        mock_game = MagicMock()
+        mock_game.name = "Hero's Adventure: Road to Passion"
+        mock_game.genres = ["Role-playing (RPG)", "Adventure", "Indie"]
+        mock_game.themes = ["Fantasy", "Open world"]
+        mock_game.game_modes = []
+        mock_game.developer = None
+        mock_game.description = None
+
+        most_similar_game = MagicMock()
+        most_similar_game.name = "Vampire Survivors"
+        most_similar_game.genres = ["Strategy", "Adventure", "Indie"]
+        most_similar_game.themes = ["Action", "Fantasy"]
+        most_similar_to = [(most_similar_game, 300)]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Grounded explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], [], [], most_similar_to=most_similar_to)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "shares genres Adventure, Indie and themes Fantasy" in prompt
+
+    def test_most_similar_to_with_no_overlap_states_no_genre_or_theme_fact(self) -> None:
+        """No shared genre/theme must never be silently filled in — the
+        label stays plain (name + hours), and the prompt rule tells the
+        model not to invent one for a seed game with no stated overlap."""
+        mock_game = MagicMock()
+        mock_game.name = "Hero's Adventure: Road to Passion"
+        mock_game.genres = ["Role-playing (RPG)"]
+        mock_game.themes = ["Fantasy"]
+        mock_game.game_modes = []
+        mock_game.developer = None
+        mock_game.description = None
+
+        most_similar_game = MagicMock()
+        most_similar_game.name = "Puzzle Game"
+        most_similar_game.genres = ["Puzzle"]
+        most_similar_game.themes = ["Comedy"]
+        most_similar_to = [(most_similar_game, 300)]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Grounded explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], [], [], most_similar_to=most_similar_to)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Most similar to this specific pick: Puzzle Game (5h)" in prompt
+        assert "shares" not in prompt.split("Most similar to this specific pick:")[1].split("\n")[0]
 
     def test_most_similar_to_suppresses_favorites_and_top_played(self) -> None:
         """A weaker local model will cite whatever named game is most
@@ -602,7 +683,7 @@ class TestGenerateExplanation:
                     )
 
         prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
-        assert "Every genre/theme/tag/mechanic word anywhere in this prompt" in prompt
+        assert "Every OTHER genre/theme/tag/mechanic word anywhere in this prompt" in prompt
         assert "describes Stellar Blade and Stellar Blade alone" in prompt
         assert "quotes are OTHER Steam reviewers' words about Stellar Blade ONLY" in prompt
         assert 'Do not say the player "reviewed", "wrote about", or "mentioned" any game' in prompt

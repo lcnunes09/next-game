@@ -48,9 +48,26 @@ def _normalize_apostrophes(text: str) -> str:
     return text.replace("’", "'").replace("‘", "'")
 
 
+def _name_aliases(name: str) -> list[str]:
+    """A DLC/expansion is sometimes catalogued as "X from Y" (the base
+    game) — confirmed live: "Vampire Crawlers: The Turbo Wildcard from
+    Vampire Survivors" was mentioned by the model as just "Vampire
+    Survivors", which never matched the full stored name and let a
+    cross-attributed sentence through undetected. The trailing " from X"
+    segment is a real, recognizable alias worth matching on too."""
+    aliases = [name]
+    marker = " from "
+    idx = name.rfind(marker)
+    if idx != -1:
+        aliases.append(name[idx + len(marker):])
+    return aliases
+
+
 def _strip_cross_attributed_sentences(text: str, game_name: str, named_games: list) -> str:
     other_names = [
-        _normalize_apostrophes(g.name) for g in named_games if g.name and g.name != game_name
+        _normalize_apostrophes(alias)
+        for g in named_games if g.name and g.name != game_name
+        for alias in _name_aliases(g.name)
     ]
     if not other_names:
         return text
@@ -155,6 +172,27 @@ def generate_explanation(
             label = g.name
             if mins:
                 label += f" ({round(mins / 60)}h)"
+            # The actual reason similarity scored this pair highly can be
+            # semantic (embedding closeness) with no genre/theme overlap at
+            # all — so this is stated as a fact when it exists, never
+            # invented when it doesn't. Confirmed live: recommending
+            # Hero's Adventure: Road to Passion (a wuxia RPG) on this
+            # basis, the model called "Vampire Survivors" a "role-playing
+            # genre" game to justify the comparison — its real genres are
+            # Strategy/Turn-based strategy/Adventure/Indie/Card & Board
+            # Game, no RPG at all, and nothing in the prompt had ever said
+            # otherwise. Without this game's own genre/theme data here,
+            # the model had nothing to draw on but its own (wrong) guess.
+            if recommended_game:
+                shared_genres = sorted(set(recommended_game.genres or []) & set(g.genres or []))
+                shared_themes = sorted(set(recommended_game.themes or []) & set(g.themes or []))
+                overlap = []
+                if shared_genres:
+                    overlap.append(f"genres {', '.join(shared_genres)}")
+                if shared_themes:
+                    overlap.append(f"themes {', '.join(shared_themes)}")
+                if overlap:
+                    label += f" — shares {' and '.join(overlap)}"
             parts.append(label)
             named_games.append(g)
         if parts:
@@ -287,7 +325,8 @@ Rules:
 - If "Story/premise" is present, use it — setting, premise, tone are as real a basis for "this fits you" as genre tags are, and make the explanation about what the game actually is, not just its label
 - If "Player tags" is present, it's real player-voted descriptors (e.g. "Souls-like", "Roguelike", "Difficult") — use it to compare how this game actually plays or how hard it is, not just its genre bucket
 - ONLY reference games listed in the player profile — do not invent or mention any other titles
-- The player-profile games above are named with ONLY the playtime/rating shown — that is the ENTIRE extent of what you know about them. Every genre/theme/tag/mechanic word anywhere in this prompt (including "souls-like" or any other Player tag, and anything in a review quote) describes {game_name} and {game_name} alone. Writing a sentence like "the [X] gameplay you enjoyed in [profile game]" is exactly the mistake to avoid unless [X] was stated about that exact profile game above — it was not, for any of them
+- The player-profile games above are named with ONLY the playtime/rating shown, plus — for a "Most similar to this specific pick" entry only — a "shares genres/themes ..." fact when one is stated right after its name. That is the ENTIRE extent of what you know about any of them; do not add to it. Every OTHER genre/theme/tag/mechanic word anywhere in this prompt (including "souls-like" or any other Player tag, and anything in a review quote) describes {game_name} and {game_name} alone. Writing a sentence like "the [X] gameplay you enjoyed in [profile game]" is exactly the mistake to avoid unless [X] was stated about that exact profile game above
+- If a "Most similar to this specific pick" game has a "shares genres/themes ..." fact, that is the specific, real reason to cite — name the actual shared genre or theme word, not a vague "similar genres." If it has NO such fact, do not guess or invent its genre/theme from your own knowledge (a real, confirmed mistake: calling a game "role-playing genre" to justify a comparison when its real genres were Strategy/Adventure/Indie, nothing RPG about it) — ground the fit in {game_name}'s own Story/premise, Player tags, or reviews instead, or say plainly that the connection is more about overall feel than a specific shared trait
 - "What players actually say about {game_name}" quotes are OTHER Steam reviewers' words about {game_name} ONLY — never the profile player's own words, and never about any other game. Do not say the player "reviewed", "wrote about", or "mentioned" any game, and do not attribute a quote's content to a different game named above
 - Do NOT make generic statements like "you enjoy RPGs" without showing HOW this game's RPG elements match their specific favorites
 - Be direct and specific — no filler phrases like "you might find" or "I think you'll enjoy"
