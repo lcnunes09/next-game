@@ -48,6 +48,26 @@ class TestGamesNeedingReviews:
 
         assert game.id in {g.id for g in result}
 
+    def test_a_reviews_exhausted_game_is_excluded_even_with_few_reviews(self, db):
+        """Steam genuinely has fewer than REVIEWS_PER_GAME_TARGET reviews
+        for some real, small/niche owned titles — without this exclusion,
+        such a game's count can never reach the target, so it gets
+        re-selected by every single future run forever. Confirmed live: a
+        backfill spun on the same ~21 such games for hundreds of
+        consecutive attempts without ever reaching the rest of the library."""
+        from datetime import datetime, timezone
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        make_user_game(db, user, game, playtime_minutes=60)
+        db.add(GameReview(steam_appid=1, game_name=game.name, review_id="r1", review_text="Good", voted_up=True))
+        game.reviews_exhausted_at = datetime.now(timezone.utc)
+        db.commit()
+
+        result = games_needing_reviews(db, limit=10)
+
+        assert game.id not in {g.id for g in result}
+
     def test_a_game_with_enough_reviews_is_excluded(self, db):
         user = make_user(db)
         game = make_game(db, steam_appid=1)

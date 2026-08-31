@@ -595,6 +595,7 @@ def games_needing_reviews(db, limit: int) -> list:
     def needs_reviews(query):
         return query.outerjoin(subq, Game.steam_appid == subq.c.steam_appid).filter(
             Game.steam_appid.isnot(None),
+            Game.reviews_exhausted_at.is_(None),
             (subq.c.cnt.is_(None)) | (subq.c.cnt < REVIEWS_PER_GAME_TARGET),
         )
 
@@ -640,6 +641,7 @@ def enrich_reviews_task(self):
     queued for embedding so RAG can use them in recommendation explanations.
     See games_needing_reviews for the prioritization this draws its batch from.
     """
+    from datetime import datetime, timezone
     from database import SessionLocal
     from services.steam_reviews import fetch_reviews, SteamRateLimitError
     from services.rate_limiter import RateLimitTimeout
@@ -655,6 +657,14 @@ def enrich_reviews_task(self):
                 if reviews:
                     saved = _save_reviews(db, game.steam_appid, game.name, reviews, "expanded", game)
                     enriched += saved
+                # Fewer than requested means Steam genuinely has no more to
+                # give, not that this game just hasn't been reached enough
+                # times yet — without marking that, this game (and every
+                # other one like it) gets re-selected by every future run
+                # forever, since its count can never reach the target.
+                if len(reviews) < REVIEWS_PER_GAME_TARGET:
+                    game.reviews_exhausted_at = datetime.now(timezone.utc)
+                    db.commit()
             except RateLimitTimeout:
                 # Budget exhausted, not just this game — steam_store is
                 # shared with storesearch/SteamSpy lookups too, so every

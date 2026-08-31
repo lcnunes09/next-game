@@ -121,6 +121,16 @@ class Game(Base):
     # what caused a confirmed-in-production loop of 2,000+ real IGDB
     # requests for one game.
     steam_appid_checked_at = Column(DateTime, nullable=True)
+    # Set once a Steam review fetch returns fewer than
+    # REVIEWS_PER_GAME_TARGET reviews — Steam genuinely has fewer than the
+    # target for this game, not "hasn't been enriched enough yet". Same
+    # class of gap as steam_appid_checked_at above, confirmed live: a batch
+    # of small/niche owned titles (a handful of real reviews on Steam,
+    # nowhere near 25) kept being re-selected by every single enrichment
+    # run forever, since a count that can never reach the target never
+    # satisfies "has enough reviews" — starving every other game in the
+    # library that hadn't been reached at all yet.
+    reviews_exhausted_at = Column(DateTime, nullable=True)
 
     # Enhanced features for recommendation system (Phase 0A)
     steam_tags = Column(ARRAY(String), nullable=True)
