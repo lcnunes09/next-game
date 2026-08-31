@@ -128,6 +128,16 @@ class TestFormatReviewsForPrompt:
         for i in range(3):
             assert f"Review {i}" in result
 
+    def test_header_warns_against_attributing_quotes_to_another_game(self):
+        """Confirmed live: stating this constraint only in the prompt's
+        distant Rules section wasn't enough — the model kept borrowing a
+        descriptor from a review (e.g. "souls-like") and applying it to an
+        unrelated game named elsewhere in the prompt. Repeating it right
+        next to the quotes is what actually stopped it."""
+        review = _make_review("turned out to be a souls-like game")
+        result = format_reviews_for_prompt([review], "Stellar Blade")
+        assert "never apply anything said here to a different game" in result
+
 
 # ── retrieve_relevant_reviews ─────────────────────────────────────────────────
 

@@ -5,6 +5,7 @@ Ollama LLM client for gaming assistant features.
 - mood_search: Natural language game search ("something like Dark Souls but chill")
 """
 import logging
+import re
 import ollama
 from typing import Optional
 from config import get_settings
@@ -13,6 +14,37 @@ settings = get_settings()
 logger = logging.getLogger(__name__)
 
 FALLBACK_MODEL = "mistral:7b"
+
+#: Confirmed live, recommending Stellar Blade: even with an explicit prompt
+#: rule forbidding it — stated twice, once in the distant Rules section and
+#: once again right next to the review quotes it governs — the local model
+#: still sometimes wrote a sentence like "the souls-like gameplay you
+#: enjoyed in NieR:Automata", attributing a descriptor that only ever
+#: appears in the recommended game's own reviews/tags to a different game
+#: named in the player's profile. Neither prompt fix eliminated it
+#: reliably (roughly half of a handful of live regenerations still had it
+#: in some form), so this is a deterministic backstop rather than a hope
+#: that the model complies: any sentence naming both one of these terms
+#: and a profile game other than the recommended one is dropped outright.
+_CROSS_ATTRIBUTION_TERMS = ("souls-like", "soulslike", "souls-lite")
+
+
+def _strip_cross_attributed_sentences(text: str, game_name: str, named_games: list) -> str:
+    other_names = [g.name for g in named_games if g.name and g.name != game_name]
+    if not other_names:
+        return text
+
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    kept = []
+    for sentence in sentences:
+        lowered = sentence.lower()
+        has_term = any(term in lowered for term in _CROSS_ATTRIBUTION_TERMS)
+        has_other_game = any(name.lower() in lowered for name in other_names)
+        if has_term and has_other_game:
+            continue
+        kept.append(sentence)
+    result = " ".join(kept).strip()
+    return result if result else text
 
 
 def _resolve_model() -> str:
@@ -194,7 +226,18 @@ def generate_explanation(
             if story_snippet:
                 game_info.append(f"Story/premise: {story_snippet}")
 
-    # Include semantically retrieved player reviews as grounding context
+    # Include semantically retrieved player reviews as grounding context.
+    # These are OTHER Steam players' words about the recommended game only —
+    # never the profile player's own, and never about any other game named
+    # above. Confirmed live: recommending Stellar Blade, the model correctly
+    # pulled "souls-like" from these Stellar Blade reviews, then rewrote it
+    # as "the 'Souls-like' gameplay they experienced in God of War" (a game
+    # named only via its playtime, with no genre/tag/review data of its own
+    # in the prompt) and separately invented "their reviews of God of War
+    # and NieR:Automata" outright — no such reviews exist anywhere in this
+    # pipeline. Two distinct fabrications from the same review_block, each
+    # now blocked by an explicit rule below rather than left to the model's
+    # judgment about what the labeled block does and doesn't say.
     review_block = ""
     if game_reviews:
         try:
@@ -223,7 +266,8 @@ Rules:
 - If "Story/premise" is present, use it — setting, premise, tone are as real a basis for "this fits you" as genre tags are, and make the explanation about what the game actually is, not just its label
 - If "Player tags" is present, it's real player-voted descriptors (e.g. "Souls-like", "Roguelike", "Difficult") — use it to compare how this game actually plays or how hard it is, not just its genre bucket
 - ONLY reference games listed in the player profile — do not invent or mention any other titles
-- If review quotes support the match, reference what actual players experienced (not generic assumptions)
+- The player-profile games above are named with ONLY the playtime/rating shown — that is the ENTIRE extent of what you know about them. Every genre/theme/tag/mechanic word anywhere in this prompt (including "souls-like" or any other Player tag, and anything in a review quote) describes {game_name} and {game_name} alone. Writing a sentence like "the [X] gameplay you enjoyed in [profile game]" is exactly the mistake to avoid unless [X] was stated about that exact profile game above — it was not, for any of them
+- "What players actually say about {game_name}" quotes are OTHER Steam reviewers' words about {game_name} ONLY — never the profile player's own words, and never about any other game. Do not say the player "reviewed", "wrote about", or "mentioned" any game, and do not attribute a quote's content to a different game named above
 - Do NOT make generic statements like "you enjoy RPGs" without showing HOW this game's RPG elements match their specific favorites
 - Be direct and specific — no filler phrases like "you might find" or "I think you'll enjoy"
 - If the game doesn't clearly match their profile, say so honestly rather than forcing a connection
@@ -246,7 +290,8 @@ Rules:
             # the model didn't choose to stop there.
             options={"temperature": 0.7, "num_predict": 450},
         )
-        return response["message"]["content"].strip()
+        raw = response["message"]["content"].strip()
+        return _strip_cross_attributed_sentences(raw, game_name, named_games)
     except Exception:
         return f"Based on your playtime patterns and favorites, {game_name} looks like a strong match for your taste."
 

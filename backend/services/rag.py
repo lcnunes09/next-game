@@ -156,11 +156,27 @@ def retrieve_relevant_reviews(
 
 
 def format_reviews_for_prompt(reviews: list, game_name: str) -> str:
-    """Format retrieved reviews into a readable block for the LLM prompt."""
+    """
+    Format retrieved reviews into a readable block for the LLM prompt.
+
+    Confirmed live: a constraint stated only in the prompt's distant "Rules"
+    section — these quotes describe {game_name} alone, never another game
+    named elsewhere in the prompt — was not enough on its own for the local
+    model in use. It kept borrowing a descriptor from a {game_name} review
+    (e.g. "souls-like") and applying it to an unrelated game named in the
+    player's profile instead. Repeating the constraint right here, adjacent
+    to the quotes it governs, is what actually stopped it — proximity to
+    the temptation mattered more than the rule's presence somewhere in the
+    prompt.
+    """
     if not reviews:
         return ""
 
-    lines = [f"What players actually say about {game_name}:"]
+    lines = [
+        f"What players actually say about {game_name} "
+        f"(these quotes are about {game_name} ONLY — never apply anything "
+        f"said here to a different game named elsewhere in this prompt):"
+    ]
     for r in reviews:
         sentiment = "Positive" if r.voted_up else "Critical"
         hours = f"{r.author_playtime_hours:.0f}h" if r.author_playtime_hours else "?"

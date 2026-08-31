@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 
 from llm.ollama_client import (
     _resolve_model,
+    _strip_cross_attributed_sentences,
     generate_explanation,
     generate_continue_playing_nudge,
     chat,
@@ -68,6 +69,52 @@ class TestResolveModel:
             with patch("llm.ollama_client.settings.ollama_model", "openhermes:latest"):
                 model = _resolve_model()
                 assert model == "openhermes:latest"
+
+
+class TestStripCrossAttributedSentences:
+    """Deterministic backstop for the specific hallucination confirmed live
+    on Stellar Blade: even with an explicit prompt rule against it, the
+    model sometimes still wrote a sentence attributing a descriptor that
+    only ever describes the recommended game (from its own reviews/tags)
+    to a different game named in the player's profile — e.g. "the
+    souls-like gameplay you enjoyed in NieR:Automata". Roughly half of a
+    handful of live regenerations still had it in some form even after two
+    rounds of prompt tightening, so this doesn't rely on the model
+    complying — it drops any sentence caught making the claim."""
+
+    def test_drops_a_sentence_attributing_souls_like_to_another_named_game(self) -> None:
+        god_of_war = MagicMock()
+        god_of_war.name = "God of War"
+        text = (
+            "Stellar Blade offers a post-apocalyptic setting. "
+            "The combat is reminiscent of the souls-like gameplay you enjoyed in God of War. "
+            "It also has a great soundtrack."
+        )
+        result = _strip_cross_attributed_sentences(text, "Stellar Blade", [god_of_war])
+        assert "God of War" not in result
+        assert "post-apocalyptic setting" in result
+        assert "great soundtrack" in result
+
+    def test_leaves_the_term_alone_when_only_the_recommended_game_is_named(self) -> None:
+        text = "Stellar Blade's souls-like combat is a great fit for you."
+        result = _strip_cross_attributed_sentences(text, "Stellar Blade", [])
+        assert result == text
+
+    def test_leaves_unrelated_sentences_alone(self) -> None:
+        nier = MagicMock()
+        nier.name = "NieR:Automata"
+        text = "You've put 94 hours into NieR:Automata, showing you enjoy action RPGs."
+        result = _strip_cross_attributed_sentences(text, "Stellar Blade", [nier])
+        assert result == text
+
+    def test_never_returns_an_empty_string(self) -> None:
+        """If every sentence happens to trip the guard, showing nothing
+        would be worse than showing the (imperfect) original text."""
+        god_of_war = MagicMock()
+        god_of_war.name = "God of War"
+        text = "This is a souls-like game just like God of War."
+        result = _strip_cross_attributed_sentences(text, "Stellar Blade", [god_of_war])
+        assert result == text
 
 
 class TestGenerateExplanation:
@@ -476,6 +523,89 @@ class TestGenerateExplanation:
         prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
         assert "Same developer:" not in prompt
         assert "Goddess of Victory" not in prompt
+
+    def test_review_and_profile_game_misattribution_are_explicitly_forbidden(self) -> None:
+        """Confirmed live, recommending Stellar Blade: the model correctly
+        pulled "souls-like" from Stellar Blade's own Steam reviews, then
+        rewrote it as "the 'Souls-like' gameplay they experienced in God of
+        War" (a profile game named only via its playtime, with no genre/tag/
+        review data of its own in the prompt) — and separately invented
+        "their reviews of God of War and NieR:Automata" outright, though no
+        such reviews exist anywhere in this pipeline. Both fabrications drew
+        on the SAME review_block, so both must be explicitly forbidden."""
+        mock_game = MagicMock()
+        mock_game.name = "Stellar Blade"
+        mock_game.genres = ["Action"]
+        mock_game.themes = ["Science fiction"]
+        mock_game.game_modes = []
+        mock_game.developer = "SHIFT UP"
+        mock_game.description = None
+        mock_game.steam_tags = None
+
+        most_similar_game = MagicMock()
+        most_similar_game.name = "God of War"
+        most_similar_to = [(most_similar_game, 3030)]
+
+        mock_review = MagicMock()
+        mock_review.review_text = "turned out to be a souls-like game"
+        mock_review.voted_up = True
+        game_reviews = [mock_review]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                with patch(
+                    "services.rag.format_reviews_for_prompt",
+                    return_value='What players actually say about Stellar Blade:\n  [Positive, ?h]: "turned out to be a souls-like game"',
+                ):
+                    generate_explanation(
+                        mock_game, [], [], [], game_reviews, most_similar_to=most_similar_to
+                    )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Every genre/theme/tag/mechanic word anywhere in this prompt" in prompt
+        assert "describes Stellar Blade and Stellar Blade alone" in prompt
+        assert "quotes are OTHER Steam reviewers' words about Stellar Blade ONLY" in prompt
+        assert 'Do not say the player "reviewed", "wrote about", or "mentioned" any game' in prompt
+
+    def test_a_model_response_that_still_misattributes_is_cleaned_before_returning(self) -> None:
+        """The prompt rules alone weren't reliable enough (see the test
+        above) — this confirms the deterministic backstop actually runs on
+        the real return path, not just as a standalone function."""
+        mock_game = MagicMock()
+        mock_game.name = "Stellar Blade"
+        mock_game.genres = ["Action"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "SHIFT UP"
+        mock_game.description = None
+        mock_game.steam_tags = None
+
+        most_similar_game = MagicMock()
+        most_similar_game.name = "NieR:Automata"
+        most_similar_to = [(most_similar_game, 5615)]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {
+            "message": {
+                "content": (
+                    "Stellar Blade is a great pick for you. "
+                    "The combat is reminiscent of the souls-like gameplay you enjoyed in NieR:Automata. "
+                    "It also has a great soundtrack."
+                )
+            }
+        }
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                explanation = generate_explanation(
+                    mock_game, [], [], [], most_similar_to=most_similar_to
+                )
+
+        assert "NieR:Automata" not in explanation
+        assert "great soundtrack" in explanation
 
     def test_returns_fallback_message_when_no_metadata(self) -> None:
         mock_game = MagicMock()
