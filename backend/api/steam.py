@@ -213,7 +213,12 @@ def upsert_game(db: Session, steam_game: dict) -> Game:
         game = Game(steam_appid=appid)
         db.add(game)
 
-    game.name = steam_game.get("name", f"App {appid}")
+    # Once a game has a confirmed IGDB match, that match's own name is
+    # authoritative — a platform's own catalog listing shouldn't silently
+    # override an edition-specific IGDB match on every sync (see
+    # psn_sync.py's upsert_game for the confirmed real-account case).
+    if not game.igdb_id:
+        game.name = steam_game.get("name", f"App {appid}")
     if steam_game.get("img_icon_url"):
         game.capsule_image = (
             f"https://media.steampowered.com/steamcommunity/public/images/apps/"

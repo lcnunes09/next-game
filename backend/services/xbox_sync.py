@@ -54,7 +54,12 @@ def upsert_game(db: Session, title: XboxTitle) -> Game:
             platform_game_id=title.title_id,
         ))
 
-    game.name = title.name or game.name
+    # Once a game has a confirmed IGDB match, that match's own name is
+    # authoritative — a platform's own catalog listing shouldn't silently
+    # override an edition-specific IGDB match on every sync (see
+    # psn_sync.py's upsert_game for the confirmed real-account case).
+    if not game.igdb_id:
+        game.name = title.name or game.name
     if title.display_image and not game.header_image:
         game.header_image = title.display_image
     # Xbox's own genres are coarse ("Action & adventure") but real, and they keep

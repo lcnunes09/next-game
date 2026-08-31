@@ -73,7 +73,13 @@ def upsert_game(db: Session, title: PSNTitle) -> Game:
                 platform_game_id=identifier,
             ))
 
-    game.name = title.name or game.name
+    # Once a game has a confirmed IGDB match, that match's own name is
+    # authoritative — confirmed on a real account: title_stats reports "DEATH
+    # STRANDING™" (the base game's name) even for a Director's Cut purchase,
+    # so every sync silently reverted the display name back to the base game
+    # after IGDB had already matched the edition-specific catalog entry.
+    if not game.igdb_id:
+        game.name = title.name or game.name
     # A gap-fill, never a replacement: IGDB's cover (via enrichment) is
     # preferred when a confident match exists, but titles that never match —
     # or haven't been enriched yet — would otherwise show no image at all.
