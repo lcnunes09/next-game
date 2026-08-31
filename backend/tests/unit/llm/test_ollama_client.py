@@ -322,6 +322,30 @@ class TestGenerateExplanation:
         prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
         assert "Story/premise: Stellar Blade is a third-person action-adventure" in prompt
 
+    def test_allows_enough_tokens_for_a_full_two_paragraph_answer(self) -> None:
+        """Regression test for a real cut-off explanation ("Kaku Ancient
+        Seal" ended mid-sentence: "In summary, Kaku Ancient Se") — the token
+        budget must be generous enough for the longer, better-grounded
+        answers Story/premise and a computed developer fact now enable,
+        not just the original "2-3 sentences" target."""
+        mock_game = MagicMock()
+        mock_game.name = "Kaku Ancient Seal"
+        mock_game.genres = ["Role-playing (RPG)", "Adventure"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Dev"
+        mock_game.description = None
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], [], [])
+
+        options = mock_client.chat.call_args[1]["options"]
+        assert options["num_predict"] >= 400
+
     def test_truncates_a_long_description_to_280_chars(self) -> None:
         mock_game = MagicMock()
         mock_game.name = "Long Game"
@@ -792,7 +816,7 @@ class TestMoodSearch:
                 generate_explanation(mock_game, [], [], [])
                 call_args = mock_client.chat.call_args
                 assert call_args[1]["options"]["temperature"] == 0.7
-                assert call_args[1]["options"]["num_predict"] == 280
+                assert call_args[1]["options"]["num_predict"] == 450
                 
                 mock_client.reset_mock()
                 

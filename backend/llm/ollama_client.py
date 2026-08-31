@@ -210,7 +210,7 @@ def generate_explanation(
 Game to explain: {game_name}
 {chr(10).join(game_info)}{review_block}
 
-Task: Write 2-3 sentences explaining why this game is a good fit for this specific player based on CONCRETE OVERLAPS.
+Task: Write 2-4 sentences (a short paragraph) explaining why this game is a good fit for this specific player based on CONCRETE OVERLAPS. If "Story/premise" or review quotes give you enough real specifics to say more, a second short paragraph is fine — but always finish your last sentence; a strong short answer beats a good one cut off mid-thought.
 Rules:
 - If a "Most similar to this specific pick" line is present, that is the ONLY game you may name from the player's library — do not mention any other title, even one you know the player owns or likes. It's the actual, computed reason this title was picked.
 - Find SPECIFIC shared elements between the recommended game and the player's favorites (same genres, themes, or gameplay modes)
@@ -232,7 +232,14 @@ Rules:
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},
             ],
-            options={"temperature": 0.7, "num_predict": 280},
+            # num_predict was 280 — enough for the original "2-3 sentences"
+            # target, too little once Story/premise and a computed "Same
+            # developer" fact gave the model real material for a second
+            # paragraph. Confirmed live: a real explanation for "Kaku
+            # Ancient Seal" was cut off mid-sentence ("In summary, Kaku
+            # Ancient Se"), not finished short — the token budget ran out,
+            # the model didn't choose to stop there.
+            options={"temperature": 0.7, "num_predict": 450},
         )
         return response["message"]["content"].strip()
     except Exception:
