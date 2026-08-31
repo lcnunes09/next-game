@@ -15,29 +15,50 @@ logger = logging.getLogger(__name__)
 
 FALLBACK_MODEL = "mistral:7b"
 
-#: Confirmed live, recommending Stellar Blade: even with an explicit prompt
-#: rule forbidding it — stated twice, once in the distant Rules section and
-#: once again right next to the review quotes it governs — the local model
-#: still sometimes wrote a sentence like "the souls-like gameplay you
-#: enjoyed in NieR:Automata", attributing a descriptor that only ever
-#: appears in the recommended game's own reviews/tags to a different game
-#: named in the player's profile. Neither prompt fix eliminated it
-#: reliably (roughly half of a handful of live regenerations still had it
-#: in some form), so this is a deterministic backstop rather than a hope
-#: that the model complies: any sentence naming both one of these terms
-#: and a profile game other than the recommended one is dropped outright.
-_CROSS_ATTRIBUTION_TERMS = ("souls-like", "soulslike", "souls-lite")
+#: Confirmed live twice now, for two different categories of the same
+#: underlying mistake: recommending Stellar Blade, even with an explicit
+#: prompt rule forbidding it, the model wrote "the souls-like gameplay you
+#: enjoyed in NieR:Automata" — a gameplay-style descriptor from Stellar
+#: Blade's own reviews, reattributed to a profile game with no such data in
+#: the prompt. Recommending Divinity: Original Sin (Classic), it wrote "the
+#: co-op multiplayer mode... similar to how you enjoy playing Assassin's
+#: Creed Shadows" — Assassin's Creed Shadows is single-player only, and its
+#: game mode was never given in the prompt either (profile games are named
+#: with ONLY playtime/rating, same rule both times). Neither prompt fix
+#: (stated in the distant Rules section, then repeated right next to the
+#: source data) eliminated the first case reliably, so this is a
+#: deterministic backstop rather than a hope that the model complies: any
+#: sentence naming both one of these terms and a profile game other than
+#: the recommended one is dropped outright. Covers the two confirmed
+#: categories — gameplay-style descriptors and game-mode words — not
+#: every word that could theoretically be misattributed this way.
+_CROSS_ATTRIBUTION_TERMS = (
+    "souls-like", "soulslike", "souls-lite",
+    "co-op", "coop", "co-operative", "cooperative",
+    "multiplayer", "single-player", "singleplayer",
+)
+
+
+def _normalize_apostrophes(text: str) -> str:
+    # A stored game name can carry a curly apostrophe ("Assassin’s Creed
+    # Shadows", U+2019) while the model's own generated text almost always
+    # uses a plain ASCII one — confirmed live: this silently broke the name
+    # match below, letting a co-op/Assassin's Creed Shadows misattribution
+    # straight through undetected because the two strings never lined up.
+    return text.replace("’", "'").replace("‘", "'")
 
 
 def _strip_cross_attributed_sentences(text: str, game_name: str, named_games: list) -> str:
-    other_names = [g.name for g in named_games if g.name and g.name != game_name]
+    other_names = [
+        _normalize_apostrophes(g.name) for g in named_games if g.name and g.name != game_name
+    ]
     if not other_names:
         return text
 
     sentences = re.split(r"(?<=[.!?])\s+", text)
     kept = []
     for sentence in sentences:
-        lowered = sentence.lower()
+        lowered = _normalize_apostrophes(sentence.lower())
         has_term = any(term in lowered for term in _CROSS_ATTRIBUTION_TERMS)
         has_other_game = any(name.lower() in lowered for name in other_names)
         if has_term and has_other_game:

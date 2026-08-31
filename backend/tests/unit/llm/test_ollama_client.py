@@ -116,6 +116,43 @@ class TestStripCrossAttributedSentences:
         result = _strip_cross_attributed_sentences(text, "Stellar Blade", [god_of_war])
         assert result == text
 
+    def test_drops_a_sentence_attributing_co_op_to_another_named_game(self) -> None:
+        """Confirmed live, recommending Divinity: Original Sin (Classic):
+        "The co-op multiplayer mode in Divinity... allows you to team up
+        with a friend... similar to how you enjoy playing Assassin's Creed
+        Shadows" — a single-player-only game. Same underlying mistake as
+        the souls-like/God of War case, different category of term."""
+        ac_shadows = MagicMock()
+        ac_shadows.name = "Assassin's Creed Shadows"
+        text = (
+            "Divinity: Original Sin (Classic) is a turn-based RPG. "
+            "The co-op multiplayer mode allows you to team up with a friend, "
+            "similar to how you enjoy playing Assassin's Creed Shadows. "
+            "It also has a great soundtrack."
+        )
+        result = _strip_cross_attributed_sentences(text, "Divinity: Original Sin (Classic)", [ac_shadows])
+        assert "Assassin's Creed Shadows" not in result
+        assert "turn-based RPG" in result
+        assert "great soundtrack" in result
+
+    def test_matches_a_game_name_despite_a_curly_apostrophe_mismatch(self) -> None:
+        """Confirmed live: the stored name is "Assassin’s Creed Shadows"
+        (curly U+2019 apostrophe), but the model's own generated text used
+        a plain ASCII apostrophe — the mismatch silently broke the name
+        match, letting the exact co-op misattribution above straight
+        through undetected in production."""
+        ac_shadows = MagicMock()
+        ac_shadows.name = "Assassin’s Creed Shadows"  # curly apostrophe, as stored
+        text = (
+            "Divinity is a great turn-based RPG. "
+            "It offers single player and multiplayer modes, "
+            "similar to Assassin's Creed Shadows. "  # plain ASCII apostrophe, as generated
+            "It also has a great soundtrack."
+        )
+        result = _strip_cross_attributed_sentences(text, "Divinity: Original Sin (Classic)", [ac_shadows])
+        assert "Assassin's Creed Shadows" not in result
+        assert "great soundtrack" in result
+
 
 class TestGenerateExplanation:
     def test_generates_explanation_with_complete_profile(self) -> None:
