@@ -630,6 +630,64 @@ def blend_semantic_similarity(content_score: float, semantic_sim: Optional[float
     return 0.7 * content_score + 0.3 * semantic_sim
 
 
+def most_similar_seed_games_blended(
+    db: Session,
+    candidate_game_id: int,
+    seed_game_ids: list[int],
+    top_n: int = 2,
+) -> list[tuple[int, float]]:
+    """
+    Which of the player's own games this one candidate is most like — same
+    purpose as content_model.most_similar_seed_games (grounding a "why
+    you'd like this" explanation in a specific reason), blended with
+    semantic embedding similarity for the same reason blend_semantic_
+    similarity exists: pure genre/theme keyword overlap can rank a shallow
+    tag match above a deeper thematic one that just doesn't happen to share
+    as many exact tag words.
+
+    Confirmed live: recommending "Stellar Blade" (Action; Sci-fi) against a
+    player's owned "God of War" (RPG/Hack and slash/Adventure; Fantasy) and
+    "NieR:Automata" (RPG/Hack and slash; Sci-fi, Fantasy, Drama) — TF-IDF
+    alone ranked God of War first purely because it matches one more raw
+    genre token (3/3 vs NieR's 2/3), even though NieR's theme match
+    ("Science fiction") and actual premise (androids reclaiming a
+    machine-dystopia on a ravaged Earth) are the far closer real
+    comparison. The embedding (now correctly including description text —
+    see the embed-game-description fix) captures that meaning-level
+    closeness TF-IDF's bag-of-words weighting can't.
+
+    Widens the TF-IDF candidate pool before blending (top_n * 3, min 6) so
+    a strong semantic match that would have ranked just outside pure-
+    TF-IDF's own top N still gets a chance to surface once blended in.
+    """
+    from recommender.content_model import most_similar_seed_games as _tfidf_most_similar
+
+    tfidf_pairs = _tfidf_most_similar(candidate_game_id, seed_game_ids, top_n=max(top_n * 3, 6))
+    if not tfidf_pairs:
+        return []
+
+    candidate = db.query(Game).filter(Game.id == candidate_game_id).first()
+    candidate_embedding = _candidate_embedding_for(candidate) if candidate else None
+    if candidate_embedding is None:
+        return tfidf_pairs[:top_n]
+
+    pool_ids = [gid for gid, _ in tfidf_pairs]
+    seeds_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(pool_ids)).all()}
+
+    blended = []
+    for game_id, tfidf_score in tfidf_pairs:
+        seed = seeds_by_id.get(game_id)
+        semantic_sim = None
+        if seed is not None:
+            seed_embedding = _candidate_embedding_for(seed)
+            if seed_embedding is not None:
+                semantic_sim = cosine_similarity_vectors(candidate_embedding, seed_embedding)
+        blended.append((game_id, blend_semantic_similarity(tfidf_score, semantic_sim)))
+
+    blended.sort(key=lambda pair: pair[1], reverse=True)
+    return blended[:top_n]
+
+
 def _result_row(
     game: Game,
     score: float,

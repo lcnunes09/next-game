@@ -570,37 +570,84 @@ def embed_game_metadata_task(self):
         db.close()
 
 
+def games_needing_reviews(db, limit: int) -> list:
+    """
+    Up to `limit` games with fewer than REVIEWS_PER_GAME_TARGET saved
+    reviews, prioritized library games first, then recently recommended
+    games, then general catalog — same reasoning and pattern as
+    embed_game_metadata_task. At REVIEW_ENRICH_BATCH=12/hour, an
+    undifferentiated ~10k-game catalog order meant a game could sit
+    unreached for weeks even after being recommended to the user (confirmed
+    live: a title recommended and asked about had zero reviews weeks after
+    being added to the catalog) — the explanation LLM had no real review
+    data for it to ground on, purely because review coverage hadn't
+    reached it yet, nothing else.
+    """
+    from models import Game, GameReview, UserGame, Recommendation
+    from sqlalchemy import func
+
+    subq = (
+        db.query(GameReview.steam_appid, func.count(GameReview.id).label("cnt"))
+        .group_by(GameReview.steam_appid)
+        .subquery()
+    )
+
+    def needs_reviews(query):
+        return query.outerjoin(subq, Game.steam_appid == subq.c.steam_appid).filter(
+            Game.steam_appid.isnot(None),
+            (subq.c.cnt.is_(None)) | (subq.c.cnt < REVIEWS_PER_GAME_TARGET),
+        )
+
+    # Priority 1: library games (owned/played)
+    games = (
+        needs_reviews(db.query(Game).join(UserGame, UserGame.game_id == Game.id))
+        .distinct()
+        .limit(limit)
+        .all()
+    )
+
+    # Priority 2: recently recommended games
+    if len(games) < limit:
+        seen_ids = {g.id for g in games}
+        rec_games = (
+            needs_reviews(db.query(Game).join(Recommendation, Recommendation.game_id == Game.id))
+            .filter(~Game.id.in_(seen_ids) if seen_ids else True)
+            .distinct()
+            .limit(limit - len(games))
+            .all()
+        )
+        games += rec_games
+
+    # Priority 3: general catalog, filling whatever's left of the batch
+    if len(games) < limit:
+        seen_ids = {g.id for g in games}
+        catalog_games = (
+            needs_reviews(db.query(Game))
+            .filter(~Game.id.in_(seen_ids) if seen_ids else True)
+            .limit(limit - len(games))
+            .all()
+        )
+        games += catalog_games
+
+    return games
+
+
 @celery_app.task(name="tasks.sync_tasks.enrich_reviews_task", bind=True, max_retries=3)
 def enrich_reviews_task(self):
     """
     Fetch top 25 Steam reviews for games that have none or fewer than 25.
     Covers both library and discover (catalog) games. New reviews are saved and
     queued for embedding so RAG can use them in recommendation explanations.
+    See games_needing_reviews for the prioritization this draws its batch from.
     """
     from database import SessionLocal
-    from models import Game, GameReview
-    from sqlalchemy import func
     from services.steam_reviews import fetch_reviews, SteamRateLimitError
     from services.rate_limiter import RateLimitTimeout
     from api.dataset import _save_reviews
 
     db = SessionLocal()
     try:
-        subq = (
-            db.query(GameReview.steam_appid, func.count(GameReview.id).label("cnt"))
-            .group_by(GameReview.steam_appid)
-            .subquery()
-        )
-        games = (
-            db.query(Game)
-            .outerjoin(subq, Game.steam_appid == subq.c.steam_appid)
-            .filter(
-                Game.steam_appid.isnot(None),
-                (subq.c.cnt.is_(None)) | (subq.c.cnt < REVIEWS_PER_GAME_TARGET),
-            )
-            .limit(REVIEW_ENRICH_BATCH)
-            .all()
-        )
+        games = games_needing_reviews(db, REVIEW_ENRICH_BATCH)
         enriched = 0
         for game in games:
             try:

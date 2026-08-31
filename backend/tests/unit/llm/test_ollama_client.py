@@ -78,6 +78,7 @@ class TestGenerateExplanation:
         mock_game.themes = ["Fantasy"]
         mock_game.game_modes = ["Single player"]
         mock_game.developer = "Team Cherry"
+        mock_game.description = None
         
         top_played_game = MagicMock()
         top_played_game.name = "Celeste"
@@ -108,6 +109,7 @@ class TestGenerateExplanation:
         mock_game.themes = []
         mock_game.game_modes = []
         mock_game.developer = "Team Cherry"
+        mock_game.description = None
         mock_game.steam_tags = ["Souls-like", "Difficult", "Metroidvania"]
 
         mock_client = MagicMock()
@@ -129,6 +131,7 @@ class TestGenerateExplanation:
         mock_game.themes = []
         mock_game.game_modes = []
         mock_game.developer = "Team Cherry"
+        mock_game.description = None
         mock_game.steam_tags = None
 
         mock_client = MagicMock()
@@ -148,6 +151,7 @@ class TestGenerateExplanation:
         mock_game.themes = []
         mock_game.game_modes = []
         mock_game.developer = "FromSoftware"
+        mock_game.description = None
         
         abandoned_game = MagicMock()
         abandoned_game.name = "Elden Ring"
@@ -178,6 +182,7 @@ class TestGenerateExplanation:
         mock_game.themes = []
         mock_game.game_modes = []
         mock_game.developer = "Team Cherry"
+        mock_game.description = None
 
         most_similar_game = MagicMock()
         most_similar_game.name = "Ori and the Blind Forest"
@@ -206,6 +211,7 @@ class TestGenerateExplanation:
         mock_game.themes = []
         mock_game.game_modes = []
         mock_game.developer = "Team Cherry"
+        mock_game.description = None
 
         most_similar_game = MagicMock()
         most_similar_game.name = "Ori and the Blind Forest"
@@ -246,6 +252,7 @@ class TestGenerateExplanation:
         mock_game.themes = []
         mock_game.game_modes = []
         mock_game.developer = "Team Cherry"
+        mock_game.description = None
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Explanation."}}
@@ -267,6 +274,7 @@ class TestGenerateExplanation:
         mock_game.themes = []
         mock_game.game_modes = []
         mock_game.developer = "Supergiant Games"
+        mock_game.description = None
         
         mock_review = MagicMock()
         mock_review.review_text = "Amazing combat and story!"
@@ -288,6 +296,163 @@ class TestGenerateExplanation:
                     prompt = call_args[1]["messages"][1]["content"]
                     assert "Review:" in prompt or "Amazing combat" in prompt
 
+    def test_includes_story_premise_from_description(self) -> None:
+        """Without this, an explanation had nothing but genre/theme labels
+        to draw from for a game with no reviews yet — real gap behind a
+        real complaint: an explanation reading as generic tag-matching
+        ("shares similar genres...") rather than about what the game is."""
+        mock_game = MagicMock()
+        mock_game.name = "Stellar Blade"
+        mock_game.genres = ["Action"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "SHIFT UP"
+        mock_game.description = (
+            "Stellar Blade is a third-person action-adventure game set on a "
+            "post-apocalyptic Earth. Players control Eve, an elite soldier."
+        )
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], [], [])
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Story/premise: Stellar Blade is a third-person action-adventure" in prompt
+
+    def test_truncates_a_long_description_to_280_chars(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Long Game"
+        mock_game.genres = ["Action"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Dev"
+        mock_game.description = "A" * 500
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], [], [])
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "A" * 281 not in prompt
+        assert "A" * 280 in prompt
+
+    def test_omits_story_premise_line_when_no_description(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Team Cherry"
+        mock_game.description = None
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], [], [])
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Story/premise:" not in prompt
+
+    def test_states_a_shared_developer_only_when_a_named_game_actually_has_one(self) -> None:
+        """Regression test for a real, confirmed hallucination: recommending
+        "Stellar Blade" (developed by SHIFT UP) grounded against the
+        player's own "God of War" (developed by Santa Monica Studio) — the
+        model claimed a shared developer that does not exist, apparently
+        from its own pretrained knowledge of God of War rather than
+        anything in the prompt (which never gave it God of War's developer
+        to compare against at all). The fact must be computed here, not
+        left for the model to infer, and must never fire when it isn't true."""
+        mock_game = MagicMock()
+        mock_game.name = "Stellar Blade"
+        mock_game.genres = ["Action"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "SHIFT UP"
+        mock_game.description = None
+
+        god_of_war = MagicMock()
+        god_of_war.name = "God of War"
+        god_of_war.developer = "Santa Monica Studio"
+        most_similar_to = [(god_of_war, 3030)]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], [], [], most_similar_to=most_similar_to)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Same developer:" not in prompt
+        assert "Santa Monica Studio also made Stellar Blade" not in prompt
+        assert "do not reliably know who developed" in prompt
+
+    def test_states_a_shared_developer_when_a_named_game_genuinely_has_one(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "NieR: Automata"
+        mock_game.genres = ["Action"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "PlatinumGames"
+        mock_game.description = None
+
+        bayonetta = MagicMock()
+        bayonetta.name = "Bayonetta"
+        bayonetta.developer = "PlatinumGames"
+        most_similar_to = [(bayonetta, 600)]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], [], [], most_similar_to=most_similar_to)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Same developer: PlatinumGames also made Bayonetta." in prompt
+
+    def test_does_not_state_a_shared_developer_with_a_game_not_named_in_the_prompt(self) -> None:
+        """most_similar_to grounding suppresses the generic favorites/
+        top_played lists — a favorite sharing a developer must not be cited
+        as a "same developer" fact either, once it's no longer even
+        mentioned in the prompt."""
+        mock_game = MagicMock()
+        mock_game.name = "Stellar Blade"
+        mock_game.genres = ["Action"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "SHIFT UP"
+        mock_game.description = None
+
+        most_similar_game = MagicMock()
+        most_similar_game.name = "NieR: Automata"
+        most_similar_game.developer = "PlatinumGames"
+        most_similar_to = [(most_similar_game, 5615)]
+
+        shift_up_fav = MagicMock()
+        shift_up_fav.name = "Goddess of Victory: Nikke"
+        shift_up_fav.developer = "SHIFT UP"
+        favorites = [shift_up_fav]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], favorites, [], most_similar_to=most_similar_to)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Same developer:" not in prompt
+        assert "Goddess of Victory" not in prompt
+
     def test_returns_fallback_message_when_no_metadata(self) -> None:
         mock_game = MagicMock()
         mock_game.name = "Unknown Game"
@@ -295,7 +460,8 @@ class TestGenerateExplanation:
         mock_game.themes = None
         mock_game.game_modes = None
         mock_game.developer = None
-        
+        mock_game.description = None
+
         explanation = generate_explanation(mock_game, [], [], [])
         
         assert "Unknown Game" in explanation
@@ -308,6 +474,7 @@ class TestGenerateExplanation:
         mock_game.themes = []
         mock_game.game_modes = []
         mock_game.developer = "Valve"
+        mock_game.description = None
         
         with patch("llm.ollama_client._get_client", side_effect=Exception("Ollama unreachable")):
             explanation = generate_explanation(mock_game, [], [], [])
@@ -322,6 +489,7 @@ class TestGenerateExplanation:
         mock_game.themes = []
         mock_game.game_modes = []
         mock_game.developer = "Dev"
+        mock_game.description = None
         
         abandoned_game = MagicMock()
         abandoned_game.name = "Game B"
@@ -611,6 +779,7 @@ class TestMoodSearch:
         mock_game.themes = []
         mock_game.game_modes = []
         mock_game.developer = "Test Dev"
+        mock_game.description = None
         
         mock_client = MagicMock()
         mock_client.chat.return_value = {

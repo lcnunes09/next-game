@@ -28,6 +28,7 @@ from recommender.hybrid import (
     score_wishlist_discover_games,
     build_user_profile_dict,
     blend_semantic_similarity,
+    most_similar_seed_games_blended,
     _repeat_delivery_penalties,
     _wishlist_pseudo_games,
     _would_recommend_by_game,
@@ -161,6 +162,78 @@ class TestBlendSemanticSimilarity:
 
     def test_blends_at_the_documented_70_30_split(self):
         assert blend_semantic_similarity(0.5, 0.9) == pytest.approx(0.7 * 0.5 + 0.3 * 0.9)
+
+
+class TestMostSimilarSeedGamesBlended:
+    """most_similar_seed_games_blended: same "which seed game is this
+    candidate most like" question as content_model.most_similar_seed_games,
+    but blended with semantic embedding similarity — pure genre/theme tag
+    overlap can rank a shallow match above a deeper thematic one, exactly
+    the real case behind this: recommending Stellar Blade ranked God of War
+    (3/3 matching genre tokens) above NieR:Automata (2/3, but the far
+    closer real premise/theme match) under TF-IDF alone."""
+
+    def test_reorders_using_semantic_similarity_when_it_disagrees_with_tfidf(self, db: Session):
+        import numpy as np
+
+        candidate = make_game(db, steam_appid=1, name="Stellar Blade")
+        god_of_war = make_game(db, steam_appid=2, name="God of War")
+        nier = make_game(db, steam_appid=3, name="NieR:Automata")
+
+        # TF-IDF alone ranks God of War first (higher raw tag overlap).
+        with (
+            patch(
+                "recommender.content_model.most_similar_seed_games",
+                return_value=[(god_of_war.id, 0.6), (nier.id, 0.4)],
+            ),
+            patch("recommender.hybrid.get_game_embedding", side_effect=lambda g: {
+                candidate.id: np.array([1.0, 0.0]),
+                god_of_war.id: np.array([0.0, 1.0]),   # orthogonal — no real semantic match
+                nier.id: np.array([1.0, 0.0]),          # identical — strong semantic match
+            }.get(g.id)),
+        ):
+            result = most_similar_seed_games_blended(
+                db, candidate.id, [god_of_war.id, nier.id], top_n=2,
+            )
+
+        assert result[0][0] == nier.id
+
+    def test_falls_back_to_pure_tfidf_when_the_candidate_has_no_embedding(self, db: Session):
+        candidate = make_game(db, steam_appid=1, name="Stellar Blade")
+        god_of_war = make_game(db, steam_appid=2, name="God of War")
+
+        with (
+            patch(
+                "recommender.content_model.most_similar_seed_games",
+                return_value=[(god_of_war.id, 0.6)],
+            ),
+            patch("recommender.hybrid.get_game_embedding", return_value=None),
+            patch("recommender.hybrid.embed_game_metadata", return_value=None),
+        ):
+            result = most_similar_seed_games_blended(db, candidate.id, [god_of_war.id], top_n=2)
+
+        assert result == [(god_of_war.id, 0.6)]
+
+    def test_returns_empty_when_tfidf_has_no_candidates(self, db: Session):
+        candidate = make_game(db, steam_appid=1)
+
+        with patch("recommender.content_model.most_similar_seed_games", return_value=[]):
+            result = most_similar_seed_games_blended(db, candidate.id, [999], top_n=2)
+
+        assert result == []
+
+    def test_widens_the_tfidf_pool_before_blending(self, db: Session):
+        """A strong semantic match ranked just outside pure-TF-IDF's own
+        top_n must still get a chance to surface once blended in."""
+        candidate = make_game(db, steam_appid=1)
+
+        with patch(
+            "recommender.content_model.most_similar_seed_games",
+            return_value=[],
+        ) as mock_tfidf:
+            most_similar_seed_games_blended(db, candidate.id, [1, 2, 3], top_n=2)
+
+        assert mock_tfidf.call_args[1]["top_n"] == 6
 
 
 class TestGetSeedGameIds:

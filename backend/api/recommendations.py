@@ -305,12 +305,38 @@ def get_discover_explanation(game_id: int, refresh: int = 0, db: Session = Depen
                 top_played=top_played,
                 favorites=fav_rows,
             )
+
+        # Same grounding the persisted-recommendation explanation gets
+        # (below) — this endpoint backs the Discover page's own "Why
+        # you'd like this" button and was missing it entirely, always
+        # falling back to the generic top_played/favorites/abandoned lists.
+        most_similar_to = []
+        try:
+            from recommender.hybrid import get_seed_game_ids, most_similar_seed_games_blended
+
+            seed_ids = get_seed_game_ids(user, db)
+            similar_pairs = most_similar_seed_games_blended(db, game.id, seed_ids, top_n=2)
+            if similar_pairs:
+                similar_ids = [gid for gid, _ in similar_pairs]
+                rows_by_id = {
+                    g.id: (g, mins) for g, mins in (
+                        db.query(Game, UserGame.playtime_minutes)
+                        .join(UserGame, UserGame.game_id == Game.id)
+                        .filter(UserGame.user_id == user.id, Game.id.in_(similar_ids))
+                        .all()
+                    )
+                }
+                most_similar_to = [rows_by_id[gid] for gid, _ in similar_pairs if gid in rows_by_id]
+        except Exception:
+            logger.warning("Could not compute most-similar seed games (non-fatal)", exc_info=True)
+
         explanation = generate_explanation(
             recommended_game=game,
             top_played=top_played,
             favorites=fav_rows,
             abandoned=abandoned_rows,
             game_reviews=game_reviews,
+            most_similar_to=most_similar_to,
         )
     except Exception:
         explanation = f"Based on your library, {game.name} looks like a strong match for your taste."
@@ -835,11 +861,10 @@ def get_explanation(
             # recommendation's explanation otherwise draws from.
             most_similar_to = []
             try:
-                from recommender.hybrid import get_seed_game_ids
-                from recommender.content_model import most_similar_seed_games
+                from recommender.hybrid import get_seed_game_ids, most_similar_seed_games_blended
 
                 seed_ids = get_seed_game_ids(user, db)
-                similar_pairs = most_similar_seed_games(rec.game_id, seed_ids, top_n=2)
+                similar_pairs = most_similar_seed_games_blended(db, rec.game_id, seed_ids, top_n=2)
                 if similar_pairs:
                     similar_ids = [gid for gid, _ in similar_pairs]
                     rows_by_id = {

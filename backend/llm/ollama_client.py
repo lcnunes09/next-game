@@ -82,6 +82,11 @@ def generate_explanation(
 
     # Build rich player profile string
     profile_lines = []
+    # Every game actually named in profile_lines below — the only ones a
+    # "Same developer" fact (see below) is allowed to compare against,
+    # since claiming a developer overlap with a game the player never even
+    # sees named would be its own kind of ungrounded claim.
+    named_games = []
 
     grounded = False
     if most_similar_to:
@@ -93,6 +98,7 @@ def generate_explanation(
             if mins:
                 label += f" ({round(mins / 60)}h)"
             parts.append(label)
+            named_games.append(g)
         if parts:
             profile_lines.append(f"Most similar to this specific pick: {', '.join(parts)}")
             grounded = True
@@ -111,10 +117,12 @@ def generate_explanation(
             if g
         )
         profile_lines.append(f"Most played: {top_str}")
+        named_games.extend(g for g, _ in top_played[:6] if g)
 
     if not grounded and favorites:
         fav_str = ", ".join(g.name for g in favorites[:5] if g)
         profile_lines.append(f"Favorites: {fav_str}")
+        named_games.extend(g for g in favorites[:5] if g)
 
     if not grounded and abandoned:
         ab_parts = []
@@ -130,8 +138,28 @@ def generate_explanation(
             if rating:
                 label += f" (rated {rating}/10)"
             ab_parts.append(label)
+            named_games.append(g)
         if ab_parts:
             profile_lines.append(f"Set aside: {', '.join(ab_parts)}")
+
+    # A shared developer is only ever mentioned as a fact this function
+    # computes and states outright — never left for the model to infer.
+    # Confirmed live: invited to compare on "developers" with no actual
+    # developer data for the profile games in the prompt, it fabricated one
+    # (claimed Stellar Blade, developed by SHIFT UP, shared God of War's
+    # real developer Santa Monica Studio — a plausible-sounding but false
+    # cross-reference from its own pretrained knowledge, not from anything
+    # given here). Restricted to named_games — the games the player
+    # actually sees mentioned above — so this never cites a developer
+    # overlap with a game that isn't otherwise part of the explanation.
+    shared_developer_line = ""
+    if recommended_game and recommended_game.developer:
+        for g in named_games:
+            if g.developer and g.developer.strip().lower() == recommended_game.developer.strip().lower():
+                shared_developer_line = f"Same developer: {recommended_game.developer} also made {g.name}."
+                break
+    if shared_developer_line:
+        profile_lines.append(shared_developer_line)
 
     profile = "\n".join(profile_lines) if profile_lines else "Various games across multiple genres"
 
@@ -150,6 +178,16 @@ def generate_explanation(
             game_info.append(f"Player tags: {', '.join(recommended_game.steam_tags[:8])}")
         if recommended_game.developer:
             game_info.append(f"By: {recommended_game.developer}")
+        # The game's own premise/setting — without this, an explanation had
+        # nothing but genre/theme labels to draw from and read as generic
+        # tag-matching ("shares similar genres...") rather than anything
+        # about what the game is actually about. Real reviews (below) cover
+        # what players experienced; this covers what the game even is,
+        # which matters just as much for a title too new to have reviews yet.
+        if recommended_game.description:
+            story_snippet = recommended_game.description[:280].strip()
+            if story_snippet:
+                game_info.append(f"Story/premise: {story_snippet}")
 
     # Include semantically retrieved player reviews as grounding context
     review_block = ""
@@ -175,7 +213,9 @@ Game to explain: {game_name}
 Task: Write 2-3 sentences explaining why this game is a good fit for this specific player based on CONCRETE OVERLAPS.
 Rules:
 - If a "Most similar to this specific pick" line is present, that is the ONLY game you may name from the player's library — do not mention any other title, even one you know the player owns or likes. It's the actual, computed reason this title was picked.
-- Find SPECIFIC shared elements between the recommended game and the player's favorites (same genres, themes, developers, or gameplay modes)
+- Find SPECIFIC shared elements between the recommended game and the player's favorites (same genres, themes, or gameplay modes)
+- Do NOT claim the recommended game shares a developer with anything in the player's profile UNLESS a "Same developer" line explicitly states it above — you do not reliably know who developed any of these games from your own training, and guessing has produced false claims before (a real one: claiming a game shared a AAA studio's real games' developer that it was not actually made by)
+- If "Story/premise" is present, use it — setting, premise, tone are as real a basis for "this fits you" as genre tags are, and make the explanation about what the game actually is, not just its label
 - If "Player tags" is present, it's real player-voted descriptors (e.g. "Souls-like", "Roguelike", "Difficult") — use it to compare how this game actually plays or how hard it is, not just its genre bucket
 - ONLY reference games listed in the player profile — do not invent or mention any other titles
 - If review quotes support the match, reference what actual players experienced (not generic assumptions)
