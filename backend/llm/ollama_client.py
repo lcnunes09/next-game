@@ -48,6 +48,20 @@ def _normalize_apostrophes(text: str) -> str:
     return text.replace("’", "'").replace("‘", "'")
 
 
+def _normalize_for_matching(text: str) -> str:
+    # A stored theme/genre word like "Open world" can be written by the
+    # model as "open-world" — confirmed live: a Qwen2.5 response claimed
+    # "open-world exploration" applied to a game that only shares "Open
+    # world" via a DIFFERENT named game, and the hyphen-vs-space mismatch
+    # silently broke the match, letting the misattribution through
+    # undetected. Hyphens are collapsed to spaces on both sides of every
+    # comparison in this module, so "co-op" and "co op" (etc.) also match
+    # each other consistently — safe here since only substring containment
+    # is being checked, never displayed back to anyone. Lowercased too, so
+    # every caller compares on equal footing regardless of casing.
+    return _normalize_apostrophes(text).replace("-", " ").lower()
+
+
 def _name_aliases(name: str) -> list[str]:
     """A DLC/expansion is sometimes catalogued as "X from Y" (the base
     game) — confirmed live: "Vampire Crawlers: The Turbo Wildcard from
@@ -89,8 +103,8 @@ def _strip_cross_attributed_sentences(
         if not g.name or g.name == game_name:
             continue
         others.append({
-            "aliases": [_normalize_apostrophes(a) for a in _name_aliases(g.name)],
-            "own_terms": {t.lower() for t in game_overlap_terms.get(g.name, set())},
+            "aliases": [_normalize_for_matching(a) for a in _name_aliases(g.name)],
+            "own_terms": {_normalize_for_matching(t) for t in game_overlap_terms.get(g.name, set())},
         })
     if not others:
         return text
@@ -102,11 +116,11 @@ def _strip_cross_attributed_sentences(
     sentences = re.split(r"(?<=[.!?])\s+", text)
     kept = []
     for sentence in sentences:
-        lowered = _normalize_apostrophes(sentence.lower())
-        has_fixed_term = any(term in lowered for term in _CROSS_ATTRIBUTION_TERMS)
+        lowered = _normalize_for_matching(sentence)
+        has_fixed_term = any(_normalize_for_matching(term) in lowered for term in _CROSS_ATTRIBUTION_TERMS)
         drop = False
         for o in others:
-            if not any(alias.lower() in lowered for alias in o["aliases"]):
+            if not any(alias in lowered for alias in o["aliases"]):
                 continue
             if has_fixed_term:
                 drop = True

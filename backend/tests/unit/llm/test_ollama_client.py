@@ -215,6 +215,31 @@ class TestStripCrossAttributedSentences:
         )
         assert result == text
 
+    def test_matches_a_hyphenated_variant_of_a_stated_theme(self) -> None:
+        """Confirmed live with Qwen2.5: "both of which ... open-world
+        exploration" attributed Open world (real for Terraria, NOT for
+        Stardew Valley) to the wrong game — the stated fact is "Open
+        world" (a space), the model wrote "open-world" (a hyphen), and the
+        mismatch silently broke the match."""
+        terraria = MagicMock()
+        terraria.name = "Terraria"
+        stardew = MagicMock()
+        stardew.name = "Stardew Valley"
+        overlap_terms = {
+            "Terraria": {"Open world"},
+            "Stardew Valley": {"Fantasy"},
+        }
+        text = (
+            "Grim Dawn is a great fit for you. "
+            "It offers open-world exploration much like Stardew Valley does. "
+            "It also has deep character customization."
+        )
+        result = _strip_cross_attributed_sentences(
+            text, "Grim Dawn", [terraria, stardew], overlap_terms
+        )
+        assert "Stardew Valley" not in result
+        assert "deep character customization" in result
+
 
 class TestGenerateExplanation:
     def test_generates_explanation_with_complete_profile(self) -> None:
