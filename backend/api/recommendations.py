@@ -126,7 +126,7 @@ def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id
             questionnaire_match=None,  # TODO: compute from user_profile.questionnaire_responses if available
             igdb_rating=rec.game.igdb_rating if rec.game else None,
             popularity_score=rec.game.popularity_score if rec.game else None,
-            sentiment_score=None,  # TODO: compute from game reviews
+            sentiment_score=rec.game.review_sentiment_score if rec.game else None,
             hltb_main=rec.game.hltb_main if rec.game else None,
             user_avg_playtime=user_avg_playtime_hours,
         )
@@ -242,14 +242,14 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
             questionnaire_match=None,  # TODO: compute from user profile
             igdb_rating=game.igdb_rating if game else None,
             popularity_score=game.popularity_score if game else None,
-            sentiment_score=None,  # TODO: compute from game reviews
+            sentiment_score=game.review_sentiment_score if game else None,
             hltb_main=game.hltb_main if game else None,
             user_avg_playtime=user_avg_playtime_hours,
         )
-        
+
         # Format factors for UI
         strength_factors_dict = format_strength_factors(strength_factors_obj)
-        
+
         # Add strength fields to the response
         r["strength_score"] = strength_score
         r["strength_factors"] = strength_factors_dict
@@ -392,7 +392,7 @@ def get_wishlist(db: Session = Depends(get_db), steam_id: str = Depends(current_
             questionnaire_match=None,
             igdb_rating=game.igdb_rating,
             popularity_score=game.popularity_score,
-            sentiment_score=None,
+            sentiment_score=game.review_sentiment_score,
             hltb_main=game.hltb_main,
             user_avg_playtime=user_avg_playtime_hours,
         )

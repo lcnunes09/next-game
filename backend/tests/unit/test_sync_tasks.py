@@ -6,7 +6,12 @@ library to sync. That answer comes from the signed-in account in the database �
 there is no configured SteamID to fall back to, by design.
 """
 from models import User, GameReview, Recommendation
-from tasks.sync_tasks import resolve_scheduled_steam_id, games_needing_reviews, REVIEWS_PER_GAME_TARGET
+from tasks.sync_tasks import (
+    resolve_scheduled_steam_id,
+    games_needing_reviews,
+    games_needing_steam_features,
+    REVIEWS_PER_GAME_TARGET,
+)
 from tests.conftest import make_user, make_game, make_user_game
 
 
@@ -141,3 +146,154 @@ class TestGamesNeedingReviews:
         result = games_needing_reviews(db, limit=10)
 
         assert [g.id for g in result].count(game.id) == 1
+
+
+class TestGamesNeedingSteamFeatures:
+    """games_needing_steam_features: steam_tags, review_sentiment_score, and
+    popularity_score are all computed by enrich_game_features in one pass,
+    but the original query only ever checked steam_tags — confirmed live,
+    10,115/10,290 games had tags set but no review_sentiment_score at all,
+    permanently excluded from ever being reconsidered. The sentiment/
+    popularity clauses are deliberately narrower than "field is None" —
+    they also require the specific input enrich_game_features needs to
+    actually resolve it, so a game that can never get a value doesn't spin
+    in place every run (the same failure class already fixed once this
+    session for review coverage, see reviews_exhausted_at)."""
+
+    def test_a_never_tagged_game_is_included_regardless_of_other_fields(self, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, steam_tags=None)
+        make_user_game(db, user, game, playtime_minutes=60)
+
+        result = games_needing_steam_features(db, limit=10)
+
+        assert game.id in {g.id for g in result}
+
+    def test_a_fully_enriched_game_is_excluded(self, db):
+        user = make_user(db)
+        game = make_game(
+            db, steam_appid=1, steam_tags=["RPG"],
+            review_sentiment_score=0.5, popularity_score=0.5,
+        )
+        make_user_game(db, user, game, playtime_minutes=60)
+
+        result = games_needing_steam_features(db, limit=10)
+
+        assert game.id not in {g.id for g in result}
+
+    def test_a_tagged_game_missing_sentiment_is_included_when_igdb_rating_exists(self, db):
+        user = make_user(db)
+        game = make_game(
+            db, steam_appid=1, steam_tags=["RPG"], igdb_rating=85.0,
+            review_sentiment_score=None, popularity_score=0.5,
+        )
+        make_user_game(db, user, game, playtime_minutes=60)
+
+        result = games_needing_steam_features(db, limit=10)
+
+        assert game.id in {g.id for g in result}
+
+    def test_a_tagged_game_missing_sentiment_is_included_when_real_reviews_exist(self, db):
+        """Even with no IGDB rating, real ingested reviews are enough to
+        compute sentiment — enrich_game_features prefers them over the
+        IGDB-rating proxy anyway."""
+        user = make_user(db)
+        game = make_game(
+            db, steam_appid=1, steam_tags=["RPG"], igdb_rating=None,
+            review_sentiment_score=None, popularity_score=0.5,
+        )
+        make_user_game(db, user, game, playtime_minutes=60)
+        db.add(GameReview(steam_appid=1, game_name=game.name, review_id="r1", review_text="Good", voted_up=True))
+        db.commit()
+
+        result = games_needing_steam_features(db, limit=10)
+
+        assert game.id in {g.id for g in result}
+
+    def test_a_tagged_game_missing_sentiment_with_no_path_to_it_is_excluded(self, db):
+        """No IGDB rating and no ingested reviews — sentiment can never be
+        computed right now. Re-selecting this game every run would burn
+        the whole hourly batch on it forever instead of reaching games
+        that could actually resolve, exactly the bug reviews_exhausted_at
+        fixed for review coverage."""
+        user = make_user(db)
+        game = make_game(
+            db, steam_appid=1, steam_tags=["RPG"], igdb_rating=None,
+            review_sentiment_score=None, popularity_score=0.5,
+        )
+        make_user_game(db, user, game, playtime_minutes=60)
+
+        result = games_needing_steam_features(db, limit=10)
+
+        assert game.id not in {g.id for g in result}
+
+    def test_a_console_only_game_missing_sentiment_is_excluded(self, db):
+        """No steam_appid means enrich_game_features can never compute
+        sentiment for this row at all (it returns early) — including it
+        here would spin forever."""
+        user = make_user(db)
+        game = make_game(
+            db, steam_appid=None, steam_tags=["RPG"], igdb_rating=85.0,
+            review_sentiment_score=None, popularity_score=0.5,
+        )
+        make_user_game(db, user, game, playtime_minutes=60)
+
+        result = games_needing_steam_features(db, limit=10)
+
+        assert game.id not in {g.id for g in result}
+
+    def test_a_tagged_game_missing_popularity_is_included_when_rating_count_exists(self, db):
+        user = make_user(db)
+        game = make_game(
+            db, steam_appid=1, steam_tags=["RPG"], igdb_rating_count=500,
+            review_sentiment_score=0.5, popularity_score=None,
+        )
+        make_user_game(db, user, game, playtime_minutes=60)
+
+        result = games_needing_steam_features(db, limit=10)
+
+        assert game.id in {g.id for g in result}
+
+    def test_a_tagged_game_missing_popularity_with_no_rating_count_is_excluded(self, db):
+        user = make_user(db)
+        game = make_game(
+            db, steam_appid=1, steam_tags=["RPG"], igdb_rating_count=None,
+            review_sentiment_score=0.5, popularity_score=None,
+        )
+        make_user_game(db, user, game, playtime_minutes=60)
+
+        result = games_needing_steam_features(db, limit=10)
+
+        assert game.id not in {g.id for g in result}
+
+    def test_library_games_are_prioritized_over_catalog_games(self, db):
+        user = make_user(db)
+        library_game = make_game(db, steam_appid=1, name="Owned", steam_tags=None)
+        make_user_game(db, user, library_game, playtime_minutes=60)
+        make_game(db, steam_appid=2, name="Catalog only", steam_tags=None)
+
+        result = games_needing_steam_features(db, limit=1)
+
+        assert [g.id for g in result] == [library_game.id]
+
+    def test_catalog_games_fill_whatever_is_left_of_the_batch(self, db):
+        user = make_user(db)
+        library_game = make_game(db, steam_appid=1, name="Owned", steam_tags=None)
+        make_user_game(db, user, library_game, playtime_minutes=60)
+        catalog_game = make_game(db, steam_appid=2, name="Catalog only", steam_tags=None)
+
+        result = games_needing_steam_features(db, limit=2)
+
+        assert {g.id for g in result} == {library_game.id, catalog_game.id}
+
+    def test_catalog_games_require_igdb_enrichment(self, db):
+        user = make_user(db)
+        library_game = make_game(db, steam_appid=1, name="Owned", steam_tags=None)
+        make_user_game(db, user, library_game, playtime_minutes=60)
+        not_igdb_enriched = make_game(
+            db, steam_appid=2, name="Catalog only", steam_tags=None, igdb_enriched_at=None,
+        )
+
+        result = games_needing_steam_features(db, limit=2)
+
+        assert not_igdb_enriched.id not in {g.id for g in result}
