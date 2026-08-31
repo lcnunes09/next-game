@@ -348,6 +348,55 @@ class TestNameJoin:
         assert title.playtime_minutes == 60
         assert title.trophies_unlocked == 5
 
+    def test_a_directors_cut_trophy_list_joins_to_the_base_title_stats_entry(self, monkeypatch):
+        """
+        Confirmed on a real account: title_stats reported "DEATH STRANDING™"
+        (playtime, no trophy data) while trophy_titles separately reported
+        "Death Stranding: Director's Cut" (trophy data, no playtime) for one
+        PS5 purchase. "director's cut" isn't edition noise normalise() strips
+        (unlike "game of the year edition" above) — IGDB can legitimately
+        catalog a Director's Cut as its own distinct entry, so normalise()
+        must leave it alone for that use. Left unhandled here, the sync split
+        one owned game into two library entries.
+        """
+        client = _FakeClient(
+            titles=[_title(name="DEATH STRANDING™", hours=12)],
+            trophy_titles=[_trophy_title(
+                name="Death Stranding: Director's Cut",
+                earned={"bronze": 4, "silver": 1, "gold": 0, "platinum": 0},
+            )],
+        )
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert len(result["titles"]) == 1
+        title = result["titles"][0]
+        assert title.playtime_minutes == 720
+        assert title.trophies_unlocked == 5
+
+    def test_a_directors_cut_played_separately_from_its_base_game_stays_separate(self, monkeypatch):
+        """The edition-stripped fallback must only catch an UNMATCHED trophy
+        title — if both the base game and its Director's Cut are each
+        played with their own exact-matching trophy list, they stay two
+        distinct titles, not collapsed into one."""
+        client = _FakeClient(
+            titles=[
+                _title(name="Death Stranding", title_id="PPSA00001_00", hours=5),
+                _title(name="Death Stranding: Director's Cut", title_id="PPSA00002_00", hours=8),
+            ],
+            trophy_titles=[
+                _trophy_title(name="Death Stranding", np_id="NPWR00001_00"),
+                _trophy_title(name="Death Stranding: Director's Cut", np_id="NPWR00002_00"),
+            ],
+        )
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert len(result["titles"]) == 2
+        assert {t.np_communication_id for t in result["titles"]} == {"NPWR00001_00", "NPWR00002_00"}
+
 
 class TestCoverImageFallback:
     """

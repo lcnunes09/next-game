@@ -33,6 +33,7 @@ own internal limiter — that one resets to zero on every fresh client, and a
 Celery task builds a fresh client on every run.
 """
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
@@ -138,6 +139,31 @@ def exchange_npsso(npsso: str) -> dict:
     }
 
 
+#: Edition/version wording PSN's trophy-list naming sometimes carries that
+#: the matching title_stats entry for the very same purchase doesn't —
+#: confirmed on a real account: title_stats reported "DEATH STRANDING™"
+#: (playtime, no trophy data) while trophy_titles separately reported
+#: "Death Stranding: Director's Cut" (trophy data, no playtime) for what was
+#: one PS5 purchase. `normalise()` deliberately leaves this wording alone —
+#: it's shared with IGDB catalog matching, where an edition can legitimately
+#: be its own distinct entry — but here there is no catalog search: this is
+#: only correlating two of Sony's own API views of one account's one
+#: purchase, so stripping it is safe in a way it isn't for IGDB search.
+#: Applied to `normalise()`'s own output, where punctuation is already gone
+#: — "Director's Cut" survives normalise() as "director s cut" (the
+#: apostrophe becomes a word-splitting space like any other stripped
+#: symbol), not "director's cut".
+_EDITION_SUFFIX = re.compile(
+    r"\s*\b(director s cut|definitive edition|complete edition|"
+    r"ultimate edition|enhanced edition|game of the year edition|"
+    r"goty edition)\b\s*$",
+)
+
+
+def _strip_edition_suffix(normalised_name: str) -> str:
+    return _EDITION_SUFFIX.sub("", normalised_name).strip()
+
+
 def fetch_library(npsso: str, limit: Optional[int] = None) -> dict:
     """
     Every played title with playtime, joined against trophy data by name.
@@ -164,6 +190,13 @@ def fetch_library(npsso: str, limit: Optional[int] = None) -> dict:
         ) from exc
 
     trophies_by_name = {normalise(getattr(t, "title_name", "") or ""): t for t in trophy_titles}
+    # Fallback pass only — an edition-stripped key that collides with a
+    # trophy title already reachable by its exact name would just overwrite
+    # itself with the same object here, so this never introduces a match the
+    # exact pass wouldn't also have found for that trophy title.
+    trophies_by_stripped_name = {
+        _strip_edition_suffix(k): t for k, t in trophies_by_name.items()
+    }
 
     # Sony's own catalog can list what a player considers one game under two
     # title_stats entries — a demo alongside the full release, most plausibly,
@@ -175,8 +208,14 @@ def fetch_library(npsso: str, limit: Optional[int] = None) -> dict:
     # sharing a similar *name* stay separate, the same caution the Steam
     # merge guard uses for a base game vs. its Definitive Edition.
     groups: dict[int, list] = {}
+    matched_trophy_ids: set[int] = set()
     for p in played:
-        match = trophies_by_name.get(normalise(getattr(p, "name", "") or ""))
+        name_key = normalise(getattr(p, "name", "") or "")
+        match = trophies_by_name.get(name_key) or trophies_by_stripped_name.get(
+            _strip_edition_suffix(name_key)
+        )
+        if match is not None:
+            matched_trophy_ids.add(id(match))
         groups.setdefault(id(match) if match is not None else id(p), []).append((p, match))
 
     def minutes_of(p) -> Optional[int]:
@@ -207,10 +246,7 @@ def fetch_library(npsso: str, limit: Optional[int] = None) -> dict:
             title.consoles = _console_from_category(primary)
         titles.append(title)
 
-    unmatched_trophy_titles = [
-        t for t in trophy_titles if normalise(getattr(t, "title_name", "") or "") not in
-        {normalise(getattr(p, "name", "") or "") for p in played}
-    ]
+    unmatched_trophy_titles = [t for t in trophy_titles if id(t) not in matched_trophy_ids]
     for t in unmatched_trophy_titles:
         # A game with trophy progress that didn't come back in the played-titles
         # sample (different pagination order, or genuinely never reports
