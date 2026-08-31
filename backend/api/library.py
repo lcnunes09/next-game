@@ -156,6 +156,15 @@ def update_user_game(
 
     db.commit()
     db.refresh(ug)
+
+    # A status/rating/hidden/favorite edit here can shift the stats the
+    # header shows (status breakdown, achievement counts, etc.) — without
+    # this, the 5-minute Redis cache kept serving whatever was there before
+    # the edit, the same staleness this decorator prevents for a full sync
+    # or a bulk "reset to auto" recompute.
+    from api.stats import _invalidate
+    _invalidate(user.id)
+
     return ug
 
 
@@ -323,6 +332,13 @@ def add_source(
     library_rollup.recompute(db, ug)
     db.commit()
 
+    # A new source can add a game to the library for the first time, and
+    # recompute() above can shift playtime/status/achievement aggregates —
+    # both feed the cached stats header (see update_user_game's own
+    # invalidation for the same reasoning).
+    from api.stats import _invalidate
+    _invalidate(user.id)
+
     ug = (
         db.query(UserGame)
         .options(joinedload(UserGame.game), joinedload(UserGame.sources))
@@ -375,6 +391,11 @@ def remove_source(
     ug = db.query(UserGame).filter(UserGame.id == user_game_id).first()
     library_rollup.recompute(db, ug)
     db.commit()
+
+    # recompute() above can shift playtime/status/achievement aggregates —
+    # see add_source's own invalidation for the same reasoning.
+    from api.stats import _invalidate
+    _invalidate(user.id)
 
     ug = (
         db.query(UserGame)

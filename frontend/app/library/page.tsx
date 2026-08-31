@@ -358,6 +358,11 @@ export default function LibraryPage() {
         ? prev.filter((g) => g.id !== updated.id)
         : prev.map((g) => (g.id === updated.id ? updated : g))
     )
+    // A status/rating/favorite edit can shift the status-breakdown counts
+    // (and anything else derived from them) in the stats header — it was
+    // left showing whatever was fetched at page load until the next full
+    // reload, silently stale after every single edit made from the modal.
+    getStats().then(setStats).catch(() => null)
   }
 
   // ── Render ────────────────────────────────────────────────────────────────

@@ -181,6 +181,25 @@ class TestUpdateUserGame:
         assert refetched.json()["status"] == "paused"
         assert refetched.json()["status_locked"] is True
 
+    async def test_status_change_invalidates_the_stats_cache(self, client: AsyncClient, db):
+        """Confirmed live: the stats header (status breakdown counts) kept
+        showing pre-edit numbers after a manual status change made from the
+        game detail modal — this endpoint never busted the 5-minute Redis
+        cache the way a full sync or "reset to auto" recalculation already
+        did. Without invalidation here, a paused-vs-playing count could
+        read wrong for up to 5 minutes after every single manual edit."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=570)
+        make_user_game(db, user, game, status="backlog")
+
+        with patch("api.stats._invalidate") as mock_invalidate:
+            response = await client.patch(
+                f"/api/library/game/{game.id}",
+                json={"status": "paused"},
+            )
+        assert response.status_code == 200
+        mock_invalidate.assert_called_once_with(user.id)
+
     async def test_status_updated_at_is_set_on_manual_status_change(self, client: AsyncClient, db):
         from models import UserGame
 
@@ -691,6 +710,23 @@ class TestAddSource:
         assert ug is not None
         assert ug.status == "backlog"
 
+    async def test_invalidates_the_stats_cache(self, client: AsyncClient, db):
+        """A new source can add a game to the library for the first time,
+        or shift playtime/status via recompute() — either way the cached
+        stats header needs to reflect it (see TestUpdateUserGame's own
+        invalidation test for the confirmed real bug this covers)."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=None)
+        make_user_game(db, user, game)
+
+        with patch("api.stats._invalidate") as mock_invalidate:
+            response = await client.post(
+                f"/api/library/game/{game.id}/sources",
+                json={"platform": platforms.PS5, "format": "physical"},
+            )
+        assert response.status_code == 200
+        mock_invalidate.assert_called_once_with(user.id)
+
 
 @pytest.mark.asyncio
 class TestRemoveSource:
@@ -757,6 +793,20 @@ class TestRemoveSource:
         make_user(db)
         response = await client.delete("/api/library/sources/999999")
         assert response.status_code == 404
+
+    async def test_invalidates_the_stats_cache(self, client: AsyncClient, db):
+        from tests.conftest import make_user_game_source
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=570)
+        ug = make_user_game(db, user, game)
+        make_user_game_source(db, ug, platforms.STEAM)
+        physical = make_user_game_source(db, ug, platforms.PS4, format="physical")
+
+        with patch("api.stats._invalidate") as mock_invalidate:
+            response = await client.delete(f"/api/library/sources/{physical.id}")
+        assert response.status_code == 200
+        mock_invalidate.assert_called_once_with(user.id)
 
     async def test_cannot_remove_another_users_source(self, client: AsyncClient, db):
         from tests.conftest import make_user_game_source
