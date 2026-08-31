@@ -320,15 +320,35 @@ class TestGetSeedGameIds:
         seeds = get_seed_game_ids(user, db)
         assert seeds == []
 
-    def test_seed_count_capped_at_30(self, db: Session):
+    def test_a_well_played_game_beyond_the_old_30_cap_is_still_a_seed(self, db: Session):
+        """Confirmed live: a player with 136 games above MIN_PLAYTIME_SEED
+        had ENDER LILIES (36.6h) and ENDER MAGNOLIA (32h) — near-perfect
+        genre/theme matches for a recommended Metroidvania — silently
+        excluded from the seed pool by nothing but playtime rank (they
+        landed at #38/#40), so a much weaker match won the "most similar"
+        comparison by default. 40 games here, all above the threshold —
+        every single one must be a seed, not just the top 30."""
         user = make_user(db)
+        games = []
         for i in range(40):
             game = make_game(db, steam_appid=100 + i)
             make_user_game(db, user, game, playtime_minutes=MIN_PLAYTIME_SEED + i)
+            games.append(game)
         seeds = get_seed_game_ids(user, db)
-        # The query limits to 30 by playtime, but rated games may push beyond 30
-        # At minimum 30 should be returned from the playtime query
-        assert len(seeds) >= 30
+        assert set(seeds) == {g.id for g in games}
+
+    def test_seed_pool_still_has_a_sane_upper_bound(self, db: Session):
+        """Removing the old undersized cap doesn't mean no cap at all —
+        MAX_SEED_GAMES keeps this from growing unbounded for an
+        exceptionally large library."""
+        from recommender.hybrid import MAX_SEED_GAMES
+
+        user = make_user(db)
+        for i in range(MAX_SEED_GAMES + 20):
+            game = make_game(db, steam_appid=1000 + i)
+            make_user_game(db, user, game, playtime_minutes=MIN_PLAYTIME_SEED + i)
+        seeds = get_seed_game_ids(user, db)
+        assert len(seeds) == MAX_SEED_GAMES
 
 
 class TestGetCandidateGameIds:

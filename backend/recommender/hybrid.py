@@ -54,6 +54,17 @@ class RankingWeights:
 
 MIN_PLAYTIME_SEED = 30        # minutes — games with at least this much are seeds
 HIGH_RATING_THRESHOLD = 6     # personal_rating >= this means "liked it" even if not finished
+#: A cap on how many top-played games can seed the taste profile / "most
+#: similar to" comparisons. Confirmed live: at the old cap of 30, a player
+#: with 136 games above MIN_PLAYTIME_SEED had ENDER LILIES (36.6h) and
+#: ENDER MAGNOLIA (32h) — near-perfect genre/theme matches for a
+#: recommended Metroidvania — silently excluded from the seed pool by
+#: nothing but raw playtime rank, so a weaker match (Kena: Bridge of
+#: Spirits, missing the actual "Platform" genre marker) won by default.
+#: 300 is generous enough that only an exceptionally large library would
+#: ever hit it — TF-IDF/embedding similarity over a few hundred games is
+#: still fast for a single-user app.
+MAX_SEED_GAMES = 300
 
 
 def get_active_ranking_config(db: Session) -> RankingWeights:
@@ -289,7 +300,7 @@ def get_seed_game_ids(user: User, db: Session) -> list[int]:
             UserGame.hidden.is_(False),
         )
         .order_by(UserGame.playtime_minutes.desc())
-        .limit(30)
+        .limit(MAX_SEED_GAMES)
         .all()
     )
     seed_ids = {ug.game_id for ug in played_rows}
