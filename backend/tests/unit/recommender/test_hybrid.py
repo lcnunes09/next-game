@@ -354,26 +354,33 @@ class TestGetCandidateGameIds:
         # Has playtime > 0, so NOT in zero-playtime query
         assert game.id not in candidates
 
-    def test_paused_game_not_in_seeds_becomes_candidate(self, db: Session):
+    def test_paused_game_is_never_a_candidate(self, db: Session):
+        """My Library recommendations are unplayed backlog only (0 hours) —
+        a paused game almost always carries real playtime, and belongs in
+        Continue Playing instead (status in "playing"/"paused" there), not
+        re-suggested as if it were something new to try."""
         user = make_user(db)
         game = make_game(db, steam_appid=4)
         make_user_game(db, user, game, playtime_minutes=60, status="paused")
         candidates = get_candidate_game_ids(user, db, seed_ids=set())
-        assert game.id in candidates
-
-    def test_paused_game_that_is_seed_not_candidate(self, db: Session):
-        user = make_user(db)
-        game = make_game(db, steam_appid=5)
-        make_user_game(db, user, game, playtime_minutes=60, status="paused")
-        candidates = get_candidate_game_ids(user, db, seed_ids={game.id})
         assert game.id not in candidates
 
-    def test_abandoned_game_becomes_candidate(self, db: Session):
+    def test_abandoned_game_is_never_a_candidate(self, db: Session):
         user = make_user(db)
         game = make_game(db, steam_appid=6)
         make_user_game(db, user, game, playtime_minutes=30, status="abandoned")
         candidates = get_candidate_game_ids(user, db, seed_ids=set())
-        assert game.id in candidates
+        assert game.id not in candidates
+
+    def test_a_zero_hour_game_that_is_already_a_seed_is_not_a_candidate(self, db: Session):
+        """A 0-hour game can become a seed via a high personal_rating alone
+        (get_seed_game_ids's rated_rows path has no playtime requirement) —
+        it shouldn't then also show up as a "new to try" candidate."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=8)
+        make_user_game(db, user, game, playtime_minutes=0, status="backlog")
+        candidates = get_candidate_game_ids(user, db, seed_ids={game.id})
+        assert game.id not in candidates
 
     def test_zero_playtime_playing_game_not_a_candidate(self, db: Session):
         """A PSN trophy-only sync artifact can have status="playing" with
@@ -495,9 +502,10 @@ class TestGenerateRecommendations:
 
 class TestGetContinuePlayingRecommendations:
     """
-    Resurfaces "playing" games the user has quietly stopped touching —
-    started, matches their taste, then let it sit. Distinct from
-    generate_recommendations, which never looks back at mid-session games.
+    Resurfaces "playing" or "paused" games the user has quietly stopped
+    touching — started, matches their taste, then let it sit. Distinct
+    from generate_recommendations, which only draws from unplayed backlog
+    (0 hours) and never looks back at what's already been started.
     """
 
     def test_returns_empty_when_no_playing_games(self, db: Session):
@@ -536,7 +544,7 @@ class TestGetContinuePlayingRecommendations:
         assert results[0]["game_id"] == game.id
         assert results[0]["days_since_played"] == 60
 
-    def test_excludes_non_playing_statuses(self, db: Session):
+    def test_excludes_non_started_statuses(self, db: Session):
         user = make_user(db)
         backlog_game = make_game(db, steam_appid=1)
         ug = make_user_game(db, user, backlog_game, playtime_minutes=300, status="backlog")
@@ -545,6 +553,20 @@ class TestGetContinuePlayingRecommendations:
 
         results = get_continue_playing_recommendations(user, db)
         assert results == []
+
+    def test_includes_stale_paused_game(self, db: Session):
+        """A game the player deliberately paused still belongs here, not
+        under My Library — it's not something new to try, it's something
+        already started that could be picked back up."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="paused")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        assert len(results) == 1
+        assert results[0]["game_id"] == game.id
 
     def test_excludes_hidden_games(self, db: Session):
         user = make_user(db)

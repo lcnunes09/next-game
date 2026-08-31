@@ -321,8 +321,16 @@ def get_seed_game_ids(user: User, db: Session) -> list[int]:
 
 def get_candidate_game_ids(user: User, db: Session, seed_ids: set[int]) -> set[int]:
     """
-    Games to consider recommending — unplayed backlog + paused/abandoned,
-    EXCEPT games already used as seeds (they're taste signals, not suggestions).
+    Games to consider recommending — unplayed backlog only (0 hours,
+    status="backlog"), EXCEPT games already used as seeds (they're taste
+    signals, not suggestions).
+
+    Paused/abandoned games are deliberately excluded, even though a player
+    might pick one back up: they almost always carry real playtime, and a
+    played game showing up as a "new to try" suggestion under My Library is
+    exactly the kind of confusion Continue Playing exists to avoid —
+    get_continue_playing_recommendations covers status in ("playing",
+    "paused") instead.
     """
     rows = (
         db.query(UserGame)
@@ -334,20 +342,7 @@ def get_candidate_game_ids(user: User, db: Session, seed_ids: set[int]) -> set[i
         )
         .all()
     )
-    candidate_ids = {ug.game_id for ug in rows}
-
-    # Paused/abandoned games CAN be re-surfaced as candidates,
-    # but only if they're NOT already in the seed set
-    paused = (
-        db.query(UserGame)
-        .filter(UserGame.user_id == user.id, UserGame.status.in_(["paused", "abandoned"]))
-        .all()
-    )
-    for ug in paused:
-        if ug.game_id not in seed_ids:
-            candidate_ids.add(ug.game_id)
-
-    return candidate_ids
+    return {ug.game_id for ug in rows if ug.game_id not in seed_ids}
 
 
 def _dismissed_game_ids(user: User, db: Session) -> set[int]:
@@ -995,11 +990,11 @@ CONTINUE_PLAYING_MIN_STALENESS_DAYS = 14
 
 def get_continue_playing_recommendations(user: User, db: Session, n: int = 10) -> list[dict]:
     """
-    Resurfaces games the user is actively "playing" but has quietly stopped
-    touching — started, genuinely matches their taste, then let it sit.
-    Distinct from generate_recommendations, which only ever draws from
-    backlog/paused/abandoned and never looks back at what's already
-    mid-session.
+    Resurfaces games the user has started (status "playing" or "paused")
+    but has quietly stopped touching — started, genuinely matches their
+    taste, then let it sit. Distinct from generate_recommendations, which
+    only ever draws from unplayed backlog (0 hours) and never looks back
+    at what's already been started.
 
     Ranks by a blend of taste-fit (content similarity to the user's *other*
     seed games — the game is excluded from its own comparison set) and
@@ -1007,21 +1002,21 @@ def get_continue_playing_recommendations(user: User, db: Session, n: int = 10) -
     more it's worth surfacing), so a stale game that barely matches the
     user's taste doesn't outrank one that's both stale and a strong fit.
     """
-    playing_rows = (
+    started_rows = (
         db.query(UserGame)
         .filter(
             UserGame.user_id == user.id,
-            UserGame.status == "playing",
+            UserGame.status.in_(["playing", "paused"]),
             UserGame.hidden.is_(False),
         )
         .all()
     )
-    if not playing_rows:
+    if not started_rows:
         return []
 
     now = datetime.now(timezone.utc)
     stale_rows = []
-    for ug in playing_rows:
+    for ug in started_rows:
         if not ug.last_played:
             continue  # no timestamp to judge staleness from — nothing to say
         last_played = ug.last_played
