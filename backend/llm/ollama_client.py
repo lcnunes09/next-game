@@ -61,7 +61,12 @@ Critical rules:
 
 
 def _get_client():
-    return ollama.Client(host=settings.ollama_base_url)
+    # ollama.Client passes timeout=None to httpx by default, i.e. no timeout
+    # at all — a stuck/overloaded Ollama server would hang the request
+    # forever instead of raising, so callers relying on a graceful fallback
+    # (generate_explanation's callers all catch failures and substitute a
+    # simple message) would spin indefinitely rather than ever reaching it.
+    return ollama.Client(host=settings.ollama_base_url, timeout=90.0)
 
 
 def generate_explanation(
