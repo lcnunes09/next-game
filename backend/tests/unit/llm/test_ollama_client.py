@@ -170,6 +170,51 @@ class TestStripCrossAttributedSentences:
         assert "Vampire Survivors" not in result
         assert "multiple endings" in result
 
+    def test_drops_a_sentence_attributing_another_named_games_theme(self) -> None:
+        """Confirmed live, recommending Grim Dawn with two "most similar"
+        games named together: "action, fantasy, and horror themes just
+        like Stardew Valley" — Horror and Action are real shared themes
+        with Terraria (the other named game), not with Stardew Valley
+        (whose only real overlap is Fantasy). Generalizes the fixed-term
+        guard using the actual per-game overlap facts instead of a
+        hand-maintained word list."""
+        terraria = MagicMock()
+        terraria.name = "Terraria"
+        stardew = MagicMock()
+        stardew.name = "Stardew Valley"
+        overlap_terms = {
+            "Terraria": {"Action", "Fantasy", "Horror", "Open world"},
+            "Stardew Valley": {"Fantasy"},
+        }
+        text = (
+            "Grim Dawn is a great fit for you. "
+            "It combines action, fantasy, and horror themes just like Stardew Valley. "
+            "It also has deep character customization."
+        )
+        result = _strip_cross_attributed_sentences(
+            text, "Grim Dawn", [terraria, stardew], overlap_terms
+        )
+        assert "Stardew Valley" not in result
+        assert "deep character customization" in result
+
+    def test_keeps_a_sentence_correctly_attributing_a_games_own_overlap(self) -> None:
+        """The dynamic per-game check must not be so aggressive it drops a
+        CORRECT attribution — only a term belonging to a DIFFERENT named
+        game, not this one, is grounds to drop."""
+        terraria = MagicMock()
+        terraria.name = "Terraria"
+        stardew = MagicMock()
+        stardew.name = "Stardew Valley"
+        overlap_terms = {
+            "Terraria": {"Action", "Fantasy", "Horror", "Open world"},
+            "Stardew Valley": {"Fantasy"},
+        }
+        text = "Grim Dawn shares Horror and Open world themes with Terraria specifically."
+        result = _strip_cross_attributed_sentences(
+            text, "Grim Dawn", [terraria, stardew], overlap_terms
+        )
+        assert result == text
+
 
 class TestGenerateExplanation:
     def test_generates_explanation_with_complete_profile(self) -> None:
@@ -724,6 +769,51 @@ class TestGenerateExplanation:
 
         assert "NieR:Automata" not in explanation
         assert "great soundtrack" in explanation
+
+    def test_a_response_blending_two_similar_games_themes_is_cleaned_before_returning(self) -> None:
+        """Confirms the real per-game overlap facts generate_explanation
+        computes for the prompt (shared_genres/shared_themes) actually
+        reach _strip_cross_attributed_sentences on the real return path,
+        not just when passed in by hand in the standalone-function tests
+        above."""
+        mock_game = MagicMock()
+        mock_game.name = "Grim Dawn"
+        mock_game.genres = ["Role-playing (RPG)", "Adventure"]
+        mock_game.themes = ["Action", "Fantasy", "Horror"]
+        mock_game.game_modes = []
+        mock_game.developer = None
+        mock_game.description = None
+        mock_game.steam_tags = None
+
+        terraria = MagicMock()
+        terraria.name = "Terraria"
+        terraria.genres = ["Role-playing (RPG)", "Adventure"]
+        terraria.themes = ["Action", "Fantasy", "Horror"]
+        stardew = MagicMock()
+        stardew.name = "Stardew Valley"
+        stardew.genres = ["Role-playing (RPG)"]
+        stardew.themes = ["Fantasy"]
+        most_similar_to = [(terraria, 600), (stardew, 300)]
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {
+            "message": {
+                "content": (
+                    "Grim Dawn is a great pick for you. "
+                    "It combines action, fantasy, and horror themes just like Stardew Valley. "
+                    "It also has deep character customization."
+                )
+            }
+        }
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                explanation = generate_explanation(
+                    mock_game, [], [], [], most_similar_to=most_similar_to
+                )
+
+        assert "Stardew Valley" not in explanation
+        assert "deep character customization" in explanation
 
     def test_returns_fallback_message_when_no_metadata(self) -> None:
         mock_game = MagicMock()

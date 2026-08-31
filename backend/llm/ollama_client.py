@@ -63,22 +63,62 @@ def _name_aliases(name: str) -> list[str]:
     return aliases
 
 
-def _strip_cross_attributed_sentences(text: str, game_name: str, named_games: list) -> str:
-    other_names = [
-        _normalize_apostrophes(alias)
-        for g in named_games if g.name and g.name != game_name
-        for alias in _name_aliases(g.name)
-    ]
-    if not other_names:
+def _strip_cross_attributed_sentences(
+    text: str,
+    game_name: str,
+    named_games: list,
+    game_overlap_terms: Optional[dict] = None,
+) -> str:
+    """
+    game_overlap_terms: {other_game.name: set of genre/theme words THAT
+    specific game actually shares with the recommended game}. Confirmed
+    live, recommending Grim Dawn with two "most similar" games named in
+    the same sentence: "action, fantasy, and horror themes just like
+    Stardew Valley" — Horror and Action are real shared themes with
+    Terraria, the OTHER named game, not with Stardew Valley (whose only
+    real overlap is Fantasy). The fixed _CROSS_ATTRIBUTION_TERMS list
+    above only ever covered two specific confirmed phrases; this catches
+    the more general version of the same mistake — any stated genre/theme
+    fact belonging to one named game, attributed instead to a different
+    one in the same sentence — using the real per-game facts already
+    computed for the prompt rather than a hand-maintained word list.
+    """
+    game_overlap_terms = game_overlap_terms or {}
+    others = []
+    for g in named_games:
+        if not g.name or g.name == game_name:
+            continue
+        others.append({
+            "aliases": [_normalize_apostrophes(a) for a in _name_aliases(g.name)],
+            "own_terms": {t.lower() for t in game_overlap_terms.get(g.name, set())},
+        })
+    if not others:
         return text
+
+    all_dynamic_terms = set()
+    for o in others:
+        all_dynamic_terms |= o["own_terms"]
 
     sentences = re.split(r"(?<=[.!?])\s+", text)
     kept = []
     for sentence in sentences:
         lowered = _normalize_apostrophes(sentence.lower())
-        has_term = any(term in lowered for term in _CROSS_ATTRIBUTION_TERMS)
-        has_other_game = any(name.lower() in lowered for name in other_names)
-        if has_term and has_other_game:
+        has_fixed_term = any(term in lowered for term in _CROSS_ATTRIBUTION_TERMS)
+        drop = False
+        for o in others:
+            if not any(alias.lower() in lowered for alias in o["aliases"]):
+                continue
+            if has_fixed_term:
+                drop = True
+                break
+            # A genre/theme word stated as true for a DIFFERENT named game
+            # but not this one, appearing alongside this game's name — the
+            # same mistake the fixed-term check catches, generalized.
+            foreign_terms = all_dynamic_terms - o["own_terms"]
+            if any(term and term in lowered for term in foreign_terms):
+                drop = True
+                break
+        if drop:
             continue
         kept.append(sentence)
     result = " ".join(kept).strip()
@@ -162,6 +202,10 @@ def generate_explanation(
     # since claiming a developer overlap with a game the player never even
     # sees named would be its own kind of ungrounded claim.
     named_games = []
+    # {other_game.name: set of genre/theme words it actually shares with
+    # the recommended game} — feeds _strip_cross_attributed_sentences'
+    # per-game cross-attribution check below.
+    game_overlap_terms = {}
 
     grounded = False
     if most_similar_to:
@@ -186,6 +230,7 @@ def generate_explanation(
             if recommended_game:
                 shared_genres = sorted(set(recommended_game.genres or []) & set(g.genres or []))
                 shared_themes = sorted(set(recommended_game.themes or []) & set(g.themes or []))
+                game_overlap_terms[g.name] = {*shared_genres, *shared_themes}
                 overlap = []
                 if shared_genres:
                     overlap.append(f"genres {', '.join(shared_genres)}")
@@ -327,6 +372,7 @@ Rules:
 - ONLY reference games listed in the player profile — do not invent or mention any other titles
 - The player-profile games above are named with ONLY the playtime/rating shown, plus — for a "Most similar to this specific pick" entry only — a "shares genres/themes ..." fact when one is stated right after its name. That is the ENTIRE extent of what you know about any of them; do not add to it. Every OTHER genre/theme/tag/mechanic word anywhere in this prompt (including "souls-like" or any other Player tag, and anything in a review quote) describes {game_name} and {game_name} alone. Writing a sentence like "the [X] gameplay you enjoyed in [profile game]" is exactly the mistake to avoid unless [X] was stated about that exact profile game above
 - If a "Most similar to this specific pick" game has a "shares genres/themes ..." fact, that is the specific, real reason to cite — name the actual shared genre or theme word, not a vague "similar genres." If it has NO such fact, do not guess or invent its genre/theme from your own knowledge (a real, confirmed mistake: calling a game "role-playing genre" to justify a comparison when its real genres were Strategy/Adventure/Indie, nothing RPG about it) — ground the fit in {game_name}'s own Story/premise, Player tags, or reviews instead, or say plainly that the connection is more about overall feel than a specific shared trait
+- When TWO "Most similar to" games are both present, each one's "shares genres/themes ..." fact belongs to that game alone — do NOT merge them into one blended claim like "shares X, Y, Z with both of them." A real, confirmed mistake: two games were each stated to share different themes, and the model wrote a single sentence claiming both shared all of them, wrongly crediting one game with a theme that was really only the other's
 - "What players actually say about {game_name}" quotes are OTHER Steam reviewers' words about {game_name} ONLY — never the profile player's own words, and never about any other game. Do not say the player "reviewed", "wrote about", or "mentioned" any game, and do not attribute a quote's content to a different game named above
 - Do NOT make generic statements like "you enjoy RPGs" without showing HOW this game's RPG elements match their specific favorites
 - Be direct and specific — no filler phrases like "you might find" or "I think you'll enjoy"
@@ -351,7 +397,7 @@ Rules:
             options={"temperature": 0.7, "num_predict": 450},
         )
         raw = response["message"]["content"].strip()
-        return _strip_cross_attributed_sentences(raw, game_name, named_games)
+        return _strip_cross_attributed_sentences(raw, game_name, named_games, game_overlap_terms)
     except Exception:
         return f"Based on your playtime patterns and favorites, {game_name} looks like a strong match for your taste."
 
