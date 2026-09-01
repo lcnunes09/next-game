@@ -703,7 +703,7 @@ def get_continue_playing(limit: int = 10, db: Session = Depends(get_db), steam_i
 
 
 @router.get("/continue-playing/{game_id}/explanation")
-def get_continue_playing_explanation(
+async def get_continue_playing_explanation(
     game_id: int, refresh: int = 0, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)
 ):
     """AI-generated nudge to resume a stale 'playing' game. Live only — not persisted, same as /discover/explanation."""
@@ -717,6 +717,19 @@ def get_continue_playing_explanation(
         raise HTTPException(status_code=404, detail="No play history for this game")
 
     days_since_played = (datetime.now(timezone.utc) - ug.last_played.replace(tzinfo=timezone.utc)).days
+
+    # Per-achievement/trophy detail (name, description, unlock state) —
+    # fetched lazily here, only for the specific game actually being
+    # explained, never backfilled for the whole library (real per-call cost
+    # on Steam/PSN — see services/achievement_detail.py). Not yet cited by
+    # the nudge text itself (a later, separate change) — this keeps the
+    # table populated and warm for when it is, and is safe to ship on its
+    # own: a fetch failure here never blocks the explanation below.
+    from services import achievement_detail
+    for source in ug.sources:
+        if achievement_detail.needs_fetch(source):
+            await achievement_detail.fetch_and_persist_achievement_detail(db, source, steam_id=steam_id)
+    db.commit()
 
     try:
         from llm.ollama_client import generate_continue_playing_nudge

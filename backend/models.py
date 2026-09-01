@@ -742,6 +742,56 @@ class UserGameSource(Base):
     synced_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     user_game = relationship("UserGame", back_populates="sources")
+    achievements = relationship("UserGameAchievement", back_populates="user_game_source", cascade="all, delete-orphan")
 
     def __repr__(self):
         return f"<UserGameSource({self.platform}, {self.playtime_minutes}m)>"
+
+
+class UserGameAchievement(Base):
+    """
+    One specific achievement/trophy on one platform's copy of a game —
+    name, description, and whether it's actually unlocked. UserGameSource's
+    achievements_unlocked/achievements_total/completion_pct are aggregate
+    counts only; no per-achievement detail survives past them anywhere else
+    in this schema, which is exactly why a "Continue Playing" nudge could
+    never say anything more specific than a bare percentage.
+
+    Keyed off UserGameSource, not UserGame directly — detail is inherently
+    per-platform (a Steam and an Xbox copy of the same game have different
+    achievement lists, unlocked independently).
+
+    Deliberately NOT backfilled for the whole library — fetched lazily, on
+    demand, only for whatever game a Continue Playing explanation is
+    actually asked to explain (see services/achievement_detail.py). Steam
+    needs a whole extra API call per game (GetSchemaForGame) and PSN's
+    per-trophy fetch doubles its own request count, both against tight
+    rate budgets — a full-library backfill would be expensive for detail
+    most of the library will never actually need.
+    """
+    __tablename__ = "user_game_achievements"
+    __table_args__ = (
+        UniqueConstraint("user_game_source_id", "external_key", name="uq_user_game_achievement"),
+        Index("ix_user_game_achievements_source_id", "user_game_source_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_game_source_id = Column(Integer, ForeignKey("user_game_sources.id", ondelete="CASCADE"), nullable=False)
+    # Steam apiname | Xbox achievement id | PSN trophy_id — whatever that
+    # platform uses to identify one specific achievement, stable across syncs.
+    external_key = Column(String(200), nullable=False)
+    name = Column(String(300), nullable=True)
+    description = Column(Text, nullable=True)
+    unlocked = Column(Boolean, nullable=False, default=False)
+    unlocked_at = Column(DateTime, nullable=True)
+    # PSN only — which trophy group this belongs to. "default" is the base
+    # game; "001"/"002"/... are a specific DLC/expansion's own group. PSN is
+    # the one platform whose API actually tells us which content an
+    # achievement belongs to (Steam/Xbox schemas carry no such link at all).
+    trophy_group_id = Column(String(20), nullable=True)
+    fetched_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    user_game_source = relationship("UserGameSource", back_populates="achievements")
+
+    def __repr__(self):
+        return f"<UserGameAchievement({self.external_key}, unlocked={self.unlocked})>"

@@ -139,6 +139,76 @@ def exchange_npsso(npsso: str) -> dict:
     }
 
 
+#: Our console constants -> PSNAWP's PlatformType.value strings (confirmed
+#: live against the installed psnawp_api: UNKNOWN/PS_VITA->"PSVITA"/PS3/
+#: PS4/PS5/PSPC). Deliberately mirrors _PSN_CONSOLE_MAP's own reverse
+#: direction rather than sharing one dict, since that map's keys are raw
+#: title_platform strings (a data-shape concern) and this one's are our own
+#: platform constants (a different axis) — collapsing them would make each
+#: harder to read on its own.
+_PSN_PLATFORM_TYPE_VALUES = {
+    platforms.PS5: "PS5",
+    platforms.PS4: "PS4",
+    platforms.PS3: "PS3",
+    platforms.PS_VITA: "PSVITA",
+}
+
+
+def fetch_trophy_detail(npsso: str, np_communication_id: str, console: str) -> list[dict] | None:
+    """
+    Every individual trophy for one title — name, description, earned
+    state/timestamp, and which trophy group it belongs to. Trophy groups
+    are the one signal any of this app's platform APIs actually expose
+    tying a specific piece of content to an achievement/trophy: "default"
+    is the base game, "001"/"002"/... are a specific DLC/expansion's own
+    group (see UserGameAchievement.trophy_group_id).
+
+    include_progress=True doubles PSNAWP's own request count per page (a
+    second internal call for progress/earned data), and trophy_group_id=
+    "all" walks every DLC/expansion group in one call — real cost against
+    this app's already-tight self-imposed PSN budget (services/
+    psn_rate_limit.py), which is exactly why this is fetched lazily for one
+    game at a time (services/achievement_detail.py) rather than backfilled
+    for a whole library.
+
+    Returns None on any failure (expired npsso, an unrecognized console, a
+    title with no trophy data at all) — callers should proceed without
+    detail rather than treat this as fatal.
+    """
+    from psnawp_api.models.trophies.trophy_constants import PlatformType
+
+    platform_value = _PSN_PLATFORM_TYPE_VALUES.get(console)
+    if platform_value is None:
+        return None
+
+    psnawp = _make_client(npsso)
+    try:
+        client = psnawp.me()
+        trophies = client.trophies(
+            np_communication_id,
+            PlatformType(platform_value),
+            include_progress=True,
+            trophy_group_id="all",
+        )
+        entries = []
+        for t in trophies:
+            trophy_id = getattr(t, "trophy_id", None)
+            if trophy_id is None:
+                continue
+            entries.append({
+                "external_key": str(trophy_id),
+                "name": getattr(t, "trophy_name", None),
+                "description": getattr(t, "trophy_detail", None),
+                "unlocked": bool(getattr(t, "earned", False)),
+                "unlocked_at": getattr(t, "earned_date_time", None),
+                "trophy_group_id": getattr(t, "trophy_group_id", None),
+            })
+        return entries
+    except Exception:  # noqa: BLE001 — any of PSNAWP's several failure modes
+        logger.warning("PSN: trophy detail fetch failed for %s", np_communication_id, exc_info=True)
+        return None
+
+
 #: Edition/version wording PSN's trophy-list naming sometimes carries that
 #: the matching title_stats entry for the very same purchase doesn't —
 #: confirmed on a real account: title_stats reported "DEATH STRANDING™"

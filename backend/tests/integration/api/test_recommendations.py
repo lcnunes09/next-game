@@ -7,7 +7,7 @@ Unknown-user cases use `UNKNOWN_STEAM_ID` from `tests.conftest`.
 """
 import json
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from httpx import AsyncClient
 from datetime import datetime, timezone
 
@@ -648,6 +648,53 @@ class TestContinuePlayingExplanation:
 
         assert response.status_code == 200
         assert "Clair Obscur: Expedition 33" in response.json()["explanation"]
+
+    async def test_fetches_achievement_detail_for_a_source_that_needs_it(self, client: AsyncClient, db):
+        """Not yet cited by the nudge text itself (a later change) — this
+        confirms the endpoint actually triggers the lazy fetch and persists
+        it, so the table is populated and warm by the time that lands."""
+        from datetime import timedelta
+        from models import UserGameAchievement
+        from tests.conftest import make_user_game_source
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Clair Obscur: Expedition 33")
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        db.commit()
+        make_user_game_source(db, ug, "steam", platform_game_id="100")
+
+        with (
+            patch("llm.ollama_client.generate_continue_playing_nudge", return_value="Get back to it!"),
+            patch("api.steam.fetch_achievement_detail", new_callable=AsyncMock) as mock_fetch,
+        ):
+            mock_fetch.return_value = [{"external_key": "ACH_1", "name": "First Steps", "unlocked": True}]
+            response = await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+
+        assert response.status_code == 200
+        mock_fetch.assert_awaited_once()
+        assert db.query(UserGameAchievement).count() == 1
+
+    async def test_a_failed_achievement_detail_fetch_does_not_block_the_nudge(self, client: AsyncClient, db):
+        from datetime import timedelta
+        from tests.conftest import make_user_game_source
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Clair Obscur: Expedition 33")
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        db.commit()
+        make_user_game_source(db, ug, "steam", platform_game_id="100")
+
+        with (
+            patch("llm.ollama_client.generate_continue_playing_nudge", return_value="Get back to it!"),
+            patch("api.steam.fetch_achievement_detail", new_callable=AsyncMock) as mock_fetch,
+        ):
+            mock_fetch.side_effect = RuntimeError("Steam is down")
+            response = await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+
+        assert response.status_code == 200
+        assert response.json()["explanation"] == "Get back to it!"
 
 
 @pytest.mark.asyncio
