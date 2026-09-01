@@ -53,6 +53,8 @@ from recommender.hybrid import (
     get_seed_weights,
     _best_matching_seed_content_scores,
     MIN_SEED_WEIGHT,
+    _passes_eval_gate,
+    EVAL_GATE_MIN_SAMPLES,
 )
 
 
@@ -198,7 +200,7 @@ class TestScoringPoolSize:
 
         with (
             patch("recommender.hybrid.recommend_content", return_value=[]),
-            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {}, None)),
             patch("recommender.hybrid._semantic_similarity_for", return_value=None),
         ):
             results = generate_recommendations(user, db, n=20)
@@ -916,7 +918,7 @@ class TestGenerateRecommendations:
         # the full 4-term blend (that's TestHybridScore's job).
         with (
             patch("recommender.hybrid.recommend_content", return_value=[]),
-            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {}, None)),
             patch("recommender.hybrid._semantic_similarity_for", return_value=None),
             patch("recommender.hybrid.quality_prior_score", return_value=0.0),
         ):
@@ -986,7 +988,7 @@ class TestGenerateRecommendations:
                 "recommender.hybrid.recommend_content",
                 return_value=[(stale.id, 0.8), (fresh.id, 0.8)],
             ),
-            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {}, None)),
         ):
             results = generate_recommendations(user, db, n=2)
 
@@ -1495,7 +1497,12 @@ class TestRetrainModels:
         ):
             retrain_models(db)
 
-        played_games_data = mock_extract.call_args[0][0]
+        # The FIRST call is the global genre_prefs computation over every
+        # played game — later calls are per-example leave-one-out
+        # recomputations (see TestLabelLeakage below), which deliberately
+        # EXCLUDE a game from its own aggregate and would be empty here
+        # with only one played game.
+        played_games_data = mock_extract.call_args_list[0][0][0]
         rpg_entries = [g for g in played_games_data if "RPG" in g["genres"]]
         assert rpg_entries
         assert rpg_entries[0]["implicit_score"] > 0
@@ -1525,7 +1532,7 @@ class TestRetrainModels:
 
         def fake_train(training_examples):
             captured["examples"] = training_examples
-            return None, [], {}
+            return None, [], {}, None
 
         with (
             patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
@@ -1535,6 +1542,199 @@ class TestRetrainModels:
             retrain_models(db)
 
         assert len(captured["examples"]) == 4
+
+
+class TestLabelLeakage:
+    """genre_prefs/theme_prefs used to be computed once from ALL played
+    games and reused unchanged as every training example's own features —
+    a game's own genres/implicit_score leaked into its own label's input
+    with no leave-one-out exclusion."""
+
+    def test_a_games_own_genre_prefs_exclude_its_own_contribution(self, db: Session):
+        from unittest.mock import patch
+        from recommender.features import extract_user_genre_preferences as real_extract
+
+        user = make_user(db)
+        strong = make_game(db, steam_appid=1, genres=["RPG"], name="Strong Signal")
+        weak = make_game(db, steam_appid=2, genres=["RPG"], name="Weak Signal")
+        # Different playtime -> different implicit_score. If leave-one-out
+        # works, each game's OWN genre_prefs["RPG"] is computed from the
+        # OTHER game alone, so the two calls must differ from each other —
+        # without the fix there's exactly one shared global call instead.
+        make_user_game(db, user, strong, playtime_minutes=6000, status="played")
+        make_user_game(db, user, weak, playtime_minutes=30, status="backlog")
+
+        captured: list[tuple[int, float]] = []
+
+        def wrapped_extract(played_games):
+            result = real_extract(played_games)
+            captured.append((len(played_games), result.get("RPG")))
+            return result
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch("recommender.hybrid.extract_user_genre_preferences", side_effect=wrapped_extract),
+        ):
+            retrain_models(db)
+
+        # Call 0: the global computation over both games. Calls 1-2: the
+        # per-example leave-one-out recomputation for each labeled game
+        # (both have playtime >= 30, so both trigger one).
+        assert len(captured) == 3
+        assert captured[0][0] == 2
+        loo_calls = captured[1:]
+        assert all(n == 1 for n, _ in loo_calls)
+        assert loo_calls[0][1] != loo_calls[1][1]
+
+    def test_a_zero_playtime_labeled_game_never_triggers_leave_one_out(self, db: Session):
+        """A game with playtime < 30 never reached played_games_data in the
+        first place — nothing to leave out, so recomputing for it would be
+        pure wasted work. Only games that actually contributed get a
+        leave-one-out call."""
+        from unittest.mock import patch
+        from models import RecommendationFeedback
+        from recommender.features import extract_user_genre_preferences as real_extract
+
+        user = make_user(db)
+        played = make_game(db, steam_appid=1, genres=["RPG"], name="Played")
+        make_user_game(db, user, played, playtime_minutes=200, status="played")
+
+        disliked_unplayed = make_game(db, steam_appid=2, genres=["Puzzle"], name="Disliked Unplayed")
+        make_user_game(db, user, disliked_unplayed, playtime_minutes=0, status="backlog")
+        db.add(RecommendationFeedback(user_id=user.id, game_id=disliked_unplayed.id, feedback_type="dislike"))
+        db.commit()
+
+        call_count = {"n": 0}
+
+        def wrapped_extract(played_games):
+            call_count["n"] += 1
+            return real_extract(played_games)
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch("recommender.hybrid.extract_user_genre_preferences", side_effect=wrapped_extract),
+        ):
+            retrain_models(db)
+
+        # 1 global call + 1 leave-one-out call for "played" only —
+        # disliked_unplayed never contributed to played_games_data, so it
+        # never triggers a leave-one-out recomputation.
+        assert call_count["n"] == 2
+
+
+class TestEvalGate:
+    """A freshly trained ranker must beat a trivial genre_match-only
+    baseline on held-out nDCG@10 before it's trusted enough to persist."""
+
+    def test_skips_the_gate_below_the_minimum_sample_size(self):
+        training_examples = [
+            {"features": {"genre_match": 0.5}, "label": i % 2}
+            for i in range(EVAL_GATE_MIN_SAMPLES - 1)
+        ]
+        passed, details = _passes_eval_gate(training_examples)
+        assert passed is True
+        assert details["skipped"] == "insufficient_data"
+
+    def test_skips_the_gate_when_every_label_is_the_same_class(self):
+        """Single-class overall means the train split is trivially
+        single-class too, regardless of how the shuffle lands —
+        train_logistic_ranker can't even fit on that."""
+        training_examples = [
+            {"features": {"genre_match": i / 10}, "label": 1}
+            for i in range(EVAL_GATE_MIN_SAMPLES)
+        ]
+        passed, details = _passes_eval_gate(training_examples)
+        assert passed is True
+        assert details["skipped"] == "degenerate_split"
+
+    def test_passes_when_the_candidate_model_learns_a_real_pattern(self):
+        """genre_match is pure noise (constant); a second feature
+        (popularity) cleanly determines the label — a real logistic
+        regression should learn that and beat the noisy genre_match-only
+        baseline. 40 examples (not 20): with seed 42's actual shuffle, a
+        20-example 80/20 split happens to put an all-one-class test split
+        — interleaving + doubling guarantees both labels land in test."""
+        training_examples = [
+            {
+                "features": {"genre_match": 0.5, "popularity": 0.9 if (i % 20) < 10 else 0.1},
+                "label": 1 if (i % 20) < 10 else 0,
+            }
+            for i in range(40)
+        ]
+        passed, details = _passes_eval_gate(training_examples)
+        assert passed is True
+        assert details["candidate_ndcg_10"] >= details["baseline_ndcg_10"]
+
+    def test_fails_when_the_candidate_is_worse_than_the_baseline(self):
+        """genre_match alone cleanly separates the classes (baseline should
+        rank well); the candidate model is mocked to predict the exact
+        OPPOSITE order — deliberately worse than the baseline, regardless
+        of which examples the random split puts in the test set. 40
+        examples (not 20) for the same reason as the test above — a plain
+        20-example split's test half happens to land single-class with
+        seed 42."""
+        training_examples = [
+            {"features": {"genre_match": 1.0 - (i % 20) * 0.05}, "label": 1 if (i % 20) < 10 else 0}
+            for i in range(40)
+        ]
+
+        def fake_predict_scores(model, feature_names, candidates, scaler=None):
+            return [
+                {"game_id": c["game_id"], "learned_score": 1.0 - c["features"]["genre_match"]}
+                for c in candidates
+            ]
+
+        with (
+            patch(
+                "recommender.logistic_ranker.train_logistic_ranker",
+                return_value=(MagicMock(), ["genre_match"], {}, MagicMock()),
+            ),
+            patch("recommender.logistic_ranker.predict_scores", side_effect=fake_predict_scores),
+        ):
+            passed, details = _passes_eval_gate(training_examples)
+
+        assert passed is False
+        assert details["candidate_ndcg_10"] < details["baseline_ndcg_10"]
+
+
+class TestRetrainModelsEvalGateWiring:
+    def _make_four_labeled_examples(self, db):
+        user = make_user(db)
+        for i in range(2):
+            g = make_game(db, steam_appid=100 + i, name=f"Liked {i}")
+            make_user_game(db, user, g, playtime_minutes=200, status="played")
+        for i in range(2):
+            g = make_game(db, steam_appid=200 + i, name=f"Abandoned {i}")
+            make_user_game(db, user, g, playtime_minutes=45, status="abandoned")
+        return user
+
+    def test_does_not_save_the_model_when_the_eval_gate_fails(self, db: Session):
+        self._make_four_labeled_examples(db)
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch("recommender.hybrid._passes_eval_gate", return_value=(False, {"reason": "test"})),
+            patch("recommender.logistic_ranker.save_ranker_model") as mock_save,
+        ):
+            retrain_models(db)
+
+        mock_save.assert_not_called()
+
+    def test_saves_the_model_when_the_eval_gate_passes(self, db: Session):
+        self._make_four_labeled_examples(db)
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch("recommender.hybrid._passes_eval_gate", return_value=(True, {"reason": "test"})),
+            patch("recommender.logistic_ranker.save_ranker_model") as mock_save,
+        ):
+            retrain_models(db)
+
+        mock_save.assert_called_once()
 
 
 class TestColdStartWeakNegatives:
@@ -1571,7 +1771,7 @@ class TestColdStartWeakNegatives:
 
         def fake_train(training_examples):
             captured["examples"] = training_examples
-            return None, [], {}
+            return None, [], {}, None
 
         with (
             patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
@@ -1597,7 +1797,7 @@ class TestColdStartWeakNegatives:
 
         def fake_train(training_examples):
             captured["examples"] = training_examples
-            return None, [], {}
+            return None, [], {}, None
 
         with (
             patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
@@ -1623,7 +1823,7 @@ class TestColdStartWeakNegatives:
 
         def fake_train(training_examples):
             captured["examples"] = training_examples
-            return None, [], {}
+            return None, [], {}, None
 
         with (
             patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
@@ -1876,7 +2076,7 @@ class TestGenerateDiscoverRecommendations:
         # otherwise blend this score via the learned path instead.
         with (
             patch("recommender.hybrid.recommend_content", return_value=[(catalog_game.id, 0.9)]),
-            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {}, None)),
             patch("recommender.hybrid._semantic_similarity_for", return_value=None),
             patch("recommender.hybrid.quality_prior_score", return_value=0.0),
         ):
@@ -1918,7 +2118,7 @@ class TestGenerateDiscoverRecommendations:
 
         with (
             patch("recommender.hybrid.recommend_content", return_value=[(base_edition.id, 0.5), (goty_edition.id, 0.9)]),
-            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {}, None)),
             patch("recommender.hybrid._semantic_similarity_for", return_value=None),
         ):
             recs = generate_discover_recommendations(user, db, n=5)
@@ -1970,7 +2170,7 @@ class TestScoreWishlistDiscoverGames:
             igdb_rating=80.0,
         )
         with patch("recommender.hybrid.load_content_model", return_value=(None, None, None)):
-            with patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})):
+            with patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {}, None)):
                 with patch("recommender.hybrid._semantic_similarity_for", return_value=None):
                     out = score_wishlist_discover_games(user, db, [catalog_game.id])
         assert len(out) == 1
