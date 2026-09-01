@@ -266,6 +266,25 @@ class TestGamesNeedingSteamFeatures:
 
         assert game.id not in {g.id for g in result}
 
+    def test_a_console_only_game_missing_popularity_is_excluded(self, db):
+        """Same reasoning as the sentiment guard above: enrich_game_features
+        never touches popularity_score for a game with no steam_appid (it
+        returns early). Without this guard, such a game satisfies this
+        clause forever and keeps re-winning the query's limit — confirmed
+        live, 9,814 of 9,959 untagged catalog games have no steam_appid
+        but do have an igdb_rating_count, so this crowds out real progress
+        on the actual backlog, not a rare corner case."""
+        user = make_user(db)
+        game = make_game(
+            db, steam_appid=None, steam_tags=["RPG"], igdb_rating_count=500,
+            review_sentiment_score=0.5, popularity_score=None,
+        )
+        make_user_game(db, user, game, playtime_minutes=60)
+
+        result = games_needing_steam_features(db, limit=10)
+
+        assert game.id not in {g.id for g in result}
+
     def test_library_games_are_prioritized_over_catalog_games(self, db):
         user = make_user(db)
         library_game = make_game(db, steam_appid=1, name="Owned", steam_tags=None)
@@ -285,6 +304,32 @@ class TestGamesNeedingSteamFeatures:
         result = games_needing_steam_features(db, limit=2)
 
         assert {g.id for g in result} == {library_game.id, catalog_game.id}
+
+    def test_catalog_game_without_a_steam_appid_is_still_included(self, db):
+        """Confirmed live: of 9,993 catalog games, only 34 had a steam_appid
+        at all — the catalog tier used to require one, which meant the
+        other 9,959 (the entire point of a catalog tag backfill) could
+        never be selected, forever, regardless of how many times this task
+        ran. enrich_game_features' name-resolution fallback (the same one
+        the library tier already relies on for console-only entries) needs
+        this game to actually reach it.
+
+        steam_tags is deliberately left unspecified here rather than
+        passed as `steam_tags=None` — SQLite's JSON polyfill for the
+        ARRAY column under test serializes an explicitly-assigned Python
+        None as the JSON literal "null", not SQL NULL, so `Game.steam_
+        tags.is_(None)` doesn't reliably match an explicit assignment;
+        leaving the column untouched (its real default) avoids that
+        test-harness-only quirk (confirmed fine against real Postgres)
+        without weakening what this test actually proves."""
+        user = make_user(db)
+        library_game = make_game(db, steam_appid=1, name="Owned", steam_tags=["RPG"])
+        make_user_game(db, user, library_game, playtime_minutes=60)
+        catalog_no_appid = make_game(db, steam_appid=None, name="Catalog, no Steam link")
+
+        result = games_needing_steam_features(db, limit=10)
+
+        assert catalog_no_appid.id in {g.id for g in result}
 
     def test_catalog_games_require_igdb_enrichment(self, db):
         user = make_user(db)

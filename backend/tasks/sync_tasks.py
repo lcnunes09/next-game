@@ -473,6 +473,15 @@ def games_needing_steam_features(db, limit: int) -> list:
     needs_popularity = and_(
         Game.popularity_score.is_(None),
         Game.igdb_rating_count.isnot(None),
+        # Same guard as needs_sentiment above, for the same reason:
+        # enrich_game_features never touches popularity_score for a game
+        # with no steam_appid (it returns early before reaching that
+        # branch) — without this, such a game would satisfy this clause
+        # forever and keep re-winning the query's limit, crowding out
+        # catalog games that could actually make progress. Confirmed
+        # live: 9,814 of 9,959 untagged catalog games have no steam_appid
+        # but do have an igdb_rating_count, so this isn't a corner case.
+        Game.steam_appid.isnot(None),
     )
     needs_enrichment = or_(Game.steam_tags.is_(None), needs_sentiment, needs_popularity)
 
@@ -497,12 +506,19 @@ def games_needing_steam_features(db, limit: int) -> list:
     # enrichment, the catalog query matched the library game a second
     # time — nothing here excluded already-owned games — and the real
     # catalog game was never reached).
+    #
+    # No `steam_appid.isnot(None)` filter here — confirmed live, this
+    # excluded exactly the games that need enrich_game_features' name-
+    # resolution fallback (the library tier deliberately has no such
+    # filter for the same reason). Of 9,993 catalog games, only 34 had a
+    # steam_appid at all; this filter meant the other 9,959 — the entire
+    # point of a catalog tag backfill — were structurally unreachable by
+    # this task, forever, regardless of how many times it ran.
     if len(library_games) < limit:
         seen_ids = {g.id for g in library_games}
         catalog_games = (
             db.query(Game)
             .filter(
-                Game.steam_appid.isnot(None),
                 needs_enrichment,
                 Game.igdb_enriched_at.isnot(None),  # Only IGDB-enriched games
                 Game.id.notin_(seen_ids) if seen_ids else True,
