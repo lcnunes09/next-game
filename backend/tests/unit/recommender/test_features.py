@@ -256,6 +256,31 @@ def test_normalize_features():
     assert all(0 <= v <= 1 for v in normalized.values())
 
 
+class TestNormalizeSentiment:
+    """review_sentiment_score is genuinely on [-1, 1] — clamping it into
+    [0, 1] silently mapped every negative-sentiment game to the same 0.0
+    as a game with no sentiment data at all, destroying the model's
+    ability to learn "avoid badly-reviewed games" via this feature."""
+
+    def test_negative_sentiment_is_not_clamped_to_zero(self):
+        normalized = normalize_features({"sentiment": -0.6})
+        assert normalized["sentiment"] == pytest.approx(0.2)
+
+    def test_positive_sentiment_rescaled_not_just_clamped(self):
+        normalized = normalize_features({"sentiment": 0.6})
+        assert normalized["sentiment"] == pytest.approx(0.8)
+
+    def test_missing_sentiment_lands_at_neutral_midpoint(self):
+        """A game with no review data (default 0.0) must read as neutral,
+        not identical to a genuinely poorly-reviewed game."""
+        normalized = normalize_features({"sentiment": 0.0})
+        assert normalized["sentiment"] == pytest.approx(0.5)
+
+    def test_fully_negative_and_positive_still_clamp_to_bounds(self):
+        assert normalize_features({"sentiment": -1.0})["sentiment"] == pytest.approx(0.0)
+        assert normalize_features({"sentiment": 1.0})["sentiment"] == pytest.approx(1.0)
+
+
 def test_build_feature_vector():
     """Should build complete feature vector for a candidate game."""
     user_profile = {
