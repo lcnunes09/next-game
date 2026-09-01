@@ -231,6 +231,17 @@ class TestFetchCatalogBatch:
             result = await fetch_catalog_batch(0, 500)
             assert result == []
 
+    async def test_query_applies_a_rating_count_floor(self):
+        """Sorting by rating alone let a handful of high-rating/low-vote
+        outliers (e.g. a 98/100 from 2 ratings) crowd out broadly-
+        validated games in the discover pool — matching the same floor
+        the existing (if unused) _fetch_master_batch already applies."""
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = []
+            await fetch_catalog_batch(0, 50)
+            query = mock_query.call_args[0][1]
+            assert "rating_count >= 10" in query
+
 
 @pytest.mark.asyncio
 class TestIngestCatalog:

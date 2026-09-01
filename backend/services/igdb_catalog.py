@@ -178,7 +178,13 @@ async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
         "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent; "
-        "where rating != null & cover != null & category = 0 & themes != (42); "
+        # rating_count >= 10 (matching the existing, if unused, standard
+        # _fetch_master_batch already applies below): sorting by `rating
+        # desc` alone let a handful of high-rating/low-vote outliers
+        # (e.g. a 98/100 from 2 ratings) crowd out broadly-validated
+        # games in the discover pool, ahead of titles with a real,
+        # meaningfully-sized rating behind them.
+        "where rating != null & rating_count >= 10 & cover != null & category = 0 & themes != (42); "
         "sort rating desc; "
         f"limit {limit}; offset {offset};"
     )

@@ -273,6 +273,7 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
             # never NOT exceeded by real achievement progress.
             achievement_progress=(ug.achievement_score or 0.0) / 100.0,
             would_recommend=would_recommend_by_game.get(ug.game_id),
+            hltb_main=ug.game.hltb_main,
         )
         taste_weight = blend_taste_signal(
             implicit_score, ug.last_played, recency_emphasis
@@ -482,6 +483,7 @@ def get_seed_weights(user: User, db: Session, seed_ids: set[int]) -> dict[int, f
             status=ug.status,
             achievement_progress=(ug.achievement_score or 0.0) / 100.0,
             would_recommend=would_recommend_by_game.get(ug.game_id),
+            hltb_main=ug.game.hltb_main if ug.game else None,
         )
         taste_weight = blend_taste_signal(implicit_score, ug.last_played, recency_emphasis)
         weights[ug.game_id] = max(taste_weight, MIN_SEED_WEIGHT)
@@ -698,6 +700,7 @@ def _candidate_feature_dict(game: Game) -> dict:
         "genres": game.genres or [],
         "themes": game.themes or [],
         "game_modes": game.game_modes or [],
+        "steam_tags": game.steam_tags or [],
         "developer": game.developer,
         "popularity_score": game.popularity_score or 0.0,
         "review_sentiment_score": game.review_sentiment_score or 0.0,
@@ -1675,6 +1678,7 @@ def retrain_models(db: Session):
                     # implicit_score's documented 0-1 contract.
                     achievement_progress=(ug.achievement_score or 0.0) / 100.0,
                     would_recommend=would_recommend_by_game.get(ug.game_id),
+                    hltb_main=game.hltb_main,
                 )
                 played_games_data.append({
                     "genres": game.genres or [],

@@ -56,7 +56,7 @@ def test_calculate_implicit_score_paused():
 
 
 def test_calculate_implicit_score_no_playtime():
-    """Unplayed game should return 0."""
+    """Unplayed game (0 playtime, 0 achievement progress) should return 0."""
     score = calculate_implicit_score(
         playtime_minutes=0,
         is_favorite=False,
@@ -65,6 +65,68 @@ def test_calculate_implicit_score_no_playtime():
         achievement_progress=0.0,
     )
     assert score == 0
+
+
+class TestConsolePlaytimeProxy:
+    """PSN/Xbox both report zero minutes for some genuinely-played titles
+    (PSN trophy-only imports, Xbox titles whose stats endpoint 404s) —
+    confirmed live via both platforms' own sync code. Real achievement
+    progress with zero reported playtime must not score identically to a
+    truly untouched game."""
+
+    def test_zero_playtime_with_real_achievement_progress_is_not_zero(self):
+        score = calculate_implicit_score(
+            playtime_minutes=0,
+            is_favorite=False,
+            personal_rating=None,
+            status="played",
+            achievement_progress=0.6,
+            hltb_main=20.0,
+        )
+        assert score > 0
+
+    def test_zero_playtime_and_zero_achievement_progress_stays_zero(self):
+        """The proxy only kicks in when there's real achievement evidence
+        — no playtime AND no achievements is still a genuinely untouched
+        game."""
+        score = calculate_implicit_score(
+            playtime_minutes=0,
+            is_favorite=False,
+            personal_rating=None,
+            status="backlog",
+            achievement_progress=0.0,
+            hltb_main=20.0,
+        )
+        assert score == 0
+
+    def test_missing_hltb_data_still_credits_a_floor_not_nothing(self):
+        """No HLTB length to scale by must not collapse back to "same as
+        untouched" — real achievement progress is still real evidence."""
+        with_achievements = calculate_implicit_score(
+            playtime_minutes=0, is_favorite=False, personal_rating=None,
+            status="played", achievement_progress=0.5, hltb_main=None,
+        )
+        untouched = calculate_implicit_score(
+            playtime_minutes=0, is_favorite=False, personal_rating=None,
+            status="backlog", achievement_progress=0.0, hltb_main=None,
+        )
+        assert with_achievements > untouched
+
+    def test_real_playtime_is_never_overridden_by_the_proxy(self):
+        """The proxy only applies when playtime_minutes is genuinely 0 —
+        real reported playtime must not be second-guessed by achievement
+        progress/hltb_main. Same real playtime, wildly different hltb_main
+        (which would estimate ~270min if the proxy wrongly applied here)
+        must score identically."""
+        without_hltb = calculate_implicit_score(
+            playtime_minutes=120, is_favorite=False, personal_rating=None,
+            status="played", achievement_progress=0.9, hltb_main=None,
+        )
+        with_hltb = calculate_implicit_score(
+            playtime_minutes=120, is_favorite=False, personal_rating=None,
+            status="played", achievement_progress=0.9, hltb_main=5.0,
+        )
+        assert without_hltb == with_hltb
 
 
 def test_calculate_implicit_score_would_recommend_boosts_score():
@@ -220,6 +282,102 @@ def test_calculate_questionnaire_match_score_no_questionnaire():
         ["Single player"],
     )
     assert score == 0
+
+
+class TestQuestionnaireLengthMatch:
+    """q2_game_length — only 3 of 8 questionnaire answers were ever read
+    before this; length is one of the previously-unread ones with real
+    backing data (HowLongToBeat's own main-story hours)."""
+
+    def test_short_preference_matches_a_short_game(self):
+        responses = json.dumps({"q2_game_length": "Short (< 5 hours) - I like quick experiences"})
+        score = calculate_questionnaire_match_score(responses, [], [], [], game_hltb_main=3.0)
+        assert score == 1.0
+
+    def test_short_preference_does_not_match_a_long_game(self):
+        responses = json.dumps({"q2_game_length": "Short (< 5 hours) - I like quick experiences"})
+        score = calculate_questionnaire_match_score(responses, [], [], [], game_hltb_main=40.0)
+        assert score == 0.0
+
+    def test_very_long_preference_matches_a_50_plus_hour_game(self):
+        responses = json.dumps({"q2_game_length": "Very long (50+ hours) - I love to sink time into games"})
+        score = calculate_questionnaire_match_score(responses, [], [], [], game_hltb_main=80.0)
+        assert score == 1.0
+
+    def test_no_preference_gives_partial_credit_regardless_of_length(self):
+        responses = json.dumps({"q2_game_length": "No preference - depends on the game"})
+        score = calculate_questionnaire_match_score(responses, [], [], [], game_hltb_main=3.0)
+        assert score == 0.5
+
+    def test_missing_hltb_data_does_not_count_toward_the_score(self):
+        """No real HLTB data must not silently count as a 0-hour game —
+        that would make every length preference wrongly match 'Short'."""
+        responses = json.dumps({"q2_game_length": "Short (< 5 hours) - I like quick experiences"})
+        score = calculate_questionnaire_match_score(responses, [], [], [], game_hltb_main=None)
+        assert score == 0.0  # total_checks stays 0, not a false "match"
+
+
+class TestQuestionnaireDifficultyMatch:
+    """q3_difficulty — checked against real Steam community tags, not
+    invented. Only the two ends of the scale (a real challenge vs. a
+    relaxing one) have a reliable tag-based signal."""
+
+    def test_hard_preference_matches_a_souls_like_game(self):
+        responses = json.dumps({"q3_difficulty": "Hard - I like a challenge"})
+        score = calculate_questionnaire_match_score(responses, [], [], [], game_steam_tags=["Souls-like", "RPG"])
+        assert score == 1.0
+
+    def test_very_hard_preference_matches_a_difficult_game(self):
+        responses = json.dumps({"q3_difficulty": "Very Hard / Souls-like - Punishing difficulty"})
+        score = calculate_questionnaire_match_score(responses, [], [], [], game_steam_tags=["Difficult", "Roguelike"])
+        assert score == 1.0
+
+    def test_easy_preference_matches_a_relaxing_game(self):
+        responses = json.dumps({"q3_difficulty": "Easy - I play to relax"})
+        score = calculate_questionnaire_match_score(responses, [], [], [], game_steam_tags=["Relaxing", "Casual"])
+        assert score == 1.0
+
+    def test_easy_preference_does_not_match_a_souls_like_game(self):
+        responses = json.dumps({"q3_difficulty": "Easy - I play to relax"})
+        score = calculate_questionnaire_match_score(responses, [], [], [], game_steam_tags=["Souls-like"])
+        assert score == 0.0
+
+    def test_varies_gives_partial_credit_regardless_of_tags(self):
+        responses = json.dumps({"q3_difficulty": "Varies - depends on my mood"})
+        score = calculate_questionnaire_match_score(responses, [], [], [], game_steam_tags=["Souls-like"])
+        assert score == 0.5
+
+    def test_normal_preference_has_no_reliable_signal_and_is_skipped(self):
+        """Normal/balanced is the default for most games — a missing tag
+        says nothing, so this must not count toward the score either way."""
+        responses = json.dumps({"q3_difficulty": "Normal - Balanced challenge"})
+        score = calculate_questionnaire_match_score(responses, [], [], [], game_steam_tags=["Souls-like"])
+        assert score == 0.0  # total_checks stays 0
+
+
+class TestQuestionnaireReplayabilityMatch:
+    """q8_replayability — only "I love replaying favorites" has a
+    reliable tag-based signal (Replay Value/Roguelike-family tags)."""
+
+    def test_loves_replaying_matches_a_replay_value_game(self):
+        responses = json.dumps({"q8_replayability": "Yes, I love replaying favorites"})
+        score = calculate_questionnaire_match_score(responses, [], [], [], game_steam_tags=["Replay Value", "RPG"])
+        assert score == 1.0
+
+    def test_loves_replaying_matches_a_roguelike(self):
+        responses = json.dumps({"q8_replayability": "Yes, I love replaying favorites"})
+        score = calculate_questionnaire_match_score(responses, [], [], [], game_steam_tags=["Roguelike"])
+        assert score == 1.0
+
+    def test_loves_replaying_does_not_count_without_a_replay_signal_tag(self):
+        responses = json.dumps({"q8_replayability": "Yes, I love replaying favorites"})
+        score = calculate_questionnaire_match_score(responses, [], [], [], game_steam_tags=["RPG", "Story Rich"])
+        assert score == 0.0  # total_checks stays 0
+
+    def test_other_replayability_answers_have_no_reliable_signal(self):
+        responses = json.dumps({"q8_replayability": "Rarely, I prefer new experiences"})
+        score = calculate_questionnaire_match_score(responses, [], [], [], game_steam_tags=["Replay Value"])
+        assert score == 0.0  # total_checks stays 0
 
 
 def test_calculate_recency_boost():

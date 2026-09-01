@@ -12,6 +12,15 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
+#: Console playtime proxy floor — matches hybrid.MIN_PLAYTIME_SEED's own
+#: bar for "real enough to count as a taste signal." Some real trophy/
+#: achievement progress with no HLTB length data to scale by still means
+#: something (per PSN's own _apply_trophies docstring: "trophies alone
+#: are real evidence of ownership and engagement") — this is the floor
+#: under that estimate, not a claim about how long the game actually took.
+ACHIEVEMENT_ENGAGEMENT_FLOOR_MINUTES = 30
+
+
 def calculate_implicit_score(
     playtime_minutes: int,
     is_favorite: bool,
@@ -19,6 +28,7 @@ def calculate_implicit_score(
     status: str,
     achievement_progress: float,
     would_recommend: Optional[bool] = None,
+    hltb_main: Optional[float] = None,
 ) -> float:
     """
     Calculate implicit feedback score for a played game.
@@ -37,11 +47,29 @@ def calculate_implicit_score(
     - Low playtime with abandoned
     - Would not recommend it, per a written review (-2)
 
+    Args:
+        hltb_main: Main-story completion hours (HowLongToBeat), used only
+            to estimate playtime from achievement_progress when
+            playtime_minutes is 0 — see the console-playtime proxy below.
+
     Returns:
         Float score, typically in range [-5, 15]
     """
     if playtime_minutes == 0:
-        return 0.0
+        if achievement_progress <= 0:
+            return 0.0
+        # Console playtime proxy: PSN/Xbox both report zero minutes for
+        # some genuinely-played titles (PSN trophy-only imports, Xbox
+        # titles whose stats endpoint 404s) — confirmed live via both
+        # platforms' own sync code, which already treats trophy/
+        # achievement data as real engagement evidence, just never fed
+        # it into implicit scoring. Estimate hours actually spent as
+        # achievement_progress × the game's own HLTB main-story length;
+        # with no HLTB data, floor at ACHIEVEMENT_ENGAGEMENT_FLOOR_MINUTES
+        # rather than treating a real, nonzero achievement_progress as
+        # equivalent to never having touched the game at all.
+        estimated_minutes = achievement_progress * hltb_main * 60 if hltb_main else 0
+        playtime_minutes = max(round(estimated_minutes), ACHIEVEMENT_ENGAGEMENT_FLOOR_MINUTES)
 
     score = 0.0
 
@@ -252,21 +280,41 @@ def calculate_theme_match_score(
     return max(0.0, min(1.0, similarity))
 
 
+#: q3_difficulty — Steam community tags that actually signal a
+#: challenging/punishing game. There's no equally reliable tag set for
+#: "Normal - Balanced challenge" (the overwhelming default for most
+#: games, so a missing tag says nothing) or q1/q7, which is why those
+#: stay unread here — inventing a signal where none exists would be its
+#: own kind of ungrounded claim.
+DIFFICULTY_HARD_TAGS = {"Souls-like", "Souls-lite", "Difficult", "Roguelike", "Roguelite", "Punishing", "Bullet Hell"}
+DIFFICULTY_EASY_TAGS = {"Casual", "Relaxing", "Easy"}
+
+#: q8_replayability — the one Steam tag that directly signals a game is
+#: built to be played more than once, rather than trying to infer it
+#: from HLTB main-vs-completionist deltas (which conflate "has replay
+#: value" with "just has a lot of side content," not the same thing).
+REPLAYABILITY_TAGS = {"Replay Value", "Replayability", "Roguelike", "Roguelite"}
+
+
 def calculate_questionnaire_match_score(
     questionnaire_responses: Optional[str],
     game_genres: list[str],
     game_themes: list[str],
     game_modes: list[str],
+    game_hltb_main: Optional[float] = None,
+    game_steam_tags: Optional[list[str]] = None,
 ) -> float:
     """
     Calculate match score between questionnaire responses and game features.
-    
+
     Args:
         questionnaire_responses: JSON string of questionnaire answers
         game_genres: List of game genres
         game_themes: List of game themes
         game_modes: List of game modes
-    
+        game_hltb_main: Main-story completion hours (HowLongToBeat), for q2_game_length
+        game_steam_tags: Community tags, for q3_difficulty/q8_replayability
+
     Returns:
         Float in [0, 1] range
     """
@@ -321,10 +369,60 @@ def calculate_questionnaire_match_score(
         elif multiplayer_pref == "No strong preference":
             score += 0.5
             total_checks += 1
-    
+
+    # Length preference — real key is q2_game_length, checked against
+    # HowLongToBeat's main-story hours. Bands mirror the questionnaire's
+    # own option boundaries exactly (services/questionnaire.py).
+    length_pref = responses.get("q2_game_length", "")
+    if length_pref and game_hltb_main is not None:
+        length_bands = {
+            "Short (< 5 hours) - I like quick experiences": lambda h: h < 5,
+            "Medium (5-20 hours) - A good weekend game": lambda h: 5 <= h <= 20,
+            "Long (20-50 hours) - I want depth": lambda h: 20 <= h <= 50,
+            "Very long (50+ hours) - I love to sink time into games": lambda h: h > 50,
+        }
+        if length_pref in length_bands:
+            score += 1.0 if length_bands[length_pref](game_hltb_main) else 0.0
+            total_checks += 1
+        elif length_pref == "No preference - depends on the game":
+            score += 0.5
+            total_checks += 1
+
+    # Difficulty preference — real key is q3_difficulty. Only the ends of
+    # the scale (a real challenge vs. a relaxing one) have a reliable
+    # tag-based signal — see DIFFICULTY_HARD_TAGS/DIFFICULTY_EASY_TAGS'
+    # own comment for why "Normal" and q1/q7 stay unread.
+    difficulty_pref = responses.get("q3_difficulty", "")
+    game_tags_set = set(game_steam_tags or [])
+    if difficulty_pref and game_tags_set:
+        wants_hard = difficulty_pref in (
+            "Hard - I like a challenge",
+            "Very Hard / Souls-like - Punishing difficulty",
+        )
+        wants_easy = difficulty_pref == "Easy - I play to relax"
+        if wants_hard and (game_tags_set & DIFFICULTY_HARD_TAGS):
+            score += 1.0
+            total_checks += 1
+        elif wants_easy and (game_tags_set & DIFFICULTY_EASY_TAGS):
+            score += 1.0
+            total_checks += 1
+        elif difficulty_pref == "Varies - depends on my mood":
+            score += 0.5
+            total_checks += 1
+
+    # Replayability preference — real key is q8_replayability. Only the
+    # "I love replaying favorites" end has a real tag-based signal (see
+    # REPLAYABILITY_TAGS' own comment) — the other options don't map to
+    # anything a game's own metadata can confirm or deny.
+    replay_pref = responses.get("q8_replayability", "")
+    if replay_pref == "Yes, I love replaying favorites" and game_tags_set:
+        if game_tags_set & REPLAYABILITY_TAGS:
+            score += 1.0
+            total_checks += 1
+
     if total_checks == 0:
         return 0.0
-    
+
     return score / total_checks
 
 
@@ -497,6 +595,12 @@ def build_feature_vector(
         candidate_genres,
         candidate_themes,
         game_modes,
+        # _candidate_feature_dict coerces missing hltb_main to 0.0 (its
+        # own established "no data" sentinel for this exact dict) — `or
+        # None` restores the real Optional this function expects; no
+        # real HLTB game genuinely lists 0 hours, so this is lossless.
+        game_hltb_main=candidate_game.get("hltb_main") or None,
+        game_steam_tags=candidate_game.get("steam_tags"),
     )
     
     # Feedback-based features (Phase 0A-v2)

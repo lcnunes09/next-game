@@ -144,6 +144,8 @@ def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id
                 rec.game.genres if rec.game else [],
                 rec.game.themes if rec.game else [],
                 rec.game.game_modes if rec.game else [],
+                game_hltb_main=rec.game.hltb_main if rec.game else None,
+                game_steam_tags=rec.game.steam_tags if rec.game else None,
             ),
         )
         
@@ -265,6 +267,8 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
                 game.genres if game else [],
                 game.themes if game else [],
                 game.game_modes if game else [],
+                game_hltb_main=game.hltb_main if game else None,
+                game_steam_tags=game.steam_tags if game else None,
             ),
         )
 
@@ -420,6 +424,8 @@ def get_wishlist(db: Session = Depends(get_db), steam_id: str = Depends(current_
                 game.genres or [],
                 game.themes or [],
                 game.game_modes or [],
+                game_hltb_main=game.hltb_main,
+                game_steam_tags=game.steam_tags,
             ),
             user_avg_playtime=user_avg_playtime_hours,
         )
