@@ -14,6 +14,14 @@ x-backend-env: &backend-env
   CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:3000,http://frontend:3000}
   # ForkPoolWorker must resolve top-level app modules (database, models, …)
   PYTHONPATH: /app
+  # backend/ is bind-mounted into /app, shared with the host. Without this,
+  # pytest (host or container) writes __pycache__/*.pyc into that shared
+  # tree with the compiling process's own absolute path baked into each
+  # file's co_filename — a container-compiled .pyc (root-owned, /app/...)
+  # silently gets reused by a later HOST pytest run (breaking pytest-bdd's
+  # feature-file path resolution with a bogus /app/... FileNotFoundError),
+  # and vice versa. Confirmed live, both directions, this session.
+  PYTHONDONTWRITEBYTECODE: "1"
 
 x-backend-depends: &backend-depends
   postgres:

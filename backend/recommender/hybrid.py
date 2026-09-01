@@ -5,6 +5,7 @@ Also supports discover: recommend games outside the user's library (catalog pool
 """
 import logging
 from typing import Optional
+import numpy as np
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, exists, func, or_
 from datetime import datetime, timezone
@@ -47,9 +48,17 @@ RANKER_MODEL_PATH = Path(settings.models_dir) / "logistic_ranker_v1.pkl"
 
 @dataclass(frozen=True)
 class RankingWeights:
-    """Versioned ranking weights for hybrid scoring."""
-    content: float = 0.40
-    learned: float = 0.50
+    """
+    Versioned ranking weights for hybrid scoring. Defaults match the v2.0.0
+    RankingConfig row (see the 0051 migration): the learned ranker's
+    50% share is retired to 0.0 (confirmed live: outputs ~0.96±0.003 for
+    every candidate, discriminating nothing) and replaced by `quality` —
+    IGDB rating (vote-count shrunk), review sentiment, and length-fit,
+    promoted from the display-only "Strength %" into actual ranking.
+    """
+    content: float = 0.60
+    learned: float = 0.0
+    quality: float = 0.30
     novelty: float = 0.10
 
 MIN_PLAYTIME_SEED = 30        # minutes — games with at least this much are seeds
@@ -79,32 +88,38 @@ def get_active_ranking_config(db: Session) -> RankingWeights:
         RankingWeights with current active configuration
     """
     active_config = db.query(RankingConfig).filter(RankingConfig.is_active == True).first()
-    
+
     if active_config:
         return RankingWeights(
             content=active_config.content_weight,
             learned=active_config.learned_weight,
+            quality=active_config.quality_weight,
             novelty=active_config.novelty_weight,
         )
-    
-    # Create default config if none exists
+
+    # Create default config if none exists. A fresh install starts with
+    # the learned ranker already retired (learned=0.0) — see RankingWeights'
+    # own docstring — so it never needs the data-migration step an
+    # existing install does.
     default_config = RankingConfig(
-        version="v1.0.0",
-        content_weight=0.40,
-        learned_weight=0.50,
+        version="v2.0.0",
+        content_weight=0.60,
+        learned_weight=0.0,
+        quality_weight=0.30,
         novelty_weight=0.10,
         is_active=True,
         created_by="system",
-        notes="Default ranking weights for Phase 2 baseline",
+        notes="Default ranking weights for Phase 1 (learned ranker retired by weight).",
     )
     db.add(default_config)
     db.commit()
-    
-    logger.info("Created default ranking config v1.0.0")
-    
+
+    logger.info("Created default ranking config v2.0.0")
+
     return RankingWeights(
         content=default_config.content_weight,
         learned=default_config.learned_weight,
+        quality=default_config.quality_weight,
         novelty=default_config.novelty_weight,
     )
 
@@ -600,6 +615,7 @@ def _candidate_feature_dict(game: Game) -> dict:
         "popularity_score": game.popularity_score or 0.0,
         "review_sentiment_score": game.review_sentiment_score or 0.0,
         "igdb_rating": game.igdb_rating or 0.0,
+        "igdb_rating_count": game.igdb_rating_count or 0,
         "hltb_main": game.hltb_main or 0.0,
     }
 
@@ -624,19 +640,125 @@ def _predict_learned_scores(
     return {r["game_id"]: r["learned_score"] for r in learned_results}
 
 
+#: Below this many candidates, a std-dev over the ranker's predictions is
+#: too noisy to trust either way (could look "saturated" by chance, or
+#: look "discriminating" off two unrepresentative points) — treated as
+#: insufficient evidence, same spirit as MIN_TRAINING_SAMPLES gating
+#: whether training runs at all.
+RANKER_MIN_DISCRIMINATION_POOL = 5
+#: Confirmed live: the saturated ranker's real spread was ±0.003 — this
+#: threshold sits well above that noise floor while still well below what
+#: a genuinely discriminating model produces.
+RANKER_MIN_DISCRIMINATION_STD = 0.05
+
+
+def _ranker_is_discriminating(
+    predictions: list[float],
+    min_std: float = RANKER_MIN_DISCRIMINATION_STD,
+    min_pool: int = RANKER_MIN_DISCRIMINATION_POOL,
+) -> bool:
+    """
+    Whether the loaded learned ranker's predictions over THIS request's
+    actual candidate pool spread out enough to mean anything, rather than
+    collapsing to a near-constant value regardless of input — the
+    confirmed live failure mode (predict_proba outputting ~0.96±0.003 for
+    every candidate). A model file existing on disk was previously the
+    only gate (`using_learned_ranker = ranker_model is not None`); this
+    lets a future retrain that actually works re-enable itself without a
+    manual weight flip, while a saturated one stays silently excluded.
+    """
+    if len(predictions) < min_pool:
+        return False
+    return float(np.std(predictions)) >= min_std
+
+
+def quality_prior_score(
+    game: Game,
+    user_avg_playtime_hours: Optional[float],
+    global_mean_rating: float,
+) -> float:
+    """
+    The learned ranker's replacement share (RankingWeights.quality) — a
+    quality signal independent of taste-similarity, combining three facts
+    about the game itself rather than the user's history. Deliberately
+    excludes popularity/niche: novelty_score already inversely uses
+    popularity_score, so a popularity-based quality boost here would
+    fight that axis instead of complementing it.
+
+    - IGDB rating, Bayesian-shrunk toward the catalog mean by vote count
+      (C=50 pseudo-votes) — a 100/100 rating from 3 votes pulls hard
+      toward the mean, while an 85/100 from 5,000 votes barely moves.
+      Without this, a handful of enthusiast ratings could outrank a
+      broadly-validated one.
+    - Review sentiment (already on [-1, 1] since Phase 0's normalize_
+      features fix), rescaled to [0, 1] the same way.
+    - Length-fit vs. the user's own average playtime, using the same
+      ratio bands rec_strength.py's hltb_fit_boost/length_mismatch_penalty
+      encode (±30% = full credit, ±50% = partial, beyond that none) —
+      continuous here rather than discrete tiers, since this feeds a
+      ranking score rather than a chip.
+    """
+    SHRINKAGE_PSEUDO_VOTES = 50
+
+    rating_count = game.igdb_rating_count or 0
+    if game.igdb_rating is not None:
+        shrunk_rating = (
+            rating_count * game.igdb_rating + SHRINKAGE_PSEUDO_VOTES * global_mean_rating
+        ) / (rating_count + SHRINKAGE_PSEUDO_VOTES)
+        rating_component = shrunk_rating / 100.0
+    else:
+        rating_component = global_mean_rating / 100.0
+
+    sentiment = game.review_sentiment_score
+    sentiment_component = (sentiment + 1.0) / 2.0 if sentiment is not None else 0.5
+
+    if game.hltb_main and user_avg_playtime_hours:
+        ratio = game.hltb_main / max(user_avg_playtime_hours, 1.0)
+        if 0.7 <= ratio <= 1.3:
+            length_component = 1.0
+        elif 0.5 <= ratio <= 1.5:
+            length_component = 0.6
+        elif 0.3 <= ratio <= 2.0:
+            length_component = 0.3
+        else:
+            length_component = 0.0
+    else:
+        length_component = 0.5  # No length data or no user history — neutral.
+
+    return (rating_component + sentiment_component + length_component) / 3.0
+
+
+def _global_mean_igdb_rating(db: Session) -> float:
+    """
+    Catalog-wide mean IGDB rating, used as quality_prior_score's shrinkage
+    target — computed once per ranking call (like `weights`), not
+    hardcoded, since the real distribution is a cheap, already-indexed
+    aggregate query. Falls back to a neutral midpoint when no game has a
+    rating yet (empty/fresh catalog).
+    """
+    mean_rating = db.query(func.avg(Game.igdb_rating)).filter(Game.igdb_rating.isnot(None)).scalar()
+    return float(mean_rating) if mean_rating is not None else 65.0
+
+
 def _hybrid_score(
     weights: RankingWeights,
-    using_learned_ranker: bool,
     content_score: float,
     learned_score: float,
+    quality_score: float,
     novelty_score: float,
 ) -> float:
-    """Weighted blend. Without a learned ranker the content score stands alone."""
-    if not using_learned_ranker:
-        return content_score
+    """
+    Weighted blend of all four ranking components. `using_learned_ranker`
+    no longer gates the formula's shape (it used to: no ranker meant
+    content_score alone, bypassing novelty/quality entirely) — it's a
+    display/logging flag only. A retired or non-discriminating ranker is
+    excluded purely via `weights.learned == 0.0` (RankingConfig), the same
+    mechanism that already exists for every other weight.
+    """
     return (
         weights.content * content_score
         + weights.learned * learned_score
+        + weights.quality * quality_score
         + weights.novelty * novelty_score
     )
 
@@ -833,6 +955,8 @@ def _result_row(
     score: float,
     content_score: float,
     learned_score: float,
+    quality_prior_score: float,
+    novelty_score: float,
     using_learned_ranker: bool,
     diversity_badge,
     diversity_score,
@@ -847,6 +971,8 @@ def _result_row(
         "als_score": 0.0,
         "content_score": round(content_score, 4),
         "learned_score": round(learned_score, 4),
+        "quality_prior_score": round(quality_prior_score, 4),
+        "novelty_score": round(novelty_score, 4),
         "using_learned_ranker": using_learned_ranker,
         "diversity_badge": diversity_badge,
         "diversity_score": round(diversity_score, 4) if diversity_score is not None else None,
@@ -978,7 +1104,6 @@ def _generate_ranked_recommendations(
     content_scores = {gid: score for gid, score in content_results}
 
     ranker_model, feature_names, _ = load_ranker_model(str(RANKER_MODEL_PATH))
-    using_learned_ranker = ranker_model is not None
     user_profile_dict = build_user_profile_dict(user, db)
     user_taste_embedding = user_profile_dict.get("taste_embedding")
 
@@ -988,6 +1113,17 @@ def _generate_ranked_recommendations(
     learned_scores = _predict_learned_scores(
         candidate_games, user_profile_dict, ranker_model, feature_names
     )
+    # A model file existing isn't enough — see _ranker_is_discriminating's
+    # own docstring. Evaluated over this request's actual candidate pool.
+    using_learned_ranker = ranker_model is not None and _ranker_is_discriminating(
+        list(learned_scores.values())
+    )
+
+    user_avg_playtime_minutes = db.query(func.avg(UserGame.playtime_minutes)).filter(
+        UserGame.user_id == user.id, UserGame.playtime_minutes > 0
+    ).scalar()
+    user_avg_playtime_hours = float(user_avg_playtime_minutes) / 60.0 if user_avg_playtime_minutes else None
+    global_mean_rating = _global_mean_igdb_rating(db)
 
     repeat_penalties = _repeat_delivery_penalties(user.id, db)
 
@@ -998,14 +1134,17 @@ def _generate_ranked_recommendations(
             content_score, _semantic_similarity_for(game, user_taste_embedding)
         )
         learned_score = learned_scores.get(game.id, content_score)  # Fallback to content
+        quality_score = quality_prior_score(game, user_avg_playtime_hours, global_mean_rating)
         novelty_score = 1.0 - (game.popularity_score or 0.5)  # Less popular = more novel
-        hybrid_score = _hybrid_score(weights, using_learned_ranker, content_score, learned_score, novelty_score)
+        hybrid_score = _hybrid_score(weights, content_score, learned_score, quality_score, novelty_score)
         hybrid_score = max(0.0, hybrid_score - repeat_penalties.get(game.id, 0.0))
         scored.append((
             game.id,
             hybrid_score,
             content_score,
             learned_score,
+            quality_score,
+            novelty_score,
         ))
 
     scored.sort(key=lambda x: x[1], reverse=True)
@@ -1028,9 +1167,11 @@ def _generate_ranked_recommendations(
             "als_score": 0.0,
             "content_score": content_score,
             "learned_score": learned_score,
+            "quality_prior_score": quality_score,
+            "novelty_score": novelty_score,
             "using_learned_ranker": using_learned_ranker,
         }
-        for gid, hybrid_score, content_score, learned_score in scored
+        for gid, hybrid_score, content_score, learned_score, quality_score, novelty_score in scored
     ]
 
     reranked = mmr_rerank(
@@ -1070,6 +1211,8 @@ def _generate_ranked_recommendations(
             item["score"],
             item["content_score"],
             item["learned_score"],
+            item["quality_prior_score"],
+            item["novelty_score"],
             item["using_learned_ranker"],
             diversity_badge,
             diversity_score,
@@ -1241,13 +1384,21 @@ def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) 
             content_scores[gid] = round((game.igdb_rating or 50) / 100, 4)
 
     ranker_model, feature_names, _ = load_ranker_model(str(RANKER_MODEL_PATH))
-    using_learned_ranker = ranker_model is not None
     user_profile_dict = build_user_profile_dict(user, db)
 
     candidate_games = [games_by_id[gid] for gid in game_ids if gid in games_by_id]
     learned_scores = _predict_learned_scores(
         candidate_games, user_profile_dict, ranker_model, feature_names
     )
+    using_learned_ranker = ranker_model is not None and _ranker_is_discriminating(
+        list(learned_scores.values())
+    )
+
+    user_avg_playtime_minutes = db.query(func.avg(UserGame.playtime_minutes)).filter(
+        UserGame.user_id == user.id, UserGame.playtime_minutes > 0
+    ).scalar()
+    user_avg_playtime_hours = float(user_avg_playtime_minutes) / 60.0 if user_avg_playtime_minutes else None
+    global_mean_rating = _global_mean_igdb_rating(db)
 
     user_taste_embedding = user_profile_dict.get("taste_embedding")
 
@@ -1258,15 +1409,18 @@ def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) 
             content_score, _semantic_similarity_for(game, user_taste_embedding)
         )
         learned_score = learned_scores.get(game.id, content_score)
+        quality_score = quality_prior_score(game, user_avg_playtime_hours, global_mean_rating)
         novelty_score = 1.0 - (game.popularity_score or 0.5)
         diversity_badge, diversity_score = _diversity_badge_for(
             game, user_taste_embedding, user_profile_dict
         )
         results.append(_result_row(
             game,
-            _hybrid_score(weights, using_learned_ranker, content_score, learned_score, novelty_score),
+            _hybrid_score(weights, content_score, learned_score, quality_score, novelty_score),
             content_score,
             learned_score,
+            quality_score,
+            novelty_score,
             using_learned_ranker,
             diversity_badge,
             diversity_score,
@@ -1295,6 +1449,8 @@ def save_recommendations(user: User, db: Session, recs: list[dict]):
             als_score=rec["als_score"],
             content_score=rec["content_score"],
             learned_score=rec.get("learned_score"),
+            novelty_score=rec.get("novelty_score"),
+            quality_prior_score=rec.get("quality_prior_score"),
             using_learned_ranker=rec.get("using_learned_ranker", False),
             diversity_badge=rec.get("diversity_badge"),
             diversity_score=rec.get("diversity_score"),

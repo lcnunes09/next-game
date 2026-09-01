@@ -33,13 +33,140 @@ from recommender.hybrid import (
     _repeat_delivery_penalties,
     _wishlist_pseudo_games,
     _would_recommend_by_game,
+    _ranker_is_discriminating,
+    _hybrid_score,
+    _global_mean_igdb_rating,
+    quality_prior_score,
+    RankingWeights,
     _ROTATION_PENALTY_PER_REPEAT,
     _ROTATION_PENALTY_CAP,
     WISHLIST_IMPLICIT_SCORE,
     MIN_PLAYTIME_SEED,
     HIGH_RATING_THRESHOLD,
     CONTINUE_PLAYING_MIN_STALENESS_DAYS,
+    RANKER_MIN_DISCRIMINATION_STD,
+    RANKER_MIN_DISCRIMINATION_POOL,
 )
+
+
+class TestRankerIsDiscriminating:
+    """Confirmed live: the saturated ranker's real predict_proba spread
+    was ±0.003 for every candidate — this is the gate that catches that
+    specific failure mode instead of trusting any model file on disk."""
+
+    def test_saturated_predictions_are_not_discriminating(self):
+        predictions = [0.961, 0.958, 0.963, 0.960, 0.959, 0.962]
+        assert _ranker_is_discriminating(predictions) is False
+
+    def test_genuinely_spread_predictions_are_discriminating(self):
+        predictions = [0.1, 0.9, 0.3, 0.7, 0.5, 0.85]
+        assert _ranker_is_discriminating(predictions) is True
+
+    def test_pool_smaller_than_minimum_is_never_trusted(self):
+        # Genuinely spread, but too few points to mean anything.
+        predictions = [0.1, 0.9]
+        assert len(predictions) < RANKER_MIN_DISCRIMINATION_POOL
+        assert _ranker_is_discriminating(predictions) is False
+
+    def test_empty_predictions_are_not_discriminating(self):
+        assert _ranker_is_discriminating([]) is False
+
+    def test_std_just_above_threshold_passes(self):
+        import numpy as np
+
+        predictions = [0.4, 0.4, 0.6, 0.6, 0.5]
+        assert float(np.std(predictions)) > RANKER_MIN_DISCRIMINATION_STD
+        assert _ranker_is_discriminating(predictions, min_pool=5) is True
+
+    def test_std_just_below_threshold_fails(self):
+        import numpy as np
+
+        predictions = [0.48, 0.49, 0.5, 0.51, 0.52]
+        assert float(np.std(predictions)) < RANKER_MIN_DISCRIMINATION_STD
+        assert _ranker_is_discriminating(predictions, min_pool=5) is False
+
+
+class TestHybridScore:
+    """_hybrid_score always sums all 4 terms now — using_learned_ranker no
+    longer bypasses quality/novelty via an early return (the old
+    behavior: no ranker meant content_score alone)."""
+
+    def test_full_four_term_blend(self):
+        weights = RankingWeights(content=0.60, learned=0.0, quality=0.30, novelty=0.10)
+        score = _hybrid_score(weights, content_score=0.8, learned_score=0.99, quality_score=0.5, novelty_score=0.2)
+        assert score == pytest.approx(0.60 * 0.8 + 0.0 * 0.99 + 0.30 * 0.5 + 0.10 * 0.2)
+
+    def test_zero_learned_weight_makes_learned_score_irrelevant(self):
+        weights = RankingWeights(content=0.60, learned=0.0, quality=0.30, novelty=0.10)
+        low_learned = _hybrid_score(weights, content_score=0.5, learned_score=0.0, quality_score=0.5, novelty_score=0.5)
+        high_learned = _hybrid_score(weights, content_score=0.5, learned_score=1.0, quality_score=0.5, novelty_score=0.5)
+        assert low_learned == high_learned
+
+    def test_nonzero_learned_weight_still_contributes(self):
+        weights = RankingWeights(content=0.40, learned=0.50, quality=0.0, novelty=0.10)
+        low_learned = _hybrid_score(weights, content_score=0.5, learned_score=0.0, quality_score=0.5, novelty_score=0.5)
+        high_learned = _hybrid_score(weights, content_score=0.5, learned_score=1.0, quality_score=0.5, novelty_score=0.5)
+        assert high_learned > low_learned
+
+
+class TestQualityPriorScore:
+    def test_high_vote_count_rating_dominates_over_the_prior(self, db: Session):
+        """A well-validated rating (thousands of votes) should land close
+        to its own value, not get pulled toward the catalog mean."""
+        game = make_game(db, steam_appid=1, igdb_rating=85.0, igdb_rating_count=5000)
+        score = quality_prior_score(game, user_avg_playtime_hours=None, global_mean_rating=65.0)
+        # rating_component should be very close to 0.85 (heavily shrunk toward
+        # itself, barely toward the 0.65 prior) — sentiment/length both
+        # default to the 0.5 neutral midpoint with no data.
+        expected_rating_component = (5000 * 85.0 + 50 * 65.0) / (5000 + 50) / 100.0
+        assert expected_rating_component == pytest.approx(0.848, abs=0.005)
+        assert score == pytest.approx((expected_rating_component + 0.5 + 0.5) / 3.0)
+
+    def test_low_vote_count_rating_is_pulled_toward_the_global_mean(self, db: Session):
+        """A 100/100 rating from 3 votes must not outrank a broadly-
+        validated 85/100 — this is the whole point of the shrinkage."""
+        few_votes = make_game(db, steam_appid=1, igdb_rating=100.0, igdb_rating_count=3)
+        many_votes = make_game(db, steam_appid=2, igdb_rating=85.0, igdb_rating_count=5000)
+
+        few_votes_score = quality_prior_score(few_votes, None, global_mean_rating=65.0)
+        many_votes_score = quality_prior_score(many_votes, None, global_mean_rating=65.0)
+        assert many_votes_score > few_votes_score
+
+    def test_no_rating_falls_back_to_the_global_mean(self, db: Session):
+        game = make_game(db, steam_appid=1, igdb_rating=None, igdb_rating_count=0)
+        score = quality_prior_score(game, None, global_mean_rating=70.0)
+        assert score == pytest.approx((0.70 + 0.5 + 0.5) / 3.0)
+
+    def test_positive_sentiment_raises_the_score(self, db: Session):
+        base = make_game(db, steam_appid=1, igdb_rating=None, igdb_rating_count=0, review_sentiment_score=-0.8)
+        low = quality_prior_score(base, None, global_mean_rating=65.0)
+        base.review_sentiment_score = 0.8
+        high = quality_prior_score(base, None, global_mean_rating=65.0)
+        assert high > low
+
+    def test_length_fit_within_thirty_percent_gets_full_credit(self, db: Session):
+        game = make_game(db, steam_appid=1, igdb_rating=None, igdb_rating_count=0, hltb_main=20.0)
+        score = quality_prior_score(game, user_avg_playtime_hours=18.0, global_mean_rating=65.0)
+        rating_component = 0.65
+        assert score == pytest.approx((rating_component + 0.5 + 1.0) / 3.0)
+
+    def test_length_wildly_off_gets_no_credit(self, db: Session):
+        game = make_game(db, steam_appid=1, igdb_rating=None, igdb_rating_count=0, hltb_main=100.0)
+        score = quality_prior_score(game, user_avg_playtime_hours=5.0, global_mean_rating=65.0)
+        rating_component = 0.65
+        assert score == pytest.approx((rating_component + 0.5 + 0.0) / 3.0)
+
+
+class TestGlobalMeanIgdbRating:
+    def test_averages_rated_games_only(self, db: Session):
+        make_game(db, steam_appid=1, igdb_rating=80.0)
+        make_game(db, steam_appid=2, igdb_rating=60.0)
+        make_game(db, steam_appid=3, igdb_rating=None)
+        assert _global_mean_igdb_rating(db) == pytest.approx(70.0)
+
+    def test_falls_back_to_a_neutral_midpoint_when_no_ratings_exist(self, db: Session):
+        make_game(db, steam_appid=1, igdb_rating=None)
+        assert _global_mean_igdb_rating(db) == 65.0
 
 
 class TestBuildUserProfileDict:
@@ -608,19 +735,23 @@ class TestGenerateRecommendations:
         # trained learned ranker — explicit, not just "whatever happens to be
         # on disk," since a real dev-container run can leave a real model
         # file behind and change this test's expected fallback score).
-        # Also neutralize semantic blending — this test is about the IGDB
-        # fallback score, not real embedding-model output, which would make
-        # the expected score depend on the actual installed model.
+        # Also neutralize semantic blending and quality_prior_score — this
+        # test is about the IGDB fallback CONTENT score specifically, not
+        # the full 4-term blend (that's TestHybridScore's job).
         with (
             patch("recommender.hybrid.recommend_content", return_value=[]),
             patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})),
             patch("recommender.hybrid._semantic_similarity_for", return_value=None),
+            patch("recommender.hybrid.quality_prior_score", return_value=0.0),
         ):
             results = generate_recommendations(user, db)
 
         assert len(results) == 1
         assert results[0]["steam_appid"] == 2
-        assert results[0]["score"] == round(88.0 / 100, 4)
+        assert results[0]["content_score"] == round(88.0 / 100, 4)
+        # weights: content=0.60, learned=0.0, quality=0.30 (mocked to 0.0),
+        # novelty=0.10 * (1 - popularity_score=0.5 default) = 0.05.
+        assert results[0]["score"] == round(0.60 * 0.88 + 0.10 * 0.5, 4)
 
     def test_result_shape_matches_expected_fields(self, db: Session):
         user = make_user(db)
@@ -1439,13 +1570,17 @@ class TestGenerateDiscoverRecommendations:
             patch("recommender.hybrid.recommend_content", return_value=[(catalog_game.id, 0.9)]),
             patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})),
             patch("recommender.hybrid._semantic_similarity_for", return_value=None),
+            patch("recommender.hybrid.quality_prior_score", return_value=0.0),
         ):
             recs = generate_discover_recommendations(user, db, n=5)
         assert len(recs) == 1
         assert recs[0]["game_id"] == catalog_game.id
         assert recs[0]["name"] == "Discover Me"
         assert recs[0]["steam_appid"] is None
-        assert recs[0]["score"] == 0.9
+        assert recs[0]["content_score"] == 0.9
+        # weights: content=0.60, learned=0.0, quality=0.30 (mocked to 0.0),
+        # novelty=0.10 * (1 - popularity_score=0.5 default) = 0.05.
+        assert recs[0]["score"] == round(0.60 * 0.9 + 0.10 * 0.5, 4)
 
     def test_returns_empty_when_no_seeds(self, db: Session):
         user = make_user(db)
