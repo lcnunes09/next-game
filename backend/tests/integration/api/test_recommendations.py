@@ -15,7 +15,7 @@ from models import Recommendation, RecommendationFeedback, UserProfile
 import platforms
 from services import sync_state
 
-from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game, make_user_game_source, make_wishlist
+from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game, make_user_game_source, make_wishlist, make_recommendation_delivered
 
 
 STEAM_ID = "76561198000000001"
@@ -1228,3 +1228,103 @@ class TestDeliveryBatchRotation:
             ).all()
         }
         assert delivered_batches == {shared_batch_id}
+
+
+@pytest.mark.asyncio
+class TestFeedbackAndInteractionTriggerRetrain:
+    """give_feedback and POST /tracking/interacted both feed a Redis-backed
+    counter (services/retrain_trigger.py) that fires an earlier retrain
+    once enough real signal has accumulated, instead of only ever waiting
+    for the weekly cron. The counter's own threshold math is covered by
+    test_retrain_trigger.py — these confirm the API endpoints actually
+    wire into it and fire tasks.sync_tasks.retrain_models_task.delay()."""
+
+    async def test_feedback_fires_a_retrain_once_the_threshold_crosses(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=850, name="Threshold Game")
+
+        mock_delay = MagicMock()
+        with (
+            patch("services.retrain_trigger.record_feedback", return_value=True),
+            patch("tasks.sync_tasks.retrain_models_task") as m_retrain,
+        ):
+            m_retrain.delay = mock_delay
+            resp = await client.post(
+                "/api/recommendations/feedback",
+                json={"game_id": game.id, "feedback_type": "like"},
+            )
+        assert resp.status_code == 200
+        mock_delay.assert_called_once_with()
+
+    async def test_feedback_does_not_fire_a_retrain_below_the_threshold(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=851, name="Below Threshold")
+
+        mock_delay = MagicMock()
+        with (
+            patch("services.retrain_trigger.record_feedback", return_value=False),
+            patch("tasks.sync_tasks.retrain_models_task") as m_retrain,
+        ):
+            m_retrain.delay = mock_delay
+            resp = await client.post(
+                "/api/recommendations/feedback",
+                json={"game_id": game.id, "feedback_type": "like"},
+            )
+        assert resp.status_code == 200
+        mock_delay.assert_not_called()
+
+    async def test_updating_existing_feedback_also_feeds_the_counter(self, client: AsyncClient, db):
+        """The update-in-place branch (e.g. flipping like -> dislike) is a
+        separate code path from creating fresh feedback — both must count."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=852, name="Flip Flop")
+        await client.post("/api/recommendations/feedback", json={"game_id": game.id, "feedback_type": "like"})
+
+        mock_delay = MagicMock()
+        with (
+            patch("services.retrain_trigger.record_feedback", return_value=True),
+            patch("tasks.sync_tasks.retrain_models_task") as m_retrain,
+        ):
+            m_retrain.delay = mock_delay
+            resp = await client.post(
+                "/api/recommendations/feedback",
+                json={"game_id": game.id, "feedback_type": "dislike"},
+            )
+        assert resp.status_code == 200
+        mock_delay.assert_called_once_with()
+
+    async def test_interaction_fires_a_retrain_once_the_threshold_crosses(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=853, name="Interacted Game")
+        delivered = make_recommendation_delivered(db, user, game)
+
+        mock_delay = MagicMock()
+        with (
+            patch("services.retrain_trigger.record_interaction", return_value=True),
+            patch("tasks.sync_tasks.retrain_models_task") as m_retrain,
+        ):
+            m_retrain.delay = mock_delay
+            resp = await client.post(
+                "/api/recommendations/tracking/interacted",
+                json={"delivered_id": delivered.id, "interaction_type": "click"},
+            )
+        assert resp.status_code == 200
+        mock_delay.assert_called_once_with()
+
+    async def test_interaction_does_not_fire_a_retrain_below_the_threshold(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=854, name="Interacted Below Threshold")
+        delivered = make_recommendation_delivered(db, user, game)
+
+        mock_delay = MagicMock()
+        with (
+            patch("services.retrain_trigger.record_interaction", return_value=False),
+            patch("tasks.sync_tasks.retrain_models_task") as m_retrain,
+        ):
+            m_retrain.delay = mock_delay
+            resp = await client.post(
+                "/api/recommendations/tracking/interacted",
+                json={"delivered_id": delivered.id, "interaction_type": "click"},
+            )
+        assert resp.status_code == 200
+        mock_delay.assert_not_called()
