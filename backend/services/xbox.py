@@ -67,6 +67,12 @@ class XboxTitle:
     genres: list[str] = field(default_factory=list)
     release_year: Optional[int] = None
     display_image: Optional[str] = None
+    # Per-achievement detail (name/description/unlock state) — unlike Steam
+    # and PSN, Xbox's own achievements call already returns this for free
+    # alongside the counts, so it's captured here during the normal sync
+    # rather than needing a separate on-demand fetch. See
+    # services/achievement_detail.py.
+    achievement_entries: list[dict] = field(default_factory=list)
 
     @property
     def completion_pct(self) -> Optional[float]:
@@ -246,12 +252,14 @@ async def _decorate(client, xuid: str, title: XboxTitle, raw) -> None:
             params={"titleId": title.title_id, "maxItems": ACHIEVEMENT_PAGE_SIZE},
             headers=client.achievements.HEADERS_GAME_PROGRESS,
         )
-        counts = parse_achievements(response.json(), title.name)
+        payload = response.json()
+        counts = parse_achievements(payload, title.name)
         if counts["achievements_total"]:
             title.achievements_unlocked = counts["achievements_unlocked"]
             title.achievements_total = counts["achievements_total"]
             title.gamerscore = counts["gamerscore"]
             title.gamerscore_total = counts["gamerscore_total"]
+            title.achievement_entries = parse_achievement_entries(payload)
     except Exception as exc:  # noqa: BLE001
         logger.debug("Xbox: no achievements for %s (%s)", title.name, type(exc).__name__)
 
@@ -304,6 +312,45 @@ def parse_achievements(payload: dict, title_name: str = "") -> dict[str, int]:
         "gamerscore": sum(_gamerscore(a) for a in unlocked),
         "gamerscore_total": sum(_gamerscore(a) for a in achievements),
     }
+
+
+def parse_achievement_entries(payload: dict) -> list[dict]:
+    """
+    Per-achievement detail — name, description, unlock state — from the
+    same achievements response parse_achievements above only counts. The
+    raw JSON here is camelCase (this call reads response.json() directly,
+    not through xbox-webapi's typed/aliased model), confirmed against the
+    vendored xbox.webapi Achievement model's field set: name, description,
+    lockedDescription, progressState, progression.timeUnlocked.
+    """
+    entries = []
+    for a in payload.get("achievements") or []:
+        if not isinstance(a, dict):
+            continue
+        achievement_id = a.get("id")
+        if not achievement_id:
+            continue
+        unlocked = a.get("progressState") == "Achieved"
+        progression = a.get("progression") or {}
+        unlocked_at_raw = progression.get("timeUnlocked") if isinstance(progression, dict) else None
+        unlocked_at = None
+        if unlocked and unlocked_at_raw:
+            try:
+                unlocked_at = datetime.fromisoformat(str(unlocked_at_raw).replace("Z", "+00:00"))
+            except ValueError:
+                unlocked_at = None
+        entries.append({
+            "external_key": str(achievement_id),
+            "name": a.get("name"),
+            # The locked description is the one worth showing for a still-
+            # locked achievement (exactly the case a nudge cites); an
+            # unlocked one falls back to it too when Xbox gives no separate
+            # unlocked-state description.
+            "description": a.get("description") or a.get("lockedDescription"),
+            "unlocked": unlocked,
+            "unlocked_at": unlocked_at,
+        })
+    return entries
 
 
 def parse_title(raw: Any) -> XboxTitle:

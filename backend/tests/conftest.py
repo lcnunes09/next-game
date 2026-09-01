@@ -357,6 +357,7 @@ def make_user_game_source(
     platform_game_id: str | None = None,
     format: str = "digital",
     playtime_minutes: int | None = None,
+    platform_extra: dict | None = None,
 ):
     """Insert a UserGameSource row — the per-platform evidence behind a UserGame's `.platforms` property."""
     from models import UserGameSource
@@ -367,6 +368,7 @@ def make_user_game_source(
         platform_game_id=platform_game_id,
         format=format,
         playtime_minutes=playtime_minutes,
+        platform_extra=platform_extra,
     )
     db.add(src)
     db.commit()

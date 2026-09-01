@@ -85,6 +85,64 @@ def test_only_achieved_entries_count_as_unlocked():
     assert result["gamerscore_total"] == 150
 
 
+# ── Per-achievement detail ────────────────────────────────────────────────────
+# Unlike Steam and PSN, Xbox's own achievements call already returns full
+# per-achievement detail alongside the counts — no separate schema/detail
+# call needed, just persisting what's already being fetched.
+
+class TestParseAchievementEntries:
+    def test_extracts_name_description_and_unlock_state(self):
+        payload = {
+            "achievements": [
+                {
+                    "id": "1", "name": "First Steps", "description": "Take your first step.",
+                    "lockedDescription": "???", "progressState": "Achieved",
+                    "progression": {"timeUnlocked": "2026-01-15T10:30:00.0000000Z"},
+                },
+                {
+                    "id": "2", "name": "Finish The Story", "description": "Complete the campaign.",
+                    "lockedDescription": "Complete the campaign.", "progressState": "NotStarted",
+                },
+            ],
+        }
+        entries = xbox.parse_achievement_entries(payload)
+        assert len(entries) == 2
+
+        first = next(e for e in entries if e["external_key"] == "1")
+        assert first["name"] == "First Steps"
+        assert first["description"] == "Take your first step."
+        assert first["unlocked"] is True
+        assert first["unlocked_at"] == datetime(2026, 1, 15, 10, 30, tzinfo=timezone.utc)
+
+        second = next(e for e in entries if e["external_key"] == "2")
+        assert second["unlocked"] is False
+        assert second["unlocked_at"] is None
+
+    def test_falls_back_to_locked_description_when_no_unlocked_one_given(self):
+        payload = {"achievements": [{
+            "id": "1", "name": "Secret", "progressState": "NotStarted",
+            "lockedDescription": "A mysterious achievement.",
+        }]}
+        entries = xbox.parse_achievement_entries(payload)
+        assert entries[0]["description"] == "A mysterious achievement."
+
+    def test_skips_entries_with_no_id(self):
+        payload = {"achievements": [{"name": "No Id", "progressState": "Achieved"}]}
+        assert xbox.parse_achievement_entries(payload) == []
+
+    def test_empty_payload_returns_empty_list(self):
+        assert xbox.parse_achievement_entries({}) == []
+
+    def test_malformed_unlock_timestamp_is_ignored_not_raised(self):
+        payload = {"achievements": [{
+            "id": "1", "progressState": "Achieved",
+            "progression": {"timeUnlocked": "not-a-real-timestamp"},
+        }]}
+        entries = xbox.parse_achievement_entries(payload)
+        assert entries[0]["unlocked"] is True
+        assert entries[0]["unlocked_at"] is None
+
+
 def test_a_title_with_no_achievements_reports_no_completion():
     """Evony and MUDANG expose no achievements at all — that is unknown, not 0%."""
     title = xbox.parse_title({"titleId": "9", "name": "Evony", "devices": ["PC"]})

@@ -73,6 +73,14 @@ BUCKETS: dict[str, Bucket] = {
     "hltb": Bucket("hltb", rate=0.5, capacity=2, reserve=1),
     "steam_store": Bucket("steam_store", rate=0.7, capacity=2, reserve=1),
     "steamspy": Bucket("steamspy", rate=1.0, capacity=2, reserve=1),
+    # api.steampowered.com's per-user achievement-unlock endpoint already has
+    # its own ad hoc retry/sleep loop (see api/steam.py's module docstring);
+    # this bucket is specifically for the new per-game achievement *schema*
+    # call (GetSchemaForGame — names/descriptions, not unlock state), fetched
+    # lazily on demand rather than during a full-library sync, so a
+    # conservative rate matching steam_store's own pacing is more than
+    # sufficient for how rarely it actually fires.
+    "steam_achievements": Bucket("steam_achievements", rate=0.7, capacity=2, reserve=1),
 }
 
 

@@ -25,6 +25,8 @@ from api.steam import (
     fetch_owned_games,
     fetch_player_summary,
     fetch_achievements,
+    fetch_achievement_schema,
+    fetch_achievement_detail,
     STEAM_API_BASE,
 )
 
@@ -400,4 +402,99 @@ class TestFetchAchievements:
         }))
         result = await fetch_achievements(STEAM_ID, 570)
         assert result["total"] == 0
-        assert result["score"] == 0.0
+
+
+# ── fetch_achievement_schema ────────────────────────────────────────────────
+
+class TestFetchAchievementSchema:
+    @respx.mock
+    async def test_returns_name_and_description_keyed_by_apiname(self):
+        url = f"{STEAM_API_BASE}/ISteamUserStats/GetSchemaForGame/v2/"
+        respx.get(url).mock(return_value=httpx.Response(200, json={
+            "game": {"availableGameStats": {"achievements": [
+                {"name": "ACH_1", "displayName": "First Steps", "description": "Take your first step."},
+                {"name": "ACH_2", "displayName": "Finish The Story", "description": "Complete the campaign."},
+            ]}}
+        }))
+        schema = await fetch_achievement_schema(570)
+        assert schema == {
+            "ACH_1": {"name": "First Steps", "description": "Take your first step."},
+            "ACH_2": {"name": "Finish The Story", "description": "Complete the campaign."},
+        }
+
+    @respx.mock
+    async def test_falls_back_to_apiname_when_no_display_name(self):
+        url = f"{STEAM_API_BASE}/ISteamUserStats/GetSchemaForGame/v2/"
+        respx.get(url).mock(return_value=httpx.Response(200, json={
+            "game": {"availableGameStats": {"achievements": [{"name": "ACH_1"}]}}
+        }))
+        schema = await fetch_achievement_schema(570)
+        assert schema["ACH_1"]["name"] == "ACH_1"
+
+    @respx.mock
+    async def test_returns_none_on_non_200(self):
+        url = f"{STEAM_API_BASE}/ISteamUserStats/GetSchemaForGame/v2/"
+        respx.get(url).mock(return_value=httpx.Response(500))
+        assert await fetch_achievement_schema(570) is None
+
+    @respx.mock
+    async def test_returns_none_when_achievements_missing(self):
+        url = f"{STEAM_API_BASE}/ISteamUserStats/GetSchemaForGame/v2/"
+        respx.get(url).mock(return_value=httpx.Response(200, json={"game": {"availableGameStats": {}}}))
+        assert await fetch_achievement_schema(570) is None
+
+    @respx.mock
+    async def test_returns_none_on_network_error(self):
+        url = f"{STEAM_API_BASE}/ISteamUserStats/GetSchemaForGame/v2/"
+        respx.get(url).mock(side_effect=httpx.ConnectError("connection refused"))
+        assert await fetch_achievement_schema(570) is None
+
+
+# ── fetch_achievement_detail ─────────────────────────────────────────────────
+
+class TestFetchAchievementDetail:
+    @respx.mock
+    async def test_joins_unlock_state_with_schema_names(self):
+        ach_url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
+        schema_url = f"{STEAM_API_BASE}/ISteamUserStats/GetSchemaForGame/v2/"
+        respx.get(ach_url).mock(return_value=httpx.Response(200, json={
+            "playerstats": {"success": True, "achievements": [
+                {"apiname": "ACH_1", "achieved": 1, "unlocktime": 1700000000},
+                {"apiname": "ACH_2", "achieved": 0, "unlocktime": 0},
+            ]}
+        }))
+        respx.get(schema_url).mock(return_value=httpx.Response(200, json={
+            "game": {"availableGameStats": {"achievements": [
+                {"name": "ACH_1", "displayName": "First Steps", "description": "Take your first step."},
+                {"name": "ACH_2", "displayName": "Finish The Story", "description": "Complete the campaign."},
+            ]}}
+        }))
+        entries = await fetch_achievement_detail(STEAM_ID, 570)
+        assert len(entries) == 2
+        first = next(e for e in entries if e["external_key"] == "ACH_1")
+        assert first["name"] == "First Steps"
+        assert first["unlocked"] is True
+        assert first["unlocked_at"] is not None
+        second = next(e for e in entries if e["external_key"] == "ACH_2")
+        assert second["unlocked"] is False
+        assert second["unlocked_at"] is None
+
+    @respx.mock
+    async def test_still_returns_unlock_state_when_schema_is_unavailable(self):
+        ach_url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
+        schema_url = f"{STEAM_API_BASE}/ISteamUserStats/GetSchemaForGame/v2/"
+        respx.get(ach_url).mock(return_value=httpx.Response(200, json={
+            "playerstats": {"success": True, "achievements": [{"apiname": "ACH_1", "achieved": 1}]}
+        }))
+        respx.get(schema_url).mock(return_value=httpx.Response(500))
+        entries = await fetch_achievement_detail(STEAM_ID, 570)
+        assert entries == [{
+            "external_key": "ACH_1", "name": None, "description": None,
+            "unlocked": True, "unlocked_at": None,
+        }]
+
+    @respx.mock
+    async def test_returns_none_when_player_achievements_unavailable(self):
+        ach_url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
+        respx.get(ach_url).mock(return_value=httpx.Response(500))
+        assert await fetch_achievement_detail(STEAM_ID, 570) is None

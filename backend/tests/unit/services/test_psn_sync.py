@@ -201,6 +201,34 @@ class TestConsoleSpecificSources:
         psn_sync.upsert_title(db, user, _title(consoles=frozenset()))
         db.commit()
 
+
+class TestNpCommunicationIdPersistence:
+    """np_communication_id is what a per-trophy detail fetch (services/
+    achievement_detail.py) needs to call Client.trophies() — platform_
+    game_id alone isn't reliable for this, since it holds title_id instead
+    whenever both ids are present on a title."""
+
+    def test_np_communication_id_lands_in_platform_extra(self, db):
+        user = make_user(db)
+
+        psn_sync.upsert_title(db, user, _title(
+            title_id="PPSA00001_00", np_communication_id="NPWR00001_00",
+            consoles=frozenset({platforms.PS5}),
+        ))
+        db.commit()
+
+        source = db.query(UserGameSource).one()
+        assert source.platform_game_id == "PPSA00001_00"  # title_id still wins here
+        assert source.platform_extra == {"np_communication_id": "NPWR00001_00"}
+
+    def test_no_np_communication_id_leaves_platform_extra_unset(self, db):
+        user = make_user(db)
+
+        psn_sync.upsert_title(db, user, _title(title_id="PPSA00001_00", np_communication_id=None))
+        db.commit()
+
+        assert db.query(UserGameSource).one().platform_extra is None
+
         assert db.query(UserGameSource).one().platform == platforms.PLAYSTATION
 
     def test_a_resync_replaces_a_stale_generic_row_with_the_specific_console(self, db):

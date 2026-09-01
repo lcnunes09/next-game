@@ -114,13 +114,17 @@ async def fetch_player_summary(steam_id: str) -> Optional[dict]:
     return players[0] if players else None
 
 
-async def fetch_achievements(steam_id: str, appid: int) -> dict | None:
+async def _fetch_player_achievements_raw(steam_id: str, appid: int) -> list[dict] | None:
     """
-    Returns {total, unlocked, score} when Steam returns success + an achievements list.
+    The raw GetPlayerAchievements achievements[] list (apiname/achieved/
+    unlocktime per entry, no names or descriptions — Steam only includes
+    those via a separate, global GetSchemaForGame call, see
+    fetch_achievement_schema below). Shared by fetch_achievements (counts
+    only) and fetch_achievement_detail (full per-achievement rows), so the
+    retry/429 handling lives in exactly one place.
 
-    Returns None when the response is unusable (HTTP error, exhausted 429 retries,
-    transport error, success=false, or missing achievements list). Callers must
-    not overwrite stored stats with None — preserves last known values after rate limits.
+    Returns None when the response is unusable (HTTP error, exhausted 429
+    retries, transport error, success=false, or missing achievements list).
     """
     url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
     params = {
@@ -166,10 +170,115 @@ async def fetch_achievements(steam_id: str, appid: int) -> dict | None:
     achievements = ach_data["achievements"]
     if not isinstance(achievements, list):
         return None
+    return achievements
+
+
+async def fetch_achievements(steam_id: str, appid: int) -> dict | None:
+    """
+    Returns {total, unlocked, score} when Steam returns success + an achievements list.
+
+    Returns None when the response is unusable. Callers must
+    not overwrite stored stats with None — preserves last known values after rate limits.
+    """
+    achievements = await _fetch_player_achievements_raw(steam_id, appid)
+    if achievements is None:
+        return None
     total = len(achievements)
     unlocked = sum(1 for a in achievements if isinstance(a, dict) and _achievement_is_unlocked(a))
     score = (unlocked / total * 100) if total > 0 else 0.0
     return {"total": total, "unlocked": unlocked, "score": round(score, 2)}
+
+
+async def fetch_achievement_schema(appid: int) -> dict[str, dict] | None:
+    """
+    Achievement display names/descriptions for one game — global, per-game
+    data, not per-user (unlike GetPlayerAchievements, which never carries a
+    name or description). Returns {apiname: {"name": ..., "description":
+    ...}}, or None on any failure — callers should proceed without detail
+    rather than treat this as fatal, same discipline as fetch_achievements.
+
+    Goes through the dedicated "steam_achievements" rate bucket, not the ad
+    hoc retry loop the per-user endpoint above uses — this is a genuinely
+    separate call fired lazily (see services/achievement_detail.py), not
+    part of the regular library sync's own pacing.
+    """
+    from services.rate_limiter import acquire_async, Lane, RateLimitTimeout
+
+    url = f"{STEAM_API_BASE}/ISteamUserStats/GetSchemaForGame/v2/"
+    params = {"key": settings.steam_api_key, "appid": appid, "format": "json"}
+    try:
+        await acquire_async(settings.redis_url, "steam_achievements", lane=Lane.INTERACTIVE, timeout=15)
+    except RateLimitTimeout:
+        return None
+
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.get(url, params=params)
+            if resp.status_code != 200:
+                return None
+            data = resp.json()
+    except Exception:
+        return None
+
+    game_data = data.get("game", {}) if isinstance(data, dict) else {}
+    stats = (game_data.get("availableGameStats") or {}) if isinstance(game_data, dict) else {}
+    entries = stats.get("achievements")
+    if not isinstance(entries, list):
+        return None
+
+    schema: dict[str, dict] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        apiname = entry.get("name")
+        if not apiname:
+            continue
+        schema[apiname] = {
+            "name": entry.get("displayName") or apiname,
+            # Steam gives the "locked" description at this endpoint — the
+            # unlocked one isn't separately exposed here, and the locked
+            # wording is still real, useful copy for a still-locked
+            # achievement (exactly the case a nudge cites).
+            "description": entry.get("description"),
+        }
+    return schema
+
+
+async def fetch_achievement_detail(steam_id: str, appid: int) -> list[dict] | None:
+    """
+    Every achievement for this game, joined with real names/descriptions
+    and this user's own unlock state — the per-achievement detail
+    GetPlayerAchievements alone can't provide. Returns None if either the
+    schema or the per-user unlock data is unavailable; a partial join
+    (unlock data with no matching schema entry) still emits a row with a
+    None name/description rather than dropping it, since "unlocked or not"
+    is still real, useful signal even without the label.
+    """
+    achievements = await _fetch_player_achievements_raw(steam_id, appid)
+    if achievements is None:
+        return None
+    schema = await fetch_achievement_schema(appid) or {}
+
+    entries = []
+    for ach in achievements:
+        if not isinstance(ach, dict):
+            continue
+        apiname = ach.get("apiname")
+        if not apiname:
+            continue
+        detail = schema.get(apiname, {})
+        unlock_ts = ach.get("unlocktime")
+        entries.append({
+            "external_key": apiname,
+            "name": detail.get("name"),
+            "description": detail.get("description"),
+            "unlocked": _achievement_is_unlocked(ach),
+            "unlocked_at": (
+                datetime.fromtimestamp(unlock_ts, tz=timezone.utc)
+                if isinstance(unlock_ts, (int, float)) and unlock_ts > 0 else None
+            ),
+        })
+    return entries
 
 
 def upsert_user(db: Session, steam_id: str, profile: dict) -> User:

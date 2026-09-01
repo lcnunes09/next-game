@@ -127,6 +127,15 @@ def upsert_title(db: Session, user: User, title: PSNTitle) -> UserGame:
             completion_pct=title.completion_pct,
             points_earned=title.points_earned,
             points_total=title.points_total,
+            # platform_game_id above only holds np_communication_id when
+            # title_id is absent — a per-trophy detail fetch (see
+            # services/achievement_detail.py) always needs the real
+            # np_communication_id specifically, so it's kept here too,
+            # independent of which id happened to win the field above.
+            platform_extra=(
+                {"np_communication_id": title.np_communication_id}
+                if title.np_communication_id else None
+            ),
         )
 
     if consoles != {platforms.PLAYSTATION}:

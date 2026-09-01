@@ -184,3 +184,40 @@ def test_one_bad_title_does_not_abandon_the_rest(db):
     assert result["imported"] == 1
     assert result["failed"] == 1
     assert db.query(UserGame).count() == 1
+
+
+def test_achievement_entries_are_persisted_as_per_achievement_rows(db):
+    """Unlike Steam/PSN, Xbox's own achievements call already returns full
+    per-achievement detail for free — persisted here, during the normal
+    sync, not fetched separately on demand."""
+    from models import UserGameAchievement
+
+    user = make_user(db)
+    xbox_sync.upsert_title(db, user, _title(
+        achievements_unlocked=1, achievements_total=2,
+        achievement_entries=[
+            {"external_key": "1", "name": "First Steps", "description": "Take your first step.",
+             "unlocked": True, "unlocked_at": datetime(2026, 1, 1, tzinfo=timezone.utc)},
+            {"external_key": "2", "name": "Finish The Story", "description": "Complete the campaign.",
+             "unlocked": False, "unlocked_at": None},
+        ],
+    ))
+    db.commit()
+
+    rows = db.query(UserGameAchievement).all()
+    assert len(rows) == 2
+    unlocked = next(r for r in rows if r.external_key == "1")
+    assert unlocked.name == "First Steps"
+    assert unlocked.unlocked is True
+    locked = next(r for r in rows if r.external_key == "2")
+    assert locked.unlocked is False
+
+
+def test_no_achievement_entries_persists_nothing(db):
+    from models import UserGameAchievement
+
+    user = make_user(db)
+    xbox_sync.upsert_title(db, user, _title())
+    db.commit()
+
+    assert db.query(UserGameAchievement).count() == 0

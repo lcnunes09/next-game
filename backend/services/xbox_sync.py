@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 import platforms
 from models import Game, GamePlatformRef, User, UserGame
-from services import library_rollup
+from services import achievement_detail, library_rollup
 from services.xbox import XboxTitle
 
 logger = logging.getLogger(__name__)
@@ -87,7 +87,7 @@ def upsert_title(db: Session, user: User, title: XboxTitle) -> UserGame:
         db.add(user_game)
         db.flush()
 
-    library_rollup.upsert_source(
+    source = library_rollup.upsert_source(
         db,
         user_game,
         platforms.XBOX,
@@ -102,6 +102,12 @@ def upsert_title(db: Session, user: User, title: XboxTitle) -> UserGame:
         points_earned=title.gamerscore,
         points_total=title.gamerscore_total,
     )
+    # Xbox's achievements call already returns full per-achievement detail
+    # for free alongside the counts (see services/xbox.py's _decorate) —
+    # persisted here, during the normal sync, unlike Steam/PSN detail which
+    # is fetched lazily on demand (services/achievement_detail.py).
+    if title.achievement_entries:
+        achievement_detail.upsert_achievements(db, source, title.achievement_entries)
     library_rollup.recompute(db, user_game)
     return user_game
 

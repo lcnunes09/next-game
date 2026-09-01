@@ -36,12 +36,26 @@ def _trophy_title(name="Bloodborne", np_id="NPWR00001_00", earned=None, defined=
     )
 
 
+def _trophy(trophy_id=1, name="First Steps", detail="Take your first step.",
+            earned=True, earned_date_time=None, trophy_group_id="default"):
+    return SimpleNamespace(
+        trophy_id=trophy_id,
+        trophy_name=name,
+        trophy_detail=detail,
+        earned=earned,
+        earned_date_time=earned_date_time,
+        trophy_group_id=trophy_group_id,
+    )
+
+
 class _FakeClient:
-    def __init__(self, titles=None, trophy_titles=None, online_id="Sonctka-US", account_id="abc123"):
+    def __init__(self, titles=None, trophy_titles=None, online_id="Sonctka-US", account_id="abc123", trophies=None):
         self._titles = titles or []
         self._trophy_titles = trophy_titles or []
         self.online_id = online_id
         self.account_id = account_id
+        self._trophies = trophies if trophies is not None else []
+        self.last_trophies_call = None
 
     def title_stats(self, limit=None):
         return self._titles[:limit] if limit else self._titles
@@ -51,6 +65,13 @@ class _FakeClient:
 
     def trophy_summary(self):
         return SimpleNamespace(trophy_level=100)
+
+    def trophies(self, np_communication_id, platform, include_progress=False, trophy_group_id="default"):
+        self.last_trophies_call = {
+            "np_communication_id": np_communication_id, "platform": platform,
+            "include_progress": include_progress, "trophy_group_id": trophy_group_id,
+        }
+        return iter(self._trophies)
 
 
 class _FakePSNAWP:
@@ -611,3 +632,67 @@ class TestRateLimitHookIsAlwaysInstalled:
         psn.fetch_library("fake-npsso")
 
         assert calls == [psn.settings.redis_url]
+
+
+# ── Per-trophy detail ─────────────────────────────────────────────────────────
+# Unlike title_stats()/trophy_titles() above (tier-count aggregates only),
+# Client.trophies(..., include_progress=True) returns individual trophy
+# name/description/earned-state/group — used lazily, only for one specific
+# title, since include_progress doubles PSNAWP's own request count.
+
+class TestFetchTrophyDetail:
+    def test_returns_name_description_and_unlock_state(self, monkeypatch):
+        trophies = [
+            _trophy(trophy_id=1, name="First Steps", earned=True,
+                    earned_date_time=datetime(2026, 1, 1, tzinfo=timezone.utc), trophy_group_id="default"),
+            _trophy(trophy_id=2, name="Finish The Story", earned=False,
+                    earned_date_time=None, trophy_group_id="default"),
+        ]
+        client = _FakeClient(trophies=trophies)
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        entries = psn.fetch_trophy_detail("npsso", "NPWR00001_00", "ps5")
+
+        assert len(entries) == 2
+        first = next(e for e in entries if e["external_key"] == "1")
+        assert first["name"] == "First Steps"
+        assert first["unlocked"] is True
+        assert first["unlocked_at"] == datetime(2026, 1, 1, tzinfo=timezone.utc)
+        second = next(e for e in entries if e["external_key"] == "2")
+        assert second["unlocked"] is False
+
+    def test_includes_trophy_group_id_for_dlc_attribution(self, monkeypatch):
+        """A non-default group id is PSN's own signal that this trophy
+        belongs to a specific DLC/expansion's own trophy list."""
+        trophies = [_trophy(trophy_id=1, trophy_group_id="001")]
+        client = _FakeClient(trophies=trophies)
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        entries = psn.fetch_trophy_detail("npsso", "NPWR00001_00", "ps5")
+
+        assert entries[0]["trophy_group_id"] == "001"
+
+    def test_calls_with_progress_and_all_trophy_groups(self, monkeypatch):
+        client = _FakeClient(trophies=[])
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        psn.fetch_trophy_detail("npsso", "NPWR00001_00", "ps5")
+
+        assert client.last_trophies_call["np_communication_id"] == "NPWR00001_00"
+        assert client.last_trophies_call["include_progress"] is True
+        assert client.last_trophies_call["trophy_group_id"] == "all"
+
+    def test_returns_none_for_an_unrecognized_console(self, monkeypatch):
+        client = _FakeClient(trophies=[_trophy()])
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        assert psn.fetch_trophy_detail("npsso", "NPWR00001_00", "ps_console_unknown") is None
+
+    def test_returns_none_on_any_failure(self, monkeypatch):
+        class _BrokenClient(_FakeClient):
+            def trophies(self, *a, **k):
+                raise RuntimeError("expired npsso")
+
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(_BrokenClient()))
+
+        assert psn.fetch_trophy_detail("npsso", "NPWR00001_00", "ps5") is None
