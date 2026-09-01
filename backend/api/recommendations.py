@@ -760,7 +760,7 @@ def _refresh_bg(steam_id: str) -> None:
         # Step 2: Retrain models with fresh data
         from recommender.hybrid import retrain_models, generate_recommendations, save_recommendations
         try:
-            retrain_models(db)
+            retrain_models(db, trigger="manual_refresh")
         except Exception:
             logger.warning("Model retraining failed for %s — using existing models", steam_id)
 
@@ -1002,7 +1002,7 @@ def _fire_retrain_if_signal_threshold_crossed(threshold_crossed: bool):
     just earlier, now that there's real signal to learn from."""
     if threshold_crossed:
         from tasks.sync_tasks import retrain_models_task
-        retrain_models_task.delay()
+        retrain_models_task.delay(trigger="feedback_signal")
 
 
 @router.post("/feedback", response_model=RecommendationFeedbackRead)

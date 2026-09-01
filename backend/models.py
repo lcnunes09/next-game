@@ -500,6 +500,44 @@ class RankingConfig(Base):
         return f"<RankingConfig(version={self.version}, active={self.is_active})>"
 
 
+class RankerEvalRun(Base):
+    """
+    One row per retrain_models() attempt at training a user's learned
+    ranker (Phase 4) — whether or not the candidate was actually accepted.
+    RANKER_MODEL_PATH is a single fixed path overwritten in place, so this
+    table is the only history of what happened at each retrain: a
+    rejected candidate never writes a pickle at all, and even an accepted
+    one leaves no earlier generation to compare a later swap against.
+    """
+    __tablename__ = "ranker_eval_runs"
+    __table_args__ = (
+        Index("ix_ranker_eval_runs_user_id", "user_id"),
+        Index("ix_ranker_eval_runs_created_at", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    # accepted | rejected_baseline | rejected_regression |
+    # skipped_insufficient_data | skipped_degenerate_split |
+    # skipped_candidate_failed
+    outcome = Column(String(32), nullable=False)
+    n_samples = Column(Integer, nullable=True)
+    n_train = Column(Integer, nullable=True)
+    n_test = Column(Integer, nullable=True)
+    candidate_ndcg_10 = Column(Float, nullable=True)
+    baseline_ndcg_10 = Column(Float, nullable=True)
+    previous_ndcg_10 = Column(Float, nullable=True)
+    candidate_mrr = Column(Float, nullable=True)
+    # What triggered this retrain — cron | catalog_ingest | feedback_signal | unknown.
+    trigger = Column(String(20), nullable=False, default="unknown")
+
+    user = relationship("User")
+
+    def __repr__(self):
+        return f"<RankerEvalRun(user_id={self.user_id}, outcome={self.outcome})>"
+
+
 # ── Multi-platform ────────────────────────────────────────────────────────────
 # Steam was the only platform for a long time, so its identifiers sit directly on
 # users and games. The tables below generalise that: a platform is a value, never

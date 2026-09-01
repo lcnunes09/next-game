@@ -1101,14 +1101,17 @@ def recheck_unmatched_task(self, batch_size: int = RECHECK_BATCH):
 
 
 @celery_app.task(name="tasks.sync_tasks.retrain_models_task", bind=True, max_retries=2)
-def retrain_models_task(self):
-    """Retrain ALS and content-based models."""
+def retrain_models_task(self, trigger: str = "cron"):
+    """Retrain ALS and content-based models. `trigger` defaults to "cron"
+    since the weekly beat schedule calls this with no args — the Phase 3
+    feedback/interaction-threshold trigger passes trigger="feedback_signal"
+    explicitly, recorded on each RankerEvalRun row (see hybrid.py)."""
     from database import SessionLocal
     from recommender.hybrid import retrain_models
 
     db = SessionLocal()
     try:
-        retrain_models(db)
+        retrain_models(db, trigger=trigger)
         return {"status": "retrained"}
     except Exception as exc:
         raise self.retry(exc=exc, countdown=300)
@@ -1126,7 +1129,7 @@ def ingest_catalog_task(self, limit: int = None):
     db = SessionLocal()
     try:
         count = run_async(ingest_catalog(db, limit=limit))
-        retrain_models(db)
+        retrain_models(db, trigger="catalog_ingest")
         enrich_hltb_task.delay()
         enrich_reviews_task.delay()
         return {"status": "ok", "ingested": count}

@@ -53,9 +53,14 @@ from recommender.hybrid import (
     get_seed_weights,
     _best_matching_seed_content_scores,
     MIN_SEED_WEIGHT,
-    _passes_eval_gate,
+    _evaluate_ranker_candidate,
     EVAL_GATE_MIN_SAMPLES,
+    EVAL_GATE_REGRESSION_TOLERANCE,
+    EVAL_GATE_MIN_TEST_FOR_REGRESSION,
+    EVAL_GATE_PREVIOUS_MAX_AGE_DAYS,
+    _previous_accepted_ndcg,
 )
+from models import RankerEvalRun
 
 
 class TestRankerIsDiscriminating:
@@ -1626,16 +1631,17 @@ class TestLabelLeakage:
 
 class TestEvalGate:
     """A freshly trained ranker must beat a trivial genre_match-only
-    baseline on held-out nDCG@10 before it's trusted enough to persist."""
+    baseline, and must not regress vs. the previous accepted model beyond
+    tolerance, on held-out nDCG@10 before it's trusted enough to persist."""
 
     def test_skips_the_gate_below_the_minimum_sample_size(self):
         training_examples = [
             {"features": {"genre_match": 0.5}, "label": i % 2}
             for i in range(EVAL_GATE_MIN_SAMPLES - 1)
         ]
-        passed, details = _passes_eval_gate(training_examples)
+        passed, details = _evaluate_ranker_candidate(training_examples)
         assert passed is True
-        assert details["skipped"] == "insufficient_data"
+        assert details["outcome"] == "skipped_insufficient_data"
 
     def test_skips_the_gate_when_every_label_is_the_same_class(self):
         """Single-class overall means the train split is trivially
@@ -1645,9 +1651,9 @@ class TestEvalGate:
             {"features": {"genre_match": i / 10}, "label": 1}
             for i in range(EVAL_GATE_MIN_SAMPLES)
         ]
-        passed, details = _passes_eval_gate(training_examples)
+        passed, details = _evaluate_ranker_candidate(training_examples)
         assert passed is True
-        assert details["skipped"] == "degenerate_split"
+        assert details["outcome"] == "skipped_degenerate_split"
 
     def test_passes_when_the_candidate_model_learns_a_real_pattern(self):
         """genre_match is pure noise (constant); a second feature
@@ -1663,9 +1669,17 @@ class TestEvalGate:
             }
             for i in range(40)
         ]
-        passed, details = _passes_eval_gate(training_examples)
+        passed, details = _evaluate_ranker_candidate(training_examples)
         assert passed is True
+        assert details["outcome"] == "accepted"
         assert details["candidate_ndcg_10"] >= details["baseline_ndcg_10"]
+        assert details["candidate_mrr"] is not None
+        # Regression: calculate_ndcg/calculate_mrr return numpy floats, and
+        # psycopg2 can't bind those into a real Postgres column (confirmed
+        # live — SQLite's test driver is permissive enough to hide this).
+        assert type(details["candidate_ndcg_10"]) is float
+        assert type(details["baseline_ndcg_10"]) is float
+        assert type(details["candidate_mrr"]) is float
 
     def test_fails_when_the_candidate_is_worse_than_the_baseline(self):
         """genre_match alone cleanly separates the classes (baseline should
@@ -1693,10 +1707,101 @@ class TestEvalGate:
             ),
             patch("recommender.logistic_ranker.predict_scores", side_effect=fake_predict_scores),
         ):
-            passed, details = _passes_eval_gate(training_examples)
+            passed, details = _evaluate_ranker_candidate(training_examples)
 
         assert passed is False
+        assert details["outcome"] == "rejected_baseline"
         assert details["candidate_ndcg_10"] < details["baseline_ndcg_10"]
+
+    def test_rejects_a_candidate_that_regresses_beyond_tolerance(self):
+        """Beats the trivial baseline (so it would have passed under the
+        old rule) but is more than EVAL_GATE_REGRESSION_TOLERANCE below a
+        real previous_ndcg passed in."""
+        training_examples = [
+            {
+                "features": {"genre_match": 0.5, "popularity": 0.9 if (i % 20) < 10 else 0.1},
+                "label": 1 if (i % 20) < 10 else 0,
+            }
+            for i in range(40)
+        ]
+        passed_no_previous, details_no_previous = _evaluate_ranker_candidate(training_examples)
+        assert passed_no_previous is True  # sanity: beats baseline on its own
+
+        impossibly_high_previous = details_no_previous["candidate_ndcg_10"] + 1.0
+        passed, details = _evaluate_ranker_candidate(training_examples, previous_ndcg=impossibly_high_previous)
+
+        assert passed is False
+        assert details["outcome"] == "rejected_regression"
+        assert details["previous_ndcg_10"] == impossibly_high_previous
+
+    def test_accepts_a_small_regression_within_tolerance(self):
+        training_examples = [
+            {
+                "features": {"genre_match": 0.5, "popularity": 0.9 if (i % 20) < 10 else 0.1},
+                "label": 1 if (i % 20) < 10 else 0,
+            }
+            for i in range(40)
+        ]
+        _, baseline_details = _evaluate_ranker_candidate(training_examples)
+        just_within_tolerance = baseline_details["candidate_ndcg_10"] + EVAL_GATE_REGRESSION_TOLERANCE - 0.001
+
+        passed, details = _evaluate_ranker_candidate(training_examples, previous_ndcg=just_within_tolerance)
+
+        assert passed is True
+        assert details["outcome"] == "accepted"
+
+    def test_skips_the_regression_check_below_the_minimum_test_size(self):
+        """EVAL_GATE_MIN_TEST_FOR_REGRESSION guards against trusting a
+        cross-split comparison on a tiny held-out set — the baseline check
+        still applies, only the regression comparison is skipped."""
+        training_examples = [
+            {"features": {"genre_match": 0.5, "popularity": 0.9}, "label": 1}
+            for _ in range(9)
+        ] + [
+            {"features": {"genre_match": 0.5, "popularity": 0.1}, "label": 0}
+        ]
+        # 10 examples, 80/20 split -> n_test=2, below EVAL_GATE_MIN_TEST_FOR_REGRESSION.
+        passed, details = _evaluate_ranker_candidate(training_examples, previous_ndcg=999.0)
+
+        assert details["n_test"] < EVAL_GATE_MIN_TEST_FOR_REGRESSION
+        # An impossibly high previous_ndcg would fail the regression check
+        # if it ran — it must NOT have run, so this must not be rejected
+        # for that reason.
+        assert details["outcome"] != "rejected_regression"
+
+
+class TestPreviousAcceptedNdcg:
+    def test_returns_none_when_no_eval_runs_exist(self, db: Session):
+        user = make_user(db)
+        assert _previous_accepted_ndcg(user, db) is None
+
+    def test_returns_the_most_recent_accepted_runs_ndcg(self, db: Session):
+        user = make_user(db)
+        db.add(RankerEvalRun(user_id=user.id, outcome="rejected_baseline", candidate_ndcg_10=0.1))
+        db.add(RankerEvalRun(user_id=user.id, outcome="accepted", candidate_ndcg_10=0.7))
+        db.add(RankerEvalRun(user_id=user.id, outcome="accepted", candidate_ndcg_10=0.9))
+        db.commit()
+
+        assert _previous_accepted_ndcg(user, db) == 0.9
+
+    def test_ignores_a_stale_run_older_than_the_max_age(self, db: Session):
+        user = make_user(db)
+        stale = RankerEvalRun(user_id=user.id, outcome="accepted", candidate_ndcg_10=0.9)
+        db.add(stale)
+        db.commit()
+        db.refresh(stale)
+        stale.created_at = datetime.now(timezone.utc) - timedelta(days=EVAL_GATE_PREVIOUS_MAX_AGE_DAYS + 1)
+        db.commit()
+
+        assert _previous_accepted_ndcg(user, db) is None
+
+    def test_ignores_other_users_runs(self, db: Session):
+        user = make_user(db)
+        other = make_user(db, steam_id="99999999", name="Someone Else")
+        db.add(RankerEvalRun(user_id=other.id, outcome="accepted", candidate_ndcg_10=0.9))
+        db.commit()
+
+        assert _previous_accepted_ndcg(user, db) is None
 
 
 class TestRetrainModelsEvalGateWiring:
@@ -1716,7 +1821,7 @@ class TestRetrainModelsEvalGateWiring:
         with (
             patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
             patch("recommender.hybrid.save_content_model"),
-            patch("recommender.hybrid._passes_eval_gate", return_value=(False, {"reason": "test"})),
+            patch("recommender.hybrid._evaluate_ranker_candidate", return_value=(False, {"outcome": "rejected_baseline"})),
             patch("recommender.logistic_ranker.save_ranker_model") as mock_save,
         ):
             retrain_models(db)
@@ -1729,12 +1834,69 @@ class TestRetrainModelsEvalGateWiring:
         with (
             patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
             patch("recommender.hybrid.save_content_model"),
-            patch("recommender.hybrid._passes_eval_gate", return_value=(True, {"reason": "test"})),
+            patch("recommender.hybrid._evaluate_ranker_candidate", return_value=(True, {"outcome": "accepted"})),
             patch("recommender.logistic_ranker.save_ranker_model") as mock_save,
         ):
             retrain_models(db)
 
         mock_save.assert_called_once()
+
+    def test_records_a_ranker_eval_run_with_the_given_trigger(self, db: Session):
+        user = self._make_four_labeled_examples(db)
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch(
+                "recommender.hybrid._evaluate_ranker_candidate",
+                return_value=(True, {"outcome": "accepted", "n_samples": 4, "candidate_ndcg_10": 0.8}),
+            ),
+            patch("recommender.logistic_ranker.save_ranker_model"),
+        ):
+            retrain_models(db, trigger="feedback_signal")
+
+        run = db.query(RankerEvalRun).filter(RankerEvalRun.user_id == user.id).one()
+        assert run.outcome == "accepted"
+        assert run.trigger == "feedback_signal"
+        assert run.candidate_ndcg_10 == 0.8
+
+    def test_records_a_run_even_when_the_gate_rejects(self, db: Session):
+        """The whole point of RankerEvalRun is a history of EVERY attempt,
+        not just accepted ones — a rejected candidate must still leave a
+        row behind."""
+        user = self._make_four_labeled_examples(db)
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch(
+                "recommender.hybrid._evaluate_ranker_candidate",
+                return_value=(False, {"outcome": "rejected_regression", "n_samples": 4}),
+            ),
+            patch("recommender.logistic_ranker.save_ranker_model"),
+        ):
+            retrain_models(db)
+
+        run = db.query(RankerEvalRun).filter(RankerEvalRun.user_id == user.id).one()
+        assert run.outcome == "rejected_regression"
+
+    def test_passes_the_previous_accepted_ndcg_into_the_gate(self, db: Session):
+        user = self._make_four_labeled_examples(db)
+        db.add(RankerEvalRun(user_id=user.id, outcome="accepted", candidate_ndcg_10=0.42))
+        db.commit()
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch(
+                "recommender.hybrid._evaluate_ranker_candidate",
+                return_value=(True, {"outcome": "accepted"}),
+            ) as mock_gate,
+            patch("recommender.logistic_ranker.save_ranker_model"),
+        ):
+            retrain_models(db)
+
+        assert mock_gate.call_args.kwargs["previous_ndcg"] == 0.42
 
 
 class TestColdStartWeakNegatives:
