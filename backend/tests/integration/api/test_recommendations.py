@@ -12,6 +12,7 @@ from httpx import AsyncClient
 from datetime import datetime, timezone
 
 from models import Recommendation, RecommendationFeedback, UserProfile
+from llm.ollama_client import GroundedExplanation
 import platforms
 from services import sync_state
 
@@ -19,6 +20,13 @@ from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_gam
 
 
 STEAM_ID = "76561198000000001"
+
+
+def _grounded(text: str) -> GroundedExplanation:
+    """Test helper: a trivially-grounded GroundedExplanation wrapping the
+    given text, for mocking generate_grounded_explanation in tests that
+    only care about the resulting explanation text."""
+    return GroundedExplanation(text=text, grounding_score=1.0, sentences_total=0, sentences_dropped=0)
 
 
 def _make_recommendation(db, user, game, score=0.85):
@@ -642,7 +650,7 @@ class TestExplanation:
         )
         db.commit()
 
-        with patch("llm.ollama_client.generate_explanation", return_value="Fresh explanation."):
+        with patch("llm.ollama_client.generate_grounded_explanation", return_value=_grounded("Fresh explanation.")):
             with patch("services.rag.retrieve_relevant_reviews", return_value=[]):
                 response = await client.get(
                     f"/api/recommendations/game/{game.id}/explanation?refresh=1"
@@ -657,11 +665,28 @@ class TestExplanation:
         make_user_game(db, user, played_game, playtime_minutes=600)
         _make_recommendation(db, user, game)
 
-        with patch("llm.ollama_client.generate_explanation", return_value="AI explanation here."):
+        with patch("llm.ollama_client.generate_grounded_explanation", return_value=_grounded("AI explanation here.")):
             with patch("services.rag.retrieve_relevant_reviews", return_value=[]):
                 response = await client.get(f"/api/recommendations/game/{game.id}/explanation")
         assert response.status_code == 200
         assert "explanation" in response.json()
+
+    async def test_persists_the_grounding_score_alongside_the_explanation(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=570, name="Dota 2")
+        rec = _make_recommendation(db, user, game)
+
+        grounded = GroundedExplanation(
+            text="A great fit.", grounding_score=0.75, sentences_total=4, sentences_dropped=1,
+        )
+        with patch("llm.ollama_client.generate_grounded_explanation", return_value=grounded):
+            with patch("services.rag.retrieve_relevant_reviews", return_value=[]):
+                response = await client.get(f"/api/recommendations/game/{game.id}/explanation")
+
+        assert response.status_code == 200
+        db.refresh(rec)
+        assert rec.explanation_grounding_score == 0.75
+        assert rec.explanation_text == "A great fit."
 
     async def test_passes_taste_description_through_to_the_explanation(self, client: AsyncClient, db):
         from models import UserProfile
@@ -678,9 +703,9 @@ class TestExplanation:
 
         def fake_generate_explanation(**kwargs):
             captured["taste_description"] = kwargs.get("taste_description")
-            return "Explanation"
+            return _grounded("Explanation")
 
-        with patch("llm.ollama_client.generate_explanation", side_effect=fake_generate_explanation):
+        with patch("llm.ollama_client.generate_grounded_explanation", side_effect=fake_generate_explanation):
             with patch("services.rag.retrieve_relevant_reviews", return_value=[]):
                 response = await client.get(f"/api/recommendations/game/{game.id}/explanation")
 
@@ -742,9 +767,9 @@ class TestExplanation:
             # game rows are detached by the time this test's own assertions
             # would otherwise run.
             captured["most_similar_names"] = [g.name for g, _ in kwargs.get("most_similar_to") or []]
-            return "Explanation"
+            return _grounded("Explanation")
 
-        with patch("llm.ollama_client.generate_explanation", side_effect=fake_generate_explanation):
+        with patch("llm.ollama_client.generate_grounded_explanation", side_effect=fake_generate_explanation):
             with patch("services.rag.retrieve_relevant_reviews", return_value=[]):
                 response = await client.get(f"/api/recommendations/game/{candidate.id}/explanation")
 
@@ -757,7 +782,7 @@ class TestExplanation:
         game = make_game(db, steam_appid=570, name="Dota 2")
         _make_recommendation(db, user, game)
 
-        with patch("llm.ollama_client.generate_explanation", side_effect=RuntimeError("LLM down")):
+        with patch("llm.ollama_client.generate_grounded_explanation", side_effect=RuntimeError("LLM down")):
             with patch("services.rag.retrieve_relevant_reviews", side_effect=RuntimeError("RAG down")):
                 response = await client.get(f"/api/recommendations/game/{game.id}/explanation")
         assert response.status_code == 200
@@ -861,7 +886,7 @@ class TestDiscoverExplanation:
             genres=["Indie"],
             igdb_rating=80.0,
         )
-        with patch("llm.ollama_client.generate_explanation", side_effect=RuntimeError("down")):
+        with patch("llm.ollama_client.generate_grounded_explanation", side_effect=RuntimeError("down")):
             with patch("services.rag.retrieve_relevant_reviews", return_value=[]):
                 response = await client.get(
                     f"/api/recommendations/discover/explanation/{game.id}"
@@ -881,9 +906,9 @@ class TestDiscoverExplanation:
 
         def fake_generate_explanation(**kwargs):
             captured["taste_description"] = kwargs.get("taste_description")
-            return "Explanation"
+            return _grounded("Explanation")
 
-        with patch("llm.ollama_client.generate_explanation", side_effect=fake_generate_explanation):
+        with patch("llm.ollama_client.generate_grounded_explanation", side_effect=fake_generate_explanation):
             with patch("services.rag.retrieve_relevant_reviews", return_value=[]):
                 response = await client.get(f"/api/recommendations/discover/explanation/{game.id}")
 

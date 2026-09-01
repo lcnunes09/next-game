@@ -351,7 +351,7 @@ def get_discover_explanation(game_id: int, refresh: int = 0, db: Session = Depen
     if not game:
         raise HTTPException(status_code=404, detail="Game not found")
     try:
-        from llm.ollama_client import generate_explanation
+        from llm.ollama_client import generate_grounded_explanation
         from models import UserGame
         from services.rag import retrieve_relevant_reviews
 
@@ -417,7 +417,7 @@ def get_discover_explanation(game_id: int, refresh: int = 0, db: Session = Depen
 
         user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
 
-        explanation = generate_explanation(
+        grounded = generate_grounded_explanation(
             recommended_game=game,
             top_played=top_played,
             favorites=fav_rows,
@@ -425,6 +425,14 @@ def get_discover_explanation(game_id: int, refresh: int = 0, db: Session = Depen
             game_reviews=game_reviews,
             most_similar_to=most_similar_to,
             taste_description=user_profile.taste_description if user_profile else None,
+        )
+        explanation = grounded.text
+        # Discover explanations are live, not persisted (no Recommendation
+        # row to attach a score to) — logged for visibility rather than
+        # silently discarded.
+        logger.info(
+            "Discover explanation grounding for game %s: score=%.4f dropped=%d/%d",
+            game_id, grounded.grounding_score, grounded.sentences_dropped, grounded.sentences_total,
         )
     except Exception:
         explanation = f"Based on your library, {game.name} looks like a strong match for your taste."
@@ -904,7 +912,7 @@ def get_explanation(
 
     if not rec.explanation_text:
         try:
-            from llm.ollama_client import generate_explanation
+            from llm.ollama_client import generate_grounded_explanation
             from models import UserGame, Game, GameReview
 
             # Top played with playtime
@@ -976,7 +984,7 @@ def get_explanation(
 
             user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
 
-            explanation = generate_explanation(
+            grounded = generate_grounded_explanation(
                 recommended_game=rec.game,
                 top_played=top_played,
                 favorites=fav_rows,
@@ -985,7 +993,8 @@ def get_explanation(
                 most_similar_to=most_similar_to,
                 taste_description=user_profile.taste_description if user_profile else None,
             )
-            rec.explanation_text = explanation
+            rec.explanation_text = grounded.text
+            rec.explanation_grounding_score = grounded.grounding_score
             db.commit()
         except Exception:
             rec.explanation_text = f"Based on your library, {rec.name} looks like a strong match for your taste."

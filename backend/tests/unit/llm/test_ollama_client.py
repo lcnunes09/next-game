@@ -13,7 +13,10 @@ from unittest.mock import MagicMock, patch
 from llm.ollama_client import (
     _resolve_model,
     _strip_cross_attributed_sentences,
+    _check_numeric_claims,
     generate_explanation,
+    generate_grounded_explanation,
+    GroundedExplanation,
     generate_continue_playing_nudge,
     chat,
     mood_search,
@@ -90,22 +93,30 @@ class TestStripCrossAttributedSentences:
             "The combat is reminiscent of the souls-like gameplay you enjoyed in God of War. "
             "It also has a great soundtrack."
         )
-        result = _strip_cross_attributed_sentences(text, "Stellar Blade", [god_of_war])
+        result, strip_stats = _strip_cross_attributed_sentences(text, "Stellar Blade", [god_of_war])
         assert "God of War" not in result
         assert "post-apocalyptic setting" in result
         assert "great soundtrack" in result
+        # 3 sentences total, exactly 1 dropped (the misattributed one) —
+        # Phase 4's grounding score reads directly off these counts.
+        assert strip_stats == {"sentences_total": 3, "sentences_dropped": 1, "drop_reasons": ["cross_attribution"]}
 
     def test_leaves_the_term_alone_when_only_the_recommended_game_is_named(self) -> None:
         text = "Stellar Blade's souls-like combat is a great fit for you."
-        result = _strip_cross_attributed_sentences(text, "Stellar Blade", [])
+        result, strip_stats = _strip_cross_attributed_sentences(text, "Stellar Blade", [])
         assert result == text
+        # No OTHER named games at all -> nothing to check against. 0, not
+        # "1 checked, 0 dropped" — the caller must not read this as
+        # ungrounded just because nothing here was verifiable.
+        assert strip_stats == {"sentences_total": 0, "sentences_dropped": 0, "drop_reasons": []}
 
     def test_leaves_unrelated_sentences_alone(self) -> None:
         nier = MagicMock()
         nier.name = "NieR:Automata"
         text = "You've put 94 hours into NieR:Automata, showing you enjoy action RPGs."
-        result = _strip_cross_attributed_sentences(text, "Stellar Blade", [nier])
+        result, strip_stats = _strip_cross_attributed_sentences(text, "Stellar Blade", [nier])
         assert result == text
+        assert strip_stats == {"sentences_total": 1, "sentences_dropped": 0, "drop_reasons": []}
 
     def test_never_returns_an_empty_string(self) -> None:
         """If every sentence happens to trip the guard, showing nothing
@@ -113,7 +124,7 @@ class TestStripCrossAttributedSentences:
         god_of_war = MagicMock()
         god_of_war.name = "God of War"
         text = "This is a souls-like game just like God of War."
-        result = _strip_cross_attributed_sentences(text, "Stellar Blade", [god_of_war])
+        result, strip_stats = _strip_cross_attributed_sentences(text, "Stellar Blade", [god_of_war])
         assert result == text
 
     def test_drops_a_sentence_attributing_co_op_to_another_named_game(self) -> None:
@@ -130,7 +141,7 @@ class TestStripCrossAttributedSentences:
             "similar to how you enjoy playing Assassin's Creed Shadows. "
             "It also has a great soundtrack."
         )
-        result = _strip_cross_attributed_sentences(text, "Divinity: Original Sin (Classic)", [ac_shadows])
+        result, strip_stats = _strip_cross_attributed_sentences(text, "Divinity: Original Sin (Classic)", [ac_shadows])
         assert "Assassin's Creed Shadows" not in result
         assert "turn-based RPG" in result
         assert "great soundtrack" in result
@@ -149,7 +160,7 @@ class TestStripCrossAttributedSentences:
             "similar to Assassin's Creed Shadows. "  # plain ASCII apostrophe, as generated
             "It also has a great soundtrack."
         )
-        result = _strip_cross_attributed_sentences(text, "Divinity: Original Sin (Classic)", [ac_shadows])
+        result, strip_stats = _strip_cross_attributed_sentences(text, "Divinity: Original Sin (Classic)", [ac_shadows])
         assert "Assassin's Creed Shadows" not in result
         assert "great soundtrack" in result
 
@@ -166,7 +177,7 @@ class TestStripCrossAttributedSentences:
             "It stands out as a souls-like game, similar to Vampire Survivors. "
             "It also has multiple endings."
         )
-        result = _strip_cross_attributed_sentences(text, "Hero's Adventure: Road to Passion", [vampire_crawlers])
+        result, strip_stats = _strip_cross_attributed_sentences(text, "Hero's Adventure: Road to Passion", [vampire_crawlers])
         assert "Vampire Survivors" not in result
         assert "multiple endings" in result
 
@@ -191,7 +202,7 @@ class TestStripCrossAttributedSentences:
             "It combines action, fantasy, and horror themes just like Stardew Valley. "
             "It also has deep character customization."
         )
-        result = _strip_cross_attributed_sentences(
+        result, strip_stats = _strip_cross_attributed_sentences(
             text, "Grim Dawn", [terraria, stardew], overlap_terms
         )
         assert "Stardew Valley" not in result
@@ -210,7 +221,7 @@ class TestStripCrossAttributedSentences:
             "Stardew Valley": {"Fantasy"},
         }
         text = "Grim Dawn shares Horror and Open world themes with Terraria specifically."
-        result = _strip_cross_attributed_sentences(
+        result, strip_stats = _strip_cross_attributed_sentences(
             text, "Grim Dawn", [terraria, stardew], overlap_terms
         )
         assert result == text
@@ -234,11 +245,244 @@ class TestStripCrossAttributedSentences:
             "It offers open-world exploration much like Stardew Valley does. "
             "It also has deep character customization."
         )
-        result = _strip_cross_attributed_sentences(
+        result, strip_stats = _strip_cross_attributed_sentences(
             text, "Grim Dawn", [terraria, stardew], overlap_terms
         )
         assert "Stardew Valley" not in result
         assert "deep character customization" in result
+
+
+class TestNumericClaimGrounding:
+    """Phase 4 Tier B: a rating- or hours-shaped number the model states
+    that doesn't match a real figure actually given in this explanation's
+    own prompt is dropped — the class of claim that was previously
+    entirely unguarded."""
+
+    def test_matching_hours_claim_is_kept(self) -> None:
+        text = "You've put 45 hours into this kind of game before."
+        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours={45})
+        assert result == text
+        assert stats == {"sentences_total": 1, "sentences_dropped": 0, "drop_reasons": []}
+
+    def test_hours_claim_within_tolerance_is_kept(self) -> None:
+        """+/-20% or +/-2h, whichever is larger — HLTB is a range, not a
+        point estimate, so a close-enough figure isn't a fabrication."""
+        text = "It'll take you about 48 hours to finish."
+        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours={45})
+        assert result == text
+        assert stats["sentences_dropped"] == 0
+
+    def test_hours_claim_far_outside_tolerance_is_dropped(self) -> None:
+        text = "You'll sink around 400 hours into this one. It's a great pick."
+        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours={45})
+        assert "400 hours" not in result
+        assert "great pick" in result
+        assert stats == {"sentences_total": 2, "sentences_dropped": 1, "drop_reasons": ["unverified_number"]}
+
+    def test_hours_claim_with_no_known_hours_at_all_is_dropped(self) -> None:
+        """Confirmed live: the model can and does state a specific length
+        ("around 40 hours") for a game with no length fact given anywhere
+        in the prompt — previously entirely unguarded. Text falls back to
+        the original (same never-returns-empty rule as Tier A) since it's
+        the only sentence, but the drop still shows up in stats — that's
+        what the grounding score actually reads."""
+        text = "This game runs about 40 hours long."
+        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours=set())
+        assert result == text
+        assert stats["sentences_dropped"] == 1
+
+    def test_matching_rating_claim_is_kept(self) -> None:
+        text = "It's rated 84/100 by critics."
+        result, stats = _check_numeric_claims(text, known_ratings={84.0}, known_hours=set())
+        assert result == text
+        assert stats["sentences_dropped"] == 0
+
+    def test_rating_claim_with_no_known_rating_is_dropped(self) -> None:
+        """In practice this is the common case today — the recommended
+        game's real IGDB rating is never actually stated as a fact
+        anywhere in the prompt, so any rating-shaped claim is currently
+        unverifiable by construction."""
+        text = "Critics gave it 84/100."
+        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours=set())
+        assert result == text  # falls back — only sentence, would otherwise be empty
+        assert stats["sentences_dropped"] == 1
+
+    def test_sentence_with_no_numbers_is_always_kept(self) -> None:
+        text = "This game has a great story and tight combat."
+        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours=set())
+        assert result == text
+        assert stats["sentences_dropped"] == 0
+
+    def test_never_returns_an_empty_string(self) -> None:
+        text = "It's rated 99/100, which is incredible."
+        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours=set())
+        assert result == text  # falls back to the original when everything would be dropped
+
+
+class TestGenerateGroundedExplanation:
+    """generate_grounded_explanation is generate_explanation's real
+    implementation — it also grades how grounded the result is (Phase 4)."""
+
+    def test_grounding_score_is_perfect_with_no_drops(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Team Cherry"
+        mock_game.description = None
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "A great fit for you."}}
+
+        with (
+            patch("llm.ollama_client._get_client", return_value=mock_client),
+            patch("llm.ollama_client._resolve_model", return_value="openhermes"),
+        ):
+            result = generate_grounded_explanation(mock_game, [], [], [])
+
+        assert isinstance(result, GroundedExplanation)
+        assert result.text == "A great fit for you."
+        assert result.grounding_score == 1.0
+        assert result.sentences_dropped == 0
+
+    def test_grounding_score_reflects_a_cross_attribution_drop(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Stellar Blade"
+        mock_game.genres = ["Action"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = None
+        mock_game.description = None
+
+        god_of_war = MagicMock()
+        god_of_war.name = "God of War"
+        god_of_war.genres = []
+        god_of_war.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": (
+            "Stellar Blade offers fast combat. "
+            "The souls-like gameplay you enjoyed in God of War carries over here."
+        )}}
+
+        with (
+            patch("llm.ollama_client._get_client", return_value=mock_client),
+            patch("llm.ollama_client._resolve_model", return_value="openhermes"),
+        ):
+            result = generate_grounded_explanation(
+                mock_game, [], [], [], most_similar_to=[(god_of_war, 300)]
+            )
+
+        assert "God of War" not in result.text
+        assert result.sentences_total == 2
+        assert result.sentences_dropped == 1
+        assert result.grounding_score == 0.5
+        assert "cross_attribution" in result.drop_reasons
+
+    def test_grounding_score_reflects_an_unverified_hours_claim(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = None
+        mock_game.description = None
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": (
+            "This will take you about 400 hours. It has tight combat."
+        )}}
+
+        with (
+            patch("llm.ollama_client._get_client", return_value=mock_client),
+            patch("llm.ollama_client._resolve_model", return_value="openhermes"),
+        ):
+            result = generate_grounded_explanation(mock_game, [], [], [])
+
+        assert "400 hours" not in result.text
+        assert "tight combat" in result.text
+        assert result.sentences_dropped == 1
+        assert "unverified_number" in result.drop_reasons
+
+    def test_known_hours_from_top_played_grounds_a_matching_claim(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = None
+        mock_game.description = None
+
+        celeste = MagicMock()
+        celeste.name = "Celeste"
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Like the 10 hours you spent on Celeste."}}
+
+        with (
+            patch("llm.ollama_client._get_client", return_value=mock_client),
+            patch("llm.ollama_client._resolve_model", return_value="openhermes"),
+        ):
+            # 600 minutes -> 10h, matching the "10 hours" the model states.
+            result = generate_grounded_explanation(mock_game, [(celeste, 600)], [], [])
+
+        assert result.sentences_dropped == 0
+        assert result.grounding_score == 1.0
+
+    def test_no_game_info_returns_a_trivially_grounded_fallback(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Untagged Game"
+        mock_game.genres = []
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = None
+        mock_game.description = None
+        mock_game.steam_tags = None
+
+        result = generate_grounded_explanation(mock_game, [], [], [])
+
+        assert "Untagged Game" in result.text
+        assert result.grounding_score == 1.0
+        assert result.sentences_total == 0
+
+    def test_client_failure_returns_a_trivially_grounded_fallback(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = None
+        mock_game.description = None
+
+        with patch("llm.ollama_client._get_client", side_effect=Exception("connection failed")):
+            result = generate_grounded_explanation(mock_game, [], [], [])
+
+        assert "Hollow Knight" in result.text
+        assert result.grounding_score == 1.0
+
+    def test_generate_explanation_still_returns_a_plain_string(self) -> None:
+        """The thin wrapper's whole contract — every existing caller keeps
+        working unchanged."""
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = None
+        mock_game.description = None
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "A great fit for you."}}
+
+        with (
+            patch("llm.ollama_client._get_client", return_value=mock_client),
+            patch("llm.ollama_client._resolve_model", return_value="openhermes"),
+        ):
+            result = generate_explanation(mock_game, [], [], [])
+
+        assert isinstance(result, str)
+        assert result == "A great fit for you."
 
 
 class TestGenerateExplanation:
