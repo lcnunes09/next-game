@@ -1319,7 +1319,13 @@ def _generate_ranked_recommendations(
         content_score = max(content_score, best_seed_scores.get(game.id, 0.0))
         learned_score = learned_scores.get(game.id, content_score)  # Fallback to content
         quality_score = quality_prior_score(game, user_avg_playtime_hours, global_mean_rating)
-        novelty_score = 1.0 - (game.popularity_score or 0.5)  # Less popular = more novel
+        # `or 0.5` would silently treat a real, legitimately-zero
+        # popularity_score (a game with igdb_rating_count=0 — see
+        # calculate_popularity_score's own docstring) the same as "unset,"
+        # collapsing a maximally-novel game down to the neutral 0.5
+        # fallback. Only a genuine None (never enriched at all) should
+        # fall back.
+        novelty_score = 1.0 - (game.popularity_score if game.popularity_score is not None else 0.5)  # Less popular = more novel
         hybrid_score = _hybrid_score(weights, content_score, learned_score, quality_score, novelty_score)
         hybrid_score = max(0.0, hybrid_score - repeat_penalties.get(game.id, 0.0))
         scored.append((
@@ -1613,7 +1619,9 @@ def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) 
         content_score = max(content_score, best_seed_scores.get(game.id, 0.0))
         learned_score = learned_scores.get(game.id, content_score)
         quality_score = quality_prior_score(game, user_avg_playtime_hours, global_mean_rating)
-        novelty_score = 1.0 - (game.popularity_score or 0.5)
+        # See the sibling scoring loop's identical line for why this can't
+        # be `or 0.5` — a real popularity_score=0.0 must not fall back.
+        novelty_score = 1.0 - (game.popularity_score if game.popularity_score is not None else 0.5)
         diversity_badge, diversity_score = _diversity_badge_for(
             game, user_taste_embedding, user_profile_dict
         )

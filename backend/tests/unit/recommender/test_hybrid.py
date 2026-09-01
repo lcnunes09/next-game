@@ -936,6 +936,33 @@ class TestGenerateRecommendations:
         # novelty=0.10 * (1 - popularity_score=0.5 default) = 0.05.
         assert results[0]["score"] == round(0.60 * 0.88 + 0.10 * 0.5, 4)
 
+    def test_a_real_zero_popularity_score_is_not_treated_as_unset(self, db: Session):
+        """Regression: `game.popularity_score or 0.5` collapsed a real,
+        legitimately-zero popularity_score (e.g. calculate_popularity_score
+        for igdb_rating_count=0 — see its own docstring) down to the same
+        0.5 neutral fallback as a genuinely-never-enriched (None) game,
+        silently losing the maximally-novel signal a 0.0 actually carries."""
+        user = make_user(db)
+        seed_game = make_game(db, steam_appid=1, genres=["Action"])
+        backlog_game = make_game(db, steam_appid=2, genres=["RPG"], igdb_rating=88.0)
+        backlog_game.popularity_score = 0.0
+        db.commit()
+        make_user_game(db, user, seed_game, playtime_minutes=MIN_PLAYTIME_SEED + 30)
+        make_user_game(db, user, backlog_game, playtime_minutes=0)
+
+        with (
+            patch("recommender.hybrid.recommend_content", return_value=[]),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {}, None)),
+            patch("recommender.hybrid._semantic_similarity_for", return_value=None),
+            patch("recommender.hybrid.quality_prior_score", return_value=0.0),
+        ):
+            results = generate_recommendations(user, db)
+
+        assert len(results) == 1
+        # novelty = 1 - popularity_score = 1 - 0.0 = 1.0, not the 0.5
+        # fallback's 1 - 0.5 = 0.5.
+        assert results[0]["novelty_score"] == 1.0
+
     def test_result_shape_matches_expected_fields(self, db: Session):
         user = make_user(db)
         seed_game = make_game(db, steam_appid=1)
