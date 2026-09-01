@@ -64,6 +64,8 @@ from recommender.hybrid import (
     classify_comparison_strength,
     WEAK_COMPARISON_JACCARD_MAX,
     _top_similar_seed_and_strength,
+    _owned_game_names,
+    _is_edition_of_an_owned_game,
 )
 from models import RankerEvalRun
 
@@ -2149,6 +2151,64 @@ class TestColdStartWeakNegatives:
         assert labels.count(1) == 4
 
 
+class TestIsEditionOfAnOwnedGame:
+    """Confirmed live: 'Ghost of Tsushima' (owned, igdb_id 75235) and 'Ghost
+    of Tsushima: Director's Cut' (recommended in discover, igdb_id 153700)
+    have NO version_parent link in IGDB's own data — the id-based exclusion
+    has nothing to match on, so this name-based fallback exists to catch it."""
+
+    def test_catches_a_colon_separated_edition(self):
+        assert _is_edition_of_an_owned_game(
+            "Ghost of Tsushima: Director's Cut", {"ghost of tsushima"}
+        ) is True
+
+    def test_catches_a_dash_separated_edition(self):
+        assert _is_edition_of_an_owned_game(
+            "Mass Effect - Legendary Edition", {"mass effect"}
+        ) is True
+
+    def test_catches_a_parenthetical_suffix(self):
+        assert _is_edition_of_an_owned_game(
+            "Resident Evil 4 (2023)", {"resident evil 4"}
+        ) is True
+
+    def test_is_case_insensitive(self):
+        assert _is_edition_of_an_owned_game(
+            "GHOST OF TSUSHIMA: DIRECTOR'S CUT", {"ghost of tsushima"}
+        ) is True
+
+    def test_does_not_flag_a_genuine_sequel_sharing_a_prefix(self):
+        """Bare space is deliberately not a separator — otherwise owning
+        "Doom" would wrongly exclude the genuinely different "Doom Eternal"."""
+        assert _is_edition_of_an_owned_game("Doom Eternal", {"doom"}) is False
+
+    def test_does_not_flag_an_unrelated_game(self):
+        assert _is_edition_of_an_owned_game("Elden Ring", {"ghost of tsushima"}) is False
+
+    def test_exact_name_match_is_not_treated_as_an_edition_of_itself(self):
+        """An exact-name duplicate is the id-based exclusion's job, not this
+        heuristic's — it shouldn't self-flag."""
+        assert _is_edition_of_an_owned_game("Ghost of Tsushima", {"ghost of tsushima"}) is False
+
+    def test_handles_no_owned_names(self):
+        assert _is_edition_of_an_owned_game("Ghost of Tsushima: Director's Cut", set()) is False
+
+    def test_handles_no_candidate_name(self):
+        assert _is_edition_of_an_owned_game(None, {"ghost of tsushima"}) is False
+
+
+class TestOwnedGameNames:
+    def test_returns_lowercased_names_of_owned_games(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, name="Ghost of Tsushima")
+        make_user_game(db, user, game, playtime_minutes=100)
+        assert _owned_game_names(user, db) == {"ghost of tsushima"}
+
+    def test_empty_when_nothing_owned(self, db: Session):
+        user = make_user(db)
+        assert _owned_game_names(user, db) == set()
+
+
 class TestGetDiscoverCandidateGameIds:
     def test_returns_only_games_not_in_user_library(self, db: Session):
         user = make_user(db)
@@ -2234,6 +2294,26 @@ class TestGetDiscoverCandidateGameIds:
         )
         candidates = get_discover_candidate_game_ids(user, db)
         assert ragnarok.id in candidates
+
+    def test_excludes_an_edition_igdb_leaves_unlinked_by_version_parent(self, db: Session):
+        """The exact confirmed-live bug: 'Ghost of Tsushima' (owned) and
+        'Ghost of Tsushima: Director's Cut' (recommended) have no
+        version_parent connecting them in IGDB's own data — the id-based
+        exclusion in get_discover_candidate_game_ids has nothing to match
+        on, so _owned_game_names/_is_edition_of_an_owned_game is what
+        actually has to catch this."""
+        owned = make_game(
+            db, steam_appid=1, igdb_id=75235, name="Ghost of Tsushima",
+            igdb_version_parent=None,
+        )
+        user = make_user(db)
+        make_user_game(db, user, owned, playtime_minutes=6000)
+        directors_cut = make_game(
+            db, steam_appid=None, igdb_id=153700, name="Ghost of Tsushima: Director's Cut",
+            igdb_version_parent=None, igdb_rating=95.0,
+        )
+        candidates = get_discover_candidate_game_ids(user, db)
+        assert directors_cut.id not in candidates
 
 
 class TestGetSubscriptionCandidateGameIds:

@@ -583,18 +583,63 @@ def _owned_canonical_igdb_ids(user: User, db: Session) -> set[int]:
     return {r[0] for r in rows if r[0] is not None}
 
 
-def _passes_candidate_filters(game: Game, excluded_ids: set[int], wishlist_ids: set[int]) -> bool:
+def _owned_game_names(user: User, db: Session) -> set[str]:
+    """Every owned game's own name, lowercased — a name-based fallback for
+    catching a same-game edition IGDB's own version_parent field leaves
+    unlinked. Confirmed live: 'Ghost of Tsushima' (igdb_id 75235, owned) and
+    'Ghost of Tsushima: Director's Cut' (igdb_id 153700, recommended in
+    discover) have NO version_parent connecting them in IGDB's own data at
+    all — _owned_canonical_igdb_ids has nothing to match on for this case,
+    so the id-based exclusion silently lets the Director's Cut through.
+    """
+    rows = (
+        db.query(Game.name)
+        .join(UserGame, UserGame.game_id == Game.id)
+        .filter(UserGame.user_id == user.id, Game.name.isnot(None))
+        .all()
+    )
+    return {r[0].strip().lower() for r in rows if r[0] and r[0].strip()}
+
+
+# Separators IGDB commonly uses right after a base title to name an edition
+# ("Ghost of Tsushima: Director's Cut", "Persona 5: Royal",
+# "Resident Evil 4 (2023)"). Deliberately does NOT include a bare space —
+# that would also match a genuine sequel's own title against an owned
+# earlier entry (e.g. excluding "Doom Eternal" from someone who owns "Doom").
+_EDITION_SUFFIX_SEPARATORS = (":", " -", " (")
+
+
+def _is_edition_of_an_owned_game(candidate_name: Optional[str], owned_names: set[str]) -> bool:
+    if not candidate_name or not owned_names:
+        return False
+    name_lower = candidate_name.strip().lower()
+    for owned in owned_names:
+        if name_lower == owned:
+            continue  # an exact-name duplicate isn't "an edition of" itself; the id-based checks own this case
+        if name_lower.startswith(owned):
+            suffix = name_lower[len(owned):]
+            if any(suffix.startswith(sep) for sep in _EDITION_SUFFIX_SEPARATORS):
+                return True
+    return False
+
+
+def _passes_candidate_filters(
+    game: Game, excluded_ids: set[int], wishlist_ids: set[int], owned_names: Optional[set[str]] = None,
+) -> bool:
     """Shared Python-side filter tail for every candidate-pool function
     below (discover, subscription, new-releases): has genres (insufficient
     metadata otherwise), not erotic content, not already dismissed/disliked
-    by the user, not already pinned on the wishlist (shown there only).
-    SQLite's test harness can't array_length these — same reason
-    _cleanup_unwanted_games filters in Python rather than SQL."""
+    by the user, not already pinned on the wishlist (shown there only), and
+    not a same-game edition of something already owned that the id-based
+    exclusion above missed (see _is_edition_of_an_owned_game). SQLite's test
+    harness can't array_length these — same reason _cleanup_unwanted_games
+    filters in Python rather than SQL."""
     return (
         bool(game.genres)
         and not (game.themes and "Erotic" in game.themes)
         and game.id not in excluded_ids
         and game.id not in wishlist_ids
+        and not _is_edition_of_an_owned_game(game.name, owned_names or set())
     )
 
 
@@ -609,6 +654,7 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
     excluded_ids = _excluded_feedback_game_ids(user, db)
     wishlist_ids = _wishlisted_game_ids(user, db)
     owned_canonical_ids = _owned_canonical_igdb_ids(user, db)
+    owned_names = _owned_game_names(user, db)
 
     # Get candidates (IGDB-enriched, not in library, not DLC, not dismissed)
     candidates = (
@@ -630,7 +676,7 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
     )
 
     # Filter out games with no genres (insufficient metadata), erotic content, dismissed/disliked, or wishlisted
-    return {g.id for g in candidates if _passes_candidate_filters(g, excluded_ids, wishlist_ids)}
+    return {g.id for g in candidates if _passes_candidate_filters(g, excluded_ids, wishlist_ids, owned_names)}
 
 
 def get_subscription_candidate_game_ids(user: User, db: Session) -> set[int]:
@@ -670,6 +716,7 @@ def get_subscription_candidate_game_ids(user: User, db: Session) -> set[int]:
     excluded_ids = _excluded_feedback_game_ids(user, db)
     wishlist_ids = _wishlisted_game_ids(user, db)
     owned_canonical_ids = _owned_canonical_igdb_ids(user, db)
+    owned_names = _owned_game_names(user, db)
 
     candidates = (
         db.query(Game)
@@ -684,7 +731,7 @@ def get_subscription_candidate_game_ids(user: User, db: Session) -> set[int]:
         .all()
     )
 
-    return {g.id for g in candidates if _passes_candidate_filters(g, excluded_ids, wishlist_ids)}
+    return {g.id for g in candidates if _passes_candidate_filters(g, excluded_ids, wishlist_ids, owned_names)}
 
 
 def get_new_releases_candidate_game_ids(user: User, db: Session) -> set[int]:
@@ -703,6 +750,7 @@ def get_new_releases_candidate_game_ids(user: User, db: Session) -> set[int]:
     excluded_ids = _excluded_feedback_game_ids(user, db)
     wishlist_ids = _wishlisted_game_ids(user, db)
     owned_canonical_ids = _owned_canonical_igdb_ids(user, db)
+    owned_names = _owned_game_names(user, db)
     cutoff = datetime.now(timezone.utc) - timedelta(days=NEW_RELEASE_LANE_WINDOW_DAYS)
 
     candidates = (
@@ -718,7 +766,7 @@ def get_new_releases_candidate_game_ids(user: User, db: Session) -> set[int]:
         .all()
     )
 
-    return {g.id for g in candidates if _passes_candidate_filters(g, excluded_ids, wishlist_ids)}
+    return {g.id for g in candidates if _passes_candidate_filters(g, excluded_ids, wishlist_ids, owned_names)}
 
 
 # ── Shared scoring pieces ────────────────────────────────────────────────────

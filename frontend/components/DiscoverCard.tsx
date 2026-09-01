@@ -72,7 +72,14 @@ export function DiscoverCard({
   const game = item.game
   const matchPct = scoreToPercent(item.score)
   const displayName = item.name ?? game?.name ?? `Game ${item.game_id}`
-  const headerImage = item.header_image ?? game?.header_image
+  // Prefer IGDB's widescreen artwork over header_image for this card's
+  // landscape (h-24 w-40) cover slot. header_image is a real banner only
+  // for a Steam-matched game — for a catalog-only game (the common case for
+  // a brand-new, not-yet-Steam-matched release) it's IGDB's own *portrait*
+  // box art, which object-cover crops/squishes badly into a landscape box.
+  // igdb_artwork_url exists specifically for this (see its own doc comment
+  // on the Game model) but was previously only wired into the detail modal.
+  const headerImage = game?.igdb_artwork_url ?? item.header_image ?? game?.header_image
   const steamAppid = item.steam_appid ?? game?.steam_appid ?? null
   const igdbId = game?.igdb_id ?? null
   const igdbRating = displayIgdbRating(game)
