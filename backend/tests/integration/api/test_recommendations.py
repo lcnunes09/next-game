@@ -167,6 +167,22 @@ class TestGetRecommendations:
         response = await client.get(f"/api/recommendations")
         assert response.json()[0]["strength_factors"]["Preference Match"] == "0%"
 
+    async def test_exposes_novelty_and_quality_prior_scores(self, client: AsyncClient, db):
+        """These were computed per-candidate and folded into `score` but
+        never reached the persisted row or the API response at all
+        (Phase 1) — the display layer had no way to show what actually
+        contributed to the ranking."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=570, name="Scored Game")
+        rec = _make_recommendation(db, user, game)
+        rec.novelty_score = 0.42
+        rec.quality_prior_score = 0.73
+        db.commit()
+
+        response = await client.get(f"/api/recommendations")
+        assert response.json()[0]["novelty_score"] == 0.42
+        assert response.json()[0]["quality_prior_score"] == 0.73
+
     async def test_returns_empty_platforms_when_no_source_evidence(self, client: AsyncClient, db):
         """A UserGame with no UserGameSource rows (e.g. created before that
         table existed) must not 500 — it just has nothing to show."""
