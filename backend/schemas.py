@@ -321,7 +321,11 @@ class UserProfileRead(BaseModel):
     questionnaire_responses: Optional[str] = None
     taste_description: Optional[str] = None
     questionnaire_completed_at: Optional[datetime] = None
-    exploration_preference: float = 0.5
+    # Matches UserProfile.exploration_preference's own DB default (models.py)
+    # and the MMR fallback in recommender/hybrid.py — all three previously
+    # disagreed (0.5 here, 0.35 elsewhere), so the API could report a
+    # confidence value the ranker never actually used.
+    exploration_preference: float = 0.35
     taste_recency_emphasis: float = 0.0
     has_gamepass: bool = False
     gamepass_tier: Optional[str] = None

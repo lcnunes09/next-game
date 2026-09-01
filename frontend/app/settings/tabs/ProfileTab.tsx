@@ -14,6 +14,7 @@ import {
   deleteAccount, recalculateStatuses,
   getProfile, updateProfile, type UserProfile,
   getQuestionnaire, submitQuestionnaire, type QuestionnaireQuestion,
+  getTastePreview, type TastePreview,
 } from "@/lib/api"
 import { clearSessionCache, type SessionData } from "@/lib/session"
 
@@ -35,13 +36,20 @@ export function ProfileTab({ session }: { session: SessionData | null }) {
   const [editingQuestionnaire, setEditingQuestionnaire] = useState(false)
   const [questions, setQuestions] = useState<QuestionnaireQuestion[]>([])
   const [questionnaireResponses, setQuestionnaireResponses] = useState<Record<string, string | number | string[]>>({})
+  // q5_genres/q6_themes must be answered with real IGDB vocabulary
+  // ("Role-playing (RPG)", not "RPG") — calculate_questionnaire_match_score
+  // compares them directly against game.genres/game.themes. The static
+  // questionnaire definition's own options are human-friendly labels that
+  // don't match IGDB's, so — same as onboarding — these two questions use
+  // the player's own actual genres/themes instead.
+  const [tastePreview, setTastePreview] = useState<TastePreview | null>(null)
 
   // Time spent vs recent play (taste signal blend)
   const [tasteRecencyEmphasis, setTasteRecencyEmphasis] = useState(0)
   const [savingTasteRecency, setSavingTasteRecency] = useState(false)
 
   // Exploration preference — 0-100, maps to 0.0-1.0
-  const [explorationPreference, setExplorationPreference] = useState(50)
+  const [explorationPreference, setExplorationPreference] = useState(35)
   const [savingExploration, setSavingExploration] = useState(false)
 
   // Load the profile + questionnaire definition once a session is available.
@@ -50,7 +58,7 @@ export function ProfileTab({ session }: { session: SessionData | null }) {
     getProfile().then(profile => {
       setUserProfile(profile)
       setTasteDescription(profile.taste_description || "")
-      setExplorationPreference(Math.round((profile.exploration_preference || 0.5) * 100))
+      setExplorationPreference(Math.round((profile.exploration_preference ?? 0.35) * 100))
       setTasteRecencyEmphasis(Math.round((profile.taste_recency_emphasis ?? 0) * 100))
 
       // Parse questionnaire responses if they exist
@@ -67,6 +75,8 @@ export function ProfileTab({ session }: { session: SessionData | null }) {
     getQuestionnaire().then(data => {
       setQuestions(data.questions)
     }).catch(() => {})
+
+    getTastePreview().then(setTastePreview).catch(() => {})
   }, [session?.steamId])
 
   async function handleDeleteAccount() {
@@ -318,28 +328,34 @@ export function ProfileTab({ session }: { session: SessionData | null }) {
                               </div>
                             )}
 
-                            {q.type === "multiple_choice" && (
-                              <div className="grid grid-cols-2 gap-1.5">
-                                {q.options?.map(option => {
-                                  const selected = ((questionnaireResponses[q.id] as string[]) || []).includes(option)
-                                  return (
-                                    <button
-                                      key={option}
-                                      type="button"
-                                      onClick={() => toggleMultipleChoice(q.id, option)}
-                                      className={cn(
-                                        "px-3 py-2 rounded text-xs border transition-all",
-                                        selected
-                                          ? "border-purple-500 bg-purple-500/10 text-text-primary"
-                                          : "border-bg-border bg-bg-elevated hover:border-purple-500/50 text-text-secondary"
-                                      )}
-                                    >
-                                      {option}
-                                    </button>
-                                  )
-                                })}
-                              </div>
-                            )}
+                            {q.type === "multiple_choice" && (() => {
+                              const isInferred = (q.id === "q5_genres" || q.id === "q6_themes") && tastePreview?.has_play_history
+                              const options = isInferred
+                                ? (q.id === "q5_genres" ? tastePreview!.genres : tastePreview!.themes).map(e => e.name)
+                                : q.options ?? []
+                              return (
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  {options.map(option => {
+                                    const selected = ((questionnaireResponses[q.id] as string[]) || []).includes(option)
+                                    return (
+                                      <button
+                                        key={option}
+                                        type="button"
+                                        onClick={() => toggleMultipleChoice(q.id, option)}
+                                        className={cn(
+                                          "px-3 py-2 rounded text-xs border transition-all",
+                                          selected
+                                            ? "border-purple-500 bg-purple-500/10 text-text-primary"
+                                            : "border-bg-border bg-bg-elevated hover:border-purple-500/50 text-text-secondary"
+                                        )}
+                                      >
+                                        {option}
+                                      </button>
+                                    )
+                                  })}
+                                </div>
+                              )
+                            })()}
 
                             {q.type === "scale" && (
                               <div className="flex items-center gap-2">
