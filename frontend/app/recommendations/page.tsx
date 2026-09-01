@@ -46,26 +46,25 @@ export default function RecommendationsPage() {
   const [moodQuery, setMoodQuery] = useState("")
   const [moodResult, setMoodResult] = useState("")
   const [moodLoading, setMoodLoading] = useState(false)
-  const [activeTab, setActiveTab] = useState<"library" | "discover" | "continuing">("library")
+  const [activeTab, setActiveTab] = useState<"library" | "discover" | "new-releases" | "continuing">("library")
   const [discoverItems, setDiscoverItems] = useState<DiscoverItem[]>([])
   // Fetched here too (not just on the standalone Wishlist page) so Discover
   // can exclude already-wishlisted games and mark isInWishlist on its cards.
   const [wishlist, setWishlist] = useState<WishlistItem[]>([])
   const [continuePlaying, setContinuePlaying] = useState<ContinuePlayingItem[]>([])
   const [loadingContinuePlaying, setLoadingContinuePlaying] = useState(false)
-  // New-releases lane: its own pool, its own fetch/loading state (mirrors
-  // the general discover fetch below rather than sharing it). The two
-  // candidate pools aren't disjoint — a new release that's already crossed
-  // the discover pool's rating cutoff is eligible for both — so the main
-  // list below excludes whatever's showing here to avoid a duplicate card.
+  // New releases: its own tab, own pool, own fetch/loading state — not a
+  // section within Discover. The two candidate pools aren't disjoint (a
+  // new release that's already crossed the discover pool's rating cutoff
+  // is eligible for both), but that's fine across separate tabs the same
+  // way Discover and Continue playing are never deduped against each other.
   const [newReleaseItems, setNewReleaseItems] = useState<DiscoverItem[]>([])
   const [loadingNewReleases, setLoadingNewReleases] = useState(false)
-  /** Main Discover list hides games pinned to wishlist (instant UX + matches backend exclusion) and games already shown in the new-releases lane above it. */
+  /** Discover list hides games pinned to wishlist (instant UX + matches backend exclusion). */
   const discoverItemsForMainList = useMemo(() => {
     const wl = new Set(wishlist.map((w) => w.game_id))
-    const nr = new Set(newReleaseItems.map((n) => n.game_id))
-    return discoverItems.filter((d) => !wl.has(d.game_id) && !nr.has(d.game_id))
-  }, [discoverItems, wishlist, newReleaseItems])
+    return discoverItems.filter((d) => !wl.has(d.game_id))
+  }, [discoverItems, wishlist])
   const [loadingDiscover, setLoadingDiscover] = useState(false)
   const [discoverRefreshing, setDiscoverRefreshing] = useState(false)
   const [enrichingHltb, setEnrichingHltb] = useState(false)
@@ -302,10 +301,22 @@ export default function RecommendationsPage() {
   }, [activeTab, steamId])
 
   useEffect(() => {
-    if (activeTab !== "discover" || !steamId) return
+    if (activeTab !== "new-releases" || !steamId) return
     setLoadingNewReleases(true)
-    getNewReleaseRecommendations(10)
-      .then(setNewReleaseItems)
+    Promise.all([getNewReleaseRecommendations(10), getWishlist(), getFeedbackHistory()])
+      .then(([releases, list, feedbacks]) => {
+        const dismissedIds = new Set(feedbacks.filter(f => !f.removed_at && f.feedback_type === "dismiss").map(f => f.game_id))
+        const wishlistIds = new Set(list.map((w) => w.game_id))
+        setNewReleaseItems(releases.filter((d) => !dismissedIds.has(d.game_id) && !wishlistIds.has(d.game_id)))
+        setWishlist(list)
+        setFeedbackMap(prev => {
+          const next = new Map(prev)
+          feedbacks.forEach(f => {
+            if (!f.removed_at) next.set(f.game_id, f)
+          })
+          return next
+        })
+      })
       .catch(() => setNewReleaseItems([]))
       .finally(() => setLoadingNewReleases(false))
   }, [activeTab, steamId])
@@ -438,6 +449,29 @@ export default function RecommendationsPage() {
       return
     }
 
+    if (activeTab === "new-releases") {
+      if (loadingNewReleases) return
+      setLoadingNewReleases(true)
+      try {
+        const [releases, list, feedbacks] = await Promise.all([
+          getNewReleaseRecommendations(10),
+          getWishlist(),
+          getFeedbackHistory(),
+        ])
+        const dismissedIds = new Set(
+          feedbacks.filter((f) => !f.removed_at && f.feedback_type === "dismiss").map((f) => f.game_id),
+        )
+        const wishlistIds = new Set(list.map((w) => w.game_id))
+        setNewReleaseItems(releases.filter((d) => !dismissedIds.has(d.game_id) && !wishlistIds.has(d.game_id)))
+        setWishlist(list)
+      } catch {
+        setBanner({ type: "error", message: "Couldn't reload. Please try again." })
+      } finally {
+        setLoadingNewReleases(false)
+      }
+      return
+    }
+
     if (activeTab === "continuing") {
       if (loadingContinuePlaying) return
       setLoadingContinuePlaying(true)
@@ -477,7 +511,9 @@ export default function RecommendationsPage() {
       ? refreshing
       : activeTab === "continuing"
         ? loadingContinuePlaying
-        : discoverRefreshing
+        : activeTab === "new-releases"
+          ? loadingNewReleases
+          : discoverRefreshing
 
   return (
     <>
@@ -519,9 +555,13 @@ export default function RecommendationsPage() {
                   ? loadingContinuePlaying
                     ? "Reloading"
                     : "Reload continue playing"
-                  : discoverRefreshing
-                    ? "Refreshing discover catalog"
-                    : "Refresh discover catalog"
+                  : activeTab === "new-releases"
+                    ? loadingNewReleases
+                      ? "Reloading new releases"
+                      : "Reload new releases"
+                    : discoverRefreshing
+                      ? "Refreshing discover catalog"
+                      : "Refresh discover catalog"
             }
           >
             <RefreshCw className={cn("h-3.5 w-3.5", isRefreshingCurrentTab && "animate-spin")} />
@@ -533,9 +573,13 @@ export default function RecommendationsPage() {
                 ? loadingContinuePlaying
                   ? "Reloading…"
                   : "Refresh"
-                : discoverRefreshing
-                  ? "Refreshing…"
-                  : "Refresh"}
+                : activeTab === "new-releases"
+                  ? loadingNewReleases
+                    ? "Reloading…"
+                    : "Refresh"
+                  : discoverRefreshing
+                    ? "Refreshing…"
+                    : "Refresh"}
           </Button>
         </div>
 
@@ -573,6 +617,20 @@ export default function RecommendationsPage() {
             >
               <Compass className="h-4 w-4" />
               Discover (outside your library)
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("new-releases")}
+              className={`flex items-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-colors ${
+                activeTab === "new-releases"
+                  ? "bg-purple-600/20 text-purple-400"
+                  : "text-text-muted hover:bg-bg-border/50 hover:text-text-secondary"
+              }`}
+              aria-selected={activeTab === "new-releases"}
+              role="tab"
+            >
+              <Rocket className="h-4 w-4" />
+              New releases
             </button>
             <button
               type="button"
@@ -616,12 +674,12 @@ export default function RecommendationsPage() {
           </div>
         ) : null}
 
-        {/* Discover warning: not saved unless pinned/wishlist */}
-        {activeTab === "discover" && (
+        {/* Discover / New releases warning: not saved unless pinned/wishlist — same live-only mechanic on both tabs */}
+        {(activeTab === "discover" || activeTab === "new-releases") && (
           <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
             <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
             <span>
-              Discover picks are not saved. Use the heart on a card to add it to your wishlist — view saved games on the
+              These picks are not saved. Use the heart on a card to add it to your wishlist — view saved games on the
               {" "}
               <Link
                 href="/wishlist"
@@ -670,7 +728,7 @@ export default function RecommendationsPage() {
           )}
         </div>
 
-        {/* Recs list (Library) | Discover */}
+        {/* Recs list — one block per tab (Library / Discover / New releases / Continue playing) */}
         {activeTab === "library" && (
           <>
             {loading ? (
@@ -722,51 +780,6 @@ export default function RecommendationsPage() {
 
         {activeTab === "discover" && (
           <>
-            {/* New releases lane — a vertical section within Discover, not a
-                separate tab or carousel (no such UI pattern exists elsewhere
-                in this app). Omitted entirely once loaded if the pool is
-                empty, rather than showing an empty-state block for what's
-                meant to be a supplementary section. */}
-            {loadingNewReleases ? (
-              <div className="space-y-3">
-                {[...Array(2)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
-              </div>
-            ) : newReleaseItems.length > 0 ? (
-              <div className="space-y-3">
-                <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
-                  <Rocket className="h-4 w-4 text-emerald-400" />
-                  New releases
-                  <span className="text-text-muted font-normal">— out in the last 30 days</span>
-                </h2>
-                {newReleaseItems.map((item, i) => (
-                  <DiscoverCard
-                    key={item.game_id}
-                    item={item}
-                    index={i}
-                    isInWishlist={wishlist.some((w) => w.game_id === item.game_id)}
-                    initialFeedback={feedbackMap.get(item.game_id)}
-                    onFeedbackChange={(gameId, feedback) => {
-                      setFeedbackMap((prev) => {
-                        const next = new Map(prev)
-                        if (feedback) {
-                          next.set(gameId, feedback)
-                        } else {
-                          next.delete(gameId)
-                        }
-                        return next
-                      })
-                    }}
-                    onWishlistChange={() => {
-                      getWishlist().then(setWishlist).catch(() => {})
-                    }}
-                    onDismiss={(gameId) => {
-                      setNewReleaseItems((prev) => prev.filter((d) => d.game_id !== gameId))
-                    }}
-                  />
-                ))}
-              </div>
-            ) : null}
-
             {loadingDiscover ? (
               <div className="space-y-3">
                 {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
@@ -801,6 +814,54 @@ export default function RecommendationsPage() {
                     }}
                     onDismiss={(gameId) => {
                       setDiscoverItems((prev) => prev.filter((d) => d.game_id !== gameId))
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {activeTab === "new-releases" && (
+          <>
+            {loadingNewReleases ? (
+              <div className="space-y-3">
+                {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
+              </div>
+            ) : newReleaseItems.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-12 text-center rounded-xl border border-bg-border bg-bg-card">
+                <Rocket className="h-10 w-10 text-emerald-500/40 mb-3" />
+                <h3 className="font-orbitron text-lg text-text-primary mb-2">Nothing new right now</h3>
+                <p className="text-text-muted text-sm max-w-md">
+                  Games released in the last 30 days that match your taste show up here — check back soon, this lane
+                  refreshes daily.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {newReleaseItems.map((item, i) => (
+                  <DiscoverCard
+                    key={item.game_id}
+                    item={item}
+                    index={i}
+                    isInWishlist={wishlist.some((w) => w.game_id === item.game_id)}
+                    initialFeedback={feedbackMap.get(item.game_id)}
+                    onFeedbackChange={(gameId, feedback) => {
+                      setFeedbackMap((prev) => {
+                        const next = new Map(prev)
+                        if (feedback) {
+                          next.set(gameId, feedback)
+                        } else {
+                          next.delete(gameId)
+                        }
+                        return next
+                      })
+                    }}
+                    onWishlistChange={() => {
+                      getWishlist().then(setWishlist).catch(() => {})
+                    }}
+                    onDismiss={(gameId) => {
+                      setNewReleaseItems((prev) => prev.filter((d) => d.game_id !== gameId))
                     }}
                   />
                 ))}
