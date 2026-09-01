@@ -58,109 +58,182 @@ def compute_genre_similarity(genres_a: list[str], genres_b: list[str]) -> float:
     return jaccard_similarity(set_a, set_b)
 
 
+def compute_content_redundancy_similarity(
+    genres_a: list[str],
+    themes_a: list[str],
+    tags_a: list[str],
+    genres_b: list[str],
+    themes_b: list[str],
+    tags_b: list[str],
+    genre_weight: float = 0.5,
+    theme_weight: float = 0.3,
+    tag_weight: float = 0.2,
+) -> float:
+    """
+    Weighted blend of per-facet Jaccard similarity across genres, themes,
+    and Steam community tags — richer than genre-only similarity, whose
+    small vocabulary (23 genres total) meant two only-loosely-related
+    games sharing one genre already looked "very similar" to MMR, driving
+    an oversized diversity penalty. Themes (21) and tags (much larger,
+    mechanic/difficulty-specific — "Souls-like", "Roguelike") discriminate
+    more finely. Each facet missing on both sides contributes 0, not a
+    division error (jaccard_similarity's own empty-set handling).
+    """
+    return (
+        genre_weight * compute_genre_similarity(genres_a, genres_b)
+        + theme_weight * jaccard_similarity(set(themes_a or []), set(themes_b or []))
+        + tag_weight * jaccard_similarity(set(tags_a or []), set(tags_b or []))
+    )
+
+
 def mmr_rerank(
     candidates: list[dict[str, Any]],
     lambda_param: float = 0.5,
     top_k: int = 20,
     genre_key: str = "genres",
     score_key: str = "score",
+    theme_key: Optional[str] = None,
+    tags_key: Optional[str] = None,
+    genre_cap_ratio: Optional[float] = None,
 ) -> list[dict[str, Any]]:
     """
     Rerank candidates using Maximal Marginal Relevance (MMR).
-    
+
     Args:
         candidates: List of candidate items (dicts with score and genres)
         lambda_param: Trade-off parameter (0.0 = pure diversity, 1.0 = pure relevance)
         top_k: Number of items to select
         genre_key: Key for genre list in candidate dicts
         score_key: Key for relevance score in candidate dicts
-    
+        theme_key: Key for theme list in candidate dicts. When given together
+            with tags_key, redundancy similarity blends genres+themes+tags
+            (compute_content_redundancy_similarity) instead of genre-only
+            Jaccard. Omitting either (the default) preserves the exact
+            prior genre-only behavior.
+        tags_key: Key for community-tag list in candidate dicts. See theme_key.
+        genre_cap_ratio: When set, a "gentle" cap replacing the effective
+            genre-ban the old pure-similarity penalty produced — once a
+            primary genre (candidates[i][genre_key][0], skipped when a
+            candidate has no genres) already has roughly
+            top_k * genre_cap_ratio selected items, an additional small
+            penalty discourages (does not forbid) picking more of it.
+            None (the default) applies no cap.
+
     Returns:
         Reranked list of candidates (length = min(top_k, len(candidates)))
-    
+
     Algorithm:
         1. Normalize all relevance scores to [0, 1]
         2. Select the highest-scoring item first
         3. For each remaining slot:
             a. For each unselected item, compute:
                MMR = λ * norm_score - (1 - λ) * max_similarity_to_selected
+                     [- genre_cap_penalty]
             b. Select the item with highest MMR
         4. Return selected items in order
     """
     if not candidates:
         return []
-    
+
     # Clamp lambda to valid range
     lambda_param = max(0.0, min(1.0, lambda_param))
-    
+
     # Normalize scores to [0, 1]
     scores = [c.get(score_key, 0.0) for c in candidates]
     min_score = min(scores)
     max_score = max(scores)
     score_range = max_score - min_score
-    
+
     if score_range > 0:
         normalized_scores = [(s - min_score) / score_range for s in scores]
     else:
         # All scores are identical
         normalized_scores = [1.0] * len(candidates)
-    
+
+    use_content_redundancy = theme_key is not None and tags_key is not None
+
+    def _similarity(i: int, j: int) -> float:
+        if use_content_redundancy:
+            return compute_content_redundancy_similarity(
+                candidates[i].get(genre_key, []), candidates[i].get(theme_key, []), candidates[i].get(tags_key, []),
+                candidates[j].get(genre_key, []), candidates[j].get(theme_key, []), candidates[j].get(tags_key, []),
+            )
+        return compute_genre_similarity(candidates[i].get(genre_key, []), candidates[j].get(genre_key, []))
+
+    def _primary_genre(i: int) -> Optional[str]:
+        genres = candidates[i].get(genre_key, [])
+        return genres[0] if genres else None
+
     # Initialize
     selected_indices: list[int] = []
     remaining_indices = set(range(len(candidates)))
-    
+    selected_genre_counts: dict[str, int] = {}
+    genre_cap = (top_k * genre_cap_ratio) if genre_cap_ratio is not None else None
+
     # Select first item (highest relevance score)
     first_idx = max(remaining_indices, key=lambda i: normalized_scores[i])
     selected_indices.append(first_idx)
     remaining_indices.remove(first_idx)
-    
+    if genre_cap is not None:
+        primary = _primary_genre(first_idx)
+        if primary is not None:
+            selected_genre_counts[primary] = selected_genre_counts.get(primary, 0) + 1
+
     logger.debug(
         "MMR reranking: λ=%.2f, candidates=%d, top_k=%d",
         lambda_param,
         len(candidates),
         top_k,
     )
-    
+
     # Iteratively select remaining items
     while len(selected_indices) < top_k and remaining_indices:
         best_mmr = -float("inf")
         best_idx = None
-        
+
         for idx in remaining_indices:
             relevance = normalized_scores[idx]
-            genres_i = candidates[idx].get(genre_key, [])
-            
+
             # Compute max similarity to already-selected items
             max_sim = 0.0
             for sel_idx in selected_indices:
-                genres_j = candidates[sel_idx].get(genre_key, [])
-                sim = compute_genre_similarity(genres_i, genres_j)
+                sim = _similarity(idx, sel_idx)
                 max_sim = max(max_sim, sim)
-            
+
             # MMR score
             mmr = lambda_param * relevance - (1 - lambda_param) * max_sim
-            
+
+            if genre_cap is not None:
+                primary = _primary_genre(idx)
+                if primary is not None and selected_genre_counts.get(primary, 0) > genre_cap:
+                    over_by = selected_genre_counts[primary] - genre_cap
+                    mmr -= 0.05 * over_by
+
             if mmr > best_mmr:
                 best_mmr = mmr
                 best_idx = idx
-        
+
         if best_idx is not None:
             selected_indices.append(best_idx)
             remaining_indices.remove(best_idx)
+            if genre_cap is not None:
+                primary = _primary_genre(best_idx)
+                if primary is not None:
+                    selected_genre_counts[primary] = selected_genre_counts.get(primary, 0) + 1
         else:
             # Should not happen, but break to avoid infinite loop
             logger.warning("MMR reranking: no best_idx found, breaking early")
             break
-    
+
     # Return selected items in order
     reranked = [candidates[i] for i in selected_indices]
-    
+
     logger.info(
         "MMR reranking complete: selected %d items (λ=%.2f)",
         len(reranked),
         lambda_param,
     )
-    
+
     return reranked
 
 

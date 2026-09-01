@@ -1275,6 +1275,7 @@ def _generate_ranked_recommendations(
             "score": hybrid_score,
             "genres": games_by_id[gid].genres or [],
             "themes": games_by_id[gid].themes or [],
+            "steam_tags": games_by_id[gid].steam_tags or [],
             "als_score": 0.0,
             "content_score": content_score,
             "learned_score": learned_score,
@@ -1285,12 +1286,22 @@ def _generate_ranked_recommendations(
         for gid, hybrid_score, content_score, learned_score, quality_score, novelty_score in scored
     ]
 
+    # theme_key/tags_key: richer redundancy similarity than genre-only
+    # Jaccard, whose small vocabulary made an oversized diversity penalty
+    # effectively ban the top game's genre family from the rest of the
+    # list. genre_cap_ratio: a gentle cap replacing that ban outright —
+    # up to a quarter of the batch may share a primary genre before an
+    # extra penalty discourages more, rather than the old all-or-nothing
+    # similarity penalty.
     reranked = mmr_rerank(
         mmr_candidates,
         lambda_param=exploration_preference,
         top_k=n,
         genre_key="genres",
         score_key="score",
+        theme_key="themes",
+        tags_key="steam_tags",
+        genre_cap_ratio=0.25,
     )
 
     logger.info(
