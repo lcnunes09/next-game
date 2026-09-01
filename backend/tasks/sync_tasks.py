@@ -1139,6 +1139,47 @@ def ingest_catalog_task(self, limit: int = None):
         db.close()
 
 
+@celery_app.task(name="tasks.sync_tasks.ingest_new_releases_task", bind=True, max_retries=2)
+def ingest_new_releases_task(self):
+    """
+    Ingest recently released games IGDB has follows/hypes signal for,
+    bypassing the rating_count floor the weekly catalog ingest relies on —
+    see services.igdb_catalog.ingest_new_releases.
+
+    retrain_models is mandatory here, unlike the enrichment tasks below:
+    _generate_ranked_recommendations resolves candidates through the last
+    trained content model (recommend_content(..., include_only_ids=...)) —
+    a game absent from that model is silently DROPPED from scoring, not
+    scored low. Without this, a freshly-ingested new release would be
+    invisible to the very scoring pass meant to surface it, until the next
+    weekly retrain caught up days later.
+
+    Deliberately does NOT chain enrich_hltb_task/enrich_reviews_task the way
+    ingest_catalog_task does — both already run hourly and will reach these
+    games naturally. Forcing them early on a launch-day title (no submitted
+    HLTB times yet, few Steam reviews yet) risks prematurely setting
+    hltb_listed_no_data/reviews_exhausted_at — sticky "permanently absent"
+    markers whose whole purpose is distinguishing "checked, genuinely
+    nothing there" from "not checked yet". Also skips
+    embed_game_metadata_task — also hourly already, and
+    _candidate_embedding_for computes an embedding on the fly when none is
+    stored, so a missing one is a slower path, not an invisible one.
+    """
+    from database import SessionLocal
+    from services.igdb_catalog import ingest_new_releases
+    from recommender.hybrid import retrain_models
+
+    db = SessionLocal()
+    try:
+        count = run_async(ingest_new_releases(db))
+        retrain_models(db, trigger="new_releases_ingest")
+        return {"status": "ok", "ingested": count}
+    except Exception as exc:
+        raise self.retry(exc=exc, countdown=300)
+    finally:
+        db.close()
+
+
 @celery_app.task(name="tasks.sync_tasks.sync_gamepass_catalog_task", bind=True, max_retries=2)
 def sync_gamepass_catalog_task(self):
     """

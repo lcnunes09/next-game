@@ -41,6 +41,14 @@ export function formatDaysAgo(days: number): string {
   return `${years} year${years === 1 ? "" : "s"} ago`
 }
 
+/** Days between now and an ISO timestamp — see formatLocalDate below for
+ * the same UTC-append rationale (the backend returns naive UTC strings). */
+export function daysSince(iso: string): number {
+  const utc = iso.endsWith("Z") || /[+-]\d{2}:\d{2}$/.test(iso) ? iso : iso + "Z"
+  const ms = Date.now() - new Date(utc).getTime()
+  return Math.max(0, Math.floor(ms / 86400000))
+}
+
 export function formatHltb(hours: number | null | undefined): string {
   if (!hours) return "—"
   if (hours < 1) return `${Math.round(hours * 60)}m`

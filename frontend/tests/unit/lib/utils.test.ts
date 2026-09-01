@@ -4,7 +4,7 @@
  * Covers: formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl
  */
 import { describe, it, expect } from "vitest"
-import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl } from "@/lib/utils"
+import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, daysSince } from "@/lib/utils"
 
 describe("steamLibraryCoverUrl", () => {
   it("builds the deterministic portrait cover URL from a Steam appid", () => {
@@ -118,5 +118,22 @@ describe("formatDaysAgo", () => {
 
   it("uses plural years for multi-year gaps", () => {
     expect(formatDaysAgo(800)).toBe("2 years ago")
+  })
+})
+
+describe("daysSince", () => {
+  it("computes whole days elapsed for a naive UTC timestamp (no Z suffix)", () => {
+    const tenDaysAgo = new Date(Date.now() - 10 * 86400000).toISOString().replace("Z", "")
+    expect(daysSince(tenDaysAgo)).toBe(10)
+  })
+
+  it("computes whole days elapsed for an already-tz-qualified timestamp", () => {
+    const fiveDaysAgo = new Date(Date.now() - 5 * 86400000).toISOString()
+    expect(daysSince(fiveDaysAgo)).toBe(5)
+  })
+
+  it("never returns a negative number for a timestamp in the future", () => {
+    const tomorrow = new Date(Date.now() + 86400000).toISOString()
+    expect(daysSince(tomorrow)).toBe(0)
   })
 })

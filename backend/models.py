@@ -78,6 +78,13 @@ class Game(Base):
     igdb_rating_count = Column(Integer)
     igdb_aggregated_rating = Column(Float)
     category = Column(Integer, nullable=True)  # 0=main_game, 1=dlc_addon, 2=expansion, etc.
+    # IGDB's first_release_date, in full — release_year above is a derived
+    # display scalar truncated from this at ingest time. Populated only by
+    # ingest paths written after this column existed (the new-releases lane);
+    # not backfilled onto the existing catalog, since a game old enough to
+    # have been ingested via the rating-gated path is by construction no
+    # longer "new" and doesn't need date precision.
+    first_release_date = Column(DateTime, nullable=True)
     age_ratings = Column(ARRAY(Integer), nullable=True)  # ESRB/PEGI rating IDs
     # IGDB id of the base game this is an edition/version of (e.g. NieR:Automata's
     # "Become as Gods Edition" -> NieR:Automata's own igdb_id). Null for the base

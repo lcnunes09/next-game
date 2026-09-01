@@ -583,6 +583,21 @@ def _owned_canonical_igdb_ids(user: User, db: Session) -> set[int]:
     return {r[0] for r in rows if r[0] is not None}
 
 
+def _passes_candidate_filters(game: Game, excluded_ids: set[int], wishlist_ids: set[int]) -> bool:
+    """Shared Python-side filter tail for every candidate-pool function
+    below (discover, subscription, new-releases): has genres (insufficient
+    metadata otherwise), not erotic content, not already dismissed/disliked
+    by the user, not already pinned on the wishlist (shown there only).
+    SQLite's test harness can't array_length these — same reason
+    _cleanup_unwanted_games filters in Python rather than SQL."""
+    return (
+        bool(game.genres)
+        and not (game.themes and "Erotic" in game.themes)
+        and game.id not in excluded_ids
+        and game.id not in wishlist_ids
+    )
+
+
 def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
     """
     Games to consider for discover: not in the user's library, IGDB-enriched,
@@ -615,13 +630,7 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
     )
 
     # Filter out games with no genres (insufficient metadata), erotic content, dismissed/disliked, or wishlisted
-    return {
-        g.id for g in candidates
-        if g.genres and len(g.genres) > 0  # Has genres
-        and not (g.themes and "Erotic" in g.themes)  # Not erotic
-        and g.id not in excluded_ids  # Not dismissed or disliked by user
-        and g.id not in wishlist_ids  # Already pinned on wishlist — shown there only
-    }
+    return {g.id for g in candidates if _passes_candidate_filters(g, excluded_ids, wishlist_ids)}
 
 
 def get_subscription_candidate_game_ids(user: User, db: Session) -> set[int]:
@@ -675,13 +684,41 @@ def get_subscription_candidate_game_ids(user: User, db: Session) -> set[int]:
         .all()
     )
 
-    return {
-        g.id for g in candidates
-        if g.genres and len(g.genres) > 0
-        and not (g.themes and "Erotic" in g.themes)
-        and g.id not in excluded_ids
-        and g.id not in wishlist_ids
-    }
+    return {g.id for g in candidates if _passes_candidate_filters(g, excluded_ids, wishlist_ids)}
+
+
+def get_new_releases_candidate_game_ids(user: User, db: Session) -> set[int]:
+    """
+    Recently released games — not owned, released within the lane's display
+    window. See services.igdb_catalog.NEW_RELEASE_LANE_WINDOW_DAYS: a
+    tighter window than the ingest buffer, applied here at read time so the
+    lane's own freshness can be retuned without re-ingesting.
+
+    Like get_subscription_candidate_game_ids, no igdb_rating ordering/cap —
+    a brand-new release hasn't had time to earn critical acclaim yet, so
+    gating on it here would defeat the whole point of the lane.
+    """
+    from services.igdb_catalog import NEW_RELEASE_LANE_WINDOW_DAYS
+
+    excluded_ids = _excluded_feedback_game_ids(user, db)
+    wishlist_ids = _wishlisted_game_ids(user, db)
+    owned_canonical_ids = _owned_canonical_igdb_ids(user, db)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=NEW_RELEASE_LANE_WINDOW_DAYS)
+
+    candidates = (
+        db.query(Game)
+        .filter(
+            Game.first_release_date.isnot(None),
+            Game.first_release_date >= cutoff,
+            Game.igdb_enriched_at.isnot(None),
+            ~exists().where(and_(UserGame.user_id == user.id, UserGame.game_id == Game.id)),
+            ~func.coalesce(Game.igdb_version_parent, Game.igdb_id).in_(owned_canonical_ids),
+            (Game.category == 0) | (Game.category.is_(None)),
+        )
+        .all()
+    )
+
+    return {g.id for g in candidates if _passes_candidate_filters(g, excluded_ids, wishlist_ids)}
 
 
 # ── Shared scoring pieces ────────────────────────────────────────────────────
@@ -1526,6 +1563,27 @@ def generate_recommendations(user: User, db: Session, n: int = 20) -> list[dict]
         n,
         context="library",
         resolve_candidate_ids=lambda seed_ids: get_candidate_game_ids(user, db, seed_ids),
+    )
+
+
+def generate_new_releases_recommendations(user: User, db: Session, n: int = 10) -> list[dict]:
+    """
+    Returns up to n recently-released games (see
+    get_new_releases_candidate_game_ids), ranked by the same hybrid scoring
+    as discover — not a bespoke chronological/recency sort. The candidate
+    pool's date window already supplies recency; content/quality/novelty
+    scoring degrades gracefully to a constant-plus-content-similarity blend
+    when a candidate has no accumulated rating/sentiment/HLTB data yet
+    (exactly the common case here), which is the useful behavior: rank by
+    fit to this user's taste among what's new, not by raw release date.
+    Live only — not persisted, same as discover.
+    """
+    return _generate_ranked_recommendations(
+        user,
+        db,
+        n,
+        context="new_releases",
+        resolve_candidate_ids=lambda seed_ids: get_new_releases_candidate_game_ids(user, db),
     )
 
 

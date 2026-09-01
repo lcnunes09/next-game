@@ -20,7 +20,9 @@ from recommender.hybrid import (
     get_candidate_game_ids,
     get_discover_candidate_game_ids,
     get_subscription_candidate_game_ids,
+    get_new_releases_candidate_game_ids,
     generate_discover_recommendations,
+    generate_new_releases_recommendations,
     generate_recommendations,
     get_continue_playing_recommendations,
     save_recommendations,
@@ -2375,6 +2377,100 @@ class TestGetSubscriptionCandidateGameIds:
         assert other_edition.id not in get_subscription_candidate_game_ids(user, db)
 
 
+class TestGetNewReleasesCandidateGameIds:
+    def _within_window(self, days=5):
+        from datetime import datetime, timedelta, timezone
+        return datetime.now(timezone.utc) - timedelta(days=days)
+
+    def _outside_window(self, days=90):
+        from datetime import datetime, timedelta, timezone
+        return datetime.now(timezone.utc) - timedelta(days=days)
+
+    def test_recent_release_is_a_candidate(self, db: Session):
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Brand New",
+            first_release_date=self._within_window(),
+        )
+        user = make_user(db)
+        assert game.id in get_new_releases_candidate_game_ids(user, db)
+
+    def test_release_older_than_the_lane_window_is_excluded(self, db: Session):
+        """The candidate pool's own display window (30 days) is tighter than
+        the ingest buffer window (120 days) — a game the ingest task pulled
+        in weeks ago should stop showing up in the lane well before it ages
+        out of the catalog entirely."""
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Old News",
+            first_release_date=self._outside_window(days=90),
+        )
+        user = make_user(db)
+        assert game.id not in get_new_releases_candidate_game_ids(user, db)
+
+    def test_game_with_no_release_date_is_excluded(self, db: Session):
+        game = make_game(db, steam_appid=None, igdb_id=1, name="No Date", first_release_date=None)
+        user = make_user(db)
+        assert game.id not in get_new_releases_candidate_game_ids(user, db)
+
+    def test_no_rating_cutoff_or_cap(self, db: Session):
+        """Unlike get_discover_candidate_game_ids: a brand-new release
+        hasn't had time to earn a rating at all yet."""
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Unrated", igdb_rating=None,
+            first_release_date=self._within_window(),
+        )
+        user = make_user(db)
+        assert game.id in get_new_releases_candidate_game_ids(user, db)
+
+    def test_owned_game_is_excluded(self, db: Session):
+        game = make_game(
+            db, steam_appid=1, igdb_id=1, name="Already Owned",
+            first_release_date=self._within_window(),
+        )
+        user = make_user(db)
+        make_user_game(db, user, game, playtime_minutes=10)
+        assert game.id not in get_new_releases_candidate_game_ids(user, db)
+
+    def test_disliked_game_is_excluded(self, db: Session):
+        from models import RecommendationFeedback
+
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Disliked New Release",
+            first_release_date=self._within_window(),
+        )
+        user = make_user(db)
+        db.add(RecommendationFeedback(user_id=user.id, game_id=game.id, feedback_type="dislike"))
+        db.commit()
+        assert game.id not in get_new_releases_candidate_game_ids(user, db)
+
+    def test_wishlisted_game_is_excluded(self, db: Session):
+        from models import UserWishlist
+
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Wishlisted New Release",
+            first_release_date=self._within_window(),
+        )
+        user = make_user(db)
+        db.add(UserWishlist(user_id=user.id, game_id=game.id))
+        db.commit()
+        assert game.id not in get_new_releases_candidate_game_ids(user, db)
+
+    def test_erotic_theme_is_excluded(self, db: Session):
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Adult New Release",
+            themes=["Erotic"], first_release_date=self._within_window(),
+        )
+        user = make_user(db)
+        assert game.id not in get_new_releases_candidate_game_ids(user, db)
+
+    def test_unenriched_game_is_excluded(self, db: Session):
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Not Yet Enriched",
+            igdb_enriched_at=None, first_release_date=self._within_window(),
+        )
+        user = make_user(db)
+        assert game.id not in get_new_releases_candidate_game_ids(user, db)
+
+
 class TestGenerateDiscoverRecommendations:
     def test_returns_list_respecting_n(self, db: Session):
         user = make_user(db)
@@ -2464,6 +2560,48 @@ class TestGenerateDiscoverRecommendations:
             recs = generate_discover_recommendations(user, db, n=5)
 
         assert any(r["game_id"] == subscription_game.id for r in recs)
+
+
+class TestGenerateNewReleasesRecommendations:
+    def test_returns_new_release_ranked_by_hybrid_scoring(self, db: Session):
+        user = make_user(db)
+        seed_game = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed_game, playtime_minutes=60)
+        new_release = make_game(
+            db, steam_appid=None, igdb_id=100, name="Fresh Off The Press",
+            genres=["Action"], igdb_rating=None,
+            first_release_date=datetime.now(timezone.utc) - timedelta(days=3),
+        )
+        with (
+            patch("recommender.hybrid.recommend_content", return_value=[(new_release.id, 0.8)]),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {}, None)),
+            patch("recommender.hybrid._semantic_similarity_for", return_value=None),
+        ):
+            recs = generate_new_releases_recommendations(user, db, n=5)
+        assert len(recs) == 1
+        assert recs[0]["game_id"] == new_release.id
+
+    def test_uses_the_new_releases_pool_not_discover(self, db: Session):
+        """A game that would otherwise qualify for the general discover pool
+        but sits outside the lane's date window must not appear here — this
+        wrapper must resolve candidates via get_new_releases_candidate_game_ids,
+        not accidentally fall back to the discover pool."""
+        user = make_user(db)
+        seed_game = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed_game, playtime_minutes=60)
+        old_catalog_game = make_game(
+            db, steam_appid=None, igdb_id=100, name="Old Catalog Game",
+            genres=["Action"], igdb_rating=90.0, first_release_date=None,
+        )
+        with patch("recommender.hybrid.recommend_content", return_value=[(old_catalog_game.id, 0.9)]):
+            recs = generate_new_releases_recommendations(user, db, n=5)
+        assert recs == []
+
+    def test_returns_empty_when_no_seeds(self, db: Session):
+        user = make_user(db)
+        make_game(db, steam_appid=None, igdb_id=1, first_release_date=datetime.now(timezone.utc))
+        recs = generate_new_releases_recommendations(user, db, n=5)
+        assert recs == []
 
 
 class TestScoreWishlistDiscoverGames:

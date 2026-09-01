@@ -61,6 +61,13 @@ celery_app.conf.beat_schedule = {
         "task": "tasks.sync_tasks.ingest_catalog_task",
         "schedule": crontab(hour=4, minute=0, day_of_week=0),
     },
+    # Daily, not weekly like the catalog ingest above — "new" decays fast,
+    # and the lane's own 30-day display window would otherwise sit mostly
+    # stale between runs.
+    "ingest-new-releases-daily": {
+        "task": "tasks.sync_tasks.ingest_new_releases_task",
+        "schedule": crontab(hour=4, minute=30),
+    },
     "retrain-models-weekly": {
         "task": "tasks.sync_tasks.retrain_models_task",
         "schedule": crontab(hour=3, minute=0, day_of_week=0),

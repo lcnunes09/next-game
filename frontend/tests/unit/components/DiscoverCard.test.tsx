@@ -185,6 +185,18 @@ describe("DiscoverCard", () => {
       expect(screen.getByText("🎮")).toBeInTheDocument()
     })
 
+    it("shows a relative release-date label for a new-releases-lane game", () => {
+      const tenDaysAgo = new Date(Date.now() - 10 * 86400000).toISOString()
+      const newRelease = { ...mockItem, game: { ...mockItem.game!, first_release_date: tenDaysAgo } }
+      render(<DiscoverCard item={newRelease} />)
+      expect(screen.getByText("Released 10 days ago")).toBeInTheDocument()
+    })
+
+    it("shows no release-date label for an ordinary discover game (no first_release_date)", () => {
+      render(<DiscoverCard item={mockItem} />)
+      expect(screen.queryByText(/^Released /)).not.toBeInTheDocument()
+    })
+
     it("renders Steam link when steam_appid is set", () => {
       render(<DiscoverCard item={mockItem} />)
       const link = screen.getByRole("link", { name: /view elden ring on steam/i })
