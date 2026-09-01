@@ -118,6 +118,9 @@ def _parse_catalog_game(igdb_game: dict, cover_map: Optional[dict] = None) -> di
         "category": igdb_game.get("category"),
         "age_ratings": age_ratings if age_ratings else None,
         "igdb_version_parent": igdb_game.get("version_parent"),
+        # dlcs/expansions combined into one "does DLC-shaped content exist
+        # for this game" column — see 0057_game_igdb_dlc_ids.py.
+        "igdb_dlc_ids": (igdb_game.get("dlcs") or []) + (igdb_game.get("expansions") or []) or None,
     }
 
 
@@ -170,6 +173,7 @@ def _upsert_catalog_game(db: Session, parsed: dict) -> Game:
         category=parsed.get("category"),
         age_ratings=parsed.get("age_ratings"),
         igdb_version_parent=parsed.get("igdb_version_parent"),
+        igdb_dlc_ids=parsed.get("igdb_dlc_ids"),
         igdb_enriched_at=datetime.now(timezone.utc),
     )
     db.add(game)
@@ -200,7 +204,7 @@ async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
         "fields id,name,summary,cover.url,artworks.url,artworks.width,artworks.height,genres.name,themes.name,game_modes.name,"
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
-        "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent; "
+        "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent,dlcs,expansions; "
         # rating_count >= 10 (matching the existing, if unused, standard
         # _fetch_master_batch already applies below): sorting by `rating
         # desc` alone let a handful of high-rating/low-vote outliers
@@ -249,7 +253,7 @@ async def fetch_new_releases_batch(offset: int, limit: int, now: Optional[dateti
         "fields id,name,summary,cover.url,artworks.url,artworks.width,artworks.height,genres.name,themes.name,game_modes.name,"
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
-        "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent; "
+        "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent,dlcs,expansions; "
         f"where first_release_date >= {lower_bound} & first_release_date <= {upper_bound} & "
         f"platforms = ({platform_ids}) & genres != null & cover != null & themes != (42); "
         "sort follows desc; "
@@ -518,7 +522,7 @@ async def _fetch_master_batch(offset: int, limit: int) -> list[dict]:
         "platforms.name,player_perspectives.name,involved_companies.company.name,"
         "involved_companies.developer,involved_companies.publisher,"
         "rating,rating_count,aggregated_rating,first_release_date,"
-        "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent; "
+        "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent,dlcs,expansions; "
         "where "
         "rating != null & "                        # Must have rating
         "cover != null & "                         # Must have cover image
