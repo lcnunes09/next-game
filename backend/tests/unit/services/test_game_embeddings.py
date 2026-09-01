@@ -172,16 +172,34 @@ class TestEnrichGameEmbedding:
 
     def test_returns_false_when_insufficient_data(self, db: Session):
         from tests.conftest import make_game
-        
+
         game = make_game(db, steam_appid=570, name="Game")
         game.genres = []
         game.themes = []
-        
+
         with patch("services.game_embeddings.embed_game_metadata", return_value=None):
             success = enrich_game_embedding(game, db)
-            
+
             assert success is False
             assert game.metadata_embedding is None
+
+    def test_marks_metadata_embedded_at_even_on_failure(self, db: Session):
+        """Confirmed live: without this, a game with permanently
+        insufficient metadata matched games_needing_embeddings' filter
+        forever — the query kept re-selecting the exact same unresolvable
+        games every run (1.7M+ reprocessed, 151 genuinely new embeddings,
+        one real backfill attempt) instead of ever reaching new ones."""
+        from tests.conftest import make_game
+
+        game = make_game(db, steam_appid=570, name="Game")
+        game.genres = []
+        game.themes = []
+        assert game.metadata_embedded_at is None
+
+        with patch("services.game_embeddings.embed_game_metadata", return_value=None):
+            enrich_game_embedding(game, db)
+
+        assert game.metadata_embedded_at is not None
 
     def test_converts_numpy_array_to_bytes(self, db: Session):
         from tests.conftest import make_game

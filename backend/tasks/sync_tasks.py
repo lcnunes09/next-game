@@ -575,15 +575,26 @@ EMBED_METADATA_BATCH = 50
 
 def games_needing_embeddings(db, limit: int) -> dict:
     """
-    Up to `limit` games missing a metadata_embedding, prioritized library
-    games first, then recently recommended games, then general catalog.
+    Up to `limit` games never yet attempted for a metadata_embedding,
+    prioritized library games first, then recently recommended games,
+    then general catalog.
+
+    Filters on `metadata_embedded_at IS NULL` — an "attempt made" marker
+    enrich_game_embedding now sets even when embedding fails (insufficient
+    metadata), not `metadata_embedding IS NULL` (the actual embedding
+    itself, which genuinely stays unset on failure). Confirmed live: with
+    the embedding-column filter, a game with permanently insufficient
+    metadata matched forever and the query kept re-selecting the exact
+    same unresolvable games every run instead of ever reaching new ones —
+    the same "spins in place" class already fixed for Steam tags
+    (steam_tags = [] on a failed lookup) and reviews (reviews_exhausted_at).
 
     Returns a dict of tier name -> list, not a flat list — the caller
     needs each tier's count for its own return-value stats, and building
     that from a flat list after the fact would need the same tier
     boundaries recomputed anyway.
 
-    The catalog tier is the one that's new here: this task's own
+    The catalog tier is the other thing new here: this task's own
     docstring has claimed a "then catalog" priority since it was written,
     but nothing ever queried past library+recommended — a catalog game
     with no library/recommendation link never got a persisted embedding
@@ -599,7 +610,7 @@ def games_needing_embeddings(db, limit: int) -> dict:
     library_games = (
         db.query(Game)
         .join(UserGame, UserGame.game_id == Game.id)
-        .filter(Game.metadata_embedding.is_(None))
+        .filter(Game.metadata_embedded_at.is_(None))
         .distinct()
         .limit(limit)
         .all()
@@ -612,7 +623,7 @@ def games_needing_embeddings(db, limit: int) -> dict:
             db.query(Game)
             .join(Recommendation, Recommendation.game_id == Game.id)
             .filter(
-                Game.metadata_embedding.is_(None),
+                Game.metadata_embedded_at.is_(None),
                 Game.id.notin_(seen_ids) if seen_ids else True,
             )
             .distinct()
@@ -627,7 +638,7 @@ def games_needing_embeddings(db, limit: int) -> dict:
         catalog_games = (
             db.query(Game)
             .filter(
-                Game.metadata_embedding.is_(None),
+                Game.metadata_embedded_at.is_(None),
                 Game.igdb_enriched_at.isnot(None),
                 Game.id.notin_(seen_ids) if seen_ids else True,
             )

@@ -363,8 +363,35 @@ class TestGamesNeedingEmbeddings:
         assert game.id in {g.id for g in result["library"]}
 
     def test_a_game_with_an_embedding_already_is_excluded_everywhere(self, db):
+        from datetime import datetime, timezone
+
         user = make_user(db)
-        game = make_game(db, steam_appid=1, metadata_embedding=b"\x00" * 4)
+        game = make_game(
+            db, steam_appid=1, metadata_embedding=b"\x00" * 4,
+            metadata_embedded_at=datetime.now(timezone.utc),
+        )
+        make_user_game(db, user, game, playtime_minutes=60)
+
+        result = games_needing_embeddings(db, limit=10)
+
+        all_ids = {g.id for tier in result.values() for g in tier}
+        assert game.id not in all_ids
+
+    def test_a_game_with_a_failed_but_attempted_embedding_is_excluded(self, db):
+        """Confirmed live: enrich_game_embedding returning False (insufficient
+        metadata) with no marker set meant games_needing_embeddings' filter
+        on metadata_embedding alone kept re-selecting the exact same
+        unresolvable games every run, forever — 1.7M+ re-processed with
+        only 151 genuinely new embeddings in one real backfill attempt.
+        metadata_embedded_at is now set on failure too, and this is what
+        the query filters on."""
+        from datetime import datetime, timezone
+
+        user = make_user(db)
+        game = make_game(
+            db, steam_appid=1, metadata_embedding=None,
+            metadata_embedded_at=datetime.now(timezone.utc),
+        )
         make_user_game(db, user, game, playtime_minutes=60)
 
         result = games_needing_embeddings(db, limit=10)

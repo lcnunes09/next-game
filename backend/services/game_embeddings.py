@@ -94,25 +94,36 @@ def embed_game_metadata(game: Game) -> Optional[np.ndarray]:
 def enrich_game_embedding(game: Game, db: Session) -> bool:
     """
     Embed game metadata and save to database.
-    
+
     Args:
         game: Game object to enrich
         db: Database session
-    
+
     Returns:
         True if embedding was successful and saved, False if insufficient data
     """
     embedding = embed_game_metadata(game)
-    
+
     if embedding is None:
+        # Attempt made, even though it didn't produce an embedding — mark
+        # it anyway. Confirmed live: leaving this untouched meant a game
+        # with permanently insufficient metadata (no genres/themes/tags/
+        # description at all) matched games_needing_embeddings' `metadata_
+        # embedding IS NULL` filter forever, so the task's limited batch
+        # kept re-selecting the exact same unresolvable games every run
+        # instead of ever reaching new ones — the same "spins in place"
+        # failure class already fixed for Steam tags (steam_tags = [] on
+        # a failed lookup) and reviews (reviews_exhausted_at).
+        game.metadata_embedded_at = datetime.now(timezone.utc)
+        db.commit()
         return False
-    
+
     # Save to database
     game.metadata_embedding = vec_to_bytes(embedding)
     game.metadata_embedding_version = EMBEDDING_VERSION
     game.metadata_embedded_at = datetime.now(timezone.utc)
     db.commit()
-    
+
     logger.info(
         "Enriched game '%s' (appid %s) with metadata embedding",
         game.name,
