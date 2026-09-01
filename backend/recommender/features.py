@@ -363,11 +363,20 @@ def normalize_features(features: dict[str, float]) -> dict[str, float]:
         Dict of feature name -> normalized value
     """
     normalized = {}
-    
+
     for key, value in features.items():
         # Already normalized features
-        if key in ["genre_match", "theme_match", "questionnaire_match", "sentiment"]:
+        if key in ["genre_match", "theme_match", "questionnaire_match"]:
             normalized[key] = max(0.0, min(1.0, value))
+        # review_sentiment_score is genuinely on [-1, 1] (services/
+        # game_features.py) — clamping it into [0, 1] silently mapped every
+        # negative-sentiment game to the same 0.0 as a game with no
+        # sentiment data at all, destroying the model's ability to learn
+        # "avoid badly-reviewed games" via this feature. Rescale instead:
+        # a game with no data lands at the neutral 0.5 midpoint, not at
+        # the same value as a genuinely poorly-reviewed one.
+        elif key == "sentiment":
+            normalized[key] = max(0.0, min(1.0, (value + 1.0) / 2.0))
         # Popularity (assume 0-1 range from game_features.py)
         elif key == "popularity":
             normalized[key] = max(0.0, min(1.0, value))

@@ -5,12 +5,13 @@ Covers list/refresh/explanation flows, discover + wishlist + embedding stats,
 explicit feedback filtering (dismiss), and Celery queue behaviour for discover refresh.
 Unknown-user cases use `UNKNOWN_STEAM_ID` from `tests.conftest`.
 """
+import json
 import pytest
 from unittest.mock import MagicMock, patch
 from httpx import AsyncClient
 from datetime import datetime, timezone
 
-from models import Recommendation, RecommendationFeedback
+from models import Recommendation, RecommendationFeedback, UserProfile
 import platforms
 from services import sync_state
 
@@ -134,6 +135,37 @@ class TestGetRecommendations:
 
         response = await client.get(f"/api/recommendations")
         assert response.json()[0]["subscription_sources"] is None
+
+    async def test_questionnaire_match_is_wired_into_strength_factors(self, client: AsyncClient, db):
+        """calculate_strength_score used to be called with
+        questionnaire_match=None (a TODO) for every recommendation — a
+        completed questionnaire never affected the displayed "Preference
+        Match" factor at all. It's now a real computed score whenever the
+        user has a profile with responses."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=570, name="Dota 2", genres=["Action"], themes=["Fantasy"])
+        make_user_game(db, user, game, playtime_minutes=60)
+        db.add(UserProfile(
+            user_id=user.id,
+            questionnaire_responses=json.dumps({
+                "q5_genres": ["Action"],
+                "q6_themes": ["Fantasy"],
+            }),
+        ))
+        db.commit()
+        _make_recommendation(db, user, game)
+
+        response = await client.get(f"/api/recommendations")
+        assert response.status_code == 200
+        assert "Preference Match" in response.json()[0]["strength_factors"]
+
+    async def test_questionnaire_match_is_zero_without_a_profile(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=571, name="No Profile Game")
+        _make_recommendation(db, user, game)
+
+        response = await client.get(f"/api/recommendations")
+        assert response.json()[0]["strength_factors"]["Preference Match"] == "0%"
 
     async def test_returns_empty_platforms_when_no_source_evidence(self, client: AsyncClient, db):
         """A UserGame with no UserGameSource rows (e.g. created before that
@@ -815,3 +847,124 @@ async def test_get_recommendations_excludes_dismissed_games(client: AsyncClient,
     response = await client.get(f"/api/recommendations")
     assert response.status_code == 200
     assert response.json() == []
+
+
+@pytest.mark.asyncio
+class TestFeedbackCoexistence:
+    async def test_dismissing_a_liked_game_does_not_erase_the_like(self, client: AsyncClient, db):
+        """Confirmed live regression: like and dismiss share one row keyed
+        only on (user_id, game_id) before 0049 widened the unique
+        constraint to include feedback_type — dismissing a duplicate/
+        wrong-edition listing of an already-liked game silently overwrote
+        the like."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=900, name="Liked Then Dismissed")
+
+        like_resp = await client.post(
+            "/api/recommendations/feedback",
+            json={"game_id": game.id, "feedback_type": "like"},
+        )
+        assert like_resp.status_code == 200
+
+        dismiss_resp = await client.post(
+            "/api/recommendations/feedback",
+            json={"game_id": game.id, "feedback_type": "dismiss"},
+        )
+        assert dismiss_resp.status_code == 200
+
+        rows = db.query(RecommendationFeedback).filter(
+            RecommendationFeedback.user_id == user.id,
+            RecommendationFeedback.game_id == game.id,
+            RecommendationFeedback.removed_at.is_(None),
+        ).all()
+        types = {r.feedback_type for r in rows}
+        assert types == {"like", "dismiss"}
+
+    async def test_liking_then_disliking_replaces_in_place(self, client: AsyncClient, db):
+        """like and dislike are the same axis — submitting dislike after
+        like must replace it, not add a second row."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=901, name="Flip Flop")
+
+        await client.post("/api/recommendations/feedback", json={"game_id": game.id, "feedback_type": "like"})
+        resp = await client.post("/api/recommendations/feedback", json={"game_id": game.id, "feedback_type": "dislike"})
+        assert resp.status_code == 200
+
+        rows = db.query(RecommendationFeedback).filter(
+            RecommendationFeedback.user_id == user.id,
+            RecommendationFeedback.game_id == game.id,
+            RecommendationFeedback.removed_at.is_(None),
+        ).all()
+        assert len(rows) == 1
+        assert rows[0].feedback_type == "dislike"
+
+    async def test_remove_feedback_only_touches_like_dislike_not_dismiss(self, client: AsyncClient, db):
+        """DELETE /feedback/{game_id} is scoped to like/dislike (see its
+        docstring) — it must not soft-delete an unrelated dismiss row for
+        the same game."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=902, name="Both Axes")
+
+        await client.post("/api/recommendations/feedback", json={"game_id": game.id, "feedback_type": "like"})
+        await client.post("/api/recommendations/feedback", json={"game_id": game.id, "feedback_type": "dismiss"})
+
+        resp = await client.delete(f"/api/recommendations/feedback/{game.id}")
+        assert resp.status_code == 204
+
+        dismiss_row = db.query(RecommendationFeedback).filter(
+            RecommendationFeedback.user_id == user.id,
+            RecommendationFeedback.game_id == game.id,
+            RecommendationFeedback.feedback_type == "dismiss",
+        ).first()
+        assert dismiss_row is not None
+        assert dismiss_row.removed_at is None
+
+        like_row = db.query(RecommendationFeedback).filter(
+            RecommendationFeedback.user_id == user.id,
+            RecommendationFeedback.game_id == game.id,
+            RecommendationFeedback.feedback_type == "like",
+        ).first()
+        assert like_row is not None
+        assert like_row.removed_at is not None
+
+
+@pytest.mark.asyncio
+class TestDeliveryBatchRotation:
+    async def test_repeated_page_loads_log_only_one_delivery_batch(self, client: AsyncClient, db):
+        """GET /recommendations used to mint a fresh batch_id on every
+        call, so five page loads of an unchanged list logged five
+        RecommendationDelivered batches for the same games — inflating
+        delivery_count uniformly and making the rotation penalty a no-op.
+        Recommendations saved with a shared generation_batch_id must only
+        be logged once."""
+        from models import RecommendationDelivered
+        import uuid as _uuid
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=903, name="Same Batch")
+        shared_batch_id = str(_uuid.uuid4())
+        rec = Recommendation(
+            user_id=user.id,
+            game_id=game.id,
+            steam_appid=game.steam_appid,
+            name=game.name,
+            score=0.8,
+            content_score=0.8,
+            als_score=0.0,
+            generated_at=datetime.now(timezone.utc),
+            generation_batch_id=shared_batch_id,
+        )
+        db.add(rec)
+        db.commit()
+
+        for _ in range(3):
+            resp = await client.get(f"/api/recommendations")
+            assert resp.status_code == 200
+
+        delivered_batches = {
+            row.recommendation_batch_id
+            for row in db.query(RecommendationDelivered).filter(
+                RecommendationDelivered.user_id == user.id
+            ).all()
+        }
+        assert delivered_batches == {shared_batch_id}

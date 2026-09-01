@@ -124,6 +124,27 @@ def test_a_second_sync_finds_the_same_game_by_title_id(db):
     assert db.query(UserGameSource).one().playtime_minutes == 200
 
 
+def test_a_confirmed_igdb_match_keeps_its_name_on_resync(db):
+    """
+    Confirmed on a real account: title_stats reports "DEATH STRANDING™" (the
+    base game's own name) even for a Director's Cut purchase, because
+    Sony's playtime API and IGDB's edition-specific match are two unrelated
+    naming sources. Once IGDB has matched a specific edition, PSN's own
+    catalog name must not silently override it on every sync.
+    """
+    from tests.conftest import make_game
+
+    user = make_user(db)
+    existing = make_game(db, name="Death Stranding: Director's Cut", igdb_id=152063)
+    db.add(GamePlatformRef(game_id=existing.id, platform=platforms.PLAYSTATION, platform_game_id="PPSA00001_00"))
+    db.commit()
+
+    psn_sync.upsert_title(db, user, _title(name="DEATH STRANDING™", playtime_minutes=704))
+    db.commit()
+
+    assert db.query(Game).one().name == "Death Stranding: Director's Cut"
+
+
 def test_a_fully_platinumed_game_is_played_not_playing(db):
     """The PSN equivalent of the Xbox plan's concrete check: full completion
     must read as played, not playing."""

@@ -121,6 +121,16 @@ class Game(Base):
     # what caused a confirmed-in-production loop of 2,000+ real IGDB
     # requests for one game.
     steam_appid_checked_at = Column(DateTime, nullable=True)
+    # Set once a Steam review fetch returns fewer than
+    # REVIEWS_PER_GAME_TARGET reviews — Steam genuinely has fewer than the
+    # target for this game, not "hasn't been enriched enough yet". Same
+    # class of gap as steam_appid_checked_at above, confirmed live: a batch
+    # of small/niche owned titles (a handful of real reviews on Steam,
+    # nowhere near 25) kept being re-selected by every single enrichment
+    # run forever, since a count that can never reach the target never
+    # satisfies "has enough reviews" — starving every other game in the
+    # library that hadn't been reached at all yet.
+    reviews_exhausted_at = Column(DateTime, nullable=True)
 
     # Enhanced features for recommendation system (Phase 0A)
     steam_tags = Column(ARRAY(String), nullable=True)
@@ -254,6 +264,15 @@ class Recommendation(Base):
     diversity_score = Column(Float, nullable=True)  # Semantic similarity score (0-1)
     explanation_text = Column(Text, nullable=True)
     generated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    # Shared by every row from one save_recommendations() call — lets
+    # GET /recommendations log a RecommendationDelivered batch once per
+    # actual regeneration instead of once per page load. Confirmed live:
+    # minting a fresh batch_id on every GET meant five browser refreshes
+    # of an unchanged list gave every game the exact same delivery_count,
+    # so _repeat_delivery_penalties' uniform subtraction changed no
+    # relative ordering at all — the rotation mechanism was inert
+    # precisely when it mattered. Nullable: existing rows predate this.
+    generation_batch_id = Column(String(36), nullable=True)
 
     user = relationship("User", back_populates="recommendations")
     game = relationship("Game", back_populates="recommendations")
@@ -413,7 +432,10 @@ class RecommendationFeedback(Base):
     """
     __tablename__ = "recommendation_feedback"
     __table_args__ = (
-        UniqueConstraint("user_id", "game_id", name="uq_user_game_rec_feedback"),
+        # Per feedback_type, not just per game — dismiss ("don't show me
+        # this again") and like/dislike (a taste signal) are different
+        # axes and must be able to coexist on the same game (0049).
+        UniqueConstraint("user_id", "game_id", "feedback_type", name="uq_user_game_type_rec_feedback"),
         Index("ix_rec_feedback_user_game", "user_id", "game_id"),
         Index("ix_rec_feedback_type", "feedback_type"),
         Index("ix_rec_feedback_removed", "removed_at"),

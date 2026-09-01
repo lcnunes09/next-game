@@ -438,6 +438,82 @@ REVIEW_ENRICH_BATCH = 12  # games per run to avoid Steam rate limits
 STEAM_FEATURES_BATCH = 50  # games per run for Steam tags/features
 
 
+def games_needing_steam_features(db, limit: int) -> list:
+    """
+    Up to `limit` games missing steam_tags, review_sentiment_score, or
+    popularity_score — prioritized library games first, then catalog.
+
+    All three are computed by enrich_game_features in one pass, but
+    filtering on steam_tags alone (the original query) meant a game that
+    already had tags fetched once was never selected again, even though
+    review_sentiment_score/popularity_score can genuinely still be missing
+    (e.g. enrich_reviews_task ingests a game's real reviews well after this
+    task first tagged it). Confirmed live: 10,115/10,290 games had
+    steam_tags set but no review_sentiment_score at all, including library
+    games with real ingested reviews sitting unused.
+
+    The sentiment/popularity clauses require the specific input
+    enrich_game_features actually needs to be present, not just the output
+    to be missing — otherwise a game with no IGDB rating and no ingested
+    reviews (sentiment stays None) or no IGDB rating count (popularity
+    stays None) would be re-selected every single run forever, the same
+    "spins in place instead of progressing" bug already fixed once this
+    session for review coverage (see reviews_exhausted_at) — this avoids
+    reintroducing it for a different field.
+    """
+    from models import Game, GameReview, UserGame
+    from sqlalchemy import and_, exists, or_
+
+    has_real_reviews = exists().where(GameReview.steam_appid == Game.steam_appid)
+    needs_sentiment = and_(
+        Game.review_sentiment_score.is_(None),
+        Game.steam_appid.isnot(None),
+        or_(Game.igdb_rating.isnot(None), has_real_reviews),
+    )
+    needs_popularity = and_(
+        Game.popularity_score.is_(None),
+        Game.igdb_rating_count.isnot(None),
+    )
+    needs_enrichment = or_(Game.steam_tags.is_(None), needs_sentiment, needs_popularity)
+
+    # Prioritize library games (games the user owns/played) — no
+    # steam_appid filter here: a console-only entry (Xbox/PlayStation)
+    # still goes through enrich_game_features' name-resolution fallback,
+    # so e.g. Elden Ring played on PS5 gets tagged too, not just
+    # Steam-linked titles.
+    library_games = (
+        db.query(Game)
+        .join(UserGame, UserGame.game_id == Game.id)
+        .filter(needs_enrichment)
+        .distinct()
+        .limit(limit)
+        .all()
+    )
+
+    # If library is fully enriched, expand to catalog games — excluding
+    # ids already picked up above, or this tier can re-select the same
+    # library game instead of reaching a genuinely new one (confirmed by
+    # a test: with one library game and one catalog game both needing
+    # enrichment, the catalog query matched the library game a second
+    # time — nothing here excluded already-owned games — and the real
+    # catalog game was never reached).
+    if len(library_games) < limit:
+        seen_ids = {g.id for g in library_games}
+        catalog_games = (
+            db.query(Game)
+            .filter(
+                Game.steam_appid.isnot(None),
+                needs_enrichment,
+                Game.igdb_enriched_at.isnot(None),  # Only IGDB-enriched games
+                Game.id.notin_(seen_ids) if seen_ids else True,
+            )
+            .limit(limit - len(library_games))
+            .all()
+        )
+        return library_games + catalog_games
+    return library_games
+
+
 @celery_app.task(name="tasks.sync_tasks.enrich_steam_features_task", bind=True, max_retries=3)
 def enrich_steam_features_task(self):
     """
@@ -448,42 +524,13 @@ def enrich_steam_features_task(self):
     doesn't need its own, only a place to stop once the budget runs out.
     """
     from database import SessionLocal
-    from models import Game, User, UserGame
     from services.game_features import enrich_game_features
     from services.rate_limiter import RateLimitTimeout
 
     db = SessionLocal()
     try:
-        # Prioritize library games (games the user owns/played) — no
-        # steam_appid filter here: a console-only entry (Xbox/PlayStation)
-        # still goes through enrich_game_features' name-resolution fallback,
-        # so e.g. Elden Ring played on PS5 gets tagged too, not just
-        # Steam-linked titles.
-        library_games = (
-            db.query(Game)
-            .join(UserGame, UserGame.game_id == Game.id)
-            .filter(Game.steam_tags.is_(None))
-            .distinct()
-            .limit(STEAM_FEATURES_BATCH)
-            .all()
-        )
-        
-        # If library is fully enriched, expand to catalog games
-        if len(library_games) < STEAM_FEATURES_BATCH:
-            catalog_games = (
-                db.query(Game)
-                .filter(
-                    Game.steam_appid.isnot(None),
-                    Game.steam_tags.is_(None),
-                    Game.igdb_enriched_at.isnot(None),  # Only IGDB-enriched games
-                )
-                .limit(STEAM_FEATURES_BATCH - len(library_games))
-                .all()
-            )
-            games_to_enrich = library_games + catalog_games
-        else:
-            games_to_enrich = library_games
-        
+        games_to_enrich = games_needing_steam_features(db, STEAM_FEATURES_BATCH)
+
         enriched_count = 0
         for game in games_to_enrich:
             try:
@@ -500,7 +547,7 @@ def enrich_steam_features_task(self):
                 logger.warning("Failed to enrich features for %s (appid %s): %s", game.name, game.steam_appid, e)
                 db.rollback()
 
-        return {"enriched": enriched_count, "library": len(library_games), "catalog": len(games_to_enrich) - len(library_games)}
+        return {"enriched": enriched_count, "processed": len(games_to_enrich)}
     except Exception as exc:
         raise self.retry(exc=exc, countdown=300)  # Retry after 5 minutes
     finally:
@@ -570,37 +617,86 @@ def embed_game_metadata_task(self):
         db.close()
 
 
+def games_needing_reviews(db, limit: int) -> list:
+    """
+    Up to `limit` games with fewer than REVIEWS_PER_GAME_TARGET saved
+    reviews, prioritized library games first, then recently recommended
+    games, then general catalog — same reasoning and pattern as
+    embed_game_metadata_task. At REVIEW_ENRICH_BATCH=12/hour, an
+    undifferentiated ~10k-game catalog order meant a game could sit
+    unreached for weeks even after being recommended to the user (confirmed
+    live: a title recommended and asked about had zero reviews weeks after
+    being added to the catalog) — the explanation LLM had no real review
+    data for it to ground on, purely because review coverage hadn't
+    reached it yet, nothing else.
+    """
+    from models import Game, GameReview, UserGame, Recommendation
+    from sqlalchemy import func
+
+    subq = (
+        db.query(GameReview.steam_appid, func.count(GameReview.id).label("cnt"))
+        .group_by(GameReview.steam_appid)
+        .subquery()
+    )
+
+    def needs_reviews(query):
+        return query.outerjoin(subq, Game.steam_appid == subq.c.steam_appid).filter(
+            Game.steam_appid.isnot(None),
+            Game.reviews_exhausted_at.is_(None),
+            (subq.c.cnt.is_(None)) | (subq.c.cnt < REVIEWS_PER_GAME_TARGET),
+        )
+
+    # Priority 1: library games (owned/played)
+    games = (
+        needs_reviews(db.query(Game).join(UserGame, UserGame.game_id == Game.id))
+        .distinct()
+        .limit(limit)
+        .all()
+    )
+
+    # Priority 2: recently recommended games
+    if len(games) < limit:
+        seen_ids = {g.id for g in games}
+        rec_games = (
+            needs_reviews(db.query(Game).join(Recommendation, Recommendation.game_id == Game.id))
+            .filter(~Game.id.in_(seen_ids) if seen_ids else True)
+            .distinct()
+            .limit(limit - len(games))
+            .all()
+        )
+        games += rec_games
+
+    # Priority 3: general catalog, filling whatever's left of the batch
+    if len(games) < limit:
+        seen_ids = {g.id for g in games}
+        catalog_games = (
+            needs_reviews(db.query(Game))
+            .filter(~Game.id.in_(seen_ids) if seen_ids else True)
+            .limit(limit - len(games))
+            .all()
+        )
+        games += catalog_games
+
+    return games
+
+
 @celery_app.task(name="tasks.sync_tasks.enrich_reviews_task", bind=True, max_retries=3)
 def enrich_reviews_task(self):
     """
     Fetch top 25 Steam reviews for games that have none or fewer than 25.
     Covers both library and discover (catalog) games. New reviews are saved and
     queued for embedding so RAG can use them in recommendation explanations.
+    See games_needing_reviews for the prioritization this draws its batch from.
     """
+    from datetime import datetime, timezone
     from database import SessionLocal
-    from models import Game, GameReview
-    from sqlalchemy import func
     from services.steam_reviews import fetch_reviews, SteamRateLimitError
     from services.rate_limiter import RateLimitTimeout
     from api.dataset import _save_reviews
 
     db = SessionLocal()
     try:
-        subq = (
-            db.query(GameReview.steam_appid, func.count(GameReview.id).label("cnt"))
-            .group_by(GameReview.steam_appid)
-            .subquery()
-        )
-        games = (
-            db.query(Game)
-            .outerjoin(subq, Game.steam_appid == subq.c.steam_appid)
-            .filter(
-                Game.steam_appid.isnot(None),
-                (subq.c.cnt.is_(None)) | (subq.c.cnt < REVIEWS_PER_GAME_TARGET),
-            )
-            .limit(REVIEW_ENRICH_BATCH)
-            .all()
-        )
+        games = games_needing_reviews(db, REVIEW_ENRICH_BATCH)
         enriched = 0
         for game in games:
             try:
@@ -608,6 +704,14 @@ def enrich_reviews_task(self):
                 if reviews:
                     saved = _save_reviews(db, game.steam_appid, game.name, reviews, "expanded", game)
                     enriched += saved
+                # Fewer than requested means Steam genuinely has no more to
+                # give, not that this game just hasn't been reached enough
+                # times yet — without marking that, this game (and every
+                # other one like it) gets re-selected by every future run
+                # forever, since its count can never reach the target.
+                if len(reviews) < REVIEWS_PER_GAME_TARGET:
+                    game.reviews_exhausted_at = datetime.now(timezone.utc)
+                    db.commit()
             except RateLimitTimeout:
                 # Budget exhausted, not just this game — steam_store is
                 # shared with storesearch/SteamSpy lookups too, so every

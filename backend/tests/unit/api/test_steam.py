@@ -70,6 +70,15 @@ class TestUpsertGame:
         assert updated.id == existing.id
         assert updated.name == "CS2"
 
+    def test_a_confirmed_igdb_match_keeps_its_name_on_resync(self, db):
+        """Once IGDB has matched an edition-specific catalog entry, Steam's
+        own store name must not silently override it on every sync (see
+        psn_sync.py's upsert_game for the confirmed real-account case)."""
+        make_game(db, steam_appid=730, name="Portal: Definitive Edition", igdb_id=12345)
+        steam_game = {"appid": 730, "name": "Portal"}
+        updated = upsert_game(db, steam_game)
+        assert updated.name == "Portal: Definitive Edition"
+
     def test_sets_header_image_url(self, db):
         steam_game = {"appid": 400, "name": "Portal"}
         game = upsert_game(db, steam_game)

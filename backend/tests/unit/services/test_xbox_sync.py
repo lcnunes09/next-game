@@ -119,6 +119,23 @@ def test_syncing_twice_updates_rather_than_duplicates(db):
     assert db.query(UserGameSource).one().playtime_minutes == 5424
 
 
+def test_a_confirmed_igdb_match_keeps_its_name_on_resync(db):
+    """Once IGDB has matched an edition-specific catalog entry, Xbox's own
+    catalog name must not silently override it on every sync (see
+    psn_sync.py's upsert_game for the confirmed real-account case)."""
+    from tests.conftest import make_game
+
+    user = make_user(db)
+    existing = make_game(db, name="Beast of Reincarnation: Special Edition", igdb_id=99999)
+    db.add(GamePlatformRef(game_id=existing.id, platform=platforms.XBOX, platform_game_id="1884582337"))
+    db.commit()
+
+    xbox_sync.upsert_title(db, user, _title(playtime_minutes=100))
+    db.commit()
+
+    assert db.query(Game).one().name == "Beast of Reincarnation: Special Edition"
+
+
 def test_a_game_owned_on_both_platforms_keeps_one_entry(db):
     """Evidence multiplies; library cards do not."""
     user = make_user(db)

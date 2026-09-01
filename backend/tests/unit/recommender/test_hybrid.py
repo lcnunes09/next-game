@@ -28,6 +28,8 @@ from recommender.hybrid import (
     score_wishlist_discover_games,
     build_user_profile_dict,
     blend_semantic_similarity,
+    most_similar_seed_games_blended,
+    _theme_jaccard,
     _repeat_delivery_penalties,
     _wishlist_pseudo_games,
     _would_recommend_by_game,
@@ -38,6 +40,49 @@ from recommender.hybrid import (
     HIGH_RATING_THRESHOLD,
     CONTINUE_PLAYING_MIN_STALENESS_DAYS,
 )
+
+
+class TestBuildUserProfileDict:
+    def test_achievement_score_is_divided_to_the_0_1_scale(self, db: Session):
+        """UserGame.achievement_score is a 0-100 percentage (see
+        library_rollup.recompute and compute_auto_status's own `== 100.0`
+        check) — calculate_implicit_score's achievement_progress is
+        documented as 0-1. Confirmed live: passing the raw 0-100 value
+        meant any game above 0.8% completion got the full "nearly
+        completed" +2.0 bonus, every time."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        ug = make_user_game(db, user, game, playtime_minutes=60)
+        ug.achievement_score = 45.0  # 45% complete
+        db.commit()
+
+        with patch(
+            "recommender.hybrid.calculate_implicit_score", return_value=0.0
+        ) as spy:
+            build_user_profile_dict(user, db)
+
+        assert spy.call_args.kwargs["achievement_progress"] == pytest.approx(0.45)
+
+    def test_feedback_signals_are_included_in_the_inference_profile(self, db: Session):
+        """Confirmed live: feedback_genre_prefs/liked_developers/
+        disliked_developers were computed only inside retrain_models and
+        never inside build_user_profile_dict — the profile builder every
+        real recommendation request uses — so a like/dislike's four
+        learned-ranker features were structurally always 0.0 at scoring
+        time regardless of what the model had learned."""
+        from models import RecommendationFeedback
+
+        user = make_user(db)
+        liked_game = make_game(db, steam_appid=1, genres=["Action"])
+        liked_game.developer = "Bombservice"
+        make_user_game(db, user, liked_game, playtime_minutes=60)
+        db.add(RecommendationFeedback(user_id=user.id, game_id=liked_game.id, feedback_type="like"))
+        db.commit()
+
+        profile = build_user_profile_dict(user, db)
+
+        assert profile["feedback_genre_prefs"].get("Action") == 1.0
+        assert "Bombservice" in profile["liked_developers"]
 
 
 class TestWishlistPseudoGames:
@@ -163,6 +208,154 @@ class TestBlendSemanticSimilarity:
         assert blend_semantic_similarity(0.5, 0.9) == pytest.approx(0.7 * 0.5 + 0.3 * 0.9)
 
 
+class TestMostSimilarSeedGamesBlended:
+    """most_similar_seed_games_blended: same "which seed game is this
+    candidate most like" question as content_model.most_similar_seed_games,
+    but blended with semantic embedding similarity — pure genre/theme tag
+    overlap can rank a shallow match above a deeper thematic one, exactly
+    the real case behind this: recommending Stellar Blade ranked God of War
+    (3/3 matching genre tokens) above NieR:Automata (2/3, but the far
+    closer real premise/theme match) under TF-IDF alone."""
+
+    def test_reorders_using_semantic_similarity_when_it_disagrees_with_tfidf(self, db: Session):
+        import numpy as np
+
+        candidate = make_game(db, steam_appid=1, name="Stellar Blade")
+        god_of_war = make_game(db, steam_appid=2, name="God of War")
+        nier = make_game(db, steam_appid=3, name="NieR:Automata")
+
+        # TF-IDF alone ranks God of War first (higher raw tag overlap).
+        with (
+            patch(
+                "recommender.content_model.most_similar_seed_games",
+                return_value=[(god_of_war.id, 0.6), (nier.id, 0.4)],
+            ),
+            patch("recommender.hybrid.get_game_embedding", side_effect=lambda g: {
+                candidate.id: np.array([1.0, 0.0]),
+                god_of_war.id: np.array([0.0, 1.0]),   # orthogonal — no real semantic match
+                nier.id: np.array([1.0, 0.0]),          # identical — strong semantic match
+            }.get(g.id)),
+        ):
+            result = most_similar_seed_games_blended(
+                db, candidate.id, [god_of_war.id, nier.id], top_n=2,
+            )
+
+        assert result[0][0] == nier.id
+
+    def test_prefers_a_richer_theme_overlap_when_blended_scores_are_close(self, db: Session):
+        """Confirmed live, recommending Grim Dawn (Action/Fantasy/Horror/
+        Open world): Terraria (adds Sci-fi/Survival/Sandbox, still shares
+        4 of Grim Dawn's own themes) and Stardew Valley (shares only
+        Fantasy, adds Business/Sandbox/Romance) blended to 0.663 vs 0.66 —
+        a meaningless margin — even though Terraria is clearly the far
+        closer real match. Real genre/theme data here, close TF-IDF/
+        semantic scores mocked to reproduce the near-tie."""
+        import numpy as np
+
+        candidate = make_game(
+            db, steam_appid=1, name="Grim Dawn",
+            genres=["Role-playing (RPG)", "Hack and slash/Beat 'em up", "Adventure", "Indie"],
+            themes=["Action", "Fantasy", "Horror", "Open world"],
+        )
+        terraria = make_game(
+            db, steam_appid=2, name="Terraria",
+            genres=["Platform", "Role-playing (RPG)", "Simulator", "Strategy", "Adventure", "Indie"],
+            themes=["Action", "Fantasy", "Science fiction", "Horror", "Survival", "Sandbox", "Open world"],
+        )
+        stardew = make_game(
+            db, steam_appid=3, name="Stardew Valley",
+            genres=["Role-playing (RPG)", "Simulator", "Strategy", "Adventure", "Indie"],
+            themes=["Fantasy", "Business", "Sandbox", "Romance"],
+        )
+
+        with (
+            patch(
+                "recommender.content_model.most_similar_seed_games",
+                return_value=[(terraria.id, 0.66), (stardew.id, 0.663)],
+            ),
+            patch("recommender.hybrid.get_game_embedding", side_effect=lambda g: {
+                candidate.id: np.array([1.0, 0.0]),
+                terraria.id: np.array([1.0, 0.0]),
+                stardew.id: np.array([1.0, 0.0]),
+            }.get(g.id)),
+        ):
+            result = most_similar_seed_games_blended(
+                db, candidate.id, [terraria.id, stardew.id], top_n=2,
+            )
+
+        assert result[0][0] == terraria.id
+
+    def test_falls_back_to_pure_tfidf_when_the_candidate_has_no_embedding(self, db: Session):
+        candidate = make_game(db, steam_appid=1, name="Stellar Blade")
+        god_of_war = make_game(db, steam_appid=2, name="God of War")
+
+        with (
+            patch(
+                "recommender.content_model.most_similar_seed_games",
+                return_value=[(god_of_war.id, 0.6)],
+            ),
+            patch("recommender.hybrid.get_game_embedding", return_value=None),
+            patch("recommender.hybrid.embed_game_metadata", return_value=None),
+        ):
+            result = most_similar_seed_games_blended(db, candidate.id, [god_of_war.id], top_n=2)
+
+        assert result == [(god_of_war.id, 0.6)]
+
+    def test_returns_empty_when_tfidf_has_no_candidates(self, db: Session):
+        candidate = make_game(db, steam_appid=1)
+
+        with patch("recommender.content_model.most_similar_seed_games", return_value=[]):
+            result = most_similar_seed_games_blended(db, candidate.id, [999], top_n=2)
+
+        assert result == []
+
+    def test_widens_the_tfidf_pool_before_blending(self, db: Session):
+        """A strong semantic match ranked just outside pure-TF-IDF's own
+        top_n must still get a chance to surface once blended in."""
+        candidate = make_game(db, steam_appid=1)
+
+        with patch(
+            "recommender.content_model.most_similar_seed_games",
+            return_value=[],
+        ) as mock_tfidf:
+            most_similar_seed_games_blended(db, candidate.id, [1, 2, 3], top_n=2)
+
+        assert mock_tfidf.call_args[1]["top_n"] == 6
+
+
+class TestThemeJaccard:
+    """Confirmed live across three separate real recommendations: this
+    ratio cleanly separates a genuinely similar game from one that only
+    shares a couple of the catalog's most generic themes, in cases where
+    the blended TF-IDF/semantic score alone did not (see _theme_jaccard's
+    own docstring for the exact numbers)."""
+
+    def test_identical_themes_score_1(self, db: Session):
+        a = make_game(db, steam_appid=1, themes=["Action", "Fantasy"])
+        b = make_game(db, steam_appid=2, themes=["Action", "Fantasy"])
+        assert _theme_jaccard(a, b) == 1.0
+
+    def test_disjoint_themes_score_0(self, db: Session):
+        a = make_game(db, steam_appid=1, themes=["Action", "Fantasy"])
+        b = make_game(db, steam_appid=2, themes=["Business", "Romance"])
+        assert _theme_jaccard(a, b) == 0.0
+
+    def test_no_themes_at_all_scores_0(self, db: Session):
+        # make_game's own `themes or ["Fantasy"]` default means passing an
+        # empty list still yields a real theme — set it directly instead.
+        a = make_game(db, steam_appid=1)
+        b = make_game(db, steam_appid=2)
+        a.themes = []
+        b.themes = []
+        assert _theme_jaccard(a, b) == 0.0
+
+    def test_real_case_dragon_age_ii_ranks_monster_hunter_above_undertale(self, db: Session):
+        dragon_age = make_game(db, steam_appid=1, themes=["Action", "Fantasy"])
+        monster_hunter = make_game(db, steam_appid=2, themes=["Action", "Fantasy"])
+        undertale = make_game(db, steam_appid=3, themes=["Fantasy", "Horror", "Comedy", "Drama"])
+        assert _theme_jaccard(dragon_age, monster_hunter) > _theme_jaccard(dragon_age, undertale)
+
+
 class TestGetSeedGameIds:
     def test_games_above_playtime_threshold_are_seeds(self, db: Session):
         user = make_user(db)
@@ -181,13 +374,29 @@ class TestGetSeedGameIds:
         seeds = get_seed_game_ids(user, db)
         assert game.id not in seeds
 
-    def test_highly_rated_games_included_even_without_playtime(self, db: Session):
+    def test_highly_rated_abandoned_game_is_a_seed(self, db: Session):
+        """The docstring's own example: "SCUM: abandoned but rated 7" —
+        real playtime happened before the player set it aside, so it's
+        still a genuine taste signal."""
         user = make_user(db)
         rated_game = make_game(db, steam_appid=4)
-        # Abandoned (0 playtime) but rated highly
-        make_user_game(db, user, rated_game, playtime_minutes=0, personal_rating=HIGH_RATING_THRESHOLD)
+        make_user_game(
+            db, user, rated_game, playtime_minutes=120,
+            status="abandoned", personal_rating=HIGH_RATING_THRESHOLD,
+        )
         seeds = get_seed_game_ids(user, db)
         assert rated_game.id in seeds
+
+    def test_highly_rated_unplayed_backlog_game_is_not_a_seed(self, db: Session):
+        """Confirmed live: a 0-playtime backlog game rated highly became a
+        seed with no playtime filter here, and get_candidate_game_ids
+        excludes every seed from candidates — rating a backlog game made
+        it permanently unrecommendable instead of just informing taste."""
+        user = make_user(db)
+        rated_game = make_game(db, steam_appid=4)
+        make_user_game(db, user, rated_game, playtime_minutes=0, personal_rating=HIGH_RATING_THRESHOLD)
+        seeds = get_seed_game_ids(user, db)
+        assert rated_game.id not in seeds
 
     def test_low_rated_game_not_a_seed(self, db: Session):
         user = make_user(db)
@@ -247,15 +456,35 @@ class TestGetSeedGameIds:
         seeds = get_seed_game_ids(user, db)
         assert seeds == []
 
-    def test_seed_count_capped_at_30(self, db: Session):
+    def test_a_well_played_game_beyond_the_old_30_cap_is_still_a_seed(self, db: Session):
+        """Confirmed live: a player with 136 games above MIN_PLAYTIME_SEED
+        had ENDER LILIES (36.6h) and ENDER MAGNOLIA (32h) — near-perfect
+        genre/theme matches for a recommended Metroidvania — silently
+        excluded from the seed pool by nothing but playtime rank (they
+        landed at #38/#40), so a much weaker match won the "most similar"
+        comparison by default. 40 games here, all above the threshold —
+        every single one must be a seed, not just the top 30."""
         user = make_user(db)
+        games = []
         for i in range(40):
             game = make_game(db, steam_appid=100 + i)
             make_user_game(db, user, game, playtime_minutes=MIN_PLAYTIME_SEED + i)
+            games.append(game)
         seeds = get_seed_game_ids(user, db)
-        # The query limits to 30 by playtime, but rated games may push beyond 30
-        # At minimum 30 should be returned from the playtime query
-        assert len(seeds) >= 30
+        assert set(seeds) == {g.id for g in games}
+
+    def test_seed_pool_still_has_a_sane_upper_bound(self, db: Session):
+        """Removing the old undersized cap doesn't mean no cap at all —
+        MAX_SEED_GAMES keeps this from growing unbounded for an
+        exceptionally large library."""
+        from recommender.hybrid import MAX_SEED_GAMES
+
+        user = make_user(db)
+        for i in range(MAX_SEED_GAMES + 20):
+            game = make_game(db, steam_appid=1000 + i)
+            make_user_game(db, user, game, playtime_minutes=MIN_PLAYTIME_SEED + i)
+        seeds = get_seed_game_ids(user, db)
+        assert len(seeds) == MAX_SEED_GAMES
 
 
 class TestGetCandidateGameIds:
@@ -281,26 +510,76 @@ class TestGetCandidateGameIds:
         # Has playtime > 0, so NOT in zero-playtime query
         assert game.id not in candidates
 
-    def test_paused_game_not_in_seeds_becomes_candidate(self, db: Session):
+    def test_paused_game_is_never_a_candidate(self, db: Session):
+        """My Library recommendations are unplayed backlog only (0 hours) —
+        a paused game almost always carries real playtime, and belongs in
+        Continue Playing instead (status in "playing"/"paused" there), not
+        re-suggested as if it were something new to try."""
         user = make_user(db)
         game = make_game(db, steam_appid=4)
         make_user_game(db, user, game, playtime_minutes=60, status="paused")
         candidates = get_candidate_game_ids(user, db, seed_ids=set())
-        assert game.id in candidates
-
-    def test_paused_game_that_is_seed_not_candidate(self, db: Session):
-        user = make_user(db)
-        game = make_game(db, steam_appid=5)
-        make_user_game(db, user, game, playtime_minutes=60, status="paused")
-        candidates = get_candidate_game_ids(user, db, seed_ids={game.id})
         assert game.id not in candidates
 
-    def test_abandoned_game_becomes_candidate(self, db: Session):
+    def test_abandoned_game_is_never_a_candidate(self, db: Session):
         user = make_user(db)
         game = make_game(db, steam_appid=6)
         make_user_game(db, user, game, playtime_minutes=30, status="abandoned")
         candidates = get_candidate_game_ids(user, db, seed_ids=set())
-        assert game.id in candidates
+        assert game.id not in candidates
+
+    def test_a_zero_hour_game_that_is_already_a_seed_is_not_a_candidate(self, db: Session):
+        """A 0-hour game can become a seed via a high personal_rating alone
+        (get_seed_game_ids's rated_rows path has no playtime requirement) —
+        it shouldn't then also show up as a "new to try" candidate."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=8)
+        make_user_game(db, user, game, playtime_minutes=0, status="backlog")
+        candidates = get_candidate_game_ids(user, db, seed_ids={game.id})
+        assert game.id not in candidates
+
+    def test_disliked_game_is_never_a_candidate(self, db: Session):
+        """Confirmed live: the UI says "Disliked. We'll recommend less
+        like this," but dislike was filtered from NO candidate pool at
+        all — a disliked game could reappear in the very next batch
+        unchanged."""
+        from models import RecommendationFeedback
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=9)
+        make_user_game(db, user, game, playtime_minutes=0, status="backlog")
+        db.add(RecommendationFeedback(user_id=user.id, game_id=game.id, feedback_type="dislike"))
+        db.commit()
+
+        candidates = get_candidate_game_ids(user, db, seed_ids=set())
+        assert game.id not in candidates
+
+    def test_dismissed_game_is_never_a_candidate(self, db: Session):
+        """Confirmed live: dismiss was filtered from discover/subscription
+        candidates but not the library backlog pool, so a dismissed game
+        could keep re-persisting into "My Library" recommendations."""
+        from models import RecommendationFeedback
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=10)
+        make_user_game(db, user, game, playtime_minutes=0, status="backlog")
+        db.add(RecommendationFeedback(user_id=user.id, game_id=game.id, feedback_type="dismiss"))
+        db.commit()
+
+        candidates = get_candidate_game_ids(user, db, seed_ids=set())
+        assert game.id not in candidates
+
+    def test_zero_playtime_playing_game_not_a_candidate(self, db: Session):
+        """A PSN trophy-only sync artifact can have status="playing" with
+        playtime_minutes=0 (achievements unlocked but no tracked playtime) —
+        it's actively engaged, not untouched backlog, so it shouldn't be
+        suggested as something new to try. It belongs in Continue Playing
+        once real playtime/last_played data exists, not here."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=7)
+        make_user_game(db, user, game, playtime_minutes=0, status="playing")
+        candidates = get_candidate_game_ids(user, db, seed_ids=set())
+        assert game.id not in candidates
 
 
 class TestGenerateRecommendations:
@@ -410,9 +689,10 @@ class TestGenerateRecommendations:
 
 class TestGetContinuePlayingRecommendations:
     """
-    Resurfaces "playing" games the user has quietly stopped touching —
-    started, matches their taste, then let it sit. Distinct from
-    generate_recommendations, which never looks back at mid-session games.
+    Resurfaces "playing" or "paused" games the user has quietly stopped
+    touching — started, matches their taste, then let it sit. Distinct
+    from generate_recommendations, which only draws from unplayed backlog
+    (0 hours) and never looks back at what's already been started.
     """
 
     def test_returns_empty_when_no_playing_games(self, db: Session):
@@ -451,7 +731,7 @@ class TestGetContinuePlayingRecommendations:
         assert results[0]["game_id"] == game.id
         assert results[0]["days_since_played"] == 60
 
-    def test_excludes_non_playing_statuses(self, db: Session):
+    def test_excludes_non_started_statuses(self, db: Session):
         user = make_user(db)
         backlog_game = make_game(db, steam_appid=1)
         ug = make_user_game(db, user, backlog_game, playtime_minutes=300, status="backlog")
@@ -460,6 +740,20 @@ class TestGetContinuePlayingRecommendations:
 
         results = get_continue_playing_recommendations(user, db)
         assert results == []
+
+    def test_includes_stale_paused_game(self, db: Session):
+        """A game the player deliberately paused still belongs here, not
+        under My Library — it's not something new to try, it's something
+        already started that could be picked back up."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="paused")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        assert len(results) == 1
+        assert results[0]["game_id"] == game.id
 
     def test_excludes_hidden_games(self, db: Session):
         user = make_user(db)
@@ -767,6 +1061,42 @@ class TestRetrainModels:
         assert rpg_entries
         assert rpg_entries[0]["implicit_score"] > 0
 
+    def test_a_dismissed_zero_playtime_game_produces_no_training_example(self, db: Session):
+        """Confirmed live: a dismissed (e.g. duplicate/wrong-edition), 0-
+        playtime game fell through to the playtime<60 branch and became a
+        negative training LABEL, contradicting extract_feedback_genre_
+        preferences' own documented rule that dismiss carries no taste
+        signal and must not be treated as a dislike. It must be skipped
+        entirely, the same as a 0-playtime game with no feedback at all —
+        so with 4 other real played games, exactly 4 examples must reach
+        the ranker, not 5."""
+        from models import RecommendationFeedback
+
+        user = make_user(db)
+        for i in range(4):
+            g = make_game(db, steam_appid=100 + i, name=f"Played {i}")
+            make_user_game(db, user, g, playtime_minutes=120, status="played")
+
+        dismissed = make_game(db, steam_appid=1, name="Dismissed")
+        make_user_game(db, user, dismissed, playtime_minutes=0, status="backlog")
+        db.add(RecommendationFeedback(user_id=user.id, game_id=dismissed.id, feedback_type="dismiss"))
+        db.commit()
+
+        captured = {}
+
+        def fake_train(training_examples):
+            captured["examples"] = training_examples
+            return None, [], {}
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch("recommender.logistic_ranker.train_logistic_ranker", side_effect=fake_train),
+        ):
+            retrain_models(db)
+
+        assert len(captured["examples"]) == 4
+
 
 class TestColdStartWeakNegatives:
     """
@@ -884,6 +1214,16 @@ class TestGetDiscoverCandidateGameIds:
         make_user_game(db, user, g, playtime_minutes=0)
         candidates = get_discover_candidate_game_ids(user, db)
         assert candidates == set()
+
+    def test_excludes_disliked_catalog_games(self, db: Session):
+        from models import RecommendationFeedback
+
+        user = make_user(db)
+        catalog = make_game(db, steam_appid=None, igdb_id=77777, name="Disliked Catalog", igdb_rating=85.0)
+        db.add(RecommendationFeedback(user_id=user.id, game_id=catalog.id, feedback_type="dislike"))
+        db.commit()
+        candidates = get_discover_candidate_game_ids(user, db)
+        assert catalog.id not in candidates
 
     def test_excludes_wishlisted_catalog_games(self, db: Session):
         from models import UserWishlist

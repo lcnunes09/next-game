@@ -10,12 +10,31 @@ from sqlalchemy.orm import Session, joinedload
 
 from database import get_db
 from api.deps import current_steam_id, current_user
-from models import User, Game, UserReview
+from models import User, Game, UserReview, UserGame
 from schemas import UserReviewCreate, UserReviewUpdate, UserReviewRead, ReviewImproveRequest, ReviewImproveResponse
 from llm.ollama_client import improve_review_text
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+def _mirror_rating_to_library(db: Session, user_id: int, game_id: int, rating: int | None) -> None:
+    """
+    A review's own 1-10 rating only ever reached this table, not
+    UserGame.personal_rating — the field the recommender actually reads
+    (calculate_implicit_score, get_seed_game_ids' rated-games branch, the
+    learned ranker's training labels). A user could write a glowing 10/10
+    review and it would have zero effect on their recommendations, the
+    same number typed directly on the library card would. Mirrored here
+    so writing a review is never a no-op for taste signal.
+    """
+    if rating is None:
+        return
+    user_game = db.query(UserGame).filter(
+        UserGame.user_id == user_id, UserGame.game_id == game_id
+    ).first()
+    if user_game is not None:
+        user_game.personal_rating = rating
 
 
 @router.get("", response_model=list[UserReviewRead])
@@ -77,6 +96,7 @@ def create_review(payload: UserReviewCreate, db: Session = Depends(get_db), stea
         would_recommend=payload.would_recommend,
     )
     db.add(review)
+    _mirror_rating_to_library(db, user.id, payload.game_id, payload.rating)
     db.commit()
     db.refresh(review)
     
@@ -108,9 +128,10 @@ def update_review(game_id: int, payload: UserReviewUpdate, db: Session = Depends
         if payload.rating < 1 or payload.rating > 10:
             raise HTTPException(status_code=400, detail="Rating must be between 1 and 10")
         review.rating = payload.rating
+        _mirror_rating_to_library(db, user.id, game_id, payload.rating)
     if payload.would_recommend is not None:
         review.would_recommend = payload.would_recommend
-    
+
     db.commit()
     db.refresh(review)
     

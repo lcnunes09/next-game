@@ -8,8 +8,8 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.orm import Session
 
-from models import UserReview
-from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game
+from models import UserReview, UserGame
+from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
 
 
 @pytest.mark.asyncio
@@ -44,6 +44,46 @@ async def test_create_review(client: AsyncClient, db: Session):
     assert data["would_recommend"] is True
     assert data["game_id"] == game.id
     assert "game" in data
+
+
+@pytest.mark.asyncio
+async def test_create_review_mirrors_rating_to_library(client: AsyncClient, db: Session):
+    """A review's rating must also land on UserGame.personal_rating — the
+    field the recommender actually reads — not just the reviews table."""
+    user = make_user(db)
+    game = make_game(db, steam_appid=570, name="Dota 2")
+    make_user_game(db, user, game, playtime_minutes=600)
+
+    response = await client.post(
+        f"/api/reviews",
+        json={"game_id": game.id, "review_text": "Great!", "rating": 9},
+    )
+    assert response.status_code == 200
+
+    user_game = db.query(UserGame).filter(
+        UserGame.user_id == user.id, UserGame.game_id == game.id
+    ).first()
+    assert user_game.personal_rating == 9
+
+
+@pytest.mark.asyncio
+async def test_update_review_mirrors_new_rating_to_library(client: AsyncClient, db: Session):
+    user = make_user(db)
+    game = make_game(db, steam_appid=571, name="HL2")
+    make_user_game(db, user, game, playtime_minutes=600)
+    db.add(UserReview(user_id=user.id, game_id=game.id, review_text="ok", rating=5))
+    db.commit()
+
+    response = await client.patch(
+        f"/api/reviews/game/{game.id}",
+        json={"rating": 10},
+    )
+    assert response.status_code == 200
+
+    user_game = db.query(UserGame).filter(
+        UserGame.user_id == user.id, UserGame.game_id == game.id
+    ).first()
+    assert user_game.personal_rating == 10
 
 
 @pytest.mark.asyncio

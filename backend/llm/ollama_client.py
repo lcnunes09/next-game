@@ -5,6 +5,7 @@ Ollama LLM client for gaming assistant features.
 - mood_search: Natural language game search ("something like Dark Souls but chill")
 """
 import logging
+import re
 import ollama
 from typing import Optional
 from config import get_settings
@@ -13,6 +14,129 @@ settings = get_settings()
 logger = logging.getLogger(__name__)
 
 FALLBACK_MODEL = "mistral:7b"
+
+#: Confirmed live twice now, for two different categories of the same
+#: underlying mistake: recommending Stellar Blade, even with an explicit
+#: prompt rule forbidding it, the model wrote "the souls-like gameplay you
+#: enjoyed in NieR:Automata" — a gameplay-style descriptor from Stellar
+#: Blade's own reviews, reattributed to a profile game with no such data in
+#: the prompt. Recommending Divinity: Original Sin (Classic), it wrote "the
+#: co-op multiplayer mode... similar to how you enjoy playing Assassin's
+#: Creed Shadows" — Assassin's Creed Shadows is single-player only, and its
+#: game mode was never given in the prompt either (profile games are named
+#: with ONLY playtime/rating, same rule both times). Neither prompt fix
+#: (stated in the distant Rules section, then repeated right next to the
+#: source data) eliminated the first case reliably, so this is a
+#: deterministic backstop rather than a hope that the model complies: any
+#: sentence naming both one of these terms and a profile game other than
+#: the recommended one is dropped outright. Covers the two confirmed
+#: categories — gameplay-style descriptors and game-mode words — not
+#: every word that could theoretically be misattributed this way.
+_CROSS_ATTRIBUTION_TERMS = (
+    "souls-like", "soulslike", "souls-lite",
+    "co-op", "coop", "co-operative", "cooperative",
+    "multiplayer", "single-player", "singleplayer",
+)
+
+
+def _normalize_apostrophes(text: str) -> str:
+    # A stored game name can carry a curly apostrophe ("Assassin’s Creed
+    # Shadows", U+2019) while the model's own generated text almost always
+    # uses a plain ASCII one — confirmed live: this silently broke the name
+    # match below, letting a co-op/Assassin's Creed Shadows misattribution
+    # straight through undetected because the two strings never lined up.
+    return text.replace("’", "'").replace("‘", "'")
+
+
+def _normalize_for_matching(text: str) -> str:
+    # A stored theme/genre word like "Open world" can be written by the
+    # model as "open-world" — confirmed live: a Qwen2.5 response claimed
+    # "open-world exploration" applied to a game that only shares "Open
+    # world" via a DIFFERENT named game, and the hyphen-vs-space mismatch
+    # silently broke the match, letting the misattribution through
+    # undetected. Hyphens are collapsed to spaces on both sides of every
+    # comparison in this module, so "co-op" and "co op" (etc.) also match
+    # each other consistently — safe here since only substring containment
+    # is being checked, never displayed back to anyone. Lowercased too, so
+    # every caller compares on equal footing regardless of casing.
+    return _normalize_apostrophes(text).replace("-", " ").lower()
+
+
+def _name_aliases(name: str) -> list[str]:
+    """A DLC/expansion is sometimes catalogued as "X from Y" (the base
+    game) — confirmed live: "Vampire Crawlers: The Turbo Wildcard from
+    Vampire Survivors" was mentioned by the model as just "Vampire
+    Survivors", which never matched the full stored name and let a
+    cross-attributed sentence through undetected. The trailing " from X"
+    segment is a real, recognizable alias worth matching on too."""
+    aliases = [name]
+    marker = " from "
+    idx = name.rfind(marker)
+    if idx != -1:
+        aliases.append(name[idx + len(marker):])
+    return aliases
+
+
+def _strip_cross_attributed_sentences(
+    text: str,
+    game_name: str,
+    named_games: list,
+    game_overlap_terms: Optional[dict] = None,
+) -> str:
+    """
+    game_overlap_terms: {other_game.name: set of genre/theme words THAT
+    specific game actually shares with the recommended game}. Confirmed
+    live, recommending Grim Dawn with two "most similar" games named in
+    the same sentence: "action, fantasy, and horror themes just like
+    Stardew Valley" — Horror and Action are real shared themes with
+    Terraria, the OTHER named game, not with Stardew Valley (whose only
+    real overlap is Fantasy). The fixed _CROSS_ATTRIBUTION_TERMS list
+    above only ever covered two specific confirmed phrases; this catches
+    the more general version of the same mistake — any stated genre/theme
+    fact belonging to one named game, attributed instead to a different
+    one in the same sentence — using the real per-game facts already
+    computed for the prompt rather than a hand-maintained word list.
+    """
+    game_overlap_terms = game_overlap_terms or {}
+    others = []
+    for g in named_games:
+        if not g.name or g.name == game_name:
+            continue
+        others.append({
+            "aliases": [_normalize_for_matching(a) for a in _name_aliases(g.name)],
+            "own_terms": {_normalize_for_matching(t) for t in game_overlap_terms.get(g.name, set())},
+        })
+    if not others:
+        return text
+
+    all_dynamic_terms = set()
+    for o in others:
+        all_dynamic_terms |= o["own_terms"]
+
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    kept = []
+    for sentence in sentences:
+        lowered = _normalize_for_matching(sentence)
+        has_fixed_term = any(_normalize_for_matching(term) in lowered for term in _CROSS_ATTRIBUTION_TERMS)
+        drop = False
+        for o in others:
+            if not any(alias in lowered for alias in o["aliases"]):
+                continue
+            if has_fixed_term:
+                drop = True
+                break
+            # A genre/theme word stated as true for a DIFFERENT named game
+            # but not this one, appearing alongside this game's name — the
+            # same mistake the fixed-term check catches, generalized.
+            foreign_terms = all_dynamic_terms - o["own_terms"]
+            if any(term and term in lowered for term in foreign_terms):
+                drop = True
+                break
+        if drop:
+            continue
+        kept.append(sentence)
+    result = " ".join(kept).strip()
+    return result if result else text
 
 
 def _resolve_model() -> str:
@@ -61,7 +185,12 @@ Critical rules:
 
 
 def _get_client():
-    return ollama.Client(host=settings.ollama_base_url)
+    # ollama.Client passes timeout=None to httpx by default, i.e. no timeout
+    # at all — a stuck/overloaded Ollama server would hang the request
+    # forever instead of raising, so callers relying on a graceful fallback
+    # (generate_explanation's callers all catch failures and substitute a
+    # simple message) would spin indefinitely rather than ever reaching it.
+    return ollama.Client(host=settings.ollama_base_url, timeout=90.0)
 
 
 def generate_explanation(
@@ -82,6 +211,15 @@ def generate_explanation(
 
     # Build rich player profile string
     profile_lines = []
+    # Every game actually named in profile_lines below — the only ones a
+    # "Same developer" fact (see below) is allowed to compare against,
+    # since claiming a developer overlap with a game the player never even
+    # sees named would be its own kind of ungrounded claim.
+    named_games = []
+    # {other_game.name: set of genre/theme words it actually shares with
+    # the recommended game} — feeds _strip_cross_attributed_sentences'
+    # per-game cross-attribution check below.
+    game_overlap_terms = {}
 
     grounded = False
     if most_similar_to:
@@ -92,7 +230,30 @@ def generate_explanation(
             label = g.name
             if mins:
                 label += f" ({round(mins / 60)}h)"
+            # The actual reason similarity scored this pair highly can be
+            # semantic (embedding closeness) with no genre/theme overlap at
+            # all — so this is stated as a fact when it exists, never
+            # invented when it doesn't. Confirmed live: recommending
+            # Hero's Adventure: Road to Passion (a wuxia RPG) on this
+            # basis, the model called "Vampire Survivors" a "role-playing
+            # genre" game to justify the comparison — its real genres are
+            # Strategy/Turn-based strategy/Adventure/Indie/Card & Board
+            # Game, no RPG at all, and nothing in the prompt had ever said
+            # otherwise. Without this game's own genre/theme data here,
+            # the model had nothing to draw on but its own (wrong) guess.
+            if recommended_game:
+                shared_genres = sorted(set(recommended_game.genres or []) & set(g.genres or []))
+                shared_themes = sorted(set(recommended_game.themes or []) & set(g.themes or []))
+                game_overlap_terms[g.name] = {*shared_genres, *shared_themes}
+                overlap = []
+                if shared_genres:
+                    overlap.append(f"genres {', '.join(shared_genres)}")
+                if shared_themes:
+                    overlap.append(f"themes {', '.join(shared_themes)}")
+                if overlap:
+                    label += f" — shares {' and '.join(overlap)}"
             parts.append(label)
+            named_games.append(g)
         if parts:
             profile_lines.append(f"Most similar to this specific pick: {', '.join(parts)}")
             grounded = True
@@ -111,10 +272,12 @@ def generate_explanation(
             if g
         )
         profile_lines.append(f"Most played: {top_str}")
+        named_games.extend(g for g, _ in top_played[:6] if g)
 
     if not grounded and favorites:
         fav_str = ", ".join(g.name for g in favorites[:5] if g)
         profile_lines.append(f"Favorites: {fav_str}")
+        named_games.extend(g for g in favorites[:5] if g)
 
     if not grounded and abandoned:
         ab_parts = []
@@ -130,8 +293,28 @@ def generate_explanation(
             if rating:
                 label += f" (rated {rating}/10)"
             ab_parts.append(label)
+            named_games.append(g)
         if ab_parts:
             profile_lines.append(f"Set aside: {', '.join(ab_parts)}")
+
+    # A shared developer is only ever mentioned as a fact this function
+    # computes and states outright — never left for the model to infer.
+    # Confirmed live: invited to compare on "developers" with no actual
+    # developer data for the profile games in the prompt, it fabricated one
+    # (claimed Stellar Blade, developed by SHIFT UP, shared God of War's
+    # real developer Santa Monica Studio — a plausible-sounding but false
+    # cross-reference from its own pretrained knowledge, not from anything
+    # given here). Restricted to named_games — the games the player
+    # actually sees mentioned above — so this never cites a developer
+    # overlap with a game that isn't otherwise part of the explanation.
+    shared_developer_line = ""
+    if recommended_game and recommended_game.developer:
+        for g in named_games:
+            if g.developer and g.developer.strip().lower() == recommended_game.developer.strip().lower():
+                shared_developer_line = f"Same developer: {recommended_game.developer} also made {g.name}."
+                break
+    if shared_developer_line:
+        profile_lines.append(shared_developer_line)
 
     profile = "\n".join(profile_lines) if profile_lines else "Various games across multiple genres"
 
@@ -150,8 +333,29 @@ def generate_explanation(
             game_info.append(f"Player tags: {', '.join(recommended_game.steam_tags[:8])}")
         if recommended_game.developer:
             game_info.append(f"By: {recommended_game.developer}")
+        # The game's own premise/setting — without this, an explanation had
+        # nothing but genre/theme labels to draw from and read as generic
+        # tag-matching ("shares similar genres...") rather than anything
+        # about what the game is actually about. Real reviews (below) cover
+        # what players experienced; this covers what the game even is,
+        # which matters just as much for a title too new to have reviews yet.
+        if recommended_game.description:
+            story_snippet = recommended_game.description[:280].strip()
+            if story_snippet:
+                game_info.append(f"Story/premise: {story_snippet}")
 
-    # Include semantically retrieved player reviews as grounding context
+    # Include semantically retrieved player reviews as grounding context.
+    # These are OTHER Steam players' words about the recommended game only —
+    # never the profile player's own, and never about any other game named
+    # above. Confirmed live: recommending Stellar Blade, the model correctly
+    # pulled "souls-like" from these Stellar Blade reviews, then rewrote it
+    # as "the 'Souls-like' gameplay they experienced in God of War" (a game
+    # named only via its playtime, with no genre/tag/review data of its own
+    # in the prompt) and separately invented "their reviews of God of War
+    # and NieR:Automata" outright — no such reviews exist anywhere in this
+    # pipeline. Two distinct fabrications from the same review_block, each
+    # now blocked by an explicit rule below rather than left to the model's
+    # judgment about what the labeled block does and doesn't say.
     review_block = ""
     if game_reviews:
         try:
@@ -172,13 +376,18 @@ def generate_explanation(
 Game to explain: {game_name}
 {chr(10).join(game_info)}{review_block}
 
-Task: Write 2-3 sentences explaining why this game is a good fit for this specific player based on CONCRETE OVERLAPS.
+Task: Write 2-4 sentences (a short paragraph) explaining why this game is a good fit for this specific player based on CONCRETE OVERLAPS. If "Story/premise" or review quotes give you enough real specifics to say more, a second short paragraph is fine — but always finish your last sentence; a strong short answer beats a good one cut off mid-thought.
 Rules:
 - If a "Most similar to this specific pick" line is present, that is the ONLY game you may name from the player's library — do not mention any other title, even one you know the player owns or likes. It's the actual, computed reason this title was picked.
-- Find SPECIFIC shared elements between the recommended game and the player's favorites (same genres, themes, developers, or gameplay modes)
+- Find SPECIFIC shared elements between the recommended game and the player's favorites (same genres, themes, or gameplay modes)
+- Do NOT claim the recommended game shares a developer with anything in the player's profile UNLESS a "Same developer" line explicitly states it above — you do not reliably know who developed any of these games from your own training, and guessing has produced false claims before (a real one: claiming a game shared a AAA studio's real games' developer that it was not actually made by)
+- If "Story/premise" is present, use it — setting, premise, tone are as real a basis for "this fits you" as genre tags are, and make the explanation about what the game actually is, not just its label
 - If "Player tags" is present, it's real player-voted descriptors (e.g. "Souls-like", "Roguelike", "Difficult") — use it to compare how this game actually plays or how hard it is, not just its genre bucket
 - ONLY reference games listed in the player profile — do not invent or mention any other titles
-- If review quotes support the match, reference what actual players experienced (not generic assumptions)
+- The player-profile games above are named with ONLY the playtime/rating shown, plus — for a "Most similar to this specific pick" entry only — a "shares genres/themes ..." fact when one is stated right after its name. That is the ENTIRE extent of what you know about any of them; do not add to it. Every OTHER genre/theme/tag/mechanic word anywhere in this prompt (including "souls-like" or any other Player tag, and anything in a review quote) describes {game_name} and {game_name} alone. Writing a sentence like "the [X] gameplay you enjoyed in [profile game]" is exactly the mistake to avoid unless [X] was stated about that exact profile game above
+- If a "Most similar to this specific pick" game has a "shares genres/themes ..." fact, that is the specific, real reason to cite — name the actual shared genre or theme word, not a vague "similar genres." If it has NO such fact, do not guess or invent its genre/theme from your own knowledge (a real, confirmed mistake: calling a game "role-playing genre" to justify a comparison when its real genres were Strategy/Adventure/Indie, nothing RPG about it) — ground the fit in {game_name}'s own Story/premise, Player tags, or reviews instead, or say plainly that the connection is more about overall feel than a specific shared trait
+- When TWO "Most similar to" games are both present, each one's "shares genres/themes ..." fact belongs to that game alone — do NOT merge them into one blended claim like "shares X, Y, Z with both of them." A real, confirmed mistake: two games were each stated to share different themes, and the model wrote a single sentence claiming both shared all of them, wrongly crediting one game with a theme that was really only the other's
+- "What players actually say about {game_name}" quotes are OTHER Steam reviewers' words about {game_name} ONLY — never the profile player's own words, and never about any other game. Do not say the player "reviewed", "wrote about", or "mentioned" any game, and do not attribute a quote's content to a different game named above
 - Do NOT make generic statements like "you enjoy RPGs" without showing HOW this game's RPG elements match their specific favorites
 - Be direct and specific — no filler phrases like "you might find" or "I think you'll enjoy"
 - If the game doesn't clearly match their profile, say so honestly rather than forcing a connection
@@ -192,9 +401,17 @@ Rules:
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},
             ],
-            options={"temperature": 0.7, "num_predict": 280},
+            # num_predict was 280 — enough for the original "2-3 sentences"
+            # target, too little once Story/premise and a computed "Same
+            # developer" fact gave the model real material for a second
+            # paragraph. Confirmed live: a real explanation for "Kaku
+            # Ancient Seal" was cut off mid-sentence ("In summary, Kaku
+            # Ancient Se"), not finished short — the token budget ran out,
+            # the model didn't choose to stop there.
+            options={"temperature": 0.7, "num_predict": 450},
         )
-        return response["message"]["content"].strip()
+        raw = response["message"]["content"].strip()
+        return _strip_cross_attributed_sentences(raw, game_name, named_games, game_overlap_terms)
     except Exception:
         return f"Based on your playtime patterns and favorites, {game_name} looks like a strong match for your taste."
 

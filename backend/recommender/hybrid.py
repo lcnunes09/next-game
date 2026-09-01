@@ -54,6 +54,17 @@ class RankingWeights:
 
 MIN_PLAYTIME_SEED = 30        # minutes — games with at least this much are seeds
 HIGH_RATING_THRESHOLD = 6     # personal_rating >= this means "liked it" even if not finished
+#: A cap on how many top-played games can seed the taste profile / "most
+#: similar to" comparisons. Confirmed live: at the old cap of 30, a player
+#: with 136 games above MIN_PLAYTIME_SEED had ENDER LILIES (36.6h) and
+#: ENDER MAGNOLIA (32h) — near-perfect genre/theme matches for a
+#: recommended Metroidvania — silently excluded from the seed pool by
+#: nothing but raw playtime rank, so a weaker match (Kena: Bridge of
+#: Spirits, missing the actual "Platform" genre marker) won by default.
+#: 300 is generous enough that only an exceptionally large library would
+#: ever hit it — TF-IDF/embedding similarity over a few hundred games is
+#: still fast for a single-user app.
+MAX_SEED_GAMES = 300
 
 
 def get_active_ranking_config(db: Session) -> RankingWeights:
@@ -127,6 +138,47 @@ def _wishlist_pseudo_games(user: User, db: Session, played_game_ids: set[int]) -
     ]
 
 
+def _feedback_signals(user: User, db: Session) -> dict:
+    """
+    Explicit like/dislike feedback -> genre preferences and developer
+    affinity — the learned ranker's liked_genre_overlap/disliked_genre_
+    overlap/liked_same_dev/disliked_same_dev features (features.py).
+
+    Confirmed live: this was computed only inside retrain_models and never
+    inside build_user_profile_dict, so at inference every candidate got
+    liked_genre_overlap = disliked_genre_overlap = liked_same_dev =
+    disliked_same_dev = 0.0 regardless of what the model had learned —
+    pressing like/dislike changed nothing about the next batch. Shared
+    here so training and inference use the exact same computation.
+    """
+    from models import RecommendationFeedback
+    from recommender.features import extract_feedback_genre_preferences
+
+    feedbacks = (
+        db.query(RecommendationFeedback)
+        .options(joinedload(RecommendationFeedback.game))
+        .filter(RecommendationFeedback.user_id == user.id, RecommendationFeedback.removed_at.is_(None))
+        .all()
+    )
+
+    feedback_games_data = []
+    liked_developers = set()
+    disliked_developers = set()
+    for fb in feedbacks:
+        if fb.game:
+            feedback_games_data.append({"genres": fb.game.genres or [], "feedback_type": fb.feedback_type})
+            if fb.feedback_type == "like" and fb.game.developer:
+                liked_developers.add(fb.game.developer)
+            elif fb.feedback_type == "dislike" and fb.game.developer:
+                disliked_developers.add(fb.game.developer)
+
+    return {
+        "feedback_genre_prefs": extract_feedback_genre_preferences(feedback_games_data),
+        "liked_developers": liked_developers,
+        "disliked_developers": disliked_developers,
+    }
+
+
 def _would_recommend_by_game(user: User, db: Session) -> dict[int, bool]:
     """game_id -> would_recommend, from the user's own written reviews —
     a distinct, explicit signal from personal_rating (a review can rate a
@@ -184,7 +236,14 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
             is_favorite=ug.is_favorite,
             personal_rating=ug.personal_rating,
             status=ug.status,
-            achievement_progress=ug.achievement_score or 0.0,
+            # UserGame.achievement_score is a 0-100 percentage (see
+            # library_rollup.recompute and compute_auto_status's own
+            # `== 100.0` check) — calculate_implicit_score's thresholds
+            # are documented as 0-1. Confirmed live: any game above 0.8%
+            # completion was getting the full "nearly completed" +2.0
+            # bonus every time, since 0.8 on a 0-100 scale is almost
+            # never NOT exceeded by real achievement progress.
+            achievement_progress=(ug.achievement_score or 0.0) / 100.0,
             would_recommend=would_recommend_by_game.get(ug.game_id),
         )
         taste_weight = blend_taste_signal(
@@ -254,7 +313,7 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
     questionnaire_responses = (
         user_profile_row.questionnaire_responses if user_profile_row else None
     )
-    
+
     return {
         "genre_prefs": genre_prefs,
         "theme_prefs": theme_prefs,
@@ -268,6 +327,7 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
         "themes_played": themes_played,
         "total_played_games": len(played_games),
         "total_playtime": total_playtime,
+        **_feedback_signals(user, db),
     }
 
 
@@ -289,17 +349,24 @@ def get_seed_game_ids(user: User, db: Session) -> list[int]:
             UserGame.hidden.is_(False),
         )
         .order_by(UserGame.playtime_minutes.desc())
-        .limit(30)
+        .limit(MAX_SEED_GAMES)
         .all()
     )
     seed_ids = {ug.game_id for ug in played_rows}
 
-    # Also pull in any highly-rated games not yet in the seed set
+    # Also pull in any highly-rated games not yet in the seed set — but
+    # only ones with real playtime behind the rating. Confirmed live: an
+    # unplayed backlog game rated highly (playtime==0) became a seed here
+    # with no playtime filter, and get_candidate_game_ids excludes every
+    # seed from candidates — rating a backlog game made it permanently
+    # unrecommendable instead of just informing taste, the opposite of
+    # what rating something is supposed to do.
     rated_rows = (
         db.query(UserGame)
         .filter(
             UserGame.user_id == user.id,
             UserGame.personal_rating >= HIGH_RATING_THRESHOLD,
+            UserGame.playtime_minutes > 0,
             UserGame.hidden.is_(False),
         )
         .all()
@@ -321,32 +388,29 @@ def get_seed_game_ids(user: User, db: Session) -> list[int]:
 
 def get_candidate_game_ids(user: User, db: Session, seed_ids: set[int]) -> set[int]:
     """
-    Games to consider recommending — unplayed backlog + paused/abandoned,
-    EXCEPT games already used as seeds (they're taste signals, not suggestions).
+    Games to consider recommending — unplayed backlog only (0 hours,
+    status="backlog"), EXCEPT games already used as seeds (they're taste
+    signals, not suggestions).
+
+    Paused/abandoned games are deliberately excluded, even though a player
+    might pick one back up: they almost always carry real playtime, and a
+    played game showing up as a "new to try" suggestion under My Library is
+    exactly the kind of confusion Continue Playing exists to avoid —
+    get_continue_playing_recommendations covers status in ("playing",
+    "paused") instead.
     """
     rows = (
         db.query(UserGame)
         .filter(
             UserGame.user_id == user.id,
             UserGame.playtime_minutes == 0,
+            UserGame.status == "backlog",
             UserGame.hidden.is_(False),
         )
         .all()
     )
-    candidate_ids = {ug.game_id for ug in rows}
-
-    # Paused/abandoned games CAN be re-surfaced as candidates,
-    # but only if they're NOT already in the seed set
-    paused = (
-        db.query(UserGame)
-        .filter(UserGame.user_id == user.id, UserGame.status.in_(["paused", "abandoned"]))
-        .all()
-    )
-    for ug in paused:
-        if ug.game_id not in seed_ids:
-            candidate_ids.add(ug.game_id)
-
-    return candidate_ids
+    excluded_ids = _excluded_feedback_game_ids(user, db)
+    return {ug.game_id for ug in rows if ug.game_id not in seed_ids and ug.game_id not in excluded_ids}
 
 
 def _dismissed_game_ids(user: User, db: Session) -> set[int]:
@@ -360,6 +424,31 @@ def _dismissed_game_ids(user: User, db: Session) -> set[int]:
         )
         .all()
     }
+
+
+def _disliked_game_ids(user: User, db: Session) -> set[int]:
+    return {
+        row[0]
+        for row in db.query(RecommendationFeedback.game_id)
+        .filter(
+            RecommendationFeedback.user_id == user.id,
+            RecommendationFeedback.feedback_type == "dislike",
+            RecommendationFeedback.removed_at.is_(None),
+        )
+        .all()
+    }
+
+
+def _excluded_feedback_game_ids(user: User, db: Session) -> set[int]:
+    """Dismissed OR disliked — neither should ever be recommended again.
+
+    Confirmed live: dismiss was filtered from discover/subscription
+    candidates but not the library backlog pool (so a dismissed game could
+    keep re-persisting into "My Library" recs), and dislike was filtered
+    from NOWHERE — the UI says "Disliked. We'll recommend less like this,"
+    but a disliked game could reappear in the very next batch unchanged.
+    """
+    return _dismissed_game_ids(user, db) | _disliked_game_ids(user, db)
 
 
 def _wishlisted_game_ids(user: User, db: Session) -> set[int]:
@@ -394,10 +483,10 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
     Games to consider for discover: not in the user's library, IGDB-enriched,
     capped to catalog size (top by igdb_rating).
     Filters out DLC (category != 0), adult content (Erotic theme), games with insufficient
-    metadata, games the user has dismissed, and games already on the discover wishlist.
+    metadata, games the user has dismissed or disliked, and games already on the discover wishlist.
     """
     settings = get_settings()
-    dismissed_ids = _dismissed_game_ids(user, db)
+    excluded_ids = _excluded_feedback_game_ids(user, db)
     wishlist_ids = _wishlisted_game_ids(user, db)
     owned_canonical_ids = _owned_canonical_igdb_ids(user, db)
 
@@ -420,12 +509,12 @@ def get_discover_candidate_game_ids(user: User, db: Session) -> set[int]:
         .all()
     )
 
-    # Filter out games with no genres (insufficient metadata), erotic content, dismissed, or wishlisted
+    # Filter out games with no genres (insufficient metadata), erotic content, dismissed/disliked, or wishlisted
     return {
         g.id for g in candidates
         if g.genres and len(g.genres) > 0  # Has genres
         and not (g.themes and "Erotic" in g.themes)  # Not erotic
-        and g.id not in dismissed_ids  # Not dismissed by user
+        and g.id not in excluded_ids  # Not dismissed or disliked by user
         and g.id not in wishlist_ids  # Already pinned on wishlist — shown there only
     }
 
@@ -464,7 +553,7 @@ def get_subscription_candidate_game_ids(user: User, db: Session) -> set[int]:
     if not conditions:
         return set()
 
-    dismissed_ids = _dismissed_game_ids(user, db)
+    excluded_ids = _excluded_feedback_game_ids(user, db)
     wishlist_ids = _wishlisted_game_ids(user, db)
     owned_canonical_ids = _owned_canonical_igdb_ids(user, db)
 
@@ -485,7 +574,7 @@ def get_subscription_candidate_game_ids(user: User, db: Session) -> set[int]:
         g.id for g in candidates
         if g.genres and len(g.genres) > 0
         and not (g.themes and "Erotic" in g.themes)
-        and g.id not in dismissed_ids
+        and g.id not in excluded_ids
         and g.id not in wishlist_ids
     }
 
@@ -497,11 +586,17 @@ def get_subscription_candidate_game_ids(user: User, db: Session) -> set[int]:
 
 
 def _candidate_feature_dict(game: Game) -> dict:
-    """Candidate-side inputs for the learned ranker's feature vector."""
+    """Candidate-side inputs for the learned ranker's feature vector.
+
+    developer was missing here — liked_same_dev/disliked_same_dev
+    (features.py) always compared against an empty string, pinning both
+    features to 0.0 at inference regardless of what the model learned.
+    """
     return {
         "genres": game.genres or [],
         "themes": game.themes or [],
         "game_modes": game.game_modes or [],
+        "developer": game.developer,
         "popularity_score": game.popularity_score or 0.0,
         "review_sentiment_score": game.review_sentiment_score or 0.0,
         "igdb_rating": game.igdb_rating or 0.0,
@@ -628,6 +723,109 @@ def blend_semantic_similarity(content_score: float, semantic_sim: Optional[float
     if semantic_sim is None:
         return content_score
     return 0.7 * content_score + 0.3 * semantic_sim
+
+
+def _theme_jaccard(a: Game, b: Game) -> float:
+    """
+    Fraction of the two games' COMBINED themes that are actually shared
+    (intersection / union) — confirmed live, three separate real cases,
+    that this cleanly separates a genuinely similar game from one that
+    only shares a couple of the most generic genre words:
+
+    - Grim Dawn (Action/Fantasy/Horror/Open world) vs Terraria (adds Sci-fi/
+      Survival/Sandbox): Jaccard 0.57, vs Stardew Valley (only Fantasy in
+      common, plus Business/Sandbox/Romance of its own): Jaccard 0.14 —
+      Terraria is clearly the better match, but the blended TF-IDF/semantic
+      score alone had them at 0.663 vs 0.66, an unusable margin.
+    - Dragon Age II (Action/Fantasy) vs Monster Hunter: World (exact same
+      two themes): Jaccard 1.0, vs Undertale (shares only Fantasy, adds
+      Horror/Comedy/Drama of its own): Jaccard 0.2 — yet the blended score
+      alone ranked Undertale ABOVE Monster Hunter (0.577 vs 0.539).
+    - Stellar Blade vs NieR:Automata (shares Action + Science fiction):
+      Jaccard 0.4, vs God of War (shares only Action, adds Historical):
+      Jaccard 0.25 — matches this session's own earlier, separately-
+      confirmed conclusion that NieR:Automata was the closer real match.
+
+    Genres aren't used here on purpose: the catalog's genre vocabulary is
+    small enough (RPG, Adventure, Indie, Action, ...) that most broadly-
+    similar games share most of it, so it barely discriminates — themes
+    (Horror, Historical, Romance, Business, Sandbox, ...) are the signal
+    that actually distinguishes "shallow tag overlap" from "genuinely
+    similar game."
+    """
+    a_themes = set(a.themes or [])
+    b_themes = set(b.themes or [])
+    union = a_themes | b_themes
+    if not union:
+        return 0.0
+    return len(a_themes & b_themes) / len(union)
+
+
+def most_similar_seed_games_blended(
+    db: Session,
+    candidate_game_id: int,
+    seed_game_ids: list[int],
+    top_n: int = 2,
+) -> list[tuple[int, float]]:
+    """
+    Which of the player's own games this one candidate is most like — same
+    purpose as content_model.most_similar_seed_games (grounding a "why
+    you'd like this" explanation in a specific reason), blended with
+    semantic embedding similarity for the same reason blend_semantic_
+    similarity exists: pure genre/theme keyword overlap can rank a shallow
+    tag match above a deeper thematic one that just doesn't happen to share
+    as many exact tag words.
+
+    Confirmed live: recommending "Stellar Blade" (Action; Sci-fi) against a
+    player's owned "God of War" (RPG/Hack and slash/Adventure; Fantasy) and
+    "NieR:Automata" (RPG/Hack and slash; Sci-fi, Fantasy, Drama) — TF-IDF
+    alone ranked God of War first purely because it matches one more raw
+    genre token (3/3 vs NieR's 2/3), even though NieR's theme match
+    ("Science fiction") and actual premise (androids reclaiming a
+    machine-dystopia on a ravaged Earth) are the far closer real
+    comparison. The embedding (now correctly including description text —
+    see the embed-game-description fix) captures that meaning-level
+    closeness TF-IDF's bag-of-words weighting can't.
+
+    Widens the TF-IDF candidate pool before blending (top_n * 3, min 6) so
+    a strong semantic match that would have ranked just outside pure-
+    TF-IDF's own top N still gets a chance to surface once blended in.
+    """
+    from recommender.content_model import most_similar_seed_games as _tfidf_most_similar
+
+    tfidf_pairs = _tfidf_most_similar(candidate_game_id, seed_game_ids, top_n=max(top_n * 3, 6))
+    if not tfidf_pairs:
+        return []
+
+    candidate = db.query(Game).filter(Game.id == candidate_game_id).first()
+    candidate_embedding = _candidate_embedding_for(candidate) if candidate else None
+    if candidate_embedding is None:
+        return tfidf_pairs[:top_n]
+
+    pool_ids = [gid for gid, _ in tfidf_pairs]
+    seeds_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(pool_ids)).all()}
+
+    blended = []
+    for game_id, tfidf_score in tfidf_pairs:
+        seed = seeds_by_id.get(game_id)
+        semantic_sim = None
+        if seed is not None:
+            seed_embedding = _candidate_embedding_for(seed)
+            if seed_embedding is not None:
+                semantic_sim = cosine_similarity_vectors(candidate_embedding, seed_embedding)
+        score = blend_semantic_similarity(tfidf_score, semantic_sim)
+        # See _theme_jaccard's own docstring for three separate real cases
+        # where this score alone put a shallow, generic-tag-only match
+        # (e.g. Stardew Valley, sharing only "Fantasy") within a point or
+        # two of a genuinely similar game (e.g. Terraria, sharing four
+        # themes including Horror) — nowhere near a usable margin. Themes
+        # discriminate far better than the blended score does on its own.
+        if seed is not None:
+            score = 0.6 * score + 0.4 * _theme_jaccard(candidate, seed)
+        blended.append((game_id, score))
+
+    blended.sort(key=lambda pair: pair[1], reverse=True)
+    return blended[:top_n]
 
 
 def _result_row(
@@ -936,11 +1134,11 @@ CONTINUE_PLAYING_MIN_STALENESS_DAYS = 14
 
 def get_continue_playing_recommendations(user: User, db: Session, n: int = 10) -> list[dict]:
     """
-    Resurfaces games the user is actively "playing" but has quietly stopped
-    touching — started, genuinely matches their taste, then let it sit.
-    Distinct from generate_recommendations, which only ever draws from
-    backlog/paused/abandoned and never looks back at what's already
-    mid-session.
+    Resurfaces games the user has started (status "playing" or "paused")
+    but has quietly stopped touching — started, genuinely matches their
+    taste, then let it sit. Distinct from generate_recommendations, which
+    only ever draws from unplayed backlog (0 hours) and never looks back
+    at what's already been started.
 
     Ranks by a blend of taste-fit (content similarity to the user's *other*
     seed games — the game is excluded from its own comparison set) and
@@ -948,21 +1146,21 @@ def get_continue_playing_recommendations(user: User, db: Session, n: int = 10) -
     more it's worth surfacing), so a stale game that barely matches the
     user's taste doesn't outrank one that's both stale and a strong fit.
     """
-    playing_rows = (
+    started_rows = (
         db.query(UserGame)
         .filter(
             UserGame.user_id == user.id,
-            UserGame.status == "playing",
+            UserGame.status.in_(["playing", "paused"]),
             UserGame.hidden.is_(False),
         )
         .all()
     )
-    if not playing_rows:
+    if not started_rows:
         return []
 
     now = datetime.now(timezone.utc)
     stale_rows = []
-    for ug in playing_rows:
+    for ug in started_rows:
         if not ug.last_played:
             continue  # no timestamp to judge staleness from — nothing to say
         last_played = ug.last_played
@@ -1079,7 +1277,13 @@ def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) 
 
 def save_recommendations(user: User, db: Session, recs: list[dict]):
     """Persist recommendations to DB, replacing previous ones."""
+    import uuid as _uuid
+
     db.query(Recommendation).filter(Recommendation.user_id == user.id).delete()
+    generated_at = datetime.now(timezone.utc)
+    # One id shared by every row from this call — see the column's own
+    # comment in models.py for why GET /recommendations needs it.
+    generation_batch_id = str(_uuid.uuid4())
     for rec in recs:
         r = Recommendation(
             user_id=user.id,
@@ -1094,7 +1298,8 @@ def save_recommendations(user: User, db: Session, recs: list[dict]):
             using_learned_ranker=rec.get("using_learned_ranker", False),
             diversity_badge=rec.get("diversity_badge"),
             diversity_score=rec.get("diversity_score"),
-            generated_at=datetime.now(timezone.utc),
+            generated_at=generated_at,
+            generation_batch_id=generation_batch_id,
         )
         db.add(r)
     db.commit()
@@ -1155,7 +1360,10 @@ def retrain_models(db: Session):
                     is_favorite=ug.is_favorite,
                     personal_rating=ug.personal_rating,
                     status=ug.status,
-                    achievement_progress=ug.achievement_score or 0.0,
+                    # 0-100 scale — see build_user_profile_dict's own call
+                    # for why this must be divided down to calculate_
+                    # implicit_score's documented 0-1 contract.
+                    achievement_progress=(ug.achievement_score or 0.0) / 100.0,
                     would_recommend=would_recommend_by_game.get(ug.game_id),
                 )
                 played_games_data.append({
@@ -1168,33 +1376,19 @@ def retrain_models(db: Session):
             genre_prefs = extract_user_genre_preferences(played_games_data + wishlist_games_data)
             theme_prefs = extract_user_theme_preferences(played_games_data + wishlist_games_data)
             
-            # Get feedback data (Phase 0A-v2)
+            # Get feedback data (Phase 0A-v2). feedback_lookup below needs
+            # every feedback type (including dismiss, for labeling); the
+            # genre/developer affinity signal is the same one build_user_
+            # profile_dict now computes at inference — shared via
+            # _feedback_signals so training and inference agree.
             from models import RecommendationFeedback
-            from recommender.features import extract_feedback_genre_preferences
-            
+
             feedbacks = db.query(RecommendationFeedback).options(
                 joinedload(RecommendationFeedback.game)
             ).filter(
                 RecommendationFeedback.user_id == user.id,
                 RecommendationFeedback.removed_at == None
             ).all()
-            
-            feedback_games_data = []
-            liked_developers = set()
-            disliked_developers = set()
-            
-            for fb in feedbacks:
-                if fb.game:
-                    feedback_games_data.append({
-                        "genres": fb.game.genres or [],
-                        "feedback_type": fb.feedback_type,
-                    })
-                    if fb.feedback_type == "like" and fb.game.developer:
-                        liked_developers.add(fb.game.developer)
-                    elif fb.feedback_type == "dislike" and fb.game.developer:
-                        disliked_developers.add(fb.game.developer)
-            
-            feedback_genre_prefs = extract_feedback_genre_preferences(feedback_games_data)
 
             user_profile_row = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
             questionnaire_responses = user_profile_row.questionnaire_responses if user_profile_row else None
@@ -1203,9 +1397,7 @@ def retrain_models(db: Session):
                 "genre_prefs": genre_prefs,
                 "theme_prefs": theme_prefs,
                 "questionnaire_responses": questionnaire_responses,
-                "feedback_genre_prefs": feedback_genre_prefs,
-                "liked_developers": liked_developers,
-                "disliked_developers": disliked_developers,
+                **_feedback_signals(user, db),
             }
             
             # Build training examples. Kept as (ug, features, label) rather
@@ -1221,11 +1413,19 @@ def retrain_models(db: Session):
                 game = ug.game
                 if not game:
                     continue
-                
-                # Skip games with no meaningful signal
-                if ug.playtime_minutes == 0 and game.id not in feedback_lookup:
+
+                feedback_type = feedback_lookup.get(game.id)
+
+                # Skip games with no meaningful taste signal. A "dismiss"
+                # (e.g. suppressing a duplicate/wrong edition) is deliberately
+                # excluded here too — confirmed live: a dismissed, 0-playtime
+                # game fell through to the playtime<60 branch below and
+                # became a negative training LABEL, contradicting this
+                # file's own documented rule (see extract_feedback_genre_
+                # preferences' docstring) that dismiss carries no taste signal.
+                if ug.playtime_minutes == 0 and feedback_type not in ("like", "dislike"):
                     continue
-                
+
                 candidate_dict = {
                     "genres": game.genres or [],
                     "themes": game.themes or [],
@@ -1250,9 +1450,7 @@ def retrain_models(db: Session):
                 #   - Minimal playtime (<60 min) and not favorite
                 #   - Abandoned/paused status
                 #   - Low rating (≤4)
-                
-                feedback_type = feedback_lookup.get(game.id)
-                
+
                 if feedback_type == "like":
                     label = 1
                 elif feedback_type == "dislike":
