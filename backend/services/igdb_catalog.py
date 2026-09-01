@@ -197,7 +197,7 @@ async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
     from api.igdb import igdb_query
 
     query = (
-        "fields id,name,summary,cover.url,artworks.url,genres.name,themes.name,game_modes.name,"
+        "fields id,name,summary,cover.url,artworks.url,artworks.width,artworks.height,genres.name,themes.name,game_modes.name,"
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
         "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent; "
@@ -246,7 +246,7 @@ async def fetch_new_releases_batch(offset: int, limit: int, now: Optional[dateti
     platform_ids = ",".join(str(p) for p in NEW_RELEASE_PLATFORM_IDS)
 
     query = (
-        "fields id,name,summary,cover.url,artworks.url,genres.name,themes.name,game_modes.name,"
+        "fields id,name,summary,cover.url,artworks.url,artworks.width,artworks.height,genres.name,themes.name,game_modes.name,"
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
         "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent; "
@@ -514,7 +514,7 @@ async def _fetch_master_batch(offset: int, limit: int) -> list[dict]:
     from api.igdb import igdb_query
     
     query = (
-        "fields id,name,summary,cover.url,artworks.url,genres.name,themes.name,game_modes.name,"
+        "fields id,name,summary,cover.url,artworks.url,artworks.width,artworks.height,genres.name,themes.name,game_modes.name,"
         "platforms.name,player_perspectives.name,involved_companies.company.name,"
         "involved_companies.developer,involved_companies.publisher,"
         "rating,rating_count,aggregated_rating,first_release_date,"

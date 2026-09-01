@@ -107,7 +107,7 @@ async def find_igdb_id_by_steam(
 #: as search candidates — so the three stay in sync instead of drifting.
 _GAME_DETAIL_FIELDS = """
   id, name, summary, cover.url,
-  artworks.url,
+  artworks.url, artworks.width, artworks.height,
   genres.name,
   themes.name,
   game_modes.name,
