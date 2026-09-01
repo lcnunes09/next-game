@@ -715,6 +715,7 @@ def _predict_learned_scores(
     user_profile_dict: dict,
     ranker_model,
     feature_names,
+    scaler=None,
 ) -> dict[int, float]:
     """Learned-ranker score per game id. Empty dict when no model is loaded."""
     if ranker_model is None:
@@ -726,7 +727,7 @@ def _predict_learned_scores(
         }
         for game in games
     ]
-    learned_results = predict_scores(ranker_model, feature_names, candidates_for_ranking)
+    learned_results = predict_scores(ranker_model, feature_names, candidates_for_ranking, scaler=scaler)
     return {r["game_id"]: r["learned_score"] for r in learned_results}
 
 
@@ -1280,7 +1281,7 @@ def _generate_ranked_recommendations(
 
     content_scores = {gid: score for gid, score in content_results}
 
-    ranker_model, feature_names, _ = load_ranker_model(str(RANKER_MODEL_PATH))
+    ranker_model, feature_names, _, ranker_scaler = load_ranker_model(str(RANKER_MODEL_PATH))
     user_profile_dict = build_user_profile_dict(user, db)
     user_taste_embedding = user_profile_dict.get("taste_embedding")
 
@@ -1288,7 +1289,7 @@ def _generate_ranked_recommendations(
     games_by_id = {game.id: game for game in candidate_games}
 
     learned_scores = _predict_learned_scores(
-        candidate_games, user_profile_dict, ranker_model, feature_names
+        candidate_games, user_profile_dict, ranker_model, feature_names, scaler=ranker_scaler
     )
     # A model file existing isn't enough — see _ranker_is_discriminating's
     # own docstring. Evaluated over this request's actual candidate pool.
@@ -1582,12 +1583,12 @@ def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) 
         else:
             content_scores[gid] = round((game.igdb_rating or 50) / 100, 4)
 
-    ranker_model, feature_names, _ = load_ranker_model(str(RANKER_MODEL_PATH))
+    ranker_model, feature_names, _, ranker_scaler = load_ranker_model(str(RANKER_MODEL_PATH))
     user_profile_dict = build_user_profile_dict(user, db)
 
     candidate_games = [games_by_id[gid] for gid in game_ids if gid in games_by_id]
     learned_scores = _predict_learned_scores(
-        candidate_games, user_profile_dict, ranker_model, feature_names
+        candidate_games, user_profile_dict, ranker_model, feature_names, scaler=ranker_scaler
     )
     using_learned_ranker = ranker_model is not None and _ranker_is_discriminating(
         list(learned_scores.values())
@@ -1738,6 +1739,87 @@ def save_recommendations(user: User, db: Session, recs: list[dict]):
     db.commit()
 
 
+#: Below this many training examples, an 80/20 held-out split's test set is
+#: too small to mean anything statistically — skip the gate and trust the
+#: model, same "insufficient evidence, don't block" spirit as
+#: RANKER_MIN_DISCRIMINATION_POOL above.
+EVAL_GATE_MIN_SAMPLES = 10
+EVAL_GATE_TEST_RATIO = 0.2
+
+
+def _passes_eval_gate(training_examples: list[dict]) -> tuple[bool, dict]:
+    """
+    A freshly trained ranker must beat a trivial genre_match-only baseline
+    (the closest thing to "content similarity" already present in this
+    feature vector — there's no separate TF-IDF content_score feature at
+    training time) on held-out nDCG@10 before it's trusted enough to
+    persist — otherwise a worse-than-baseline model could silently start
+    ranking every user's recommendations.
+
+    A random 80/20 split, not validation.py's temporal_split: UserGame has
+    no reliable per-example timestamp (a disliked, zero-playtime backlog
+    game has no last_played at all), so a "temporal" split would silently
+    order a meaningful fraction of examples on missing data instead of real
+    time. The split uses a fixed seed so the same training data produces
+    the same pass/fail on every retrain, not a flaky one.
+
+    This candidate model is trained ONLY on the 80% split and used solely
+    to decide pass/fail — the model retrain_models actually persists is
+    trained on the FULL dataset separately, so a scarce label budget isn't
+    permanently shrunk by 20% just to run this check.
+
+    Returns (passed, details) for logging. passed is always True when
+    there isn't enough data for a meaningful held-out split, or when the
+    split itself is degenerate (e.g. the train half ends up single-class).
+    """
+    import random
+
+    from recommender.logistic_ranker import train_logistic_ranker, predict_scores
+    from recommender.validation import calculate_ndcg
+
+    if len(training_examples) < EVAL_GATE_MIN_SAMPLES:
+        return True, {"skipped": "insufficient_data", "n_samples": len(training_examples)}
+
+    shuffled = training_examples[:]
+    random.Random(42).shuffle(shuffled)
+    split_idx = int(len(shuffled) * (1 - EVAL_GATE_TEST_RATIO))
+    train_split, test_split = shuffled[:split_idx], shuffled[split_idx:]
+
+    # A single-class TEST split makes nDCG@10 trivially 1.0 for any
+    # predictor regardless of ranking order (every position is equally
+    # "relevant"), which would make the comparison meaningless — not just
+    # the train split's class balance matters here.
+    if (
+        not test_split
+        or len({ex["label"] for ex in train_split}) < 2
+        or len({ex["label"] for ex in test_split}) < 2
+    ):
+        return True, {"skipped": "degenerate_split", "n_train": len(train_split), "n_test": len(test_split)}
+
+    candidate_model, feature_names, _, candidate_scaler = train_logistic_ranker(train_split)
+    if candidate_model is None:
+        return True, {"skipped": "candidate_failed_to_train", "n_train": len(train_split)}
+
+    y_true = [ex["label"] for ex in test_split]
+    candidate_preds = predict_scores(
+        candidate_model, feature_names,
+        [{"game_id": i, "features": ex["features"]} for i, ex in enumerate(test_split)],
+        scaler=candidate_scaler,
+    )
+    candidate_scores = [r["learned_score"] for r in candidate_preds]
+    baseline_scores = [ex["features"].get("genre_match", 0.0) for ex in test_split]
+
+    candidate_ndcg = calculate_ndcg(y_true, candidate_scores, k=10)
+    baseline_ndcg = calculate_ndcg(y_true, baseline_scores, k=10)
+
+    return bool(candidate_ndcg >= baseline_ndcg), {
+        "candidate_ndcg_10": candidate_ndcg,
+        "baseline_ndcg_10": baseline_ndcg,
+        "n_train": len(train_split),
+        "n_test": len(test_split),
+    }
+
+
 def retrain_models(db: Session):
     """Retrain content model, learned ranker, and ALS (if enough data) from current DB state."""
     from sqlalchemy import select
@@ -1771,6 +1853,11 @@ def retrain_models(db: Session):
         try:
             # Build user profile
             played_games_data = []
+            # Parallel to played_games_data (same index i) — lets the
+            # labeling loop below exclude a game's own contribution to
+            # genre_prefs/theme_prefs before using them as that game's own
+            # training features (see the leave-one-out comment below).
+            played_games_game_ids: list[int] = []
             played_game_ids: set[int] = set()
             user_games = db.query(UserGame).filter(UserGame.user_id == user.id).all()
             would_recommend_by_game = _would_recommend_by_game(user, db)
@@ -1805,6 +1892,7 @@ def retrain_models(db: Session):
                     "themes": game.themes or [],
                     "implicit_score": implicit_score,
                 })
+                played_games_game_ids.append(ug.game_id)
 
             wishlist_games_data = _wishlist_pseudo_games(user, db, played_game_ids)
             genre_prefs = extract_user_genre_preferences(played_games_data + wishlist_games_data)
@@ -1870,8 +1958,28 @@ def retrain_models(db: Session):
                     "igdb_rating": game.igdb_rating or 0.0,
                     "hltb_main": game.hltb_main or 0.0,
                 }
-                
-                features = build_feature_vector(user_profile_dict, candidate_dict)
+
+                # Leave-one-out: a game with playtime >= 30 also fed
+                # played_games_data above, so the GLOBAL genre_prefs/
+                # theme_prefs already contain this exact game's own
+                # genres/themes — using them unmodified as this example's
+                # own features means the label leaks into its own input.
+                # Recompute excluding just this game's contribution; a game
+                # that never reached played_games_data (playtime < 30) never
+                # leaked anything, so the global prefs are already correct
+                # for it and recomputing would be a no-op — skip the work.
+                if ug.game_id in played_game_ids:
+                    loo_played_games_data = [
+                        d for d, gid in zip(played_games_data, played_games_game_ids)
+                        if gid != ug.game_id
+                    ]
+                    example_genre_prefs = extract_user_genre_preferences(loo_played_games_data + wishlist_games_data)
+                    example_theme_prefs = extract_user_theme_preferences(loo_played_games_data + wishlist_games_data)
+                    example_profile_dict = {**user_profile_dict, "genre_prefs": example_genre_prefs, "theme_prefs": example_theme_prefs}
+                else:
+                    example_profile_dict = user_profile_dict
+
+                features = build_feature_vector(example_profile_dict, candidate_dict)
                 
                 # Labeling strategy (Phase 0A-v2: includes explicit feedback):
                 # Positive (1): 
@@ -1939,12 +2047,23 @@ def retrain_models(db: Session):
             training_examples = [{"features": f, "label": l} for _, f, l in labeled_games]
 
             if len(training_examples) >= 4:
-                model, feature_names, metrics = train_logistic_ranker(training_examples)
+                model, feature_names, metrics, scaler = train_logistic_ranker(training_examples)
                 if model:
-                    # Use generic model name for single-user app
-                    save_ranker_model(model, feature_names, metrics, str(RANKER_MODEL_PATH))
-                    logger.info("Learned ranker trained for user %s: %d examples, %s", 
-                               user.id, len(training_examples), metrics)
+                    passed, gate_details = _passes_eval_gate(training_examples)
+                    if passed:
+                        # Use generic model name for single-user app
+                        save_ranker_model(model, feature_names, metrics, str(RANKER_MODEL_PATH), scaler=scaler)
+                        logger.info(
+                            "Learned ranker trained for user %s: %d examples, %s, eval_gate=%s",
+                            user.id, len(training_examples), metrics, gate_details,
+                        )
+                    else:
+                        logger.warning(
+                            "Learned ranker trained for user %s but FAILED the eval gate "
+                            "(candidate nDCG@10 below the genre_match baseline on held-out "
+                            "data) — keeping the previous model on disk instead. eval_gate=%s",
+                            user.id, gate_details,
+                        )
                 else:
                     logger.warning("Learned ranker training failed for user %s", user.id)
             else:
