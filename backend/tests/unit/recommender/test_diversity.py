@@ -6,6 +6,7 @@ import numpy as np
 from recommender.diversity import (
     jaccard_similarity,
     compute_genre_similarity,
+    compute_content_redundancy_similarity,
     mmr_rerank,
     cosine_similarity_vectors,
 )
@@ -53,6 +54,41 @@ class TestComputeGenreSimilarity:
         # Should handle None gracefully (treated as empty)
         assert compute_genre_similarity(None, None) == 0.0
         assert compute_genre_similarity(["Action"], None) == 0.0
+
+
+class TestComputeContentRedundancySimilarity:
+    def test_identical_across_all_facets_is_one(self):
+        sim = compute_content_redundancy_similarity(
+            ["Action"], ["Fantasy"], ["Souls-like"],
+            ["Action"], ["Fantasy"], ["Souls-like"],
+        )
+        assert sim == pytest.approx(1.0)
+
+    def test_disjoint_across_all_facets_is_zero(self):
+        sim = compute_content_redundancy_similarity(
+            ["Action"], ["Fantasy"], ["Souls-like"],
+            ["Puzzle"], ["Comedy"], ["Casual"],
+        )
+        assert sim == 0.0
+
+    def test_shared_theme_alone_contributes_only_its_own_weight(self):
+        sim = compute_content_redundancy_similarity(
+            ["Action"], ["Fantasy"], [],
+            ["Puzzle"], ["Fantasy"], [],
+        )
+        assert sim == pytest.approx(0.3)  # theme_weight default
+
+    def test_missing_facets_on_both_sides_contribute_zero_not_an_error(self):
+        sim = compute_content_redundancy_similarity([], [], [], [], [], [])
+        assert sim == 0.0
+
+    def test_weights_are_configurable(self):
+        sim = compute_content_redundancy_similarity(
+            [], ["Fantasy"], [],
+            [], ["Fantasy"], [],
+            genre_weight=0.5, theme_weight=0.9, tag_weight=0.1,
+        )
+        assert sim == pytest.approx(0.9)
 
 
 class TestMMRRerank:
@@ -158,6 +194,66 @@ class TestMMRRerank:
         result = mmr_rerank(candidates, lambda_param=-0.5, top_k=2)
         assert result[0]["name"] == "A"  # Still highest score first
         assert result[1]["name"] == "B"
+
+    def test_omitting_theme_and_tags_keys_matches_genre_only_behavior_exactly(self):
+        """Backward compatibility: every call site that doesn't opt in
+        (the default) must get byte-identical results to genre-only Jaccard."""
+        candidates = [
+            {"score": 0.9, "genres": ["Action"], "themes": ["Horror"], "name": "A"},
+            {"score": 0.8, "genres": ["Action"], "themes": ["Comedy"], "name": "B"},
+            {"score": 0.7, "genres": ["Puzzle"], "themes": ["Horror"], "name": "C"},
+        ]
+        without_keys = mmr_rerank(candidates, lambda_param=0.0, top_k=3)
+        assert [r["name"] for r in without_keys] == ["A", "C", "B"]  # Same as test_pure_diversity_lambda_0's genre-only logic
+
+    def test_theme_and_tags_keys_change_the_redundancy_signal(self):
+        """With theme_key/tags_key opted in, two same-genre-but-different-
+        theme candidates are no longer maximally redundant with each
+        other — the richer signal can favor a different pick than
+        genre-only Jaccard would."""
+        candidates = [
+            {"score": 0.9, "genres": ["Action"], "themes": ["Horror"], "name": "A"},
+            {"score": 0.85, "genres": ["Action"], "themes": ["Comedy"], "name": "B"},  # Same genre, different theme
+            {"score": 0.7, "genres": ["Action"], "themes": ["Horror"], "name": "C"},  # Same genre AND theme as A
+        ]
+        result = mmr_rerank(candidates, lambda_param=0.3, top_k=3, theme_key="themes", tags_key="steam_tags")
+        # C is maximally redundant with A on both facets; B shares only genre.
+        # A picked first (highest score); B should rank above C for slot 2.
+        assert result[0]["name"] == "A"
+        assert result[1]["name"] == "B"
+
+    def test_genre_cap_ratio_none_applies_no_cap(self):
+        candidates = [
+            {"score": 0.9, "genres": ["Action"], "name": "A"},
+            {"score": 0.8, "genres": ["Action"], "name": "B"},
+            {"score": 0.7, "genres": ["Action"], "name": "C"},
+        ]
+        result = mmr_rerank(candidates, lambda_param=1.0, top_k=3, genre_cap_ratio=None)
+        assert [r["name"] for r in result] == ["A", "B", "C"]
+
+    def test_genre_cap_ratio_discourages_exceeding_the_cap(self):
+        """5 candidates, 4 Action + 1 Puzzle, deliberately near-tied so the
+        cap's small penalty (not a large relevance gap) is what decides
+        the 3rd pick. λ=1.0 isolates the cap's effect from the similarity
+        term entirely — only relevance and the cap penalty apply."""
+        candidates = [
+            {"score": 0.900, "genres": ["Action"], "name": "A"},
+            {"score": 0.895, "genres": ["Action"], "name": "B"},
+            {"score": 0.890, "genres": ["Action"], "name": "C"},
+            {"score": 0.885, "genres": ["Puzzle"], "name": "D"},
+            {"score": 0.100, "genres": ["Action"], "name": "F"},  # Low-score filler so D isn't pinned to the normalized floor.
+        ]
+        # Without a cap: A, B picked (highest, 2nd-highest); C (0.9875
+        # normalized) edges out D (0.98125) for 3rd by a hair.
+        uncapped = mmr_rerank(candidates, lambda_param=1.0, top_k=3, genre_cap_ratio=None)
+        assert [r["name"] for r in uncapped] == ["A", "B", "C"]
+
+        # With a cap (top_k=4, ratio=0.25 → cap=1.0): by the 3rd pick,
+        # Action already has 2 selected (A, B) — over the cap by 1 — so
+        # every remaining Action candidate eats a 0.05 penalty, enough to
+        # flip the tiny C-vs-D gap in D's favor.
+        capped = mmr_rerank(candidates, lambda_param=1.0, top_k=4, genre_cap_ratio=0.25)
+        assert [r["name"] for r in capped[:3]] == ["A", "B", "D"]
 
 
 class TestCosineSimilarityVectors:

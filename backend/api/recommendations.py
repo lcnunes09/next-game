@@ -164,6 +164,8 @@ def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id
             "als_score": rec.als_score,
             "content_score": rec.content_score,
             "learned_score": rec.learned_score,
+            "novelty_score": rec.novelty_score,
+            "quality_prior_score": rec.quality_prior_score,
             "using_learned_ranker": rec.using_learned_ranker,
             "diversity_badge": rec.diversity_badge,
             "diversity_score": rec.diversity_score,
