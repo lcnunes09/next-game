@@ -63,7 +63,13 @@ _CROSS_ATTRIBUTION_TERMS = (
 #: today, so in practice ANY rating-shaped claim gets dropped; the check
 #: still degrades correctly if a rating fact is ever added later.
 _RATING_CLAIM_PATTERN = re.compile(r"\b(\d{1,3}(?:\.\d+)?)\s*(?:/\s*100|%)")
-_HOURS_CLAIM_PATTERN = re.compile(r"\b(\d{1,4}(?:\.\d+)?)\s*\+?\s*h(?:ou)?rs?\b", re.IGNORECASE)
+# Requires a literal "r" after "h" ("hr", "hrs", "hour", "hours") — confirmed
+# live this missed the bare "200h" shorthand entirely, which is exactly the
+# shape every prompt in this file that states hours actually uses (e.g.
+# generate_continue_playing_nudge's "They've played {hours}h total"), and
+# therefore the shape the model most often echoes back. The optional "r"
+# group now covers "h" alone too.
+_HOURS_CLAIM_PATTERN = re.compile(r"\b(\d{1,4}(?:\.\d+)?)\s*\+?\s*h(?:(?:ou)?rs?)?\b", re.IGNORECASE)
 RATING_CLAIM_TOLERANCE = 2.0  # +/- on the 0-100 scale
 HOURS_CLAIM_TOLERANCE_RATIO = 0.2  # +/- 20%...
 HOURS_CLAIM_TOLERANCE_FLOOR = 2.0  # ...or +/- 2h, whichever is larger (HLTB is a range, not a point)

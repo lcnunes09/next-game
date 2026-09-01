@@ -264,6 +264,34 @@ class TestNumericClaimGrounding:
         assert result == text
         assert stats == {"sentences_total": 1, "sentences_dropped": 0, "drop_reasons": []}
 
+    def test_bare_hour_shorthand_is_recognized(self) -> None:
+        """Confirmed live: the pattern required a literal "r" after "h"
+        ("hr"/"hrs"/"hour"/"hours") and missed bare "200h" entirely — the
+        exact shorthand this file's own prompts use to state hours (e.g.
+        generate_continue_playing_nudge's "They've played {hours}h
+        total"), and therefore the shape a model most often echoes back.
+        A claim in this shape must still be checked, not silently ignored."""
+        text = "You've already put in 400h on this one. It's still a great pick."
+        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours={45})
+        assert "400h" not in result
+        assert "great pick" in result
+        assert stats == {"sentences_total": 2, "sentences_dropped": 1, "drop_reasons": ["unverified_number"]}
+
+    def test_bare_hour_shorthand_within_tolerance_is_kept(self) -> None:
+        text = "You've put in 45h on this one already."
+        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours={45})
+        assert result == text
+        assert stats["sentences_dropped"] == 0
+
+    def test_bare_h_does_not_false_positive_on_an_unrelated_word(self) -> None:
+        """The fix for bare "200h" must not start matching "200 heroes" or
+        similar — the pattern still requires a real word boundary right
+        after the "h" (or after "r"/"rs"/"our"/"ours"), not just any "h"."""
+        text = "There are 200 heroes to unlock in this one."
+        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours=set())
+        assert result == text
+        assert stats["sentences_dropped"] == 0
+
     def test_hours_claim_within_tolerance_is_kept(self) -> None:
         """+/-20% or +/-2h, whichever is larger — HLTB is a range, not a
         point estimate, so a close-enough figure isn't a fabrication."""
