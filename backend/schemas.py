@@ -145,6 +145,9 @@ class RecommendationRead(BaseModel):
     strength_factors: Optional[dict[str, str]] = None  # Human-readable factor breakdown
     explanation_text: Optional[str] = None
     generated_at: datetime
+    # RecommendationDelivered.id for this row's delivery — the frontend reports
+    # view/interaction tracking events against this, not game_id.
+    delivered_id: Optional[int] = None
     # Which of the user's linked platforms this game is owned on (e.g. ["steam", "xbox"]).
     platforms: list[str] = []
     # Which subscriptions ALSO grant access (e.g. ["gamepass_console"]) — informational,
@@ -177,6 +180,10 @@ class DiscoverItemRead(BaseModel):
     # Wishlist rows only: which platform the user intends to play this on
     # once they get it. Always null for a plain (not-yet-wishlisted) discover row.
     intended_platform: Optional[str] = None
+    # RecommendationDelivered.id for this row's delivery — the frontend reports
+    # view/interaction tracking events against this, not game_id. Null for
+    # wishlist rows, which aren't a scored delivery.
+    delivered_id: Optional[int] = None
     game: Optional[GameRead] = None
 
 

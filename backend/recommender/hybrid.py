@@ -17,7 +17,7 @@ from config import get_settings
 from models import (
     User, UserGame, Game, Recommendation, RankingConfig, UserProfile,
     RecommendationFeedback, UserWishlist, SubscriptionCatalogEntry,
-    RecommendationDelivered, UserReview,
+    RecommendationDelivered, RecommendationViewed, RecommendationInteracted, UserReview,
 )
 from recommender.content_model import (
     load_content_model,
@@ -1107,6 +1107,10 @@ def _result_row(
 _ROTATION_LOOKBACK_BATCHES = 5
 _ROTATION_PENALTY_PER_REPEAT = 0.03
 _ROTATION_PENALTY_CAP = 0.12
+# Steeper penalty for a game delivered repeatedly with confirmed ZERO views —
+# not just unliked (the baseline case above), genuinely scrolled past unread.
+_ROTATION_PENALTY_PER_REPEAT_UNVIEWED = 0.05
+_ROTATION_PENALTY_CAP_UNVIEWED = 0.18
 
 
 def _repeat_delivery_penalties(user_id: int, db: Session) -> dict[int, float]:
@@ -1118,6 +1122,14 @@ def _repeat_delivery_penalties(user_id: int, db: Session) -> dict[int, float]:
     than literal randomness undermining trust in the ranking. A like clears
     the penalty outright: repetition is only a problem when a game keeps
     being shown and ignored, not when it's genuinely core to the user's taste.
+
+    Viewed/interacted-aware: a real click or wishlist-save is as strong a
+    "keep showing me this" signal as a like, so it clears the penalty the
+    same way. A confirmed viewport view without further action keeps the
+    baseline penalty (it was at least looked at). A game delivered
+    repeatedly with confirmed ZERO views gets a steeper penalty — being
+    scrolled past unread every time is a stronger "stop showing this" signal
+    than delivery count alone.
     """
     # Grouped rather than SELECT DISTINCT + ORDER BY delivered_at — Postgres
     # rejects that combination when the order column isn't in the select
@@ -1151,6 +1163,33 @@ def _repeat_delivery_penalties(user_id: int, db: Session) -> dict[int, float]:
         )
     }
 
+    delivered_rows = (
+        db.query(RecommendationDelivered.id, RecommendationDelivered.game_id)
+        .filter(
+            RecommendationDelivered.user_id == user_id,
+            RecommendationDelivered.recommendation_batch_id.in_(recent_batch_ids),
+        )
+        .all()
+    )
+    game_id_by_delivered_id = {row[0]: row[1] for row in delivered_rows}
+    delivered_ids = list(game_id_by_delivered_id)
+
+    viewed_game_ids: set[int] = set()
+    interacted_game_ids: set[int] = set()
+    if delivered_ids:
+        viewed_game_ids = {
+            game_id_by_delivered_id[row[0]]
+            for row in db.query(RecommendationViewed.delivered_id)
+            .filter(RecommendationViewed.delivered_id.in_(delivered_ids))
+            .all()
+        }
+        interacted_game_ids = {
+            game_id_by_delivered_id[row[0]]
+            for row in db.query(RecommendationInteracted.delivered_id)
+            .filter(RecommendationInteracted.delivered_id.in_(delivered_ids))
+            .all()
+        }
+
     penalties: dict[int, float] = {}
     for game_id, delivery_count in (
         db.query(RecommendationDelivered.game_id, func.count(RecommendationDelivered.id))
@@ -1161,11 +1200,16 @@ def _repeat_delivery_penalties(user_id: int, db: Session) -> dict[int, float]:
         .group_by(RecommendationDelivered.game_id)
         .all()
     ):
-        if game_id in liked_game_ids or delivery_count <= 1:
+        if game_id in liked_game_ids or game_id in interacted_game_ids or delivery_count <= 1:
             continue
-        penalties[game_id] = min(
-            _ROTATION_PENALTY_PER_REPEAT * (delivery_count - 1), _ROTATION_PENALTY_CAP
-        )
+        if game_id in viewed_game_ids:
+            penalties[game_id] = min(
+                _ROTATION_PENALTY_PER_REPEAT * (delivery_count - 1), _ROTATION_PENALTY_CAP
+            )
+        else:
+            penalties[game_id] = min(
+                _ROTATION_PENALTY_PER_REPEAT_UNVIEWED * (delivery_count - 1), _ROTATION_PENALTY_CAP_UNVIEWED
+            )
     return penalties
 
 

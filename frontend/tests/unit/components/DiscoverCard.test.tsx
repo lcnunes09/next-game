@@ -30,6 +30,12 @@ const mockSetWishlistPlatform = vi.fn()
 const mockGetDiscoverExplanation = vi.fn()
 const mockGiveFeedback = vi.fn()
 const mockRemoveFeedback = vi.fn()
+const mockLogRecommendationInteracted = vi.fn()
+
+vi.mock("@/lib/tracking", () => ({
+  useViewportTracking: () => ({ elementRef: { current: null }, hasBeenViewed: false }),
+  logRecommendationInteracted: (...args: unknown[]) => mockLogRecommendationInteracted(...args),
+}))
 
 vi.mock("@/lib/api", () => ({
   addToWishlist: (...args: unknown[]) => mockAddToWishlist(...args),
@@ -932,6 +938,57 @@ describe("DiscoverCard", () => {
     it("does not show 'Basic' badge when using_learned_ranker is true", () => {
       render(<DiscoverCard item={mockItemWithLearnedRanker} />)
       expect(screen.queryByText("Basic")).not.toBeInTheDocument()
+    })
+  })
+
+  describe("Interaction Tracking", () => {
+    it("logs a click interaction when More Details is clicked, given a delivered_id", async () => {
+      render(<DiscoverCard item={{ ...mockItem, delivered_id: 42 }} />)
+
+      const moreDetailsButtons = screen.getAllByRole("button", { name: /more details/i })
+      await user.click(moreDetailsButtons[0])
+
+      expect(mockLogRecommendationInteracted).toHaveBeenCalledWith(42, "click")
+    })
+
+    it("does not log a click interaction without a delivered_id", async () => {
+      render(<DiscoverCard item={{ ...mockItem, delivered_id: null }} />)
+
+      const moreDetailsButtons = screen.getAllByRole("button", { name: /more details/i })
+      await user.click(moreDetailsButtons[0])
+
+      expect(mockLogRecommendationInteracted).not.toHaveBeenCalled()
+    })
+
+    it("logs a save interaction when the footer wishlist button adds the game", async () => {
+      render(<DiscoverCard item={{ ...mockItem, delivered_id: 42 }} isInWishlist={false} />)
+
+      const wishlistBtn = screen.getByRole("button", { name: "Wishlist" })
+      await user.click(wishlistBtn)
+
+      await waitFor(() => {
+        expect(mockAddToWishlist).toHaveBeenCalledWith(10)
+      })
+      expect(mockLogRecommendationInteracted).toHaveBeenCalledWith(42, "save")
+    })
+
+    it("logs a save interaction when the header heart adds the game to the wishlist", async () => {
+      const onWishlistChange = vi.fn()
+      render(
+        <DiscoverCard
+          item={{ ...mockItem, delivered_id: 42 }}
+          isInWishlist={false}
+          onWishlistChange={onWishlistChange}
+        />
+      )
+
+      const headerHeart = screen.getByRole("button", { name: "Add to wishlist" })
+      await user.click(headerHeart)
+
+      await waitFor(() => {
+        expect(mockAddToWishlist).toHaveBeenCalledWith(10)
+      })
+      expect(mockLogRecommendationInteracted).toHaveBeenCalledWith(42, "save")
     })
   })
 

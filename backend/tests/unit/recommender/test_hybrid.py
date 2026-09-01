@@ -32,6 +32,8 @@ from recommender.hybrid import (
     most_similar_seed_games_blended,
     _theme_jaccard,
     _repeat_delivery_penalties,
+    _ROTATION_PENALTY_PER_REPEAT_UNVIEWED,
+    _ROTATION_PENALTY_CAP_UNVIEWED,
     _wishlist_pseudo_games,
     _would_recommend_by_game,
     _ranker_is_discriminating,
@@ -1133,23 +1135,53 @@ class TestRepeatDeliveryPenalties:
         make_recommendation_delivered(db, user, game)
         assert _repeat_delivery_penalties(user.id, db) == {}
 
-    def test_repeated_delivery_across_batches_gets_penalized(self, db: Session):
+    def test_repeated_delivery_with_no_view_data_gets_the_steeper_unviewed_penalty(self, db: Session):
+        """No RecommendationViewed/Interacted rows at all — confirmed zero
+        views, not just "no data yet" — the steepest of the two tiers."""
         user = make_user(db)
         game = make_game(db, steam_appid=1)
         for _ in range(3):
             make_recommendation_delivered(db, user, game)
 
         penalties = _repeat_delivery_penalties(user.id, db)
-        assert penalties[game.id] == pytest.approx(_ROTATION_PENALTY_PER_REPEAT * 2)
+        assert penalties[game.id] == pytest.approx(_ROTATION_PENALTY_PER_REPEAT_UNVIEWED * 2)
 
-    def test_penalty_is_capped(self, db: Session):
+    def test_unviewed_penalty_is_capped(self, db: Session):
         user = make_user(db)
         game = make_game(db, steam_appid=1)
         for _ in range(50):
             make_recommendation_delivered(db, user, game)
 
         penalties = _repeat_delivery_penalties(user.id, db)
-        assert penalties[game.id] == _ROTATION_PENALTY_CAP
+        assert penalties[game.id] == _ROTATION_PENALTY_CAP_UNVIEWED
+
+    def test_repeated_delivery_with_at_least_one_view_gets_the_baseline_penalty(self, db: Session):
+        """Viewed at least once across the lookback window — was actually
+        looked at, so it gets the gentler baseline treatment, not the
+        steeper unviewed-repeat penalty."""
+        from models import RecommendationViewed
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        delivered_rows = [make_recommendation_delivered(db, user, game) for _ in range(3)]
+        db.add(RecommendationViewed(delivered_id=delivered_rows[0].id))
+        db.commit()
+
+        penalties = _repeat_delivery_penalties(user.id, db)
+        assert penalties[game.id] == pytest.approx(_ROTATION_PENALTY_PER_REPEAT * 2)
+
+    def test_interacted_game_is_never_penalized(self, db: Session):
+        """A real click/save is as strong a "keep showing me this" signal as
+        a like — clears the penalty the same way, even with zero views."""
+        from models import RecommendationInteracted
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        delivered_rows = [make_recommendation_delivered(db, user, game) for _ in range(5)]
+        db.add(RecommendationInteracted(delivered_id=delivered_rows[0].id, interaction_type="click"))
+        db.commit()
+
+        assert _repeat_delivery_penalties(user.id, db) == {}
 
     def test_liked_game_is_never_penalized(self, db: Session):
         from models import RecommendationFeedback
