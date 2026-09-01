@@ -40,7 +40,7 @@ export default function HowItWorksTab() {
                 <p className="mt-0.5 italic text-text-muted">&quot;How confident are we this is good?&quot;</p>
                 <p className="mt-1">
                   Measures <strong>confidence</strong> in the recommendation based on multiple quality signals:
-                  taste fit + ratings + popularity + review sentiment + length fit.
+                  ratings + review sentiment + length fit + preference match.
                   High strength = we&apos;re confident you&apos;ll like this, even if it&apos;s not an exact match
                   to your existing library.
                 </p>
@@ -48,7 +48,7 @@ export default function HowItWorksTab() {
               <div className="pt-2 border-t border-bg-border">
                 <p className="text-text-muted italic">
                   <strong>Example:</strong> A game might have 65% taste fit (somewhat similar) but 85% strength
-                  (highly rated, popular, positive reviews, good length) — meaning it&apos;s worth trying
+                  (highly rated, positive reviews, good length) — meaning it&apos;s worth trying
                   even though it&apos;s not exactly like your favorites.
                 </p>
               </div>
