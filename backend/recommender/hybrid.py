@@ -975,6 +975,64 @@ def _theme_jaccard(a: Game, b: Game) -> float:
     return len(a_themes & b_themes) / len(union)
 
 
+#: Below this raw theme Jaccard, a "most similar to X" comparison is
+#: WEAK — see classify_comparison_strength's own docstring for the
+#: quantitative precedent (_theme_jaccard's docstring: ~0.14-0.25 = a
+#: shallow, single-generic-theme match; ~0.4-1.0 = genuinely similar).
+#: Set at the bottom of the documented "strong" band, with headroom.
+WEAK_COMPARISON_JACCARD_MAX = 0.25
+
+
+def classify_comparison_strength(candidate: Game, seed: Game) -> str:
+    """
+    How good a "most similar to X" comparison actually is — strong / weak
+    / ungrounded — graded on RAW theme Jaccard overlap, not the blended
+    TF-IDF+semantic+jaccard score most_similar_seed_games_blended returns
+    for ranking/display. _theme_jaccard's own docstring is the evidence
+    that blended score does NOT separate a weak comparison from a strong
+    one: two real cases sat within a point of each other on it (0.663 vs
+    0.660) despite one sharing only a single generic "Fantasy" theme —
+    theme Jaccard is the axis that actually discriminates.
+
+    "ungrounded", not "weak", when either game has zero themes recorded
+    at all: that's a missing-data case (an IGDB enrichment gap), not a
+    bad-match case, and collapsing it into "weak" would blame the ranker
+    for a data problem it has no control over.
+    """
+    if not (candidate.themes or []) or not (seed.themes or []):
+        return "ungrounded"
+    jaccard = _theme_jaccard(candidate, seed)
+    return "strong" if jaccard >= WEAK_COMPARISON_JACCARD_MAX else "weak"
+
+
+def _top_similar_seed_and_strength(
+    db: Session, candidate_game_id: int, seed_ids: list[int]
+) -> tuple[Optional[int], Optional[str]]:
+    """
+    The single most-similar seed game a persisted recommendation's "why
+    you'd like this" explanation would cite, and how strong that specific
+    comparison is — computed once at save time (not at explanation-
+    request time) so a "weak comparison rate" can be read straight off
+    the persisted batch later, not recomputed per row on read.
+
+    Reuses most_similar_seed_games_blended's own top-1 pick (the actual
+    comparison a real explanation would show) rather than re-ranking by
+    Jaccard directly — the point is to grade the comparison the player
+    would actually see, not to pick a different one.
+    """
+    if not seed_ids:
+        return None, None
+    top = most_similar_seed_games_blended(db, candidate_game_id, seed_ids, top_n=1)
+    if not top:
+        return None, None
+    top_seed_id, _ = top[0]
+    candidate = db.query(Game).filter(Game.id == candidate_game_id).first()
+    seed = db.query(Game).filter(Game.id == top_seed_id).first()
+    if candidate is None or seed is None:
+        return top_seed_id, None
+    return top_seed_id, classify_comparison_strength(candidate, seed)
+
+
 def _best_matching_seed_content_scores(
     candidate_games: list[Game],
     seed_ids: list[int],
@@ -1693,6 +1751,8 @@ def replace_disliked_recommendation(user: User, db: Session, game_id: int) -> Op
         return None
 
     rec = replacements[0]
+    seed_ids = get_seed_game_ids(user, db)
+    top_similar_game_id, comparison_strength = _top_similar_seed_and_strength(db, rec.get("game_id"), seed_ids)
     r = Recommendation(
         user_id=user.id,
         game_id=rec.get("game_id"),
@@ -1710,6 +1770,8 @@ def replace_disliked_recommendation(user: User, db: Session, game_id: int) -> Op
         diversity_score=rec.get("diversity_score"),
         generated_at=datetime.now(timezone.utc),
         generation_batch_id=batch_id,
+        comparison_strength=comparison_strength,
+        top_similar_game_id=top_similar_game_id,
     )
     db.add(r)
     db.commit()
@@ -1725,7 +1787,17 @@ def save_recommendations(user: User, db: Session, recs: list[dict]):
     # One id shared by every row from this call — see the column's own
     # comment in models.py for why GET /recommendations needs it.
     generation_batch_id = str(_uuid.uuid4())
+
+    # Phase 4: which seed game each rec's "why you'd like this" would
+    # cite, and how strong that specific comparison actually is — computed
+    # once here (not at explanation-request time) so a "weak comparison
+    # rate" can be read straight off the persisted batch later.
+    seed_ids = get_seed_game_ids(user, db)
+
     for rec in recs:
+        top_similar_game_id, comparison_strength = _top_similar_seed_and_strength(
+            db, rec.get("game_id"), seed_ids
+        )
         r = Recommendation(
             user_id=user.id,
             game_id=rec.get("game_id"),
@@ -1743,9 +1815,30 @@ def save_recommendations(user: User, db: Session, recs: list[dict]):
             diversity_score=rec.get("diversity_score"),
             generated_at=generated_at,
             generation_batch_id=generation_batch_id,
+            comparison_strength=comparison_strength,
+            top_similar_game_id=top_similar_game_id,
         )
         db.add(r)
     db.commit()
+
+    _log_batch_quality_metrics(db, user, [rec.get("game_id") for rec in recs])
+
+
+def _log_batch_quality_metrics(db: Session, user: User, game_ids: list[Optional[int]]) -> None:
+    """validation.py's calculate_intra_list_diversity/calculate_genre_
+    coverage are label-free and operate on exactly the batch save_
+    recommendations just persisted — logged here rather than recomputed
+    at read time. Both were still fully dead code before this call."""
+    from recommender.validation import calculate_intra_list_diversity, calculate_genre_coverage
+
+    games = db.query(Game).filter(Game.id.in_([gid for gid in game_ids if gid is not None])).all()
+    if not games:
+        return
+    batch = [{"genres": g.genres or []} for g in games]
+    logger.info(
+        "Recommendation batch quality for user %s: intra_list_diversity=%.4f genre_coverage=%d n=%d",
+        user.id, calculate_intra_list_diversity(batch), calculate_genre_coverage(batch), len(batch),
+    )
 
 
 #: Below this many training examples, an 80/20 held-out split's test set is

@@ -143,7 +143,7 @@ class Game(Base):
     metadata_embedded_at = Column(DateTime, nullable=True)
 
     user_games = relationship("UserGame", back_populates="game")
-    recommendations = relationship("Recommendation", back_populates="game")
+    recommendations = relationship("Recommendation", back_populates="game", foreign_keys="Recommendation.game_id")
     wishlist = relationship("UserWishlist", back_populates="game")
     platform_refs = relationship("GamePlatformRef", back_populates="game", cascade="all, delete-orphan")
     subscription_entries = relationship("SubscriptionCatalogEntry", back_populates="game", cascade="all, delete-orphan")
@@ -280,9 +280,19 @@ class Recommendation(Base):
     # relative ordering at all — the rotation mechanism was inert
     # precisely when it mattered. Nullable: existing rows predate this.
     generation_batch_id = Column(String(36), nullable=True)
+    # Phase 4: how good the "most similar to X" comparison this rec would
+    # cite actually is — strong / weak / ungrounded, graded on raw theme
+    # Jaccard overlap (see hybrid.classify_comparison_strength's own
+    # docstring for why raw Jaccard, not the blended TF-IDF+semantic score
+    # most_similar_seed_games_blended returns). Nullable: existing rows
+    # predate this, and a row with no seed games at all has nothing to
+    # compare against.
+    comparison_strength = Column(String(12), nullable=True)
+    top_similar_game_id = Column(Integer, ForeignKey("games.id"), nullable=True)
 
     user = relationship("User", back_populates="recommendations")
-    game = relationship("Game", back_populates="recommendations")
+    game = relationship("Game", back_populates="recommendations", foreign_keys=[game_id])
+    top_similar_game = relationship("Game", foreign_keys=[top_similar_game_id])
 
     __table_args__ = (
         Index("ix_recommendations_user_id", "user_id"),
