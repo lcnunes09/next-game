@@ -24,6 +24,7 @@ from schemas import (
     FeedbackStatsRead,
 )
 from recommender.rec_strength import calculate_strength_score, format_strength_factors
+from recommender.features import calculate_questionnaire_match_score
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -36,12 +37,13 @@ _refreshing: set[str] = set()
 def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     user = get_or_create_user_for_session(db, steam_id)
 
-    # Get dismissed game IDs to filter them out
+    # Get dismissed/disliked game IDs to filter them out — a disliked game
+    # must not linger in an already-persisted batch either, same as dismiss.
     dismissed_game_ids = (
         db.query(RecommendationFeedback.game_id)
         .filter(
             RecommendationFeedback.user_id == user.id,
-            RecommendationFeedback.feedback_type == "dismiss",
+            RecommendationFeedback.feedback_type.in_(["dismiss", "dislike"]),
             RecommendationFeedback.removed_at.is_(None)
         )
         .all()
@@ -60,24 +62,36 @@ def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id
         .all()
     )
 
-    # Phase 0A: Log RecommendationDelivered events
-    batch_id = str(uuid.uuid4())
-    for idx, rec in enumerate(recs, start=1):
-        delivered_event = RecommendationDelivered(
-            user_id=user.id,
-            game_id=rec.game_id,
-            rank_position=idx,
-            recommendation_batch_id=batch_id,
-            model_version="tfidf_v1",
-            ranking_config_version="baseline_v1",
-        )
-        db.add(delivered_event)
-    
-    try:
-        db.commit()
-    except Exception as e:
-        logger.warning("Failed to log Delivered events for batch %s: %s", batch_id, e)
-        db.rollback()
+    # Phase 0A: Log RecommendationDelivered events — once per actual
+    # regeneration (recs[0].generation_batch_id, shared by the whole
+    # persisted batch), not once per page load. Falls back to a fresh id
+    # only for rows saved before this column existed (nullable, no
+    # backfill) so an old batch still gets logged at least once.
+    batch_id = (recs[0].generation_batch_id if recs else None) or str(uuid.uuid4())
+    already_delivered = recs and recs[0].generation_batch_id and db.query(
+        RecommendationDelivered.id
+    ).filter(
+        RecommendationDelivered.user_id == user.id,
+        RecommendationDelivered.recommendation_batch_id == batch_id,
+    ).first()
+
+    if not already_delivered:
+        for idx, rec in enumerate(recs, start=1):
+            delivered_event = RecommendationDelivered(
+                user_id=user.id,
+                game_id=rec.game_id,
+                rank_position=idx,
+                recommendation_batch_id=batch_id,
+                model_version="tfidf_v1",
+                ranking_config_version="baseline_v1",
+            )
+            db.add(delivered_event)
+
+        try:
+            db.commit()
+        except Exception as e:
+            logger.warning("Failed to log Delivered events for batch %s: %s", batch_id, e)
+            db.rollback()
 
     # Phase 4: Compute strength scores
     # Get user's average playtime for length fit calculation
@@ -123,7 +137,12 @@ def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id
         strength_score, strength_factors_obj = calculate_strength_score(
             learned_score=rec.learned_score,
             content_score=rec.content_score,
-            questionnaire_match=None,  # TODO: compute from user_profile.questionnaire_responses if available
+            questionnaire_match=calculate_questionnaire_match_score(
+                user_profile.questionnaire_responses if user_profile else None,
+                rec.game.genres if rec.game else [],
+                rec.game.themes if rec.game else [],
+                rec.game.game_modes if rec.game else [],
+            ),
             igdb_rating=rec.game.igdb_rating if rec.game else None,
             popularity_score=rec.game.popularity_score if rec.game else None,
             sentiment_score=rec.game.review_sentiment_score if rec.game else None,
@@ -216,6 +235,7 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
         UserGame.playtime_minutes > 0
     ).scalar()
     user_avg_playtime_hours = float(user_avg_playtime_minutes) / 60.0 if user_avg_playtime_minutes else None
+    user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
 
     # Which subscription(s) grant access to each recommended game — cheap,
     # bounded by the page of results being returned, not the whole catalog.
@@ -239,7 +259,12 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
         strength_score, strength_factors_obj = calculate_strength_score(
             learned_score=r.get("learned_score"),
             content_score=r.get("content_score", 0.0),
-            questionnaire_match=None,  # TODO: compute from user profile
+            questionnaire_match=calculate_questionnaire_match_score(
+                user_profile.questionnaire_responses if user_profile else None,
+                game.genres if game else [],
+                game.themes if game else [],
+                game.game_modes if game else [],
+            ),
             igdb_rating=game.igdb_rating if game else None,
             popularity_score=game.popularity_score if game else None,
             sentiment_score=game.review_sentiment_score if game else None,
@@ -365,6 +390,7 @@ def get_wishlist(db: Session = Depends(get_db), steam_id: str = Depends(current_
         UserGame.playtime_minutes > 0,
     ).scalar()
     user_avg_playtime_hours = float(user_avg_playtime_minutes) / 60.0 if user_avg_playtime_minutes else None
+    user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
 
     out: list[DiscoverItemRead] = []
     for w in rows:
@@ -389,7 +415,12 @@ def get_wishlist(db: Session = Depends(get_db), steam_id: str = Depends(current_
         strength_score, strength_factors_obj = calculate_strength_score(
             learned_score=r.get("learned_score"),
             content_score=r.get("content_score", 0.0),
-            questionnaire_match=None,
+            questionnaire_match=calculate_questionnaire_match_score(
+                user_profile.questionnaire_responses if user_profile else None,
+                game.genres or [],
+                game.themes or [],
+                game.game_modes or [],
+            ),
             igdb_rating=game.igdb_rating,
             popularity_score=game.popularity_score,
             sentiment_score=game.review_sentiment_score,
@@ -905,26 +936,37 @@ def give_feedback(
     steam_id: str = Depends(current_steam_id),
 ):
     """
-    Give or update explicit feedback (like/dislike) on a recommendation.
-    If feedback already exists for this user+game, update it.
+    Give or update explicit feedback (like/dislike/dismiss) on a
+    recommendation. like and dislike are mutually exclusive opinions —
+    submitting one replaces the other in place. dismiss ("don't show me
+    this again") is a separate axis and coexists with either: liking a
+    game and later dismissing a duplicate/wrong-edition listing of it
+    must not erase the like (confirmed live — it did, before the unique
+    constraint widened to (user_id, game_id, feedback_type) in 0049).
     """
     user = get_or_create_user_for_session(db, steam_id)
-    
+
     # Validate feedback_type
     if feedback.feedback_type not in ['like', 'dislike', 'dismiss']:
         raise HTTPException(status_code=400, detail="feedback_type must be 'like', 'dislike', or 'dismiss'")
-    
+
     # Check if game exists
     game = db.query(Game).filter(Game.id == feedback.game_id).first()
     if not game:
         raise HTTPException(status_code=404, detail="Game not found")
-    
-    # Check for existing feedback (including soft-deleted)
+
+    if feedback.feedback_type in ("like", "dislike"):
+        existing_type_filter = RecommendationFeedback.feedback_type.in_(["like", "dislike"])
+    else:
+        existing_type_filter = RecommendationFeedback.feedback_type == feedback.feedback_type
+
+    # Check for existing feedback of the same axis (including soft-deleted)
     existing = db.query(RecommendationFeedback).filter(
         RecommendationFeedback.user_id == user.id,
-        RecommendationFeedback.game_id == feedback.game_id
+        RecommendationFeedback.game_id == feedback.game_id,
+        existing_type_filter,
     ).first()
-    
+
     if existing:
         # Update existing feedback
         existing.feedback_type = feedback.feedback_type
@@ -966,14 +1008,21 @@ def remove_feedback(
     steam_id: str = Depends(current_steam_id),
 ):
     """
-    Remove (soft delete) feedback for a game.
+    Remove (soft delete) the like/dislike feedback for a game.
     Sets removed_at timestamp instead of hard deleting.
+
+    Scoped to like/dislike only — the only feedback types this endpoint is
+    ever called for (see useRecommendationActions.ts, GameCard.tsx,
+    FeedbackHistoryTab.tsx). Now that a game can carry both a like/dislike
+    row AND a separate dismiss row (0049), an unscoped lookup here would
+    be ambiguous about which one to remove.
     """
     user = get_or_create_user_for_session(db, steam_id)
-    
+
     feedback = db.query(RecommendationFeedback).filter(
         RecommendationFeedback.user_id == user.id,
         RecommendationFeedback.game_id == game_id,
+        RecommendationFeedback.feedback_type.in_(["like", "dislike"]),
         RecommendationFeedback.removed_at == None
     ).first()
     
