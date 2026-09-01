@@ -88,6 +88,7 @@ export function DiscoverCard({
     initialWishlisted: isInWishlist,
     onFeedbackChange,
     onWishlistChange,
+    onDismiss,
   })
 
   // Game details modal

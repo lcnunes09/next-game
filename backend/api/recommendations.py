@@ -982,14 +982,17 @@ def give_feedback(
         db.commit()
         db.refresh(existing)
         logger.info(f"Updated feedback for user {steam_id} on game {feedback.game_id}: {feedback.feedback_type}")
+        if feedback.feedback_type in ("dislike", "dismiss"):
+            from recommender.hybrid import replace_disliked_recommendation
+            replace_disliked_recommendation(user, db, feedback.game_id)
         return existing
-    
+
     # Create new feedback
     # Get current model version from active RankingConfig
     from models import RankingConfig
     active_config = db.query(RankingConfig).filter(RankingConfig.is_active == True).first()
     model_version = active_config.version if active_config else None
-    
+
     new_feedback = RecommendationFeedback(
         user_id=user.id,
         game_id=feedback.game_id,
@@ -1001,8 +1004,11 @@ def give_feedback(
     db.add(new_feedback)
     db.commit()
     db.refresh(new_feedback)
-    
+
     logger.info(f"Created feedback for user {steam_id} on game {feedback.game_id}: {feedback.feedback_type}")
+    if feedback.feedback_type in ("dislike", "dismiss"):
+        from recommender.hybrid import replace_disliked_recommendation
+        replace_disliked_recommendation(user, db, feedback.game_id)
     return new_feedback
 
 
