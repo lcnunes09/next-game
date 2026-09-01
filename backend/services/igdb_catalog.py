@@ -4,7 +4,7 @@ Fetches top games by rating and upserts into the games table (by igdb_id / steam
 Used to recommend games outside the user's library.
 """
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -30,6 +30,25 @@ BATCH_SIZE = 500
 #: title fell back to fuzzy name matching instead — which is how "Stray"
 #: ended up matched to the unrelated "Stray Cat".
 STEAM_EXTERNAL_GAME_SOURCE = 1  # IGDB external_game_source id for Steam
+
+# New-releases lane: two decoupled windows, not one. The ingest window is a
+# buffer (late/corrected IGDB metadata, slow accumulation of follows/hypes
+# shouldn't starve the lane); the lane/display window (applied separately, at
+# read time, in recommender/hybrid.py) is the actual "is this still new"
+# bar — a June release isn't new in September even though it's still sitting
+# in the ingest buffer.
+NEW_RELEASE_INGEST_WINDOW_DAYS = 120
+NEW_RELEASE_LANE_WINDOW_DAYS = 30
+# Hard cap per ingest run. Without the rating_count>=10 floor the normal
+# catalog query relies on, this is the backstop against a run pulling in
+# thousands of asset-flip/shovelware rows on days with a lot of worldwide
+# releases.
+NEW_RELEASE_INGEST_CAP = 400
+# PC, PS4, PS5, Xbox One, Xbox Series X|S — IGDB platform ids. This app has
+# no Nintendo Switch support at all (see platforms.py), so Switch releases
+# are deliberately excluded rather than surfaced with nowhere to display
+# platform-specific ownership.
+NEW_RELEASE_PLATFORM_IDS = (6, 48, 49, 167, 169)
 
 
 def _extract_steam_appid(igdb_game: dict) -> Optional[int]:
@@ -62,8 +81,10 @@ def _parse_catalog_game(igdb_game: dict, cover_map: Optional[dict] = None) -> di
 
     release_ts = igdb_game.get("first_release_date")
     release_year = None
+    first_release_date = None
     if release_ts:
-        release_year = datetime.fromtimestamp(release_ts, tz=timezone.utc).year
+        first_release_date = datetime.fromtimestamp(release_ts, tz=timezone.utc)
+        release_year = first_release_date.year
 
     header_image = cover_image_url(igdb_game.get("cover"), cover_map)
     igdb_artwork_url = artwork_image_url(igdb_game.get("artworks"))
@@ -87,6 +108,7 @@ def _parse_catalog_game(igdb_game: dict, cover_map: Optional[dict] = None) -> di
         "developer": developer,
         "publisher": publisher,
         "release_year": release_year,
+        "first_release_date": first_release_date,
         "igdb_rating": igdb_game.get("rating"),
         "igdb_rating_count": igdb_game.get("rating_count"),
         "igdb_aggregated_rating": igdb_game.get("aggregated_rating"),
@@ -141,6 +163,7 @@ def _upsert_catalog_game(db: Session, parsed: dict) -> Game:
         developer=parsed.get("developer"),
         publisher=parsed.get("publisher"),
         release_year=parsed.get("release_year"),
+        first_release_date=parsed.get("first_release_date"),
         igdb_rating=parsed.get("igdb_rating"),
         igdb_rating_count=parsed.get("igdb_rating_count"),
         igdb_aggregated_rating=parsed.get("igdb_aggregated_rating"),
@@ -174,7 +197,7 @@ async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
     from api.igdb import igdb_query
 
     query = (
-        "fields id,name,summary,cover.url,artworks.url,genres.name,themes.name,game_modes.name,"
+        "fields id,name,summary,cover.url,artworks.url,artworks.width,artworks.height,genres.name,themes.name,game_modes.name,"
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
         "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent; "
@@ -190,6 +213,93 @@ async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
     )
     results = await igdb_query("games", query)
     return results if isinstance(results, list) else []
+
+
+async def fetch_new_releases_batch(offset: int, limit: int, now: Optional[datetime] = None) -> list[dict]:
+    """
+    Fetch one batch of recently released games from IGDB, bypassing the
+    rating_count floor fetch_catalog_batch relies on (a brand-new release
+    can't have accumulated 10 ratings yet). Bounded both below (the ingest
+    window) and above (now) — an unbounded `sort first_release_date desc`
+    would return unreleased, announced-future titles first, since IGDB
+    tracks those too.
+
+    With no rating-based quality signal available, `genres != null` +
+    the platform filter + sorting by `follows desc` (not chronologically)
+    stand in as the anti-shovelware gate: follows/hypes don't need any
+    accumulated post-launch ratings, but still separate a real release
+    from asset-flip/mobile-port noise the way pure recency can't.
+
+    No `category = 0` filter — confirmed live against real IGDB data that
+    `category` is null for nearly every just-submitted entry (freshly
+    listed titles haven't been classified yet), so requiring it here would
+    filter out almost the entire pool this function exists to reach. Same
+    precedent _fetch_master_batch already established for this exact
+    reason: DLC/expansion cleanup happens downstream in
+    _cleanup_unwanted_games instead, once category eventually populates.
+    """
+    from api.igdb import igdb_query
+
+    reference = now or datetime.now(timezone.utc)
+    lower_bound = int((reference - timedelta(days=NEW_RELEASE_INGEST_WINDOW_DAYS)).timestamp())
+    upper_bound = int(reference.timestamp())
+    platform_ids = ",".join(str(p) for p in NEW_RELEASE_PLATFORM_IDS)
+
+    query = (
+        "fields id,name,summary,cover.url,artworks.url,artworks.width,artworks.height,genres.name,themes.name,game_modes.name,"
+        "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
+        "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
+        "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent; "
+        f"where first_release_date >= {lower_bound} & first_release_date <= {upper_bound} & "
+        f"platforms = ({platform_ids}) & genres != null & cover != null & themes != (42); "
+        "sort follows desc; "
+        f"limit {limit}; offset {offset};"
+    )
+    results = await igdb_query("games", query)
+    return results if isinstance(results, list) else []
+
+
+async def ingest_new_releases(db: Session, now: Optional[datetime] = None, limit: Optional[int] = None) -> int:
+    """
+    Fetch and upsert recently released games IGDB has follows/hypes signal
+    for, despite them never clearing the normal catalog ingest's rating
+    floor. Returns number of games processed (upserted or updated).
+    """
+    max_games = limit if limit is not None else NEW_RELEASE_INGEST_CAP
+    total = 0
+
+    offset = 0
+    while offset < max_games:
+        batch_limit = min(BATCH_SIZE, max_games - offset)
+        batch = await fetch_new_releases_batch(offset, batch_limit, now=now)
+        if not batch:
+            break
+
+        cover_ids = []
+        for g in batch:
+            c = g.get("cover")
+            if isinstance(c, int):
+                cover_ids.append(c)
+            elif isinstance(c, dict) and c.get("id") is not None:
+                cover_ids.append(c["id"])
+        cover_map = await _fetch_cover_image_ids(cover_ids) if cover_ids else {}
+
+        for igdb_game in batch:
+            try:
+                parsed = _parse_catalog_game(igdb_game, cover_map)
+                if not parsed.get("igdb_id"):
+                    continue
+                _upsert_catalog_game(db, parsed)
+                total += 1
+            except Exception as e:
+                logger.warning("New-releases upsert failed for igdb_id %s: %s", igdb_game.get("id"), e)
+
+        offset += len(batch)
+        if len(batch) < batch_limit:
+            break
+
+    logger.info("New-releases ingestion finished: %d games processed (limit=%d)", total, max_games)
+    return total
 
 
 def _cleanup_unwanted_games(db: Session) -> int:
@@ -404,7 +514,7 @@ async def _fetch_master_batch(offset: int, limit: int) -> list[dict]:
     from api.igdb import igdb_query
     
     query = (
-        "fields id,name,summary,cover.url,artworks.url,genres.name,themes.name,game_modes.name,"
+        "fields id,name,summary,cover.url,artworks.url,artworks.width,artworks.height,genres.name,themes.name,game_modes.name,"
         "platforms.name,player_perspectives.name,involved_companies.company.name,"
         "involved_companies.developer,involved_companies.publisher,"
         "rating,rating_count,aggregated_rating,first_release_date,"

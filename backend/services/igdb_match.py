@@ -343,15 +343,33 @@ def artwork_image_url(artworks) -> Optional[str]:
 
     Unlike `cover` (portrait box art) or a platform's own header_image
     (a real banner for Steam, but a tile/icon for Xbox/PlayStation), this is
-    the one genuinely universal wide image across all three platforms once a
-    game is IGDB-matched — used for the game detail modal's hero image.
-    IGDB orders `artworks` with its own featured piece first.
+    meant to be the one genuinely universal wide image across all three
+    platforms once a game is IGDB-matched — used for the game detail
+    modal's hero image and (as of the discover/new-releases cards) list
+    thumbnails.
+
+    IGDB orders `artworks` with its own featured piece first, but that
+    ordering is a curation choice, not a shape guarantee — confirmed live,
+    "Assassin's Creed Odyssey"'s own first artwork entry is an 835x1080
+    *portrait* key-art poster, which a fixed-landscape thumbnail slot then
+    crops into an unrecognizable close-up. Picks the first entry whose own
+    width/height (when the caller queried for them — see _GAME_DETAIL_FIELDS
+    and igdb_catalog.py's game-list queries) is actually landscape, instead
+    of blindly trusting position 0. Falls back to position 0 when no
+    width/height data was requested, or every entry is portrait — no worse
+    than before, just no longer silently missing a real landscape option
+    that was sitting right there in the same array.
     """
     if not artworks:
         return None
-    first = artworks[0] if isinstance(artworks, list) else artworks
-    if not isinstance(first, dict) or not first.get("url"):
+    entries = artworks if isinstance(artworks, list) else [artworks]
+    dict_entries = [e for e in entries if isinstance(e, dict) and e.get("url")]
+    if not dict_entries:
         return None
-    url = first["url"] if first["url"].startswith("http") else f"https:{first['url']}"
+    chosen = next(
+        (e for e in dict_entries if (e.get("width") or 0) > (e.get("height") or 0)),
+        dict_entries[0],
+    )
+    url = chosen["url"] if chosen["url"].startswith("http") else f"https:{chosen['url']}"
     # Replace t_thumb with t_1080p for a real widescreen banner (1920x1080 vs 90x128).
     return url.replace("/t_thumb/", "/t_1080p/")

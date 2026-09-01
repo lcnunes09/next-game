@@ -354,6 +354,83 @@ class TestDiscoverRecommendations:
 
 
 @pytest.mark.asyncio
+class TestNewReleasesRecommendations:
+    async def test_new_releases_returns_200_empty_when_no_seeds(self, client: AsyncClient, db):
+        with patch("recommender.hybrid.generate_new_releases_recommendations", return_value=[]):
+            response = await client.get(f"/api/recommendations/new-releases")
+        assert response.status_code == 200
+        assert response.json() == []
+
+    async def test_new_releases_returns_200_and_list(self, client: AsyncClient, db):
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        new_game = make_game(db, steam_appid=None, igdb_id=100, name="Fresh Release", genres=["Action"])
+        with patch("recommender.hybrid.generate_new_releases_recommendations", return_value=[
+            {"game_id": new_game.id, "steam_appid": None, "name": new_game.name, "header_image": None,
+             "score": 0.7, "als_score": 0.0, "content_score": 0.7}
+        ]):
+            response = await client.get(f"/api/recommendations/new-releases?limit=10")
+        assert response.status_code == 200
+        data = response.json()
+        assert data[0]["game_id"] == new_game.id
+
+    async def test_new_releases_exposes_a_delivered_id_for_tracking(self, client: AsyncClient, db):
+        """Same requirement as discover: DiscoverCard reads delivered_id
+        unconditionally, and _repeat_delivery_penalties needs delivered rows
+        to rotate the lane at all — without this the lane would look frozen
+        day to day."""
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        new_game = make_game(db, steam_appid=None, igdb_id=100, name="Fresh Release", genres=["Action"])
+
+        with patch("recommender.hybrid.generate_new_releases_recommendations", return_value=[
+            {"game_id": new_game.id, "steam_appid": None, "name": new_game.name, "header_image": None,
+             "score": 0.7, "als_score": 0.0, "content_score": 0.7}
+        ]):
+            response = await client.get(f"/api/recommendations/new-releases?limit=10")
+
+        assert response.json()[0]["delivered_id"] is not None
+
+    async def test_new_releases_logs_a_fresh_delivered_id_on_each_call(self, client: AsyncClient, db):
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        new_game = make_game(db, steam_appid=None, igdb_id=100, name="Fresh Release", genres=["Action"])
+        candidate = {
+            "game_id": new_game.id, "steam_appid": None, "name": new_game.name, "header_image": None,
+            "score": 0.7, "als_score": 0.0, "content_score": 0.7,
+        }
+
+        with patch("recommender.hybrid.generate_new_releases_recommendations", return_value=[dict(candidate)]):
+            first = (await client.get(f"/api/recommendations/new-releases?limit=10")).json()[0]["delivered_id"]
+        with patch("recommender.hybrid.generate_new_releases_recommendations", return_value=[dict(candidate)]):
+            second = (await client.get(f"/api/recommendations/new-releases?limit=10")).json()[0]["delivered_id"]
+
+        assert first != second
+
+    async def test_new_releases_reports_subscription_source(self, client: AsyncClient, db):
+        from models import SubscriptionCatalogEntry
+        import subscriptions
+
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        gp_game = make_game(db, steam_appid=None, igdb_id=100, name="On Game Pass, Also New", genres=["Action"])
+        db.add(SubscriptionCatalogEntry(game_id=gp_game.id, source=subscriptions.GAMEPASS_CONSOLE))
+        db.commit()
+
+        with patch("recommender.hybrid.generate_new_releases_recommendations", return_value=[
+            {"game_id": gp_game.id, "steam_appid": None, "name": gp_game.name, "header_image": None,
+             "score": 0.7, "als_score": 0.0, "content_score": 0.7}
+        ]):
+            response = await client.get(f"/api/recommendations/new-releases?limit=10")
+
+        assert response.json()[0]["subscription_sources"] == [subscriptions.GAMEPASS_CONSOLE]
+
+
+@pytest.mark.asyncio
 class TestWishlist:
     async def test_wishlist_empty_by_default(self, client: AsyncClient, db):
         make_user(db)

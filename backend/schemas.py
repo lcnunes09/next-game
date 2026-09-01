@@ -41,6 +41,10 @@ class GameRead(GameBase):
     developer: Optional[str] = None
     publisher: Optional[str] = None
     release_year: Optional[int] = None
+    # Full precision behind release_year above — populated only by ingest
+    # paths written after this field existed (the new-releases lane); null
+    # on most of the existing catalog, which release_year already covers.
+    first_release_date: Optional[datetime] = None
     igdb_rating: Optional[float] = None
     igdb_rating_count: Optional[int] = None
     igdb_aggregated_rating: Optional[float] = None

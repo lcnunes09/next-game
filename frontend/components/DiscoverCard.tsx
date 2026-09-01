@@ -27,7 +27,7 @@ import {
 import { Progress } from "@/components/ui/progress"
 import { Button } from "@/components/ui/button"
 import { getDiscoverExplanation, giveFeedback, addToWishlist, removeFromWishlist, setWishlistPlatform } from "@/lib/api"
-import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating } from "@/lib/utils"
+import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating, formatDaysAgo, daysSince } from "@/lib/utils"
 import { ADDABLE_PLATFORM_CONFIG } from "@/lib/platforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import type { DiscoverItem as DiscoverItemType } from "@/types"
@@ -72,11 +72,26 @@ export function DiscoverCard({
   const game = item.game
   const matchPct = scoreToPercent(item.score)
   const displayName = item.name ?? game?.name ?? `Game ${item.game_id}`
-  const headerImage = item.header_image ?? game?.header_image
+  // Prefer IGDB's widescreen artwork over header_image for this card's
+  // landscape (h-24 w-40) cover slot. header_image is a real banner only
+  // for a Steam-matched game — for a catalog-only game (the common case for
+  // a brand-new, not-yet-Steam-matched release) it's IGDB's own *portrait*
+  // box art, which object-cover crops/squishes badly into a landscape box.
+  // igdb_artwork_url exists specifically for this (see its own doc comment
+  // on the Game model) but was previously only wired into the detail modal.
+  const headerImage = game?.igdb_artwork_url ?? item.header_image ?? game?.header_image
   const steamAppid = item.steam_appid ?? game?.steam_appid ?? null
   const igdbId = game?.igdb_id ?? null
   const igdbRating = displayIgdbRating(game)
   const subscriptionBadges = dedupedSubscriptionBadges(item.subscription_sources)
+  // Only ever populated for games ingested via the new-releases lane — every
+  // other discover item has a null first_release_date, so this label shows
+  // up exactly where it's informative and nowhere else. A relative label
+  // ("Released 12 days ago") reads better here than a "New" badge would on
+  // a lane where every card is new by construction.
+  const releasedLabel = game?.first_release_date
+    ? `Released ${formatDaysAgo(daysSince(game.first_release_date))}`
+    : null
   
   // Like / dislike / wishlist — shared with RecommendationCard
   const {
@@ -190,6 +205,9 @@ export function DiscoverCard({
               </h3>
               {game?.developer && (
                 <p className="text-xs text-text-muted">{game.developer}</p>
+              )}
+              {releasedLabel && (
+                <p className="text-xs text-emerald-400/80">{releasedLabel}</p>
               )}
             </div>
             <div className="flex items-center gap-2 shrink-0">

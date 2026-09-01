@@ -20,7 +20,9 @@ from recommender.hybrid import (
     get_candidate_game_ids,
     get_discover_candidate_game_ids,
     get_subscription_candidate_game_ids,
+    get_new_releases_candidate_game_ids,
     generate_discover_recommendations,
+    generate_new_releases_recommendations,
     generate_recommendations,
     get_continue_playing_recommendations,
     save_recommendations,
@@ -62,6 +64,8 @@ from recommender.hybrid import (
     classify_comparison_strength,
     WEAK_COMPARISON_JACCARD_MAX,
     _top_similar_seed_and_strength,
+    _owned_game_names,
+    _is_edition_of_an_owned_game,
 )
 from models import RankerEvalRun
 
@@ -2147,6 +2151,64 @@ class TestColdStartWeakNegatives:
         assert labels.count(1) == 4
 
 
+class TestIsEditionOfAnOwnedGame:
+    """Confirmed live: 'Ghost of Tsushima' (owned, igdb_id 75235) and 'Ghost
+    of Tsushima: Director's Cut' (recommended in discover, igdb_id 153700)
+    have NO version_parent link in IGDB's own data — the id-based exclusion
+    has nothing to match on, so this name-based fallback exists to catch it."""
+
+    def test_catches_a_colon_separated_edition(self):
+        assert _is_edition_of_an_owned_game(
+            "Ghost of Tsushima: Director's Cut", {"ghost of tsushima"}
+        ) is True
+
+    def test_catches_a_dash_separated_edition(self):
+        assert _is_edition_of_an_owned_game(
+            "Mass Effect - Legendary Edition", {"mass effect"}
+        ) is True
+
+    def test_catches_a_parenthetical_suffix(self):
+        assert _is_edition_of_an_owned_game(
+            "Resident Evil 4 (2023)", {"resident evil 4"}
+        ) is True
+
+    def test_is_case_insensitive(self):
+        assert _is_edition_of_an_owned_game(
+            "GHOST OF TSUSHIMA: DIRECTOR'S CUT", {"ghost of tsushima"}
+        ) is True
+
+    def test_does_not_flag_a_genuine_sequel_sharing_a_prefix(self):
+        """Bare space is deliberately not a separator — otherwise owning
+        "Doom" would wrongly exclude the genuinely different "Doom Eternal"."""
+        assert _is_edition_of_an_owned_game("Doom Eternal", {"doom"}) is False
+
+    def test_does_not_flag_an_unrelated_game(self):
+        assert _is_edition_of_an_owned_game("Elden Ring", {"ghost of tsushima"}) is False
+
+    def test_exact_name_match_is_not_treated_as_an_edition_of_itself(self):
+        """An exact-name duplicate is the id-based exclusion's job, not this
+        heuristic's — it shouldn't self-flag."""
+        assert _is_edition_of_an_owned_game("Ghost of Tsushima", {"ghost of tsushima"}) is False
+
+    def test_handles_no_owned_names(self):
+        assert _is_edition_of_an_owned_game("Ghost of Tsushima: Director's Cut", set()) is False
+
+    def test_handles_no_candidate_name(self):
+        assert _is_edition_of_an_owned_game(None, {"ghost of tsushima"}) is False
+
+
+class TestOwnedGameNames:
+    def test_returns_lowercased_names_of_owned_games(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, name="Ghost of Tsushima")
+        make_user_game(db, user, game, playtime_minutes=100)
+        assert _owned_game_names(user, db) == {"ghost of tsushima"}
+
+    def test_empty_when_nothing_owned(self, db: Session):
+        user = make_user(db)
+        assert _owned_game_names(user, db) == set()
+
+
 class TestGetDiscoverCandidateGameIds:
     def test_returns_only_games_not_in_user_library(self, db: Session):
         user = make_user(db)
@@ -2232,6 +2294,26 @@ class TestGetDiscoverCandidateGameIds:
         )
         candidates = get_discover_candidate_game_ids(user, db)
         assert ragnarok.id in candidates
+
+    def test_excludes_an_edition_igdb_leaves_unlinked_by_version_parent(self, db: Session):
+        """The exact confirmed-live bug: 'Ghost of Tsushima' (owned) and
+        'Ghost of Tsushima: Director's Cut' (recommended) have no
+        version_parent connecting them in IGDB's own data — the id-based
+        exclusion in get_discover_candidate_game_ids has nothing to match
+        on, so _owned_game_names/_is_edition_of_an_owned_game is what
+        actually has to catch this."""
+        owned = make_game(
+            db, steam_appid=1, igdb_id=75235, name="Ghost of Tsushima",
+            igdb_version_parent=None,
+        )
+        user = make_user(db)
+        make_user_game(db, user, owned, playtime_minutes=6000)
+        directors_cut = make_game(
+            db, steam_appid=None, igdb_id=153700, name="Ghost of Tsushima: Director's Cut",
+            igdb_version_parent=None, igdb_rating=95.0,
+        )
+        candidates = get_discover_candidate_game_ids(user, db)
+        assert directors_cut.id not in candidates
 
 
 class TestGetSubscriptionCandidateGameIds:
@@ -2375,6 +2457,100 @@ class TestGetSubscriptionCandidateGameIds:
         assert other_edition.id not in get_subscription_candidate_game_ids(user, db)
 
 
+class TestGetNewReleasesCandidateGameIds:
+    def _within_window(self, days=5):
+        from datetime import datetime, timedelta, timezone
+        return datetime.now(timezone.utc) - timedelta(days=days)
+
+    def _outside_window(self, days=90):
+        from datetime import datetime, timedelta, timezone
+        return datetime.now(timezone.utc) - timedelta(days=days)
+
+    def test_recent_release_is_a_candidate(self, db: Session):
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Brand New",
+            first_release_date=self._within_window(),
+        )
+        user = make_user(db)
+        assert game.id in get_new_releases_candidate_game_ids(user, db)
+
+    def test_release_older_than_the_lane_window_is_excluded(self, db: Session):
+        """The candidate pool's own display window (30 days) is tighter than
+        the ingest buffer window (120 days) — a game the ingest task pulled
+        in weeks ago should stop showing up in the lane well before it ages
+        out of the catalog entirely."""
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Old News",
+            first_release_date=self._outside_window(days=90),
+        )
+        user = make_user(db)
+        assert game.id not in get_new_releases_candidate_game_ids(user, db)
+
+    def test_game_with_no_release_date_is_excluded(self, db: Session):
+        game = make_game(db, steam_appid=None, igdb_id=1, name="No Date", first_release_date=None)
+        user = make_user(db)
+        assert game.id not in get_new_releases_candidate_game_ids(user, db)
+
+    def test_no_rating_cutoff_or_cap(self, db: Session):
+        """Unlike get_discover_candidate_game_ids: a brand-new release
+        hasn't had time to earn a rating at all yet."""
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Unrated", igdb_rating=None,
+            first_release_date=self._within_window(),
+        )
+        user = make_user(db)
+        assert game.id in get_new_releases_candidate_game_ids(user, db)
+
+    def test_owned_game_is_excluded(self, db: Session):
+        game = make_game(
+            db, steam_appid=1, igdb_id=1, name="Already Owned",
+            first_release_date=self._within_window(),
+        )
+        user = make_user(db)
+        make_user_game(db, user, game, playtime_minutes=10)
+        assert game.id not in get_new_releases_candidate_game_ids(user, db)
+
+    def test_disliked_game_is_excluded(self, db: Session):
+        from models import RecommendationFeedback
+
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Disliked New Release",
+            first_release_date=self._within_window(),
+        )
+        user = make_user(db)
+        db.add(RecommendationFeedback(user_id=user.id, game_id=game.id, feedback_type="dislike"))
+        db.commit()
+        assert game.id not in get_new_releases_candidate_game_ids(user, db)
+
+    def test_wishlisted_game_is_excluded(self, db: Session):
+        from models import UserWishlist
+
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Wishlisted New Release",
+            first_release_date=self._within_window(),
+        )
+        user = make_user(db)
+        db.add(UserWishlist(user_id=user.id, game_id=game.id))
+        db.commit()
+        assert game.id not in get_new_releases_candidate_game_ids(user, db)
+
+    def test_erotic_theme_is_excluded(self, db: Session):
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Adult New Release",
+            themes=["Erotic"], first_release_date=self._within_window(),
+        )
+        user = make_user(db)
+        assert game.id not in get_new_releases_candidate_game_ids(user, db)
+
+    def test_unenriched_game_is_excluded(self, db: Session):
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Not Yet Enriched",
+            igdb_enriched_at=None, first_release_date=self._within_window(),
+        )
+        user = make_user(db)
+        assert game.id not in get_new_releases_candidate_game_ids(user, db)
+
+
 class TestGenerateDiscoverRecommendations:
     def test_returns_list_respecting_n(self, db: Session):
         user = make_user(db)
@@ -2464,6 +2640,48 @@ class TestGenerateDiscoverRecommendations:
             recs = generate_discover_recommendations(user, db, n=5)
 
         assert any(r["game_id"] == subscription_game.id for r in recs)
+
+
+class TestGenerateNewReleasesRecommendations:
+    def test_returns_new_release_ranked_by_hybrid_scoring(self, db: Session):
+        user = make_user(db)
+        seed_game = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed_game, playtime_minutes=60)
+        new_release = make_game(
+            db, steam_appid=None, igdb_id=100, name="Fresh Off The Press",
+            genres=["Action"], igdb_rating=None,
+            first_release_date=datetime.now(timezone.utc) - timedelta(days=3),
+        )
+        with (
+            patch("recommender.hybrid.recommend_content", return_value=[(new_release.id, 0.8)]),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {}, None)),
+            patch("recommender.hybrid._semantic_similarity_for", return_value=None),
+        ):
+            recs = generate_new_releases_recommendations(user, db, n=5)
+        assert len(recs) == 1
+        assert recs[0]["game_id"] == new_release.id
+
+    def test_uses_the_new_releases_pool_not_discover(self, db: Session):
+        """A game that would otherwise qualify for the general discover pool
+        but sits outside the lane's date window must not appear here — this
+        wrapper must resolve candidates via get_new_releases_candidate_game_ids,
+        not accidentally fall back to the discover pool."""
+        user = make_user(db)
+        seed_game = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed_game, playtime_minutes=60)
+        old_catalog_game = make_game(
+            db, steam_appid=None, igdb_id=100, name="Old Catalog Game",
+            genres=["Action"], igdb_rating=90.0, first_release_date=None,
+        )
+        with patch("recommender.hybrid.recommend_content", return_value=[(old_catalog_game.id, 0.9)]):
+            recs = generate_new_releases_recommendations(user, db, n=5)
+        assert recs == []
+
+    def test_returns_empty_when_no_seeds(self, db: Session):
+        user = make_user(db)
+        make_game(db, steam_appid=None, igdb_id=1, first_release_date=datetime.now(timezone.utc))
+        recs = generate_new_releases_recommendations(user, db, n=5)
+        assert recs == []
 
 
 class TestScoreWishlistDiscoverGames:

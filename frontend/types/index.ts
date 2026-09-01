@@ -17,6 +17,8 @@ export interface Game {
   developer: string | null
   publisher: string | null
   release_year: number | null
+  /** Full precision behind release_year — populated only for games ingested via the new-releases lane; null on most of the existing catalog, which release_year already covers. */
+  first_release_date?: string | null
   igdb_rating: number | null
   igdb_rating_count: number | null
   igdb_aggregated_rating: number | null

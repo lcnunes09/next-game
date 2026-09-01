@@ -319,3 +319,38 @@ class TestArtworkImageUrl:
         assert artwork_image_url(None) is None
         assert artwork_image_url([]) is None
         assert artwork_image_url([{}]) is None
+
+    def test_prefers_a_landscape_entry_over_a_portrait_one_listed_first(self):
+        """Confirmed live: "Assassin's Creed Odyssey"'s own first artwork
+        entry is an 835x1080 portrait key-art poster, which a fixed-
+        landscape thumbnail slot then crops into an unrecognizable close-up
+        — IGDB's own featured-first ordering is a curation choice, not a
+        shape guarantee."""
+        from services.igdb_match import artwork_image_url
+
+        artworks = [
+            {"url": "//images.igdb.com/igdb/image/upload/t_thumb/portrait.jpg", "width": 835, "height": 1080},
+            {"url": "//images.igdb.com/igdb/image/upload/t_thumb/landscape.jpg", "width": 1920, "height": 1080},
+        ]
+        assert artwork_image_url(artworks) == "https://images.igdb.com/igdb/image/upload/t_1080p/landscape.jpg"
+
+    def test_falls_back_to_the_first_entry_when_none_are_landscape(self):
+        from services.igdb_match import artwork_image_url
+
+        artworks = [
+            {"url": "//images.igdb.com/igdb/image/upload/t_thumb/portrait1.jpg", "width": 800, "height": 1080},
+            {"url": "//images.igdb.com/igdb/image/upload/t_thumb/portrait2.jpg", "width": 900, "height": 1200},
+        ]
+        assert artwork_image_url(artworks) == "https://images.igdb.com/igdb/image/upload/t_1080p/portrait1.jpg"
+
+    def test_falls_back_to_the_first_entry_when_no_dimensions_were_requested(self):
+        """A caller that didn't query width/height (or an older cached
+        response) still gets the pre-existing behavior — no regression,
+        just no longer silently missing a landscape option that IS there."""
+        from services.igdb_match import artwork_image_url
+
+        artworks = [
+            {"url": "//images.igdb.com/igdb/image/upload/t_thumb/art1.jpg"},
+            {"url": "//images.igdb.com/igdb/image/upload/t_thumb/art2.jpg"},
+        ]
+        assert artwork_image_url(artworks) == "https://images.igdb.com/igdb/image/upload/t_1080p/art1.jpg"

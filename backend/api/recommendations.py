@@ -347,6 +347,96 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
     return out
 
 
+@router.get("/new-releases", response_model=list[DiscoverItemRead])
+def get_new_releases_recommendations(limit: int = 10, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+    """
+    Recently released games (see recommender.hybrid.get_new_releases_candidate_game_ids),
+    ranked by the same hybrid scoring as discover. Live only — not persisted.
+
+    Wires delivered_id the same way discover does, in the same call — the
+    frontend's DiscoverCard reads item.delivered_id unconditionally, and
+    _repeat_delivery_penalties needs delivered rows to rotate the lane at
+    all, or it would look frozen day to day.
+    """
+    from recommender.hybrid import generate_new_releases_recommendations
+
+    user = get_or_create_user_for_session(db, steam_id)
+
+    recs = generate_new_releases_recommendations(user, db, n=limit)
+    rec_game_ids = [r["game_id"] for r in recs]
+
+    delivered_id_by_game: dict[int, int] = {}
+    if recs:
+        batch_id = str(uuid.uuid4())
+        for idx, r in enumerate(recs, start=1):
+            db.add(RecommendationDelivered(
+                user_id=user.id,
+                game_id=r["game_id"],
+                rank_position=idx,
+                recommendation_batch_id=batch_id,
+                model_version="tfidf_v1",
+                ranking_config_version="baseline_v1",
+            ))
+        try:
+            db.commit()
+            delivered_id_by_game = {
+                row[0]: row[1]
+                for row in db.query(RecommendationDelivered.game_id, RecommendationDelivered.id)
+                .filter(
+                    RecommendationDelivered.user_id == user.id,
+                    RecommendationDelivered.recommendation_batch_id == batch_id,
+                )
+                .all()
+            }
+        except Exception as e:
+            logger.warning("Failed to log Delivered events for new-releases batch %s: %s", batch_id, e)
+            db.rollback()
+
+    user_avg_playtime_minutes = db.query(func.avg(UserGame.playtime_minutes)).filter(
+        UserGame.user_id == user.id,
+        UserGame.playtime_minutes > 0
+    ).scalar()
+    user_avg_playtime_hours = float(user_avg_playtime_minutes) / 60.0 if user_avg_playtime_minutes else None
+    user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+
+    subscription_sources_by_game: dict[int, list[str]] = {}
+    for entry in (
+        db.query(SubscriptionCatalogEntry)
+        .filter(
+            SubscriptionCatalogEntry.game_id.in_(rec_game_ids),
+            or_(SubscriptionCatalogEntry.user_id.is_(None), SubscriptionCatalogEntry.user_id == user.id),
+        )
+        .all()
+    ):
+        subscription_sources_by_game.setdefault(entry.game_id, []).append(entry.source)
+
+    out = []
+    for r in recs:
+        game = db.query(Game).filter(Game.id == r["game_id"]).first()
+        r["subscription_sources"] = subscription_sources_by_game.get(r["game_id"]) or None
+        r["delivered_id"] = delivered_id_by_game.get(r["game_id"])
+
+        strength_score, strength_factors_obj = calculate_strength_score(
+            igdb_rating=game.igdb_rating if game else None,
+            sentiment_score=game.review_sentiment_score if game else None,
+            hltb_main=game.hltb_main if game else None,
+            user_avg_playtime=user_avg_playtime_hours,
+            questionnaire_match=calculate_questionnaire_match_score(
+                user_profile.questionnaire_responses if user_profile else None,
+                game.genres if game else [],
+                game.themes if game else [],
+                game.game_modes if game else [],
+                game_hltb_main=game.hltb_main if game else None,
+                game_steam_tags=game.steam_tags if game else None,
+            ),
+        )
+        r["strength_score"] = strength_score
+        r["strength_factors"] = format_strength_factors(strength_factors_obj)
+
+        out.append(DiscoverItemRead(**r, game=GameRead.model_validate(game) if game else None))
+    return out
+
+
 @router.get("/discover/explanation/{game_id}")
 def get_discover_explanation(game_id: int, refresh: int = 0, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """Generate 'Why you'd like this' for a discover game (by game_id). Works for catalog-only games (no Steam)."""

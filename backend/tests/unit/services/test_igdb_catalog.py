@@ -1,14 +1,20 @@
 """Unit tests for discover catalog ingestion (services/igdb_catalog.py)."""
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from unittest.mock import AsyncMock, patch
 
 from services.igdb_catalog import (
+    NEW_RELEASE_INGEST_WINDOW_DAYS,
+    NEW_RELEASE_PLATFORM_IDS,
     _extract_steam_appid,
     _parse_catalog_game,
     _upsert_catalog_game,
     backfill_version_parent,
     fetch_catalog_batch,
+    fetch_new_releases_batch,
     ingest_catalog,
+    ingest_new_releases,
 )
 from tests.conftest import make_game
 
@@ -69,8 +75,14 @@ class TestParseCatalogGame:
         assert out["publisher"] == "Bandai"
         assert out["igdb_rating"] == 95.5
         assert out["release_year"] == 2022
+        assert out["first_release_date"] == datetime.fromtimestamp(1645689600, tz=timezone.utc)
         assert out["steam_appid"] == 1245620
         assert out.get("header_image") is None
+
+    def test_first_release_date_none_when_missing(self):
+        out = _parse_catalog_game({"id": 400, "name": "No Date"})
+        assert out["first_release_date"] is None
+        assert out["release_year"] is None
 
     def test_header_image_from_cover_url(self):
         igdb = {"id": 300, "name": "With Cover", "cover": {"url": "//images.igdb.com/igdb/image/upload/t_thumb/abc.jpg"}}
@@ -241,6 +253,109 @@ class TestFetchCatalogBatch:
             await fetch_catalog_batch(0, 50)
             query = mock_query.call_args[0][1]
             assert "rating_count >= 10" in query
+
+
+@pytest.mark.asyncio
+class TestFetchNewReleasesBatch:
+    async def test_calls_igdb_query_with_offset_limit(self):
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = [{"id": 1, "name": "A"}]
+            result = await fetch_new_releases_batch(0, 50)
+            assert result == [{"id": 1, "name": "A"}]
+            call_args = mock_query.call_args
+            assert call_args[0][0] == "games"
+            assert "offset 0" in call_args[0][1]
+            assert "limit 50" in call_args[0][1]
+
+    async def test_returns_empty_list_on_non_list_response(self):
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = None
+            result = await fetch_new_releases_batch(0, 400)
+            assert result == []
+
+    async def test_query_has_no_rating_count_floor(self):
+        """The whole point of this path is to reach games that can't have
+        cleared the normal catalog ingest's rating_count >= 10 floor yet.
+        rating_count is still fetched as a field (useful data once
+        available), just never gated on in the WHERE clause."""
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = []
+            await fetch_new_releases_batch(0, 50)
+            query = mock_query.call_args[0][1]
+            assert "rating_count >=" not in query
+            assert "rating != null" not in query
+
+    async def test_query_bounds_the_release_date_both_ways(self):
+        now = datetime(2026, 9, 1, tzinfo=timezone.utc)
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = []
+            await fetch_new_releases_batch(0, 50, now=now)
+            query = mock_query.call_args[0][1]
+            expected_lower = int((now - timedelta(days=NEW_RELEASE_INGEST_WINDOW_DAYS)).timestamp())
+            expected_upper = int(now.timestamp())
+            assert f"first_release_date >= {expected_lower}" in query
+            assert f"first_release_date <= {expected_upper}" in query
+
+    async def test_query_filters_by_supported_platforms(self):
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = []
+            await fetch_new_releases_batch(0, 50)
+            query = mock_query.call_args[0][1]
+            platform_ids = ",".join(str(p) for p in NEW_RELEASE_PLATFORM_IDS)
+            assert f"platforms = ({platform_ids})" in query
+
+    async def test_query_requires_genres_and_sorts_by_follows(self):
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = []
+            await fetch_new_releases_batch(0, 50)
+            query = mock_query.call_args[0][1]
+            assert "genres != null" in query
+            assert "sort follows desc" in query
+
+
+@pytest.mark.asyncio
+class TestIngestNewReleases:
+    async def test_ingest_processes_batch_and_returns_count(self, db):
+        batch_response = [
+            {
+                "id": 501,
+                "name": "Brand New Game",
+                "genres": [{"name": "Action"}],
+                "themes": [],
+                "game_modes": [],
+                "player_perspectives": [],
+                "involved_companies": [],
+                "rating": None,
+                "rating_count": None,
+                "aggregated_rating": None,
+                "first_release_date": 1735689600,
+                "external_games": [],
+            },
+        ]
+        with patch("services.igdb_catalog.fetch_new_releases_batch", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.side_effect = [batch_response, []]
+            count = await ingest_new_releases(db, limit=10)
+            assert count == 1
+            from models import Game
+            game = db.query(Game).filter(Game.igdb_id == 501).first()
+            assert game is not None
+            assert game.first_release_date == datetime.fromtimestamp(1735689600, tz=timezone.utc).replace(tzinfo=None)
+
+    async def test_ingest_stops_at_empty_batch(self, db):
+        with patch("services.igdb_catalog.fetch_new_releases_batch", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.return_value = []
+            count = await ingest_new_releases(db, limit=500)
+            assert count == 0
+            mock_fetch.assert_called_once()
+
+    async def test_ingest_respects_the_hard_cap_default(self, db):
+        with patch("services.igdb_catalog.NEW_RELEASE_INGEST_CAP", 10), \
+             patch("services.igdb_catalog.BATCH_SIZE", 10), \
+             patch("services.igdb_catalog.fetch_new_releases_batch", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.return_value = []
+            await ingest_new_releases(db)
+            call_args = mock_fetch.call_args
+            assert call_args[0][1] == 10  # batch_limit capped to NEW_RELEASE_INGEST_CAP
 
 
 @pytest.mark.asyncio
