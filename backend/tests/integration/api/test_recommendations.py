@@ -967,6 +967,98 @@ class TestEmbeddingStats:
         assert data["recommendations"]["total"] == 0
 
 
+@pytest.mark.asyncio
+class TestQualityStats:
+    """GET /recommendations/quality-stats — the app's own recommendation
+    health (Phase 4). Every section must degrade to status="no_data" with
+    a real note instead of a misleading 0.0 on a fresh/sparse account."""
+
+    async def test_reports_no_data_on_a_completely_fresh_account(self, client: AsyncClient, db):
+        make_user(db)
+        response = await client.get("/api/recommendations/quality-stats")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["ranker"]["status"] == "no_data"
+        assert data["ranker"]["ndcg_at_10"] is None
+        assert data["comparisons"]["status"] == "no_data"
+        assert data["explanations"]["status"] == "no_data"
+
+    async def test_reports_the_latest_ranker_eval_run(self, client: AsyncClient, db):
+        from models import RankerEvalRun
+
+        user = make_user(db)
+        db.add(RankerEvalRun(
+            user_id=user.id, outcome="rejected_baseline", candidate_ndcg_10=0.5, baseline_ndcg_10=0.7,
+        ))
+        db.add(RankerEvalRun(
+            user_id=user.id, outcome="accepted", candidate_ndcg_10=0.91, baseline_ndcg_10=0.89,
+            previous_ndcg_10=0.85, candidate_mrr=1.0, n_test=33,
+        ))
+        db.commit()
+
+        response = await client.get("/api/recommendations/quality-stats")
+        data = response.json()["ranker"]
+        assert data["status"] == "evaluated"
+        assert data["ndcg_at_10"] == 0.91
+        assert data["baseline_ndcg_at_10"] == 0.89
+        assert data["previous_ndcg_at_10"] == 0.85
+        assert data["mrr"] == 1.0
+        assert data["n_test"] == 33
+
+    async def test_reports_the_weak_comparison_rate_on_the_current_batch(self, client: AsyncClient, db):
+        user = make_user(db)
+        g1 = make_game(db, steam_appid=1, name="Strong Match")
+        g2 = make_game(db, steam_appid=2, name="Weak Match")
+        g3 = make_game(db, steam_appid=3, name="Ungrounded Match")
+        rec1 = _make_recommendation(db, user, g1)
+        rec2 = _make_recommendation(db, user, g2)
+        rec3 = _make_recommendation(db, user, g3)
+        rec1.comparison_strength = "strong"
+        rec2.comparison_strength = "weak"
+        rec3.comparison_strength = "ungrounded"
+        db.commit()
+
+        response = await client.get("/api/recommendations/quality-stats")
+        data = response.json()["comparisons"]
+        assert data["status"] == "evaluated"
+        assert data["total"] == 3
+        assert data["strong"] == 1
+        assert data["weak"] == 1
+        assert data["ungrounded"] == 1
+        assert data["weak_rate"] == pytest.approx(1 / 3, abs=0.001)
+
+    async def test_reports_no_data_when_batch_predates_comparison_tracking(self, client: AsyncClient, db):
+        """A persisted batch exists, but none of its rows have a
+        comparison_strength (e.g. saved before Phase 4 PR 2) — must not
+        report a fake 0/0 rate."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, name="Old Rec")
+        _make_recommendation(db, user, game)
+
+        response = await client.get("/api/recommendations/quality-stats")
+        data = response.json()["comparisons"]
+        assert data["status"] == "no_data"
+        assert data["weak_rate"] is None
+
+    async def test_reports_mean_explanation_grounding_score(self, client: AsyncClient, db):
+        user = make_user(db)
+        g1 = make_game(db, steam_appid=1, name="Explained 1")
+        g2 = make_game(db, steam_appid=2, name="Explained 2")
+        g3 = make_game(db, steam_appid=3, name="Not Yet Explained")
+        rec1 = _make_recommendation(db, user, g1)
+        rec2 = _make_recommendation(db, user, g2)
+        _make_recommendation(db, user, g3)
+        rec1.explanation_grounding_score = 1.0
+        rec2.explanation_grounding_score = 0.5
+        db.commit()
+
+        response = await client.get("/api/recommendations/quality-stats")
+        data = response.json()["explanations"]
+        assert data["status"] == "evaluated"
+        assert data["scored"] == 2
+        assert data["mean_grounding_score"] == pytest.approx(0.75)
+
+
 STEAM_ID_DISMISS_FIXTURE = "76561198000000099"
 
 

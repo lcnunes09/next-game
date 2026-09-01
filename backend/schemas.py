@@ -431,3 +431,53 @@ class FeedbackStatsRead(BaseModel):
     avg_liked_length: Optional[float] = None
     total_likes: int
     total_dislikes: int
+
+
+class RankerQualityStats(BaseModel):
+    """From the most recent RankerEvalRun. status="no_data" (every
+    numeric field null) whenever no retrain has run yet for this
+    account — not a 0.0, which would misleadingly read as "evaluated,
+    scored zero"."""
+    status: str  # "evaluated" | "no_data"
+    last_evaluated_at: Optional[datetime] = None
+    ndcg_at_10: Optional[float] = None
+    mrr: Optional[float] = None
+    baseline_ndcg_at_10: Optional[float] = None
+    previous_ndcg_at_10: Optional[float] = None
+    n_test: Optional[int] = None
+    note: str
+
+
+class ComparisonQualityStats(BaseModel):
+    """Weak-comparison rate over the CURRENT persisted library batch only
+    — see hybrid.classify_comparison_strength. Discover isn't included:
+    it's live/regenerated on every call, with no stable batch to report
+    a rate against."""
+    status: str  # "evaluated" | "no_data"
+    batch_generated_at: Optional[datetime] = None
+    total: int = 0
+    strong: int = 0
+    weak: int = 0
+    ungrounded: int = 0
+    weak_rate: Optional[float] = None
+    note: str
+
+
+class ExplanationQualityStats(BaseModel):
+    """Mean explanation_grounding_score across the current batch's
+    already-generated explanations — most rows won't have one yet (only
+    set when a "why you'd like this" is actually opened), so `scored` is
+    usually well below the batch size."""
+    status: str  # "evaluated" | "no_data"
+    scored: int = 0
+    mean_grounding_score: Optional[float] = None
+    note: str
+
+
+class RecommendationQualityStats(BaseModel):
+    """The app's own recommendation health — Phase 4 of the Recommender
+    Overhaul ("prove it with numbers"). Every section is independently
+    sparse-data-safe; see each section's own docstring."""
+    ranker: RankerQualityStats
+    comparisons: ComparisonQualityStats
+    explanations: ExplanationQualityStats
