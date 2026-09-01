@@ -597,6 +597,30 @@ class TestExplanation:
         assert response.status_code == 200
         assert "explanation" in response.json()
 
+    async def test_passes_taste_description_through_to_the_explanation(self, client: AsyncClient, db):
+        from models import UserProfile
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=570, name="Dota 2")
+        played_game = make_game(db, steam_appid=571, name="HL2")
+        make_user_game(db, user, played_game, playtime_minutes=600)
+        _make_recommendation(db, user, game)
+        db.add(UserProfile(user_id=user.id, taste_description="cozy slow-paced farming sims"))
+        db.commit()
+
+        captured = {}
+
+        def fake_generate_explanation(**kwargs):
+            captured["taste_description"] = kwargs.get("taste_description")
+            return "Explanation"
+
+        with patch("llm.ollama_client.generate_explanation", side_effect=fake_generate_explanation):
+            with patch("services.rag.retrieve_relevant_reviews", return_value=[]):
+                response = await client.get(f"/api/recommendations/game/{game.id}/explanation")
+
+        assert response.status_code == 200
+        assert captured["taste_description"] == "cozy slow-paced farming sims"
+
     async def test_explanation_grounds_in_the_most_similar_seed_game(self, client: AsyncClient, db, tmp_path, monkeypatch):
         """
         Regression: explanations used to always draw from the same fixed
@@ -778,6 +802,27 @@ class TestDiscoverExplanation:
                 )
         assert response.status_code == 200
         assert "Catalog Only" in response.json()["explanation"]
+
+    async def test_passes_taste_description_through_to_the_explanation(self, client: AsyncClient, db):
+        from models import UserProfile
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=None, igdb_id=42, name="Catalog Only", genres=["Indie"], igdb_rating=80.0)
+        db.add(UserProfile(user_id=user.id, taste_description="cozy slow-paced farming sims"))
+        db.commit()
+
+        captured = {}
+
+        def fake_generate_explanation(**kwargs):
+            captured["taste_description"] = kwargs.get("taste_description")
+            return "Explanation"
+
+        with patch("llm.ollama_client.generate_explanation", side_effect=fake_generate_explanation):
+            with patch("services.rag.retrieve_relevant_reviews", return_value=[]):
+                response = await client.get(f"/api/recommendations/discover/explanation/{game.id}")
+
+        assert response.status_code == 200
+        assert captured["taste_description"] == "cozy slow-paced farming sims"
 
 
 @pytest.mark.asyncio
