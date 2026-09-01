@@ -192,13 +192,26 @@ def calculate_popularity_score(review_count: Optional[int]) -> Optional[float]:
     """
     Normalize review count into a 0-1 popularity score.
     Uses log scale to prevent mega-popular games from dominating.
-    
+
     Formula: log(1 + review_count) / log(1 + MAX_REVIEWS)
     where MAX_REVIEWS is a reasonable upper bound (e.g., 500k reviews).
+
+    None only means "no input to compute from" (review_count itself
+    missing) — a review_count of exactly 0 is a real, known value (zero
+    ratings) and must return a real 0.0, not None. Confirmed live: a
+    catalog game with igdb_rating_count=0 kept returning None here forever
+    (a legitimate score, structurally unreachable), which games_needing_
+    steam_features's `popularity_score IS NULL` clause read as "never
+    attempted" — the same "spins in place instead of progressing" bug
+    already fixed for review coverage (reviews_exhausted_at) and embedding
+    coverage (metadata_embedded_at), reintroduced here for a third field
+    that was never given its own "attempted, genuinely zero" value.
     """
-    if review_count is None or review_count <= 0:
+    if review_count is None:
         return None
-    
+    if review_count <= 0:
+        return 0.0
+
     MAX_REVIEWS = 500_000
     import math
     score = math.log(1 + review_count) / math.log(1 + MAX_REVIEWS)

@@ -148,13 +148,20 @@ class TestPopularityScore:
     """Test popularity score calculation."""
 
     def test_none_review_count_returns_none(self):
+        """None means "no input to compute from" — genuinely unknown."""
         assert calculate_popularity_score(None) is None
 
-    def test_zero_review_count_returns_none(self):
-        assert calculate_popularity_score(0) is None
+    def test_zero_review_count_returns_zero(self):
+        """0 is a real, known value (zero ratings), not a missing one —
+        must return a real 0.0, not None. Regression: returning None here
+        made games_needing_steam_features's `popularity_score IS NULL`
+        clause treat an igdb_rating_count=0 game as "never attempted"
+        forever, since 0.0 could never be computed to clear it — confirmed
+        live as an infinite-loop bug during the Phase 2 catalog backfill."""
+        assert calculate_popularity_score(0) == 0.0
 
-    def test_negative_review_count_returns_none(self):
-        assert calculate_popularity_score(-10) is None
+    def test_negative_review_count_returns_zero(self):
+        assert calculate_popularity_score(-10) == 0.0
 
     def test_small_review_count(self):
         score = calculate_popularity_score(100)
