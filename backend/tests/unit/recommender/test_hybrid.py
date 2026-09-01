@@ -59,6 +59,9 @@ from recommender.hybrid import (
     EVAL_GATE_MIN_TEST_FOR_REGRESSION,
     EVAL_GATE_PREVIOUS_MAX_AGE_DAYS,
     _previous_accepted_ndcg,
+    classify_comparison_strength,
+    WEAK_COMPARISON_JACCARD_MAX,
+    _top_similar_seed_and_strength,
 )
 from models import RankerEvalRun
 
@@ -664,6 +667,51 @@ class TestThemeJaccard:
         monster_hunter = make_game(db, steam_appid=2, themes=["Action", "Fantasy"])
         undertale = make_game(db, steam_appid=3, themes=["Fantasy", "Horror", "Comedy", "Drama"])
         assert _theme_jaccard(dragon_age, monster_hunter) > _theme_jaccard(dragon_age, undertale)
+
+
+class TestClassifyComparisonStrength:
+    def test_strong_at_or_above_the_threshold(self, db: Session):
+        a = make_game(db, steam_appid=1, themes=["Action", "Fantasy"])
+        b = make_game(db, steam_appid=2, themes=["Action", "Fantasy"])
+        assert _theme_jaccard(a, b) == 1.0
+        assert classify_comparison_strength(a, b) == "strong"
+
+    def test_exactly_at_the_boundary_is_strong(self, db: Session):
+        """1 shared theme out of a 4-theme union = 0.25, exactly
+        WEAK_COMPARISON_JACCARD_MAX — >= means the boundary itself counts
+        as strong, not weak."""
+        a = make_game(db, steam_appid=1, themes=["Fantasy", "Action", "Sci-fi"])
+        b = make_game(db, steam_appid=2, themes=["Fantasy", "Horror"])
+        assert _theme_jaccard(a, b) == pytest.approx(WEAK_COMPARISON_JACCARD_MAX)
+        assert classify_comparison_strength(a, b) == "strong"
+
+    def test_below_the_threshold_is_weak(self, db: Session):
+        a = make_game(db, steam_appid=1, themes=["Fantasy", "Action", "Sci-fi"])
+        b = make_game(db, steam_appid=2, themes=["Fantasy", "Horror", "Comedy", "Drama"])
+        jaccard = _theme_jaccard(a, b)
+        assert jaccard < WEAK_COMPARISON_JACCARD_MAX
+        assert classify_comparison_strength(a, b) == "weak"
+
+    def test_no_themes_on_the_candidate_is_ungrounded_not_weak(self, db: Session):
+        """A missing-data case (IGDB enrichment gap), not a bad-match
+        case — must not be blamed on the ranker as "weak"."""
+        a = make_game(db, steam_appid=1)
+        b = make_game(db, steam_appid=2, themes=["Fantasy"])
+        a.themes = []
+        assert classify_comparison_strength(a, b) == "ungrounded"
+
+    def test_no_themes_on_the_seed_is_ungrounded_not_weak(self, db: Session):
+        a = make_game(db, steam_appid=1, themes=["Fantasy"])
+        b = make_game(db, steam_appid=2)
+        b.themes = []
+        assert classify_comparison_strength(a, b) == "ungrounded"
+
+    def test_no_themes_on_either_is_ungrounded(self, db: Session):
+        a = make_game(db, steam_appid=1)
+        b = make_game(db, steam_appid=2)
+        a.themes = []
+        b.themes = []
+        assert classify_comparison_strength(a, b) == "ungrounded"
 
 
 class TestGetSeedGameIds:
@@ -1337,6 +1385,45 @@ class TestSaveRecommendations:
         assert saved.game_id == target.id
         assert saved.game_id != decoy.id
 
+    def test_persists_comparison_strength_and_top_similar_game(self, db: Session):
+        from models import Recommendation
+
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, themes=["Fantasy", "Action"], name="Seed")
+        make_user_game(db, user, seed, playtime_minutes=MIN_PLAYTIME_SEED + 30)
+        candidate = make_game(db, steam_appid=2, themes=["Fantasy", "Action"], name="Candidate")
+
+        recs = [{
+            "game_id": candidate.id, "steam_appid": 2, "name": "Candidate", "header_image": None,
+            "score": 0.8, "als_score": 0.0, "content_score": 0.8,
+        }]
+
+        with patch("recommender.hybrid.most_similar_seed_games_blended", return_value=[(seed.id, 0.9)]):
+            save_recommendations(user, db, recs)
+
+        saved = db.query(Recommendation).filter(Recommendation.user_id == user.id).one()
+        assert saved.top_similar_game_id == seed.id
+        # Identical themes -> Jaccard 1.0 -> strong.
+        assert saved.comparison_strength == "strong"
+
+    def test_no_seed_games_leaves_comparison_fields_null(self, db: Session):
+        """No played games at all — nothing to compare against, so this
+        must not crash or fabricate a comparison."""
+        from models import Recommendation
+
+        user = make_user(db)
+        candidate = make_game(db, steam_appid=1, name="Candidate")
+        recs = [{
+            "game_id": candidate.id, "steam_appid": 1, "name": "Candidate", "header_image": None,
+            "score": 0.8, "als_score": 0.0, "content_score": 0.8,
+        }]
+
+        save_recommendations(user, db, recs)
+
+        saved = db.query(Recommendation).filter(Recommendation.user_id == user.id).one()
+        assert saved.top_similar_game_id is None
+        assert saved.comparison_strength is None
+
 
 class TestReplaceDislikedRecommendation:
     """give_feedback (api/recommendations.py) calls this after writing a
@@ -1404,6 +1491,40 @@ class TestReplaceDislikedRecommendation:
         # The disliked row is still gone even though nothing could
         # backfill it — better an honestly-shorter list than a stale one.
         assert db.query(Recommendation).filter(Recommendation.user_id == user.id).all() == []
+
+    def test_replacement_gets_a_comparison_strength_classification(self, db: Session):
+        """The replacement row deserves the same Phase 4 comparison-
+        strength classification as any row save_recommendations persists
+        — otherwise a live-replaced rec would silently never contribute
+        to the weak-comparison rate."""
+        from models import Recommendation, RecommendationFeedback
+
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, themes=["Fantasy", "Action"])
+        make_user_game(db, user, seed, playtime_minutes=MIN_PLAYTIME_SEED + 30)
+
+        disliked = make_game(db, steam_appid=2)
+        replacement = make_game(db, steam_appid=3, themes=["Fantasy", "Action"])
+        make_user_game(db, user, disliked, playtime_minutes=0)
+        make_user_game(db, user, replacement, playtime_minutes=0)
+
+        save_recommendations(user, db, [{
+            "game_id": disliked.id, "steam_appid": 2, "name": "Disliked",
+            "header_image": None, "score": 0.5, "als_score": 0.0, "content_score": 0.5,
+        }])
+        db.add(RecommendationFeedback(user_id=user.id, game_id=disliked.id, feedback_type="dislike"))
+        db.commit()
+
+        with (
+            patch("recommender.hybrid.recommend_content", return_value=[]),
+            patch("recommender.hybrid.most_similar_seed_games_blended", return_value=[(seed.id, 0.9)]),
+        ):
+            replace_disliked_recommendation(user, db, disliked.id)
+
+        saved = db.query(Recommendation).filter(Recommendation.user_id == user.id).one()
+        assert saved.game_id == replacement.id
+        assert saved.top_similar_game_id == seed.id
+        assert saved.comparison_strength == "strong"
 
     def test_does_not_reintroduce_a_game_already_in_the_batch(self, db: Session):
         """Without excluding the rest of the current batch's game_ids, the
