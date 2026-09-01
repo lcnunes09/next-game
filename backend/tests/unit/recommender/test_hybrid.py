@@ -29,6 +29,7 @@ from recommender.hybrid import (
     build_user_profile_dict,
     blend_semantic_similarity,
     most_similar_seed_games_blended,
+    _theme_jaccard,
     _repeat_delivery_penalties,
     _wishlist_pseudo_games,
     _would_recommend_by_game,
@@ -198,6 +199,49 @@ class TestMostSimilarSeedGamesBlended:
 
         assert result[0][0] == nier.id
 
+    def test_prefers_a_richer_theme_overlap_when_blended_scores_are_close(self, db: Session):
+        """Confirmed live, recommending Grim Dawn (Action/Fantasy/Horror/
+        Open world): Terraria (adds Sci-fi/Survival/Sandbox, still shares
+        4 of Grim Dawn's own themes) and Stardew Valley (shares only
+        Fantasy, adds Business/Sandbox/Romance) blended to 0.663 vs 0.66 —
+        a meaningless margin — even though Terraria is clearly the far
+        closer real match. Real genre/theme data here, close TF-IDF/
+        semantic scores mocked to reproduce the near-tie."""
+        import numpy as np
+
+        candidate = make_game(
+            db, steam_appid=1, name="Grim Dawn",
+            genres=["Role-playing (RPG)", "Hack and slash/Beat 'em up", "Adventure", "Indie"],
+            themes=["Action", "Fantasy", "Horror", "Open world"],
+        )
+        terraria = make_game(
+            db, steam_appid=2, name="Terraria",
+            genres=["Platform", "Role-playing (RPG)", "Simulator", "Strategy", "Adventure", "Indie"],
+            themes=["Action", "Fantasy", "Science fiction", "Horror", "Survival", "Sandbox", "Open world"],
+        )
+        stardew = make_game(
+            db, steam_appid=3, name="Stardew Valley",
+            genres=["Role-playing (RPG)", "Simulator", "Strategy", "Adventure", "Indie"],
+            themes=["Fantasy", "Business", "Sandbox", "Romance"],
+        )
+
+        with (
+            patch(
+                "recommender.content_model.most_similar_seed_games",
+                return_value=[(terraria.id, 0.66), (stardew.id, 0.663)],
+            ),
+            patch("recommender.hybrid.get_game_embedding", side_effect=lambda g: {
+                candidate.id: np.array([1.0, 0.0]),
+                terraria.id: np.array([1.0, 0.0]),
+                stardew.id: np.array([1.0, 0.0]),
+            }.get(g.id)),
+        ):
+            result = most_similar_seed_games_blended(
+                db, candidate.id, [terraria.id, stardew.id], top_n=2,
+            )
+
+        assert result[0][0] == terraria.id
+
     def test_falls_back_to_pure_tfidf_when_the_candidate_has_no_embedding(self, db: Session):
         candidate = make_game(db, steam_appid=1, name="Stellar Blade")
         god_of_war = make_game(db, steam_appid=2, name="God of War")
@@ -234,6 +278,39 @@ class TestMostSimilarSeedGamesBlended:
             most_similar_seed_games_blended(db, candidate.id, [1, 2, 3], top_n=2)
 
         assert mock_tfidf.call_args[1]["top_n"] == 6
+
+
+class TestThemeJaccard:
+    """Confirmed live across three separate real recommendations: this
+    ratio cleanly separates a genuinely similar game from one that only
+    shares a couple of the catalog's most generic themes, in cases where
+    the blended TF-IDF/semantic score alone did not (see _theme_jaccard's
+    own docstring for the exact numbers)."""
+
+    def test_identical_themes_score_1(self, db: Session):
+        a = make_game(db, steam_appid=1, themes=["Action", "Fantasy"])
+        b = make_game(db, steam_appid=2, themes=["Action", "Fantasy"])
+        assert _theme_jaccard(a, b) == 1.0
+
+    def test_disjoint_themes_score_0(self, db: Session):
+        a = make_game(db, steam_appid=1, themes=["Action", "Fantasy"])
+        b = make_game(db, steam_appid=2, themes=["Business", "Romance"])
+        assert _theme_jaccard(a, b) == 0.0
+
+    def test_no_themes_at_all_scores_0(self, db: Session):
+        # make_game's own `themes or ["Fantasy"]` default means passing an
+        # empty list still yields a real theme — set it directly instead.
+        a = make_game(db, steam_appid=1)
+        b = make_game(db, steam_appid=2)
+        a.themes = []
+        b.themes = []
+        assert _theme_jaccard(a, b) == 0.0
+
+    def test_real_case_dragon_age_ii_ranks_monster_hunter_above_undertale(self, db: Session):
+        dragon_age = make_game(db, steam_appid=1, themes=["Action", "Fantasy"])
+        monster_hunter = make_game(db, steam_appid=2, themes=["Action", "Fantasy"])
+        undertale = make_game(db, steam_appid=3, themes=["Fantasy", "Horror", "Comedy", "Drama"])
+        assert _theme_jaccard(dragon_age, monster_hunter) > _theme_jaccard(dragon_age, undertale)
 
 
 class TestGetSeedGameIds:

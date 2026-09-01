@@ -637,6 +637,42 @@ def blend_semantic_similarity(content_score: float, semantic_sim: Optional[float
     return 0.7 * content_score + 0.3 * semantic_sim
 
 
+def _theme_jaccard(a: Game, b: Game) -> float:
+    """
+    Fraction of the two games' COMBINED themes that are actually shared
+    (intersection / union) — confirmed live, three separate real cases,
+    that this cleanly separates a genuinely similar game from one that
+    only shares a couple of the most generic genre words:
+
+    - Grim Dawn (Action/Fantasy/Horror/Open world) vs Terraria (adds Sci-fi/
+      Survival/Sandbox): Jaccard 0.57, vs Stardew Valley (only Fantasy in
+      common, plus Business/Sandbox/Romance of its own): Jaccard 0.14 —
+      Terraria is clearly the better match, but the blended TF-IDF/semantic
+      score alone had them at 0.663 vs 0.66, an unusable margin.
+    - Dragon Age II (Action/Fantasy) vs Monster Hunter: World (exact same
+      two themes): Jaccard 1.0, vs Undertale (shares only Fantasy, adds
+      Horror/Comedy/Drama of its own): Jaccard 0.2 — yet the blended score
+      alone ranked Undertale ABOVE Monster Hunter (0.577 vs 0.539).
+    - Stellar Blade vs NieR:Automata (shares Action + Science fiction):
+      Jaccard 0.4, vs God of War (shares only Action, adds Historical):
+      Jaccard 0.25 — matches this session's own earlier, separately-
+      confirmed conclusion that NieR:Automata was the closer real match.
+
+    Genres aren't used here on purpose: the catalog's genre vocabulary is
+    small enough (RPG, Adventure, Indie, Action, ...) that most broadly-
+    similar games share most of it, so it barely discriminates — themes
+    (Horror, Historical, Romance, Business, Sandbox, ...) are the signal
+    that actually distinguishes "shallow tag overlap" from "genuinely
+    similar game."
+    """
+    a_themes = set(a.themes or [])
+    b_themes = set(b.themes or [])
+    union = a_themes | b_themes
+    if not union:
+        return 0.0
+    return len(a_themes & b_themes) / len(union)
+
+
 def most_similar_seed_games_blended(
     db: Session,
     candidate_game_id: int,
@@ -689,7 +725,16 @@ def most_similar_seed_games_blended(
             seed_embedding = _candidate_embedding_for(seed)
             if seed_embedding is not None:
                 semantic_sim = cosine_similarity_vectors(candidate_embedding, seed_embedding)
-        blended.append((game_id, blend_semantic_similarity(tfidf_score, semantic_sim)))
+        score = blend_semantic_similarity(tfidf_score, semantic_sim)
+        # See _theme_jaccard's own docstring for three separate real cases
+        # where this score alone put a shallow, generic-tag-only match
+        # (e.g. Stardew Valley, sharing only "Fantasy") within a point or
+        # two of a genuinely similar game (e.g. Terraria, sharing four
+        # themes including Horror) — nowhere near a usable margin. Themes
+        # discriminate far better than the blended score does on its own.
+        if seed is not None:
+            score = 0.6 * score + 0.4 * _theme_jaccard(candidate, seed)
+        blended.append((game_id, score))
 
     blended.sort(key=lambda pair: pair[1], reverse=True)
     return blended[:top_n]
