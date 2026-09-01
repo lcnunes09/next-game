@@ -158,6 +158,45 @@ export interface LibraryStats {
   top_genres: Array<{ genre: string; count: number }>
 }
 
+/** From the most recent RankerEvalRun. status="no_data" (every numeric field null) when no retrain has run yet. */
+export interface RankerQualityStats {
+  status: "evaluated" | "no_data"
+  last_evaluated_at: string | null
+  ndcg_at_10: number | null
+  mrr: number | null
+  baseline_ndcg_at_10: number | null
+  previous_ndcg_at_10: number | null
+  n_test: number | null
+  note: string
+}
+
+/** Weak-comparison rate over the current persisted library batch — see backend hybrid.classify_comparison_strength. */
+export interface ComparisonQualityStats {
+  status: "evaluated" | "no_data"
+  batch_generated_at: string | null
+  total: number
+  strong: number
+  weak: number
+  ungrounded: number
+  weak_rate: number | null
+  note: string
+}
+
+/** Mean explanation_grounding_score across the current batch's already-generated explanations. */
+export interface ExplanationQualityStats {
+  status: "evaluated" | "no_data"
+  scored: number
+  mean_grounding_score: number | null
+  note: string
+}
+
+/** The app's own recommendation health (Phase 4 of the Recommender Overhaul). */
+export interface RecommendationQualityStats {
+  ranker: RankerQualityStats
+  comparisons: ComparisonQualityStats
+  explanations: ExplanationQualityStats
+}
+
 /** Discover recommendation (games not in library). steam_appid may be null for catalog-only games. */
 export interface DiscoverItem {
   game_id: number

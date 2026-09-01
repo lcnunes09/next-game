@@ -4,95 +4,17 @@ import Image from "next/image"
 import { useState, useEffect } from "react"
 import {
   Trophy, Clock, Gamepad2, Library, Star, Zap,
-  Target, Award, TrendingUp, Info, X,
+  Target, Award, TrendingUp,
 } from "lucide-react"
 import { NavBar } from "@/components/NavBar"
 import { Skeleton } from "@/components/ui/skeleton"
+import { StatCard, SectionHeader } from "@/components/StatCard"
+import { RecommendationHealth } from "@/components/RecommendationHealth"
 import { cn, formatPlaytime } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
-import type { LibraryStats, PlayedGameEntry } from "@/types"
-import { getStats } from "@/lib/api"
+import type { LibraryStats, PlayedGameEntry, RecommendationQualityStats } from "@/types"
+import { getStats, getRecommendationQualityStats } from "@/lib/api"
 import { getSession } from "@/lib/session"
-
-// ── Primitives ────────────────────────────────────────────────────────────────
-
-function StatCard({
-  icon: Icon,
-  label,
-  value,
-  sub,
-  color = "purple",
-  infoText,
-}: {
-  icon: React.ElementType
-  label: string
-  value: string | number
-  sub?: string
-  color?: "purple" | "green" | "yellow" | "amber" | "red" | "muted"
-  infoText?: string
-}) {
-  const [showInfo, setShowInfo] = useState(false)
-  const bg: Record<string, string> = {
-    purple: "bg-purple-600/15 border-purple-600/20",
-    green:  "bg-green-500/15  border-green-500/20",
-    yellow: "bg-yellow-500/15 border-yellow-500/20",
-    amber:  "bg-amber-500/15  border-amber-500/20",
-    red:    "bg-red-600/15    border-red-600/20",
-    muted:  "bg-bg-elevated   border-bg-border",
-  }
-  const fg: Record<string, string> = {
-    purple: "text-purple-400",
-    green:  "text-green-400",
-    yellow: "text-yellow-400",
-    amber:  "text-amber-400",
-    red:    "text-red-400",
-    muted:  "text-text-muted",
-  }
-  return (
-    <div className="rounded-xl border border-bg-border bg-bg-card p-4 flex items-start gap-3 relative">
-      <div className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border", bg[color])}>
-        <Icon className={cn("h-4 w-4", fg[color])} />
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1">
-          <p className="text-xs text-text-muted truncate">{label}</p>
-          {infoText && (
-            <button
-              aria-label="Show more information"
-              onClick={() => setShowInfo(!showInfo)}
-              className="text-text-muted hover:text-text-secondary transition-colors shrink-0"
-            >
-              <Info className="h-3 w-3" />
-            </button>
-          )}
-        </div>
-        <p className="text-xl font-orbitron font-bold text-text-primary">{value}</p>
-        {sub && <p className="text-xs text-text-muted mt-0.5">{sub}</p>}
-      </div>
-      {showInfo && infoText && (
-        <div className="absolute top-full left-0 right-0 mt-1 z-20 rounded-lg border border-bg-border bg-bg-card shadow-lg p-3">
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-xs text-text-secondary leading-relaxed">{infoText}</p>
-            <button aria-label="Close" onClick={() => setShowInfo(false)} className="text-text-muted hover:text-text-secondary shrink-0">
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function SectionHeader({ icon: Icon, title }: { icon: React.ElementType; title: string }) {
-  return (
-    <div className="flex items-center gap-2 mb-4">
-      <Icon className="h-4 w-4 text-purple-400" />
-      <h2 className="font-orbitron text-sm font-semibold uppercase tracking-widest text-text-secondary">
-        {title}
-      </h2>
-    </div>
-  )
-}
 
 function ProgressRow({
   label, value, max, formatted, color = "purple",
@@ -173,6 +95,7 @@ export default function StatsPage() {
   const [steamId, setSteamId] = useState("")
   const [stats, setStats] = useState<LibraryStats | null>(null)
   const [loading, setLoading] = useState(true)
+  const [qualityStats, setQualityStats] = useState<RecommendationQualityStats | null>(null)
 
   useEffect(() => {
     getSession().then((s) => { if (s) { setSession(s); setSteamId(s.steamId) } })
@@ -181,6 +104,13 @@ export default function StatsPage() {
   useEffect(() => {
     if (!steamId) return
     getStats().then(setStats).catch(() => null).finally(() => setLoading(false))
+  }, [steamId])
+
+  // Own fetch, own failure mode — a quality-stats error must not blank
+  // the rest of the (already-loaded) stats page.
+  useEffect(() => {
+    if (!steamId) return
+    getRecommendationQualityStats().then(setQualityStats).catch(() => null)
   }, [steamId])
 
   return (
@@ -196,7 +126,7 @@ export default function StatsPage() {
           <div className="text-center py-20 text-text-muted">
             Sync your library to see stats.
           </div>
-        ) : <StatsContent stats={stats} />}
+        ) : <StatsContent stats={stats} qualityStats={qualityStats} />}
       </main>
     </>
   )
@@ -214,7 +144,7 @@ function LoadingSkeleton() {
   )
 }
 
-function StatsContent({ stats }: { stats: LibraryStats }) {
+function StatsContent({ stats, qualityStats }: { stats: LibraryStats; qualityStats: RecommendationQualityStats | null }) {
   const gamesWithAch = stats.games_with_achievements
   const perfectPct = gamesWithAch > 0
     ? ((stats.perfect_games / gamesWithAch) * 100).toFixed(1)
@@ -385,6 +315,9 @@ function StatsContent({ stats }: { stats: LibraryStats }) {
           </div>
         </section>
       )}
+
+      {/* ── Recommendation health ── */}
+      {qualityStats && <RecommendationHealth stats={qualityStats} />}
 
     </div>
   )

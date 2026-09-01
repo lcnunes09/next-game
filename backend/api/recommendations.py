@@ -23,6 +23,10 @@ from schemas import (
     RecommendationFeedbackCreate,
     RecommendationFeedbackRead,
     FeedbackStatsRead,
+    RecommendationQualityStats,
+    RankerQualityStats,
+    ComparisonQualityStats,
+    ExplanationQualityStats,
 )
 from recommender.rec_strength import calculate_strength_score, format_strength_factors
 from recommender.features import calculate_questionnaire_match_score
@@ -1157,6 +1161,89 @@ def get_feedback_history(
     
     feedbacks = query.order_by(RecommendationFeedback.created_at.desc()).all()
     return feedbacks
+
+
+@router.get("/quality-stats", response_model=RecommendationQualityStats)
+def get_quality_stats(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+    """
+    The app's own recommendation health, in one place — Phase 4 of the
+    Recommender Overhaul ("prove it with numbers"). Reads three stores
+    built up across Phase 4 PRs 1-3: RankerEvalRun (eval-gate history),
+    Recommendation.comparison_strength (weak-comparison rate on the
+    current batch), Recommendation.explanation_grounding_score (mean
+    grounding across already-generated explanations).
+
+    Every section is independently sparse-data-safe: this account (like
+    most) has near-zero real feedback volume, so most sections will
+    often report status="no_data" with a human note rather than a
+    misleading 0.0 or empty chart.
+    """
+    from collections import Counter
+    from models import RankerEvalRun
+
+    user = get_or_create_user_for_session(db, steam_id)
+
+    latest_run = (
+        db.query(RankerEvalRun)
+        .filter(RankerEvalRun.user_id == user.id)
+        .order_by(RankerEvalRun.created_at.desc())
+        .first()
+    )
+    if latest_run is None:
+        ranker = RankerQualityStats(status="no_data", note="No ranker retrain has run yet for this account.")
+    else:
+        ranker = RankerQualityStats(
+            status="evaluated",
+            last_evaluated_at=latest_run.created_at,
+            ndcg_at_10=latest_run.candidate_ndcg_10,
+            mrr=latest_run.candidate_mrr,
+            baseline_ndcg_at_10=latest_run.baseline_ndcg_10,
+            previous_ndcg_at_10=latest_run.previous_ndcg_10,
+            n_test=latest_run.n_test,
+            note=(
+                f"From the most recent retrain — outcome: {latest_run.outcome}."
+                if latest_run.outcome != "accepted"
+                else "From the most recently accepted model."
+            ),
+        )
+
+    recs = db.query(Recommendation).filter(Recommendation.user_id == user.id).all()
+
+    if not recs:
+        comparisons = ComparisonQualityStats(status="no_data", note="No recommendations generated yet.")
+    else:
+        strength_counts = Counter(r.comparison_strength for r in recs if r.comparison_strength is not None)
+        total_classified = strength_counts["strong"] + strength_counts["weak"] + strength_counts["ungrounded"]
+        comparisons = ComparisonQualityStats(
+            status="evaluated" if total_classified else "no_data",
+            batch_generated_at=recs[0].generated_at,
+            total=total_classified,
+            strong=strength_counts["strong"],
+            weak=strength_counts["weak"],
+            ungrounded=strength_counts["ungrounded"],
+            weak_rate=round(strength_counts["weak"] / total_classified, 4) if total_classified else None,
+            note=(
+                f"Current batch of {len(recs)} recommendation(s)."
+                if total_classified
+                else "Current batch predates comparison-strength tracking."
+            ),
+        )
+
+    scored = [r.explanation_grounding_score for r in recs if r.explanation_grounding_score is not None]
+    if not scored:
+        explanations = ExplanationQualityStats(
+            status="no_data",
+            note="No explanations generated yet — open \"why you'd like this\" on a recommendation to generate one.",
+        )
+    else:
+        explanations = ExplanationQualityStats(
+            status="evaluated",
+            scored=len(scored),
+            mean_grounding_score=round(sum(scored) / len(scored), 4),
+            note=f"Across {len(scored)} generated explanation(s) in the current batch.",
+        )
+
+    return RecommendationQualityStats(ranker=ranker, comparisons=comparisons, explanations=explanations)
 
 
 @router.get("/feedback/stats", response_model=FeedbackStatsRead)

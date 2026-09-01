@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult } from "@/types"
+import type { UserGame, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
 
@@ -243,6 +243,10 @@ export interface EmbeddingStats {
 
 export function getEmbeddingStats(): Promise<EmbeddingStats> {
   return apiFetch<EmbeddingStats>(`/api/recommendations/embedding-stats`)
+}
+
+export function getRecommendationQualityStats(): Promise<RecommendationQualityStats> {
+  return apiFetch<RecommendationQualityStats>(`/api/recommendations/quality-stats`)
 }
 
 export function getExplanation(
