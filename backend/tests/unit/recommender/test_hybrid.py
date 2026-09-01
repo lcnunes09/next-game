@@ -42,6 +42,49 @@ from recommender.hybrid import (
 )
 
 
+class TestBuildUserProfileDict:
+    def test_achievement_score_is_divided_to_the_0_1_scale(self, db: Session):
+        """UserGame.achievement_score is a 0-100 percentage (see
+        library_rollup.recompute and compute_auto_status's own `== 100.0`
+        check) — calculate_implicit_score's achievement_progress is
+        documented as 0-1. Confirmed live: passing the raw 0-100 value
+        meant any game above 0.8% completion got the full "nearly
+        completed" +2.0 bonus, every time."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        ug = make_user_game(db, user, game, playtime_minutes=60)
+        ug.achievement_score = 45.0  # 45% complete
+        db.commit()
+
+        with patch(
+            "recommender.hybrid.calculate_implicit_score", return_value=0.0
+        ) as spy:
+            build_user_profile_dict(user, db)
+
+        assert spy.call_args.kwargs["achievement_progress"] == pytest.approx(0.45)
+
+    def test_feedback_signals_are_included_in_the_inference_profile(self, db: Session):
+        """Confirmed live: feedback_genre_prefs/liked_developers/
+        disliked_developers were computed only inside retrain_models and
+        never inside build_user_profile_dict — the profile builder every
+        real recommendation request uses — so a like/dislike's four
+        learned-ranker features were structurally always 0.0 at scoring
+        time regardless of what the model had learned."""
+        from models import RecommendationFeedback
+
+        user = make_user(db)
+        liked_game = make_game(db, steam_appid=1, genres=["Action"])
+        liked_game.developer = "Bombservice"
+        make_user_game(db, user, liked_game, playtime_minutes=60)
+        db.add(RecommendationFeedback(user_id=user.id, game_id=liked_game.id, feedback_type="like"))
+        db.commit()
+
+        profile = build_user_profile_dict(user, db)
+
+        assert profile["feedback_genre_prefs"].get("Action") == 1.0
+        assert "Bombservice" in profile["liked_developers"]
+
+
 class TestWishlistPseudoGames:
     """Wishlisted-but-unplayed games blend into genre_prefs/theme_prefs as
     a modest positive signal — never into played_games itself, and never
@@ -331,13 +374,29 @@ class TestGetSeedGameIds:
         seeds = get_seed_game_ids(user, db)
         assert game.id not in seeds
 
-    def test_highly_rated_games_included_even_without_playtime(self, db: Session):
+    def test_highly_rated_abandoned_game_is_a_seed(self, db: Session):
+        """The docstring's own example: "SCUM: abandoned but rated 7" —
+        real playtime happened before the player set it aside, so it's
+        still a genuine taste signal."""
         user = make_user(db)
         rated_game = make_game(db, steam_appid=4)
-        # Abandoned (0 playtime) but rated highly
-        make_user_game(db, user, rated_game, playtime_minutes=0, personal_rating=HIGH_RATING_THRESHOLD)
+        make_user_game(
+            db, user, rated_game, playtime_minutes=120,
+            status="abandoned", personal_rating=HIGH_RATING_THRESHOLD,
+        )
         seeds = get_seed_game_ids(user, db)
         assert rated_game.id in seeds
+
+    def test_highly_rated_unplayed_backlog_game_is_not_a_seed(self, db: Session):
+        """Confirmed live: a 0-playtime backlog game rated highly became a
+        seed with no playtime filter here, and get_candidate_game_ids
+        excludes every seed from candidates — rating a backlog game made
+        it permanently unrecommendable instead of just informing taste."""
+        user = make_user(db)
+        rated_game = make_game(db, steam_appid=4)
+        make_user_game(db, user, rated_game, playtime_minutes=0, personal_rating=HIGH_RATING_THRESHOLD)
+        seeds = get_seed_game_ids(user, db)
+        assert rated_game.id not in seeds
 
     def test_low_rated_game_not_a_seed(self, db: Session):
         user = make_user(db)
@@ -477,6 +536,37 @@ class TestGetCandidateGameIds:
         game = make_game(db, steam_appid=8)
         make_user_game(db, user, game, playtime_minutes=0, status="backlog")
         candidates = get_candidate_game_ids(user, db, seed_ids={game.id})
+        assert game.id not in candidates
+
+    def test_disliked_game_is_never_a_candidate(self, db: Session):
+        """Confirmed live: the UI says "Disliked. We'll recommend less
+        like this," but dislike was filtered from NO candidate pool at
+        all — a disliked game could reappear in the very next batch
+        unchanged."""
+        from models import RecommendationFeedback
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=9)
+        make_user_game(db, user, game, playtime_minutes=0, status="backlog")
+        db.add(RecommendationFeedback(user_id=user.id, game_id=game.id, feedback_type="dislike"))
+        db.commit()
+
+        candidates = get_candidate_game_ids(user, db, seed_ids=set())
+        assert game.id not in candidates
+
+    def test_dismissed_game_is_never_a_candidate(self, db: Session):
+        """Confirmed live: dismiss was filtered from discover/subscription
+        candidates but not the library backlog pool, so a dismissed game
+        could keep re-persisting into "My Library" recommendations."""
+        from models import RecommendationFeedback
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=10)
+        make_user_game(db, user, game, playtime_minutes=0, status="backlog")
+        db.add(RecommendationFeedback(user_id=user.id, game_id=game.id, feedback_type="dismiss"))
+        db.commit()
+
+        candidates = get_candidate_game_ids(user, db, seed_ids=set())
         assert game.id not in candidates
 
     def test_zero_playtime_playing_game_not_a_candidate(self, db: Session):
@@ -971,6 +1061,42 @@ class TestRetrainModels:
         assert rpg_entries
         assert rpg_entries[0]["implicit_score"] > 0
 
+    def test_a_dismissed_zero_playtime_game_produces_no_training_example(self, db: Session):
+        """Confirmed live: a dismissed (e.g. duplicate/wrong-edition), 0-
+        playtime game fell through to the playtime<60 branch and became a
+        negative training LABEL, contradicting extract_feedback_genre_
+        preferences' own documented rule that dismiss carries no taste
+        signal and must not be treated as a dislike. It must be skipped
+        entirely, the same as a 0-playtime game with no feedback at all —
+        so with 4 other real played games, exactly 4 examples must reach
+        the ranker, not 5."""
+        from models import RecommendationFeedback
+
+        user = make_user(db)
+        for i in range(4):
+            g = make_game(db, steam_appid=100 + i, name=f"Played {i}")
+            make_user_game(db, user, g, playtime_minutes=120, status="played")
+
+        dismissed = make_game(db, steam_appid=1, name="Dismissed")
+        make_user_game(db, user, dismissed, playtime_minutes=0, status="backlog")
+        db.add(RecommendationFeedback(user_id=user.id, game_id=dismissed.id, feedback_type="dismiss"))
+        db.commit()
+
+        captured = {}
+
+        def fake_train(training_examples):
+            captured["examples"] = training_examples
+            return None, [], {}
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch("recommender.logistic_ranker.train_logistic_ranker", side_effect=fake_train),
+        ):
+            retrain_models(db)
+
+        assert len(captured["examples"]) == 4
+
 
 class TestColdStartWeakNegatives:
     """
@@ -1088,6 +1214,16 @@ class TestGetDiscoverCandidateGameIds:
         make_user_game(db, user, g, playtime_minutes=0)
         candidates = get_discover_candidate_game_ids(user, db)
         assert candidates == set()
+
+    def test_excludes_disliked_catalog_games(self, db: Session):
+        from models import RecommendationFeedback
+
+        user = make_user(db)
+        catalog = make_game(db, steam_appid=None, igdb_id=77777, name="Disliked Catalog", igdb_rating=85.0)
+        db.add(RecommendationFeedback(user_id=user.id, game_id=catalog.id, feedback_type="dislike"))
+        db.commit()
+        candidates = get_discover_candidate_game_ids(user, db)
+        assert catalog.id not in candidates
 
     def test_excludes_wishlisted_catalog_games(self, db: Session):
         from models import UserWishlist
