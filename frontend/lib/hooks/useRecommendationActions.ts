@@ -15,6 +15,9 @@ interface UseRecommendationActionsOptions {
   initialWishlisted?: boolean
   onFeedbackChange?: (gameId: number, feedback: RecommendationFeedback | null) => void
   onWishlistChange?: () => void
+  /** Splices the card out of the parent's list — also fired on dislike, since the
+   * backend now backfills a disliked slot the same way it backfills a dismissed one. */
+  onDismiss?: (gameId: number) => void
 }
 
 /**
@@ -32,6 +35,7 @@ export function useRecommendationActions({
   initialWishlisted = false,
   onFeedbackChange,
   onWishlistChange,
+  onDismiss,
 }: UseRecommendationActionsOptions) {
   const [liked, setLiked] = useState(initialFeedback?.feedback_type === "like")
   const [disliked, setDisliked] = useState(initialFeedback?.feedback_type === "dislike")
@@ -122,6 +126,9 @@ export function useRecommendationActions({
           },
         })
         onFeedbackChange?.(gameId, feedback)
+        // Same "don't show me this again" removal dismiss already does —
+        // the backend has already backfilled this slot with a fresh pick.
+        onDismiss?.(gameId)
       } catch (err) {
         console.error("Failed to dislike:", err)
         toast.error("Failed to save feedback")

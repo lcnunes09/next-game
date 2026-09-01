@@ -418,6 +418,31 @@ describe("RecommendationCard", () => {
       expect(dislikeButton).toHaveAttribute("aria-pressed", "true")
     })
 
+    it("calls onDismiss when dislike button is clicked, backing the card out like a dismiss", async () => {
+      const onDismiss = vi.fn()
+      render(<RecommendationCard rec={makeRec()} index={0} onDismiss={onDismiss} />)
+
+      const dislikeButton = screen.getByRole("button", { name: "Dislike" })
+      await user.click(dislikeButton)
+
+      await waitFor(() => {
+        expect(onDismiss).toHaveBeenCalledWith(1)
+      })
+    })
+
+    it("does not call onDismiss when like button is clicked", async () => {
+      const onDismiss = vi.fn()
+      render(<RecommendationCard rec={makeRec()} onDismiss={onDismiss} />)
+
+      const likeButton = screen.getByRole("button", { name: "Like" })
+      await user.click(likeButton)
+
+      await waitFor(() => {
+        expect(likeButton).toHaveAttribute("aria-pressed", "true")
+      })
+      expect(onDismiss).not.toHaveBeenCalled()
+    })
+
     it("handles feedback API error gracefully", async () => {
       mockGiveFeedback.mockRejectedValueOnce(new Error("API Error"))
       

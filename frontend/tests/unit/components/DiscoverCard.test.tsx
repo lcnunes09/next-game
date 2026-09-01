@@ -395,6 +395,18 @@ describe("DiscoverCard", () => {
       expect(dislikeButton).toHaveAttribute("aria-pressed", "true")
     })
 
+    it("calls onDismiss when dislike button is clicked, backing the card out like a dismiss", async () => {
+      const onDismiss = vi.fn()
+      render(<DiscoverCard item={mockItem} index={0} onDismiss={onDismiss} />)
+
+      const dislikeButton = screen.getByRole("button", { name: "Dislike" })
+      await user.click(dislikeButton)
+
+      await waitFor(() => {
+        expect(onDismiss).toHaveBeenCalledWith(10)
+      })
+    })
+
     it("removes like when dislike is clicked", async () => {
       render(
         <DiscoverCard

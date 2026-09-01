@@ -46,6 +46,7 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
     recommendationId: rec.id,
     initialFeedback,
     onFeedbackChange,
+    onDismiss,
   })
 
   // Game details modal

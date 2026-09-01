@@ -990,6 +990,87 @@ class TestFeedbackCoexistence:
 
 
 @pytest.mark.asyncio
+class TestFeedbackTriggersLiveReplacement:
+    """Disliking/dismissing a recommendation used to only ever write a
+    RecommendationFeedback row — the persisted Recommendation batch sat
+    untouched, so GET /recommendations silently shrank by one instead of
+    staying at its intended size."""
+
+    async def test_dislike_removes_the_game_and_backfills_the_batch(self, client: AsyncClient, db):
+        user = make_user(db)
+        seed = make_game(db, steam_appid=800, name="Seed")
+        make_user_game(db, user, seed, playtime_minutes=60)
+
+        disliked = make_game(db, steam_appid=801, name="Disliked Game")
+        replacement = make_game(db, steam_appid=802, name="Backlog Replacement")
+        make_user_game(db, user, disliked, playtime_minutes=0)
+        make_user_game(db, user, replacement, playtime_minutes=0)
+
+        _make_recommendation(db, user, disliked, score=0.5)
+
+        with patch("recommender.hybrid.recommend_content", return_value=[]):
+            resp = await client.post(
+                "/api/recommendations/feedback",
+                json={"game_id": disliked.id, "feedback_type": "dislike"},
+            )
+        assert resp.status_code == 200
+        assert resp.json()["feedback_type"] == "dislike"
+
+        recs_resp = await client.get("/api/recommendations")
+        assert recs_resp.status_code == 200
+        recs = recs_resp.json()
+        game_ids = {r["game_id"] for r in recs}
+        assert disliked.id not in game_ids
+        assert replacement.id in game_ids
+        assert len(recs) == 1
+
+    async def test_dismiss_also_triggers_replacement(self, client: AsyncClient, db):
+        user = make_user(db)
+        seed = make_game(db, steam_appid=810, name="Seed")
+        make_user_game(db, user, seed, playtime_minutes=60)
+
+        dismissed = make_game(db, steam_appid=811, name="Dismissed Game")
+        replacement = make_game(db, steam_appid=812, name="Backlog Replacement")
+        make_user_game(db, user, dismissed, playtime_minutes=0)
+        make_user_game(db, user, replacement, playtime_minutes=0)
+
+        _make_recommendation(db, user, dismissed, score=0.5)
+
+        with patch("recommender.hybrid.recommend_content", return_value=[]):
+            resp = await client.post(
+                "/api/recommendations/feedback",
+                json={"game_id": dismissed.id, "feedback_type": "dismiss"},
+            )
+        assert resp.status_code == 200
+
+        recs = (await client.get("/api/recommendations")).json()
+        game_ids = {r["game_id"] for r in recs}
+        assert dismissed.id not in game_ids
+        assert replacement.id in game_ids
+
+    async def test_like_does_not_touch_the_persisted_batch(self, client: AsyncClient, db):
+        """Liking a game has nothing to replace — the batch must stay
+        exactly as it was."""
+        user = make_user(db)
+        seed = make_game(db, steam_appid=820, name="Seed")
+        make_user_game(db, user, seed, playtime_minutes=60)
+
+        liked = make_game(db, steam_appid=821, name="Liked Game")
+        make_user_game(db, user, liked, playtime_minutes=0)
+        rec = _make_recommendation(db, user, liked, score=0.5)
+
+        resp = await client.post(
+            "/api/recommendations/feedback",
+            json={"game_id": liked.id, "feedback_type": "like"},
+        )
+        assert resp.status_code == 200
+
+        still_there = db.query(Recommendation).filter(Recommendation.id == rec.id).first()
+        assert still_there is not None
+        assert still_there.game_id == liked.id
+
+
+@pytest.mark.asyncio
 class TestDeliveryBatchRotation:
     async def test_repeated_page_loads_log_only_one_delivery_batch(self, client: AsyncClient, db):
         """GET /recommendations used to mint a fresh batch_id on every

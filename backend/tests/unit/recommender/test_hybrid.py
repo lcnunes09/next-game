@@ -24,6 +24,7 @@ from recommender.hybrid import (
     generate_recommendations,
     get_continue_playing_recommendations,
     save_recommendations,
+    replace_disliked_recommendation,
     retrain_models,
     score_wishlist_discover_games,
     build_user_profile_dict,
@@ -1269,6 +1270,108 @@ class TestSaveRecommendations:
         saved = db.query(Recommendation).filter(Recommendation.user_id == user.id).one()
         assert saved.game_id == target.id
         assert saved.game_id != decoy.id
+
+
+class TestReplaceDislikedRecommendation:
+    """give_feedback (api/recommendations.py) calls this after writing a
+    dislike/dismiss RecommendationFeedback row — these tests assume that
+    row already exists, matching the real call order."""
+
+    def test_returns_none_when_no_persisted_recommendation_for_game(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        assert replace_disliked_recommendation(user, db, game.id) is None
+
+    def test_removes_the_disliked_row_and_backfills_with_a_fresh_candidate(self, db: Session):
+        from models import Recommendation, RecommendationFeedback
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1)
+        make_user_game(db, user, seed, playtime_minutes=MIN_PLAYTIME_SEED + 30)
+
+        disliked = make_game(db, steam_appid=2)
+        replacement = make_game(db, steam_appid=3)
+        make_user_game(db, user, disliked, playtime_minutes=0)
+        make_user_game(db, user, replacement, playtime_minutes=0)
+
+        save_recommendations(user, db, [{
+            "game_id": disliked.id, "steam_appid": 2, "name": "Disliked",
+            "header_image": None, "score": 0.5, "als_score": 0.0, "content_score": 0.5,
+        }])
+        batch_id = db.query(Recommendation).filter(Recommendation.user_id == user.id).one().generation_batch_id
+
+        db.add(RecommendationFeedback(user_id=user.id, game_id=disliked.id, feedback_type="dislike"))
+        db.commit()
+
+        with patch("recommender.hybrid.recommend_content", return_value=[]):
+            result = replace_disliked_recommendation(user, db, disliked.id)
+
+        assert result is not None
+        assert result["game_id"] == replacement.id
+
+        saved = db.query(Recommendation).filter(Recommendation.user_id == user.id).all()
+        assert len(saved) == 1
+        assert saved[0].game_id == replacement.id
+        # Same batch — a rotation/dedup pass looking at this batch's id
+        # must not see this as a brand-new delivery.
+        assert saved[0].generation_batch_id == batch_id
+
+    def test_returns_none_when_candidate_pool_is_exhausted(self, db: Session):
+        from models import Recommendation, RecommendationFeedback
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1)
+        make_user_game(db, user, seed, playtime_minutes=MIN_PLAYTIME_SEED + 30)
+
+        disliked = make_game(db, steam_appid=2)
+        make_user_game(db, user, disliked, playtime_minutes=0)
+
+        save_recommendations(user, db, [{
+            "game_id": disliked.id, "steam_appid": 2, "name": "Disliked",
+            "header_image": None, "score": 0.5, "als_score": 0.0, "content_score": 0.5,
+        }])
+        db.add(RecommendationFeedback(user_id=user.id, game_id=disliked.id, feedback_type="dislike"))
+        db.commit()
+
+        with patch("recommender.hybrid.recommend_content", return_value=[]):
+            result = replace_disliked_recommendation(user, db, disliked.id)
+
+        assert result is None
+        # The disliked row is still gone even though nothing could
+        # backfill it — better an honestly-shorter list than a stale one.
+        assert db.query(Recommendation).filter(Recommendation.user_id == user.id).all() == []
+
+    def test_does_not_reintroduce_a_game_already_in_the_batch(self, db: Session):
+        """Without excluding the rest of the current batch's game_ids, the
+        replacement pass could re-pick a game already recommended
+        elsewhere in the same list — a duplicate card."""
+        from models import Recommendation, RecommendationFeedback
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1)
+        make_user_game(db, user, seed, playtime_minutes=MIN_PLAYTIME_SEED + 30)
+
+        disliked = make_game(db, steam_appid=2)
+        already_in_batch = make_game(db, steam_appid=3, igdb_rating=95.0)
+        replacement = make_game(db, steam_appid=4, igdb_rating=50.0)
+        make_user_game(db, user, disliked, playtime_minutes=0)
+        make_user_game(db, user, already_in_batch, playtime_minutes=0)
+        make_user_game(db, user, replacement, playtime_minutes=0)
+
+        save_recommendations(user, db, [
+            {"game_id": disliked.id, "steam_appid": 2, "name": "Disliked", "header_image": None, "score": 0.5, "als_score": 0.0, "content_score": 0.5},
+            {"game_id": already_in_batch.id, "steam_appid": 3, "name": "Already In Batch", "header_image": None, "score": 0.9, "als_score": 0.0, "content_score": 0.9},
+        ])
+        db.add(RecommendationFeedback(user_id=user.id, game_id=disliked.id, feedback_type="dislike"))
+        db.commit()
+
+        with patch("recommender.hybrid.recommend_content", return_value=[]):
+            result = replace_disliked_recommendation(user, db, disliked.id)
+
+        # already_in_batch would score higher on IGDB fallback content —
+        # it must still be skipped since it's already in the list.
+        assert result is not None
+        assert result["game_id"] == replacement.id
+
+        saved_ids = {r.game_id for r in db.query(Recommendation).filter(Recommendation.user_id == user.id).all()}
+        assert saved_ids == {already_in_batch.id, replacement.id}
 
 
 class TestRetrainModels:

@@ -1586,6 +1586,82 @@ def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) 
     return results
 
 
+def replace_disliked_recommendation(user: User, db: Session, game_id: int) -> Optional[dict]:
+    """
+    A dislike/dismiss on a persisted recommendation used to only write a
+    RecommendationFeedback row — the Recommendation row itself sat
+    untouched until the next full refresh, so GET /recommendations
+    silently shrank by one instead of staying at its intended size.
+
+    Removes the disliked/dismissed game's row and scores one fresh
+    replacement from the same candidate pool (which already excludes it,
+    since the caller is expected to have written the disqualifying
+    RecommendationFeedback row first — see get_candidate_game_ids ->
+    _excluded_feedback_game_ids), persisted into the SAME
+    generation_batch_id so it doesn't read as a brand-new batch to
+    _repeat_delivery_penalties or the delivery-dedup logic.
+
+    Returns the replacement's result-row dict, or None if there was
+    nothing persisted for this game (nothing to replace) or the
+    candidate pool is exhausted (nothing to backfill with).
+    """
+    existing = (
+        db.query(Recommendation)
+        .filter(Recommendation.user_id == user.id, Recommendation.game_id == game_id)
+        .first()
+    )
+    if not existing:
+        return None
+
+    batch_id = existing.generation_batch_id
+    other_batch_game_ids = {
+        gid
+        for (gid,) in db.query(Recommendation.game_id)
+        .filter(Recommendation.user_id == user.id, Recommendation.id != existing.id)
+        .all()
+        if gid is not None
+    }
+
+    db.delete(existing)
+    db.commit()
+
+    def resolve_candidate_ids(seed_ids):
+        return get_candidate_game_ids(user, db, seed_ids) - other_batch_game_ids
+
+    replacements = _generate_ranked_recommendations(
+        user,
+        db,
+        n=1,
+        context="library",
+        resolve_candidate_ids=resolve_candidate_ids,
+    )
+    if not replacements:
+        return None
+
+    rec = replacements[0]
+    r = Recommendation(
+        user_id=user.id,
+        game_id=rec.get("game_id"),
+        steam_appid=rec["steam_appid"],
+        name=rec["name"],
+        header_image=rec["header_image"],
+        score=rec["score"],
+        als_score=rec["als_score"],
+        content_score=rec["content_score"],
+        learned_score=rec.get("learned_score"),
+        novelty_score=rec.get("novelty_score"),
+        quality_prior_score=rec.get("quality_prior_score"),
+        using_learned_ranker=rec.get("using_learned_ranker", False),
+        diversity_badge=rec.get("diversity_badge"),
+        diversity_score=rec.get("diversity_score"),
+        generated_at=datetime.now(timezone.utc),
+        generation_batch_id=batch_id,
+    )
+    db.add(r)
+    db.commit()
+    return rec
+
+
 def save_recommendations(user: User, db: Session, recs: list[dict]):
     """Persist recommendations to DB, replacing previous ones."""
     import uuid as _uuid
