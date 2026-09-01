@@ -46,6 +46,7 @@ from recommender.hybrid import (
     CONTINUE_PLAYING_MIN_STALENESS_DAYS,
     RANKER_MIN_DISCRIMINATION_STD,
     RANKER_MIN_DISCRIMINATION_POOL,
+    SCORING_POOL_SIZE,
 )
 
 
@@ -155,6 +156,49 @@ class TestQualityPriorScore:
         score = quality_prior_score(game, user_avg_playtime_hours=5.0, global_mean_rating=65.0)
         rating_component = 0.65
         assert score == pytest.approx((rating_component + 0.5 + 0.0) / 3.0)
+
+
+class TestScoringPoolSize:
+    """Was n*3 (60 for n=20) — everything after that cutoff never entered
+    scoring at all, regardless of how good a match it might have been.
+    SCORING_POOL_SIZE decouples the retrieval depth from n."""
+
+    def test_content_model_call_uses_scoring_pool_size_not_n_times_three(self, db: Session):
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1)
+        make_user_game(db, user, seed, playtime_minutes=MIN_PLAYTIME_SEED + 30)
+        backlog = make_game(db, steam_appid=2)
+        make_user_game(db, user, backlog, playtime_minutes=0)
+
+        with patch("recommender.hybrid.recommend_content", return_value=[]) as mock_recommend:
+            generate_recommendations(user, db, n=5)
+
+        assert mock_recommend.call_args.kwargs["n"] == SCORING_POOL_SIZE
+
+    def test_igdb_fallback_pool_is_not_truncated_to_n_times_three(self, db: Session):
+        """20 backlog candidates, requesting only n=5 — the old n*3=15 cap
+        would have silently dropped the 5 lowest-rated games from ever
+        being scored. With content/quality/novelty all mocked to a fixed
+        value, only igdb_rating differentiates them, so requesting all 20
+        back (n=20) proves every one of them reached the scoring loop,
+        not just the top 15 by rating."""
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1)
+        make_user_game(db, user, seed, playtime_minutes=MIN_PLAYTIME_SEED + 30)
+
+        for i in range(20):
+            g = make_game(db, steam_appid=100 + i, igdb_rating=float(i + 1))
+            make_user_game(db, user, g, playtime_minutes=0)
+
+        with (
+            patch("recommender.hybrid.recommend_content", return_value=[]),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {})),
+            patch("recommender.hybrid._semantic_similarity_for", return_value=None),
+        ):
+            results = generate_recommendations(user, db, n=20)
+
+        assert len(results) == 20
+        assert {r["steam_appid"] for r in results} == {100 + i for i in range(20)}
 
 
 class TestGlobalMeanIgdbRating:

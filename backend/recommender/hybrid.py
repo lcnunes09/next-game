@@ -74,6 +74,17 @@ HIGH_RATING_THRESHOLD = 6     # personal_rating >= this means "liked it" even if
 #: ever hit it — TF-IDF/embedding similarity over a few hundred games is
 #: still fast for a single-user app.
 MAX_SEED_GAMES = 300
+#: How many candidates the content-similarity/IGDB-fallback retrieval
+#: keeps before every other signal (semantic blend, quality prior,
+#: novelty, learned ranker, MMR, edition-dedupe) runs. Was n*3 (60 for the
+#: default n=20) — TF-IDF cosine similarity against the full candidate
+#: pool is cheap (a single matrix-vector product even at discover's full
+#: 5,000-game cap); the real cost downstream is per-candidate embedding
+#: lookups and diversity badges, which this bounds regardless of pool
+#: size. Used for BOTH the content-model call and its IGDB-fallback twin
+#: below — they must move together or the two ranking paths end up
+#: scoring inconsistent pool depths.
+SCORING_POOL_SIZE = 300
 
 
 def get_active_ranking_config(db: Session) -> RankingWeights:
@@ -1077,7 +1088,7 @@ def _generate_ranked_recommendations(
     # Content-based similarity (requires trained model + IGDB data)
     content_results = recommend_content(
         seed_ids_list,
-        n=n * 3,  # Get more candidates for reranking
+        n=SCORING_POOL_SIZE,
         include_only_ids=candidate_ids,
     )
 
@@ -1096,7 +1107,7 @@ def _generate_ranked_recommendations(
             db.query(Game)
             .filter(Game.id.in_(candidate_ids))
             .order_by(Game.igdb_rating.desc().nullslast())
-            .limit(n * 3)
+            .limit(SCORING_POOL_SIZE)
             .all()
         )
         content_results = [(g.id, round((g.igdb_rating or 50) / 100, 4)) for g in fallback_games]
