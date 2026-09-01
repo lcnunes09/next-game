@@ -78,14 +78,42 @@ def load_content_model() -> tuple:
     return vectorizer, tfidf_matrix, meta
 
 
+def _weighted_taste_profile(tfidf_matrix, valid_indices: list[int], valid_ids: list[int], weights: Optional[dict[int, float]]):
+    """
+    Mean of the given TF-IDF rows — weighted by `weights` (game_id -> weight)
+    when given, else the plain unweighted mean this always used to be.
+    Weighting lets one strongly-loved seed outweigh many weakly-played
+    ones instead of diluting the taste profile toward the catalog average.
+    """
+    liked_vectors = tfidf_matrix[valid_indices]
+    if weights is None:
+        if sp.issparse(liked_vectors):
+            return np.asarray(liked_vectors.mean(axis=0))
+        return np.mean(liked_vectors, axis=0, keepdims=True)
+
+    w = np.array([weights.get(gid, 1.0) for gid in valid_ids], dtype=float)
+    if w.sum() <= 0:
+        w = np.ones_like(w)  # Defensive — every real weight is positive; never divide by zero.
+    if sp.issparse(liked_vectors):
+        weighted_sum = liked_vectors.multiply(w[:, np.newaxis]).sum(axis=0)
+        return np.asarray(weighted_sum) / w.sum()
+    return np.average(liked_vectors, axis=0, weights=w).reshape(1, -1)
+
+
 def recommend_content(
     liked_game_internal_ids: list[int],
     n: int = 20,
     exclude_ids: Optional[set] = None,
     include_only_ids: Optional[set] = None,
+    weights: Optional[dict[int, float]] = None,
 ) -> list[tuple[int, float]]:
     """
     Returns list of (game_internal_id, score) based on similarity to liked games.
+
+    `weights` (game_id -> weight, e.g. an implicit taste-strength score):
+    when given, the taste profile is a weighted mean instead of a plain
+    one. Optional and additive — omitting it preserves the exact prior
+    behavior.
     """
     vectorizer, tfidf_matrix, meta = load_content_model()
     if vectorizer is None:
@@ -93,16 +121,12 @@ def recommend_content(
 
     game_id_idx = meta["game_id_idx"]
 
-    valid_indices = [game_id_idx[gid] for gid in liked_game_internal_ids if gid in game_id_idx]
+    valid_ids = [gid for gid in liked_game_internal_ids if gid in game_id_idx]
+    valid_indices = [game_id_idx[gid] for gid in valid_ids]
     if not valid_indices:
         return []
 
-    # Average the liked game vectors to get a taste profile
-    liked_vectors = tfidf_matrix[valid_indices]
-    if sp.issparse(liked_vectors):
-        taste_profile = np.asarray(liked_vectors.mean(axis=0))
-    else:
-        taste_profile = np.mean(liked_vectors, axis=0, keepdims=True)
+    taste_profile = _weighted_taste_profile(tfidf_matrix, valid_indices, valid_ids, weights)
 
     sims = cosine_similarity(taste_profile, tfidf_matrix).flatten()
 
@@ -163,28 +187,63 @@ def most_similar_seed_games(
     return [(sid, float(sim)) for sid, sim in ranked[:top_n]]
 
 
+def batch_best_seed_similarity(
+    candidate_game_ids: list[int],
+    seed_game_ids: list[int],
+) -> dict[int, tuple[int, float]]:
+    """
+    For each candidate, the single seed it's most TF-IDF-similar to (and
+    that similarity) — one batched candidate×seed cosine-similarity
+    matrix rather than most_similar_seed_games called once per candidate,
+    so this stays cheap even at SCORING_POOL_SIZE candidates × up to
+    MAX_SEED_GAMES seeds. Lets ranking give credit for "one strongly
+    similar game you loved" without diluting through the averaged taste
+    profile — see hybrid.py's own use of this for why.
+    """
+    vectorizer, tfidf_matrix, meta = load_content_model()
+    if vectorizer is None:
+        return {}
+
+    game_id_idx = meta["game_id_idx"]
+    valid_candidate_ids = [gid for gid in candidate_game_ids if gid in game_id_idx]
+    valid_seed_ids = [gid for gid in seed_game_ids if gid in game_id_idx]
+    if not valid_candidate_ids or not valid_seed_ids:
+        return {}
+
+    candidate_indices = [game_id_idx[gid] for gid in valid_candidate_ids]
+    seed_indices = [game_id_idx[gid] for gid in valid_seed_ids]
+    sims = cosine_similarity(tfidf_matrix[candidate_indices], tfidf_matrix[seed_indices])
+
+    result: dict[int, tuple[int, float]] = {}
+    for i, candidate_id in enumerate(valid_candidate_ids):
+        best_j = int(np.argmax(sims[i]))
+        result[candidate_id] = (valid_seed_ids[best_j], float(sims[i][best_j]))
+    return result
+
+
 def similarity_scores_for_ids(
     liked_game_internal_ids: list[int],
     target_game_ids: list[int],
+    weights: Optional[dict[int, float]] = None,
 ) -> dict[int, float]:
     """
     Cosine similarity of the taste profile (mean TF-IDF of liked games) to each
     target game row in the content model. Targets not present in the model are omitted.
+
+    `weights` — see recommend_content's own docstring; same optional,
+    additive weighted-mean behavior.
     """
     vectorizer, tfidf_matrix, meta = load_content_model()
     if vectorizer is None or not target_game_ids:
         return {}
 
     game_id_idx = meta["game_id_idx"]
-    valid_indices = [game_id_idx[gid] for gid in liked_game_internal_ids if gid in game_id_idx]
+    valid_ids = [gid for gid in liked_game_internal_ids if gid in game_id_idx]
+    valid_indices = [game_id_idx[gid] for gid in valid_ids]
     if not valid_indices:
         return {}
 
-    liked_vectors = tfidf_matrix[valid_indices]
-    if sp.issparse(liked_vectors):
-        taste_profile = np.asarray(liked_vectors.mean(axis=0))
-    else:
-        taste_profile = np.mean(liked_vectors, axis=0, keepdims=True)
+    taste_profile = _weighted_taste_profile(tfidf_matrix, valid_indices, valid_ids, weights)
 
     sims = cosine_similarity(taste_profile, tfidf_matrix).flatten()
 

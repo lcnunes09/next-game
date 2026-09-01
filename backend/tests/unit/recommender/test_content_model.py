@@ -15,6 +15,8 @@ from recommender.content_model import (
     train_content_model,
     recommend_content,
     most_similar_seed_games,
+    batch_best_seed_similarity,
+    similarity_scores_for_ids,
     save_content_model,
     load_content_model,
 )
@@ -203,6 +205,88 @@ class TestRecommendContent:
         monkeypatch.setattr(cm, "CONTENT_MODEL_PATH", tmp_path / "nonexistent.joblib")
         results = recommend_content(liked_game_internal_ids=[1])
         assert results == []
+
+
+class TestRecommendContentWeighted:
+    """weights is optional and additive — omitting it (every test above)
+    preserves the exact prior unweighted-mean behavior."""
+
+    @pytest.fixture(autouse=True)
+    def setup_model(self, tmp_path, monkeypatch):
+        import recommender.content_model as cm
+
+        monkeypatch.setattr(cm, "MODEL_DIR", tmp_path)
+        monkeypatch.setattr(cm, "CONTENT_MODEL_PATH", tmp_path / "content_vectorizer.joblib")
+        monkeypatch.setattr(cm, "CONTENT_MATRIX_PATH", tmp_path / "content_matrix.joblib")
+        monkeypatch.setattr(cm, "CONTENT_META_PATH", tmp_path / "content_meta.joblib")
+
+        games = [
+            {"id": 1, "steam_appid": 100, "genres": ["Action"], "themes": ["Fantasy"], "game_modes": ["Single player"], "developer": "Dev"},
+            {"id": 4, "steam_appid": 400, "genres": ["RPG"], "themes": ["Fantasy"], "game_modes": ["Single player"], "developer": "RPGDev"},
+            {"id": 5, "steam_appid": 500, "genres": ["Action"], "themes": ["Fantasy"], "game_modes": ["Single player"], "developer": "Dev"},
+        ]
+        v, m, meta = train_content_model(games)
+        save_content_model(v, m, meta)
+
+    def test_weighting_toward_one_seed_shifts_similarity_toward_it(self):
+        """Two seeds (1: Action, 4: RPG) equally weighted vs. heavily
+        weighted toward seed 1 — a candidate that shares seed 1's genre
+        exactly (5: Action) must score higher once seed 1 dominates the
+        weighted mean, not stay tied to the unweighted average."""
+        unweighted = dict(recommend_content(liked_game_internal_ids=[1, 4], include_only_ids={5}))
+        weighted_toward_1 = dict(
+            recommend_content(liked_game_internal_ids=[1, 4], include_only_ids={5}, weights={1: 100.0, 4: 0.01})
+        )
+        assert weighted_toward_1[5] > unweighted[5]
+
+    def test_no_weights_key_defaults_to_a_weight_of_one(self):
+        """A seed missing from the weights dict must not silently drop out
+        of the taste profile — it still contributes at weight 1.0."""
+        with_all_weighted = dict(recommend_content(liked_game_internal_ids=[1, 4], include_only_ids={5}, weights={1: 1.0, 4: 1.0}))
+        with_one_missing = dict(recommend_content(liked_game_internal_ids=[1, 4], include_only_ids={5}, weights={1: 1.0}))
+        assert with_all_weighted[5] == pytest.approx(with_one_missing[5])
+
+    def test_similarity_scores_for_ids_accepts_weights_too(self):
+        unweighted = similarity_scores_for_ids(liked_game_internal_ids=[1, 4], target_game_ids=[5])
+        weighted_toward_1 = similarity_scores_for_ids(
+            liked_game_internal_ids=[1, 4], target_game_ids=[5], weights={1: 100.0, 4: 0.01}
+        )
+        assert weighted_toward_1[5] > unweighted[5]
+
+
+class TestBatchBestSeedSimilarity:
+    @pytest.fixture(autouse=True)
+    def setup_model(self, tmp_path, monkeypatch):
+        import recommender.content_model as cm
+
+        monkeypatch.setattr(cm, "MODEL_DIR", tmp_path)
+        monkeypatch.setattr(cm, "CONTENT_MODEL_PATH", tmp_path / "content_vectorizer.joblib")
+        monkeypatch.setattr(cm, "CONTENT_MATRIX_PATH", tmp_path / "content_matrix.joblib")
+        monkeypatch.setattr(cm, "CONTENT_META_PATH", tmp_path / "content_meta.joblib")
+
+        games = [
+            {"id": 1, "steam_appid": 100, "genres": ["Action"], "themes": ["Fantasy"], "game_modes": ["Single player"], "developer": "Dev"},
+            {"id": 2, "steam_appid": 200, "genres": ["Puzzle"], "themes": ["Comedy"], "game_modes": ["Multiplayer"], "developer": "Other"},
+            {"id": 5, "steam_appid": 500, "genres": ["Action"], "themes": ["Fantasy"], "game_modes": ["Single player"], "developer": "Dev"},
+        ]
+        v, m, meta = train_content_model(games)
+        save_content_model(v, m, meta)
+
+    def test_picks_the_more_similar_seed_per_candidate(self):
+        result = batch_best_seed_similarity(candidate_game_ids=[5], seed_game_ids=[1, 2])
+        best_seed_id, score = result[5]
+        assert best_seed_id == 1
+        assert score > 0.5
+
+    def test_omits_a_candidate_not_in_the_model(self):
+        result = batch_best_seed_similarity(candidate_game_ids=[9999], seed_game_ids=[1, 2])
+        assert result == {}
+
+    def test_empty_when_model_not_loaded(self, tmp_path, monkeypatch):
+        import recommender.content_model as cm
+        monkeypatch.setattr(cm, "CONTENT_MODEL_PATH", tmp_path / "nonexistent.joblib")
+        result = batch_best_seed_similarity(candidate_game_ids=[5], seed_game_ids=[1])
+        assert result == {}
 
 
 # ── most_similar_seed_games ────────────────────────────────────────────────

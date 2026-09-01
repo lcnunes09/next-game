@@ -23,6 +23,7 @@ from recommender.content_model import (
     load_content_model,
     recommend_content,
     similarity_scores_for_ids,
+    batch_best_seed_similarity,
     train_content_model,
     save_content_model,
 )
@@ -410,6 +411,57 @@ def get_seed_game_ids(user: User, db: Session) -> list[int]:
         seed_ids = {ug.game_id for ug in rows}
 
     return list(seed_ids)
+
+
+#: A seed already passed get_seed_game_ids' own significance bar to be
+#: included at all — even a weakly-scored one (e.g. a since-abandoned game
+#: that only qualified via the high-rating branch, whose implicit_score
+#: can land at or below 0) should retain some representation in the taste
+#: profile, not effectively erase itself or invert the weighted mean via
+#: a zero/negative weight.
+MIN_SEED_WEIGHT = 0.5
+
+
+def get_seed_weights(user: User, db: Session, seed_ids: set[int]) -> dict[int, float]:
+    """
+    Per-seed taste strength (game_id -> weight), for weighting the TF-IDF
+    taste-centroid mean in content_model.py instead of averaging every
+    seed equally. Computed via the same calculate_implicit_score +
+    blend_taste_signal logic build_user_profile_dict's own loop already
+    applies per UserGame — that loop discards the per-game association
+    (only accumulates into a flat list), so this is a small, separately-
+    scoped query rather than a reuse of its output.
+
+    Confirmed live: an unweighted mean over up to 300 seeds converges
+    toward the catalog average, diluting a genuinely strong match (e.g. a
+    500-hour favorite) down to the same influence as a 30-minute session
+    that barely cleared the seed threshold.
+    """
+    if not seed_ids:
+        return {}
+
+    user_profile_row = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    recency_emphasis = user_profile_row.taste_recency_emphasis if user_profile_row else 0.0
+    would_recommend_by_game = _would_recommend_by_game(user, db)
+
+    rows = (
+        db.query(UserGame)
+        .filter(UserGame.user_id == user.id, UserGame.game_id.in_(seed_ids))
+        .all()
+    )
+    weights: dict[int, float] = {}
+    for ug in rows:
+        implicit_score = calculate_implicit_score(
+            playtime_minutes=ug.playtime_minutes,
+            is_favorite=ug.is_favorite,
+            personal_rating=ug.personal_rating,
+            status=ug.status,
+            achievement_progress=(ug.achievement_score or 0.0) / 100.0,
+            would_recommend=would_recommend_by_game.get(ug.game_id),
+        )
+        taste_weight = blend_taste_signal(implicit_score, ug.last_played, recency_emphasis)
+        weights[ug.game_id] = max(taste_weight, MIN_SEED_WEIGHT)
+    return weights
 
 
 def get_candidate_game_ids(user: User, db: Session, seed_ids: set[int]) -> set[int]:
@@ -894,6 +946,41 @@ def _theme_jaccard(a: Game, b: Game) -> float:
     return len(a_themes & b_themes) / len(union)
 
 
+def _best_matching_seed_content_scores(
+    candidate_games: list[Game],
+    seed_ids: list[int],
+    seeds_by_id: dict[int, Game],
+) -> dict[int, float]:
+    """
+    Per-candidate "best single seed match" score, blended with theme
+    overlap the same 0.6/0.4 way most_similar_seed_games_blended already
+    does for explanations — this is that same correction reaching
+    RANKING, not just the explanation text next to it. One batched
+    candidate×seed similarity call (content_model.batch_best_seed_
+    similarity), not one call per candidate.
+
+    Ranking previously only compared a candidate against the AVERAGED
+    seed centroid (get_seed_weights addresses the dilution there), never
+    against individual seeds — so a candidate that's a near-perfect match
+    for exactly one strongly-loved game, but only mediocre on average,
+    never got credit for that. This is the max-over-seeds term: content_
+    score folds in max(centroid similarity, best single-seed match).
+    """
+    candidate_ids = [g.id for g in candidate_games]
+    best_by_candidate = batch_best_seed_similarity(candidate_ids, seed_ids)
+    candidates_by_id = {g.id: g for g in candidate_games}
+
+    scores: dict[int, float] = {}
+    for candidate_id, (best_seed_id, tfidf_sim) in best_by_candidate.items():
+        candidate = candidates_by_id.get(candidate_id)
+        seed = seeds_by_id.get(best_seed_id)
+        if candidate is None or seed is None:
+            scores[candidate_id] = tfidf_sim
+            continue
+        scores[candidate_id] = 0.6 * tfidf_sim + 0.4 * _theme_jaccard(candidate, seed)
+    return scores
+
+
 def most_similar_seed_games_blended(
     db: Session,
     candidate_game_id: int,
@@ -1085,11 +1172,19 @@ def _generate_ranked_recommendations(
 
     weights = get_active_ranking_config(db)
 
+    # Weight the taste centroid by each seed's implicit taste strength —
+    # see get_seed_weights' own docstring for why an unweighted mean
+    # dilutes a genuinely strong match down to the same influence as one
+    # that barely cleared the seed threshold.
+    seed_weights = get_seed_weights(user, db, set(seed_ids_list))
+    seeds_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(seed_ids_list)).all()}
+
     # Content-based similarity (requires trained model + IGDB data)
     content_results = recommend_content(
         seed_ids_list,
         n=SCORING_POOL_SIZE,
         include_only_ids=candidate_ids,
+        weights=seed_weights,
     )
 
     used_igdb_fallback = False
@@ -1135,6 +1230,7 @@ def _generate_ranked_recommendations(
     ).scalar()
     user_avg_playtime_hours = float(user_avg_playtime_minutes) / 60.0 if user_avg_playtime_minutes else None
     global_mean_rating = _global_mean_igdb_rating(db)
+    best_seed_scores = _best_matching_seed_content_scores(candidate_games, seed_ids_list, seeds_by_id)
 
     repeat_penalties = _repeat_delivery_penalties(user.id, db)
 
@@ -1144,6 +1240,10 @@ def _generate_ranked_recommendations(
         content_score = blend_semantic_similarity(
             content_score, _semantic_similarity_for(game, user_taste_embedding)
         )
+        # One strongly-loved seed should be able to outweigh a diluted
+        # centroid match — see _best_matching_seed_content_scores' own
+        # docstring. Never lowers content_score, only raises it.
+        content_score = max(content_score, best_seed_scores.get(game.id, 0.0))
         learned_score = learned_scores.get(game.id, content_score)  # Fallback to content
         quality_score = quality_prior_score(game, user_avg_playtime_hours, global_mean_rating)
         novelty_score = 1.0 - (game.popularity_score or 0.5)  # Less popular = more novel
@@ -1381,8 +1481,14 @@ def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) 
     games_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(game_ids)).all()}
     weights = get_active_ranking_config(db)
 
+    seed_weights = get_seed_weights(user, db, set(seed_ids_list))
+    seeds_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(seed_ids_list)).all()}
+
     vectorizer, _, _ = load_content_model()
-    sim_dict = similarity_scores_for_ids(seed_ids_list, game_ids) if vectorizer is not None else {}
+    sim_dict = (
+        similarity_scores_for_ids(seed_ids_list, game_ids, weights=seed_weights)
+        if vectorizer is not None else {}
+    )
 
     content_scores: dict[int, float] = {}
     for gid in game_ids:
@@ -1410,6 +1516,7 @@ def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) 
     ).scalar()
     user_avg_playtime_hours = float(user_avg_playtime_minutes) / 60.0 if user_avg_playtime_minutes else None
     global_mean_rating = _global_mean_igdb_rating(db)
+    best_seed_scores = _best_matching_seed_content_scores(candidate_games, seed_ids_list, seeds_by_id)
 
     user_taste_embedding = user_profile_dict.get("taste_embedding")
 
@@ -1419,6 +1526,7 @@ def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) 
         content_score = blend_semantic_similarity(
             content_score, _semantic_similarity_for(game, user_taste_embedding)
         )
+        content_score = max(content_score, best_seed_scores.get(game.id, 0.0))
         learned_score = learned_scores.get(game.id, content_score)
         quality_score = quality_prior_score(game, user_avg_playtime_hours, global_mean_rating)
         novelty_score = 1.0 - (game.popularity_score or 0.5)

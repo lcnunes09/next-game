@@ -47,6 +47,9 @@ from recommender.hybrid import (
     RANKER_MIN_DISCRIMINATION_STD,
     RANKER_MIN_DISCRIMINATION_POOL,
     SCORING_POOL_SIZE,
+    get_seed_weights,
+    _best_matching_seed_content_scores,
+    MIN_SEED_WEIGHT,
 )
 
 
@@ -199,6 +202,69 @@ class TestScoringPoolSize:
 
         assert len(results) == 20
         assert {r["steam_appid"] for r in results} == {100 + i for i in range(20)}
+
+
+class TestGetSeedWeights:
+    def test_favorite_high_playtime_outweighs_a_game_barely_over_the_seed_threshold(self, db: Session):
+        user = make_user(db)
+        loved = make_game(db, steam_appid=1, name="Loved")
+        barely = make_game(db, steam_appid=2, name="Barely Qualifying")
+        make_user_game(db, user, loved, playtime_minutes=3000, is_favorite=True, personal_rating=10)
+        make_user_game(db, user, barely, playtime_minutes=MIN_PLAYTIME_SEED)
+
+        weights = get_seed_weights(user, db, {loved.id, barely.id})
+        assert weights[loved.id] > weights[barely.id]
+
+    def test_weight_never_drops_below_the_floor(self, db: Session):
+        """A game that only qualified as a seed via the high-rating branch
+        (playtime>0 but abandoned) can produce a low/negative implicit_score
+        — it must still retain SOME representation in the taste centroid,
+        not vanish or invert the weighted mean."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        make_user_game(db, user, game, playtime_minutes=5, personal_rating=HIGH_RATING_THRESHOLD, status="abandoned")
+
+        with patch("recommender.hybrid.blend_taste_signal", return_value=-3.0):
+            weights = get_seed_weights(user, db, {game.id})
+        assert weights[game.id] == MIN_SEED_WEIGHT
+
+    def test_empty_seed_ids_returns_empty_dict(self, db: Session):
+        user = make_user(db)
+        assert get_seed_weights(user, db, set()) == {}
+
+    def test_only_covers_the_requested_seed_ids(self, db: Session):
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1)
+        other = make_game(db, steam_appid=2)
+        make_user_game(db, user, seed, playtime_minutes=200)
+        make_user_game(db, user, other, playtime_minutes=200)
+
+        weights = get_seed_weights(user, db, {seed.id})
+        assert set(weights.keys()) == {seed.id}
+
+
+class TestBestMatchingSeedContentScores:
+    def test_blends_tfidf_similarity_with_theme_jaccard(self, db: Session):
+        candidate = make_game(db, steam_appid=1, name="Candidate", genres=["Action"], themes=["Fantasy", "Horror"])
+        seed = make_game(db, steam_appid=2, name="Seed", genres=["Action"], themes=["Fantasy"])
+
+        with patch("recommender.hybrid.batch_best_seed_similarity", return_value={candidate.id: (seed.id, 0.9)}):
+            scores = _best_matching_seed_content_scores([candidate], [seed.id], {seed.id: seed})
+
+        theme_jaccard = 1 / 2  # {Fantasy} shared / {Fantasy, Horror} union
+        assert scores[candidate.id] == pytest.approx(0.6 * 0.9 + 0.4 * theme_jaccard)
+
+    def test_falls_back_to_raw_similarity_when_seed_missing(self, db: Session):
+        candidate = make_game(db, steam_appid=1)
+        with patch("recommender.hybrid.batch_best_seed_similarity", return_value={candidate.id: (99999, 0.7)}):
+            scores = _best_matching_seed_content_scores([candidate], [99999], {})
+        assert scores[candidate.id] == 0.7
+
+    def test_empty_when_no_batch_result(self, db: Session):
+        candidate = make_game(db, steam_appid=1)
+        with patch("recommender.hybrid.batch_best_seed_similarity", return_value={}):
+            scores = _best_matching_seed_content_scores([candidate], [], {})
+        assert scores == {}
 
 
 class TestGlobalMeanIgdbRating:
