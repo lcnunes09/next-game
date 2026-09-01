@@ -16,6 +16,7 @@ import { useRecommendationActions } from "@/lib/hooks/useRecommendationActions"
 import type { RecommendationFeedback } from "@/types"
 import { platformConfig } from "@/lib/platforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
+import { useViewportTracking, logRecommendationInteracted } from "@/lib/tracking"
 
 /** First N cards match GameCard-style eager loading / LCP behaviour. */
 const PRIORITY_IMAGE_COUNT = 3
@@ -59,6 +60,19 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
   const ownedPlatforms = rec.platforms ?? []
   const subscriptionBadges = dedupedSubscriptionBadges(rec.subscription_sources)
 
+  const deliveredId = rec.delivered_id ?? null
+  const { elementRef } = useViewportTracking(deliveredId)
+
+  function openDetails() {
+    if (deliveredId) logRecommendationInteracted(deliveredId, "click")
+    setShowDetailsModal(true)
+  }
+
+  function handleWishlistClick() {
+    if (!wishlisted && deliveredId) logRecommendationInteracted(deliveredId, "save")
+    handleWishlist()
+  }
+
   async function loadExplanation(forceRefresh = false) {
     if (explanation && !forceRefresh) {
       setExpanded((v) => !v)
@@ -82,6 +96,7 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
 
   return (
     <motion.div
+      ref={elementRef}
       data-testid="recommendation-card"
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
@@ -356,7 +371,7 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
           
           {!fromLibrary && (
             <button
-              onClick={handleWishlist}
+              onClick={handleWishlistClick}
               disabled={feedbackLoading}
               className={cn(
                 "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all",
@@ -370,9 +385,9 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
               Wishlist
             </button>
           )}
-          
+
           <button
-            onClick={() => setShowDetailsModal(true)}
+            onClick={openDetails}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all bg-bg-elevated border border-bg-border text-text-secondary hover:border-purple-500/50 hover:text-purple-400"
             title="View game details"
           >

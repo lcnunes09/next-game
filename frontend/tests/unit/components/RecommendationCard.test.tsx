@@ -24,6 +24,12 @@ const mockGiveFeedback = vi.fn()
 const mockRemoveFeedback = vi.fn()
 const mockAddToWishlist = vi.fn()
 const mockRemoveFromWishlist = vi.fn()
+const mockLogRecommendationInteracted = vi.fn()
+
+vi.mock("@/lib/tracking", () => ({
+  useViewportTracking: () => ({ elementRef: { current: null }, hasBeenViewed: false }),
+  logRecommendationInteracted: (...args: unknown[]) => mockLogRecommendationInteracted(...args),
+}))
 
 vi.mock("@/lib/api", () => ({
   getExplanation: (...args: unknown[]) => mockGetExplanation(...args),
@@ -526,6 +532,51 @@ describe("RecommendationCard", () => {
       await waitFor(() => {
         expect(screen.queryByTestId("game-detail-modal")).not.toBeInTheDocument()
       })
+    })
+  })
+
+  describe("Interaction Tracking", () => {
+    it("logs a click interaction when More Details is clicked, given a delivered_id", async () => {
+      render(<RecommendationCard rec={makeRec({ delivered_id: 42 })} />)
+
+      const moreDetailsButtons = screen.getAllByRole("button", { name: /more details/i })
+      await user.click(moreDetailsButtons[0])
+
+      expect(mockLogRecommendationInteracted).toHaveBeenCalledWith(42, "click")
+    })
+
+    it("does not log a click interaction without a delivered_id", async () => {
+      render(<RecommendationCard rec={makeRec({ delivered_id: null })} />)
+
+      const moreDetailsButtons = screen.getAllByRole("button", { name: /more details/i })
+      await user.click(moreDetailsButtons[0])
+
+      expect(mockLogRecommendationInteracted).not.toHaveBeenCalled()
+    })
+
+    it("logs a save interaction when the wishlist button adds the game, given a delivered_id", async () => {
+      render(<RecommendationCard rec={makeRec({ delivered_id: 42 })} />)
+
+      const wishlistBtn = screen.getByRole("button", { name: "Wishlist" })
+      await user.click(wishlistBtn)
+
+      await waitFor(() => {
+        expect(mockAddToWishlist).toHaveBeenCalledWith(1)
+      })
+      expect(mockLogRecommendationInteracted).toHaveBeenCalledWith(42, "save")
+    })
+
+    it("does not log a save interaction when removing from the wishlist", async () => {
+      render(<RecommendationCard rec={makeRec({ delivered_id: 42 })} />)
+
+      const wishlistBtn = screen.getByRole("button", { name: "Wishlist" })
+      await user.click(wishlistBtn)
+      await waitFor(() => expect(mockAddToWishlist).toHaveBeenCalledWith(1))
+      mockLogRecommendationInteracted.mockClear()
+
+      await user.click(wishlistBtn)
+      await waitFor(() => expect(mockRemoveFromWishlist).toHaveBeenCalledWith(1))
+      expect(mockLogRecommendationInteracted).not.toHaveBeenCalled()
     })
   })
 

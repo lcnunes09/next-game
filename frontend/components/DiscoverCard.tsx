@@ -37,6 +37,7 @@ import { GameDetailModal } from "@/components/GameDetailModal"
 import { InfoTooltip } from "@/components/InfoTooltip"
 import { useRecommendationActions } from "@/lib/hooks/useRecommendationActions"
 import type { RecommendationFeedback } from "@/types"
+import { useViewportTracking, logRecommendationInteracted } from "@/lib/tracking"
 
 interface DiscoverCardProps {
   item: DiscoverItemType
@@ -93,7 +94,15 @@ export function DiscoverCard({
 
   // Game details modal
   const [showDetailsModal, setShowDetailsModal] = useState(false)
-  
+
+  const deliveredId = item.delivered_id ?? null
+  const { elementRef } = useViewportTracking(deliveredId)
+
+  function openDetails() {
+    if (deliveredId) logRecommendationInteracted(deliveredId, "click")
+    setShowDetailsModal(true)
+  }
+
   async function loadExplanation(forceRefresh = false) {
     if (explanation && !forceRefresh) {
       setExpanded((v) => !v)
@@ -122,11 +131,17 @@ export function DiscoverCard({
         await removeFromWishlist(item.game_id)
       } else {
         await addToWishlist(item.game_id)
+        if (deliveredId) logRecommendationInteracted(deliveredId, "save")
       }
       onWishlistChange()
     } catch {
       // Error feedback could be added (e.g. toast)
     }
+  }
+
+  function handleWishlistClick() {
+    if (!wishlisted && deliveredId) logRecommendationInteracted(deliveredId, "save")
+    handleWishlist()
   }
 
   async function handlePlatformChange(platform: string) {
@@ -140,6 +155,7 @@ export function DiscoverCard({
 
   return (
     <motion.div
+      ref={elementRef}
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: index * 0.05, duration: 0.3 }}
@@ -441,7 +457,7 @@ export function DiscoverCard({
           </button>
           
           <button
-            onClick={handleWishlist}
+            onClick={handleWishlistClick}
             disabled={feedbackLoading}
             className={cn(
               "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all",
@@ -454,9 +470,9 @@ export function DiscoverCard({
             <Heart className={cn("h-3.5 w-3.5", wishlisted && "fill-current")} />
             Wishlist
           </button>
-          
+
           <button
-            onClick={() => setShowDetailsModal(true)}
+            onClick={openDetails}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all bg-bg-elevated border border-bg-border text-text-secondary hover:border-purple-500/50 hover:text-purple-400"
             title="View game details"
           >
@@ -519,7 +535,7 @@ export function DiscoverCard({
                     Regenerate
                   </button>
                   <button
-                    onClick={() => setShowDetailsModal(true)}
+                    onClick={openDetails}
                     className="text-xs text-text-muted hover:text-purple-400 transition-colors flex items-center gap-1"
                   >
                     <MoreHorizontal className="h-2.5 w-2.5" />

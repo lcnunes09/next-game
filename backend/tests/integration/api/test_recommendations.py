@@ -194,6 +194,35 @@ class TestGetRecommendations:
         response = await client.get(f"/api/recommendations")
         assert response.json()[0]["platforms"] == []
 
+    async def test_exposes_a_delivered_id_for_tracking(self, client: AsyncClient, db):
+        """delivered_id is what the frontend reports view/interaction
+        tracking events against — it didn't exist on this response at all
+        before, so there was nothing to report against."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=570, name="Trackable Game")
+        _make_recommendation(db, user, game)
+
+        response = await client.get(f"/api/recommendations")
+        assert response.json()[0]["delivered_id"] is not None
+
+    async def test_reuses_the_same_delivered_id_across_repeated_page_loads(self, client: AsyncClient, db):
+        """The delivery-logging loop only inserts once per batch — repeated
+        GETs of the same unchanged batch must keep returning the same
+        delivered_id, not a fresh one each time. Needs a real
+        generation_batch_id (unlike _make_recommendation's default None) —
+        dedup only ever kicks in for an actual shared batch, by design."""
+        import uuid as _uuid
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=570, name="Same Delivery")
+        rec = _make_recommendation(db, user, game)
+        rec.generation_batch_id = str(_uuid.uuid4())
+        db.commit()
+
+        first = (await client.get(f"/api/recommendations")).json()[0]["delivered_id"]
+        second = (await client.get(f"/api/recommendations")).json()[0]["delivered_id"]
+        assert first == second
+
 
 @pytest.mark.asyncio
 class TestDiscoverRecommendations:
@@ -277,6 +306,43 @@ class TestDiscoverRecommendations:
 
         data = response.json()
         assert data[0]["subscription_sources"] is None
+
+    async def test_discover_exposes_a_delivered_id_for_tracking(self, client: AsyncClient, db):
+        """Discover recs are live, not persisted — they had no
+        RecommendationDelivered logging at all before, so there was no
+        delivered_id to report tracking events against."""
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        catalog = make_game(db, steam_appid=None, igdb_id=100, name="Catalog Game", genres=["Action"])
+
+        with patch("recommender.hybrid.generate_discover_recommendations", return_value=[
+            {"game_id": catalog.id, "steam_appid": None, "name": catalog.name, "header_image": None,
+             "score": 0.85, "als_score": 0.0, "content_score": 0.85}
+        ]):
+            response = await client.get(f"/api/recommendations/discover?limit=10")
+
+        assert response.json()[0]["delivered_id"] is not None
+
+    async def test_discover_logs_a_fresh_delivered_id_on_each_call(self, client: AsyncClient, db):
+        """Unlike the persisted library batch, discover has no stable batch
+        identity to dedupe against — every live call is a genuinely fresh
+        delivery and gets its own delivered_id."""
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        catalog = make_game(db, steam_appid=None, igdb_id=100, name="Catalog Game", genres=["Action"])
+        candidate = {
+            "game_id": catalog.id, "steam_appid": None, "name": catalog.name, "header_image": None,
+            "score": 0.85, "als_score": 0.0, "content_score": 0.85,
+        }
+
+        with patch("recommender.hybrid.generate_discover_recommendations", return_value=[dict(candidate)]):
+            first = (await client.get(f"/api/recommendations/discover?limit=10")).json()[0]["delivered_id"]
+        with patch("recommender.hybrid.generate_discover_recommendations", return_value=[dict(candidate)]):
+            second = (await client.get(f"/api/recommendations/discover?limit=10")).json()[0]["delivered_id"]
+
+        assert first != second
 
 
 @pytest.mark.asyncio
@@ -1068,6 +1134,58 @@ class TestFeedbackTriggersLiveReplacement:
         still_there = db.query(Recommendation).filter(Recommendation.id == rec.id).first()
         assert still_there is not None
         assert still_there.game_id == liked.id
+
+    async def test_replacement_game_gets_its_own_delivered_id_in_an_already_delivered_batch(self, client: AsyncClient, db):
+        """replace_disliked_recommendation swaps a fresh game into an
+        EXISTING batch_id rather than minting a new one — a batch-existence
+        -only "already delivered" check would see that batch_id already has
+        rows and skip logging the new game forever, leaving it with no
+        delivered_id to ever track view/interaction events against."""
+        from models import RecommendationDelivered
+        import uuid as _uuid
+
+        user = make_user(db)
+        seed = make_game(db, steam_appid=830, name="Seed")
+        make_user_game(db, user, seed, playtime_minutes=60)
+
+        kept = make_game(db, steam_appid=831, name="Kept Game")
+        disliked = make_game(db, steam_appid=832, name="Disliked Game")
+        replacement = make_game(db, steam_appid=833, name="Backlog Replacement")
+        make_user_game(db, user, disliked, playtime_minutes=0)
+        make_user_game(db, user, replacement, playtime_minutes=0)
+
+        shared_batch_id = str(_uuid.uuid4())
+        for g in (kept, disliked):
+            db.add(Recommendation(
+                user_id=user.id, game_id=g.id, steam_appid=g.steam_appid, name=g.name,
+                score=0.5, content_score=0.5, als_score=0.0,
+                generated_at=datetime.now(timezone.utc), generation_batch_id=shared_batch_id,
+            ))
+        db.commit()
+
+        # Simulate a prior GET having already logged this batch as delivered.
+        kept_delivered = RecommendationDelivered(
+            user_id=user.id, game_id=kept.id, rank_position=1,
+            recommendation_batch_id=shared_batch_id,
+            model_version="tfidf_v1", ranking_config_version="baseline_v1",
+        )
+        db.add(kept_delivered)
+        db.commit()
+        db.refresh(kept_delivered)
+
+        with patch("recommender.hybrid.recommend_content", return_value=[]):
+            resp = await client.post(
+                "/api/recommendations/feedback",
+                json={"game_id": disliked.id, "feedback_type": "dislike"},
+            )
+        assert resp.status_code == 200
+
+        recs = (await client.get("/api/recommendations")).json()
+        by_game = {r["game_id"]: r for r in recs}
+        assert replacement.id in by_game
+        assert by_game[replacement.id]["delivered_id"] is not None
+        # The pre-existing delivery for the untouched game is unchanged, not re-logged.
+        assert by_game[kept.id]["delivered_id"] == kept_delivered.id
 
 
 @pytest.mark.asyncio

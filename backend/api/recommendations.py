@@ -62,21 +62,32 @@ def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id
         .all()
     )
 
-    # Phase 0A: Log RecommendationDelivered events — once per actual
-    # regeneration (recs[0].generation_batch_id, shared by the whole
+    # Phase 0A: Log RecommendationDelivered events — once per game per
+    # actual regeneration (recs[0].generation_batch_id, shared by the whole
     # persisted batch), not once per page load. Falls back to a fresh id
     # only for rows saved before this column existed (nullable, no
     # backfill) so an old batch still gets logged at least once.
+    #
+    # Scoped per-game, not just per-batch: replace_disliked_recommendation
+    # (hybrid.py) swaps a single fresh game into an EXISTING batch_id after
+    # a dislike/dismiss, without minting a new one — a batch-existence-only
+    # check would see the batch_id already has delivered rows and skip that
+    # one new game forever, leaving it with no delivered_id to track against.
     batch_id = (recs[0].generation_batch_id if recs else None) or str(uuid.uuid4())
-    already_delivered = recs and recs[0].generation_batch_id and db.query(
-        RecommendationDelivered.id
-    ).filter(
-        RecommendationDelivered.user_id == user.id,
-        RecommendationDelivered.recommendation_batch_id == batch_id,
-    ).first()
+    already_delivered_game_ids = {
+        row[0]
+        for row in db.query(RecommendationDelivered.game_id)
+        .filter(
+            RecommendationDelivered.user_id == user.id,
+            RecommendationDelivered.recommendation_batch_id == batch_id,
+        )
+        .all()
+    } if recs and recs[0].generation_batch_id else set()
 
-    if not already_delivered:
+    if any(rec.game_id not in already_delivered_game_ids for rec in recs):
         for idx, rec in enumerate(recs, start=1):
+            if rec.game_id in already_delivered_game_ids:
+                continue
             delivered_event = RecommendationDelivered(
                 user_id=user.id,
                 game_id=rec.game_id,
@@ -92,6 +103,19 @@ def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id
         except Exception as e:
             logger.warning("Failed to log Delivered events for batch %s: %s", batch_id, e)
             db.rollback()
+
+    # game_id -> delivered_id for this batch, so the frontend has something
+    # to report view/interaction tracking events against — covers both the
+    # just-inserted rows above and an already-delivered batch's existing ones.
+    delivered_id_by_game: dict[int, int] = {
+        row[0]: row[1]
+        for row in db.query(RecommendationDelivered.game_id, RecommendationDelivered.id)
+        .filter(
+            RecommendationDelivered.user_id == user.id,
+            RecommendationDelivered.recommendation_batch_id == batch_id,
+        )
+        .all()
+    }
 
     # Phase 4: Compute strength scores
     # Get user's average playtime for length fit calculation
@@ -172,6 +196,7 @@ def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id
             "strength_factors": strength_factors_dict,
             "explanation_text": rec.explanation_text,
             "generated_at": rec.generated_at,
+            "delivered_id": delivered_id_by_game.get(rec.game_id),
             "platforms": platforms_by_game.get(rec.game_id, []),
             "subscription_sources": subscription_sources_by_game.get(rec.game_id) or None,
             "game": rec.game,
@@ -204,6 +229,38 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
 
     recs = generate_discover_recommendations(user, db, n=limit)
     rec_game_ids = [r["game_id"] for r in recs]
+
+    # Log a RecommendationDelivered row per game so the frontend has a
+    # delivered_id to report view/interaction tracking against — unlike the
+    # persisted library batch, discover has no stable batch identity to dedupe
+    # against (it's regenerated live on every call), so every call is a real,
+    # fresh delivery and gets logged as one.
+    delivered_id_by_game: dict[int, int] = {}
+    if recs:
+        discover_batch_id = str(uuid.uuid4())
+        for idx, r in enumerate(recs, start=1):
+            db.add(RecommendationDelivered(
+                user_id=user.id,
+                game_id=r["game_id"],
+                rank_position=idx,
+                recommendation_batch_id=discover_batch_id,
+                model_version="tfidf_v1",
+                ranking_config_version="baseline_v1",
+            ))
+        try:
+            db.commit()
+            delivered_id_by_game = {
+                row[0]: row[1]
+                for row in db.query(RecommendationDelivered.game_id, RecommendationDelivered.id)
+                .filter(
+                    RecommendationDelivered.user_id == user.id,
+                    RecommendationDelivered.recommendation_batch_id == discover_batch_id,
+                )
+                .all()
+            }
+        except Exception as e:
+            logger.warning("Failed to log Delivered events for discover batch %s: %s", discover_batch_id, e)
+            db.rollback()
 
     # Lazy-load Steam tags for recommended games (non-fatal). timeout=0: this
     # runs inline in a page load, so a caller waiting on a drained bucket
@@ -255,6 +312,7 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
     for r in recs:
         game = db.query(Game).filter(Game.id == r["game_id"]).first()
         r["subscription_sources"] = subscription_sources_by_game.get(r["game_id"]) or None
+        r["delivered_id"] = delivered_id_by_game.get(r["game_id"])
 
         # Calculate strength score
         strength_score, strength_factors_obj = calculate_strength_score(
