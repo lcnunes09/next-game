@@ -321,6 +321,69 @@ class TestBuildUserProfileDict:
         assert profile["feedback_genre_prefs"].get("Action") == 1.0
         assert "Bombservice" in profile["liked_developers"]
 
+    def test_taste_description_is_included_in_the_embedded_text(self, db: Session):
+        """Confirmed live: taste_description is written by the settings UI
+        and read back by nothing else in the entire backend — not the
+        recommender, not the explanation prompt. This is the first thing
+        that actually reads it."""
+        from models import UserProfile
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, game, playtime_minutes=60)
+        db.add(UserProfile(user_id=user.id, taste_description="cozy slow-paced farming sims"))
+        db.commit()
+
+        with patch("recommender.hybrid.embed_text", return_value=[0.0]) as spy:
+            build_user_profile_dict(user, db)
+
+        embedded_text = spy.call_args.args[0]
+        assert "cozy slow-paced farming sims" in embedded_text
+
+    def test_top_played_game_description_snippets_are_included(self, db: Session):
+        """Mirrors game_embeddings.build_game_metadata_text's own
+        composition (genres+themes+tags+~200-char description) on the
+        user side — previously the user embedding was bag-of-genre/theme-
+        words only, an asymmetric input space compared to what a
+        candidate game's own embedding is built from."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, genres=["Action"])
+        game.description = "A sprawling open-world adventure about a lone wanderer."
+        make_user_game(db, user, game, playtime_minutes=600)
+        db.commit()
+
+        with patch("recommender.hybrid.embed_text", return_value=[0.0]) as spy:
+            build_user_profile_dict(user, db)
+
+        embedded_text = spy.call_args.args[0]
+        assert "A sprawling open-world adventure about a lone wanderer." in embedded_text
+
+    def test_description_snippet_is_truncated_to_200_chars(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, genres=["Action"])
+        game.description = "x" * 500
+        make_user_game(db, user, game, playtime_minutes=600)
+        db.commit()
+
+        with patch("recommender.hybrid.embed_text", return_value=[0.0]) as spy:
+            build_user_profile_dict(user, db)
+
+        embedded_text = spy.call_args.args[0]
+        assert "x" * 201 not in embedded_text
+        assert "x" * 200 in embedded_text
+
+    def test_no_taste_description_or_played_game_descriptions_does_not_crash(self, db: Session):
+        """Genres/themes alone must still produce a valid embedding call —
+        this is all additive, not a hard requirement."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, game, playtime_minutes=60)
+
+        with patch("recommender.hybrid.embed_text", return_value=[0.0]) as spy:
+            build_user_profile_dict(user, db)
+
+        spy.assert_called_once()
+
 
 class TestWishlistPseudoGames:
     """Wishlisted-but-unplayed games blend into genre_prefs/theme_prefs as

@@ -249,6 +249,7 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
     )
     
     played_games = []
+    played_games_by_weight = []  # (taste_weight, Game) — for the taste-embedding text below
     genre_playcounts = {}  # genre → count of games
     genre_playtimes = {}   # genre → total hours
     themes_played = set()  # all unique themes
@@ -281,7 +282,8 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
             "themes": ug.game.themes or [],
             "implicit_score": taste_weight,
         })
-        
+        played_games_by_weight.append((taste_weight, ug.game))
+
         # Track genre exposure and playtime
         hours = ug.playtime_minutes / 60.0
         total_playtime += hours
@@ -308,13 +310,35 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
     top_themes = sorted(theme_prefs.items(), key=lambda x: x[1], reverse=True)[:10]
     top_themes_list = [theme for theme, _ in top_themes]
     
-    # Build and embed user taste profile for semantic similarity
+    # Build and embed user taste profile for semantic similarity.
+    #
+    # Was bag-of-genre/theme-words only, while a game's own embedding
+    # (game_embeddings.build_game_metadata_text) mixes genre/theme/tag
+    # words WITH real description prose — asymmetric inputs into the
+    # same embedding model, comparing two different regions of its
+    # space. This mirrors that same composition on the user side: real
+    # prose (the user's own taste_description, if written — confirmed
+    # live, stored and read by nothing else in the entire backend before
+    # this) plus description snippets from the games that actually
+    # define this user's taste (their top-weighted played games, not an
+    # arbitrary sample), each truncated the same ~200-char way
+    # build_game_metadata_text truncates a game's own description.
     taste_text_parts = []
     if top_genres_list:
         taste_text_parts.append(" ".join(top_genres_list))
     if top_themes_list:
         taste_text_parts.append(" ".join(top_themes_list))
-    
+    if user_profile_row and user_profile_row.taste_description:
+        taste_description_snippet = user_profile_row.taste_description.strip()
+        if taste_description_snippet:
+            taste_text_parts.append(taste_description_snippet)
+    top_played_by_weight = sorted(played_games_by_weight, key=lambda pair: pair[0], reverse=True)[:5]
+    for _, top_game in top_played_by_weight:
+        if top_game.description:
+            description_snippet = top_game.description[:200].strip()
+            if description_snippet:
+                taste_text_parts.append(description_snippet)
+
     taste_embedding = None
     if taste_text_parts:
         taste_text = " ".join(taste_text_parts)

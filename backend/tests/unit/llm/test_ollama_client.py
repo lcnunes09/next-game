@@ -315,6 +315,53 @@ class TestGenerateExplanation:
         prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
         assert "Player tags:" not in prompt
 
+    def test_includes_taste_description_in_the_prompt(self) -> None:
+        """Confirmed live: taste_description is written by the settings UI
+        and read by nothing else in the entire backend before this — the
+        one thing the player actually told the app about their own taste,
+        in their own words."""
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Team Cherry"
+        mock_game.description = None
+        mock_game.steam_tags = None
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(
+                    mock_game, [], [], [],
+                    taste_description="cozy slow-paced farming sims",
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "cozy slow-paced farming sims" in prompt
+
+    def test_omits_taste_description_line_when_not_set(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Hollow Knight"
+        mock_game.genres = ["Metroidvania"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = "Team Cherry"
+        mock_game.description = None
+        mock_game.steam_tags = None
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Explanation."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_explanation(mock_game, [], [], [], taste_description=None)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert 'describes their taste as: "' not in prompt
+
     def test_includes_abandoned_games_with_ratings(self) -> None:
         mock_game = MagicMock()
         mock_game.name = "Dark Souls III"

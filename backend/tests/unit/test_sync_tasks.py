@@ -10,6 +10,7 @@ from tasks.sync_tasks import (
     resolve_scheduled_steam_id,
     games_needing_reviews,
     games_needing_steam_features,
+    games_needing_embeddings,
     REVIEWS_PER_GAME_TARGET,
 )
 from tests.conftest import make_user, make_game, make_user_game
@@ -342,3 +343,104 @@ class TestGamesNeedingSteamFeatures:
         result = games_needing_steam_features(db, limit=2)
 
         assert not_igdb_enriched.id not in {g.id for g in result}
+
+
+class TestGamesNeedingEmbeddings:
+    """games_needing_embeddings: library games first, then recently
+    recommended, then general catalog. The catalog tier is new — this
+    task's docstring claimed a "then catalog" priority from the start,
+    but nothing ever queried past library+recommended, so a catalog
+    game with no library/recommendation link never got a persisted
+    embedding at all unless/until it was recommended to a user first."""
+
+    def test_a_library_game_missing_an_embedding_is_included(self, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        make_user_game(db, user, game, playtime_minutes=60)
+
+        result = games_needing_embeddings(db, limit=10)
+
+        assert game.id in {g.id for g in result["library"]}
+
+    def test_a_game_with_an_embedding_already_is_excluded_everywhere(self, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, metadata_embedding=b"\x00" * 4)
+        make_user_game(db, user, game, playtime_minutes=60)
+
+        result = games_needing_embeddings(db, limit=10)
+
+        all_ids = {g.id for tier in result.values() for g in tier}
+        assert game.id not in all_ids
+
+    def test_a_recommended_game_fills_the_batch_after_library(self, db):
+        user = make_user(db)
+        library_game = make_game(db, steam_appid=1, name="Owned")
+        make_user_game(db, user, library_game, playtime_minutes=60)
+        recommended_game = make_game(db, steam_appid=2, name="Recommended")
+        db.add(Recommendation(user_id=user.id, game_id=recommended_game.id))
+        db.commit()
+
+        result = games_needing_embeddings(db, limit=2)
+
+        assert library_game.id in {g.id for g in result["library"]}
+        assert recommended_game.id in {g.id for g in result["recommended"]}
+
+    def test_a_catalog_game_with_no_library_or_recommendation_link_is_still_included(self, db):
+        """The actual gap this fixes: previously, only library+recommended
+        games were ever queried, so a plain catalog game could sit at
+        metadata_embedding=None forever unless a user happened to be
+        recommended it first."""
+        catalog_game = make_game(db, steam_appid=1, name="Catalog only")
+
+        result = games_needing_embeddings(db, limit=10)
+
+        assert catalog_game.id in {g.id for g in result["catalog"]}
+
+    def test_catalog_games_require_igdb_enrichment(self, db):
+        not_igdb_enriched = make_game(db, steam_appid=1, name="Unenriched", igdb_enriched_at=None)
+
+        result = games_needing_embeddings(db, limit=10)
+
+        assert not_igdb_enriched.id not in {g.id for g in result["catalog"]}
+
+    def test_a_game_never_appears_twice_across_tiers(self, db):
+        """A game that's both owned AND recently recommended must only
+        fill one tier's slot, from whichever tier finds it first."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        make_user_game(db, user, game, playtime_minutes=60)
+        db.add(Recommendation(user_id=user.id, game_id=game.id))
+        db.commit()
+
+        result = games_needing_embeddings(db, limit=10)
+
+        all_ids = [g.id for tier in result.values() for g in tier]
+        assert all_ids.count(game.id) == 1
+
+    def test_catalog_tier_excludes_ids_already_selected_by_earlier_tiers(self, db):
+        """Without excluding already-picked ids, an unfiltered catalog
+        query could re-select the same library game a second time
+        instead of reaching a genuinely new catalog one — the same bug
+        class games_needing_steam_features' catalog tier already guards
+        against."""
+        user = make_user(db)
+        library_game = make_game(db, steam_appid=1, name="Owned")
+        make_user_game(db, user, library_game, playtime_minutes=60)
+        catalog_game = make_game(db, steam_appid=2, name="Catalog only")
+
+        result = games_needing_embeddings(db, limit=2)
+
+        assert {g.id for g in result["library"]} == {library_game.id}
+        assert {g.id for g in result["catalog"]} == {catalog_game.id}
+
+    def test_limit_is_respected_across_all_tiers_combined(self, db):
+        user = make_user(db)
+        library_game = make_game(db, steam_appid=1, name="Owned")
+        make_user_game(db, user, library_game, playtime_minutes=60)
+        for i in range(5):
+            make_game(db, steam_appid=100 + i, name=f"Catalog {i}")
+
+        result = games_needing_embeddings(db, limit=3)
+
+        total = sum(len(tier) for tier in result.values())
+        assert total == 3

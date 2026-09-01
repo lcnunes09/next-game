@@ -351,6 +351,8 @@ def get_discover_explanation(game_id: int, refresh: int = 0, db: Session = Depen
         except Exception:
             logger.warning("Could not compute most-similar seed games (non-fatal)", exc_info=True)
 
+        user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+
         explanation = generate_explanation(
             recommended_game=game,
             top_played=top_played,
@@ -358,6 +360,7 @@ def get_discover_explanation(game_id: int, refresh: int = 0, db: Session = Depen
             abandoned=abandoned_rows,
             game_reviews=game_reviews,
             most_similar_to=most_similar_to,
+            taste_description=user_profile.taste_description if user_profile else None,
         )
     except Exception:
         explanation = f"Based on your library, {game.name} looks like a strong match for your taste."
@@ -903,6 +906,8 @@ def get_explanation(
             except Exception:
                 logger.warning("Could not compute most-similar seed games (non-fatal)", exc_info=True)
 
+            user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+
             explanation = generate_explanation(
                 recommended_game=rec.game,
                 top_played=top_played,
@@ -910,6 +915,7 @@ def get_explanation(
                 abandoned=abandoned_rows,
                 game_reviews=game_reviews,
                 most_similar_to=most_similar_to,
+                taste_description=user_profile.taste_description if user_profile else None,
             )
             rec.explanation_text = explanation
             db.commit()

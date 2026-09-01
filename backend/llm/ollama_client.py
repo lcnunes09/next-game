@@ -205,12 +205,20 @@ def generate_explanation(
                                      # to the general profile below, which is the same for every
                                      # recommendation and was producing near-identical explanations
                                      # for different games.
+    taste_description: str = None,  # UserProfile.taste_description — the player's own written
+                                     # words about their taste. Confirmed live: stored and read by
+                                     # nothing else in the entire backend before this. Distinct
+                                     # from every other profile_lines entry below (all inferred
+                                     # from play history) — this is the one thing the player
+                                     # actually told the app about themselves in their own words.
 ) -> str:
     """Generate a deeply personalized 'why you'd like this' explanation."""
     game_name = recommended_game.name if recommended_game else "this game"
 
     # Build rich player profile string
     profile_lines = []
+    if taste_description and taste_description.strip():
+        profile_lines.append(f"In their own words, the player describes their taste as: \"{taste_description.strip()}\"")
     # Every game actually named in profile_lines below — the only ones a
     # "Same developer" fact (see below) is allowed to compare against,
     # since claiming a developer overlap with a game the player never even
@@ -378,6 +386,7 @@ Game to explain: {game_name}
 
 Task: Write 2-4 sentences (a short paragraph) explaining why this game is a good fit for this specific player based on CONCRETE OVERLAPS. If "Story/premise" or review quotes give you enough real specifics to say more, a second short paragraph is fine — but always finish your last sentence; a strong short answer beats a good one cut off mid-thought.
 Rules:
+- If a line beginning "In their own words, the player describes their taste as" is present, that is the player's own real statement about themselves — safe to reference directly (e.g. "since you're drawn to X, this game's Y..."), but only for what it actually says; do not expand it into claims about specific genres/mechanics it doesn't mention
 - If a "Most similar to this specific pick" line is present, that is the ONLY game you may name from the player's library — do not mention any other title, even one you know the player owns or likes. It's the actual, computed reason this title was picked.
 - Find SPECIFIC shared elements between the recommended game and the player's favorites (same genres, themes, or gameplay modes)
 - Do NOT claim the recommended game shares a developer with anything in the player's profile UNLESS a "Same developer" line explicitly states it above — you do not reliably know who developed any of these games from your own training, and guessing has produced false claims before (a real one: claiming a game shared a AAA studio's real games' developer that it was not actually made by)
