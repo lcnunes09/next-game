@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, or_
 
 import platforms
+from config import get_settings
 from database import get_db
 from api.deps import current_steam_id
 from api.steam import get_or_create_user_for_session
@@ -28,6 +29,7 @@ from recommender.features import calculate_questionnaire_match_score
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+settings = get_settings()
 
 # Simple in-memory flag to avoid queuing the same job twice concurrently
 _refreshing: set[str] = set()
@@ -873,6 +875,8 @@ def log_interacted_event(payload: RecommendationInteractedCreate, db: Session = 
     db.add(interacted_event)
     try:
         db.commit()
+        from services.retrain_trigger import record_interaction
+        _fire_retrain_if_signal_threshold_crossed(record_interaction(settings.redis_url))
         return {"status": "logged", "delivered_id": payload.delivered_id, "interaction_type": payload.interaction_type}
     except Exception as e:
         logger.error("Failed to log Interacted event for delivered_id %s: %s", payload.delivered_id, e)
@@ -992,6 +996,15 @@ def get_explanation(
 
 # --- Explicit Feedback Endpoints (Phase 0A-v2) ---
 
+def _fire_retrain_if_signal_threshold_crossed(threshold_crossed: bool):
+    """retrain_trigger.record_*() returns True exactly on the one call that
+    crosses its threshold — fire the same retrain the weekly cron would,
+    just earlier, now that there's real signal to learn from."""
+    if threshold_crossed:
+        from tasks.sync_tasks import retrain_models_task
+        retrain_models_task.delay()
+
+
 @router.post("/feedback", response_model=RecommendationFeedbackRead)
 def give_feedback(
     feedback: RecommendationFeedbackCreate,
@@ -1043,6 +1056,8 @@ def give_feedback(
         if feedback.feedback_type in ("dislike", "dismiss"):
             from recommender.hybrid import replace_disliked_recommendation
             replace_disliked_recommendation(user, db, feedback.game_id)
+        from services.retrain_trigger import record_feedback
+        _fire_retrain_if_signal_threshold_crossed(record_feedback(settings.redis_url))
         return existing
 
     # Create new feedback
@@ -1067,6 +1082,8 @@ def give_feedback(
     if feedback.feedback_type in ("dislike", "dismiss"):
         from recommender.hybrid import replace_disliked_recommendation
         replace_disliked_recommendation(user, db, feedback.game_id)
+    from services.retrain_trigger import record_feedback
+    _fire_retrain_if_signal_threshold_crossed(record_feedback(settings.redis_url))
     return new_feedback
 
 
