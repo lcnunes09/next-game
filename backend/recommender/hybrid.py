@@ -698,6 +698,7 @@ def _candidate_feature_dict(game: Game) -> dict:
         "genres": game.genres or [],
         "themes": game.themes or [],
         "game_modes": game.game_modes or [],
+        "steam_tags": game.steam_tags or [],
         "developer": game.developer,
         "popularity_score": game.popularity_score or 0.0,
         "review_sentiment_score": game.review_sentiment_score or 0.0,
