@@ -1254,7 +1254,7 @@ class TestFeedbackAndInteractionTriggerRetrain:
                 json={"game_id": game.id, "feedback_type": "like"},
             )
         assert resp.status_code == 200
-        mock_delay.assert_called_once_with()
+        mock_delay.assert_called_once_with(trigger="feedback_signal")
 
     async def test_feedback_does_not_fire_a_retrain_below_the_threshold(self, client: AsyncClient, db):
         user = make_user(db)
@@ -1291,7 +1291,7 @@ class TestFeedbackAndInteractionTriggerRetrain:
                 json={"game_id": game.id, "feedback_type": "dislike"},
             )
         assert resp.status_code == 200
-        mock_delay.assert_called_once_with()
+        mock_delay.assert_called_once_with(trigger="feedback_signal")
 
     async def test_interaction_fires_a_retrain_once_the_threshold_crosses(self, client: AsyncClient, db):
         user = make_user(db)
@@ -1309,7 +1309,7 @@ class TestFeedbackAndInteractionTriggerRetrain:
                 json={"delivered_id": delivered.id, "interaction_type": "click"},
             )
         assert resp.status_code == 200
-        mock_delay.assert_called_once_with()
+        mock_delay.assert_called_once_with(trigger="feedback_signal")
 
     async def test_interaction_does_not_fire_a_retrain_below_the_threshold(self, client: AsyncClient, db):
         user = make_user(db)

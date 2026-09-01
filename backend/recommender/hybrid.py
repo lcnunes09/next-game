@@ -8,7 +8,7 @@ from typing import Optional
 import numpy as np
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, exists, func, or_
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +18,7 @@ from models import (
     User, UserGame, Game, Recommendation, RankingConfig, UserProfile,
     RecommendationFeedback, UserWishlist, SubscriptionCatalogEntry,
     RecommendationDelivered, RecommendationViewed, RecommendationInteracted, UserReview,
+    RankerEvalRun,
 )
 from recommender.content_model import (
     load_content_model,
@@ -1745,16 +1746,35 @@ def save_recommendations(user: User, db: Session, recs: list[dict]):
 #: RANKER_MIN_DISCRIMINATION_POOL above.
 EVAL_GATE_MIN_SAMPLES = 10
 EVAL_GATE_TEST_RATIO = 0.2
+# A candidate must not regress more than this many nDCG@10 points below
+# the previous accepted model's own recorded score. A catastrophic-drop
+# alarm, not a significance test — at a handful of test examples a single
+# swapped position moves nDCG@10 far more than this, so anything stricter
+# would just be rejecting noise.
+EVAL_GATE_REGRESSION_TOLERANCE = 0.05
+# Below this many held-out test examples, skip the regression-vs-previous
+# comparison entirely (the baseline check still runs) — not enough signal
+# to trust a cross-split comparison at all.
+EVAL_GATE_MIN_TEST_FOR_REGRESSION = 5
+# A previous run's own nDCG older than this is ignored for the regression
+# check. previous_ndcg and candidate_ndcg come from different held-out
+# splits over data that grows between retrains, so this comparison is
+# cross-split drift detection, not a controlled A/B test — without a
+# staleness window, one lucky high score could freeze the model against
+# every future retrain forever.
+EVAL_GATE_PREVIOUS_MAX_AGE_DAYS = 90
 
 
-def _passes_eval_gate(training_examples: list[dict]) -> tuple[bool, dict]:
+def _evaluate_ranker_candidate(training_examples: list[dict], previous_ndcg: Optional[float] = None) -> tuple[bool, dict]:
     """
-    A freshly trained ranker must beat a trivial genre_match-only baseline
-    (the closest thing to "content similarity" already present in this
-    feature vector — there's no separate TF-IDF content_score feature at
-    training time) on held-out nDCG@10 before it's trusted enough to
-    persist — otherwise a worse-than-baseline model could silently start
-    ranking every user's recommendations.
+    A freshly trained ranker must (1) beat a trivial genre_match-only
+    baseline (the closest thing to "content similarity" already present in
+    this feature vector — there's no separate TF-IDF content_score feature
+    at training time) and (2) not regress more than EVAL_GATE_REGRESSION_
+    TOLERANCE below the previous accepted model's own recorded nDCG@10 (if
+    one was passed in and isn't stale) — on held-out data — before it's
+    trusted enough to persist. Otherwise a worse model could silently
+    start ranking every user's recommendations.
 
     A random 80/20 split, not validation.py's temporal_split: UserGame has
     no reliable per-example timestamp (a disliked, zero-playtime backlog
@@ -1768,17 +1788,32 @@ def _passes_eval_gate(training_examples: list[dict]) -> tuple[bool, dict]:
     trained on the FULL dataset separately, so a scarce label budget isn't
     permanently shrunk by 20% just to run this check.
 
-    Returns (passed, details) for logging. passed is always True when
-    there isn't enough data for a meaningful held-out split, or when the
-    split itself is degenerate (e.g. the train half ends up single-class).
+    calculate_mrr is computed and reported in `details` but never gates —
+    at a 2-6 item test set MRR only takes a handful of possible values and
+    isn't a meaningful regression signal at this scale.
+
+    `previous_ndcg`: the previous accepted run's candidate_ndcg_10, or
+    None if there wasn't one or it was too stale to trust (the caller —
+    retrain_models — decides staleness via EVAL_GATE_PREVIOUS_MAX_AGE_DAYS
+    before calling this, so this function stays a pure, easily-testable
+    calculation).
+
+    Returns (passed, details). `details["outcome"]` is always one of
+    accepted / rejected_baseline / rejected_regression /
+    skipped_insufficient_data / skipped_degenerate_split /
+    skipped_candidate_failed — the exact value retrain_models writes into
+    a RankerEvalRun row. passed is always True for every "skipped_*"
+    outcome — insufficient evidence to block on, not a pass on the merits.
     """
     import random
 
     from recommender.logistic_ranker import train_logistic_ranker, predict_scores
-    from recommender.validation import calculate_ndcg
+    from recommender.validation import calculate_ndcg, calculate_mrr
 
-    if len(training_examples) < EVAL_GATE_MIN_SAMPLES:
-        return True, {"skipped": "insufficient_data", "n_samples": len(training_examples)}
+    n_samples = len(training_examples)
+
+    if n_samples < EVAL_GATE_MIN_SAMPLES:
+        return True, {"outcome": "skipped_insufficient_data", "n_samples": n_samples}
 
     shuffled = training_examples[:]
     random.Random(42).shuffle(shuffled)
@@ -1794,11 +1829,14 @@ def _passes_eval_gate(training_examples: list[dict]) -> tuple[bool, dict]:
         or len({ex["label"] for ex in train_split}) < 2
         or len({ex["label"] for ex in test_split}) < 2
     ):
-        return True, {"skipped": "degenerate_split", "n_train": len(train_split), "n_test": len(test_split)}
+        return True, {
+            "outcome": "skipped_degenerate_split",
+            "n_samples": n_samples, "n_train": len(train_split), "n_test": len(test_split),
+        }
 
     candidate_model, feature_names, _, candidate_scaler = train_logistic_ranker(train_split)
     if candidate_model is None:
-        return True, {"skipped": "candidate_failed_to_train", "n_train": len(train_split)}
+        return True, {"outcome": "skipped_candidate_failed", "n_samples": n_samples, "n_train": len(train_split)}
 
     y_true = [ex["label"] for ex in test_split]
     candidate_preds = predict_scores(
@@ -1809,19 +1847,86 @@ def _passes_eval_gate(training_examples: list[dict]) -> tuple[bool, dict]:
     candidate_scores = [r["learned_score"] for r in candidate_preds]
     baseline_scores = [ex["features"].get("genre_match", 0.0) for ex in test_split]
 
-    candidate_ndcg = calculate_ndcg(y_true, candidate_scores, k=10)
-    baseline_ndcg = calculate_ndcg(y_true, baseline_scores, k=10)
+    # calculate_ndcg/calculate_mrr return numpy floats (round() on a numpy
+    # scalar stays numpy) — psycopg2 can't bind those (confirmed live:
+    # "schema np does not exist", psycopg2 misreading the numpy repr as a
+    # schema-qualified SQL identifier), and SQLite's test driver is
+    # permissive enough to hide the bug entirely. Coerce to real Python
+    # floats before these ever reach a RankerEvalRun row.
+    candidate_ndcg = float(calculate_ndcg(y_true, candidate_scores, k=10))
+    baseline_ndcg = float(calculate_ndcg(y_true, baseline_scores, k=10))
+    candidate_mrr = float(calculate_mrr(y_true, candidate_scores))
 
-    return bool(candidate_ndcg >= baseline_ndcg), {
-        "candidate_ndcg_10": candidate_ndcg,
-        "baseline_ndcg_10": baseline_ndcg,
+    details = {
+        "n_samples": n_samples,
         "n_train": len(train_split),
         "n_test": len(test_split),
+        "candidate_ndcg_10": candidate_ndcg,
+        "baseline_ndcg_10": baseline_ndcg,
+        "previous_ndcg_10": previous_ndcg,
+        "candidate_mrr": candidate_mrr,
     }
 
+    if candidate_ndcg < baseline_ndcg:
+        details["outcome"] = "rejected_baseline"
+        return False, details
 
-def retrain_models(db: Session):
-    """Retrain content model, learned ranker, and ALS (if enough data) from current DB state."""
+    if (
+        previous_ndcg is not None
+        and len(test_split) >= EVAL_GATE_MIN_TEST_FOR_REGRESSION
+        and candidate_ndcg < previous_ndcg - EVAL_GATE_REGRESSION_TOLERANCE
+    ):
+        details["outcome"] = "rejected_regression"
+        return False, details
+
+    details["outcome"] = "accepted"
+    return True, details
+
+
+def _previous_accepted_ndcg(user: User, db: Session) -> Optional[float]:
+    """The most recent ACCEPTED RankerEvalRun's own candidate_ndcg_10 for
+    this user, or None if there isn't one or it's older than
+    EVAL_GATE_PREVIOUS_MAX_AGE_DAYS — see EVAL_GATE_PREVIOUS_MAX_AGE_DAYS'
+    own comment for why staleness matters here."""
+    cutoff = datetime.now(timezone.utc) - timedelta(days=EVAL_GATE_PREVIOUS_MAX_AGE_DAYS)
+    run = (
+        db.query(RankerEvalRun)
+        .filter(
+            RankerEvalRun.user_id == user.id,
+            RankerEvalRun.outcome == "accepted",
+            RankerEvalRun.created_at >= cutoff,
+        )
+        .order_by(RankerEvalRun.created_at.desc())
+        .first()
+    )
+    return run.candidate_ndcg_10 if run else None
+
+
+def _record_eval_run(db: Session, user: User, details: dict, trigger: str) -> None:
+    """Persist one _evaluate_ranker_candidate outcome — see RankerEvalRun's
+    own docstring for why this can't just live in the pickle's metadata."""
+    db.add(RankerEvalRun(
+        user_id=user.id,
+        outcome=details["outcome"],
+        n_samples=details.get("n_samples"),
+        n_train=details.get("n_train"),
+        n_test=details.get("n_test"),
+        candidate_ndcg_10=details.get("candidate_ndcg_10"),
+        baseline_ndcg_10=details.get("baseline_ndcg_10"),
+        previous_ndcg_10=details.get("previous_ndcg_10"),
+        candidate_mrr=details.get("candidate_mrr"),
+        trigger=trigger,
+    ))
+    db.commit()
+
+
+def retrain_models(db: Session, trigger: str = "unknown"):
+    """Retrain content model, learned ranker, and ALS (if enough data) from current DB state.
+
+    `trigger` is purely descriptive — recorded on each RankerEvalRun row
+    (cron | catalog_ingest | feedback_signal | unknown) so a later
+    regression can be traced back to what actually caused this retrain.
+    """
     from sqlalchemy import select
     from recommender.logistic_ranker import train_logistic_ranker, save_ranker_model
     from pathlib import Path
@@ -2049,13 +2154,22 @@ def retrain_models(db: Session):
             if len(training_examples) >= 4:
                 model, feature_names, metrics, scaler = train_logistic_ranker(training_examples)
                 if model:
-                    passed, gate_details = _passes_eval_gate(training_examples)
+                    previous_ndcg = _previous_accepted_ndcg(user, db)
+                    passed, gate_details = _evaluate_ranker_candidate(training_examples, previous_ndcg=previous_ndcg)
+                    _record_eval_run(db, user, gate_details, trigger=trigger)
                     if passed:
                         # Use generic model name for single-user app
                         save_ranker_model(model, feature_names, metrics, str(RANKER_MODEL_PATH), scaler=scaler)
                         logger.info(
                             "Learned ranker trained for user %s: %d examples, %s, eval_gate=%s",
                             user.id, len(training_examples), metrics, gate_details,
+                        )
+                    elif gate_details["outcome"] == "rejected_regression":
+                        logger.warning(
+                            "Learned ranker trained for user %s but REGRESSED beyond tolerance "
+                            "vs the previous accepted model's held-out nDCG@10 — keeping the "
+                            "previous model on disk instead. eval_gate=%s",
+                            user.id, gate_details,
                         )
                     else:
                         logger.warning(
