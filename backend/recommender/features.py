@@ -12,6 +12,15 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
+#: Console playtime proxy floor — matches hybrid.MIN_PLAYTIME_SEED's own
+#: bar for "real enough to count as a taste signal." Some real trophy/
+#: achievement progress with no HLTB length data to scale by still means
+#: something (per PSN's own _apply_trophies docstring: "trophies alone
+#: are real evidence of ownership and engagement") — this is the floor
+#: under that estimate, not a claim about how long the game actually took.
+ACHIEVEMENT_ENGAGEMENT_FLOOR_MINUTES = 30
+
+
 def calculate_implicit_score(
     playtime_minutes: int,
     is_favorite: bool,
@@ -19,6 +28,7 @@ def calculate_implicit_score(
     status: str,
     achievement_progress: float,
     would_recommend: Optional[bool] = None,
+    hltb_main: Optional[float] = None,
 ) -> float:
     """
     Calculate implicit feedback score for a played game.
@@ -37,11 +47,29 @@ def calculate_implicit_score(
     - Low playtime with abandoned
     - Would not recommend it, per a written review (-2)
 
+    Args:
+        hltb_main: Main-story completion hours (HowLongToBeat), used only
+            to estimate playtime from achievement_progress when
+            playtime_minutes is 0 — see the console-playtime proxy below.
+
     Returns:
         Float score, typically in range [-5, 15]
     """
     if playtime_minutes == 0:
-        return 0.0
+        if achievement_progress <= 0:
+            return 0.0
+        # Console playtime proxy: PSN/Xbox both report zero minutes for
+        # some genuinely-played titles (PSN trophy-only imports, Xbox
+        # titles whose stats endpoint 404s) — confirmed live via both
+        # platforms' own sync code, which already treats trophy/
+        # achievement data as real engagement evidence, just never fed
+        # it into implicit scoring. Estimate hours actually spent as
+        # achievement_progress × the game's own HLTB main-story length;
+        # with no HLTB data, floor at ACHIEVEMENT_ENGAGEMENT_FLOOR_MINUTES
+        # rather than treating a real, nonzero achievement_progress as
+        # equivalent to never having touched the game at all.
+        estimated_minutes = achievement_progress * hltb_main * 60 if hltb_main else 0
+        playtime_minutes = max(round(estimated_minutes), ACHIEVEMENT_ENGAGEMENT_FLOOR_MINUTES)
 
     score = 0.0
 

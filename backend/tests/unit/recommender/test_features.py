@@ -56,7 +56,7 @@ def test_calculate_implicit_score_paused():
 
 
 def test_calculate_implicit_score_no_playtime():
-    """Unplayed game should return 0."""
+    """Unplayed game (0 playtime, 0 achievement progress) should return 0."""
     score = calculate_implicit_score(
         playtime_minutes=0,
         is_favorite=False,
@@ -65,6 +65,68 @@ def test_calculate_implicit_score_no_playtime():
         achievement_progress=0.0,
     )
     assert score == 0
+
+
+class TestConsolePlaytimeProxy:
+    """PSN/Xbox both report zero minutes for some genuinely-played titles
+    (PSN trophy-only imports, Xbox titles whose stats endpoint 404s) —
+    confirmed live via both platforms' own sync code. Real achievement
+    progress with zero reported playtime must not score identically to a
+    truly untouched game."""
+
+    def test_zero_playtime_with_real_achievement_progress_is_not_zero(self):
+        score = calculate_implicit_score(
+            playtime_minutes=0,
+            is_favorite=False,
+            personal_rating=None,
+            status="played",
+            achievement_progress=0.6,
+            hltb_main=20.0,
+        )
+        assert score > 0
+
+    def test_zero_playtime_and_zero_achievement_progress_stays_zero(self):
+        """The proxy only kicks in when there's real achievement evidence
+        — no playtime AND no achievements is still a genuinely untouched
+        game."""
+        score = calculate_implicit_score(
+            playtime_minutes=0,
+            is_favorite=False,
+            personal_rating=None,
+            status="backlog",
+            achievement_progress=0.0,
+            hltb_main=20.0,
+        )
+        assert score == 0
+
+    def test_missing_hltb_data_still_credits_a_floor_not_nothing(self):
+        """No HLTB length to scale by must not collapse back to "same as
+        untouched" — real achievement progress is still real evidence."""
+        with_achievements = calculate_implicit_score(
+            playtime_minutes=0, is_favorite=False, personal_rating=None,
+            status="played", achievement_progress=0.5, hltb_main=None,
+        )
+        untouched = calculate_implicit_score(
+            playtime_minutes=0, is_favorite=False, personal_rating=None,
+            status="backlog", achievement_progress=0.0, hltb_main=None,
+        )
+        assert with_achievements > untouched
+
+    def test_real_playtime_is_never_overridden_by_the_proxy(self):
+        """The proxy only applies when playtime_minutes is genuinely 0 —
+        real reported playtime must not be second-guessed by achievement
+        progress/hltb_main. Same real playtime, wildly different hltb_main
+        (which would estimate ~270min if the proxy wrongly applied here)
+        must score identically."""
+        without_hltb = calculate_implicit_score(
+            playtime_minutes=120, is_favorite=False, personal_rating=None,
+            status="played", achievement_progress=0.9, hltb_main=None,
+        )
+        with_hltb = calculate_implicit_score(
+            playtime_minutes=120, is_favorite=False, personal_rating=None,
+            status="played", achievement_progress=0.9, hltb_main=5.0,
+        )
+        assert without_hltb == with_hltb
 
 
 def test_calculate_implicit_score_would_recommend_boosts_score():
