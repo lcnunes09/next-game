@@ -7,6 +7,7 @@ Ollama LLM client for gaming assistant features.
 import logging
 import re
 import ollama
+from dataclasses import dataclass, field
 from typing import Optional
 from config import get_settings
 
@@ -14,6 +15,20 @@ settings = get_settings()
 logger = logging.getLogger(__name__)
 
 FALLBACK_MODEL = "mistral:7b"
+
+
+@dataclass(frozen=True)
+class GroundedExplanation:
+    """generate_grounded_explanation's real return value — generate_
+    explanation stays a thin `.text`-only wrapper for callers that don't
+    need the score. sentences_total/sentences_dropped/drop_reasons are
+    combined across both grounding tiers (cross-attribution, numeric
+    claims) — see generate_grounded_explanation's own docstring."""
+    text: str
+    grounding_score: float
+    sentences_total: int
+    sentences_dropped: int
+    drop_reasons: list = field(default_factory=list)
 
 #: Confirmed live twice now, for two different categories of the same
 #: underlying mistake: recommending Stellar Blade, even with an explicit
@@ -37,6 +52,21 @@ _CROSS_ATTRIBUTION_TERMS = (
     "co-op", "coop", "co-operative", "cooperative",
     "multiplayer", "single-player", "singleplayer",
 )
+
+#: Phase 4 grounding, Tier B: a sentence stating a rating- or hours-shaped
+#: number that doesn't match (within tolerance) a real number actually
+#: given in the prompt is dropped — the class of claim that was
+#: previously entirely unguarded (confirmed: the model can and does state
+#: "around 40 hours" for a game with no length fact given anywhere).
+#: Ratings on a 0-100 scale ("84/100", "84%") — the recommended game's
+#: real IGDB rating is never actually stated as a fact in this prompt
+#: today, so in practice ANY rating-shaped claim gets dropped; the check
+#: still degrades correctly if a rating fact is ever added later.
+_RATING_CLAIM_PATTERN = re.compile(r"\b(\d{1,3}(?:\.\d+)?)\s*(?:/\s*100|%)")
+_HOURS_CLAIM_PATTERN = re.compile(r"\b(\d{1,4}(?:\.\d+)?)\s*\+?\s*h(?:ou)?rs?\b", re.IGNORECASE)
+RATING_CLAIM_TOLERANCE = 2.0  # +/- on the 0-100 scale
+HOURS_CLAIM_TOLERANCE_RATIO = 0.2  # +/- 20%...
+HOURS_CLAIM_TOLERANCE_FLOOR = 2.0  # ...or +/- 2h, whichever is larger (HLTB is a range, not a point)
 
 
 def _normalize_apostrophes(text: str) -> str:
@@ -82,7 +112,7 @@ def _strip_cross_attributed_sentences(
     game_name: str,
     named_games: list,
     game_overlap_terms: Optional[dict] = None,
-) -> str:
+) -> tuple[str, dict]:
     """
     game_overlap_terms: {other_game.name: set of genre/theme words THAT
     specific game actually shares with the recommended game}. Confirmed
@@ -96,6 +126,13 @@ def _strip_cross_attributed_sentences(
     fact belonging to one named game, attributed instead to a different
     one in the same sentence — using the real per-game facts already
     computed for the prompt rather than a hand-maintained word list.
+
+    Returns (text, stats) — stats carries sentences_total/sentences_
+    dropped/drop_reasons so a caller can fold this into a measurable
+    grounding score (Phase 4) instead of only ever seeing the cleaned
+    text. sentences_total is 0 when there's nothing to check against (no
+    other named games at all) — the caller treats a zero-total tier as
+    "nothing to verify," not as ungrounded.
     """
     game_overlap_terms = game_overlap_terms or {}
     others = []
@@ -107,7 +144,7 @@ def _strip_cross_attributed_sentences(
             "own_terms": {_normalize_for_matching(t) for t in game_overlap_terms.get(g.name, set())},
         })
     if not others:
-        return text
+        return text, {"sentences_total": 0, "sentences_dropped": 0, "drop_reasons": []}
 
     all_dynamic_terms = set()
     for o in others:
@@ -115,6 +152,7 @@ def _strip_cross_attributed_sentences(
 
     sentences = re.split(r"(?<=[.!?])\s+", text)
     kept = []
+    drop_reasons = []
     for sentence in sentences:
         lowered = _normalize_for_matching(sentence)
         has_fixed_term = any(_normalize_for_matching(term) in lowered for term in _CROSS_ATTRIBUTION_TERMS)
@@ -133,10 +171,57 @@ def _strip_cross_attributed_sentences(
                 drop = True
                 break
         if drop:
+            drop_reasons.append("cross_attribution")
             continue
         kept.append(sentence)
     result = " ".join(kept).strip()
-    return result if result else text
+    stats = {"sentences_total": len(sentences), "sentences_dropped": len(drop_reasons), "drop_reasons": drop_reasons}
+    return (result if result else text), stats
+
+
+def _sentence_has_unverified_number(sentence: str, known_ratings: set, known_hours: set) -> bool:
+    for match in _RATING_CLAIM_PATTERN.finditer(sentence):
+        claimed = float(match.group(1))
+        if not any(abs(claimed - k) <= RATING_CLAIM_TOLERANCE for k in known_ratings):
+            return True
+    for match in _HOURS_CLAIM_PATTERN.finditer(sentence):
+        claimed = float(match.group(1))
+        if not any(
+            abs(claimed - k) <= max(k * HOURS_CLAIM_TOLERANCE_RATIO, HOURS_CLAIM_TOLERANCE_FLOOR)
+            for k in known_hours
+        ):
+            return True
+    return False
+
+
+def _check_numeric_claims(text: str, known_ratings: set, known_hours: set) -> tuple[str, dict]:
+    """
+    Drop any sentence stating a rating- or hours-shaped number that isn't
+    within tolerance of a real number actually given in the prompt (see
+    the constants above this file's own comment for why). Whole-sentence
+    drop, same as _strip_cross_attributed_sentences, rather than trying to
+    redact just the number — a sentence built around a fabricated figure
+    rarely reads sensibly with just the number removed.
+
+    known_ratings/known_hours are the exact numbers that were actually
+    embedded in THIS explanation's own prompt (e.g. each named game's
+    hours-played figure) — not just "any real number in the database" —
+    so this catches genuine hallucination (a figure with no basis in what
+    the model was given at all), not necessarily misattribution (a real
+    figure attached to the wrong game), which this doesn't attempt to
+    catch.
+    """
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    kept = []
+    drop_reasons = []
+    for sentence in sentences:
+        if _sentence_has_unverified_number(sentence, known_ratings, known_hours):
+            drop_reasons.append("unverified_number")
+            continue
+        kept.append(sentence)
+    result = " ".join(kept).strip()
+    stats = {"sentences_total": len(sentences), "sentences_dropped": len(drop_reasons), "drop_reasons": drop_reasons}
+    return (result if result else text), stats
 
 
 def _resolve_model() -> str:
@@ -193,7 +278,7 @@ def _get_client():
     return ollama.Client(host=settings.ollama_base_url, timeout=90.0)
 
 
-def generate_explanation(
+def generate_grounded_explanation(
     recommended_game,
     top_played: list,               # list of (game, playtime_minutes) tuples
     favorites: list,                # list of game objects
@@ -211,12 +296,36 @@ def generate_explanation(
                                      # from every other profile_lines entry below (all inferred
                                      # from play history) — this is the one thing the player
                                      # actually told the app about themselves in their own words.
-) -> str:
-    """Generate a deeply personalized 'why you'd like this' explanation."""
+) -> GroundedExplanation:
+    """
+    Generate a deeply personalized 'why you'd like this' explanation, and
+    grade how grounded it actually is (Phase 4) — every generated sentence
+    checked against the real facts embedded in this exact prompt, not
+    just cleaned silently. Two tiers, run in sequence, each producing its
+    own (sentences_total, sentences_dropped) that this function sums into
+    one grounding_score:
+
+    - Tier A (_strip_cross_attributed_sentences): a genre/theme/mode fact
+      attributed to the wrong named game.
+    - Tier B (_check_numeric_claims): a rating- or hours-shaped number
+      that doesn't match a real figure actually given in the prompt.
+
+    grounding_score is 1.0 (not undefined) when both tiers had nothing to
+    check against — e.g. a one-paragraph explanation with no other named
+    games and no numbers — "nothing to disprove" reads as grounded, not
+    as a missing score.
+
+    generate_explanation is the plain-string wrapper most callers want.
+    """
     game_name = recommended_game.name if recommended_game else "this game"
 
     # Build rich player profile string
     profile_lines = []
+    # Every real hours-played figure actually embedded in this prompt —
+    # Tier B's numeric-claim check verifies against these, not "any real
+    # number in the database," since the point is catching a figure with
+    # no basis in what the model was actually given.
+    known_hours: set = set()
     if taste_description and taste_description.strip():
         profile_lines.append(f"In their own words, the player describes their taste as: \"{taste_description.strip()}\"")
     # Every game actually named in profile_lines below — the only ones a
@@ -237,6 +346,7 @@ def generate_explanation(
                 continue
             label = g.name
             if mins:
+                known_hours.add(round(mins / 60))
                 label += f" ({round(mins / 60)}h)"
             # The actual reason similarity scored this pair highly can be
             # semantic (embedding closeness) with no genre/theme overlap at
@@ -274,6 +384,9 @@ def generate_explanation(
     # top_played/favorites/abandoned lists are omitted rather than merely
     # deprioritized — there's nothing else left to cite.
     if not grounded and top_played:
+        for _, mins in top_played[:6]:
+            if mins:
+                known_hours.add(round(mins / 60))
         top_str = ", ".join(
             f"{g.name} ({round(mins / 60)}h)"
             for g, mins in top_played[:6]
@@ -374,9 +487,14 @@ def generate_explanation(
         except Exception:
             pass
 
-    # If game has no metadata, we can't make a quality recommendation
+    # If game has no metadata, we can't make a quality recommendation.
+    # A static disclaimer, not a generated claim — nothing to verify, so
+    # grounding_score is 1.0 (trivially grounded), not undefined.
     if not game_info:
-        return f"{game_name} appears in your recommendations, but lacks detailed metadata for a personalized explanation. Consider checking reviews or gameplay videos to see if it matches your interests."
+        return GroundedExplanation(
+            text=f"{game_name} appears in your recommendations, but lacks detailed metadata for a personalized explanation. Consider checking reviews or gameplay videos to see if it matches your interests.",
+            grounding_score=1.0, sentences_total=0, sentences_dropped=0,
+        )
     
     prompt = f"""Player profile (ONLY use these facts — do NOT invent reasons, emotions, or assumptions):
 {profile}
@@ -420,9 +538,44 @@ Rules:
             options={"temperature": 0.7, "num_predict": 450},
         )
         raw = response["message"]["content"].strip()
-        return _strip_cross_attributed_sentences(raw, game_name, named_games, game_overlap_terms)
+        after_tier_a, stats_a = _strip_cross_attributed_sentences(raw, game_name, named_games, game_overlap_terms)
+        # known_ratings stays empty — the recommended game's IGDB rating is
+        # never actually stated as a fact anywhere in this prompt today, so
+        # in practice this means any rating-shaped claim gets dropped,
+        # which is correct: there's nothing for it to be grounded in.
+        after_tier_b, stats_b = _check_numeric_claims(after_tier_a, known_ratings=set(), known_hours=known_hours)
+
+        # The denominator is the RAW text's own sentence count, not the
+        # sum of each tier's self-reported total — Tier B runs on Tier A's
+        # already-filtered output, so summing would recount every sentence
+        # that survived Tier A once per tier and understate how harsh the
+        # combined drop rate actually is. Tier A's own total is 0 whenever
+        # it early-exits (no other named games to compare against), which
+        # would otherwise wrongly zero out a denominator Tier B still has
+        # real sentences to check.
+        total = len(re.split(r"(?<=[.!?])\s+", raw))
+        dropped = stats_a["sentences_dropped"] + stats_b["sentences_dropped"]
+        return GroundedExplanation(
+            text=after_tier_b,
+            grounding_score=1.0 if total == 0 else round(1.0 - dropped / total, 4),
+            sentences_total=total,
+            sentences_dropped=dropped,
+            drop_reasons=stats_a["drop_reasons"] + stats_b["drop_reasons"],
+        )
     except Exception:
-        return f"Based on your playtime patterns and favorites, {game_name} looks like a strong match for your taste."
+        # A generic fallback line, not a generated claim — nothing to
+        # verify, same reasoning as the no-metadata early return above.
+        return GroundedExplanation(
+            text=f"Based on your playtime patterns and favorites, {game_name} looks like a strong match for your taste.",
+            grounding_score=1.0, sentences_total=0, sentences_dropped=0,
+        )
+
+
+def generate_explanation(*args, **kwargs) -> str:
+    """Plain-string wrapper around generate_grounded_explanation, for
+    callers that only need the text — see that function's own docstring
+    for the grounding score this discards."""
+    return generate_grounded_explanation(*args, **kwargs).text
 
 
 def generate_continue_playing_nudge(

@@ -270,6 +270,12 @@ class Recommendation(Base):
     diversity_badge = Column(String(50), nullable=True)
     diversity_score = Column(Float, nullable=True)  # Semantic similarity score (0-1)
     explanation_text = Column(Text, nullable=True)
+    # Phase 4: fraction of explanation_text's own sentences that survived
+    # both grounding checks (llm.ollama_client.generate_grounded_
+    # explanation — cross-attribution + unverified numeric claims)
+    # unmodified. Nullable: existing rows predate this, and only set when
+    # an explanation is actually (re)generated, not backfilled.
+    explanation_grounding_score = Column(Float, nullable=True)
     generated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     # Shared by every row from one save_recommendations() call — lets
     # GET /recommendations log a RecommendationDelivered batch once per
