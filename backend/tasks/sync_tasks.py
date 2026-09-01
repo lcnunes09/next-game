@@ -473,6 +473,15 @@ def games_needing_steam_features(db, limit: int) -> list:
     needs_popularity = and_(
         Game.popularity_score.is_(None),
         Game.igdb_rating_count.isnot(None),
+        # Same guard as needs_sentiment above, for the same reason:
+        # enrich_game_features never touches popularity_score for a game
+        # with no steam_appid (it returns early before reaching that
+        # branch) — without this, such a game would satisfy this clause
+        # forever and keep re-winning the query's limit, crowding out
+        # catalog games that could actually make progress. Confirmed
+        # live: 9,814 of 9,959 untagged catalog games have no steam_appid
+        # but do have an igdb_rating_count, so this isn't a corner case.
+        Game.steam_appid.isnot(None),
     )
     needs_enrichment = or_(Game.steam_tags.is_(None), needs_sentiment, needs_popularity)
 
