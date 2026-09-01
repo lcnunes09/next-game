@@ -135,19 +135,16 @@ def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id
     for rec in recs:
         # Calculate strength score
         strength_score, strength_factors_obj = calculate_strength_score(
-            learned_score=rec.learned_score,
-            content_score=rec.content_score,
+            igdb_rating=rec.game.igdb_rating if rec.game else None,
+            sentiment_score=rec.game.review_sentiment_score if rec.game else None,
+            hltb_main=rec.game.hltb_main if rec.game else None,
+            user_avg_playtime=user_avg_playtime_hours,
             questionnaire_match=calculate_questionnaire_match_score(
                 user_profile.questionnaire_responses if user_profile else None,
                 rec.game.genres if rec.game else [],
                 rec.game.themes if rec.game else [],
                 rec.game.game_modes if rec.game else [],
             ),
-            igdb_rating=rec.game.igdb_rating if rec.game else None,
-            popularity_score=rec.game.popularity_score if rec.game else None,
-            sentiment_score=rec.game.review_sentiment_score if rec.game else None,
-            hltb_main=rec.game.hltb_main if rec.game else None,
-            user_avg_playtime=user_avg_playtime_hours,
         )
         
         # Format factors for UI
@@ -259,19 +256,16 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
 
         # Calculate strength score
         strength_score, strength_factors_obj = calculate_strength_score(
-            learned_score=r.get("learned_score"),
-            content_score=r.get("content_score", 0.0),
+            igdb_rating=game.igdb_rating if game else None,
+            sentiment_score=game.review_sentiment_score if game else None,
+            hltb_main=game.hltb_main if game else None,
+            user_avg_playtime=user_avg_playtime_hours,
             questionnaire_match=calculate_questionnaire_match_score(
                 user_profile.questionnaire_responses if user_profile else None,
                 game.genres if game else [],
                 game.themes if game else [],
                 game.game_modes if game else [],
             ),
-            igdb_rating=game.igdb_rating if game else None,
-            popularity_score=game.popularity_score if game else None,
-            sentiment_score=game.review_sentiment_score if game else None,
-            hltb_main=game.hltb_main if game else None,
-            user_avg_playtime=user_avg_playtime_hours,
         )
 
         # Format factors for UI
@@ -415,18 +409,15 @@ def get_wishlist(db: Session = Depends(get_db), steam_id: str = Depends(current_
                 "diversity_score": None,
             }
         strength_score, strength_factors_obj = calculate_strength_score(
-            learned_score=r.get("learned_score"),
-            content_score=r.get("content_score", 0.0),
+            igdb_rating=game.igdb_rating,
+            sentiment_score=game.review_sentiment_score,
+            hltb_main=game.hltb_main,
             questionnaire_match=calculate_questionnaire_match_score(
                 user_profile.questionnaire_responses if user_profile else None,
                 game.genres or [],
                 game.themes or [],
                 game.game_modes or [],
             ),
-            igdb_rating=game.igdb_rating,
-            popularity_score=game.popularity_score,
-            sentiment_score=game.review_sentiment_score,
-            hltb_main=game.hltb_main,
             user_avg_playtime=user_avg_playtime_hours,
         )
         strength_factors_dict = format_strength_factors(strength_factors_obj)
