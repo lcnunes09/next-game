@@ -259,6 +259,13 @@ class Recommendation(Base):
     als_score = Column(Float, default=0.0)
     content_score = Column(Float, default=0.0)
     learned_score = Column(Float, nullable=True)
+    # Computed but discarded before Phase 1 — novelty fed into `score` but
+    # never reached the persisted row, so the display layer had no way to
+    # show it. quality_prior_score is Phase 1's replacement for the
+    # saturated learned ranker's share of the blend (see hybrid.py's
+    # RankingWeights). Nullable: existing rows predate both.
+    novelty_score = Column(Float, nullable=True)
+    quality_prior_score = Column(Float, nullable=True)
     using_learned_ranker = Column(Boolean, default=False)
     diversity_badge = Column(String(50), nullable=True)
     diversity_score = Column(Float, nullable=True)  # Semantic similarity score (0-1)
@@ -477,6 +484,12 @@ class RankingConfig(Base):
     version = Column(String(32), nullable=False, unique=True)
     content_weight = Column(Float, nullable=False)
     learned_weight = Column(Float, nullable=False)
+    # The learned ranker's replacement share (Phase 1) — IGDB rating
+    # (vote-count shrunk), review sentiment, and length-fit, promoted from
+    # the display-only "Strength %" into actual ranking. Deliberately
+    # excludes popularity/niche, which novelty_weight already covers from
+    # the opposite direction.
+    quality_weight = Column(Float, nullable=False, server_default="0.0")
     novelty_weight = Column(Float, nullable=False)
     is_active = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))

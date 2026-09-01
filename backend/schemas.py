@@ -136,6 +136,8 @@ class RecommendationRead(BaseModel):
     als_score: float = 0.0
     content_score: float = 0.0
     learned_score: Optional[float] = None
+    novelty_score: Optional[float] = None
+    quality_prior_score: Optional[float] = None
     using_learned_ranker: Optional[bool] = None
     diversity_badge: Optional[str] = None
     diversity_score: Optional[float] = None  # Semantic similarity score (0-1)
@@ -162,6 +164,8 @@ class DiscoverItemRead(BaseModel):
     als_score: float = 0.0
     content_score: float = 0.0
     learned_score: Optional[float] = None
+    novelty_score: Optional[float] = None
+    quality_prior_score: Optional[float] = None
     using_learned_ranker: Optional[bool] = None
     diversity_badge: Optional[str] = None
     strength_score: Optional[float] = None  # Uncalibrated recommendation strength (0-100)
