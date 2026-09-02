@@ -134,7 +134,10 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
         {/* Info */}
         <div className="flex flex-1 flex-col gap-2 min-w-0">
           <div className="flex items-start justify-between gap-2">
-            <div>
+            {/* min-w-0: a flex child defaults to min-width:auto, so `truncate`
+                on the h3 never engaged and long titles pushed the card past
+                the viewport (confirmed live at 390px: 827px document width). */}
+            <div className="min-w-0 flex-1">
               <h3 className="font-medium text-text-primary truncate">
                 {rec.name ?? game?.name ?? `Game ${rec.game_id}`}
               </h3>
@@ -142,7 +145,7 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
                 <p className="text-xs text-text-muted">{game.developer}</p>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex max-w-[55%] shrink-0 flex-wrap items-center justify-end gap-1.5">
               {/* Owned platforms — every linked platform this game is in your library on */}
               {ownedPlatforms.map((platform) => {
                 const config = platformConfig(platform)

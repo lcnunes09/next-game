@@ -116,13 +116,14 @@ export function ContinuePlayingCard({ item, index = 0, onFinished }: ContinuePla
         {/* Info */}
         <div className="flex flex-1 flex-col gap-2 min-w-0">
           <div className="flex items-start justify-between gap-2">
-            <div>
+            {/* min-w-0: lets `truncate` on the h3 actually truncate (see RecommendationCard). */}
+            <div className="min-w-0 flex-1">
               <h3 className="font-medium text-text-primary truncate" title={displayName}>
                 {displayName}
               </h3>
               {game?.developer && <p className="text-xs text-text-muted">{game.developer}</p>}
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex max-w-[55%] shrink-0 flex-wrap items-center justify-end gap-1.5">
               {/* A paused game was deliberately set aside, not silently
                   neglected — without this the card would visually accuse
                   the user of forgetting something they consciously parked,

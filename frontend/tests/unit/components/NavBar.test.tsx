@@ -108,3 +108,14 @@ describe("NavBar", () => {
     expect(pushMock).toHaveBeenCalledWith("/api/auth/signout")
   })
 })
+
+describe("NavBar mobile nav", () => {
+  it("is a labelled, horizontally scrollable strip so it never widens the page", () => {
+    render(<NavBar session={mockSession} />)
+    const nav = screen.getByRole("navigation", { name: "Primary" })
+    expect(nav).toHaveClass("overflow-x-auto")
+    for (const link of nav.querySelectorAll("a")) {
+      expect(link).toHaveClass("shrink-0")
+    }
+  })
+})

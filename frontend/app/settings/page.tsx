@@ -57,13 +57,16 @@ function SettingsContent() {
         <h1 className="text-2xl font-orbitron font-bold text-text-primary mb-6">Settings</h1>
 
         {/* Tabs */}
-        <div className="flex gap-1 border-b border-bg-border mb-8">
+        {/* Eight tabs don't fit a phone — confirmed live this strip pushed the
+            document to 849px wide at 390px. Scrollable until the shared
+            SegmentedControl replaces it. */}
+        <div className="flex gap-1 overflow-x-auto no-scrollbar border-b border-bg-border mb-8">
           {TABS.map(({ id, label }) => (
             <button
               key={id}
               onClick={() => setActiveTab(id)}
               className={cn(
-                "px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors",
+                "shrink-0 whitespace-nowrap px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors",
                 activeTab === id
                   ? "border-purple-500 text-text-primary"
                   : "border-transparent text-text-muted hover:text-text-secondary"
