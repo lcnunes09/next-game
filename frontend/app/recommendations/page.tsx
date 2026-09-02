@@ -476,7 +476,9 @@ export default function RecommendationsPage() {
       if (loadingContinuePlaying) return
       setLoadingContinuePlaying(true)
       try {
-        setContinuePlaying(await getContinuePlaying(10))
+        // The one place the lane is asked to rotate — the tab's own
+        // fetch effect above reuses the current batch.
+        setContinuePlaying(await getContinuePlaying(10, true))
       } catch {
         setBanner({ type: "error", message: "Couldn't reload. Please try again." })
       } finally {
