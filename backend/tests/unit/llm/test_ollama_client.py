@@ -1268,12 +1268,34 @@ def _completion(**overrides) -> CompletionSignal:
     return CompletionSignal(**base)
 
 
+def _game_mock(name: str, genres=None, themes=None, steam_tags=None, description=None,
+                igdb_rating=None, igdb_rating_count=None, review_sentiment_score=None,
+                hltb_main=None) -> MagicMock:
+    """A bare MagicMock() leaves every unset attribute as a truthy Mock
+    object, not None — fine for the fields a test never touches, but
+    _nudge_quality_line/Story-premise now read igdb_rating/
+    igdb_rating_count/review_sentiment_score/hltb_main/description
+    unconditionally, and a Mock in place of a real None/float there
+    raises TypeError on the first comparison (confirmed: `MagicMock() >=
+    10` raises, it doesn't just evaluate falsy). Defaulting all five to
+    None here keeps every existing test's game exactly as "no quality
+    data yet" unless a test explicitly opts in."""
+    game = MagicMock()
+    game.name = name
+    game.genres = genres if genres is not None else []
+    game.themes = themes if themes is not None else []
+    game.steam_tags = steam_tags
+    game.description = description
+    game.igdb_rating = igdb_rating
+    game.igdb_rating_count = igdb_rating_count
+    game.review_sentiment_score = review_sentiment_score
+    game.hltb_main = hltb_main
+    return game
+
+
 class TestGenerateContinuePlayingNudge:
     def test_includes_playtime_and_staleness_in_prompt(self) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Clair Obscur: Expedition 33"
-        mock_game.genres = ["RPG"]
-        mock_game.themes = ["Fantasy"]
+        mock_game = _game_mock("Clair Obscur: Expedition 33", genres=["RPG"], themes=["Fantasy"])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1288,11 +1310,7 @@ class TestGenerateContinuePlayingNudge:
         assert "3 months" in prompt
 
     def test_includes_steam_tags_as_player_tags_in_prompt(self) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Elden Ring"
-        mock_game.genres = ["RPG"]
-        mock_game.themes = ["Fantasy"]
-        mock_game.steam_tags = ["Souls-like", "Dark Fantasy", "Difficult"]
+        mock_game = _game_mock("Elden Ring", genres=["RPG"], themes=["Fantasy"], steam_tags=["Souls-like", "Dark Fantasy", "Difficult"])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1305,10 +1323,7 @@ class TestGenerateContinuePlayingNudge:
         assert "Player tags: Souls-like, Dark Fantasy, Difficult" in prompt
 
     def test_uses_days_phrasing_under_two_months(self) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Some Game"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Some Game", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1324,15 +1339,9 @@ class TestGenerateContinuePlayingNudge:
         """most_similar_to is now a plain list of Game objects, already
         gated to a "strong" comparison by the caller — no playtime
         attached, and the shared genres/themes are stated as a real fact."""
-        mock_game = MagicMock()
-        mock_game.name = "Some Game"
-        mock_game.genres = ["RPG", "Action"]
-        mock_game.themes = ["Fantasy"]
+        mock_game = _game_mock("Some Game", genres=["RPG", "Action"], themes=["Fantasy"])
 
-        similar_game = MagicMock()
-        similar_game.name = "Elden Ring"
-        similar_game.genres = ["RPG"]
-        similar_game.themes = ["Fantasy", "Dark Fantasy"]
+        similar_game = _game_mock("Elden Ring", genres=["RPG"], themes=["Fantasy", "Dark Fantasy"])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1349,10 +1358,7 @@ class TestGenerateContinuePlayingNudge:
         assert "shares genres RPG and themes Fantasy" in prompt
 
     def test_no_standout_match_names_no_other_game(self) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Some Game"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Some Game", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1367,15 +1373,9 @@ class TestGenerateContinuePlayingNudge:
     def test_never_states_the_closest_match_games_hours(self) -> None:
         """The exact confirmed non-sequitur bug: another game's playtime
         must never reach this prompt at all, in any form."""
-        mock_game = MagicMock()
-        mock_game.name = "Indiana Jones and the Great Circle"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Indiana Jones and the Great Circle", genres=[], themes=[])
 
-        similar_game = MagicMock()
-        similar_game.name = "Assassin's Creed Shadows"
-        similar_game.genres = []
-        similar_game.themes = []
+        similar_game = _game_mock("Assassin's Creed Shadows", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1393,10 +1393,7 @@ class TestGenerateContinuePlayingNudge:
         assert "Assassin's Creed Shadows (" not in prompt
 
     def test_returns_fallback_on_ollama_error(self) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Portal 2"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Portal 2", genres=[], themes=[])
 
         with patch("llm.ollama_client._get_client", side_effect=Exception("Ollama unreachable")):
             nudge = generate_continue_playing_nudge(mock_game, playtime_minutes=120, days_since_played=90)
@@ -1407,10 +1404,7 @@ class TestGenerateContinuePlayingNudge:
     def test_fallback_includes_the_completion_fact_when_available(self) -> None:
         """An Ollama outage should degrade to the real achievement figure,
         not back to the exact filler this feature exists to fix."""
-        mock_game = MagicMock()
-        mock_game.name = "Indiana Jones and the Great Circle"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Indiana Jones and the Great Circle", genres=[], themes=[])
 
         with patch("llm.ollama_client._get_client", side_effect=Exception("Ollama unreachable")):
             nudge = generate_continue_playing_nudge(
@@ -1421,10 +1415,7 @@ class TestGenerateContinuePlayingNudge:
         assert "47 of 51 achievements unlocked (92%)" in nudge
 
     def test_fallback_includes_hltb_fact_when_available(self) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Terraria"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Terraria", genres=[], themes=[])
 
         with patch("llm.ollama_client._get_client", side_effect=Exception("down")):
             nudge = generate_continue_playing_nudge(
@@ -1439,10 +1430,7 @@ class TestGenerateContinuePlayingNudge:
     # ── Real completion signal grounding ─────────────────────────────────
 
     def test_achievement_progress_line_states_exact_figures(self) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Indiana Jones and the Great Circle"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Indiana Jones and the Great Circle", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1458,10 +1446,7 @@ class TestGenerateContinuePlayingNudge:
         assert "47 of 51 achievements unlocked (92%)" in prompt
 
     def test_achievement_progress_line_cites_a_locked_achievement_when_known(self) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Indiana Jones and the Great Circle"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Indiana Jones and the Great Circle", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1477,10 +1462,7 @@ class TestGenerateContinuePlayingNudge:
         assert 'Still locked: "Finish The Story"' in prompt
 
     def test_hltb_progress_line_states_two_real_hour_figures_never_a_percent(self) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Terraria"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Terraria", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1499,10 +1481,7 @@ class TestGenerateContinuePlayingNudge:
         assert "no achievements to measure by" in prompt
 
     def test_unknown_completion_has_no_progress_line(self) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Some Game"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Some Game", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1519,10 +1498,7 @@ class TestGenerateContinuePlayingNudge:
         assert "Their own progress in Some Game:" not in prompt
 
     def test_none_completion_has_no_progress_line(self) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Some Game"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Some Game", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1543,10 +1519,7 @@ class TestGenerateContinuePlayingNudge:
         ("past_main_story", "more time than the typical main story takes"),
     ])
     def test_tone_line_matches_tier(self, tier, expected_fragment) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Some Game"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Some Game", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1564,10 +1537,7 @@ class TestGenerateContinuePlayingNudge:
 
     def test_complete_tier_has_no_tone_line(self) -> None:
         """Never nudge someone about finishing a game they've finished."""
-        mock_game = MagicMock()
-        mock_game.name = "Some Game"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Some Game", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1583,10 +1553,7 @@ class TestGenerateContinuePlayingNudge:
         assert "Tone:" not in prompt
 
     def test_edge_of_done_states_exact_remaining_count_and_forbids_speculation(self) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Indiana Jones and the Great Circle"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Indiana Jones and the Great Circle", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1605,10 +1572,7 @@ class TestGenerateContinuePlayingNudge:
         assert "DLC" not in prompt
 
     def test_edge_of_done_with_dlc_hedges_never_claims(self) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Indiana Jones and the Great Circle"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Indiana Jones and the Great Circle", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1628,10 +1592,7 @@ class TestGenerateContinuePlayingNudge:
     # ── Status line ───────────────────────────────────────────────────────
 
     def test_paused_status_says_it_was_deliberate(self) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Some Game"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Some Game", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1645,10 +1606,7 @@ class TestGenerateContinuePlayingNudge:
         assert "do not imply they forgot it" in prompt.lower()
 
     def test_playing_status_says_never_closed_out(self) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Some Game"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Some Game", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1663,15 +1621,9 @@ class TestGenerateContinuePlayingNudge:
     # ── Grounding guards applied to the model's own output ───────────────
 
     def test_a_reply_citing_another_games_hours_is_dropped(self) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Indiana Jones and the Great Circle"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Indiana Jones and the Great Circle", genres=[], themes=[])
 
-        similar_game = MagicMock()
-        similar_game.name = "Assassin's Creed Shadows"
-        similar_game.genres = []
-        similar_game.themes = []
+        similar_game = _game_mock("Assassin's Creed Shadows", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": (
@@ -1693,10 +1645,7 @@ class TestGenerateContinuePlayingNudge:
         """The regression this whole known_percentages threading exists to
         prevent — a real, verified figure must not be treated the same as
         an unverified one."""
-        mock_game = MagicMock()
-        mock_game.name = "Indiana Jones and the Great Circle"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Indiana Jones and the Great Circle", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "You're 92% of the way to a full clear — worth finishing!"}}
@@ -1711,10 +1660,7 @@ class TestGenerateContinuePlayingNudge:
         assert "92%" in nudge
 
     def test_a_reply_stating_an_unverified_percent_is_dropped(self) -> None:
-        mock_game = MagicMock()
-        mock_game.name = "Indiana Jones and the Great Circle"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Indiana Jones and the Great Circle", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "You're 50% of the way there. Worth a look!"}}
@@ -1733,10 +1679,7 @@ class TestGenerateContinuePlayingNudge:
         """The exact confirmed live bug, reproduced end to end: grounded
         with the real remaining count (10), the model still invented a
         different one ("14 achievements away")."""
-        mock_game = MagicMock()
-        mock_game.name = "Indiana Jones and the Great Circle"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game = _game_mock("Indiana Jones and the Great Circle", genres=[], themes=[])
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": (
@@ -1753,6 +1696,235 @@ class TestGenerateContinuePlayingNudge:
 
         assert "14 achievements" not in nudge
         assert "81%" in nudge
+
+    # ── Quality/taste-fit/relevance material (the "why come back" fix) ────
+
+    def test_quality_line_states_igdb_rating_when_rating_count_is_high_enough(self) -> None:
+        mock_game = _game_mock("Hades", genres=[], themes=[], igdb_rating=93.4, igdb_rating_count=500)
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=60)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "IGDB rating: 93/100." in prompt
+
+    def test_quality_line_omits_rating_below_the_rating_count_floor(self) -> None:
+        """A handful of votes shouldn't read as a settled verdict."""
+        mock_game = _game_mock("Obscure Game", genres=[], themes=[], igdb_rating=99.0, igdb_rating_count=3)
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=60)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "IGDB rating" not in prompt
+
+    @pytest.mark.parametrize("sentiment,expected_fragment", [
+        (0.7, "overwhelmingly positive"),
+        (0.3, "lean positive"),
+        (-0.4, "mixed-to-negative"),
+    ])
+    def test_quality_line_states_review_sentiment(self, sentiment, expected_fragment) -> None:
+        mock_game = _game_mock("Some Game", genres=[], themes=[], review_sentiment_score=sentiment)
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=60)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert expected_fragment in prompt
+
+    def test_quality_line_omits_near_zero_sentiment(self) -> None:
+        mock_game = _game_mock("Some Game", genres=[], themes=[], review_sentiment_score=0.05)
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=60)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "This game's own track record: " not in prompt
+
+    def test_quality_line_states_length_fit_when_close_to_typical_playtime(self) -> None:
+        mock_game = _game_mock("Some Game", genres=[], themes=[], hltb_main=14.0)
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=60, days_since_played=60, user_avg_playtime_hours=15.0,
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "~14h" in prompt
+        assert "close to the length of games you typically finish" in prompt
+
+    def test_quality_line_flags_a_much_longer_than_typical_game(self) -> None:
+        mock_game = _game_mock("Some Game", genres=[], themes=[], hltb_main=80.0)
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=60, days_since_played=60, user_avg_playtime_hours=15.0,
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "runs longer than what you usually play" in prompt
+
+    def test_no_track_record_line_when_no_quality_data_at_all(self) -> None:
+        mock_game = _game_mock("Some Game", genres=[], themes=[])
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=60)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "This game's own track record: " not in prompt
+
+    def test_includes_story_premise_when_present(self) -> None:
+        mock_game = _game_mock(
+            "Hades", genres=[], themes=[],
+            description="Defy the god of the dead as you hack and slash out of the Underworld.",
+        )
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=60)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Story/premise: Defy the god of the dead" in prompt
+
+    def test_includes_taste_description_when_set(self) -> None:
+        mock_game = _game_mock("Some Game", genres=[], themes=[])
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=60, days_since_played=60,
+                    taste_description="I love tough, atmospheric games with real consequences.",
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert 'In their own words, the player describes their taste as: "I love tough' in prompt
+
+    def test_omits_taste_description_line_when_not_set(self) -> None:
+        mock_game = _game_mock("Some Game", genres=[], themes=[])
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=60)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert 'describes their taste as: "' not in prompt
+
+    def test_includes_game_reviews_when_provided(self) -> None:
+        mock_game = _game_mock("Hades", genres=["Roguelike"], themes=[])
+        mock_review = MagicMock()
+        mock_review.review_text = "Amazing combat and story!"
+        mock_review.voted_up = True
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                with patch("services.rag.format_reviews_for_prompt", return_value="Review: Amazing combat"):
+                    generate_continue_playing_nudge(
+                        mock_game, playtime_minutes=60, days_since_played=60, game_reviews=[mock_review],
+                    )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Review: Amazing combat" in prompt
+
+    def test_omits_review_block_when_no_reviews_given(self) -> None:
+        """An Xbox/PSN-only game (no Steam appid) never gets game_reviews
+        populated by the caller — confirm the nudge degrades cleanly."""
+        mock_game = _game_mock("Some Game", genres=[], themes=[])
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=60, game_reviews=[])
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "(these quotes are about" not in prompt
+
+    def test_closest_match_rule_frames_it_as_a_real_reason_not_just_an_anchor(self) -> None:
+        """The upgraded rule text itself — the previous round's rule that
+        forced the comparison to be 'only a taste anchor... never the
+        reason to return' is exactly what this iteration relaxes, while
+        the hours-comparison ban (the original bug's mechanism) stays."""
+        mock_game = _game_mock("Some Game", genres=["RPG"], themes=["Fantasy"])
+        similar_game = _game_mock("Elden Ring", genres=["RPG"], themes=["Fantasy"])
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=60, days_since_played=60, most_similar_to=[similar_game],
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "it's a real reason to give this a chance, not just a decorative anchor" in prompt
+        assert "naming any number for that game at all" in prompt
+
+    def test_a_stated_igdb_rating_survives_tier_b_when_it_matches_the_real_figure(self) -> None:
+        mock_game = _game_mock("Hades", genres=[], themes=[], igdb_rating=93.0, igdb_rating_count=500)
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "It's rated 93/100 — well worth another run!"}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                nudge = generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=60)
+
+        assert "93/100" in nudge
+
+    def test_a_stated_igdb_rating_is_dropped_when_it_does_not_match_the_real_figure(self) -> None:
+        mock_game = _game_mock("Hades", genres=[], themes=[], igdb_rating=93.0, igdb_rating_count=500)
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "It's rated 60/100. Worth another run!"}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                nudge = generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=60)
+
+        assert "60/100" not in nudge
+        assert "Worth another run" in nudge
 
 
 class TestChat:
