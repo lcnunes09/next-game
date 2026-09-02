@@ -858,9 +858,10 @@ Game they started but haven't touched in a while: {game_name}
 {chr(10).join(game_info)}{review_block}
 {chr(10).join(facts)}
 
-Task: Write 2-3 SHORT sentences nudging them to pick this game back up — not just restating their own stats, but giving a real reason THIS game is worth returning to (why it's good, why it fits them, why it beats sitting in the backlog). Always finish your last sentence.
+Task: Write 2-3 SHORT sentences nudging them to pick this game back up. Sentence 1 is the hook: their own progress/staleness. At least one LATER sentence is mandatory and different in kind — it must make the actual case for the game itself (quality, taste fit, or what it's about), using the material below. A nudge that only restates progress/hours/percent/achievement-count facts, with no such sentence, does not complete the task. Always finish your last sentence.
 Rules:
 - The hook is THEIR OWN PROGRESS IN {game_name} plus how long it has been sitting. If a "Their own progress" line is present, lead with it — that specific fact is the whole point.
+- Do not stop at the hook. Beyond it, pick from whichever of the following are present and use at least one, stated as a real reason, not a footnote: the "This game's own track record" fact (rating/reviews/length-fit), "Story/premise", a real "Closest match" comparison, review quotes, or the player's own stated taste. If none of these are present at all, fall back to genres/themes/Player tags instead — but check first, since most of the time at least one is there.
 - Use the exact figures given above and no others. Never round a progress figure up to 100%, and never state a number that does not appear above.
 - NEVER argue from time spent in a different game. Hours in another title are not a reason to return to this one, and no other game's playtime is given to you here.
 - The case for "why this over anything else you could play" must be built from THIS game's own genres/themes/player tags/rating/reviews/story, and — if present — how it resembles a game already proven to work for this player. Never from any other specific game's stats, playtime, or rating.

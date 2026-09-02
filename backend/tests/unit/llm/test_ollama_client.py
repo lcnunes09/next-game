@@ -1901,6 +1901,25 @@ class TestGenerateContinuePlayingNudge:
         assert "it's a real reason to give this a chance, not just a decorative anchor" in prompt
         assert "naming any number for that game at all" in prompt
 
+    def test_task_line_requires_a_later_sentence_beyond_the_progress_hook(self) -> None:
+        """Confirmed live: even with real rating/reviews/taste-fit material
+        in the prompt, the model sometimes spent the entire nudge on the
+        progress figure alone (Terraria, 3 regenerations in a row). The
+        earlier rules only ever said the model 'may' use this material —
+        this makes doing so mandatory, not optional."""
+        mock_game = _game_mock("Some Game", genres=[], themes=[])
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=60)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "At least one LATER sentence is mandatory" in prompt
+        assert "does not complete the task" in prompt
+
     def test_a_stated_igdb_rating_survives_tier_b_when_it_matches_the_real_figure(self) -> None:
         mock_game = _game_mock("Hades", genres=[], themes=[], igdb_rating=93.0, igdb_rating_count=500)
 
