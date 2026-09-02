@@ -786,6 +786,39 @@ async def get_continue_playing_explanation(
             if seed is not None and classify_comparison_strength(game, seed) == "strong":
                 most_similar_to.append(seed)
 
+        # Same "why is this actually good/for me" signal sources already
+        # used 4x elsewhere in this file (library/discover/wishlist
+        # Strength) and by generate_grounded_explanation — copied
+        # verbatim rather than abstracted, matching this file's own
+        # established convention.
+        user_avg_playtime_minutes = db.query(func.avg(UserGame.playtime_minutes)).filter(
+            UserGame.user_id == user.id, UserGame.playtime_minutes > 0
+        ).scalar()
+        user_avg_playtime_hours = float(user_avg_playtime_minutes) / 60.0 if user_avg_playtime_minutes else None
+        user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+
+        top_rows = (
+            db.query(Game, UserGame.playtime_minutes)
+            .join(UserGame, UserGame.game_id == Game.id)
+            .filter(UserGame.user_id == user.id, UserGame.playtime_minutes > 0)
+            .order_by(UserGame.playtime_minutes.desc())
+            .limit(8)
+            .all()
+        )
+        top_played = [(g, mins) for g, mins in top_rows]
+        fav_rows = (
+            db.query(Game)
+            .join(UserGame, UserGame.game_id == Game.id)
+            .filter(UserGame.user_id == user.id, UserGame.is_favorite.is_(True))
+            .all()
+        )
+        game_reviews = []
+        if game.steam_appid is not None:
+            from services.rag import retrieve_relevant_reviews
+            game_reviews = retrieve_relevant_reviews(
+                db=db, steam_appid=game.steam_appid, top_played=top_played, favorites=fav_rows,
+            )
+
         explanation = generate_continue_playing_nudge(
             game=game,
             playtime_minutes=ug.playtime_minutes,
@@ -794,6 +827,9 @@ async def get_continue_playing_explanation(
             completion=signal,
             status=ug.status,
             has_dlc=bool(game.igdb_dlc_ids),
+            user_avg_playtime_hours=user_avg_playtime_hours,
+            game_reviews=game_reviews,
+            taste_description=user_profile.taste_description if user_profile else None,
         )
     except Exception:
         logger.warning("Could not generate continue-playing nudge for game %s", game_id, exc_info=True)
