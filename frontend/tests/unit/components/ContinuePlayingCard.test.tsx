@@ -12,9 +12,19 @@ import { ContinuePlayingCard } from "@/components/ContinuePlayingCard"
 import { makeContinuePlayingItem, makeGame } from "../../fixtures/factories"
 
 const mockGetContinuePlayingExplanation = vi.fn()
+const mockUseViewportTracking = vi.fn()
+const mockLogRecommendationInteracted = vi.fn()
 
 vi.mock("@/lib/api", () => ({
   getContinuePlayingExplanation: (...args: unknown[]) => mockGetContinuePlayingExplanation(...args),
+}))
+
+vi.mock("@/lib/tracking", () => ({
+  useViewportTracking: (...args: unknown[]) => {
+    mockUseViewportTracking(...args)
+    return { elementRef: { current: null }, hasBeenViewed: false }
+  },
+  logRecommendationInteracted: (...args: unknown[]) => mockLogRecommendationInteracted(...args),
 }))
 
 vi.mock("@/components/ui/progress", () => ({
@@ -177,6 +187,53 @@ describe("ContinuePlayingCard", () => {
   it("shows no Paused pill for a game still marked playing", () => {
     render(<ContinuePlayingCard item={makeContinuePlayingItem({ status: "playing" })} />)
     expect(screen.queryByText("Paused")).not.toBeInTheDocument()
+  })
+
+  // ── Round 3: reason chips, "Barely started", viewport tracking ────────
+
+  it("renders the computed reason chips", () => {
+    render(
+      <ContinuePlayingCard
+        item={makeContinuePlayingItem({
+          reason_chips: ["Like Hades II: Fantasy + Platform", "84/100", "~4h story"],
+        })}
+      />
+    )
+    expect(screen.getByText("Like Hades II: Fantasy + Platform")).toBeInTheDocument()
+    expect(screen.getByText("84/100")).toBeInTheDocument()
+    expect(screen.getByText("~4h story")).toBeInTheDocument()
+  })
+
+  it("renders no chip row at all when there are no reasons", () => {
+    render(<ContinuePlayingCard item={makeContinuePlayingItem({ reason_chips: [] })} />)
+    expect(screen.queryByTestId("reason-chips")).not.toBeInTheDocument()
+  })
+
+  it("labels a barely-started game", () => {
+    render(<ContinuePlayingCard item={makeContinuePlayingItem({ barely_started: true, reason_chips: [] })} />)
+    expect(screen.getByText("Barely started")).toBeInTheDocument()
+  })
+
+  it("does not label an in-progress game as barely started", () => {
+    render(<ContinuePlayingCard item={makeContinuePlayingItem({ barely_started: false, reason_chips: ["88/100"] })} />)
+    expect(screen.queryByText("Barely started")).not.toBeInTheDocument()
+  })
+
+  it("tracks viewport visibility against the lane's delivered_id", () => {
+    render(<ContinuePlayingCard item={makeContinuePlayingItem({ delivered_id: 4242 })} />)
+    expect(mockUseViewportTracking).toHaveBeenCalledWith(4242)
+  })
+
+  it("logs a click interaction when the nudge is opened", async () => {
+    render(<ContinuePlayingCard item={makeContinuePlayingItem({ delivered_id: 4242 })} />)
+    await user.click(screen.getByText(/Why pick this back up/i))
+    expect(mockLogRecommendationInteracted).toHaveBeenCalledWith(4242, "click")
+  })
+
+  it("logs no interaction without a delivered_id", async () => {
+    render(<ContinuePlayingCard item={makeContinuePlayingItem({ delivered_id: null })} />)
+    await user.click(screen.getByText(/Why pick this back up/i))
+    expect(mockLogRecommendationInteracted).not.toHaveBeenCalled()
   })
 
   it("clicking Regenerate re-fetches with forceRefresh=true", async () => {

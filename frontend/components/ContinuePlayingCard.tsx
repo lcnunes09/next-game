@@ -8,6 +8,7 @@ import { Progress } from "@/components/ui/progress"
 import { InfoTooltip } from "@/components/InfoTooltip"
 import { SimpleMarkdown } from "@/components/SimpleMarkdown"
 import { getContinuePlayingExplanation } from "@/lib/api"
+import { useViewportTracking, logRecommendationInteracted } from "@/lib/tracking"
 import { cn, formatPlaytime, formatDaysAgo, formatHltb, scoreToPercent } from "@/lib/utils"
 import { platformConfig } from "@/lib/platforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
@@ -38,8 +39,18 @@ export function ContinuePlayingCard({ item, index = 0 }: ContinuePlayingCardProp
   const lastPlayedLabel = formatDaysAgo(item.days_since_played)
   const ownedPlatforms = item.platforms ?? []
   const subscriptionBadges = dedupedSubscriptionBadges(item.subscription_sources)
+  const reasonChips = item.reason_chips ?? []
+
+  // Viewport tracking against this lane's own delivered_id — without it
+  // the lane's rotation can't tell a card that was looked at from one
+  // scrolled past unread (same pattern as DiscoverCard).
+  const deliveredId = item.delivered_id ?? null
+  const { elementRef } = useViewportTracking(deliveredId)
 
   async function loadExplanation(forceRefresh = false) {
+    // Opening or regenerating the nudge is real engagement — clears the
+    // rotation penalty the same way a click does on Discover.
+    if (deliveredId) logRecommendationInteracted(deliveredId, "click")
     if (explanation && !forceRefresh) {
       setExpanded((v) => !v)
       return
@@ -59,6 +70,7 @@ export function ContinuePlayingCard({ item, index = 0 }: ContinuePlayingCardProp
 
   return (
     <motion.div
+      ref={elementRef}
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: index * 0.05, duration: 0.3 }}
@@ -225,6 +237,33 @@ export function ContinuePlayingCard({ item, index = 0 }: ContinuePlayingCardProp
             />
             <span className="font-medium text-purple-300">{tasteFitPct}%</span>
           </div>
+
+          {/* Why this one — the same computed reasons the AI nudge is built
+              from (backend services/nudge_reasons.py), visible before the
+              nudge is expanded so the card and the nudge can never disagree.
+              "Barely started" marks the reserved-slot games: under an hour
+              in, shown as "give it a real try", not as something left
+              unfinished. */}
+          {(reasonChips.length > 0 || item.barely_started) && (
+            <div className="flex flex-wrap items-center gap-1.5" data-testid="reason-chips">
+              {item.barely_started && (
+                <span
+                  title="Under an hour in — worth a real try"
+                  className="rounded-md border border-cyan-500/20 bg-cyan-500/10 px-1.5 py-0.5 text-[10px] font-medium text-cyan-300"
+                >
+                  Barely started
+                </span>
+              )}
+              {reasonChips.map((chip) => (
+                <span
+                  key={chip}
+                  className="rounded-md border border-purple-500/20 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-200"
+                >
+                  {chip}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

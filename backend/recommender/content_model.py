@@ -67,15 +67,44 @@ def save_content_model(vectorizer, tfidf_matrix, meta: dict):
     joblib.dump(vectorizer, CONTENT_MODEL_PATH)
     joblib.dump(tfidf_matrix, CONTENT_MATRIX_PATH)
     joblib.dump(meta, CONTENT_META_PATH)
+    _loaded_content_model.clear()
+
+
+# One-entry cache keyed on the three files' (path, mtime_ns, size) — the
+# same trained model was being un-pickled once PER CALL. Confirmed live:
+# the Continue Playing lane calls similarity_scores_for_ids once per
+# candidate (a self-excluded seed set each time), so a 100-game pool
+# loaded the model 101 times — 3.2s of a 3.9s request. Keyed on the
+# current module-level paths (tests monkeypatch them per test) and on the
+# files' own identity, so a retrain/save or a swapped model dir is picked
+# up on the next call, never served stale.
+_loaded_content_model: dict = {}
+
+
+def _content_model_key() -> tuple:
+    key = []
+    for path in (CONTENT_MODEL_PATH, CONTENT_MATRIX_PATH, CONTENT_META_PATH):
+        st = path.stat()
+        key.append((str(path), st.st_mtime_ns, st.st_size))
+    return tuple(key)
 
 
 def load_content_model() -> tuple:
     if not CONTENT_MODEL_PATH.exists():
         return None, None, None
+    try:
+        key = _content_model_key()
+    except OSError:
+        return None, None, None
+    cached = _loaded_content_model.get("entry")
+    if cached is not None and cached[0] == key:
+        return cached[1]
     vectorizer = joblib.load(CONTENT_MODEL_PATH)
     tfidf_matrix = joblib.load(CONTENT_MATRIX_PATH)
     meta = joblib.load(CONTENT_META_PATH)
-    return vectorizer, tfidf_matrix, meta
+    loaded = (vectorizer, tfidf_matrix, meta)
+    _loaded_content_model["entry"] = (key, loaded)
+    return loaded
 
 
 def _weighted_taste_profile(tfidf_matrix, valid_indices: list[int], valid_ids: list[int], weights: Optional[dict[int, float]]):

@@ -243,6 +243,8 @@ export interface ContinuePlayingItem {
   barely_started?: boolean
   /** RecommendationDelivered.id for this row — report view/interaction tracking events against this. */
   delivered_id?: number | null
+  /** The same computed reasons the AI nudge is built from, as short labels ("Like Hades II: Fantasy + Platform", "88/100", "10 left to 100%"). */
+  reason_chips?: string[]
   playtime_minutes: number
   last_played: string | null
   days_since_played: number

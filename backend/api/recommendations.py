@@ -704,8 +704,8 @@ def get_continue_playing(limit: int = 10, db: Session = Depends(get_db), steam_i
 
     games_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(rec_game_ids)).all()}
 
-    platforms_by_game: dict[int, list[str]] = {
-        ug.game_id: ug.platforms
+    user_games_by_id: dict[int, UserGame] = {
+        ug.game_id: ug
         for ug in (
             db.query(UserGame)
             .options(joinedload(UserGame.sources))
@@ -713,6 +713,32 @@ def get_continue_playing(limit: int = 10, db: Session = Depends(get_db), steam_i
             .all()
         )
     }
+    platforms_by_game: dict[int, list[str]] = {gid: ug.platforms for gid, ug in user_games_by_id.items()}
+
+    # The same computed reasons the nudge is built from, as card chips —
+    # no review retrieval here (that's per-explanation cost), so the chips
+    # are progress/taste-match/quality/preference/length only.
+    from recommender.nudge_inputs import build_reasons_for_user_game
+    from services.completion import completion_signal
+
+    for r in recs:
+        game = games_by_id.get(r["game_id"])
+        ug = user_games_by_id.get(r["game_id"])
+        r["reason_chips"] = []
+        if game is None or ug is None:
+            continue
+        try:
+            signal = completion_signal(
+                playtime_minutes=ug.playtime_minutes,
+                sources=ug.sources,
+                achievement_count=ug.achievement_count or 0,
+                achievement_unlocked=ug.achievement_unlocked or 0,
+                hltb_main=game.hltb_main,
+            )
+            reasons, _ = build_reasons_for_user_game(user, db, game, ug, completion=signal, include_reviews=False)
+            r["reason_chips"] = [reason.chip for reason in reasons if reason.chip][:3]
+        except Exception:
+            logger.warning("Could not build reason chips for continue-playing game %s", r["game_id"], exc_info=True)
 
     subscription_sources_by_game: dict[int, list[str]] = {}
     for entry in (
