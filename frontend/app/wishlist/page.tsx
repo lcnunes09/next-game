@@ -111,7 +111,7 @@ export default function WishlistPage() {
     <div className="min-h-screen bg-bg-base">
       <NavBar session={session} />
 
-      <main className="mx-auto max-w-4xl px-4 md:px-6 py-6 space-y-6">
+      <main data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
         <div>
           <h1 className="font-orbitron text-2xl font-bold text-text-primary">
             <span className="gaming-gradient">Wishlist</span>
@@ -181,7 +181,8 @@ export default function WishlistPage() {
                 {section.items.length === 0 ? (
                   <p className="text-xs text-text-muted">Nothing here yet.</p>
                 ) : (
-                  section.items.map((w, i) => (
+                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {section.items.map((w, i) => (
                     <DiscoverCard
                       key={w.game_id}
                       item={w}
@@ -203,7 +204,8 @@ export default function WishlistPage() {
                       }}
                       onWishlistChange={refreshWishlist}
                     />
-                  ))
+                  ))}
+                  </div>
                 )}
               </div>
             ))}

@@ -118,7 +118,7 @@ export default function StatsPage() {
     <>
       {session && <NavBar session={session} />}
 
-      <main className="mx-auto max-w-5xl px-4 md:px-6 py-6 space-y-8">
+      <main data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
         <h1 className="font-orbitron text-2xl font-bold">
           My <span className="gaming-gradient">Stats</span>
         </h1>

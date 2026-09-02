@@ -53,7 +53,7 @@ function SettingsContent() {
     <div className="min-h-screen bg-bg-base">
       {session && <NavBar session={session} />}
 
-      <main className="mx-auto max-w-3xl px-4 py-8">
+      <main data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
         <h1 className="text-2xl font-orbitron font-bold text-text-primary mb-6">Settings</h1>
 
         {/* Tabs */}

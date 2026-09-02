@@ -370,7 +370,7 @@ export default function LibraryPage() {
     <>
       {session && <NavBar session={session} />}
 
-      <main className="mx-auto max-w-7xl px-4 md:px-6 py-6 space-y-6">
+      <main data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
         {/* Header */}
         {/* Stacks under sm: title + two sync buttons side by side overflowed a
             390px viewport once the heading font actually applied. */}

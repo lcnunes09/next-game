@@ -222,9 +222,10 @@ export default function ChatPage() {
     <>
       {userSession && <NavBar session={userSession} />}
 
-      <div className="flex" style={{ height: "calc(100vh - 56px)" }}>
+      <main data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6">
+      <div className="flex h-[calc(100dvh-var(--spacing-navbar)-3rem)] overflow-hidden rounded-xl border border-bg-border bg-bg-card">
         {/* ── Sidebar ── */}
-        <aside className="w-64 shrink-0 flex flex-col border-r border-bg-border bg-bg-card">
+        <aside className="w-64 shrink-0 flex flex-col border-r border-bg-border bg-bg-surface">
           <div className="p-3 border-b border-bg-border flex items-center gap-2">
             <button
               onClick={newChat}
@@ -291,7 +292,7 @@ export default function ChatPage() {
         </aside>
 
         {/* ── Chat area ── */}
-        <main className="flex-1 flex flex-col min-w-0">
+        <section aria-label="Conversation" className="flex-1 flex flex-col min-w-0">
           <div className="px-6 py-4 border-b border-bg-border">
             <h1 className="font-orbitron text-lg font-bold">
               <span className="gaming-gradient">AI Gaming Assistant</span>
@@ -378,8 +379,9 @@ export default function ChatPage() {
               <Send className="h-4 w-4" />
             </Button>
           </div>
-        </main>
+        </section>
       </div>
+      </main>
     </>
   )
 }

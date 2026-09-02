@@ -57,7 +57,7 @@ export function NavBar({ session }: NavBarProps) {
 
   return (
     <header className="sticky top-0 z-40 border-b border-bg-border bg-bg-base/80 backdrop-blur-xl">
-      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 md:px-6">
+      <div data-testid="navbar-inner" className="mx-auto flex h-14 w-full max-w-page items-center justify-between px-4 md:px-6">
 
         {/* Logo */}
         <Link href="/library" className="flex items-center gap-2.5 group">

@@ -21,7 +21,7 @@ export default function InsightsPage() {
 
   if (!session) {
     return (
-      <div className="container mx-auto px-4 py-8 max-w-7xl">
+      <div data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
         <div className="space-y-4">
           <Skeleton className="h-12 w-64" />
           <Skeleton className="h-6 w-96" />
@@ -35,7 +35,7 @@ export default function InsightsPage() {
   return (
     <>
       <NavBar session={session} />
-      <div className="container mx-auto px-4 py-8 max-w-7xl">
+      <div data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
         {/* Page Header */}
         <div className="mb-8">
           <div className="flex items-center gap-3 mb-2">

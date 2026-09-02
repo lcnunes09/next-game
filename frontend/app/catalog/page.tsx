@@ -396,7 +396,7 @@ export default function CatalogPage() {
     <div className="min-h-screen bg-bg-base">
       <NavBar session={session} />
 
-      <main className="mx-auto max-w-7xl px-4 py-8">
+      <main data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
         {/* Header */}
         <div className="mb-6">
           <div className="flex items-center gap-3 mb-2">

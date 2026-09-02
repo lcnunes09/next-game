@@ -2,7 +2,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 
 export default function LibraryLoading() {
   return (
-    <div className="mx-auto max-w-7xl px-4 md:px-6 py-6 space-y-6">
+    <div data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
       <div className="flex items-center justify-between">
         <Skeleton className="h-8 w-48" />
         <Skeleton className="h-8 w-28" />

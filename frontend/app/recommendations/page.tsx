@@ -531,7 +531,7 @@ export default function RecommendationsPage() {
         />
       )}
 
-      <main className="mx-auto max-w-4xl px-4 md:px-6 py-6 space-y-6">
+      <main data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
         {/* Header */}
         <div className="flex items-start justify-between">
           <div>
@@ -734,7 +734,7 @@ export default function RecommendationsPage() {
         {activeTab === "library" && (
           <>
             {loading ? (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
               </div>
             ) : recs.length === 0 ? (
@@ -751,7 +751,7 @@ export default function RecommendationsPage() {
                 </Button>
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {recs.map((rec, i) => (
                   <RecommendationCard 
                     key={rec.id} 
@@ -783,7 +783,7 @@ export default function RecommendationsPage() {
         {activeTab === "discover" && (
           <>
             {loadingDiscover ? (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
               </div>
             ) : discoverItemsForMainList.length === 0 ? (
@@ -792,7 +792,7 @@ export default function RecommendationsPage() {
                 <p className="text-text-muted text-sm">No discover recommendations right now. Try again later.</p>
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {discoverItemsForMainList.map((item, i) => (
                   <DiscoverCard
                     key={item.game_id}
@@ -827,7 +827,7 @@ export default function RecommendationsPage() {
         {activeTab === "new-releases" && (
           <>
             {loadingNewReleases ? (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
               </div>
             ) : newReleaseItems.length === 0 ? (
@@ -840,7 +840,7 @@ export default function RecommendationsPage() {
                 </p>
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {newReleaseItems.map((item, i) => (
                   <DiscoverCard
                     key={item.game_id}
@@ -875,7 +875,7 @@ export default function RecommendationsPage() {
         {activeTab === "continuing" && (
           <>
             {loadingContinuePlaying ? (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
               </div>
             ) : continuePlaying.length === 0 ? (
@@ -888,7 +888,7 @@ export default function RecommendationsPage() {
                 </p>
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {continuePlaying.map((item, i) => (
                   <ContinuePlayingCard
                     key={item.game_id}
