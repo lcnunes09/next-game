@@ -6,6 +6,8 @@ import {
   CheckCircle2, Loader2, XCircle, ChevronDown, ChevronUp,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
+import { SectionHeader } from "@/components/ui/section-header"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
 import { UnmatchedIgdbModal } from "@/components/UnmatchedIgdbModal"
@@ -377,10 +379,8 @@ export function AiDatasetTab({ session }: { session: Session | null }) {
     <div className="space-y-6">
 
       {/* Model status */}
-      <section className="rounded-xl border border-bg-border bg-bg-surface p-6">
-        <h2 className="flex items-center gap-2 text-sm font-medium text-text-muted uppercase tracking-wide mb-4">
-          <Brain className="h-4 w-4" /> Active Model
-        </h2>
+      <Card className="p-6">
+        <SectionHeader icon={Brain} title="Active Model" />
         {!modelStatus ? (
           <Skeleton className="h-14 w-full" />
         ) : (
@@ -410,15 +410,13 @@ export function AiDatasetTab({ session }: { session: Session | null }) {
             </Button>
           </div>
         )}
-      </section>
+      </Card>
 
       {/* Dataset overview */}
-      <section className="rounded-xl border border-bg-border bg-bg-surface p-6">
+      <Card className="p-6">
         <div className="flex items-center justify-between mb-2">
           <div>
-            <h2 className="flex items-center gap-2 text-sm font-medium text-text-muted uppercase tracking-wide">
-              <Database className="h-4 w-4" /> Steam Reviews Dataset
-            </h2>
+            <SectionHeader icon={Database} title="Steam Reviews Dataset" className="mb-0" />
             <p className="text-xs text-text-muted mt-1">
               Community reviews used to train AI recommendations and explanations
             </p>
@@ -453,11 +451,11 @@ export function AiDatasetTab({ session }: { session: Session | null }) {
             </div>
           </>
         )}
-      </section>
+      </Card>
 
       {/* Pull actions */}
-      <section className="rounded-xl border border-bg-border bg-bg-surface p-6 space-y-4">
-        <h2 className="text-sm font-medium text-text-muted uppercase tracking-wide mb-2">Collect Reviews</h2>
+      <Card className="p-6 space-y-4">
+        <SectionHeader title="Collect Reviews" className="mb-2" />
 
         {/* Library pull */}
         <div className="py-3 border-b border-bg-border space-y-3">
@@ -642,13 +640,11 @@ export function AiDatasetTab({ session }: { session: Session | null }) {
             {expandStatus?.status === "running" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Expand"}
           </Button>
         </div>
-      </section>
+      </Card>
 
       {/* Semantic Embeddings */}
-      <section className="rounded-xl border border-bg-border bg-bg-surface p-6">
-        <h2 className="flex items-center gap-2 text-sm font-medium text-text-muted uppercase tracking-wide mb-1">
-          <Brain className="h-4 w-4" /> Semantic Search (RAG)
-        </h2>
+      <Card className="p-6">
+        <SectionHeader icon={Brain} title="Semantic Search (RAG)" className="mb-1" />
         <p className="text-xs text-text-muted mb-4">
           Converts every review into a mathematical vector so the AI can find reviews
           that match <em>your taste</em>, not just the most-upvoted ones. Run this after pulling
@@ -656,13 +652,11 @@ export function AiDatasetTab({ session }: { session: Session | null }) {
         </p>
 
         <EmbedSection />
-      </section>
+      </Card>
 
       {/* Search */}
-      <section className="rounded-xl border border-bg-border bg-bg-surface p-6">
-        <h2 className="flex items-center gap-2 text-sm font-medium text-text-muted uppercase tracking-wide mb-4">
-          <Search className="h-4 w-4" /> Search Coverage
-        </h2>
+      <Card className="p-6">
+        <SectionHeader icon={Search} title="Search Coverage" />
         <p className="text-xs text-text-muted mb-3">
           Check whether a specific game has reviews collected and is contributing to the AI.
         </p>
@@ -702,12 +696,12 @@ export function AiDatasetTab({ session }: { session: Session | null }) {
             ))}
           </div>
         )}
-      </section>
+      </Card>
 
       {/* Catalog Enrichment */}
-      <section className="rounded-xl border border-bg-border bg-bg-surface p-6 space-y-4">
+      <Card className="p-6 space-y-4">
         <div>
-          <h2 className="text-sm font-medium text-text-muted uppercase tracking-wide">Catalog Enrichment</h2>
+          <SectionHeader title="Catalog Enrichment" className="mb-0" />
           <p className="text-xs text-text-muted leading-relaxed mt-1">
             IGDB genres/themes, HowLongToBeat playtime, and Steam listings for every game in the
             catalog — separate from the review dataset above, this powers browsing, filtering,
@@ -718,13 +712,11 @@ export function AiDatasetTab({ session }: { session: Session | null }) {
         </div>
 
         <CatalogEnrichmentSection datasetStats={datasetStats} />
-      </section>
+      </Card>
 
       {/* Export */}
-      <section className="rounded-xl border border-bg-border bg-bg-surface p-6">
-        <h2 className="flex items-center gap-2 text-sm font-medium text-text-muted uppercase tracking-wide mb-2">
-          <Download className="h-4 w-4" /> Export Training Data
-        </h2>
+      <Card className="p-6">
+        <SectionHeader icon={Download} title="Export Training Data" className="mb-2" />
         <p className="text-xs text-text-muted mb-4">
           Download all training pairs as JSONL for fine-tuning with unsloth / LoRA.
           Alpaca format is compatible with most fine-tuning frameworks.
@@ -749,7 +741,7 @@ export function AiDatasetTab({ session }: { session: Session | null }) {
             No training pairs yet — pull your library first.
           </p>
         )}
-      </section>
+      </Card>
 
     </div>
   )

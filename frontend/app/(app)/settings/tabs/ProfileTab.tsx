@@ -8,6 +8,8 @@ import {
   CheckCircle, Brain, ChevronDown, ChevronUp,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
+import { SectionHeader } from "@/components/ui/section-header"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 import {
@@ -191,10 +193,8 @@ export function ProfileTab({ session }: { session: Session | null }) {
   return (
     <div className="space-y-6">
       {/* Steam account */}
-      <section className="rounded-xl border border-bg-border bg-bg-surface p-6">
-        <h2 className="text-sm font-medium text-text-muted uppercase tracking-wide mb-4">
-          Steam Account
-        </h2>
+      <Card className="p-6">
+        <SectionHeader title="Steam Account" />
         {session ? (
           <div className="flex items-center gap-4">
             {session.avatar ? (
@@ -245,14 +245,12 @@ export function ProfileTab({ session }: { session: Session | null }) {
             Sign out
           </Button>
         </div>
-      </section>
+      </Card>
 
       {/* Taste Profile */}
-      <section className="rounded-xl border border-bg-border bg-bg-surface p-6 space-y-6">
+      <Card className="p-6 space-y-6">
         <div>
-          <h2 className="text-sm font-medium text-text-muted uppercase tracking-wide mb-2">
-            Taste Profile & Recommendations
-          </h2>
+          <SectionHeader title="Taste Profile & Recommendations" className="mb-2" />
           <p className="text-sm text-text-muted">
             Your gaming preferences help power personalized recommendations.
           </p>
@@ -622,13 +620,11 @@ export function ProfileTab({ session }: { session: Session | null }) {
         ) : (
           <Skeleton className="h-24 w-full" />
         )}
-      </section>
+      </Card>
 
       {/* Game statuses */}
-      <section className="rounded-xl border border-bg-border bg-bg-surface p-6">
-        <h2 className="text-sm font-medium text-text-muted uppercase tracking-wide mb-2">
-          Game Statuses
-        </h2>
+      <Card className="p-6">
+        <SectionHeader title="Game Statuses" className="mb-2" />
         <p className="text-sm text-text-muted mb-4">
           Statuses are calculated automatically from your Steam data: 0 hours →{" "}
           <span className="text-text-secondary">Backlog</span>, hours played →{" "}
@@ -653,13 +649,11 @@ export function ProfileTab({ session }: { session: Session | null }) {
           <RotateCcw className={cn("h-3.5 w-3.5", recalculating && "animate-spin")} />
           {recalculating ? "Recalculating…" : "Update Statuses"}
         </Button>
-      </section>
+      </Card>
 
       {/* Danger zone */}
-      <section className="rounded-xl border border-danger-600/20 bg-bg-surface p-6">
-        <h2 className="text-sm font-medium text-danger-400 uppercase tracking-wide mb-2">
-          Danger Zone
-        </h2>
+      <Card className="border-danger-600/25 p-6">
+        <SectionHeader title="Danger Zone" className="mb-2" titleClassName="text-danger-400" />
         <p className="text-sm text-text-muted mb-4">
           Deletes your account and all library data. This cannot be undone.
         </p>
@@ -700,7 +694,7 @@ export function ProfileTab({ session }: { session: Session | null }) {
             </div>
           </div>
         )}
-      </section>
+      </Card>
     </div>
   )
 }

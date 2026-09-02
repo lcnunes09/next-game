@@ -3,6 +3,8 @@
 import Image from "next/image"
 import { useEffect, useState } from "react"
 import { Eye, EyeOff, Gamepad2 } from "lucide-react"
+import { Card } from "@/components/ui/card"
+import { EmptyState } from "@/components/ui/empty-state"
 import { Skeleton } from "@/components/ui/skeleton"
 import { formatPlaytime } from "@/lib/utils"
 import { getHiddenGames, updateUserGame } from "@/lib/api"
@@ -44,20 +46,15 @@ export function HiddenGamesTab({ session }: { session: Session | null }) {
           ))}
         </div>
       ) : hiddenGames.length === 0 ? (
-        <div className="rounded-xl border border-bg-border bg-bg-surface p-12 text-center">
-          <EyeOff className="mx-auto h-8 w-8 text-text-muted mb-3" />
-          <p className="text-text-secondary">No hidden games</p>
-          <p className="text-xs text-text-muted mt-1">
-            Open a game in your library and click &quot;Hide&quot; to exclude it.
-          </p>
-        </div>
+        <EmptyState
+          icon={EyeOff}
+          title="No hidden games"
+          description={'Open a game in your library and click "Hide" to exclude it.'}
+        />
       ) : (
         <div className="space-y-2">
           {hiddenGames.map((ug) => (
-            <div
-              key={ug.id}
-              className="flex items-center gap-3 rounded-xl border border-bg-border bg-bg-surface px-4 py-3"
-            >
+            <Card key={ug.id} className="flex items-center gap-3 px-4 py-3">
               {ug.game.header_image ? (
                 <Image
                   src={ug.game.header_image}
@@ -87,7 +84,7 @@ export function HiddenGamesTab({ session }: { session: Session | null }) {
                   Unhide
                 </button>
               )}
-            </div>
+            </Card>
           ))}
         </div>
       )}

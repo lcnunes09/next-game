@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import { AlertTriangle, CheckCircle2, Link2, Loader2, RefreshCw, Unlink } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
@@ -157,7 +158,7 @@ export function PlatformsTab() {
         others need authorising once.
       </p>
 
-      <div className="rounded-xl border border-bg-border bg-bg-surface divide-y divide-bg-border">
+      <Card padded={false} className="divide-y divide-bg-border">
         {platforms.map((platform) => {
           const isTokenLinked = TOKEN_LINKED_PLATFORMS.has(platform.platform)
           const sync = syncStatuses[platform.platform]
@@ -293,7 +294,7 @@ export function PlatformsTab() {
             </div>
           )
         })}
-      </div>
+      </Card>
 
       <p className="text-xs text-text-muted">
         Unlinking keeps the games already imported — only the connection and its

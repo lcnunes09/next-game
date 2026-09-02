@@ -4,8 +4,8 @@ import { useEffect, useState, useMemo } from "react"
 import { Heart, BookOpen } from "lucide-react"
 import { DiscoverCard } from "@/components/DiscoverCard"
 import { PageHeader } from "@/components/layout/PageHeader"
+import { SegmentedControl, type SegmentedItem } from "@/components/ui/segmented-control"
 import { Skeleton } from "@/components/ui/skeleton"
-import { cn } from "@/lib/utils"
 import { ADDABLE_PLATFORM_CONFIG } from "@/lib/platforms"
 import type { WishlistItem, RecommendationFeedback } from "@/types"
 import { getWishlist, getFeedbackHistory, enrichCatalogGame } from "@/lib/api"
@@ -118,35 +118,22 @@ export default function WishlistPage() {
         ) : (
           <div className="space-y-4">
             {/* Filter chips — narrow to one section; "All" restores every section */}
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setPlatformFilter("all")}
-                className={cn(
-                  "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                  platformFilter === "all"
-                    ? "border-purple-500/60 bg-purple-500/20 text-purple-200"
-                    : "border-bg-border text-text-muted hover:text-text-primary"
-                )}
-              >
-                All ({wishlist.length})
-              </button>
-              {wishlistSections.map((s) => (
-                <button
-                  key={s.value || "not-set"}
-                  type="button"
-                  onClick={() => setPlatformFilter(s.value)}
-                  className={cn(
-                    "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                    platformFilter === s.value
-                      ? "border-purple-500/60 bg-purple-500/20 text-purple-200"
-                      : "border-bg-border text-text-muted hover:text-text-primary"
-                  )}
-                >
-                  {s.label} ({s.items.length})
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              semantics="filter"
+              variant="bare"
+              size="sm"
+              label="Filter by platform"
+              value={platformFilter}
+              onChange={(v) => setPlatformFilter(v)}
+              items={[
+                { value: "all", label: "All", count: wishlist.length } satisfies SegmentedItem,
+                ...wishlistSections.map((s): SegmentedItem => ({
+                  value: s.value,
+                  label: s.label,
+                  count: s.items.length,
+                })),
+              ]}
+            />
 
             {visibleWishlistSections.map((section) => (
               <div key={section.value || "not-set"} className="space-y-3">

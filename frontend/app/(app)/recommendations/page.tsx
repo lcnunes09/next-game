@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useMemo } from "react"
 import Link from "next/link"
 import { Sparkles, RefreshCw, MessageSquare, AlertCircle, CheckCircle2, BookOpen, Compass, Hourglass, Rocket } from "lucide-react"
 import { RecommendationCard } from "@/components/RecommendationCard"
+import { SegmentedControl, segmentedPanelId, segmentedTabId, type SegmentedItem } from "@/components/ui/segmented-control"
 import { DiscoverCard } from "@/components/DiscoverCard"
 import { ContinuePlayingCard } from "@/components/ContinuePlayingCard"
 import { OnboardingModal, type OnboardingData } from "@/components/OnboardingModal"
@@ -36,6 +37,15 @@ import { SimpleMarkdown } from "@/components/SimpleMarkdown"
 
 type Banner = { type: "info" | "warn" | "success" | "error"; message: string }
 
+const LANES_ID = "lanes"
+type Lane = "library" | "discover" | "new-releases" | "continuing"
+const LANE_ITEMS: (SegmentedItem & { value: Lane })[] = [
+  { value: "library", label: "From your library", icon: <BookOpen className="h-4 w-4" /> },
+  { value: "discover", label: "Discover (outside your library)", icon: <Compass className="h-4 w-4" /> },
+  { value: "new-releases", label: "New releases", icon: <Rocket className="h-4 w-4" /> },
+  { value: "continuing", label: "Continue playing", icon: <Hourglass className="h-4 w-4" /> },
+]
+
 export default function RecommendationsPage() {
   const { steamId } = useSession()
   const [recs, setRecs] = useState<Recommendation[]>([])
@@ -45,7 +55,7 @@ export default function RecommendationsPage() {
   const [moodQuery, setMoodQuery] = useState("")
   const [moodResult, setMoodResult] = useState("")
   const [moodLoading, setMoodLoading] = useState(false)
-  const [activeTab, setActiveTab] = useState<"library" | "discover" | "new-releases" | "continuing">("library")
+  const [activeTab, setActiveTab] = useState<Lane>("library")
   const [discoverItems, setDiscoverItems] = useState<DiscoverItem[]>([])
   // Fetched here too (not just on the standalone Wishlist page) so Discover
   // can exclude already-wishlisted games and mark isInWishlist on its cards.
@@ -573,71 +583,14 @@ export default function RecommendationsPage() {
         }
       />
 
-      {/* Tabs: Library | Discover | Continue playing */}
-        <div className="rounded-lg border border-bg-border bg-bg-elevated/50 p-1">
-          <div
-            className="flex flex-wrap gap-1"
-            role="tablist"
-            aria-label="Recommendations scope"
-          >
-            <button
-              type="button"
-              onClick={() => setActiveTab("library")}
-              className={`flex items-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-colors ${
-                activeTab === "library"
-                  ? "bg-purple-600/20 text-purple-400"
-                  : "text-text-muted hover:bg-bg-border/50 hover:text-text-secondary"
-              }`}
-              aria-selected={activeTab === "library"}
-              role="tab"
-            >
-              <BookOpen className="h-4 w-4" />
-              From your library
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("discover")}
-              className={`flex items-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-colors ${
-                activeTab === "discover"
-                  ? "bg-purple-600/20 text-purple-400"
-                  : "text-text-muted hover:bg-bg-border/50 hover:text-text-secondary"
-              }`}
-              aria-selected={activeTab === "discover"}
-              role="tab"
-            >
-              <Compass className="h-4 w-4" />
-              Discover (outside your library)
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("new-releases")}
-              className={`flex items-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-colors ${
-                activeTab === "new-releases"
-                  ? "bg-purple-600/20 text-purple-400"
-                  : "text-text-muted hover:bg-bg-border/50 hover:text-text-secondary"
-              }`}
-              aria-selected={activeTab === "new-releases"}
-              role="tab"
-            >
-              <Rocket className="h-4 w-4" />
-              New releases
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("continuing")}
-              className={`flex items-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-colors ${
-                activeTab === "continuing"
-                  ? "bg-purple-600/20 text-purple-400"
-                  : "text-text-muted hover:bg-bg-border/50 hover:text-text-secondary"
-              }`}
-              aria-selected={activeTab === "continuing"}
-              role="tab"
-            >
-              <Hourglass className="h-4 w-4" />
-              Continue playing
-            </button>
-          </div>
-        </div>
+      {/* Lanes: Library | Discover | New releases | Continue playing */}
+        <SegmentedControl
+          id={LANES_ID}
+          label="Recommendations scope"
+          items={LANE_ITEMS}
+          value={activeTab}
+          onChange={(v) => setActiveTab(v as Lane)}
+        />
 
         {/* Banner */}
         {banner && (
@@ -720,7 +673,7 @@ export default function RecommendationsPage() {
 
         {/* Recs list — one block per tab (Library / Discover / New releases / Continue playing) */}
         {activeTab === "library" && (
-          <>
+          <div role="tabpanel" id={segmentedPanelId(LANES_ID, "library")} aria-labelledby={segmentedTabId(LANES_ID, "library")}>
             {loading ? (
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
@@ -765,11 +718,11 @@ export default function RecommendationsPage() {
                 ))}
               </div>
             )}
-          </>
+          </div>
         )}
 
         {activeTab === "discover" && (
-          <>
+          <div role="tabpanel" id={segmentedPanelId(LANES_ID, "discover")} aria-labelledby={segmentedTabId(LANES_ID, "discover")}>
             {loadingDiscover ? (
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
@@ -809,11 +762,11 @@ export default function RecommendationsPage() {
                 ))}
               </div>
             )}
-          </>
+          </div>
         )}
 
         {activeTab === "new-releases" && (
-          <>
+          <div role="tabpanel" id={segmentedPanelId(LANES_ID, "new-releases")} aria-labelledby={segmentedTabId(LANES_ID, "new-releases")}>
             {loadingNewReleases ? (
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
@@ -857,11 +810,11 @@ export default function RecommendationsPage() {
                 ))}
               </div>
             )}
-          </>
+          </div>
         )}
 
         {activeTab === "continuing" && (
-          <>
+          <div role="tabpanel" id={segmentedPanelId(LANES_ID, "continuing")} aria-labelledby={segmentedTabId(LANES_ID, "continuing")}>
             {loadingContinuePlaying ? (
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
@@ -887,7 +840,7 @@ export default function RecommendationsPage() {
                 ))}
               </div>
             )}
-          </>
+          </div>
         )}
     </>
   )

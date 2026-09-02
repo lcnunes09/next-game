@@ -2,6 +2,7 @@
 
 import { Search, SlidersHorizontal, X, Star } from "lucide-react"
 import { Input } from "@/components/ui/input"
+import { SegmentedControl, type SegmentedItem } from "@/components/ui/segmented-control"
 import { cn } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
 import type { GameStatus, SortBy } from "@/types"
@@ -46,11 +47,15 @@ export function FilterBar({ filters, onChange, totalCount, visibleStatuses, avai
     onChange({ ...filters, favorites_only: !filters.favorites_only, status: "" })
   }
 
-  const tabs = [
-    { value: "" as const, label: "All", activeClass: "bg-bg-elevated text-text-primary border border-bg-border" },
+  const statusItems: SegmentedItem[] = [
+    { value: "", label: "All", activeClass: "bg-bg-elevated text-text-primary border-bg-border" },
     ...STATUS_CONFIG.filter((s) =>
       !visibleStatuses || visibleStatuses.includes(s.value)
-    ).map((s) => ({ value: s.value as GameStatus | "", label: s.label, activeClass: s.activeClass })),
+    ).map((s) => ({ value: s.value as string, label: s.label, activeClass: s.activeClass })),
+  ]
+  const platformItems: SegmentedItem[] = [
+    { value: "", label: "All", ariaLabel: "All platforms", activeClass: "bg-bg-elevated text-text-primary border-bg-border" },
+    ...availablePlatforms.map((p) => ({ value: p.value, label: p.label, activeClass: p.activeClass })),
   ]
 
   return (
@@ -109,20 +114,22 @@ export function FilterBar({ filters, onChange, totalCount, visibleStatuses, avai
           </button>
 
           {/* Status tabs — hidden when favorites_only is active */}
-          {!filters.favorites_only && tabs.map(({ value, label, activeClass }) => (
-            <button
-              key={value}
-              onClick={() => set("status", value)}
-              className={cn(
-                "rounded-md px-3 py-1 text-sm transition-all duration-200",
-                filters.status === value
-                  ? activeClass
-                  : "text-text-muted hover:text-text-secondary"
-              )}
-            >
-              {label}
-            </button>
-          ))}
+          {!filters.favorites_only && (
+            <SegmentedControl
+              semantics="filter"
+              variant="bare"
+              size="sm"
+              label="Status"
+              items={statusItems}
+              value={filters.status}
+              onChange={(v) => set("status", v as GameStatus | "")}
+              // Wraps with the Favorites toggle in the shared flex-wrap row
+              // above, rather than scrolling on its own — an
+              // `overflow-x-auto` flex child won't actually shrink/scroll
+              // without `min-w-0`, and a silent scroll is easy to miss here.
+              className="flex-wrap overflow-visible"
+            />
+          )}
         </div>
         <span className="text-xs text-text-muted shrink-0">{totalCount} games</span>
       </div>
@@ -130,36 +137,16 @@ export function FilterBar({ filters, onChange, totalCount, visibleStatuses, avai
       {availablePlatforms.length > 1 && (
         <div className="flex flex-wrap items-center gap-1">
           <span className="mr-1 text-xs text-text-muted">Platform</span>
-          <button
-            onClick={() => set("platform", "")}
-            aria-pressed={filters.platform === ""}
-            // The status row has its own "All"; without this they are two
-            // buttons with the same accessible name.
-            aria-label="All platforms"
-            className={cn(
-              "rounded-md px-3 py-1 text-sm transition-all duration-200",
-              filters.platform === ""
-                ? "bg-bg-elevated text-text-primary border border-bg-border"
-                : "text-text-muted hover:text-text-secondary"
-            )}
-          >
-            All
-          </button>
-          {availablePlatforms.map((platform) => (
-            <button
-              key={platform.value}
-              onClick={() => set("platform", platform.value)}
-              aria-pressed={filters.platform === platform.value}
-              className={cn(
-                "rounded-md px-3 py-1 text-sm transition-all duration-200",
-                filters.platform === platform.value
-                  ? platform.activeClass
-                  : "text-text-muted hover:text-text-secondary"
-              )}
-            >
-              {platform.label}
-            </button>
-          ))}
+          <SegmentedControl
+            semantics="filter"
+            variant="bare"
+            size="sm"
+            label="Platform"
+            items={platformItems}
+            value={filters.platform}
+            onChange={(v) => set("platform", v)}
+            className="flex-wrap overflow-visible"
+          />
         </div>
       )}
     </div>
