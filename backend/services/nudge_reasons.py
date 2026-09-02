@@ -47,6 +47,9 @@ SENTIMENT_WARN_HARD = -0.3
 SHORT_STORY_HOURS = 6.0
 LENGTH_FIT_MIN_RATIO = 0.5
 LENGTH_FIT_MAX_RATIO = 1.5
+# Past this share of the main story's length already played, the story's
+# length is no longer a reason to return (see _length_reason).
+LENGTH_ALREADY_PLAYED_RATIO = 0.75
 HLTB_MIDWAY_RATIO = 0.25
 
 BARELY_STARTED_MINUTES = 60
@@ -175,7 +178,9 @@ def _seed_relationship(seed: ComparisonSeed) -> str:
         return "a game you rated highly"
     if seed.is_top_played:
         return "one of the games you've spent the most time in"
-    return "which you've already played"
+    # Only reachable for a seed that cleared nudge_inputs' meaningful-
+    # relationship bar (real hours in it) — never a game they opened once.
+    return "a game you've put real time into"
 
 
 def _pick_traits(seed: ComparisonSeed, limit: int = 2) -> list[str]:
@@ -231,7 +236,10 @@ def _quality_reasons(igdb_rating, igdb_rating_count, review_sentiment) -> tuple[
     if rating is not None and rating >= RATING_STRONG and (igdb_rating_count or 0) >= RATING_STRONG_COUNT:
         text = f"It's rated {rating}/100 on IGDB"
         if sentiment is not None and sentiment >= SENTIMENT_STRONG:
-            text += " and Steam reviewers are overwhelmingly positive about it"
+            # Two claims, two sources — kept as separate clauses; confirmed
+            # live the model merged "on IGDB and Steam reviewers are
+            # positive" into "86/100 from both IGDB and Steam".
+            text += ", and separately, Steam reviews are overwhelmingly positive"
         return NudgeReason(kind="quality", priority=11, text=text + ".", chip=f"{rating}/100", known_percentages=pct), None
     if rating is not None and rating >= RATING_GOOD:
         return NudgeReason(kind="quality", priority=20, text=f"It's a solid {rating}/100 on IGDB.", chip=f"{rating}/100", known_percentages=pct), None
@@ -280,8 +288,15 @@ def _questionnaire_reason(questionnaire: Optional[dict], genres, themes, descrip
     )
 
 
-def _length_reason(hltb_main, user_avg_playtime_hours, tier) -> Optional[NudgeReason]:
+def _length_reason(hltb_main, user_avg_playtime_hours, tier, playtime_minutes: int = 0) -> Optional[NudgeReason]:
     if not hltb_main or hltb_main <= 0:
+        return None
+    # Confirmed live: Hollow Knight, 89h played against a ~27h main story,
+    # got "At ~27h, it's about the length of games you usually finish" —
+    # which the model turned into "plenty left to explore". Once they've
+    # already played most of the main story's length, its length is no
+    # longer a reason for anything.
+    if (playtime_minutes or 0) / 60.0 >= hltb_main * LENGTH_ALREADY_PLAYED_RATIO:
         return None
     h = round(hltb_main)
     hours = frozenset({float(h)})
@@ -374,7 +389,7 @@ def build_nudge_reasons(
         _taste_match_reason(comparisons),
         quality,
         _questionnaire_reason(questionnaire, genres, themes, descriptor_tags),
-        _length_reason(hltb_main, user_avg_playtime_hours, tier),
+        _length_reason(hltb_main, user_avg_playtime_hours, tier, playtime_minutes),
         _review_reason(best_review),
     ]
     candidates = [c for c in candidates if c is not None]
