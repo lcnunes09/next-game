@@ -132,7 +132,7 @@ class TestQualityReasons:
     def test_strong_rating_with_positive_sentiment(self):
         reasons = _build(igdb_rating=93.4, igdb_rating_count=500, review_sentiment=0.7)
         q = next(r for r in reasons if r.kind == "quality")
-        assert q.text == "It's rated 93/100 on IGDB and Steam reviewers are overwhelmingly positive about it."
+        assert q.text == "It's rated 93/100 on IGDB, and separately, Steam reviews are overwhelmingly positive."
         assert q.known_percentages == {93.0}
         assert q.priority == 11
 
@@ -201,7 +201,7 @@ class TestQuestionnaireReason:
 
 class TestLengthFitReason:
     def test_short_story_for_an_unfinished_game(self):
-        r = next(x for x in _build(hltb_main=4.5, completion=_completion(tier="early")) if x.kind == "length_fit")
+        r = next(x for x in _build(hltb_main=4.5, completion=_completion(tier="early"), playtime_minutes=30) if x.kind == "length_fit")
         assert r.text == "Its main story is only ~4h — you could finish it in an evening or two."
         assert r.known_hours == {4.0}
 
@@ -213,6 +213,15 @@ class TestLengthFitReason:
         r = next(x for x in _build(hltb_main=30.0, user_avg_playtime_hours=25.0) if x.kind == "length_fit")
         assert r.text == "At ~30h, it's about the length of games you usually finish."
         assert "length_fit" not in _kinds(_build(hltb_main=80.0, user_avg_playtime_hours=25.0))
+
+    def test_no_length_reason_once_most_of_the_story_length_is_already_played(self):
+        """Confirmed live: Hollow Knight, 89h played vs a ~27h main story,
+        got "about the length of games you usually finish"."""
+        assert "length_fit" not in _kinds(_build(hltb_main=27.0, user_avg_playtime_hours=25.0, playtime_minutes=89 * 60))
+        assert "length_fit" not in _kinds(_build(hltb_main=27.0, user_avg_playtime_hours=25.0, playtime_minutes=21 * 60))
+        assert "length_fit" in _kinds(_build(hltb_main=27.0, user_avg_playtime_hours=25.0, playtime_minutes=10 * 60))
+        # Short-story variant too.
+        assert "length_fit" not in _kinds(_build(hltb_main=4.5, completion=_completion(tier="early"), playtime_minutes=4 * 60))
 
 
 class TestReviewReason:
@@ -273,7 +282,7 @@ class TestRenderFallback:
     def test_names_the_game_first_and_states_every_reason(self):
         seed = ComparisonSeed(name="Hades II", shared_themes=("Fantasy",), shared_genres=("Platform",), is_favorite=True)
         reasons = _build(comparisons=[seed], igdb_rating=84.0, igdb_rating_count=127, review_sentiment=0.69, hltb_main=4.5,
-                         completion=_completion(tier="early"))
+                         completion=_completion(tier="early"), playtime_minutes=30)
         text = render_nudge_fallback("Momodora", reasons, status="playing", staleness_label="26 months")
         assert text.startswith("Momodora is worth picking back up: it shares Fantasy and Platform with Hades II, one of your favorites.")
         assert "84/100" in text and "~4h" in text

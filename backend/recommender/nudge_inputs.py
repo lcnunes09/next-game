@@ -42,6 +42,25 @@ logger = logging.getLogger(__name__)
 COMPARISON_POOL = 5
 TOP_PLAYED_LIMIT = 8
 RATED_HIGHLY_MIN = 7
+# A comparison is only a reason if it's something that demonstrably worked
+# for the player — a favorite, a game they finished or rated highly, or one
+# they've put real time into. Confirmed live: Stardew Valley (90h) was
+# pitched against Prison Architect, a game with ONE hour on it, phrased as
+# "which you've already played" (and paraphrased to "enjoyed"). The seed
+# set (hybrid.MIN_PLAYTIME_SEED) is for taste similarity; this bar is for
+# citing a game to the user as evidence.
+COMPARISON_MIN_PLAYTIME_MINUTES = 10 * 60
+
+
+def _meaningful_relationship(ug: Optional[UserGame]) -> bool:
+    if ug is None:
+        return False
+    return bool(
+        ug.is_favorite
+        or ug.status == "played"
+        or (ug.personal_rating is not None and ug.personal_rating >= RATED_HIGHLY_MIN)
+        or (ug.playtime_minutes or 0) >= COMPARISON_MIN_PLAYTIME_MINUTES
+    )
 
 
 def _shared(a, b) -> tuple:
@@ -77,6 +96,8 @@ def build_comparison_seeds(
         if seed is None or classify_comparison_strength(game, seed) != "strong":
             continue
         ug = user_games.get(seed_id)
+        if not _meaningful_relationship(ug):
+            continue
         seeds.append(ComparisonSeed(
             name=seed.name,
             shared_genres=_shared(game.genres, seed.genres),
