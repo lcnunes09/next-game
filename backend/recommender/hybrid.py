@@ -41,6 +41,7 @@ from recommender.logistic_ranker import load_ranker_model, predict_scores
 from recommender.diversity import mmr_rerank, calculate_diversity_badge_multifactor, cosine_similarity_vectors
 from services.embeddings import embed_text
 from services.game_embeddings import get_game_embedding, embed_game_metadata
+from services.completion import completion_signal
 
 logger = logging.getLogger(__name__)
 
@@ -1656,6 +1657,7 @@ def get_continue_playing_recommendations(user: User, db: Session, n: int = 10) -
     """
     started_rows = (
         db.query(UserGame)
+        .options(joinedload(UserGame.sources))
         .filter(
             UserGame.user_id == user.id,
             UserGame.status.in_(["playing", "paused"]),
@@ -1701,6 +1703,14 @@ def get_continue_playing_recommendations(user: User, db: Session, n: int = 10) -
         staleness_score = 1.0 - calculate_recency_boost(ug.last_played)
         combined_score = 0.7 * taste_fit + 0.3 * staleness_score
 
+        signal = completion_signal(
+            playtime_minutes=ug.playtime_minutes,
+            sources=ug.sources,
+            achievement_count=ug.achievement_count or 0,
+            achievement_unlocked=ug.achievement_unlocked or 0,
+            hltb_main=game.hltb_main,
+        )
+
         results.append({
             "game_id": game.id,
             "steam_appid": game.steam_appid,
@@ -1712,6 +1722,14 @@ def get_continue_playing_recommendations(user: User, db: Session, n: int = 10) -
             "playtime_minutes": ug.playtime_minutes,
             "last_played": ug.last_played,
             "days_since_played": days_since,
+            "status": ug.status,
+            "achievement_unlocked": signal.unlocked,
+            "achievement_count": signal.total,
+            "completion_percent": signal.percent,
+            "completion_kind": signal.kind,
+            "completion_tier": signal.tier,
+            "hltb_progress_ratio": signal.hltb_ratio,
+            "has_dlc": bool(game.igdb_dlc_ids),
         })
 
     results.sort(key=lambda r: r["score"], reverse=True)

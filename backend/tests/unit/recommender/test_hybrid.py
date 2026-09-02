@@ -1124,6 +1124,87 @@ class TestGetContinuePlayingRecommendations:
         assert results[0]["game_id"] == game.id
         assert results[0]["days_since_played"] == 60
 
+    def test_includes_status_and_completion_fields(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        ug.achievement_count = 50
+        ug.achievement_unlocked = 47
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        assert results[0]["status"] == "playing"
+        assert results[0]["achievement_count"] == 50
+        assert results[0]["achievement_unlocked"] == 47
+        assert results[0]["completion_percent"] == 94
+        assert results[0]["completion_kind"] == "achievements"
+        assert results[0]["completion_tier"] == "edge_of_done"
+
+    def test_hltb_fallback_when_no_achievements(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, hltb_main=15.0)
+        ug = make_user_game(db, user, game, playtime_minutes=int(15 * 0.8 * 60), status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        assert results[0]["completion_kind"] == "hltb"
+        assert results[0]["completion_tier"] == "deep"
+        assert results[0]["hltb_progress_ratio"] == 0.8
+
+    def test_unknown_completion_when_no_signal_at_all(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, hltb_main=None)
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        assert results[0]["completion_kind"] == "unknown"
+        assert results[0]["completion_percent"] is None
+
+    def test_has_dlc_reflects_igdb_dlc_ids(self, db: Session):
+        user = make_user(db)
+        with_dlc = make_game(db, steam_appid=1, igdb_dlc_ids=[111, 222])
+        ug = make_user_game(db, user, with_dlc, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        assert results[0]["has_dlc"] is True
+
+    def test_has_dlc_false_when_no_igdb_dlc_ids(self, db: Session):
+        user = make_user(db)
+        no_dlc = make_game(db, steam_appid=1, igdb_dlc_ids=None)
+        ug = make_user_game(db, user, no_dlc, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        assert results[0]["has_dlc"] is False
+
+    def test_multi_source_game_does_not_report_a_summed_total(self, db: Session):
+        """A game owned on two platforms must never state a total that's
+        the sum of both platforms' own achievement lists."""
+        from models import UserGameSource
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        ug.achievement_count = 102
+        ug.achievement_unlocked = 57
+        db.add(UserGameSource(
+            user_game_id=ug.id, platform="steam", platform_game_id="1",
+            achievements_total=51, achievements_unlocked=47,
+        ))
+        db.commit()
+
+        results = get_continue_playing_recommendations(user, db)
+        assert results[0]["achievement_count"] == 51
+        assert results[0]["achievement_unlocked"] == 47
+
     def test_excludes_non_started_statuses(self, db: Session):
         user = make_user(db)
         backlog_game = make_game(db, steam_appid=1)

@@ -215,6 +215,21 @@ class ContinuePlayingItemRead(BaseModel):
     days_since_played: int = 0
     platforms: list[str] = []
     subscription_sources: Optional[list[str]] = None
+    # "playing" | "paused" — matters for the AI nudge's own framing: a
+    # paused game was deliberately set aside by the user, not silently
+    # neglected, and compute_auto_status() never assigns "paused" itself.
+    status: Optional[str] = None
+    # Real per-game completion signal (see services/completion.py) — the
+    # same number the AI nudge is grounded in, so the card can show it too.
+    achievement_unlocked: Optional[int] = None
+    achievement_count: Optional[int] = None
+    completion_percent: Optional[int] = None
+    completion_kind: Optional[str] = None  # "achievements" | "hltb" | "unknown"
+    completion_tier: Optional[str] = None
+    hltb_progress_ratio: Optional[float] = None
+    # Whether IGDB lists any DLC/expansion for this game — never a claim
+    # about why anything is locked, just a fact the nudge may hedge with.
+    has_dlc: bool = False
     game: Optional[GameRead] = None
 
 

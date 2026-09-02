@@ -731,36 +731,81 @@ async def get_continue_playing_explanation(
             await achievement_detail.fetch_and_persist_achievement_detail(db, source, steam_id=steam_id)
     db.commit()
 
+    # Computed before the try block so a real per-game completion fact is
+    # still available to the fallback below even if a later step (the
+    # comparison-strength lookup, the LLM call itself) fails.
+    from services.completion import completion_signal
+    signal = completion_signal(
+        playtime_minutes=ug.playtime_minutes,
+        sources=ug.sources,
+        achievement_count=ug.achievement_count or 0,
+        achievement_unlocked=ug.achievement_unlocked or 0,
+        hltb_main=game.hltb_main,
+    )
+    if signal.kind == "achievements":
+        # The same "richest source" a game owned on multiple platforms
+        # resolves to inside completion_signal() itself — re-derived here
+        # since that helper stays DB-free by design (see its own
+        # docstring) and has no way to hand back which source it picked.
+        from models import UserGameAchievement
+        from dataclasses import replace
+
+        richest_source_id, richest_total = None, -1
+        for source in ug.sources:
+            source_total = source.achievements_total or 0
+            if source_total > richest_total:
+                richest_source_id, richest_total = source.id, source_total
+        if richest_source_id is not None:
+            locked = (
+                db.query(UserGameAchievement)
+                .filter(
+                    UserGameAchievement.user_game_source_id == richest_source_id,
+                    UserGameAchievement.unlocked.is_(False),
+                )
+                .order_by(UserGameAchievement.id)
+                .first()
+            )
+            if locked and locked.name:
+                signal = replace(signal, next_locked_achievement_name=locked.name)
+
     try:
         from llm.ollama_client import generate_continue_playing_nudge
-        from recommender.hybrid import get_seed_game_ids
-        from recommender.content_model import most_similar_seed_games
+        from recommender.hybrid import get_seed_game_ids, most_similar_seed_games_blended, classify_comparison_strength
 
+        # Only a genuinely STRONG comparison (Phase 4's own theme-Jaccard
+        # axis, not the blended TF-IDF score, which the codebase's own
+        # docstrings prove doesn't discriminate weak from strong) is worth
+        # naming — this is the fix for the confirmed non-sequitur ("You've
+        # got over 200 hours in Assassin's Creed Shadows..."): a weak match
+        # is dropped entirely, never downgraded, same call Phase 4 already
+        # made for the main recommendation-explanation path.
         most_similar_to = []
         seed_ids = [gid for gid in get_seed_game_ids(user, db) if gid != game_id]
-        similar_pairs = most_similar_seed_games(game_id, seed_ids, top_n=2)
-        if similar_pairs:
-            similar_ids = [gid for gid, _ in similar_pairs]
-            rows_by_id = {
-                g.id: (g, mins) for g, mins in (
-                    db.query(Game, UserGame.playtime_minutes)
-                    .join(UserGame, UserGame.game_id == Game.id)
-                    .filter(UserGame.user_id == user.id, Game.id.in_(similar_ids))
-                    .all()
-                )
-            }
-            most_similar_to = [rows_by_id[gid] for gid, _ in similar_pairs if gid in rows_by_id]
+        for seed_id, _blended in most_similar_seed_games_blended(db, game_id, seed_ids, top_n=2):
+            seed = db.query(Game).filter(Game.id == seed_id).first()
+            if seed is not None and classify_comparison_strength(game, seed) == "strong":
+                most_similar_to.append(seed)
 
         explanation = generate_continue_playing_nudge(
             game=game,
             playtime_minutes=ug.playtime_minutes,
             days_since_played=days_since_played,
             most_similar_to=most_similar_to,
+            completion=signal,
+            status=ug.status,
+            has_dlc=bool(game.igdb_dlc_ids),
         )
     except Exception:
         logger.warning("Could not generate continue-playing nudge for game %s", game_id, exc_info=True)
         hours = round(ug.playtime_minutes / 60, 1)
-        explanation = f"You've put {hours}h into {game.name} and it's been a while — still matches what you're into."
+        fallback = f"You've put {hours}h into {game.name} and it's been a while"
+        if signal.kind == "achievements":
+            fallback += f" — {signal.unlocked} of {signal.total} achievements unlocked ({signal.percent}%)."
+        elif signal.kind == "hltb":
+            fallback += f" — about {signal.hours_played}h of a ~{signal.hltb_main_hours}h main story."
+        else:
+            fallback += " — still matches what you're into."
+        explanation = fallback
 
     return {"explanation": explanation, "game_id": game_id}
 

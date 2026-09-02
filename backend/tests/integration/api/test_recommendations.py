@@ -599,6 +599,56 @@ class TestContinuePlaying:
         response = await client.get(f"/api/recommendations/continue-playing")
         assert response.json()[0]["subscription_sources"] == [subscriptions.PS_PLUS]
 
+    async def test_serializes_status_and_completion_fields(self, client: AsyncClient, db):
+        """Pydantic v2's extra="ignore" means a schema field the recommender
+        dict computes but the response model never declares fails silently,
+        not loudly — this asserts the fields actually reach the wire, not
+        just the internal dict."""
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Indiana Jones and the Great Circle")
+        ug = make_user_game(db, user, game, playtime_minutes=600, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=510)
+        ug.achievement_count = 51
+        ug.achievement_unlocked = 47
+        db.commit()
+
+        response = await client.get(f"/api/recommendations/continue-playing")
+        assert response.status_code == 200
+        item = response.json()[0]
+        assert item["status"] == "playing"
+        assert item["achievement_unlocked"] == 47
+        assert item["achievement_count"] == 51
+        assert item["completion_percent"] == 92
+        assert item["completion_kind"] == "achievements"
+        assert item["completion_tier"] == "edge_of_done"
+        assert item["has_dlc"] is False
+
+    async def test_serializes_paused_status(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Paused Game")
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="paused")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        response = await client.get(f"/api/recommendations/continue-playing")
+        assert response.json()[0]["status"] == "paused"
+
+    async def test_serializes_has_dlc(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Has DLC", igdb_dlc_ids=[111, 222])
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        response = await client.get(f"/api/recommendations/continue-playing")
+        assert response.json()[0]["has_dlc"] is True
+
 
 class TestContinuePlayingExplanation:
     async def test_404_for_unknown_game(self, client: AsyncClient, db):
@@ -621,6 +671,8 @@ class TestContinuePlayingExplanation:
         game = make_game(db, steam_appid=100, name="Clair Obscur: Expedition 33")
         ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
         ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        ug.achievement_count = 51
+        ug.achievement_unlocked = 47
         db.commit()
 
         with patch("llm.ollama_client.generate_continue_playing_nudge", return_value="Get back to it!") as mock_nudge:
@@ -633,6 +685,94 @@ class TestContinuePlayingExplanation:
         mock_nudge.assert_called_once()
         assert mock_nudge.call_args.kwargs["playtime_minutes"] == 1200
         assert mock_nudge.call_args.kwargs["days_since_played"] == 90
+        assert mock_nudge.call_args.kwargs["status"] == "playing"
+        assert mock_nudge.call_args.kwargs["has_dlc"] is False
+        completion = mock_nudge.call_args.kwargs["completion"]
+        assert completion.kind == "achievements"
+        assert completion.unlocked == 47
+        assert completion.total == 51
+
+    async def test_passes_has_dlc_through(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Indiana Jones and the Great Circle", igdb_dlc_ids=[111])
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        db.commit()
+
+        with patch("llm.ollama_client.generate_continue_playing_nudge", return_value="Get back to it!") as mock_nudge:
+            await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+
+        assert mock_nudge.call_args.kwargs["has_dlc"] is True
+
+    async def test_passes_paused_status_through(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Paused Game")
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="paused")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        db.commit()
+
+        with patch("llm.ollama_client.generate_continue_playing_nudge", return_value="Get back to it!") as mock_nudge:
+            await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+
+        assert mock_nudge.call_args.kwargs["status"] == "paused"
+
+    async def test_a_weak_comparison_never_reaches_the_nudge(self, client: AsyncClient, db):
+        """The exact confirmed non-sequitur fix: a comparison too weak to
+        be worth showing is dropped entirely, not passed through anyway."""
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Indiana Jones and the Great Circle")
+        other = make_game(db, steam_appid=101, name="Assassin's Creed Shadows")
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        make_user_game(db, user, other, playtime_minutes=12000, status="played")
+        db.commit()
+
+        with (
+            patch("llm.ollama_client.generate_continue_playing_nudge", return_value="Get back to it!") as mock_nudge,
+            patch("recommender.hybrid.most_similar_seed_games_blended", return_value=[(other.id, 0.5)]),
+            patch("recommender.hybrid.classify_comparison_strength", return_value="weak"),
+        ):
+            await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+
+        assert mock_nudge.call_args.kwargs["most_similar_to"] == []
+
+    async def test_a_strong_comparison_reaches_the_nudge(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Indiana Jones and the Great Circle")
+        other = make_game(db, steam_appid=101, name="Uncharted 4")
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        make_user_game(db, user, other, playtime_minutes=12000, status="played")
+        other_id = other.id
+        db.commit()
+
+        # Captured inside the mock call itself, while the request's own DB
+        # session is still open/attached — reading `.id`/`.name` off these
+        # objects AFTER the request completes hits a closed, expired
+        # session (DetachedInstanceError), since the endpoint's own earlier
+        # achievement-detail commit expires prior attributes on next access.
+        captured = {}
+
+        def _capture(*, most_similar_to, **kwargs):
+            captured["ids"] = [g.id for g in most_similar_to]
+            return "Get back to it!"
+
+        with (
+            patch("llm.ollama_client.generate_continue_playing_nudge", side_effect=_capture),
+            patch("recommender.hybrid.most_similar_seed_games_blended", return_value=[(other_id, 0.9)]),
+            patch("recommender.hybrid.classify_comparison_strength", return_value="strong"),
+        ):
+            await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+
+        assert captured["ids"] == [other_id]
 
     async def test_fallback_on_llm_error(self, client: AsyncClient, db):
         from datetime import timedelta
@@ -650,9 +790,9 @@ class TestContinuePlayingExplanation:
         assert "Clair Obscur: Expedition 33" in response.json()["explanation"]
 
     async def test_fetches_achievement_detail_for_a_source_that_needs_it(self, client: AsyncClient, db):
-        """Not yet cited by the nudge text itself (a later change) — this
-        confirms the endpoint actually triggers the lazy fetch and persists
-        it, so the table is populated and warm by the time that lands."""
+        """Confirms the endpoint actually triggers the lazy fetch and
+        persists it — the nudge itself now also cites this data (see
+        test_returns_generated_nudge's completion assertions)."""
         from datetime import timedelta
         from models import UserGameAchievement
         from tests.conftest import make_user_game_source
