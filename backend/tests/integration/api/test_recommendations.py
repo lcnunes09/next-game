@@ -702,6 +702,26 @@ class TestContinuePlaying:
         assert "investment_score" in item
         assert "quality_score" in item
 
+    async def test_serializes_reason_chips_from_the_same_reasons_the_nudge_uses(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Indiana Jones and the Great Circle", igdb_rating=88.0)
+        ug = make_user_game(db, user, game, playtime_minutes=3540, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=510)
+        ug.achievement_count = 55
+        ug.achievement_unlocked = 45
+        db.commit()
+        # make_game's default rating count is None — set one above the floor.
+        game.igdb_rating_count = 216
+        db.commit()
+
+        response = await client.get(f"/api/recommendations/continue-playing")
+        item = response.json()[0]
+        assert "81% done" in item["reason_chips"]
+        assert "88/100" in item["reason_chips"]
+        assert len(item["reason_chips"]) <= 3
+
 
 class TestContinuePlayingExplanation:
     async def test_404_for_unknown_game(self, client: AsyncClient, db):

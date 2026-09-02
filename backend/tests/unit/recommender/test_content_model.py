@@ -352,3 +352,44 @@ class TestMostSimilarSeedGames:
         monkeypatch.setattr(cm, "CONTENT_MODEL_PATH", tmp_path / "nonexistent.joblib")
         results = most_similar_seed_games(candidate_game_internal_id=1, seed_game_internal_ids=[2], top_n=2)
         assert results == []
+
+
+class TestLoadContentModelCache:
+    """One-entry cache keyed on the files' identity — confirmed live the
+    Continue Playing lane un-pickled the same model once per candidate."""
+
+    def _point_at(self, monkeypatch, tmp_path):
+        import recommender.content_model as cm
+
+        monkeypatch.setattr(cm, "MODEL_DIR", tmp_path)
+        monkeypatch.setattr(cm, "CONTENT_MODEL_PATH", tmp_path / "content_vectorizer.joblib")
+        monkeypatch.setattr(cm, "CONTENT_MATRIX_PATH", tmp_path / "content_matrix.joblib")
+        monkeypatch.setattr(cm, "CONTENT_META_PATH", tmp_path / "content_meta.joblib")
+        cm._loaded_content_model.clear()
+        return cm
+
+    def test_second_load_returns_the_cached_objects(self, monkeypatch, tmp_path):
+        cm = self._point_at(monkeypatch, tmp_path)
+        cm.save_content_model({"v": 1}, [[1.0]], {"game_id_idx": {}})
+        first = cm.load_content_model()
+        second = cm.load_content_model()
+        assert first[0] is second[0] and first[2] is second[2]
+
+    def test_a_resave_invalidates_the_cache(self, monkeypatch, tmp_path):
+        cm = self._point_at(monkeypatch, tmp_path)
+        cm.save_content_model({"v": 1}, [[1.0]], {"game_id_idx": {}})
+        cm.load_content_model()
+        cm.save_content_model({"v": 2}, [[2.0]], {"game_id_idx": {}})
+        assert cm.load_content_model()[0] == {"v": 2}
+
+    def test_a_swapped_model_dir_is_not_served_from_a_stale_entry(self, monkeypatch, tmp_path):
+        cm = self._point_at(monkeypatch, tmp_path / "a")
+        cm.save_content_model({"v": "a"}, [[1.0]], {"game_id_idx": {}})
+        cm.load_content_model()
+        cm = self._point_at(monkeypatch, tmp_path / "b")
+        cm.save_content_model({"v": "b"}, [[1.0]], {"game_id_idx": {}})
+        assert cm.load_content_model()[0] == {"v": "b"}
+
+    def test_missing_model_is_still_none(self, monkeypatch, tmp_path):
+        cm = self._point_at(monkeypatch, tmp_path)
+        assert cm.load_content_model() == (None, None, None)

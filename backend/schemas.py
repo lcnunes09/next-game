@@ -222,6 +222,10 @@ class ContinuePlayingItemRead(BaseModel):
     # RecommendationDelivered.id for this row — report view/interaction
     # tracking against it, and what the lane's own rotation reads.
     delivered_id: Optional[int] = None
+    # The same computed reasons the AI nudge is built from (services/
+    # nudge_reasons.py), as short card labels — so the WHY is visible
+    # before the nudge is expanded, and the two can never disagree.
+    reason_chips: list[str] = []
     playtime_minutes: int = 0
     last_played: Optional[datetime] = None
     days_since_played: int = 0

@@ -110,6 +110,7 @@ export function makeContinuePlayingItem(overrides: Partial<ContinuePlayingItem> 
     quality_score: 0.8,
     barely_started: false,
     delivered_id: null,
+    reason_chips: [],
     playtime_minutes: 300,
     last_played: "2026-05-01T00:00:00Z",
     days_since_played: 60,
