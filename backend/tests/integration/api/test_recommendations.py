@@ -722,6 +722,65 @@ class TestContinuePlaying:
         assert "88/100" in item["reason_chips"]
         assert len(item["reason_chips"]) <= 3
 
+    # ── A stable batch: rotates on Refresh, not on coming back to the tab ─
+
+    def _fake_redis(self):
+        import fakeredis
+
+        return fakeredis.FakeRedis(decode_responses=True)
+
+    async def test_coming_back_returns_the_same_batch_without_a_new_delivery(self, client: AsyncClient, db):
+        from datetime import timedelta
+        from models import RecommendationDelivered
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Stable")
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        with patch("api.recommendations._continue_playing_redis", return_value=self._fake_redis()):
+            first = (await client.get(f"/api/recommendations/continue-playing")).json()
+            second = (await client.get(f"/api/recommendations/continue-playing")).json()
+
+        assert second == first
+        assert second[0]["delivered_id"] == first[0]["delivered_id"]
+        assert db.query(RecommendationDelivered).filter(RecommendationDelivered.user_id == user.id).count() == 1
+
+    async def test_refresh_mints_a_new_batch(self, client: AsyncClient, db):
+        from datetime import timedelta
+        from models import RecommendationDelivered
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Stable")
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        with patch("api.recommendations._continue_playing_redis", return_value=self._fake_redis()):
+            first = (await client.get(f"/api/recommendations/continue-playing")).json()
+            refreshed = (await client.get(f"/api/recommendations/continue-playing?refresh=1")).json()
+            again = (await client.get(f"/api/recommendations/continue-playing")).json()
+
+        assert refreshed[0]["delivered_id"] != first[0]["delivered_id"]
+        assert again == refreshed  # the refreshed batch is the new cached one
+        assert db.query(RecommendationDelivered).filter(RecommendationDelivered.user_id == user.id).count() == 2
+
+    async def test_without_redis_every_call_is_live(self, client: AsyncClient, db):
+        """No cache backend (tests, no-Redis setups) — behaviour as before."""
+        from datetime import timedelta
+        from models import RecommendationDelivered
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Live")
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        await client.get(f"/api/recommendations/continue-playing")
+        await client.get(f"/api/recommendations/continue-playing")
+        assert db.query(RecommendationDelivered).filter(RecommendationDelivered.user_id == user.id).count() == 2
+
 
 class TestContinuePlayingExplanation:
     async def test_404_for_unknown_game(self, client: AsyncClient, db):

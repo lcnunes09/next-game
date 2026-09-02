@@ -1,3 +1,4 @@
+import json
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -658,12 +659,46 @@ def set_wishlist_platform(
     return {"game_id": game_id, "intended_platform": platform}
 
 
+# The lane's current batch, per user — regenerated only on an explicit
+# refresh (or after the TTL). Confirmed live, right after rotation
+# shipped: every visit to the tab re-ranked and minted a new delivery
+# batch, so the list changed each time the user left the page and came
+# back — rotation is meant to answer the Refresh button, not navigation.
+# Same Redis pattern as the stats cache (api/stats.py); when Redis is
+# unreachable (tests, no-Redis local setups) every call is live, as before.
+_CONTINUE_PLAYING_CACHE_PREFIX = "continue_playing:v1:"
+_CONTINUE_PLAYING_CACHE_TTL = 24 * 60 * 60
+
+
+def _continue_playing_redis():
+    try:
+        from services.redis_client import safe_redis_from_url
+
+        return safe_redis_from_url(get_settings().redis_url, decode_responses=True)
+    except Exception:
+        return None
+
+
 @router.get("/continue-playing", response_model=list[ContinuePlayingItemRead])
-def get_continue_playing(limit: int = 10, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
-    """"Playing" games that have gone quiet a while and still match the player's taste. Live only — not persisted."""
+def get_continue_playing(
+    limit: int = 10, refresh: int = 0, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)
+):
+    """"Playing" games that have gone quiet a while and still match the player's
+    taste. A cached batch per user: the same list until the Refresh button
+    (`refresh=1`) or the cache TTL asks for a new one."""
     from recommender.hybrid import get_continue_playing_recommendations, CONTINUE_PLAYING_CONTEXT
 
     user = get_or_create_user_for_session(db, steam_id)
+    cache_key = f"{_CONTINUE_PLAYING_CACHE_PREFIX}{user.id}:{limit}"
+    rc = _continue_playing_redis()
+    if rc and not refresh:
+        try:
+            hit = rc.get(cache_key)
+            if hit:
+                return json.loads(hit)
+        except Exception:
+            pass
+
     recs = get_continue_playing_recommendations(user, db, n=limit)
     rec_game_ids = [r["game_id"] for r in recs]
 
@@ -751,7 +786,7 @@ def get_continue_playing(limit: int = 10, db: Session = Depends(get_db), steam_i
     ):
         subscription_sources_by_game.setdefault(entry.game_id, []).append(entry.source)
 
-    return [
+    items = [
         ContinuePlayingItemRead(
             **r,
             platforms=platforms_by_game.get(r["game_id"], []),
@@ -761,6 +796,12 @@ def get_continue_playing(limit: int = 10, db: Session = Depends(get_db), steam_i
         for r in recs
         if r["game_id"] in games_by_id
     ]
+    if rc:
+        try:
+            rc.setex(cache_key, _CONTINUE_PLAYING_CACHE_TTL, json.dumps([i.model_dump(mode="json") for i in items]))
+        except Exception:
+            pass
+    return items
 
 
 @router.get("/continue-playing/{game_id}/explanation")

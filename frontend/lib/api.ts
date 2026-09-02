@@ -157,8 +157,12 @@ export function getRecommendations(limit = 20): Promise<Recommendation[]> {
   return apiFetch<Recommendation[]>(`/api/recommendations?limit=${limit}`)
 }
 
-export function getContinuePlaying(limit = 10): Promise<ContinuePlayingItem[]> {
-  return apiFetch<ContinuePlayingItem[]>(`/api/recommendations/continue-playing?limit=${limit}`)
+/** The lane's current batch. `refresh` asks the backend for a new one — only the
+ *  Refresh button should pass it; coming back to the tab must not rotate the list. */
+export function getContinuePlaying(limit = 10, refresh = false): Promise<ContinuePlayingItem[]> {
+  return apiFetch<ContinuePlayingItem[]>(
+    `/api/recommendations/continue-playing?limit=${limit}${refresh ? "&refresh=1" : ""}`
+  )
 }
 
 export function getContinuePlayingExplanation(
