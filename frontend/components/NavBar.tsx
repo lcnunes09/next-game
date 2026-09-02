@@ -57,7 +57,7 @@ export function NavBar({ session }: NavBarProps) {
 
   return (
     <header className="sticky top-0 z-40 border-b border-bg-border bg-bg-base/80 backdrop-blur-xl">
-      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 md:px-6">
+      <div data-testid="navbar-inner" className="mx-auto flex h-14 w-full max-w-page items-center justify-between px-4 md:px-6">
 
         {/* Logo */}
         <Link href="/library" className="flex items-center gap-2.5 group">
@@ -173,7 +173,7 @@ export function NavBar({ session }: NavBarProps) {
                 type="button"
                 tabIndex={open ? 0 : -1}
                 onClick={handleSignOut}
-                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-text-muted hover:text-red-400 hover:bg-red-600/10 transition-colors"
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-text-muted hover:text-danger-400 hover:bg-danger-600/10 transition-colors"
               >
                 <LogOut className="h-4 w-4" />
                 Sign out

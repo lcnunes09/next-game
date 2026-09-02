@@ -102,14 +102,14 @@ function CatalogEnrichmentSection({ datasetStats }: { datasetStats: DatasetStats
         <div>
           <p className="text-xs text-text-muted">
             HLTB coverage:{" "}
-            <span className="text-cyan-400 font-medium">
+            <span className="text-catalog-400 font-medium">
               {datasetStats.hltb_with_data.toLocaleString()}/{datasetStats.total_catalog_games.toLocaleString()}
             </span>{" "}
             games ({((datasetStats.hltb_with_data / datasetStats.total_catalog_games) * 100).toFixed(1)}%)
           </p>
           <div className="mt-1.5 h-1 w-full rounded-full bg-bg-elevated overflow-hidden">
             <div
-              className="h-full bg-cyan-500 rounded-full transition-all duration-700"
+              className="h-full bg-catalog-500 rounded-full transition-all duration-700"
               style={{ width: `${((datasetStats.hltb_with_data / datasetStats.total_catalog_games) * 100).toFixed(1)}%` }}
             />
           </div>
@@ -125,7 +125,7 @@ function CatalogEnrichmentSection({ datasetStats }: { datasetStats: DatasetStats
       {(anyRunning || hltbStatus?.blocked_by) && (
         <div className="space-y-1.5">
           <div className="flex items-center gap-2 text-xs text-text-secondary flex-wrap">
-            <Loader2 className="h-3 w-3 animate-spin text-blue-400" />
+            <Loader2 className="h-3 w-3 animate-spin text-info-400" />
             {recheckRunning && <>Retrying games that came up empty before — {recheckStatus?.done}/{recheckStatus?.batch_total} ({recheckPct}%)</>}
             {!recheckRunning && hltbRunning && (
               <>Automatic hourly HowLongToBeat check — {hltbStatus?.done?.toLocaleString()}/{hltbStatus?.total?.toLocaleString()} games ({hltbPct}%)</>
@@ -134,7 +134,7 @@ function CatalogEnrichmentSection({ datasetStats }: { datasetStats: DatasetStats
           </div>
           {anyRunning && (
             <div className="h-1.5 w-full rounded-full bg-bg-elevated overflow-hidden">
-              <div className="h-full bg-blue-500 transition-all duration-500" style={{ width: `${activePct}%` }} />
+              <div className="h-full bg-info-500 transition-all duration-500" style={{ width: `${activePct}%` }} />
             </div>
           )}
         </div>
@@ -179,7 +179,7 @@ function CatalogEnrichmentSection({ datasetStats }: { datasetStats: DatasetStats
           size="sm"
           variant="outline"
           onClick={handleStop}
-          className="text-red-400 border-red-400/30 hover:bg-red-400/10 hover:text-red-300"
+          className="text-danger-400 border-danger-400/30 hover:bg-danger-400/10 hover:text-danger-300"
         >
           Stop
         </Button>
@@ -238,10 +238,10 @@ function EmbedSection() {
                 Already up to date — all {status.total} reviews have embeddings.</>
               )}
               {status.status === "error" && (
-                <><XCircle className="h-3 w-3 text-red-400" /> Embedding failed. Check that sentence-transformers is installed.</>
+                <><XCircle className="h-3 w-3 text-danger-400" /> Embedding failed. Check that sentence-transformers is installed.</>
               )}
               {status.errors > 0 && status.status === "done" && (
-                <span className="text-amber-400">· {status.errors} errors (will retry next run)</span>
+                <span className="text-warning-400">· {status.errors} errors (will retry next run)</span>
               )}
             </div>
             {status.status === "running" && (
@@ -280,8 +280,8 @@ function StatCard({ label, value, color }: { label: string; value: string | numb
   const colors: Record<string, string> = {
     purple: "text-purple-400",
     green:  "text-green-400",
-    blue:   "text-blue-400",
-    yellow: "text-yellow-400",
+    blue:   "text-info-400",
+    yellow: "text-warning-400",
   }
   return (
     <div className="rounded-lg bg-bg-elevated p-3">
@@ -391,9 +391,9 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
                 {modelStatus.status === "ready" ? (
                   <CheckCircle2 className="h-4 w-4 text-green-400" />
                 ) : modelStatus.status === "downloading" ? (
-                  <Loader2 className="h-4 w-4 text-amber-400 animate-spin" />
+                  <Loader2 className="h-4 w-4 text-warning-400 animate-spin" />
                 ) : (
-                  <XCircle className="h-4 w-4 text-red-400" />
+                  <XCircle className="h-4 w-4 text-danger-400" />
                 )}
               </div>
               <p className="text-xs text-text-muted mt-0.5">
@@ -402,7 +402,7 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
                 {modelStatus.status === "unreachable" && "Ollama is not reachable — is it running?"}
               </p>
               {modelStatus.note && (
-                <p className="text-xs text-amber-400/80 mt-1">{modelStatus.note}</p>
+                <p className="text-xs text-warning-400/80 mt-1">{modelStatus.note}</p>
               )}
             </div>
             <Button variant="outline" size="sm" onClick={() => getModelStatus().then(setModelStatus)}>
@@ -444,7 +444,7 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
               <StatCard label="Games covered" value={datasetStats.games_covered} color="purple" />
               <StatCard label="Total reviews" value={datasetStats.total_reviews.toLocaleString()} color="green" />
               <StatCard label="Training pairs" value={datasetStats.training_pairs.toLocaleString()} color="blue" />
-              <StatCard label="Positive reviews" value={`${datasetStats.positive_reviews.toLocaleString()} ✓`} color="yellow" />
+              <StatCard label="Positive reviews" value={`${datasetStats.positive_reviews.toLocaleString()} ✓`} color="warning" />
             </div>
             <div className="flex gap-4 text-xs text-text-muted">
               <span>Library: {datasetStats.library_reviews.toLocaleString()} reviews</span>
@@ -478,7 +478,7 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
                         All {datasetStats.library_games} library games are covered
                       </span>
                     : datasetStats.library_covered > 0
-                    ? <span className="flex items-center gap-1 text-amber-400 font-medium">
+                    ? <span className="flex items-center gap-1 text-warning-400 font-medium">
                         <XCircle className="h-3.5 w-3.5" />
                         {datasetStats.library_covered}/{datasetStats.library_games} games covered
                         <span className="text-text-muted font-normal">
@@ -507,7 +507,7 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
                   size="sm"
                   variant="outline"
                   onClick={handleCancelPull}
-                  className="text-red-400 border-red-400/30 hover:bg-red-400/10 hover:text-red-300"
+                  className="text-danger-400 border-danger-400/30 hover:bg-danger-400/10 hover:text-danger-300"
                 >
                   Stop
                 </Button>
@@ -531,18 +531,18 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
                     <CheckCircle2 className="h-3 w-3 text-green-400" />
                     Done — {pullStatus.log?.filter(e => e.status === "ok").length ?? 0} games added
                     {(pullStatus.skipped ?? 0) > 0 && <span className="text-text-muted">· {pullStatus.skipped} skipped</span>}
-                    {(pullStatus.no_reviews?.length ?? 0) > 0 && <span className="text-amber-400">· {pullStatus.no_reviews!.length} had no Steam reviews</span>}
-                    {pullStatus.errors > 0 && <span className="text-red-400">· {pullStatus.errors} errors</span>}
+                    {(pullStatus.no_reviews?.length ?? 0) > 0 && <span className="text-warning-400">· {pullStatus.no_reviews!.length} had no Steam reviews</span>}
+                    {pullStatus.errors > 0 && <span className="text-danger-400">· {pullStatus.errors} errors</span>}
                   </>
                 )}
                 {pullStatus.status === "nothing_new" && (
                   <><CheckCircle2 className="h-3 w-3 text-green-400" /> All {pullStatus.skipped} games already have reviews — nothing to fetch.</>
                 )}
                 {pullStatus.status === "cancelled" && (
-                  <><XCircle className="h-3 w-3 text-amber-400" /> Cancelled after {pullStatus.done}/{pullStatus.total} games.</>
+                  <><XCircle className="h-3 w-3 text-warning-400" /> Cancelled after {pullStatus.done}/{pullStatus.total} games.</>
                 )}
                 {pullStatus.status === "error" && (
-                  <><XCircle className="h-3 w-3 text-red-400" /> Something went wrong.</>
+                  <><XCircle className="h-3 w-3 text-danger-400" /> Something went wrong.</>
                 )}
               </div>
 
@@ -572,9 +572,9 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
                           <span className={cn(
                             "shrink-0 font-medium",
                             entry.status === "ok" && "text-green-400",
-                            entry.status === "no_reviews" && "text-amber-400",
+                            entry.status === "no_reviews" && "text-warning-400",
                             entry.status === "already_saved" && "text-text-muted",
-                            entry.status === "error" && "text-red-400",
+                            entry.status === "error" && "text-danger-400",
                           )}>
                             {entry.status === "ok" && `+${entry.count} reviews`}
                             {entry.status === "no_reviews" && "no reviews on Steam"}
@@ -618,7 +618,7 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
                     ? <><Loader2 className="h-3 w-3 animate-spin text-green-400" /> Fetching {expandStatus.done}/{expandStatus.total} games…</>
                     : expandStatus.status === "done"
                     ? <><CheckCircle2 className="h-3 w-3 text-green-400" /> Done — {expandStatus.total} games processed</>
-                    : <><XCircle className="h-3 w-3 text-red-400" /> Failed</>
+                    : <><XCircle className="h-3 w-3 text-danger-400" /> Failed</>
                   }
                 </div>
                 {expandStatus.status === "running" && (
@@ -691,7 +691,7 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
                   <span className="ml-2 text-text-muted">{r.review_count} reviews · avg {r.avg_playtime_hours}h played</span>
                 </div>
                 <span className={cn(
-                  "rounded-full px-2 py-0.5 text-[10px] font-medium",
+                  "rounded-full px-2 py-0.5 text-2xs font-medium",
                   r.source === "library"
                     ? "bg-purple-600/20 text-purple-300"
                     : "bg-green-600/20 text-green-300"
@@ -711,7 +711,7 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
           <p className="text-xs text-text-muted leading-relaxed mt-1">
             IGDB genres/themes, HowLongToBeat playtime, and Steam listings for every game in the
             catalog — separate from the review dataset above, this powers browsing, filtering,
-            and the game detail modal, not AI chat. <strong className="text-amber-400">Rate-limited
+            and the game detail modal, not AI chat. <strong className="text-warning-400">Rate-limited
             (1 HowLongToBeat lookup every 2 seconds)</strong> to stay safe with the external sites;
             safe to run in the background while using the app.
           </p>
@@ -744,7 +744,7 @@ export function AiDatasetTab({ session }: { session: SessionData | null }) {
           </a>
         </div>
         {datasetStats && datasetStats.training_pairs === 0 && (
-          <p className="text-xs text-amber-400/80 mt-3 flex items-center gap-1">
+          <p className="text-xs text-warning-400/80 mt-3 flex items-center gap-1">
             <AlertTriangle className="h-3 w-3" />
             No training pairs yet — pull your library first.
           </p>

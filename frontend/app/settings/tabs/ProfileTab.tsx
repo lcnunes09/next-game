@@ -548,7 +548,7 @@ export function ProfileTab({ session }: { session: SessionData | null }) {
                     [&::-moz-range-thumb]:hover:bg-teal-400 [&::-moz-range-thumb]:hover:scale-110
                     disabled:opacity-50 disabled:cursor-not-allowed"
                 />
-                <p className="text-[10px] text-text-muted/90 bg-bg-base border border-bg-border rounded-lg p-2">
+                <p className="text-2xs text-text-muted/90 bg-bg-base border border-bg-border rounded-lg p-2">
                   Default emphasizes total playtime (0%). Raise only if you want sessions from the last weeks to
                   count more than lifetime hours when inferring genres and themes.
                 </p>
@@ -612,7 +612,7 @@ export function ProfileTab({ session }: { session: SessionData | null }) {
                         <span>Balanced mode — mixing top matches with variety.</span>
                       )}
                     </p>
-                    <p className="text-[10px] text-text-muted/80 border-t border-bg-border pt-1.5">
+                    <p className="text-2xs text-text-muted/80 border-t border-bg-border pt-1.5">
                       <strong>Note:</strong> Similarity badges (Familiar, New territory, Hidden gem) are based on each game&apos;s semantic match to your taste profile and are independent of this slider.
                     </p>
                   </div>
@@ -657,8 +657,8 @@ export function ProfileTab({ session }: { session: SessionData | null }) {
       </section>
 
       {/* Danger zone */}
-      <section className="rounded-xl border border-red-600/20 bg-bg-surface p-6">
-        <h2 className="text-sm font-medium text-red-400 uppercase tracking-wide mb-2">
+      <section className="rounded-xl border border-danger-600/20 bg-bg-surface p-6">
+        <h2 className="text-sm font-medium text-danger-400 uppercase tracking-wide mb-2">
           Danger Zone
         </h2>
         <p className="text-sm text-text-muted mb-4">
@@ -670,15 +670,15 @@ export function ProfileTab({ session }: { session: SessionData | null }) {
             variant="outline"
             size="sm"
             onClick={() => setDeleteConfirm(true)}
-            className="border-red-600/30 text-red-400 hover:bg-red-600/10 hover:text-red-300"
+            className="border-danger-600/30 text-danger-400 hover:bg-danger-600/10 hover:text-danger-300"
           >
             <Trash2 className="h-3.5 w-3.5 mr-1.5" />
             Delete account
           </Button>
         ) : (
-          <div className="flex items-center gap-3 rounded-lg bg-red-600/10 border border-red-600/20 px-4 py-3">
-            <AlertTriangle className="h-4 w-4 text-red-400 shrink-0" />
-            <p className="text-sm text-red-300 flex-1">
+          <div className="flex items-center gap-3 rounded-lg bg-danger-600/10 border border-danger-600/20 px-4 py-3">
+            <AlertTriangle className="h-4 w-4 text-danger-400 shrink-0" />
+            <p className="text-sm text-danger-300 flex-1">
               Are you sure? All your library data will be permanently deleted.
             </p>
             <div className="flex gap-2 shrink-0">
@@ -694,7 +694,7 @@ export function ProfileTab({ session }: { session: SessionData | null }) {
                 size="sm"
                 disabled={deleting}
                 onClick={handleDeleteAccount}
-                className="bg-red-600 hover:bg-red-500 text-white border-none"
+                className="bg-danger-600 hover:bg-danger-500 text-white border-none"
               >
                 {deleting ? "Deleting…" : "Delete"}
               </Button>

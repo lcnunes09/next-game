@@ -40,6 +40,18 @@ async function setup(page: Page) {
       body: JSON.stringify({ total_games: 0, status: "idle", progress: null }),
     })
   )
+  // Stats reads `ranker.status` off this object — an empty array crashes the page.
+  await page.route("**/api/proxy/recommendations/quality-stats", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ranker: { status: "no_data", last_evaluated_at: null, ndcg_at_10: null, mrr: null, baseline_ndcg_at_10: null, previous_ndcg_at_10: null, n_test: null, note: "No retrain yet." },
+        comparisons: { status: "no_data", batch_generated_at: null, total: 0, strong: 0, weak: 0, ungrounded: 0, weak_rate: null, note: "No batch yet." },
+        explanations: { status: "no_data", scored: 0, mean_grounding_score: null, note: "No explanations yet." },
+      }),
+    })
+  )
   await mockApiRoutes(page)
 }
 
@@ -77,6 +89,30 @@ test.describe("Layout contract", () => {
         report.scrollWidth,
         `document scrolls sideways on ${route}: ${JSON.stringify(report)}`
       ).toBeLessThanOrEqual(report.innerWidth)
+    })
+  }
+
+  for (const route of AUTHENTICATED_ROUTES) {
+    test(`${route} content edges align with the navbar at desktop width`, async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 1000 })
+      const problems: string[] = []
+      page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`))
+      page.on("crash", () => problems.push("renderer crashed"))
+      await setup(page)
+      const response = await page.goto(route)
+      expect(response?.ok(), `${route} responded ${response?.status()}`).toBe(true)
+      const nav = page.getByTestId("navbar-inner")
+      const main = page.getByTestId("page-container").first()
+      await nav.waitFor({ timeout: 15_000 })
+      await main.waitFor({ timeout: 15_000 }).catch(() => {
+        throw new Error(`no page container on ${route}; url=${page.url()}; ${problems.join(" | ")}`)
+      })
+      const [n, m] = await Promise.all([nav.boundingBox(), main.boundingBox()])
+      expect(n, `navbar box on ${route}`).not.toBeNull()
+      expect(m, `page container on ${route}`).not.toBeNull()
+      // Six different widths used to sit under one 1280px navbar.
+      expect(Math.abs(m!.x - n!.x), `${route} left edge`).toBeLessThanOrEqual(1)
+      expect(Math.abs(m!.width - n!.width), `${route} width`).toBeLessThanOrEqual(1)
     })
   }
 

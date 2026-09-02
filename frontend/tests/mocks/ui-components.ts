@@ -5,8 +5,10 @@
 import React from "react"
 
 export const mockButton = {
-  Button: (props: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string; size?: string; children?: React.ReactNode }) =>
-    React.createElement("button", props, props.children),
+  Button: ({ asChild, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { asChild?: boolean; variant?: string; size?: string; children?: React.ReactNode }) =>
+    asChild && React.isValidElement(props.children)
+      ? React.cloneElement(props.children as React.ReactElement<Record<string, unknown>>, { ...props, children: undefined, ...(props.children as React.ReactElement<Record<string, unknown>>).props })
+      : React.createElement("button", props, props.children),
 }
 
 export const mockDialog = {
@@ -39,9 +41,15 @@ export const mockTabs = {
     React.createElement("div", { role: "tabpanel", "data-value": value }, children),
 }
 
+const TooltipOpenContext = React.createContext(true)
+
 export const mockTooltip = {
-  Tooltip: ({ children }: { children: React.ReactNode }) => children,
+  // Honours a controlled `open` so InfoTooltip's click-to-toggle is testable;
+  // uncontrolled tooltips render their content (hover can't be simulated).
+  Tooltip: ({ children, open }: { children: React.ReactNode; open?: boolean }) =>
+    React.createElement(TooltipOpenContext.Provider, { value: open ?? true }, children),
   TooltipTrigger: ({ children }: { children: React.ReactNode }) => children,
-  TooltipContent: ({ children }: { children: React.ReactNode }) => React.createElement("div", { role: "tooltip" }, children),
+  TooltipContent: ({ children }: { children: React.ReactNode }) =>
+    React.useContext(TooltipOpenContext) ? React.createElement("div", { role: "tooltip" }, children) : null,
   TooltipProvider: ({ children }: { children: React.ReactNode }) => children,
 }

@@ -1,7 +1,8 @@
 "use client"
 
 import { Target, Zap, Sparkles } from "lucide-react"
-import { StatCard, SectionHeader } from "@/components/StatCard"
+import { StatCard } from "@/components/StatCard"
+import { SectionHeader } from "@/components/ui/section-header"
 import type { RecommendationQualityStats } from "@/types"
 
 /**
@@ -14,8 +15,8 @@ export function RecommendationHealth({ stats }: { stats: RecommendationQualitySt
   const { ranker, comparisons, explanations } = stats
 
   const rankerColor: "green" | "muted" = ranker.status === "evaluated" ? "green" : "muted"
-  const comparisonsColor: "green" | "amber" | "muted" =
-    comparisons.status !== "evaluated" ? "muted" : (comparisons.weak_rate ?? 0) > 0.3 ? "amber" : "green"
+  const comparisonsColor: "green" | "warning" | "muted" =
+    comparisons.status !== "evaluated" ? "muted" : (comparisons.weak_rate ?? 0) > 0.3 ? "warning" : "green"
   const explanationsColor: "green" | "muted" = explanations.status === "evaluated" ? "green" : "muted"
 
   return (

@@ -131,7 +131,7 @@ export function ContinuePlayingCard({ item, index = 0, onFinished }: ContinuePla
               {item.status === "paused" && (
                 <span
                   title="You set this aside deliberately"
-                  className="rounded-md border border-amber-500/20 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300"
+                  className="rounded-md border border-warning-500/20 bg-warning-500/10 px-1.5 py-0.5 text-2xs font-medium text-warning-300"
                 >
                   Paused
                 </span>
@@ -144,7 +144,7 @@ export function ContinuePlayingCard({ item, index = 0, onFinished }: ContinuePla
                   <span
                     key={platform}
                     title={`In your ${config.label} library`}
-                    className={cn("rounded-md border px-1.5 py-0.5 text-[10px] font-medium", config.badgeClass)}
+                    className={cn("rounded-md border px-1.5 py-0.5 text-2xs font-medium", config.badgeClass)}
                   >
                     {config.short}
                   </span>
@@ -155,7 +155,7 @@ export function ContinuePlayingCard({ item, index = 0, onFinished }: ContinuePla
                 <span
                   key={config.value}
                   title={`Also included with ${config.label}`}
-                  className={cn("rounded-md border px-1.5 py-0.5 text-[10px] font-medium", config.badgeClass)}
+                  className={cn("rounded-md border px-1.5 py-0.5 text-2xs font-medium", config.badgeClass)}
                 >
                   {config.short}
                 </span>
@@ -182,10 +182,10 @@ export function ContinuePlayingCard({ item, index = 0, onFinished }: ContinuePla
             item.achievement_count != null &&
             item.completion_percent != null && (
               <div className="flex items-center gap-1.5 text-xs">
-                <Trophy className="h-3 w-3 text-yellow-500 shrink-0" />
+                <Trophy className="h-3 w-3 text-warning-500 shrink-0" />
                 <span className="text-text-muted">Progress</span>
                 <InfoTooltip ariaLabel="About progress">
-                  <p className="font-medium text-yellow-400 mb-1">Progress</p>
+                  <p className="font-medium text-warning-400 mb-1">Progress</p>
                   <p className="italic text-text-muted mb-2">&quot;How far into this did I actually get?&quot;</p>
                   <p>
                     Achievements you&apos;ve unlocked out of the total this game reports, across every platform you
@@ -198,21 +198,21 @@ export function ContinuePlayingCard({ item, index = 0, onFinished }: ContinuePla
                 </InfoTooltip>
                 <Progress
                   value={item.completion_percent}
-                  color={item.completion_percent === 100 ? "green" : item.completion_percent >= 90 ? "amber" : "purple"}
+                  color={item.completion_percent === 100 ? "success" : item.completion_percent >= 90 ? "warning" : "purple"}
                   className="flex-1 max-w-[80px]"
                   aria-label={`Progress: ${item.completion_percent}%`}
                 />
-                <span className="font-medium text-yellow-300">
+                <span className="font-medium text-warning-300">
                   {item.achievement_unlocked}/{item.achievement_count} ({item.completion_percent}%)
                 </span>
               </div>
             )}
           {item.completion_kind === "hltb" && item.hltb_progress_ratio != null && game?.hltb_main != null && (
             <div className="flex items-center gap-1.5 text-xs">
-              <Hourglass className="h-3 w-3 text-cyan-400 shrink-0" />
+              <Hourglass className="h-3 w-3 text-catalog-400 shrink-0" />
               <span className="text-text-muted">Story progress</span>
               <InfoTooltip ariaLabel="About story progress">
-                <p className="font-medium text-cyan-400 mb-1">Story progress</p>
+                <p className="font-medium text-catalog-400 mb-1">Story progress</p>
                 <p className="italic text-text-muted mb-2">&quot;How far into this did I actually get?&quot;</p>
                 <p>
                   Your tracked playtime against HowLongToBeat&apos;s main-story estimate — this game has no
@@ -229,7 +229,7 @@ export function ContinuePlayingCard({ item, index = 0, onFinished }: ContinuePla
                 className="flex-1 max-w-[80px]"
                 aria-label={`Story progress: ${Math.round(item.hltb_progress_ratio * 100)}%`}
               />
-              <span className="font-medium text-cyan-300">
+              <span className="font-medium text-catalog-300">
                 {formatHltb(item.playtime_minutes / 60)} of ~{formatHltb(game.hltb_main)} main story
               </span>
             </div>
@@ -267,7 +267,7 @@ export function ContinuePlayingCard({ item, index = 0, onFinished }: ContinuePla
               {item.barely_started && (
                 <span
                   title="Under an hour in — worth a real try"
-                  className="rounded-md border border-cyan-500/20 bg-cyan-500/10 px-1.5 py-0.5 text-[10px] font-medium text-cyan-300"
+                  className="rounded-md border border-catalog-500/20 bg-catalog-500/10 px-1.5 py-0.5 text-2xs font-medium text-catalog-300"
                 >
                   Barely started
                 </span>
@@ -275,7 +275,7 @@ export function ContinuePlayingCard({ item, index = 0, onFinished }: ContinuePla
               {reasonChips.map((chip) => (
                 <span
                   key={chip}
-                  className="rounded-md border border-purple-500/20 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-200"
+                  className="rounded-md border border-purple-500/20 bg-purple-500/10 px-1.5 py-0.5 text-2xs font-medium text-purple-200"
                 >
                   {chip}
                 </span>
@@ -291,7 +291,7 @@ export function ContinuePlayingCard({ item, index = 0, onFinished }: ContinuePla
         <button
           onClick={markFinished}
           disabled={markingFinished}
-          className="flex items-center gap-1 text-[11px] text-text-muted hover:text-emerald-400 transition-colors disabled:opacity-60"
+          className="flex items-center gap-1 text-2xs text-text-muted hover:text-green-400 transition-colors disabled:opacity-60"
         >
           <CheckCircle2 className="h-3 w-3" />
           {markingFinished ? "Marking as played…" : "Finished it? Mark as played"}

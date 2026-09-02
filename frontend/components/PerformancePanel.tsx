@@ -166,15 +166,15 @@ function collect(totalGames: number, catalogMetrics?: CatalogMetrics): PerfSnaps
 
 const RATING_ICON = {
   good: <CheckCircle className="h-4 w-4 text-green-400" />,
-  warn: <AlertTriangle className="h-4 w-4 text-amber-400" />,
-  bad: <XCircle className="h-4 w-4 text-red-400" />,
+  warn: <AlertTriangle className="h-4 w-4 text-warning-400" />,
+  bad: <XCircle className="h-4 w-4 text-danger-400" />,
   unknown: <Info className="h-4 w-4 text-text-muted" />,
 }
 
 const RATING_VALUE = {
   good: "text-green-400",
-  warn: "text-amber-400",
-  bad: "text-red-400",
+  warn: "text-warning-400",
+  bad: "text-danger-400",
   unknown: "text-text-muted",
 }
 
@@ -407,13 +407,13 @@ export function PerformancePanel({
                           key={i}
                           className={cn(
                             "border-b border-bg-border/50 last:border-0 hover:bg-bg-elevated/30",
-                            call.failed && "bg-red-600/5"
+                            call.failed && "bg-danger-600/5"
                           )}
                         >
                           <td className="px-4 py-2.5 font-mono text-text-secondary truncate max-w-[260px]">
                             {call.label}
                             {call.failed && (
-                              <span className="ml-2 text-xs text-red-400">(failed)</span>
+                              <span className="ml-2 text-xs text-danger-400">(failed)</span>
                             )}
                           </td>
                           <td className={cn("px-4 py-2.5 text-right font-mono", RATING_VALUE[dRating])}>
@@ -433,9 +433,9 @@ export function PerformancePanel({
                               {call.status && (
                                 <span className={cn(
                                   "text-xs font-mono",
-                                  call.status >= 500 ? "text-red-400" :
-                                  call.status >= 400 ? "text-amber-400" :
-                                  call.status >= 300 ? "text-blue-400" :
+                                  call.status >= 500 ? "text-danger-400" :
+                                  call.status >= 400 ? "text-warning-400" :
+                                  call.status >= 300 ? "text-info-400" :
                                   "text-green-400"
                                 )}>
                                   {call.status}
@@ -644,7 +644,7 @@ function Recommendations({ snap }: { snap: PerfSnapshot }) {
   if (items.length === 0)
     items.push({ type: "good", text: "No performance issues detected." })
 
-  const icon = { good: <CheckCircle className="h-4 w-4 text-green-400 shrink-0 mt-0.5" />, warn: <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />, bad: <XCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" /> }
+  const icon = { good: <CheckCircle className="h-4 w-4 text-green-400 shrink-0 mt-0.5" />, warn: <AlertTriangle className="h-4 w-4 text-warning-400 shrink-0 mt-0.5" />, bad: <XCircle className="h-4 w-4 text-danger-400 shrink-0 mt-0.5" /> }
 
   return (
     <SectionCard title="Recommendations">

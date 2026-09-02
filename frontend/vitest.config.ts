@@ -39,8 +39,6 @@ export default defineConfig({
         "node_modules/**",
         ".next/**",
         "tests/**",
-        // Radix UI primitives — thin wrappers around third-party components; exercised via consumer components
-        "components/ui/**",
         // Dev-only performance debugging panel; uses PerformanceObserver, Web Vitals, performance.getEntriesByType
         // — browser APIs incompatible with jsdom. No application logic; developer tool only.
         "components/PerformancePanel.tsx",

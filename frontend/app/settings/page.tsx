@@ -53,7 +53,7 @@ function SettingsContent() {
     <div className="min-h-screen bg-bg-base">
       {session && <NavBar session={session} />}
 
-      <main className="mx-auto max-w-3xl px-4 py-8">
+      <main data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
         <h1 className="text-2xl font-orbitron font-bold text-text-primary mb-6">Settings</h1>
 
         {/* Tabs */}
@@ -84,12 +84,12 @@ function SettingsContent() {
         {activeTab === "categories" && <CategoriesTab />}
         {activeTab === "performance" && (
           <div className="space-y-4">
-            <div className="rounded-lg border border-amber-600/20 bg-amber-600/5 px-4 py-3">
+            <div className="rounded-lg border border-warning-600/20 bg-warning-600/5 px-4 py-3">
               <div className="flex items-start gap-3">
-                <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-                <div className="text-sm text-amber-200/90">
+                <AlertTriangle className="h-4 w-4 text-warning-400 shrink-0 mt-0.5" />
+                <div className="text-sm text-warning-200/90">
                   <p className="font-medium mb-1">Performance metrics are page-specific</p>
-                  <p className="text-xs text-amber-200/70">
+                  <p className="text-xs text-warning-200/70">
                     Metrics reflect the most recent page navigation. First-time API calls (uncached) 
                     typically take 1-2s for stats/library endpoints due to database aggregations. 
                     Subsequent calls use Redis caching and respond in &lt;100ms.

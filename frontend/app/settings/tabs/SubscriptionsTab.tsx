@@ -165,12 +165,12 @@ export function SubscriptionsTab() {
         </div>
 
         {profile.has_ps_plus && psnLinked === false && (
-          <div className="rounded-lg border border-amber-600/20 bg-amber-600/5 px-4 py-3">
+          <div className="rounded-lg border border-warning-600/20 bg-warning-600/5 px-4 py-3">
             <div className="flex items-start gap-3">
-              <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-              <div className="text-sm text-amber-200/90">
+              <AlertTriangle className="h-4 w-4 text-warning-400 shrink-0 mt-0.5" />
+              <div className="text-sm text-warning-200/90">
                 <p className="font-medium mb-1">No PlayStation account linked</p>
-                <p className="text-xs text-amber-200/70">
+                <p className="text-xs text-warning-200/70">
                   Your preference is saved, but your PS Plus catalog won&apos;t show up until
                   you link your PlayStation account on the Platforms tab and sync.
                 </p>

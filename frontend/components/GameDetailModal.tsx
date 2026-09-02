@@ -634,7 +634,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
               icon={Star}
               label={igdbRating?.isCritic ? "IGDB Crit." : "IGDB"}
               value={igdbRating ? formatRating(igdbRating.value) : "—"}
-              color="yellow"
+              color="warning"
             />
           </div>
           {hltbNoTimes && (
@@ -647,7 +647,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                   type="button"
                   onClick={handleRecheckHltb}
                   disabled={recheckingHltb}
-                  className="inline-flex items-center gap-1 text-cyan-400 hover:text-cyan-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-1 text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <RotateCcw className={cn("h-3 w-3", recheckingHltb && "animate-spin")} />
                   {recheckingHltb ? "Rechecking…" : "Recheck"}
@@ -675,13 +675,13 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                     onChange={(e) => setHltbLinkInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleManualHltbMatch()}
                     placeholder="https://howlongtobeat.com/game/..."
-                    className="flex-1 min-w-0 rounded border border-bg-border bg-bg-elevated px-2 py-1 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                    className="flex-1 min-w-0 rounded border border-bg-border bg-bg-elevated px-2 py-1 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-catalog-500"
                   />
                   <button
                     type="button"
                     onClick={handleManualHltbMatch}
                     disabled={submittingHltbLink || !hltbLinkInput.trim()}
-                    className="shrink-0 text-xs text-cyan-400 hover:text-cyan-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="shrink-0 text-xs text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {submittingHltbLink ? "Matching…" : "Match"}
                   </button>
@@ -703,7 +703,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                 type="button"
                 onClick={handleRecheckIgdb}
                 disabled={recheckingIgdb}
-                className="inline-flex items-center gap-1 text-cyan-400 hover:text-cyan-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-1 text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <RotateCcw className={cn("h-3 w-3", recheckingIgdb && "animate-spin")} />
                 {recheckingIgdb ? "Rechecking…" : "Recheck match"}
@@ -716,7 +716,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             <div className="mb-4 rounded-lg bg-bg-elevated p-3">
               <div className="flex items-center justify-between mb-2 text-sm">
                 <span className="flex items-center gap-1.5 text-text-secondary">
-                  <Trophy className="h-3.5 w-3.5 text-yellow-500" />
+                  <Trophy className="h-3.5 w-3.5 text-warning-500" />
                   Achievements
                 </span>
                 <span className="text-text-primary font-medium">
@@ -724,7 +724,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                   <span className="text-text-muted ml-1">({achievementPct}%)</span>
                 </span>
               </div>
-              <Progress value={achievementPct} color={achievementPct === 100 ? "green" : "purple"} aria-label={`Achievement completion: ${achievementPct}%`} />
+              <Progress value={achievementPct} color={achievementPct === 100 ? "success" : "purple"} aria-label={`Achievement completion: ${achievementPct}%`} />
             </div>
           )}
 
@@ -781,7 +781,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                         className="hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         {label} ·{" "}
-                        <span className={isPhysical && !isCurrent ? "text-amber-400" : undefined}>
+                        <span className={isPhysical && !isCurrent ? "text-warning-400" : undefined}>
                           {isPhysical ? "Physical" : "Digital"}
                         </span>
                         {isCurrent && <span className="ml-1 font-semibold"> · playing here</span>}
@@ -832,7 +832,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                           onClick={() => handleRemoveSource(source)}
                           disabled={busy}
                           aria-label={`Remove ${label} ${isPhysical ? "physical" : "digital"} copy`}
-                          className="rounded-full p-0.5 text-text-muted hover:bg-red-500/20 hover:text-red-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="rounded-full p-0.5 text-text-muted hover:bg-danger-500/20 hover:text-danger-400 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <X className="h-3 w-3" />
                         </button>
@@ -886,7 +886,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                               </span>
                             </div>
                             {s.last_played && (
-                              <p className="text-[11px] text-text-muted">Last played {formatLocalDate(s.last_played)}</p>
+                              <p className="text-2xs text-text-muted">Last played {formatLocalDate(s.last_played)}</p>
                             )}
                           </div>
                         )
@@ -1087,7 +1087,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                   onMouseEnter={() => setHoverRating(i + 1)}
                   className={cn(
                     "h-5 w-5 text-sm transition-colors",
-                    i < (hoverRating || localRating) ? "text-yellow-400" : "text-text-muted hover:text-yellow-600"
+                    i < (hoverRating || localRating) ? "text-warning-400" : "text-text-muted hover:text-warning-600"
                   )}
                 >
                   ★
@@ -1105,12 +1105,12 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                 className={cn(
                   "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs transition-colors border",
                   localFavorite
-                    ? "text-yellow-400 border-yellow-500/30 bg-yellow-500/10 hover:bg-yellow-500/20"
-                    : "text-text-muted border-bg-border hover:text-yellow-400 hover:border-yellow-500/30 hover:bg-yellow-500/10"
+                    ? "text-warning-400 border-warning-500/30 bg-warning-500/10 hover:bg-warning-500/20"
+                    : "text-text-muted border-bg-border hover:text-warning-400 hover:border-warning-500/30 hover:bg-warning-500/10"
                 )}
                 title={localFavorite ? "Remove from favorites" : "Mark as favorite"}
               >
-                <Star className={cn("h-3.5 w-3.5", localFavorite && "fill-yellow-400")} />
+                <Star className={cn("h-3.5 w-3.5", localFavorite && "fill-warning-400")} />
                 {localFavorite ? "Favorited" : "Favorite"}
               </button>
 
@@ -1136,7 +1136,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                     Saved
                   </>
                 )}
-                {fieldsSaveState === "error" && <span className="text-red-400">Failed to save</span>}
+                {fieldsSaveState === "error" && <span className="text-danger-400">Failed to save</span>}
               </div>
             </div>
             </div>
@@ -1176,7 +1176,7 @@ function StatBox({
   icon: React.ElementType
   label: string
   value: string
-  color?: "green" | "yellow"
+  color?: "green" | "warning"
 }) {
   return (
     <div className="rounded-lg bg-bg-elevated px-3 py-2">
@@ -1186,7 +1186,7 @@ function StatBox({
       </div>
       <span className={cn(
         "text-sm font-semibold",
-        color === "green" ? "text-green-400" : color === "yellow" ? "text-yellow-400" : "text-text-primary"
+        color === "green" ? "text-green-400" : color === "warning" ? "text-warning-400" : "text-text-primary"
       )}>
         {value}
       </span>

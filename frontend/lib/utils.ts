@@ -109,14 +109,14 @@ export function scoreToPercent(score: number): number {
 export function genreColors(genre: string): string {
   const map: Record<string, string> = {
     "Role-playing (RPG)": "bg-purple-600/20 text-purple-300 border-purple-600/30",
-    "Shooter": "bg-red-600/20 text-red-300 border-red-600/30",
-    "Strategy": "bg-blue-600/20 text-blue-300 border-blue-600/30",
+    "Shooter": "bg-danger-600/20 text-danger-300 border-danger-600/30",
+    "Strategy": "bg-info-600/20 text-info-300 border-info-600/30",
     "Adventure": "bg-green-600/20 text-green-300 border-green-600/30",
-    "Puzzle": "bg-yellow-600/20 text-yellow-300 border-yellow-600/30",
-    "Platform": "bg-orange-600/20 text-orange-300 border-orange-600/30",
-    "Fighting": "bg-pink-600/20 text-pink-300 border-pink-600/30",
-    "Sport": "bg-cyan-600/20 text-cyan-300 border-cyan-600/30",
-    "Racing": "bg-amber-600/20 text-amber-300 border-amber-600/30",
+    "Puzzle": "bg-warning-600/20 text-warning-300 border-warning-600/30",
+    "Platform": "bg-orange-600/20 text-orange-300 border-orange-600/30", // genre palette is config — styles-allow
+    "Fighting": "bg-wishlist-600/20 text-wishlist-300 border-wishlist-600/30",
+    "Sport": "bg-catalog-600/20 text-catalog-300 border-catalog-600/30",
+    "Racing": "bg-warning-600/20 text-warning-300 border-warning-600/30",
     "Simulator": "bg-teal-600/20 text-teal-300 border-teal-600/30",
   }
   return map[genre] ?? "bg-bg-elevated text-text-secondary border-bg-border"

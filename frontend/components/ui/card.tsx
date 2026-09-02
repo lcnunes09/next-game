@@ -1,12 +1,28 @@
 import * as React from "react"
 import { cn } from "@/lib/utils"
 
-const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
-  ({ className, ...props }, ref) => (
+export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
+  /** `false` for media cards that bleed a cover image to the edge. */
+  padded?: boolean
+  /** Hover affordance for cards that open something. */
+  interactive?: boolean
+}
+
+/**
+ * The one card surface: `bg-bg-card` on a `bg-border` hairline, `rounded-xl`.
+ * Settings panels used to sit on the surface colour and login on a larger radius;
+ * both were the same idea drawn twice. Surface is chrome (header, menus,
+ * bottom nav) — content sits on card.
+ */
+const Card = React.forwardRef<HTMLDivElement, CardProps>(
+  ({ className, padded = true, interactive = false, ...props }, ref) => (
     <div
       ref={ref}
       className={cn(
-        "rounded-xl border border-bg-border bg-bg-card shadow-card transition-all duration-200",
+        "rounded-xl border border-bg-border bg-bg-card",
+        padded && "p-4",
+        interactive &&
+          "transition-colors duration-200 hover:border-purple-600/40 hover:shadow-card-hover",
         className
       )}
       {...props}
@@ -15,36 +31,4 @@ const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElemen
 )
 Card.displayName = "Card"
 
-const CardHeader = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
-  ({ className, ...props }, ref) => (
-    <div ref={ref} className={cn("flex flex-col space-y-1.5 p-5", className)} {...props} />
-  )
-)
-CardHeader.displayName = "CardHeader"
-
-const CardTitle = React.forwardRef<HTMLParagraphElement, React.HTMLAttributes<HTMLHeadingElement>>(
-  ({ className, ...props }, ref) => (
-    <h3
-      ref={ref}
-      className={cn("font-orbitron font-semibold leading-none tracking-tight text-text-primary", className)}
-      {...props}
-    />
-  )
-)
-CardTitle.displayName = "CardTitle"
-
-const CardContent = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
-  ({ className, ...props }, ref) => (
-    <div ref={ref} className={cn("p-5 pt-0", className)} {...props} />
-  )
-)
-CardContent.displayName = "CardContent"
-
-const CardFooter = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
-  ({ className, ...props }, ref) => (
-    <div ref={ref} className={cn("flex items-center p-5 pt-0", className)} {...props} />
-  )
-)
-CardFooter.displayName = "CardFooter"
-
-export { Card, CardHeader, CardTitle, CardContent, CardFooter }
+export { Card }

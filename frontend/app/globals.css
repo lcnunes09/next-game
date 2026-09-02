@@ -31,6 +31,59 @@
   --color-text-primary: #e2e8f0;
   --color-text-secondary: #94a3b8;
   --color-text-muted: #9ca3af;
+
+  /* ── Semantic colour aliases ─────────────────────────────────────────────
+     Components never reach for a raw Tailwind palette family (red-, amber-,
+     …): they say what the colour MEANS. Only the steps actually in use are
+     aliased; add a step here before using it. `paused` is warning (amber) —
+     it was amber in lib/statuses and yellow in ui/badge at the same time.
+     teal is declared (not aliased) because it's HowLongToBeat's "Extra"
+     accent, a hue with no semantic name, and must stay distinct from
+     info (Story) and warning (100%). Values reference Tailwind's defaults,
+     so this is pixel-identical to the palette classes it replaces. */
+  --color-warning-100: var(--color-amber-100);
+  --color-warning-200: var(--color-amber-200);
+  --color-warning-300: var(--color-amber-300);
+  --color-warning-400: var(--color-amber-400);
+  --color-warning-500: var(--color-amber-500);
+  --color-warning-600: var(--color-amber-600);
+  --color-danger-200: var(--color-red-200);
+  --color-danger-300: var(--color-red-300);
+  --color-danger-400: var(--color-red-400);
+  --color-danger-500: var(--color-red-500);
+  --color-danger-600: var(--color-red-600);
+  --color-danger-950: var(--color-red-950);
+  --color-info-200: var(--color-blue-200);
+  --color-info-300: var(--color-blue-300);
+  --color-info-400: var(--color-blue-400);
+  --color-info-500: var(--color-blue-500);
+  --color-info-600: var(--color-blue-600);
+  --color-wishlist-300: var(--color-pink-300);
+  --color-wishlist-400: var(--color-pink-400);
+  --color-wishlist-500: var(--color-pink-500);
+  --color-wishlist-600: var(--color-pink-600);
+  --color-catalog-300: var(--color-cyan-300);
+  --color-catalog-400: var(--color-cyan-400);
+  --color-catalog-500: var(--color-cyan-500);
+  --color-catalog-600: var(--color-cyan-600);
+  /* Steam's store palette — used only by the login button. */
+  --color-steam-base: #1b2838;
+  --color-steam-hover: #2a3f5e;
+  --color-steam-border: #2a475e;
+  --color-steam-accent: #66c0f4;
+
+  /* ── Layout ───────────────────────────────────────────────────────────────
+     One page width: the NavBar's inner container and every page's <main>
+     use `max-w-page`. Six different widths used to sit under one navbar. */
+  --container-page: 80rem;
+  --spacing-navbar: 3.5rem;
+  --spacing-bottom-nav: 4rem;
+
+  /* ── Type ─────────────────────────────────────────────────────────────────
+     The smallest size that exists. `text-[10px]`/`[11px]`/`[9px]` were three
+     ad-hoc steps below text-xs with no token behind them. */
+  --text-2xs: 0.625rem;
+  --text-2xs--line-height: 0.875rem;
   /* Tailwind v4 builds `font-*` utilities from the `--font-*` namespace —
      these were declared as `--font-family-*` (the v3 name), so `font-orbitron`
      never emitted any CSS and every "Orbitron" heading actually rendered in
@@ -42,9 +95,9 @@
   --shadow-purple-glow-lg: 0 0 40px rgba(124, 58, 237, 0.3), 0 0 80px rgba(124, 58, 237, 0.1);
   --shadow-green-glow: 0 0 20px rgba(34, 197, 94, 0.4);
   --shadow-green-glow-sm: 0 0 8px rgba(34, 197, 94, 0.5);
-  /* Referenced by the wishlisted card action since it shipped, but never
-     defined — the active state silently had no glow. */
-  --shadow-pink-glow: 0 0 20px rgba(236, 72, 153, 0.4);
+  /* The wishlisted card action referenced `shadow-pink-glow` since it
+     shipped, but it was never defined — the active state had no glow. */
+  --shadow-wishlist-glow: 0 0 20px rgba(236, 72, 153, 0.4);
   --shadow-card: 0 4px 24px rgba(0, 0, 0, 0.4);
   --shadow-card-hover: 0 8px 40px rgba(0, 0, 0, 0.6);
   --background-image-gradient-radial: radial-gradient(var(--tw-gradient-stops));
@@ -94,6 +147,14 @@
     /* Fallbacks for when next/font's variables aren't on <html> (tests). */
     --font-orbitron-var: "Orbitron", sans-serif;
     --font-inter-var: "Inter", sans-serif;
+    /* Height reserved for the fixed mobile bottom nav. The app shell pads
+       <main> by it; it collapses to 0 once the bar hides at `md`. */
+    --bottom-nav: var(--spacing-bottom-nav);
+  }
+  @media (min-width: 48rem) {
+    :root {
+      --bottom-nav: 0px;
+    }
   }
 
   * {

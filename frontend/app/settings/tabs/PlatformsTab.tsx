@@ -199,17 +199,17 @@ export function PlatformsTab() {
                 </p>
 
                 {sync?.status === "syncing" && (
-                  <p className="mt-2 inline-flex items-center gap-2 text-sm text-blue-300">
+                  <p className="mt-2 inline-flex items-center gap-2 text-sm text-info-300">
                     <span className="relative flex h-2 w-2">
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75" />
-                      <span className="relative inline-flex h-2 w-2 rounded-full bg-blue-500" />
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-info-400 opacity-75" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-info-500" />
                     </span>
                     Importing your library…
                   </p>
                 )}
 
                 {platform.sync_last_error && (
-                  <p className="mt-2 flex items-start gap-2 text-xs text-amber-300">
+                  <p className="mt-2 flex items-start gap-2 text-xs text-warning-300">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     {platform.sync_last_error}
                   </p>
@@ -279,7 +279,7 @@ export function PlatformsTab() {
                       variant="outline"
                       onClick={() => handleUnlink(platform.platform)}
                       disabled={busy}
-                      className="gap-1.5 border-red-600/30 text-red-400 hover:bg-red-600/10"
+                      className="gap-1.5 border-danger-600/30 text-danger-400 hover:bg-danger-600/10"
                     >
                       <Unlink className="h-3.5 w-3.5" />
                       Unlink

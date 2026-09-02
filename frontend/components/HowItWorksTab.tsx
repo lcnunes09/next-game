@@ -36,7 +36,7 @@ export default function HowItWorksTab() {
                 </p>
               </div>
               <div>
-                <p className="font-medium text-amber-400">⭐ Strength Score</p>
+                <p className="font-medium text-warning-400">⭐ Strength Score</p>
                 <p className="mt-0.5 italic text-text-muted">&quot;How confident are we this is good?&quot;</p>
                 <p className="mt-1">
                   Measures <strong>confidence</strong> in the recommendation based on multiple quality signals:
@@ -118,7 +118,7 @@ export default function HowItWorksTab() {
                   </tr>
                   <tr>
                     <td className="py-2 text-text-secondary">Dislike a recommendation</td>
-                    <td className="text-center py-2 text-red-400 font-mono">-5</td>
+                    <td className="text-center py-2 text-danger-400 font-mono">-5</td>
                     <td className="py-2 text-text-muted">Recommend fewer games like this</td>
                   </tr>
                   <tr>
@@ -133,7 +133,7 @@ export default function HowItWorksTab() {
                   </tr>
                   <tr>
                     <td className="py-2 text-text-secondary">Rate game ≤4★</td>
-                    <td className="text-center py-2 text-red-400 font-mono">-8</td>
+                    <td className="text-center py-2 text-danger-400 font-mono">-8</td>
                     <td className="py-2 text-text-muted">Didn&apos;t enjoy — avoid similar</td>
                   </tr>
                   <tr>
@@ -148,12 +148,12 @@ export default function HowItWorksTab() {
                   </tr>
                   <tr>
                     <td className="py-2 text-text-secondary">Mark as abandoned</td>
-                    <td className="text-center py-2 text-red-400 font-mono">-5</td>
+                    <td className="text-center py-2 text-danger-400 font-mono">-5</td>
                     <td className="py-2 text-text-muted">Didn&apos;t finish — negative signal</td>
                   </tr>
                   <tr>
                     <td className="py-2 text-text-secondary">Mark as paused</td>
-                    <td className="text-center py-2 text-red-400 font-mono">-3</td>
+                    <td className="text-center py-2 text-danger-400 font-mono">-3</td>
                     <td className="py-2 text-text-muted">Not currently interested</td>
                   </tr>
                 </tbody>
@@ -251,7 +251,7 @@ export default function HowItWorksTab() {
               </tr>
               <tr>
                 <td className="py-3 text-text-secondary">Dislike a recommendation</td>
-                <td className="text-center py-3 text-red-400 font-mono font-semibold">-5</td>
+                <td className="text-center py-3 text-danger-400 font-mono font-semibold">-5</td>
                 <td className="py-3 text-text-muted">Recommend fewer games like this</td>
               </tr>
               <tr>
@@ -266,7 +266,7 @@ export default function HowItWorksTab() {
               </tr>
               <tr>
                 <td className="py-3 text-text-secondary">Rate game ≤4★</td>
-                <td className="text-center py-3 text-red-400 font-mono font-semibold">-8</td>
+                <td className="text-center py-3 text-danger-400 font-mono font-semibold">-8</td>
                 <td className="py-3 text-text-muted">Didn&apos;t enjoy — avoid similar</td>
               </tr>
               <tr>
@@ -281,12 +281,12 @@ export default function HowItWorksTab() {
               </tr>
               <tr>
                 <td className="py-3 text-text-secondary">Mark as abandoned</td>
-                <td className="text-center py-3 text-red-400 font-mono font-semibold">-5</td>
+                <td className="text-center py-3 text-danger-400 font-mono font-semibold">-5</td>
                 <td className="py-3 text-text-muted">Didn&apos;t finish — negative signal</td>
               </tr>
               <tr>
                 <td className="py-3 text-text-secondary">Mark as paused</td>
-                <td className="text-center py-3 text-red-400 font-mono font-semibold">-3</td>
+                <td className="text-center py-3 text-danger-400 font-mono font-semibold">-3</td>
                 <td className="py-3 text-text-muted">Not currently interested</td>
               </tr>
             </tbody>

@@ -663,12 +663,15 @@ The library page uses `@tanstack/react-virtual` (`useVirtualizer`). Game cards a
 
 ### Styling
 
-- Dark-themed design system via Tailwind CSS custom colors in `tailwind.config.ts`.
-- CSS variables for `bg-base`, `bg-elevated`, `bg-border`, `text-primary`, `text-secondary`, etc.
-- Fonts: Orbitron (headings) + Inter (body), loaded via `next/font/google`.
-- Components use `clsx`/`tailwind-merge` (imported as `cn` from `@/lib/utils`) for conditional classes.
-- Radix UI primitives for accessible overlays (Dialog, Select, Tabs, Tooltip, etc.).
-- Never add inline styles. Never add new Tailwind breakpoints or colours without updating `tailwind.config.ts`.
+- **Tokens** live in `frontend/app/globals.css` under `@theme` (Tailwind v4, CSS-first — there is no `tailwind.config.ts`). Surfaces `bg-base/surface/card/elevated/border`; accent `purple-*`; success `green-*`; semantic aliases `warning-*` (amber), `danger-*` (red), `info-*` (blue), `wishlist-*` (pink), `catalog-*` (cyan), `steam-*`. Never use a raw Tailwind palette family (`red-500`, `amber-400`, `yellow-*`, `blue-*`, …) or a hex value in a component — add or alias a token first. Platform and subscription brand colours are config and stay in `lib/platforms.ts` / `lib/subscriptions.ts`.
+- **Recipes** for states that must match everywhere (`ACCENT_ACTIVE`, `SEGMENT_INACTIVE`, `FOCUS_RING`) live in `lib/theme.ts`.
+- **Shell**: every authenticated page renders inside the app shell (`app/(app)/layout.tsx` → `AppShell`), which owns the NavBar, the mobile bottom nav, and `<main className="mx-auto w-full max-w-page px-4 md:px-6 pt-6 space-y-6">`. Pages never render NavBar, `<main>`, a `max-w-*` container, a `min-h-screen` wrapper, or a session gate. One page width: `max-w-page` (`--container-page`).
+- **Primitives** (`components/ui/`): `Card` (the only card surface — `bg-bg-card`, `rounded-xl`, `p-4`; `bg-bg-surface` is chrome only), `Badge` (the only pill; `size="sm"` for chips, `variant="none"` for caller colours), `Button` (`asChild` for links; sizes xs/sm/default/lg/icon), `Progress` (`size`, `color`), `Tooltip` (+ `components/InfoTooltip`), `SegmentedControl` (every tab bar, filter row, and link strip — `semantics` picks the ARIA), `SectionHeader`, `EmptyState`, `PageSkeleton`, `Dialog`. `components/layout/PageHeader` is the one `h1`. Prefer extending a primitive over hand-writing its classes: `components/ui/` is the design system, not a frozen vendor layer — change it, and cover it with a unit test.
+- **Type**: Orbitron for the page title and section headers, Inter for everything else. The smallest size is `text-2xs`; no `text-[Npx]`. **Radius**: `rounded-xl` cards/panels, `rounded-lg` controls, `rounded-md` chips, `rounded-full` status pills. No `rounded-2xl`.
+- **Grids**: covers `grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4`; list cards `grid-cols-1 lg:grid-cols-2 gap-4`; stat cards `grid-cols-2 md:grid-cols-4 gap-3`.
+- Inline `style` only for virtualiser geometry (`@tanstack/react-virtual`) and the transform inside `ui/progress`.
+- `scripts/check-styles.sh` greps for all of the above and runs in lint-staged (`CHECK_LAYOUT=1` adds the shell/width rules).
+- Fonts load via `next/font/google` into `--font-orbitron-var` / `--font-inter-var`; the `font-orbitron` / `font-inter` utilities come from the `@theme` block.
 
 ### Visible statuses persistence
 
@@ -885,7 +888,7 @@ All variables are documented in `.env.example`. Key ones:
 - **Do not** read `BACKEND_URL` or `API_SECRET_KEY` in client-side code.
 - **Do not** create a new Celery task for something that can be a FastAPI `BackgroundTask` (short, single-shot jobs).
 - **Do not** bypass the `verify_api_key` dependency when registering new routers in `main.py`.
-- **Do not** modify `components/ui/` Radix primitives directly — they are treated as a stable base layer.
+- **Do not** hand-roll a card, pill, tab bar, tooltip, or progress bar — use the primitive in `components/ui/` and extend it there (with a test) when it falls short.
 - **Do not** write raw SQL — use SQLAlchemy ORM queries.
 - **Do not** commit `.env` or any file containing real secrets.
 - **Do not** hard-code the Ollama model name — always use `_resolve_model()` or `get_settings().ollama_model`.

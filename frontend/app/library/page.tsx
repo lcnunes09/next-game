@@ -370,7 +370,7 @@ export default function LibraryPage() {
     <>
       {session && <NavBar session={session} />}
 
-      <main className="mx-auto max-w-7xl px-4 md:px-6 py-6 space-y-6">
+      <main data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
         {/* Header */}
         {/* Stacks under sm: title + two sync buttons side by side overflowed a
             390px viewport once the heading font actually applied. */}
@@ -424,11 +424,11 @@ export default function LibraryPage() {
         {syncFailureMessage && pageState === "ready" && (
           <div
             role="alert"
-            className="flex items-start gap-3 rounded-lg border border-red-500/40 bg-red-950/30 px-4 py-3 text-sm text-text-primary"
+            className="flex items-start gap-3 rounded-lg border border-danger-500/40 bg-danger-950/30 px-4 py-3 text-sm text-text-primary"
           >
-            <AlertCircle className="h-5 w-5 text-red-400 shrink-0 mt-0.5" aria-hidden />
+            <AlertCircle className="h-5 w-5 text-danger-400 shrink-0 mt-0.5" aria-hidden />
             <div className="min-w-0 flex-1 space-y-2">
-              <p className="font-medium text-red-200">Steam sync issue</p>
+              <p className="font-medium text-danger-200">Steam sync issue</p>
               <p className="text-text-muted wrap-break-word">{syncFailureMessage}</p>
               <button
                 type="button"
@@ -468,7 +468,7 @@ export default function LibraryPage() {
               <p className="text-text-muted text-sm max-w-md">{syncMessage}</p>
             </div>
             <div className="flex items-start gap-2 bg-bg-card border border-bg-border rounded-lg px-4 py-3 max-w-md text-left">
-              <AlertCircle className="h-4 w-4 text-yellow-400 shrink-0 mt-0.5" />
+              <AlertCircle className="h-4 w-4 text-warning-400 shrink-0 mt-0.5" />
               <p className="text-xs text-text-muted">
                 <span className="text-text-secondary font-medium">Steam rate limits:</span> Achievement
                 data is fetched at a controlled pace. A library of 500 played games can take up to 2 minutes.
@@ -480,7 +480,7 @@ export default function LibraryPage() {
         {/* ── Error state ── */}
         {pageState === "error" && (
           <div className="flex flex-col items-center justify-center py-20 text-center space-y-4">
-            <AlertCircle className="h-12 w-12 text-red-500 opacity-60" />
+            <AlertCircle className="h-12 w-12 text-danger-500 opacity-60" />
             <h2 className="font-orbitron text-lg text-text-primary">Something went wrong</h2>
             <p className="text-text-muted text-sm">Something went wrong loading your library. Try syncing again — if the problem persists, the service may be restarting.</p>
             <Button onClick={loadLibrary} variant="secondary" size="sm">Retry</Button>

@@ -1550,7 +1550,7 @@ describe("GameDetailModal", () => {
       const physicalPill = screen.getByRole("button", { name: "PS5 · Physical" }).parentElement
       expect(currentPill).toHaveClass("bg-purple-500/20")
       expect(physicalPill).not.toHaveClass("bg-purple-500/20")
-      expect(physicalPill).not.toHaveClass("bg-amber-500/15")
+      expect(physicalPill).not.toHaveClass("bg-warning-500/15")
     })
 
     it("highlights a current pill even when it's the physical one", () => {

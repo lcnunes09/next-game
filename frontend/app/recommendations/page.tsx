@@ -503,9 +503,9 @@ export default function RecommendationsPage() {
 
   const bannerColors: Record<string, string> = {
     info:    "bg-purple-600/10 border-purple-600/20 text-purple-300",
-    warn:    "bg-amber-500/10  border-amber-500/20  text-amber-300",
+    warn:    "bg-warning-500/10  border-warning-500/20  text-warning-300",
     success: "bg-green-500/10  border-green-500/20  text-green-300",
-    error:   "bg-red-600/10   border-red-600/20   text-red-300",
+    error:   "bg-danger-600/10   border-danger-600/20   text-danger-300",
   }
 
   const isRefreshingCurrentTab =
@@ -531,7 +531,7 @@ export default function RecommendationsPage() {
         />
       )}
 
-      <main className="mx-auto max-w-4xl px-4 md:px-6 py-6 space-y-6">
+      <main data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
         {/* Header */}
         <div className="flex items-start justify-between">
           <div>
@@ -668,7 +668,7 @@ export default function RecommendationsPage() {
         {/* HLTB Enrichment indicator */}
         {(enrichingHltb && activeTab === "library") ||
         (enrichingDiscoverHltb && activeTab === "discover") ? (
-          <div className="flex items-start gap-2.5 rounded-lg border border-cyan-500/20 bg-cyan-500/10 px-4 py-3 text-sm text-cyan-300">
+          <div className="flex items-start gap-2.5 rounded-lg border border-catalog-500/20 bg-catalog-500/10 px-4 py-3 text-sm text-catalog-300">
             <BookOpen className="h-4 w-4 mt-0.5 shrink-0 animate-pulse" />
             <span>
               Enriching HLTB playtime data in background... Cards will update automatically when complete.
@@ -678,14 +678,14 @@ export default function RecommendationsPage() {
 
         {/* Discover / New releases warning: not saved unless pinned/wishlist — same live-only mechanic on both tabs */}
         {(activeTab === "discover" || activeTab === "new-releases") && (
-          <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
+          <div className="flex items-start gap-2.5 rounded-lg border border-warning-500/20 bg-warning-500/10 px-4 py-3 text-sm text-warning-300">
             <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
             <span>
               These picks are not saved. Use the heart on a card to add it to your wishlist — view saved games on the
               {" "}
               <Link
                 href="/wishlist"
-                className="text-amber-200 underline underline-offset-2 hover:text-amber-100"
+                className="text-warning-200 underline underline-offset-2 hover:text-warning-100"
               >
                 Wishlist
               </Link>
@@ -734,7 +734,7 @@ export default function RecommendationsPage() {
         {activeTab === "library" && (
           <>
             {loading ? (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
               </div>
             ) : recs.length === 0 ? (
@@ -751,7 +751,7 @@ export default function RecommendationsPage() {
                 </Button>
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {recs.map((rec, i) => (
                   <RecommendationCard 
                     key={rec.id} 
@@ -783,7 +783,7 @@ export default function RecommendationsPage() {
         {activeTab === "discover" && (
           <>
             {loadingDiscover ? (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
               </div>
             ) : discoverItemsForMainList.length === 0 ? (
@@ -792,7 +792,7 @@ export default function RecommendationsPage() {
                 <p className="text-text-muted text-sm">No discover recommendations right now. Try again later.</p>
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {discoverItemsForMainList.map((item, i) => (
                   <DiscoverCard
                     key={item.game_id}
@@ -827,12 +827,12 @@ export default function RecommendationsPage() {
         {activeTab === "new-releases" && (
           <>
             {loadingNewReleases ? (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
               </div>
             ) : newReleaseItems.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-12 text-center rounded-xl border border-bg-border bg-bg-card">
-                <Rocket className="h-10 w-10 text-emerald-500/40 mb-3" />
+                <Rocket className="h-10 w-10 text-green-500/40 mb-3" />
                 <h3 className="font-orbitron text-lg text-text-primary mb-2">Nothing new right now</h3>
                 <p className="text-text-muted text-sm max-w-md">
                   Games released in the last 30 days that match your taste show up here — check back soon, this lane
@@ -840,7 +840,7 @@ export default function RecommendationsPage() {
                 </p>
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {newReleaseItems.map((item, i) => (
                   <DiscoverCard
                     key={item.game_id}
@@ -875,7 +875,7 @@ export default function RecommendationsPage() {
         {activeTab === "continuing" && (
           <>
             {loadingContinuePlaying ? (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
               </div>
             ) : continuePlaying.length === 0 ? (
@@ -888,7 +888,7 @@ export default function RecommendationsPage() {
                 </p>
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {continuePlaying.map((item, i) => (
                   <ContinuePlayingCard
                     key={item.game_id}

@@ -1,44 +1,41 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useState } from "react"
 import { Info } from "lucide-react"
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 
-/** Small (i) button that reveals a popover on click and closes on outside click. */
+/**
+ * Small (i) button with an explanatory tooltip. Opens on hover and keyboard
+ * focus like any tooltip; a tap/click toggles it so touch users can read it
+ * too. Built on `ui/tooltip` — StatCard and the recommendation cards used to
+ * carry two hand-rolled popovers for the same job.
+ */
 export function InfoTooltip({
   children,
   ariaLabel = "More information",
+  side = "top",
 }: {
   children: React.ReactNode
   ariaLabel?: string
+  side?: "top" | "bottom" | "left" | "right"
 }) {
   const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!open) return
-    function close(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener("mousedown", close)
-    return () => document.removeEventListener("mousedown", close)
-  }, [open])
 
   return (
-    <div className="relative inline-flex" ref={ref}>
-      <button
-        type="button"
-        aria-label={ariaLabel}
-        onClick={() => setOpen((v) => !v)}
-        className="text-text-muted hover:text-purple-400 transition-colors"
-      >
-        <Info className="h-3 w-3" />
-      </button>
-      {open && (
-        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-56 rounded-lg border border-bg-border bg-bg-elevated p-2.5 text-xs text-text-secondary shadow-xl z-200">
-          {children}
-          <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-px border-4 border-transparent border-t-bg-border" />
-        </div>
-      )}
-    </div>
+    <TooltipProvider delayDuration={150}>
+      <Tooltip open={open} onOpenChange={setOpen}>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            aria-label={ariaLabel}
+            onClick={() => setOpen((v) => !v)}
+            className="inline-flex shrink-0 text-text-muted transition-colors hover:text-purple-400"
+          >
+            <Info className="h-3 w-3" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side={side}>{children}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   )
 }

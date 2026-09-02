@@ -396,12 +396,12 @@ export default function CatalogPage() {
     <div className="min-h-screen bg-bg-base">
       <NavBar session={session} />
 
-      <main className="mx-auto max-w-7xl px-4 py-8">
+      <main data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
         {/* Header */}
         <div className="mb-6">
           <div className="flex items-center gap-3 mb-2">
             <Database className="h-8 w-8 text-purple-500" />
-            {/* `font-heading` / `text-gradient` were never defined — this title
+            {/* the previous heading utilities were never defined — this title
                 rendered as unstyled Inter. Same recipe as every other page. */}
             <h1 className="font-orbitron text-2xl font-bold text-text-primary">
               <span className="gaming-gradient">Game Catalog</span>
@@ -419,17 +419,17 @@ export default function CatalogPage() {
 
         {/* Live ingestion progress */}
         {ingestion?.status === "in_progress" && (
-          <div className="mb-6 rounded-xl border border-blue-500/30 bg-blue-500/10 p-4">
+          <div className="mb-6 rounded-xl border border-info-500/30 bg-info-500/10 p-4">
             <div className="flex items-center gap-2.5 mb-2">
               <span className="relative flex h-2.5 w-2.5 shrink-0">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75" />
-                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-blue-500" />
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-info-400 opacity-75" />
+                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-info-500" />
               </span>
               <p className="text-sm font-medium text-text-primary">
                 Building the catalog — batch {ingestion.progress?.current_batch}/
                 {ingestion.progress?.total_batches}
               </p>
-              <span className="text-sm tabular-nums text-blue-300">
+              <span className="text-sm tabular-nums text-info-300">
                 {(ingestion.progress?.percentage ?? 0).toFixed(0)}%
               </span>
             </div>
@@ -442,7 +442,7 @@ export default function CatalogPage() {
               aria-label="Catalog import progress"
             >
               <div
-                className="relative h-full bg-blue-500 transition-all duration-500 ease-out"
+                className="relative h-full bg-info-500 transition-all duration-500 ease-out"
                 style={{ width: `${Math.max(ingestion.progress?.percentage ?? 0, 2)}%` }}
               >
                 <div className="absolute inset-0 animate-pulse bg-linear-to-r from-transparent via-white/30 to-transparent" />
@@ -546,7 +546,7 @@ export default function CatalogPage() {
                               </div>
                               <div className="min-w-0 flex-1">
                                 <p className="truncate text-xs font-medium text-text-primary">{result.name}</p>
-                                <p className="text-[11px] text-text-muted">
+                                <p className="text-2xs text-text-muted">
                                   {result.release_year ?? "Unreleased"}
                                 </p>
                               </div>
@@ -560,11 +560,11 @@ export default function CatalogPage() {
                                   className={cn(
                                     "rounded-full p-1.5 disabled:opacity-50 disabled:cursor-not-allowed",
                                     isWishlisted
-                                      ? "text-pink-400"
-                                      : "text-text-muted hover:bg-pink-500/20 hover:text-pink-400"
+                                      ? "text-wishlist-400"
+                                      : "text-text-muted hover:bg-wishlist-500/20 hover:text-wishlist-400"
                                   )}
                                 >
-                                  <Heart className={cn("h-3.5 w-3.5", isWishlisted && "fill-pink-400")} />
+                                  <Heart className={cn("h-3.5 w-3.5", isWishlisted && "fill-wishlist-400")} />
                                 </button>
                                 <button
                                   type="button"
@@ -592,7 +592,7 @@ export default function CatalogPage() {
                         <button
                           type="button"
                           onClick={() => setShowSteamLinkFallback(true)}
-                          className="text-[11px] text-text-muted hover:text-text-secondary hover:underline"
+                          className="text-2xs text-text-muted hover:text-text-secondary hover:underline"
                         >
                           Or paste a Steam link instead
                         </button>
@@ -618,7 +618,7 @@ export default function CatalogPage() {
                       <button
                         type="button"
                         onClick={closeAddGamePanel}
-                        className="shrink-0 pl-2 text-[11px] text-text-muted hover:text-text-secondary"
+                        className="shrink-0 pl-2 text-2xs text-text-muted hover:text-text-secondary"
                       >
                         Cancel
                       </button>
