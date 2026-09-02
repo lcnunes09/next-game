@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 from llm.ollama_client import (
     _resolve_model,
     _strip_cross_attributed_sentences,
+    _strip_taste_only_trait_claims,
     _check_numeric_claims,
     generate_explanation,
     generate_grounded_explanation,
@@ -1920,6 +1921,86 @@ class TestGenerateContinuePlayingNudge:
         assert "At least one LATER sentence is mandatory" in prompt
         assert "does not complete the task" in prompt
 
+    # ── Taste-only trait claims (self-attribution fabrication) ────────────
+
+    def test_rule_forbids_crediting_the_game_with_an_unconfirmed_taste_trait(self) -> None:
+        mock_game = _game_mock("Windbound", genres=[], themes=[])
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=60, days_since_played=60,
+                    taste_description="I love Roguelike and open world games.",
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "NEVER credit Windbound itself with a genre/trait mentioned there" in prompt
+
+    def test_a_reply_crediting_the_game_with_an_unconfirmed_taste_trait_is_dropped(self) -> None:
+        """The exact confirmed live bug: nudging Windbound (real Genres/
+        Themes/Player tags given: RPG, Adventure, Indie / Action, Survival
+        — no Roguelike, no Open world anywhere in them), the model wrote
+        "just like the Roguelike and open world games you love" — both
+        terms borrowed straight from taste_description, never confirmed
+        for this specific game."""
+        mock_game = _game_mock(
+            "Windbound", genres=["Role-playing (RPG)", "Adventure", "Indie"], themes=["Action", "Survival"],
+        )
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": (
+            "You've barely started Windbound. It's an immersive RPG adventure with survival elements, "
+            "just like the Roguelike and open world games you love."
+        )}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                nudge = generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=60, days_since_played=60,
+                    taste_description="I love Roguelike and open world games.",
+                )
+
+        assert "Roguelike" not in nudge
+        assert "open world" not in nudge.lower()
+        assert "You've barely started Windbound" in nudge
+
+    def test_a_taste_trait_confirmed_for_the_game_survives(self) -> None:
+        """The same word, but this time it's real — actually listed in the
+        game's own Themes — must not be dropped just because it also
+        happens to appear in taste_description."""
+        mock_game = _game_mock("Some Open World Game", genres=["Adventure"], themes=["Open world"])
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": (
+            "You've barely started this. It's a real open world adventure, just like you love."
+        )}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                nudge = generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=60, days_since_played=60,
+                    taste_description="I love open world games.",
+                )
+
+        assert "open world" in nudge.lower()
+
+    def test_no_taste_only_check_without_a_taste_description(self) -> None:
+        """_strip_taste_only_trait_claims must be a no-op, not a crash,
+        when there's nothing to compare against."""
+        mock_game = _game_mock("Some Game", genres=[], themes=[])
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Roguelike vibes all around, give it a shot!"}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                nudge = generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=60)
+
+        assert "Roguelike vibes" in nudge
+
     def test_a_stated_igdb_rating_survives_tier_b_when_it_matches_the_real_figure(self) -> None:
         mock_game = _game_mock("Hades", genres=[], themes=[], igdb_rating=93.0, igdb_rating_count=500)
 
@@ -1944,6 +2025,48 @@ class TestGenerateContinuePlayingNudge:
 
         assert "60/100" not in nudge
         assert "Worth another run" in nudge
+
+
+class TestStripTasteOnlyTraitClaims:
+    def test_drops_a_sentence_stating_an_unconfirmed_trait(self) -> None:
+        text = "Sentence one is fine. This has Roguelike vibes though."
+        result, stats = _strip_taste_only_trait_claims(
+            text, taste_description="I love Roguelike games.", given_terms={"rpg", "adventure"},
+        )
+        assert "Roguelike" not in result
+        assert "Sentence one is fine." in result
+        assert stats["sentences_dropped"] == 1
+        assert stats["drop_reasons"] == ["taste_only_trait"]
+
+    def test_keeps_a_trait_that_is_also_given_for_this_game(self) -> None:
+        text = "This has real Roguelike elements."
+        result, stats = _strip_taste_only_trait_claims(
+            text, taste_description="I love Roguelike games.", given_terms={"roguelike"},
+        )
+        assert result == text
+        assert stats["sentences_dropped"] == 0
+
+    def test_no_taste_description_is_a_no_op(self) -> None:
+        text = "Anything at all, even Roguelike."
+        result, stats = _strip_taste_only_trait_claims(text, taste_description=None, given_terms=set())
+        assert result == text
+        assert stats["sentences_total"] == 0
+
+    def test_falls_back_to_raw_text_when_every_sentence_is_dropped(self) -> None:
+        text = "Just Roguelike, nothing else here."
+        result, stats = _strip_taste_only_trait_claims(
+            text, taste_description="I love Roguelike games.", given_terms=set(),
+        )
+        assert result == text
+        assert stats["sentences_dropped"] == 1
+
+    def test_a_taste_description_with_no_recognized_vocabulary_term_is_a_no_op(self) -> None:
+        text = "Some Roguelike sentence."
+        result, stats = _strip_taste_only_trait_claims(
+            text, taste_description="I love cozy relaxing games with cats.", given_terms=set(),
+        )
+        assert result == text
+        assert stats["sentences_total"] == 0
 
 
 class TestChat:
