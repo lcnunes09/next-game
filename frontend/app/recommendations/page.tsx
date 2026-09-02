@@ -890,7 +890,12 @@ export default function RecommendationsPage() {
             ) : (
               <div className="space-y-3">
                 {continuePlaying.map((item, i) => (
-                  <ContinuePlayingCard key={item.game_id} item={item} index={i} />
+                  <ContinuePlayingCard
+                    key={item.game_id}
+                    item={item}
+                    index={i}
+                    onFinished={(gameId) => setContinuePlaying((prev) => prev.filter((g) => g.game_id !== gameId))}
+                  />
                 ))}
               </div>
             )}

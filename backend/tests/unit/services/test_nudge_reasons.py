@@ -42,21 +42,28 @@ def _kinds(reasons):
 
 
 class TestProgressReason:
-    def test_edge_of_done_is_the_strongest_reason_and_licenses_its_numbers(self):
-        reasons = _build(completion=_completion(tier="edge_of_done", percent=94, unlocked=47, total=50, remaining=3))
-        assert reasons[0].kind == "progress"
-        assert "3 achievement(s) from a full clear" in reasons[0].text
-        assert "47 of 50 (94%)" in reasons[0].text
-        assert reasons[0].known_counts == {47, 50, 3}
-        assert reasons[0].known_percentages == {94.0}
-        assert reasons[0].chip == "3 left to 100%"
-
-    def test_deep_states_percent_and_remaining(self):
-        reasons = _build(completion=_completion(tier="deep", percent=81, unlocked=45, total=55, remaining=10))
-        assert reasons[0].text == "You're 81% of the way through, with 10 achievements left."
+    @pytest.mark.parametrize("tier,unlocked,total,percent,remaining", [
+        ("edge_of_done", 47, 50, 94, 3),
+        ("deep", 45, 55, 81, 10),
+        ("midway", 30, 55, 54, 25),
+        ("early", 3, 137, 2, 134),
+    ])
+    def test_achievement_progress_is_never_a_reason(self, tier, unlocked, total, percent, remaining):
+        """User, verbatim: "focusing in achievement completion, and I don't
+        want that AT ALL." An achievement percentage says nothing about how
+        much of the GAME is left — a game can be finished at 82%."""
+        reasons = _build(
+            completion=_completion(tier=tier, percent=percent, unlocked=unlocked, total=total, remaining=remaining),
+            igdb_rating=88.0, igdb_rating_count=216,
+        )
+        assert "progress" not in _kinds(reasons)
+        pct, _, counts = licensed_numbers(reasons)
+        assert counts == set()
+        assert pct == {88.0}  # only the rating — never the achievement percentage
+        assert all("achievement" not in r.text.lower() and "%" not in r.text for r in reasons)
+        assert all("done" not in (r.chip or "") for r in reasons)
 
     def test_early_tier_licenses_no_percentage_at_all(self):
-        """"You've only unlocked 2%" is a guilt-trip, not a reason."""
         reasons = _build(completion=_completion(tier="early", percent=2), playtime_minutes=30)
         assert "progress" not in _kinds(reasons)
         pct, _, counts = licensed_numbers(reasons)
@@ -158,8 +165,7 @@ class TestQualityReasons:
         seed = ComparisonSeed(name="Fav", shared_themes=("Stealth",), is_favorite=True)
         reasons = _build(
             igdb_rating=45.0, igdb_rating_count=21,
-            completion=_completion(tier="deep", percent=81, unlocked=45, total=55, remaining=10),
-            comparisons=[seed], hltb_main=5.0,
+            comparisons=[seed], hltb_main=30.0, user_avg_playtime_hours=25.0,
             questionnaire={"q6_themes": ["Stealth"]}, themes=["Stealth"],
         )
         assert len(reasons) == MAX_NUDGE_REASONS + 1
@@ -238,7 +244,7 @@ class TestSelection:
             descriptor_tags=["Story Rich"], best_review=ReviewQuote("A wonderfully paced adventure with real heart."),
         )
         assert len(reasons) == MAX_NUDGE_REASONS
-        assert _kinds(reasons) == ["progress", "taste_match", "quality"]
+        assert _kinds(reasons) == ["taste_match", "quality", "questionnaire"]
         assert len(set(_kinds(reasons))) == len(reasons)
 
     def test_premise_only_fills_in_when_little_else_exists(self):
@@ -257,8 +263,8 @@ class TestSelection:
             comparisons=[seed],
         )
         pct, hours, counts = licensed_numbers(reasons)
-        assert pct == {81.0, 88.0}
-        assert counts == {45, 55, 10}
+        assert pct == {88.0}
+        assert counts == set()  # achievement counts are never licensed any more
         assert hours == set()
         assert licensed_terms(reasons) == {"stealth"}
 

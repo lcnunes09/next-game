@@ -718,8 +718,9 @@ class TestContinuePlaying:
 
         response = await client.get(f"/api/recommendations/continue-playing")
         item = response.json()[0]
-        assert "81% done" in item["reason_chips"]
         assert "88/100" in item["reason_chips"]
+        # Never an achievement chip — 81% of achievements is not "81% of the game".
+        assert not any("done" in chip or "achievement" in chip.lower() for chip in item["reason_chips"])
         assert len(item["reason_chips"]) <= 3
 
     # ── A stable batch: rotates on Refresh, not on coming back to the tab ─
@@ -781,6 +782,27 @@ class TestContinuePlaying:
         await client.get(f"/api/recommendations/continue-playing")
         assert db.query(RecommendationDelivered).filter(RecommendationDelivered.user_id == user.id).count() == 2
 
+    async def test_marking_a_game_played_drops_it_from_the_cached_batch(self, client: AsyncClient, db):
+        """"Finished it? Mark as played" on the card — the game must not come
+        back from the cache on the next visit."""
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Done With It")
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        fake = self._fake_redis()
+        with patch("api.recommendations._continue_playing_redis", return_value=fake):
+            first = (await client.get(f"/api/recommendations/continue-playing")).json()
+            assert [g["game_id"] for g in first] == [game.id]
+            patched = await client.patch(f"/api/library/game/{game.id}", json={"status": "played", "status_locked": True})
+            assert patched.status_code == 200
+            after = (await client.get(f"/api/recommendations/continue-playing")).json()
+
+        assert after == []
+
 
 class TestContinuePlayingExplanation:
     async def test_404_for_unknown_game(self, client: AsyncClient, db):
@@ -818,25 +840,44 @@ class TestContinuePlayingExplanation:
         assert mock_nudge.call_args.kwargs["playtime_minutes"] == 1200
         assert mock_nudge.call_args.kwargs["days_since_played"] == 90
         assert mock_nudge.call_args.kwargs["status"] == "playing"
-        assert mock_nudge.call_args.kwargs["has_dlc"] is False
+        assert "has_dlc" not in mock_nudge.call_args.kwargs
         completion = mock_nudge.call_args.kwargs["completion"]
         assert completion.kind == "achievements"
         assert completion.unlocked == 47
         assert completion.total == 51
 
-    async def test_passes_has_dlc_through(self, client: AsyncClient, db):
+    async def test_a_deep_tier_game_gets_no_achievement_reason_and_licenses_no_counts(self, client: AsyncClient, db):
+        """User: "focusing in achievement completion, and I don't want that
+        AT ALL" — 82% of achievements says nothing about the game."""
         from datetime import timedelta
 
         user = make_user(db)
-        game = make_game(db, steam_appid=100, name="Indiana Jones and the Great Circle", igdb_dlc_ids=[111])
+        game = make_game(db, steam_appid=100, name="Assassin's Creed Mirage", igdb_rating=78.0)
+        game.igdb_rating_count = 300
         ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
         ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        ug.achievement_count = 60
+        ug.achievement_unlocked = 49
         db.commit()
 
-        with patch("llm.ollama_client.generate_continue_playing_nudge", return_value="Get back to it!") as mock_nudge:
+        captured = {}
+
+        def _capture(**kwargs):
+            captured["reasons"] = kwargs.get("reasons")
+            return "Get back to it!"
+
+        with (
+            patch("llm.ollama_client.generate_continue_playing_nudge", side_effect=_capture),
+            patch("services.rag.retrieve_relevant_reviews", return_value=[]),
+        ):
             await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
 
-        assert mock_nudge.call_args.kwargs["has_dlc"] is True
+        from services.nudge_reasons import licensed_numbers
+
+        assert all(r.kind != "progress" for r in captured["reasons"])
+        assert all("achievement" not in r.text.lower() for r in captured["reasons"])
+        _, _, counts = licensed_numbers(captured["reasons"])
+        assert counts == set()
 
     async def test_passes_paused_status_through(self, client: AsyncClient, db):
         from datetime import timedelta

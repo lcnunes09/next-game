@@ -12,11 +12,13 @@ import { ContinuePlayingCard } from "@/components/ContinuePlayingCard"
 import { makeContinuePlayingItem, makeGame } from "../../fixtures/factories"
 
 const mockGetContinuePlayingExplanation = vi.fn()
+const mockUpdateUserGame = vi.fn()
 const mockUseViewportTracking = vi.fn()
 const mockLogRecommendationInteracted = vi.fn()
 
 vi.mock("@/lib/api", () => ({
   getContinuePlayingExplanation: (...args: unknown[]) => mockGetContinuePlayingExplanation(...args),
+  updateUserGame: (...args: unknown[]) => mockUpdateUserGame(...args),
 }))
 
 vi.mock("@/lib/tracking", () => ({
@@ -234,6 +236,27 @@ describe("ContinuePlayingCard", () => {
     render(<ContinuePlayingCard item={makeContinuePlayingItem({ delivered_id: null })} />)
     await user.click(screen.getByText(/Why pick this back up/i))
     expect(mockLogRecommendationInteracted).not.toHaveBeenCalled()
+  })
+
+  // ── "Finished it? Mark as played" ─────────────────────────────────────
+
+  it("marks the game as played (locked) and tells the lane it's finished", async () => {
+    mockUpdateUserGame.mockResolvedValue({})
+    const onFinished = vi.fn()
+    render(<ContinuePlayingCard item={makeContinuePlayingItem({ game_id: 42 })} onFinished={onFinished} />)
+    await user.click(screen.getByText("Finished it? Mark as played"))
+    await waitFor(() => expect(onFinished).toHaveBeenCalledWith(42))
+    expect(mockUpdateUserGame).toHaveBeenCalledWith(42, { status: "played", status_locked: true })
+  })
+
+  it("keeps the card when marking as played fails", async () => {
+    mockUpdateUserGame.mockRejectedValue(new Error("nope"))
+    const onFinished = vi.fn()
+    render(<ContinuePlayingCard item={makeContinuePlayingItem({ game_id: 42 })} onFinished={onFinished} />)
+    await user.click(screen.getByText("Finished it? Mark as played"))
+    await waitFor(() => expect(mockUpdateUserGame).toHaveBeenCalled())
+    expect(onFinished).not.toHaveBeenCalled()
+    expect(screen.getByText("Finished it? Mark as played")).toBeInTheDocument()
   })
 
   it("clicking Regenerate re-fetches with forceRefresh=true", async () => {

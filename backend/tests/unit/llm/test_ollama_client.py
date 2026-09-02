@@ -1405,7 +1405,7 @@ class TestGenerateContinuePlayingNudge:
     @pytest.mark.parametrize("tier,expected_fragment", [
         ("early", "light aside at the very end"),
         ("midway", "properly into it and stopped mid-run"),
-        ("deep", "well past the halfway mark"),
+        ("deep", "well into it when they put it down"),
         ("past_main_story", "more time than the typical main story takes"),
     ])
     def test_tone_line_matches_tier(self, tier, expected_fragment):
@@ -1414,18 +1414,28 @@ class TestGenerateContinuePlayingNudge:
         _, prompt = _nudge(_game_mock("Some Game"), reasons=[_reason()], completion=sig)
         assert expected_fragment in prompt
 
-    def test_edge_of_done_with_dlc_hedges_never_claims(self):
+    @pytest.mark.parametrize("tier", ["edge_of_done", "deep"])
+    def test_close_to_the_end_tone_carries_no_count_or_percentage(self, tier):
+        """User: "focusing in achievement completion, and I don't want that
+        AT ALL." How far along they were is tone, never a figure."""
         _, prompt = _nudge(_game_mock("Some Game"), reasons=[_reason()],
-                           completion=_completion(tier="edge_of_done", unlocked=47, total=51, percent=92, remaining=4), has_dlc=True)
-        assert "4 achievement(s) short of a full clear" in prompt
-        assert "DLC exists for this game" in prompt
-        assert 'might be" or "could be' in prompt
+                           completion=_completion(tier=tier, unlocked=47, total=51, percent=92, remaining=4))
+        assert "never as a percentage or an achievement count" in prompt
+        assert "92" not in prompt and "47" not in prompt and "51" not in prompt
+        assert "full clear" not in prompt.split("Rules:")[0]
+        assert "Never mention achievements, trophies, completion percentages" in prompt
 
-    def test_edge_of_done_without_dlc_forbids_speculation(self):
-        _, prompt = _nudge(_game_mock("Some Game"), reasons=[_reason()],
-                           completion=_completion(tier="edge_of_done", unlocked=47, total=51, percent=92, remaining=4), has_dlc=False)
-        assert "Do NOT speculate about why the rest are locked" in prompt
-        assert "DLC" not in prompt
+    def test_achievement_talk_is_dropped_whatever_the_numbers(self):
+        """Count-free framing ("just a few achievements left") slips past
+        Tier B — this drops it outright."""
+        game = _game_mock("ASTRO BOT")
+        reasons = [_reason(named_game="ASTRO's PLAYROOM", given_terms=frozenset({"platform"}),
+                           text="It shares Platform with ASTRO's PLAYROOM, one of your favorites.")]
+        nudge, _ = _nudge(game, reasons=reasons,
+                          completion=_completion(tier="deep", unlocked=48, total=55, percent=87, remaining=7),
+                          content="ASTRO BOT is a breeze to finish with only a few achievements left. It shares Platform with ASTRO's PLAYROOM, one of your favorites.")
+        assert "achievement" not in nudge.lower()
+        assert "ASTRO BOT" in nudge or "ASTRO's PLAYROOM" in nudge
 
     def test_paused_status_says_it_was_deliberate(self):
         _, prompt = _nudge(_game_mock("Some Game"), reasons=[_reason()], status="paused")
@@ -1439,11 +1449,14 @@ class TestGenerateContinuePlayingNudge:
 
     def test_licensed_numbers_survive(self):
         game = _game_mock("Indiana Jones and the Great Circle")
-        reasons = [_reason(kind="progress", priority=8, text="You're 81% of the way through, with 10 achievements left.",
-                           known_percentages=frozenset({81.0}), known_counts=frozenset({10}))]
+        reasons = [
+            _reason(kind="progress", priority=15, text="You've played about 12.0h of a ~16.0h main story — roughly 4h to go.",
+                    known_hours=frozenset({12.0, 16.0, 4.0})),
+            _reason(kind="quality", priority=20, text="It's a solid 88/100 on IGDB.", known_percentages=frozenset({88.0})),
+        ]
         nudge, _ = _nudge(game, reasons=reasons,
-                          content="You're 81% through Indiana Jones and the Great Circle with just 10 achievements left. Worth finishing it off!")
-        assert "81%" in nudge and "10 achievements" in nudge
+                          content="Indiana Jones and the Great Circle has roughly 4h of its main story left for you. It's a solid 88/100 on IGDB, so it's worth seeing through.")
+        assert "4h" in nudge and "88/100" in nudge
 
     def test_an_unlicensed_percentage_for_an_early_game_is_dropped(self):
         """The guilt-trip line: no reason licensed a percentage, so it goes."""

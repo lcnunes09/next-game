@@ -731,7 +731,11 @@ _NUDGE_TONE_LINES = {
         "end — never a shortfall, never a percentage."
     ),
     "midway": "They were properly into it and stopped mid-run.",
-    "deep": "They were well past the halfway mark when they put it down.",
+    # No counts, no percentages — user, verbatim: "the games are focusing
+    # in achievement completion, and I don't want that AT ALL." How far
+    # along they were is tone, never a stated figure.
+    "deep": "They were well into it when they put it down — you may say so, but never as a percentage or an achievement count.",
+    "edge_of_done": "They were close to the end when they put it down — you may say so, but never as a percentage or an achievement count.",
     "past_main_story": (
         "They have already put in more time than the typical main story takes, but never say "
         "they finished it — you do not know that."
@@ -739,28 +743,33 @@ _NUDGE_TONE_LINES = {
 }
 
 
-def _nudge_tone_line(completion, has_dlc: bool) -> str:
+def _nudge_tone_line(completion) -> str:
     if completion is None or completion.tier in (None, "complete"):
         return ""
-    if completion.tier == "edge_of_done":
-        line = (
-            f"They are {completion.remaining} achievement(s) short of a full clear — say plainly "
-            "how close they are."
-        )
-        if has_dlc:
-            # The one place the DLC data reaches the model at all — and even
-            # here it's a hedge, never a claim: no platform used in this
-            # codebase links a specific locked achievement to DLC.
-            line += (
-                ' DLC exists for this game — you MAY mention that as one *possible* reason '
-                'the last few are still locked (phrase it as "might be" or "could be," never '
-                "as a stated fact, since you don't know for sure). Don't speculate about any "
-                "other reason."
-            )
-        else:
-            line += " Do NOT speculate about why the rest are locked — you do not know, and guessing would be a fabrication."
-        return line
     return _NUDGE_TONE_LINES.get(completion.tier, "")
+
+
+# Belt and braces for the rule above: a sentence that talks about
+# achievements/trophies/a full clear is dropped whatever it says. Tier B
+# already drops any achievement COUNT (none is licensed any more), this
+# catches the count-free "just a few achievements left" framing too.
+_ACHIEVEMENT_TALK_PATTERN = re.compile(
+    r"\b(achievements?|trophies|trophy|full clear|100\s*%|completionist)\b", re.IGNORECASE
+)
+
+
+def _strip_achievement_talk(text: str) -> tuple[str, dict]:
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    kept = []
+    drop_reasons = []
+    for sentence in sentences:
+        if _ACHIEVEMENT_TALK_PATTERN.search(sentence):
+            drop_reasons.append("achievement_talk")
+            continue
+        kept.append(sentence)
+    result = " ".join(kept).strip()
+    stats = {"sentences_total": len(sentences), "sentences_dropped": len(drop_reasons), "drop_reasons": drop_reasons}
+    return (result if result else text), stats
 
 
 def _nudge_status_line(status: str) -> str:
@@ -800,7 +809,6 @@ def generate_continue_playing_nudge(
     named_games: list = None,      # Game objects for any reason.named_game — Tier A only
     completion=None,               # Optional[services.completion.CompletionSignal]
     status: str = "playing",
-    has_dlc: bool = False,
     taste_description: str = None, # Tier A2 ONLY — deliberately never placed in the prompt
 ) -> str:
     """A short nudge to resume a game the player started and has quietly
@@ -864,7 +872,7 @@ def generate_continue_playing_nudge(
     if tags:
         game_info.append(f"Player tags: {', '.join(tags)}")
     facts = [f"They've played {hours}h total, last played {staleness} ago.", _nudge_status_line(status)]
-    tone_line = _nudge_tone_line(completion, has_dlc)
+    tone_line = _nudge_tone_line(completion)
     if tone_line:
         facts.append(tone_line)
 
@@ -880,6 +888,7 @@ Rules:
 - Every number you write must appear verbatim in the numbered reasons or the "They've played" line. Do not compute, round, or estimate new ones, and never state a percentage that is not in the list.
 - The only other game you may name is one named inside a numbered reason, and only for the shared traits stated there. You have not been given its hours, rating, or completion — never mention them or compare time spent.
 - Do not describe {game_name} with any trait word (story-rich, open-world, roguelike, relaxing, challenging, innovative, ...) unless that word appears in the numbered reasons or in Genres/Themes/Player tags above.
+- Never mention achievements, trophies, completion percentages or a "full clear". The case for coming back is the game itself and what's left of its story — not a checklist.
 - A quoted reviewer line is another Steam player's words about {game_name} only — quote or paraphrase it, never say the player wrote it.
 {warning_rule}- Do not guess why the game was set aside, what they are "missing out on", or how they feel. No filler openers ("You might want to...", "It looks like...").
 - Maximum 3 sentences."""
@@ -906,16 +915,20 @@ Rules:
 
         after_tier_a, stats_a = _strip_cross_attributed_sentences(raw, game_name, named_games, game_overlap_terms)
         after_tier_a2, stats_a2 = _strip_taste_only_trait_claims(after_tier_a, taste_description, given_terms)
+        after_tier_a3, stats_a3 = _strip_achievement_talk(after_tier_a2)
         known_percentages, known_hours, known_counts = licensed_numbers(reasons)
         known_hours = set(known_hours) | {hours, round(hours)}
         # Deliberately absent: any comparison game's hours — a reason never
         # carries them, so a sentence inventing one is a Tier-B drop.
         after_tier_b, stats_b = _check_numeric_claims(
-            after_tier_a2, known_percentages=set(known_percentages), known_hours=known_hours, known_counts=set(known_counts),
+            after_tier_a3, known_percentages=set(known_percentages), known_hours=known_hours, known_counts=set(known_counts),
         )
 
         raw_sentences = len(re.split(r"(?<=[.!?])\s+", raw)) if raw else 0
-        dropped = stats_a["sentences_dropped"] + stats_a2["sentences_dropped"] + stats_b["sentences_dropped"]
+        dropped = (
+            stats_a["sentences_dropped"] + stats_a2["sentences_dropped"]
+            + stats_a3["sentences_dropped"] + stats_b["sentences_dropped"]
+        )
         fallback_reason = None
         if raw_sentences and dropped >= raw_sentences:
             # The guards hand back the RAW text when every sentence is
@@ -937,7 +950,7 @@ Rules:
             logger.info(
                 "[llm] continue_playing_nudge_grounding game=%r dropped=%d reasons=%s fallback=%s",
                 game_name, dropped,
-                stats_a["drop_reasons"] + stats_a2["drop_reasons"] + stats_b["drop_reasons"],
+                stats_a["drop_reasons"] + stats_a2["drop_reasons"] + stats_a3["drop_reasons"] + stats_b["drop_reasons"],
                 fallback_reason,
             )
         return fallback if fallback_reason in ("all_dropped", "game_not_named", "too_short") else after_tier_b

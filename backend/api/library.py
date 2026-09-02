@@ -157,6 +157,13 @@ def update_user_game(
     db.commit()
     db.refresh(ug)
 
+    # The Continue Playing lane serves a cached batch; a status/favorite/
+    # rating change here can change what belongs in it (a game just marked
+    # "played" must not come back from the cache on the next visit).
+    from api.recommendations import invalidate_continue_playing_batch
+
+    invalidate_continue_playing_batch(user.id)
+
     # A status/rating/hidden/favorite edit here can shift the stats the
     # header shows (status breakdown, achievement counts, etc.) — without
     # this, the 5-minute Redis cache kept serving whatever was there before
