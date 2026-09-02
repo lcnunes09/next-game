@@ -121,7 +121,9 @@ _GAME_DETAIL_FIELDS = """
   first_release_date,
   category,
   age_ratings.rating,
-  version_parent
+  version_parent,
+  dlcs,
+  expansions
 """
 
 
@@ -251,6 +253,11 @@ def parse_igdb_data(igdb_data: dict) -> dict:
         "category": igdb_data.get("category"),
         "age_ratings": age_ratings if age_ratings else None,
         "igdb_version_parent": igdb_data.get("version_parent"),
+        # dlcs/expansions are two separate IGDB relation fields for the same
+        # underlying "content that extends this game" concept — combined
+        # into one column since nothing in this app needs to distinguish
+        # them, only "does DLC-shaped content exist at all".
+        "igdb_dlc_ids": (igdb_data.get("dlcs") or []) + (igdb_data.get("expansions") or []) or None,
     }
 
 

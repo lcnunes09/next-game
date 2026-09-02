@@ -355,14 +355,26 @@ class TestParseIGDBData:
 
     def test_handles_age_ratings_as_integers(self):
         from api.igdb import parse_igdb_data
-        
+
         igdb_data = {
             "id": 1234,
             "age_ratings": [3, 6, 8],  # Raw integers instead of objects
         }
-        
+
         parsed = parse_igdb_data(igdb_data)
         assert parsed["age_ratings"] == [3, 6, 8]
+
+    def test_dlcs_and_expansions_combine_into_igdb_dlc_ids(self):
+        from api.igdb import parse_igdb_data
+
+        parsed = parse_igdb_data({"id": 1234, "dlcs": [10, 20], "expansions": [30]})
+        assert parsed["igdb_dlc_ids"] == [10, 20, 30]
+
+    def test_no_dlcs_or_expansions_leaves_igdb_dlc_ids_none(self):
+        from api.igdb import parse_igdb_data
+
+        parsed = parse_igdb_data({"id": 1234})
+        assert parsed["igdb_dlc_ids"] is None
 
 
 @pytest.mark.asyncio

@@ -93,6 +93,13 @@ class Game(Base):
     # sequel ("God of War" is never a version_parent of "God of War Ragnarök").
     # Used to keep an owned game's other editions out of discover.
     igdb_version_parent = Column(Integer, nullable=True)
+    # IGDB ids of this game's own DLC/expansion entries (IGDB's `dlcs` +
+    # `expansions` fields) — a different question from igdb_version_parent
+    # above (alternate editions of the same release, not add-on content).
+    # Whether the user owns any of them is a separate, unanswered question
+    # — this only answers "does DLC exist for this game at all", used to
+    # soften a completion-based nudge into an honest hedge, never a claim.
+    igdb_dlc_ids = Column(ARRAY(Integer), nullable=True)
 
     # HowLongToBeat
     hltb_main = Column(Float)

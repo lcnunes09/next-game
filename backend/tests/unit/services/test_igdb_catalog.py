@@ -108,6 +108,26 @@ class TestParseCatalogGame:
         out = _parse_catalog_game(igdb)
         assert out.get("igdb_artwork_url") is None
 
+    def test_dlcs_and_expansions_are_combined_into_one_field(self):
+        igdb = {"id": 304, "name": "Has DLC", "dlcs": [111, 222], "expansions": [333]}
+        out = _parse_catalog_game(igdb)
+        assert out["igdb_dlc_ids"] == [111, 222, 333]
+
+    def test_only_dlcs_present(self):
+        igdb = {"id": 305, "name": "DLC Only", "dlcs": [111]}
+        out = _parse_catalog_game(igdb)
+        assert out["igdb_dlc_ids"] == [111]
+
+    def test_only_expansions_present(self):
+        igdb = {"id": 306, "name": "Expansion Only", "expansions": [333]}
+        out = _parse_catalog_game(igdb)
+        assert out["igdb_dlc_ids"] == [333]
+
+    def test_no_dlcs_or_expansions_is_none(self):
+        igdb = {"id": 307, "name": "No DLC"}
+        out = _parse_catalog_game(igdb)
+        assert out.get("igdb_dlc_ids") is None
+
 
 class TestUpsertCatalogGame:
     def test_insert_new_by_igdb_id(self, db):
@@ -132,6 +152,52 @@ class TestUpsertCatalogGame:
         assert game.steam_appid is None
         assert game.name == "Catalog Only"
         assert game.igdb_enriched_at is not None
+
+    def test_insert_new_persists_igdb_dlc_ids(self, db):
+        parsed = {
+            "igdb_id": 99998,
+            "name": "Has DLC",
+            "steam_appid": None,
+            "genres": ["RPG"],
+            "themes": [],
+            "game_modes": [],
+            "player_perspectives": [],
+            "developer": None,
+            "publisher": None,
+            "release_year": 2022,
+            "igdb_rating": None,
+            "igdb_rating_count": None,
+            "igdb_aggregated_rating": None,
+            "igdb_dlc_ids": [111, 222],
+        }
+        game = _upsert_catalog_game(db, parsed)
+        assert game.igdb_dlc_ids == [111, 222]
+
+    def test_update_existing_sets_igdb_dlc_ids(self, db):
+        from models import Game
+        existing = Game(steam_appid=None, igdb_id=77776, name="Old Name", igdb_dlc_ids=None)
+        db.add(existing)
+        db.commit()
+        db.refresh(existing)
+
+        parsed = {
+            "igdb_id": 77776,
+            "name": "Old Name",
+            "steam_appid": None,
+            "genres": ["RPG"],
+            "themes": [],
+            "game_modes": [],
+            "player_perspectives": [],
+            "developer": None,
+            "publisher": None,
+            "release_year": 2022,
+            "igdb_rating": None,
+            "igdb_rating_count": None,
+            "igdb_aggregated_rating": None,
+            "igdb_dlc_ids": [333],
+        }
+        game = _upsert_catalog_game(db, parsed)
+        assert game.igdb_dlc_ids == [333]
 
     def test_insert_new_with_steam_appid(self, db):
         parsed = {
@@ -253,6 +319,14 @@ class TestFetchCatalogBatch:
             await fetch_catalog_batch(0, 50)
             query = mock_query.call_args[0][1]
             assert "rating_count >= 10" in query
+
+    async def test_query_requests_dlcs_and_expansions(self):
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = []
+            await fetch_catalog_batch(0, 50)
+            query = mock_query.call_args[0][1]
+            assert "dlcs" in query
+            assert "expansions" in query
 
 
 @pytest.mark.asyncio
