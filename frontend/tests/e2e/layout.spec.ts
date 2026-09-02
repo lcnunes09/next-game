@@ -151,9 +151,13 @@ test.describe("Layout contract", () => {
     await setup(page)
     await page.goto("/recommendations")
     const cards = page.getByTestId("recommendation-card")
-    await cards.first().waitFor({ timeout: 15_000 })
+    await cards.nth(1).waitFor({ timeout: 15_000 })
     const count = await cards.count()
     expect(count, "expected at least 2 mocked recommendations").toBeGreaterThanOrEqual(2)
+    // Cards animate in (framer-motion, staggered by index) — let that settle
+    // before reading positions, or a slow run can catch the second card
+    // mid-transition and read a false vertical offset.
+    await page.waitForTimeout(500)
     const [first, second] = await Promise.all([cards.nth(0).boundingBox(), cards.nth(1).boundingBox()])
     expect(first).not.toBeNull()
     expect(second).not.toBeNull()
