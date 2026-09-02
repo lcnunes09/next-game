@@ -114,6 +114,20 @@ _HOURS_CLAIM_PATTERN = re.compile(r"\b(\d{1,4}(?:\.\d+)?)\s*\+?\s*h(?:(?:ou)?rs?
 # percentage (rounding), an achievement count is a specific whole number
 # with one correct value.
 _ACHIEVEMENT_COUNT_CLAIM_PATTERN = re.compile(r"\b(\d{1,4})\s*achievements?\b", re.IGNORECASE)
+# Confirmed live AGAIN, a second variant of the same mistake the pattern
+# above was built for: re-verifying Indiana Jones and the Great Circle
+# with the real remaining count (10) given, the model wrote "you've
+# unlocked 81% of [...] achievements, leaving just 14 more!" — the word
+# "achievement(s)" appears in the sentence, just not immediately next to
+# the fabricated number this time ("14 more", not "14 achievements"), so
+# the pattern above never checked it either. Any bare "N more/left/
+# remaining/away/short" in a sentence that mentions achievements at all
+# is a claimed achievement count in the same way, gated on the word
+# actually being present so this doesn't fire on an unrelated "N more"
+# (e.g. hours) elsewhere in the same file's other prompts.
+_ACHIEVEMENT_REMAINING_CLAIM_PATTERN = re.compile(
+    r"\b(\d{1,4})\s*(?:more|left|remaining|away|short|to go)\b", re.IGNORECASE
+)
 # Was RATING_CLAIM_TOLERANCE — renamed because the checked pattern was
 # never really "ratings", it's "every 0-100-scale figure this prompt
 # actually stated" (the regex already matches bare "84%" as much as
@@ -300,6 +314,14 @@ def _sentence_has_unverified_number(
         # Exact match, no tolerance band — see the pattern's own comment.
         if claimed not in known_counts:
             return True
+    # "achievement(s)" appearing anywhere in the sentence, not just
+    # adjacent to the number — see _ACHIEVEMENT_REMAINING_CLAIM_PATTERN's
+    # own comment for the confirmed live "14 more" case this covers.
+    if re.search(r"achievements?", sentence, re.IGNORECASE):
+        for match in _ACHIEVEMENT_REMAINING_CLAIM_PATTERN.finditer(sentence):
+            claimed = int(match.group(1))
+            if claimed not in known_counts:
+                return True
     return False
 
 
