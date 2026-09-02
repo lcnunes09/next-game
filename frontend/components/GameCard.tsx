@@ -129,7 +129,7 @@ export function GameCard({
         ) : (
           <div className="absolute inset-0 bg-linear-to-br from-purple-900/30 via-bg-elevated to-bg-elevated flex flex-col items-center justify-center gap-1">
             <span className="text-3xl opacity-40">🎮</span>
-            <span className="text-[10px] text-text-muted opacity-60 px-2 text-center line-clamp-2">{game.name}</span>
+            <span className="text-2xs text-text-muted opacity-60 px-2 text-center line-clamp-2">{game.name}</span>
           </div>
         )}
 
@@ -139,7 +139,7 @@ export function GameCard({
         {in_library && (
           <div
             title="Already in your library"
-            className="absolute top-2 left-2 flex items-center gap-1 rounded-full bg-emerald-500/90 px-2 py-0.5 text-xs font-medium text-white backdrop-blur-sm"
+            className="absolute top-2 left-2 flex items-center gap-1 rounded-full bg-green-500/90 px-2 py-0.5 text-xs font-medium text-white backdrop-blur-sm"
           >
             <Check className="h-3 w-3" aria-hidden="true" />
             In library
@@ -148,8 +148,8 @@ export function GameCard({
 
         {/* Personal rating — top-right */}
         {personal_rating && (
-          <div className="absolute top-2 right-2 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-xs text-yellow-400 backdrop-blur-sm">
-            <Star className="h-3 w-3 fill-yellow-400" />
+          <div className="absolute top-2 right-2 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-xs text-warning-400 backdrop-blur-sm">
+            <Star className="h-3 w-3 fill-warning-400" />
             {personal_rating}/10
           </div>
         )}
@@ -180,11 +180,11 @@ export function GameCard({
                   className={cn(
                     "flex items-center justify-center rounded-full p-1.5 backdrop-blur-sm transition-all duration-200",
                     feedback_type === "dislike"
-                      ? "bg-red-500/20 border border-red-500/40 opacity-100"
+                      ? "bg-danger-500/20 border border-danger-500/40 opacity-100"
                       : "bg-black/50 border border-white/10 opacity-0 group-hover:opacity-100"
                   )}
                 >
-                  <ThumbsDown className={cn("h-3.5 w-3.5", feedback_type === "dislike" ? "fill-red-400 text-red-400" : "text-white/70")} />
+                  <ThumbsDown className={cn("h-3.5 w-3.5", feedback_type === "dislike" ? "fill-danger-400 text-danger-400" : "text-white/70")} />
                 </button>
               </>
             )}
@@ -195,11 +195,11 @@ export function GameCard({
                 className={cn(
                   "flex items-center justify-center rounded-full p-1.5 backdrop-blur-sm transition-all duration-200",
                   is_favorite
-                    ? "bg-yellow-500/20 border border-yellow-500/40 opacity-100"
+                    ? "bg-warning-500/20 border border-warning-500/40 opacity-100"
                     : "bg-black/50 border border-white/10 opacity-0 group-hover:opacity-100"
                 )}
               >
-                <Star className={cn("h-3.5 w-3.5", is_favorite ? "fill-yellow-400 text-yellow-400" : "text-white/70")} />
+                <Star className={cn("h-3.5 w-3.5", is_favorite ? "fill-warning-400 text-warning-400" : "text-white/70")} />
               </button>
             )}
             {onWishlistToggle && (
@@ -209,11 +209,11 @@ export function GameCard({
                 className={cn(
                   "flex items-center justify-center rounded-full p-1.5 backdrop-blur-sm transition-all duration-200",
                   is_wishlisted
-                    ? "bg-pink-500/20 border border-pink-500/40 opacity-100"
+                    ? "bg-wishlist-500/20 border border-wishlist-500/40 opacity-100"
                     : "bg-black/50 border border-white/10 opacity-0 group-hover:opacity-100"
                 )}
               >
-                <Heart className={cn("h-3.5 w-3.5", is_wishlisted ? "fill-pink-400 text-pink-400" : "text-white/70")} />
+                <Heart className={cn("h-3.5 w-3.5", is_wishlisted ? "fill-wishlist-400 text-wishlist-400" : "text-white/70")} />
               </button>
             )}
           </div>
@@ -232,7 +232,7 @@ export function GameCard({
                   key={platform}
                   title={`In your ${config.label} library`}
                   className={cn(
-                    "rounded border px-1.5 py-0.5 text-[10px] font-medium backdrop-blur-sm",
+                    "rounded border px-1.5 py-0.5 text-2xs font-medium backdrop-blur-sm",
                     config.badgeClass
                   )}
                 >
@@ -296,12 +296,12 @@ export function GameCard({
 
           {achievement_count > 0 ? (
             <span className="flex items-center gap-1 ml-auto">
-              <Trophy className="h-3 w-3 text-yellow-500/60" />
+              <Trophy className="h-3 w-3 text-warning-500/60" />
               {achievementPct}%
             </span>
           ) : igdbRating ? (
             <span className="flex items-center gap-1 ml-auto" title={igdbRating.isCritic ? "IGDB Critic Rating" : "IGDB Rating"}>
-              <Star className="h-3 w-3 text-yellow-500/60" />
+              <Star className="h-3 w-3 text-warning-500/60" />
               {Math.round(igdbRating.value)}/100
             </span>
           ) : null}

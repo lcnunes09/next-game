@@ -159,14 +159,14 @@ export function UnmatchedIgdbModal({ open, onOpenChange, onMatched }: Props) {
                     variant="ghost"
                     aria-label={`Not a real game — stop asking about "${game.name}"`}
                     title="Not a real game — stop asking about this one"
-                    className="h-7 shrink-0 px-2 text-text-muted hover:text-red-300"
+                    className="h-7 shrink-0 px-2 text-text-muted hover:text-danger-300"
                     onClick={() => handleIgnore(game)}
                     disabled={submitting === game.id || ignoring === game.id}
                   >
                     {ignoring === game.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <EyeOff className="h-3.5 w-3.5" />}
                   </Button>
                 </div>
-                {errors[game.id] && <p className="mt-1 text-xs text-red-400">{errors[game.id]}</p>}
+                {errors[game.id] && <p className="mt-1 text-xs text-danger-400">{errors[game.id]}</p>}
               </div>
             </div>
           ))}

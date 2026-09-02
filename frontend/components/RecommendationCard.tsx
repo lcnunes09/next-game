@@ -154,7 +154,7 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
                   <span
                     key={platform}
                     title={`In your ${config.label} library`}
-                    className={cn("rounded-md border px-1.5 py-0.5 text-[10px] font-medium", config.badgeClass)}
+                    className={cn("rounded-md border px-1.5 py-0.5 text-2xs font-medium", config.badgeClass)}
                   >
                     {config.short}
                   </span>
@@ -165,7 +165,7 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
                 <span
                   key={config.value}
                   title={`Also included with ${config.label}`}
-                  className={cn("rounded-md border px-1.5 py-0.5 text-[10px] font-medium", config.badgeClass)}
+                  className={cn("rounded-md border px-1.5 py-0.5 text-2xs font-medium", config.badgeClass)}
                 >
                   {config.short}
                 </span>
@@ -174,11 +174,11 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
               {rec.diversity_badge && (
                 <div
                   className={cn(
-                    "flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium",
-                    rec.diversity_badge === "Familiar" && "bg-blue-500/80 text-white",
+                    "flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs font-medium",
+                    rec.diversity_badge === "Familiar" && "bg-info-500/80 text-white",
                     rec.diversity_badge === "New territory" && "bg-purple-500/80 text-white",
-                    rec.diversity_badge === "Hidden gem" && "bg-amber-500/80 text-white",
-                    rec.diversity_badge === "Insufficient data" && "bg-gray-500/80 text-white"
+                    rec.diversity_badge === "Hidden gem" && "bg-warning-500/80 text-white",
+                    rec.diversity_badge === "Insufficient data" && "bg-bg-elevated/90 text-text-secondary"
                   )}
                   title={
                     rec.diversity_badge === "Insufficient data"
@@ -240,7 +240,7 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
                 time into.
               </p>
               {(rec.using_learned_ranker === false || rec.using_learned_ranker === null) && (
-                <p className="mt-2 text-amber-400/90 text-[10px] border-t border-bg-border pt-1.5">
+                <p className="mt-2 text-warning-400/90 text-2xs border-t border-bg-border pt-1.5">
                   <strong>Note:</strong> Using content-based ranking. The learned ranker will be available once you&apos;ve played more games and provided feedback.
                 </p>
               )}
@@ -248,7 +248,7 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
             <Progress value={matchPct} color="purple" className="flex-1 max-w-[80px]" aria-label={`Taste fit: ${matchPct}%`} />
             <span className="font-medium text-purple-300">{matchPct}%</span>
             {(rec.using_learned_ranker === false || rec.using_learned_ranker === null) && (
-              <span className="ml-1 text-[9px] uppercase tracking-wider text-amber-400/70 font-medium" title="Using content-based fallback">
+              <span className="ml-1 text-2xs uppercase tracking-wider text-warning-400/70 font-medium" title="Using content-based fallback">
                 Basic
               </span>
             )}
@@ -260,11 +260,11 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
               Taste fit made the two read as conflicting rather than
               complementary. */}
           {rec.strength_score !== null && rec.strength_score !== undefined && (
-            <div className="flex items-center gap-1 text-[11px] text-text-muted">
-              <Star className="h-3 w-3 text-amber-400/70 shrink-0" />
+            <div className="flex items-center gap-1 text-2xs text-text-muted">
+              <Star className="h-3 w-3 text-warning-400/70 shrink-0" />
               <span>Strength {Math.round(rec.strength_score)}%</span>
               <InfoTooltip ariaLabel="About strength score">
-                <p className="font-medium text-amber-400 mb-1">Strength Score</p>
+                <p className="font-medium text-warning-400 mb-1">Strength Score</p>
                 <p className="italic text-text-muted mb-2">&quot;How good is this game generally?&quot;</p>
                 <p className="mb-2">
                   An <strong>uncalibrated</strong> quality estimate — rating, review sentiment, how well its length
@@ -273,15 +273,15 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
                 </p>
                 {rec.strength_factors && Object.keys(rec.strength_factors).length > 0 && (
                   <>
-                    <p className="text-[10px] text-text-muted mb-1">Contributing factors:</p>
-                    <ul className="text-[10px] space-y-0.5">
+                    <p className="text-2xs text-text-muted mb-1">Contributing factors:</p>
+                    <ul className="text-2xs space-y-0.5">
                       {Object.entries(rec.strength_factors).map(([factor, value]) => (
                         <li key={factor} className="flex justify-between gap-2">
                           <span className="text-text-muted">{factor}:</span>
                           <span className={cn(
                             "font-medium",
                             value.startsWith("+") && "text-green-400",
-                            value.startsWith("-") && "text-red-400",
+                            value.startsWith("-") && "text-danger-400",
                             !value.startsWith("+") && !value.startsWith("-") && "text-text-primary"
                           )}>{value}</span>
                         </li>
@@ -297,28 +297,28 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
           <div className="flex items-center gap-3 text-xs flex-wrap">
             {game?.hltb_main ? (
               <span className="flex items-center gap-1 text-text-muted" title="Main story (HowLongToBeat)">
-                <BookOpen className="h-3 w-3 text-blue-400/80" />
-                <span className="text-text-muted text-[10px] uppercase tracking-wide">Story</span>
+                <BookOpen className="h-3 w-3 text-info-400/80" />
+                <span className="text-text-muted text-2xs uppercase tracking-wide">Story</span>
                 <span>{formatHltb(game.hltb_main)}</span>
               </span>
             ) : null}
             {game?.hltb_extra ? (
               <span className="flex items-center gap-1 text-text-muted" title="Main + extras (HowLongToBeat)">
                 <Map className="h-3 w-3 text-teal-400/80" />
-                <span className="text-text-muted text-[10px] uppercase tracking-wide">Extra</span>
+                <span className="text-text-muted text-2xs uppercase tracking-wide">Extra</span>
                 <span>{formatHltb(game.hltb_extra)}</span>
               </span>
             ) : null}
             {game?.hltb_completionist ? (
               <span className="flex items-center gap-1 text-text-muted" title="100% / completionist (HowLongToBeat)">
-                <Trophy className="h-3 w-3 text-amber-400/80" />
-                <span className="text-text-muted text-[10px] uppercase tracking-wide">100%</span>
+                <Trophy className="h-3 w-3 text-warning-400/80" />
+                <span className="text-text-muted text-2xs uppercase tracking-wide">100%</span>
                 <span>{formatHltb(game.hltb_completionist)}</span>
               </span>
             ) : null}
             {igdbRating ? (
               <span className="flex items-center gap-1 text-text-muted ml-auto">
-                <Star className="h-3 w-3 text-yellow-500/70" />
+                <Star className="h-3 w-3 text-warning-500/70" />
                 <span>{Math.round(igdbRating.value)}</span>
                 <InfoTooltip ariaLabel={igdbRating.isCritic ? "About IGDB critic score" : "About IGDB community score"}>
                   <p className="font-medium text-text-primary mb-1">
@@ -363,8 +363,8 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
             className={cn(
               "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all",
               disliked
-                ? "bg-red-500 text-white"
-                : "bg-bg-elevated border border-bg-border text-text-secondary hover:border-red-500/50 hover:text-red-400"
+                ? "bg-danger-500 text-white"
+                : "bg-bg-elevated border border-bg-border text-text-secondary hover:border-danger-500/50 hover:text-danger-400"
             )}
             title="Dislike this recommendation"
           >
@@ -379,8 +379,8 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
               className={cn(
                 "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all",
                 wishlisted
-                  ? "bg-pink-500 text-white shadow-pink-glow"
-                  : "bg-bg-elevated border border-bg-border text-text-secondary hover:border-pink-500/50 hover:text-pink-400"
+                  ? "bg-wishlist-500 text-white shadow-wishlist-glow"
+                  : "bg-bg-elevated border border-bg-border text-text-secondary hover:border-wishlist-500/50 hover:text-wishlist-400"
               )}
               title="Add to wishlist"
             >
@@ -411,7 +411,7 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
                   toast.error("Failed to dismiss recommendation")
                 }
               }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all bg-bg-elevated border border-bg-border text-text-secondary hover:border-red-500/50 hover:text-red-400"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all bg-bg-elevated border border-bg-border text-text-secondary hover:border-danger-500/50 hover:text-danger-400"
               title="Dismiss this recommendation"
             >
               <X className="h-3.5 w-3.5" />

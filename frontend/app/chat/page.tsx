@@ -235,7 +235,7 @@ export default function ChatPage() {
             </button>
             {offline && (
               <div title="Chats saved locally — DB unreachable">
-                <CloudOff className="h-4 w-4 text-amber-400 shrink-0" />
+                <CloudOff className="h-4 w-4 text-warning-400 shrink-0" />
               </div>
             )}
           </div>
@@ -265,13 +265,13 @@ export default function ChatPage() {
                   <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                     <button
                       onClick={() => deleteChat(cs.id)}
-                      className="text-[10px] text-red-400 hover:text-red-300 font-medium"
+                      className="text-2xs text-danger-400 hover:text-danger-300 font-medium"
                     >
                       Delete
                     </button>
                     <button
                       onClick={() => setDeleteConfirmId(null)}
-                      className="text-[10px] text-text-muted hover:text-text-secondary"
+                      className="text-2xs text-text-muted hover:text-text-secondary"
                     >
                       Cancel
                     </button>
@@ -279,7 +279,7 @@ export default function ChatPage() {
                 ) : (
                   <button
                     onClick={(e) => { e.stopPropagation(); setDeleteConfirmId(cs.id) }}
-                    className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-red-400 transition-all"
+                    className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger-400 transition-all"
                     title="Delete chat"
                   >
                     <Trash2 className="h-3 w-3" />
@@ -307,7 +307,7 @@ export default function ChatPage() {
           <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
             {activeMessages.length === 0 && !loading && (
               <div className="flex flex-col items-center justify-center h-full text-center gap-6">
-                <div className="h-16 w-16 rounded-2xl bg-purple-600/15 border border-purple-600/25 flex items-center justify-center">
+                <div className="h-16 w-16 rounded-xl bg-purple-600/15 border border-purple-600/25 flex items-center justify-center">
                   <Sparkles className="h-8 w-8 text-purple-400" />
                 </div>
                 <div>

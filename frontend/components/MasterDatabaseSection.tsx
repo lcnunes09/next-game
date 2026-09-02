@@ -193,8 +193,8 @@ export function MasterDatabaseSection() {
                   {isRunning && (
                     <>
                       <span className="relative flex h-2.5 w-2.5 shrink-0">
-                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75" />
-                        <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-blue-500" />
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-info-400 opacity-75" />
+                        <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-info-500" />
                       </span>
                       <span className="text-text-primary font-medium">
                         Ingesting batch {status.progress?.current_batch}/{status.progress?.total_batches}
@@ -214,7 +214,7 @@ export function MasterDatabaseSection() {
                   )}
                   {isFailed && (
                     <>
-                      <XCircle className="h-4 w-4 text-red-400" />
+                      <XCircle className="h-4 w-4 text-danger-400" />
                       <span className="text-text-primary">
                         Last ingestion failed. Click Resume to retry from the last completed batch.
                       </span>
@@ -222,7 +222,7 @@ export function MasterDatabaseSection() {
                   )}
                   {isIdle && status.total_games === 0 && (
                     <>
-                      <AlertTriangle className="h-4 w-4 text-amber-400" />
+                      <AlertTriangle className="h-4 w-4 text-warning-400" />
                       <span className="text-text-primary">
                         Master database is empty. Click Start to begin importing curated games from IGDB (takes ~3-4 minutes).
                       </span>
@@ -230,7 +230,7 @@ export function MasterDatabaseSection() {
                   )}
                   {isIdle && status.total_games > 0 && status.total_games < 5000 && (
                     <>
-                      <AlertTriangle className="h-4 w-4 text-amber-400" />
+                      <AlertTriangle className="h-4 w-4 text-warning-400" />
                       <span className="text-text-primary">
                         Ingestion incomplete ({status.total_games.toLocaleString()} games so far). Click Resume to continue.
                       </span>
@@ -258,7 +258,7 @@ export function MasterDatabaseSection() {
                       aria-label="Master database ingestion progress"
                     >
                       <div
-                        className="relative h-full bg-blue-500 transition-all duration-500 ease-out"
+                        className="relative h-full bg-info-500 transition-all duration-500 ease-out"
                         style={{ width: `${Math.max(percentage, 2)}%` }}
                       >
                         {/* Keeps moving between polls, so a slow batch never looks stalled */}
@@ -266,7 +266,7 @@ export function MasterDatabaseSection() {
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted">
-                      <span className="font-medium text-blue-300 tabular-nums">
+                      <span className="font-medium text-info-300 tabular-nums">
                         {percentage.toFixed(1)}%
                       </span>
                       <span className="tabular-nums">{formatDuration(elapsedMs)} elapsed</span>
@@ -280,7 +280,7 @@ export function MasterDatabaseSection() {
 
                 {/* Error message */}
                 {error && (
-                  <div className="flex items-center gap-2 text-sm text-red-400">
+                  <div className="flex items-center gap-2 text-sm text-danger-400">
                     <XCircle className="h-4 w-4" />
                     {error}
                   </div>
@@ -320,11 +320,11 @@ export function MasterDatabaseSection() {
       </section>
 
       {/* Info panel */}
-      <section className="rounded-lg border border-blue-600/20 bg-blue-600/5 px-4 py-3">
+      <section className="rounded-lg border border-info-600/20 bg-info-600/5 px-4 py-3">
         <div className="flex items-start gap-3">
-          <Database className="h-4 w-4 text-blue-400 mt-0.5 shrink-0" />
-          <div className="space-y-1 text-xs text-blue-200/80">
-            <p className="font-medium text-blue-300">About the Master Database</p>
+          <Database className="h-4 w-4 text-info-400 mt-0.5 shrink-0" />
+          <div className="space-y-1 text-xs text-info-200/80">
+            <p className="font-medium text-info-300">About the Master Database</p>
             <ul className="space-y-0.5 list-disc list-inside">
               <li>Up to ~10,000 curated games from all platforms (Steam, PlayStation, Xbox, Nintendo, PC)</li>
               <li>Quality filters: rating ≥60, rating_count ≥10, must have cover image</li>

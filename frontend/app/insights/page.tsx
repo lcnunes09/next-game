@@ -40,7 +40,7 @@ export default function InsightsPage() {
         <div className="mb-8">
           <div className="flex items-center gap-3 mb-2">
             <Lightbulb className="h-8 w-8 text-purple-500" />
-            {/* `font-heading` / `text-gradient` were never defined — this title
+            {/* the previous heading utilities were never defined — this title
                 rendered as unstyled Inter. Same recipe as every other page. */}
             <h1 className="font-orbitron text-2xl font-bold text-text-primary">
               <span className="gaming-gradient">Insights</span>

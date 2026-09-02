@@ -100,11 +100,11 @@ export function FilterBar({ filters, onChange, totalCount, visibleStatuses, avai
             className={cn(
               "flex items-center gap-1 rounded-md px-3 py-1 text-sm transition-all duration-200",
               filters.favorites_only
-                ? "bg-yellow-500/15 text-yellow-300 border border-yellow-500/25"
+                ? "bg-warning-500/15 text-warning-300 border border-warning-500/25"
                 : "text-text-muted hover:text-text-secondary"
             )}
           >
-            <Star className={cn("h-3 w-3", filters.favorites_only && "fill-yellow-300")} />
+            <Star className={cn("h-3 w-3", filters.favorites_only && "fill-warning-300")} />
             Favorites
           </button>
 

@@ -173,7 +173,7 @@ export function NavBar({ session }: NavBarProps) {
                 type="button"
                 tabIndex={open ? 0 : -1}
                 onClick={handleSignOut}
-                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-text-muted hover:text-red-400 hover:bg-red-600/10 transition-colors"
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-text-muted hover:text-danger-400 hover:bg-danger-600/10 transition-colors"
               >
                 <LogOut className="h-4 w-4" />
                 Sign out

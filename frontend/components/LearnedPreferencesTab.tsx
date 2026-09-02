@@ -50,13 +50,13 @@ export default function LearnedPreferencesTab() {
           <div className="text-sm text-text-secondary">Games Liked</div>
         </div>
         <div className="bg-bg-elevated border border-bg-border rounded-lg p-6 text-center">
-          <ThumbsDown className="w-8 h-8 text-red-400 mx-auto mb-2" />
+          <ThumbsDown className="w-8 h-8 text-danger-400 mx-auto mb-2" />
           <div className="text-3xl font-bold text-text-primary">{stats.total_dislikes}</div>
           <div className="text-sm text-text-secondary">Games Disliked</div>
         </div>
         {stats.avg_liked_length && (
           <div className="bg-bg-elevated border border-bg-border rounded-lg p-6 text-center">
-            <Clock className="w-8 h-8 text-amber-400 mx-auto mb-2" />
+            <Clock className="w-8 h-8 text-warning-400 mx-auto mb-2" />
             <div className="text-3xl font-bold text-text-primary">{stats.avg_liked_length.toFixed(1)}h</div>
             <div className="text-sm text-text-secondary">Avg. Liked Length</div>
           </div>
@@ -93,7 +93,7 @@ export default function LearnedPreferencesTab() {
       {(stats.disliked_genres?.length ?? 0) > 0 && (
         <div className="bg-bg-elevated border border-bg-border rounded-lg p-6">
           <h3 className="text-lg font-semibold text-text-primary mb-4 flex items-center gap-2">
-            <ThumbsDown className="w-5 h-5 text-red-400" />
+            <ThumbsDown className="w-5 h-5 text-danger-400" />
             Genres You Dislike
           </h3>
           <div className="space-y-3">
@@ -106,7 +106,7 @@ export default function LearnedPreferencesTab() {
                   </div>
                   <div className="h-2 bg-bg-base rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-red-500"
+                      className="h-full bg-danger-500"
                       style={{ width: `${(count / stats.total_dislikes) * 100}%` }}
                     />
                   </div>
@@ -140,14 +140,14 @@ export default function LearnedPreferencesTab() {
       {(stats.disliked_developers?.length ?? 0) > 0 && (
         <div className="bg-bg-elevated border border-bg-border rounded-lg p-6">
           <h3 className="text-lg font-semibold text-text-primary mb-4 flex items-center gap-2">
-            <ThumbsDown className="w-5 h-5 text-red-400" />
+            <ThumbsDown className="w-5 h-5 text-danger-400" />
             Developers You Dislike
           </h3>
           <div className="flex flex-wrap gap-2">
             {(stats.disliked_developers ?? []).slice(0, 12).map(({ developer, count }) => (
               <div
                 key={developer}
-                className="px-3 py-1.5 bg-red-500/20 border border-red-500/30 rounded-full text-sm"
+                className="px-3 py-1.5 bg-danger-500/20 border border-danger-500/30 rounded-full text-sm"
               >
                 <span className="text-text-primary">{developer}</span>
                 <span className="text-text-secondary ml-1.5">×{count}</span>

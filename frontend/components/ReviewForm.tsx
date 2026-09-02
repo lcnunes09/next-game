@@ -205,7 +205,7 @@ export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
               Saved
             </>
           )}
-          {saveState === "error" && <span className="text-red-400">Failed to save</span>}
+          {saveState === "error" && <span className="text-danger-400">Failed to save</span>}
         </div>
       </div>
 
@@ -234,8 +234,8 @@ export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
             className={cn(
               "flex items-center gap-2 px-4 py-2 rounded-lg border transition-all",
               wouldRecommend === false
-                ? "border-red-500 bg-red-500/10 text-red-400"
-                : "border-bg-border bg-bg-base hover:border-red-500/50 text-text-secondary"
+                ? "border-danger-500 bg-danger-500/10 text-danger-400"
+                : "border-bg-border bg-bg-base hover:border-danger-500/50 text-text-secondary"
             )}
           >
             <ThumbsDown className="h-4 w-4" />
@@ -298,7 +298,7 @@ export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
             {improving ? "Checking…" : "Check my writing"}
           </button>
         </div>
-        {improveError && <p className="text-xs text-red-400">{improveError}</p>}
+        {improveError && <p className="text-xs text-danger-400">{improveError}</p>}
 
         {suggestion && (
           <div className="rounded-lg border border-purple-500/30 bg-purple-500/5 p-4 space-y-3">

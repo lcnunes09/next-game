@@ -150,7 +150,7 @@ export default function FeedbackHistoryTab() {
             </button>
 
             {/* Feedback type badge */}
-            <div className={`absolute top-1 left-1 z-10 p-1 rounded ${fb.feedback_type === "like" ? "bg-purple-500/90" : "bg-red-500/90"}`}>
+            <div className={`absolute top-1 left-1 z-10 p-1 rounded ${fb.feedback_type === "like" ? "bg-purple-500/90" : "bg-danger-500/90"}`}>
               {fb.feedback_type === "like" ? (
                 <ThumbsUp className="w-3 h-3 text-white" />
               ) : (
