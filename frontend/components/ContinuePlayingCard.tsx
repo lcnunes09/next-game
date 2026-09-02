@@ -3,11 +3,11 @@
 import Image from "next/image"
 import { useState } from "react"
 import { motion } from "framer-motion"
-import { Sparkles, Clock, Hourglass, ChevronDown, RefreshCw, Trophy } from "lucide-react"
+import { Sparkles, Clock, Hourglass, ChevronDown, RefreshCw, Trophy, CheckCircle2 } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
 import { InfoTooltip } from "@/components/InfoTooltip"
 import { SimpleMarkdown } from "@/components/SimpleMarkdown"
-import { getContinuePlayingExplanation } from "@/lib/api"
+import { getContinuePlayingExplanation, updateUserGame } from "@/lib/api"
 import { useViewportTracking, logRecommendationInteracted } from "@/lib/tracking"
 import { cn, formatPlaytime, formatDaysAgo, formatHltb, scoreToPercent } from "@/lib/utils"
 import { platformConfig } from "@/lib/platforms"
@@ -17,6 +17,8 @@ import type { ContinuePlayingItem } from "@/types"
 interface ContinuePlayingCardProps {
   item: ContinuePlayingItem
   index?: number
+  /** Called after the user marks the game as finished (status "played") — the card should leave the lane. */
+  onFinished?: (gameId: number) => void
 }
 
 /**
@@ -26,10 +28,25 @@ interface ContinuePlayingCardProps {
  * RecommendationCard/DiscoverCard, so opening the tab doesn't fire an Ollama
  * call per stale game.
  */
-export function ContinuePlayingCard({ item, index = 0 }: ContinuePlayingCardProps) {
+export function ContinuePlayingCard({ item, index = 0, onFinished }: ContinuePlayingCardProps) {
   const [expanded, setExpanded] = useState(false)
   const [explanation, setExplanation] = useState("")
   const [loadingExplanation, setLoadingExplanation] = useState(false)
+  const [markingFinished, setMarkingFinished] = useState(false)
+
+  // "Finished it? Mark as played" — the app can't tell a finished game
+  // from an unfinished one by achievements (a game can be done at 82%),
+  // so the user says so, and the card leaves the lane.
+  async function markFinished() {
+    if (markingFinished) return
+    setMarkingFinished(true)
+    try {
+      await updateUserGame(item.game_id, { status: "played", status_locked: true })
+      onFinished?.(item.game_id)
+    } catch {
+      setMarkingFinished(false)
+    }
+  }
 
   const game = item.game
   const tasteFitPct = scoreToPercent(item.taste_fit_score)
@@ -265,6 +282,19 @@ export function ContinuePlayingCard({ item, index = 0 }: ContinuePlayingCardProp
             </div>
           )}
         </div>
+      </div>
+
+      {/* Finished it? — the lane's own exit. Achievements can't tell us a
+          game is done (it can be finished at 82%), so the user can. */}
+      <div className="flex items-center justify-end border-t border-bg-border px-4 py-1.5">
+        <button
+          onClick={markFinished}
+          disabled={markingFinished}
+          className="flex items-center gap-1 text-[11px] text-text-muted hover:text-emerald-400 transition-colors disabled:opacity-60"
+        >
+          <CheckCircle2 className="h-3 w-3" />
+          {markingFinished ? "Marking as played…" : "Finished it? Mark as played"}
+        </button>
       </div>
 
       {/* AI nudge toggle */}

@@ -679,6 +679,21 @@ def _continue_playing_redis():
         return None
 
 
+def invalidate_continue_playing_batch(user_id: int) -> None:
+    """Drop the user's cached batch — called when a library status changes
+    (e.g. "Finished it? Mark as played" on the card), so a game the user
+    just marked finished doesn't come back from the cache on the next visit."""
+    rc = _continue_playing_redis()
+    if not rc:
+        return
+    try:
+        keys = list(rc.scan_iter(match=f"{_CONTINUE_PLAYING_CACHE_PREFIX}{user_id}:*"))
+        if keys:
+            rc.delete(*keys)
+    except Exception:
+        pass
+
+
 @router.get("/continue-playing", response_model=list[ContinuePlayingItemRead])
 def get_continue_playing(
     limit: int = 10, refresh: int = 0, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)
@@ -893,7 +908,6 @@ async def get_continue_playing_explanation(
             named_games=named_games,
             completion=signal,
             status=ug.status,
-            has_dlc=bool(game.igdb_dlc_ids),
             taste_description=user_profile.taste_description if user_profile else None,
         )
     except Exception:

@@ -118,33 +118,19 @@ def _progress_reason(completion, playtime_minutes: int) -> Optional[NudgeReason]
         return None
     tier = completion.tier
     if completion.kind == "achievements":
-        unlocked, total, remaining, percent = completion.unlocked, completion.total, completion.remaining, completion.percent
-        counts = frozenset(c for c in (unlocked, total, remaining) if c is not None)
-        pct = frozenset({float(percent)}) if percent is not None else frozenset()
-        if tier == "edge_of_done":
-            return NudgeReason(
-                kind="progress", priority=5,
-                text=f"You're {remaining} achievement(s) from a full clear — {unlocked} of {total} ({percent}%).",
-                chip=f"{remaining} left to 100%", known_percentages=pct, known_counts=counts,
-            )
-        if tier == "deep":
-            return NudgeReason(
-                kind="progress", priority=8,
-                text=f"You're {percent}% of the way through, with {remaining} achievements left.",
-                chip=f"{percent}% done", known_percentages=pct, known_counts=counts,
-            )
-        if tier == "midway":
-            return NudgeReason(
-                kind="progress", priority=15,
-                text=f"You're already {percent}% in ({unlocked} of {total} achievements).",
-                chip=f"{percent}% done", known_percentages=pct, known_counts=counts,
-            )
-        # early / anything else: no percentage is ever licensed — "you've
-        # only unlocked 2%" is a guilt-trip, not a reason.
+        # Achievement progress is never a reason. User, verbatim: "the
+        # games are focusing in achievement completion, and I don't want
+        # that AT ALL. it's about 'why I should come back to finish'". An
+        # achievement percentage says nothing about how much of the GAME
+        # is left, and a game can be finished at 82% — so the case is made
+        # from what the game is (the other reasons), and the card offers
+        # "Finished it? Mark as played" instead. No percentage or count is
+        # ever licensed here; Tier B drops any the model invents.
         if (playtime_minutes or 0) < BARELY_STARTED_MINUTES:
             return NudgeReason(kind="barely_started", priority=90, text="You barely opened it.")
         return None
-    # kind == "hltb"
+    # kind == "hltb" — the story itself, not a checklist: "roughly Xh of
+    # the main story to go" is exactly "why come back to finish".
     if tier == "past_main_story":
         return NudgeReason(
             kind="progress", priority=30,
