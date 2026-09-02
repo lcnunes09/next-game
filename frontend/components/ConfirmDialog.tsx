@@ -34,7 +34,7 @@ export function ConfirmDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        <div className="flex justify-end gap-2 p-6 pt-4">
+        <div className="flex justify-end gap-2 p-4 pt-4">
           <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
             {cancelLabel}
           </Button>

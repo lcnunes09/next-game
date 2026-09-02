@@ -1,4 +1,6 @@
 import { Gamepad2, Sparkles, Library, Trophy, AlertTriangle } from "lucide-react"
+import { Card } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
 
 /**
  * Why a sign-in attempt bounced back here. Each entry says what went wrong and
@@ -71,10 +73,10 @@ export default async function LoginPage({
             { icon: Sparkles, label: "AI Picks", color: "text-green-400" },
             { icon: Trophy, label: "Achievements", color: "text-warning-400" },
           ].map(({ icon: Icon, label, color }) => (
-            <div key={label} className="rounded-xl border border-bg-border bg-bg-card p-3">
+            <Card key={label} className="p-3">
               <Icon className={`mx-auto h-5 w-5 mb-1.5 ${color}`} />
               <p className="text-xs text-text-muted">{label}</p>
-            </div>
+            </Card>
           ))}
         </div>
 
@@ -95,7 +97,7 @@ export default async function LoginPage({
         )}
 
         {/* Login card */}
-        <div className="rounded-xl border border-bg-border bg-bg-card p-6 shadow-card">
+        <Card className="p-6 shadow-card">
           <h2 className="mb-1 font-orbitron text-base font-semibold text-text-primary">
             Connect with Steam
           </h2>
@@ -103,16 +105,19 @@ export default async function LoginPage({
             Sign in with your Steam account to sync your library and get personalised recommendations.
           </p>
 
-          <a
-            href="/api/auth/steam/login"
-            className="flex w-full items-center justify-center gap-3 rounded-lg bg-steam-base py-3 px-4 text-white font-medium transition-all duration-200 hover:bg-steam-hover border border-steam-border hover:border-steam-accent shadow-lg"
+          <Button
+            asChild
+            size="lg"
+            className="w-full gap-3 rounded-lg bg-steam-base text-white shadow-lg hover:bg-steam-hover hover:shadow-lg border border-steam-border hover:border-steam-accent"
           >
-            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor">
-              <path d="M11.979 0C5.678 0 .511 4.86.022 11.037l6.432 2.658c.545-.371 1.203-.59 1.912-.59.063 0 .125.004.188.006l2.861-4.142V8.91c0-2.495 2.028-4.524 4.524-4.524 2.494 0 4.524 2.031 4.524 4.527s-2.03 4.525-4.524 4.525h-.105l-4.076 2.911c0 .052.004.105.004.159 0 1.875-1.515 3.396-3.39 3.396-1.635 0-3.016-1.173-3.331-2.727L.436 15.27C1.862 20.307 6.486 24 11.979 24c6.627 0 11.999-5.373 11.999-12S18.606 0 11.979 0zM7.54 18.21l-1.473-.61c.262.543.714.999 1.314 1.25 1.297.539 2.793-.076 3.332-1.375.263-.63.264-1.319.005-1.949s-.75-1.121-1.377-1.383c-.624-.26-1.29-.249-1.878-.03l1.523.63c.956.4 1.409 1.5 1.009 2.455-.397.957-1.497 1.41-2.455 1.012H7.54zm11.415-9.303c0-1.662-1.353-3.015-3.015-3.015-1.665 0-3.015 1.353-3.015 3.015 0 1.665 1.35 3.015 3.015 3.015 1.663 0 3.015-1.35 3.015-3.015zm-5.273-.005c0-1.252 1.013-2.266 2.265-2.266 1.249 0 2.266 1.014 2.266 2.266 0 1.251-1.017 2.265-2.266 2.265-1.253 0-2.265-1.014-2.265-2.265z" />
-            </svg>
-            Sign in through Steam
-          </a>
-        </div>
+            <a href="/api/auth/steam/login">
+              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor">
+                <path d="M11.979 0C5.678 0 .511 4.86.022 11.037l6.432 2.658c.545-.371 1.203-.59 1.912-.59.063 0 .125.004.188.006l2.861-4.142V8.91c0-2.495 2.028-4.524 4.524-4.524 2.494 0 4.524 2.031 4.524 4.527s-2.03 4.525-4.524 4.525h-.105l-4.076 2.911c0 .052.004.105.004.159 0 1.875-1.515 3.396-3.39 3.396-1.635 0-3.016-1.173-3.331-2.727L.436 15.27C1.862 20.307 6.486 24 11.979 24c6.627 0 11.999-5.373 11.999-12S18.606 0 11.979 0zM7.54 18.21l-1.473-.61c.262.543.714.999 1.314 1.25 1.297.539 2.793-.076 3.332-1.375.263-.63.264-1.319.005-1.949s-.75-1.121-1.377-1.383c-.624-.26-1.29-.249-1.878-.03l1.523.63c.956.4 1.409 1.5 1.009 2.455-.397.957-1.497 1.41-2.455 1.012H7.54zm11.415-9.303c0-1.662-1.353-3.015-3.015-3.015-1.665 0-3.015 1.353-3.015 3.015 0 1.665 1.35 3.015 3.015 3.015 1.663 0 3.015-1.35 3.015-3.015zm-5.273-.005c0-1.252 1.013-2.266 2.265-2.266 1.249 0 2.266 1.014 2.266 2.266 0 1.251-1.017 2.265-2.266 2.265-1.253 0-2.265-1.014-2.265-2.265z" />
+              </svg>
+              Sign in through Steam
+            </a>
+          </Button>
+        </Card>
 
         <p className="mt-4 text-center text-xs text-text-muted">
           Your Steam profile must be set to public.

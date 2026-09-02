@@ -1,9 +1,10 @@
 "use client"
 
-import { useState, useEffect, useRef, useMemo } from "react"
+import { useEffect, useRef, useState, useMemo } from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import { X, ChevronRight, ChevronLeft, Sparkles, Star } from "lucide-react"
+import { ChevronRight, ChevronLeft, Sparkles, Star, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 import { getTastePreview, type TastePreview } from "@/lib/api"
 import type { UserGame } from "@/types"
@@ -167,23 +168,21 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
     onClose()
   }
 
-  if (!isOpen) return null
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95 }}
-        animate={{ opacity: 1, scale: 1 }}
-        exit={{ opacity: 0, scale: 0.95 }}
-        className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-bg-elevated border border-bg-border rounded-xl shadow-2xl"
+    <Dialog open={isOpen} onOpenChange={(open) => { if (!open) handleSkip() }}>
+      <DialogContent
+        hideClose
+        className="max-w-3xl max-h-[90vh] overflow-y-auto bg-bg-elevated p-0"
       >
         {/* Header */}
         <div className="sticky top-0 z-10 flex items-center justify-between p-6 bg-bg-elevated border-b border-bg-border">
           <div className="flex items-center gap-3">
             <Sparkles className="h-6 w-6 text-purple-400" />
             <div>
-              <h2 className="text-xl font-bold text-text-primary">Welcome to NextGame</h2>
-              <p className="text-sm text-text-secondary">Help us understand your gaming taste</p>
+              <DialogTitle className="text-xl">Welcome to NextGame</DialogTitle>
+              <DialogDescription className="text-sm text-text-secondary">
+                Help us understand your gaming taste
+              </DialogDescription>
             </div>
           </div>
           <button
@@ -452,24 +451,18 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
           </div>
 
           {step < 3 ? (
-            <Button
-              onClick={handleNext}
-              className="gap-2 bg-purple-600 hover:bg-purple-700"
-            >
+            <Button onClick={handleNext} className="gap-2">
               Next
               <ChevronRight className="h-4 w-4" />
             </Button>
           ) : (
-            <Button
-              onClick={handleComplete}
-              className="gap-2 bg-purple-600 hover:bg-purple-700"
-            >
+            <Button onClick={handleComplete} className="gap-2">
               <Sparkles className="h-4 w-4" />
               Complete Setup
             </Button>
           )}
         </div>
-      </motion.div>
-    </div>
+      </DialogContent>
+    </Dialog>
   )
 }
