@@ -623,3 +623,15 @@ describe("RecommendationCard", () => {
     })
   })
 })
+
+describe("RecommendationCard layout contract", () => {
+  it("lets a long title truncate instead of widening the card (min-w-0 on the title column)", () => {
+    const longName = "An Extraordinarily Long Game Title That Would Otherwise Push The Card Past The Viewport Edge"
+    render(<RecommendationCard rec={makeRecommendation({ name: longName })} />)
+    const heading = screen.getByRole("heading", { name: longName })
+    expect(heading).toHaveClass("truncate")
+    // The flex child wrapping the title must opt out of min-width:auto, or
+    // `truncate` never engages (confirmed live: 827px document at 390px).
+    expect(heading.parentElement).toHaveClass("min-w-0")
+  })
+})

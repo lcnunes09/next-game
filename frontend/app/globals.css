@@ -31,12 +31,20 @@
   --color-text-primary: #e2e8f0;
   --color-text-secondary: #94a3b8;
   --color-text-muted: #9ca3af;
-  --font-family-orbitron: var(--font-orbitron), sans-serif;
-  --font-family-inter: var(--font-inter), sans-serif;
+  /* Tailwind v4 builds `font-*` utilities from the `--font-*` namespace —
+     these were declared as `--font-family-*` (the v3 name), so `font-orbitron`
+     never emitted any CSS and every "Orbitron" heading actually rendered in
+     Inter. The next/font variables are `--font-*-var` so the token and the
+     loaded font can't collide on <html>. */
+  --font-orbitron: var(--font-orbitron-var), sans-serif;
+  --font-inter: var(--font-inter-var), sans-serif;
   --shadow-purple-glow: 0 0 20px rgba(124, 58, 237, 0.4);
   --shadow-purple-glow-lg: 0 0 40px rgba(124, 58, 237, 0.3), 0 0 80px rgba(124, 58, 237, 0.1);
   --shadow-green-glow: 0 0 20px rgba(34, 197, 94, 0.4);
   --shadow-green-glow-sm: 0 0 8px rgba(34, 197, 94, 0.5);
+  /* Referenced by the wishlisted card action since it shipped, but never
+     defined — the active state silently had no glow. */
+  --shadow-pink-glow: 0 0 20px rgba(236, 72, 153, 0.4);
   --shadow-card: 0 4px 24px rgba(0, 0, 0, 0.4);
   --shadow-card-hover: 0 8px 40px rgba(0, 0, 0, 0.6);
   --background-image-gradient-radial: radial-gradient(var(--tw-gradient-stops));
@@ -83,8 +91,9 @@
 
 @layer base {
   :root {
-    --font-orbitron: "Orbitron", sans-serif;
-    --font-inter: "Inter", sans-serif;
+    /* Fallbacks for when next/font's variables aren't on <html> (tests). */
+    --font-orbitron-var: "Orbitron", sans-serif;
+    --font-inter-var: "Inter", sans-serif;
   }
 
   * {

@@ -1,14 +1,11 @@
-"use client"
+import { redirect } from "next/navigation"
 
-import { useEffect } from "react"
-import { useRouter } from "next/navigation"
-
+/**
+ * Legacy route — game detail lives in the library modal now. A server
+ * redirect, not a client `router.replace` in an effect: the previous
+ * version rendered a blank frame (no NavBar, no content) before the
+ * client-side redirect ran.
+ */
 export default function GameDetailPage() {
-  const router = useRouter()
-
-  useEffect(() => {
-    router.replace("/library")
-  }, [router])
-
-  return null
+  redirect("/library")
 }

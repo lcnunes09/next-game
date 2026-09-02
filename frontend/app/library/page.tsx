@@ -372,8 +372,10 @@ export default function LibraryPage() {
 
       <main className="mx-auto max-w-7xl px-4 md:px-6 py-6 space-y-6">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4">
-          <div>
+        {/* Stacks under sm: title + two sync buttons side by side overflowed a
+            390px viewport once the heading font actually applied. */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+          <div className="min-w-0">
             <h1 className="font-orbitron text-2xl font-bold text-text-primary">
               My <span className="gaming-gradient">Library</span>
             </h1>
@@ -385,8 +387,8 @@ export default function LibraryPage() {
           </div>
 
           {/* Sync controls */}
-          <div className="flex flex-col items-end gap-1.5 shrink-0">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-col gap-1.5 sm:shrink-0 sm:items-end">
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 onClick={handleRecalculate}
                 disabled={recalculating || pageState !== "ready"}

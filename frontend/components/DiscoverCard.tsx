@@ -199,7 +199,8 @@ export function DiscoverCard({
         {/* Info */}
         <div className="flex flex-1 flex-col gap-2 min-w-0">
           <div className="flex items-start justify-between gap-2">
-            <div>
+            {/* min-w-0: lets `truncate` on the h3 actually truncate (see RecommendationCard). */}
+            <div className="min-w-0 flex-1">
               <h3 className="font-medium text-text-primary truncate" title={displayName}>
                 {displayName}
               </h3>
@@ -210,7 +211,7 @@ export function DiscoverCard({
                 <p className="text-xs text-emerald-400/80">{releasedLabel}</p>
               )}
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex max-w-[55%] shrink-0 flex-wrap items-center justify-end gap-1.5">
               {/* Included with a subscription — why this is recommendable at all, not just how good a fit it is */}
               {subscriptionBadges.map((config) => (
                 <span
@@ -260,7 +261,7 @@ export function DiscoverCard({
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={`View ${displayName} on Steam`}
-                  className="text-text-muted hover:text-[#c7d5e0] transition-colors"
+                  className="text-text-muted hover:text-text-primary transition-colors"
                   title="Steam"
                   onClick={(e) => e.stopPropagation()}
                 >

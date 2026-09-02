@@ -12,8 +12,10 @@ export default function LibraryLoading() {
       </div>
       <Skeleton className="h-20 rounded-xl" />
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+        {/* Portrait, like the real grid (GameCard usePortraitCover) — the
+            landscape placeholder reflowed the whole page on load. */}
         {[...Array(20)].map((_, i) => (
-          <Skeleton key={i} className="aspect-[460/215] rounded-xl" />
+          <Skeleton key={i} className="aspect-3/4 rounded-xl" />
         ))}
       </div>
     </div>

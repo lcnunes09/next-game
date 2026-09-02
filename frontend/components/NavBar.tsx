@@ -173,7 +173,7 @@ export function NavBar({ session }: NavBarProps) {
                 type="button"
                 tabIndex={open ? 0 : -1}
                 onClick={handleSignOut}
-                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-text-muted hover:text-red-400 hover:bg-red-600/8 transition-colors"
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-text-muted hover:text-red-400 hover:bg-red-600/10 transition-colors"
               >
                 <LogOut className="h-4 w-4" />
                 Sign out
@@ -183,14 +183,20 @@ export function NavBar({ session }: NavBarProps) {
         </div>
       </div>
 
-      {/* Mobile bottom nav */}
-      <nav className="flex md:hidden items-center justify-around border-t border-bg-border bg-bg-surface px-2 py-1">
+      {/* Mobile nav — seven labelled items don't fit 390px; confirmed live
+          this row overflowed the document to 433px on EVERY page. Scrollable
+          for now; a fixed bottom bar with a "More" panel replaces it in the
+          app-shell PR. */}
+      <nav
+        aria-label="Primary"
+        className="flex md:hidden items-center justify-around gap-1 overflow-x-auto no-scrollbar border-t border-bg-border bg-bg-surface px-2 py-1"
+      >
         {NAV_ITEMS.map(({ href, label, icon: Icon }) => (
           <Link
             key={href}
             href={href}
             className={cn(
-              "flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-md text-xs transition-colors",
+              "flex shrink-0 flex-col items-center gap-0.5 px-3 py-1.5 rounded-md text-xs whitespace-nowrap transition-colors",
               pathname.startsWith(href) ? "text-purple-400" : "text-text-muted hover:text-text-secondary"
             )}
           >
