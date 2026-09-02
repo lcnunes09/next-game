@@ -65,7 +65,6 @@ frontend/
 ├── public/                         # Static assets
 ├── proxy.ts                        # Next.js proxy / auth guard (edge)
 ├── next.config.mjs                 # Next.js configuration
-├── tailwind.config.ts              # Tailwind CSS configuration
 ├── tsconfig.json                   # TypeScript configuration
 ├── vitest.config.ts                # Vitest test configuration
 ├── playwright.config.ts            # Playwright E2E configuration
@@ -164,7 +163,7 @@ backend/
 | `.env.example` | Environment variable template |
 | `docker-compose.yml` | Service orchestration (frontend, backend, postgres, redis, ollama, celery) |
 | `frontend/next.config.mjs` | Next.js configuration |
-| `frontend/tailwind.config.ts` | Tailwind CSS configuration |
+| `frontend/app/globals.css` | Design tokens (Tailwind v4 `@theme`) and base styles |
 | `frontend/tsconfig.json` | TypeScript configuration |
 | `frontend/vitest.config.ts` | Vitest test configuration |
 | `frontend/playwright.config.ts` | Playwright E2E configuration |

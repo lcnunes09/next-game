@@ -524,7 +524,7 @@ describe("DiscoverCard", () => {
     it("shows wishlist button as active when item is in wishlist", () => {
       render(<DiscoverCard item={mockItem} isInWishlist={true} />)
       const wishlistButton = screen.getByRole("button", { name: "Wishlist" })
-      expect(wishlistButton).toHaveClass(/bg-pink-500/)
+      expect(wishlistButton).toHaveClass(/bg-wishlist-500/)
     })
 
     it("calls addToWishlist when wishlist button is clicked", async () => {
@@ -1066,8 +1066,10 @@ describe("DiscoverCard", () => {
       })
     })
 
-    it("closes tooltip when clicking outside", async () => {
-      const { container } = render(<DiscoverCard item={mockItem} />)
+    it("closes tooltip when the info button is tapped again", async () => {
+      // Outside-click / Escape dismissal belongs to Radix Tooltip (mocked
+      // here); the tap-to-toggle is InfoTooltip's own behaviour.
+      render(<DiscoverCard item={mockItem} />)
 
       const infoButtons = screen.getAllByRole("button", { name: /more information/i })
       await user.click(infoButtons[0])
@@ -1076,8 +1078,7 @@ describe("DiscoverCard", () => {
         expect(screen.getAllByText("Taste fit").length).toBeGreaterThan(0)
       })
 
-      // Click outside to close tooltip
-      await user.click(container)
+      await user.click(infoButtons[0])
 
       await waitFor(() => {
         expect(screen.queryByText(/how close is this to games/i)).not.toBeInTheDocument()

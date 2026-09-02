@@ -29,6 +29,7 @@
   },
   "lint-staged": {
     "frontend/**/*.{ts,tsx}": [
+      "bash scripts/check-styles.sh",
       "bash -c 'cd frontend && npm run lint'",
       "bash -c 'cd frontend && npx vitest run --changed'"
     ],

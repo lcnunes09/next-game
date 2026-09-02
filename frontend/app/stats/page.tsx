@@ -8,7 +8,8 @@ import {
 } from "lucide-react"
 import { NavBar } from "@/components/NavBar"
 import { Skeleton } from "@/components/ui/skeleton"
-import { StatCard, SectionHeader } from "@/components/StatCard"
+import { StatCard } from "@/components/StatCard"
+import { SectionHeader } from "@/components/ui/section-header"
 import { RecommendationHealth } from "@/components/RecommendationHealth"
 import { cn, formatPlaytime } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
@@ -25,10 +26,10 @@ function ProgressRow({
   const bar: Record<string, string> = {
     purple:  "from-purple-600 to-purple-400",
     green:   "from-green-600 to-green-400",
-    yellow:  "from-yellow-600 to-yellow-400",
-    amber:   "from-amber-600 to-amber-400",
-    red:     "from-red-600 to-red-400",
-    blue:    "from-blue-600 to-blue-400",
+    yellow:  "from-warning-600 to-warning-400",
+    amber:   "from-warning-600 to-warning-400",
+    red:     "from-danger-600 to-danger-400",
+    blue:    "from-info-600 to-info-400",
     muted:   "from-bg-border to-bg-border",
   }
   return (
@@ -223,14 +224,14 @@ function StatsContent({ stats, qualityStats }: { stats: LibraryStats; qualitySta
             label="Total Unlocked"
             value={stats.total_achievements_unlocked.toLocaleString()}
             sub={`of ${stats.total_achievements_possible.toLocaleString()} possible`}
-            color="yellow"
+            color="warning"
           />
           <StatCard
             icon={Award}
             label="Perfect Games"
             value={stats.perfect_games}
             sub={`${perfectPct}% of games with ach.`}
-            color="yellow"
+            color="warning"
           />
           <StatCard
             icon={Target}
@@ -252,14 +253,14 @@ function StatsContent({ stats, qualityStats }: { stats: LibraryStats; qualitySta
         <div className="rounded-xl border border-bg-border bg-bg-card p-5 space-y-4">
           <div className="flex items-center justify-between">
             <span className="text-sm text-text-secondary">Achievements in perfect games</span>
-            <span className="text-sm font-orbitron font-bold text-yellow-400">
+            <span className="text-sm font-orbitron font-bold text-warning-400">
               {stats.perfect_games_achievement_count.toLocaleString()}
               <span className="text-xs text-text-muted font-normal ml-1">({perfectAchPct}% of all possible)</span>
             </span>
           </div>
           <div className="h-2 rounded-full bg-bg-elevated overflow-hidden">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-yellow-600 to-yellow-400 transition-all duration-700"
+              className="h-full rounded-full bg-gradient-to-r from-warning-600 to-warning-400 transition-all duration-700"
               style={{ width: `${perfectAchPct}%` }}
             />
           </div>

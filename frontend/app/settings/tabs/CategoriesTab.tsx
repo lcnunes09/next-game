@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { cn } from "@/lib/utils"
+import { Badge } from "@/components/ui/badge"
 import { STATUS_CONFIG, loadVisibleStatuses, saveVisibleStatuses } from "@/lib/statuses"
 import type { GameStatus } from "@/types"
 
@@ -29,14 +30,12 @@ export function CategoriesTab() {
       </p>
 
       <div className="rounded-xl border border-bg-border bg-bg-surface divide-y divide-bg-border">
-        {STATUS_CONFIG.map(({ value, label, badgeClass }) => {
+        {STATUS_CONFIG.map(({ value, label }) => {
           const isVisible = visibleStatuses.includes(value)
           return (
             <div key={value} className="flex items-center justify-between px-5 py-4">
               <div className="flex items-center gap-3">
-                <span className={cn("rounded-full border px-2.5 py-0.5 text-xs font-medium", badgeClass)}>
-                  {label}
-                </span>
+                <Badge variant={value}>{label}</Badge>
                 <span className="text-sm text-text-muted">
                   {value === "backlog" && "Games you own but haven't started"}
                   {value === "playing" && "Currently in progress"}
