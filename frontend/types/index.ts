@@ -240,6 +240,17 @@ export interface ContinuePlayingItem {
   days_since_played: number
   platforms?: string[]
   subscription_sources?: string[] | null
+  /** "playing" | "paused" — a paused game was deliberately set aside, not silently neglected. */
+  status?: "playing" | "paused" | null
+  /** Real per-game completion signal (see backend/services/completion.py) — the same number the AI nudge is grounded in. */
+  achievement_unlocked?: number | null
+  achievement_count?: number | null
+  completion_percent?: number | null
+  completion_kind?: "achievements" | "hltb" | "unknown" | null
+  completion_tier?: string | null
+  hltb_progress_ratio?: number | null
+  /** Whether IGDB lists any DLC/expansion for this game — never a claim about why anything is locked. */
+  has_dlc?: boolean
   game?: Game | null
 }
 
