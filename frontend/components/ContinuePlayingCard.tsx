@@ -1,12 +1,13 @@
 "use client"
 
-import Image from "next/image"
 import { useState } from "react"
 import { motion } from "framer-motion"
-import { Sparkles, Clock, Hourglass, ChevronDown, RefreshCw, Trophy, CheckCircle2 } from "lucide-react"
+import { Sparkles, Clock, Hourglass, Trophy, CheckCircle2 } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
 import { InfoTooltip } from "@/components/InfoTooltip"
-import { SimpleMarkdown } from "@/components/SimpleMarkdown"
+import { CoverThumb } from "@/components/cards/CoverThumb"
+import { CardTitleRow } from "@/components/cards/CardTitleRow"
+import { InsightToggle } from "@/components/cards/InsightToggle"
 import { getContinuePlayingExplanation, updateUserGame } from "@/lib/api"
 import { useViewportTracking, logRecommendationInteracted } from "@/lib/tracking"
 import { cn, formatPlaytime, formatDaysAgo, formatHltb, scoreToPercent } from "@/lib/utils"
@@ -97,71 +98,54 @@ export function ContinuePlayingCard({ item, index = 0, onFinished }: ContinuePla
       )}
     >
       <div className="flex gap-4 p-4">
-        {/* Cover */}
-        <div className="relative h-24 w-40 shrink-0 overflow-hidden rounded-lg bg-bg-elevated">
-          {headerImage ? (
-            <Image
-              src={headerImage}
-              alt={displayName}
-              fill
-              className="object-cover"
-              unoptimized
-              priority={index < 6}
-            />
-          ) : (
-            <div className="absolute inset-0 flex items-center justify-center text-2xl">🎮</div>
-          )}
-        </div>
+        <CoverThumb src={headerImage} alt={displayName} priority={index < 6} />
 
         {/* Info */}
         <div className="flex flex-1 flex-col gap-2 min-w-0">
-          <div className="flex items-start justify-between gap-2">
-            {/* min-w-0: lets `truncate` on the h3 actually truncate (see RecommendationCard). */}
-            <div className="min-w-0 flex-1">
-              <h3 className="font-medium text-text-primary truncate" title={displayName}>
-                {displayName}
-              </h3>
-              {game?.developer && <p className="text-xs text-text-muted">{game.developer}</p>}
-            </div>
-            <div className="flex max-w-[55%] shrink-0 flex-wrap items-center justify-end gap-1.5">
-              {/* A paused game was deliberately set aside, not silently
-                  neglected — without this the card would visually accuse
-                  the user of forgetting something they consciously parked,
-                  the same mistake the nudge copy is grounded against. */}
-              {item.status === "paused" && (
-                <span
-                  title="You set this aside deliberately"
-                  className="rounded-md border border-warning-500/20 bg-warning-500/10 px-1.5 py-0.5 text-2xs font-medium text-warning-300"
-                >
-                  Paused
-                </span>
-              )}
-              {/* Owned platforms — every linked platform this game is in your library on */}
-              {ownedPlatforms.map((platform) => {
-                const config = platformConfig(platform)
-                if (!config) return null
-                return (
+          <CardTitleRow
+            name={displayName}
+            developer={game?.developer}
+            badges={
+              <>
+                {/* A paused game was deliberately set aside, not silently
+                    neglected — without this the card would visually accuse
+                    the user of forgetting something they consciously parked,
+                    the same mistake the nudge copy is grounded against. */}
+                {item.status === "paused" && (
                   <span
-                    key={platform}
-                    title={`In your ${config.label} library`}
+                    title="You set this aside deliberately"
+                    className="rounded-md border border-warning-500/20 bg-warning-500/10 px-1.5 py-0.5 text-2xs font-medium text-warning-300"
+                  >
+                    Paused
+                  </span>
+                )}
+                {/* Owned platforms — every linked platform this game is in your library on */}
+                {ownedPlatforms.map((platform) => {
+                  const config = platformConfig(platform)
+                  if (!config) return null
+                  return (
+                    <span
+                      key={platform}
+                      title={`In your ${config.label} library`}
+                      className={cn("rounded-md border px-1.5 py-0.5 text-2xs font-medium", config.badgeClass)}
+                    >
+                      {config.short}
+                    </span>
+                  )
+                })}
+                {/* Also available via a subscription — informational, the game is already owned */}
+                {subscriptionBadges.map((config) => (
+                  <span
+                    key={config.value}
+                    title={`Also included with ${config.label}`}
                     className={cn("rounded-md border px-1.5 py-0.5 text-2xs font-medium", config.badgeClass)}
                   >
                     {config.short}
                   </span>
-                )
-              })}
-              {/* Also available via a subscription — informational, the game is already owned */}
-              {subscriptionBadges.map((config) => (
-                <span
-                  key={config.value}
-                  title={`Also included with ${config.label}`}
-                  className={cn("rounded-md border px-1.5 py-0.5 text-2xs font-medium", config.badgeClass)}
-                >
-                  {config.short}
-                </span>
-              ))}
-            </div>
-          </div>
+                ))}
+              </>
+            }
+          />
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-muted">
             <span className="flex items-center gap-1">
@@ -298,41 +282,15 @@ export function ContinuePlayingCard({ item, index = 0, onFinished }: ContinuePla
         </button>
       </div>
 
-      {/* AI nudge toggle */}
-      <div className="border-t border-bg-border">
-        <button
-          onClick={() => loadExplanation(false)}
-          className="flex w-full items-center justify-between px-4 py-2 text-xs text-text-muted hover:text-text-secondary transition-colors"
-        >
-          <span className="flex items-center gap-1.5">
-            <Sparkles className="h-3 w-3 text-purple-500" />
-            {expanded ? "Hide AI insight" : "Why pick this back up"}
-          </span>
-          <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", expanded && "rotate-180")} />
-        </button>
-
-        {expanded && (
-          <div className="px-4 pb-4 space-y-2">
-            {loadingExplanation ? (
-              <div className="flex items-center gap-2 text-xs text-text-muted">
-                <span className="inline-block h-3 w-3 rounded-full border-2 border-purple-500 border-t-transparent animate-spin" />
-                Generating personalised nudge…
-              </div>
-            ) : (
-              <>
-                <SimpleMarkdown text={explanation} />
-                <button
-                  onClick={() => loadExplanation(true)}
-                  className="text-xs text-text-muted hover:text-purple-400 transition-colors flex items-center gap-1"
-                >
-                  <RefreshCw className="h-2.5 w-2.5" />
-                  Regenerate
-                </button>
-              </>
-            )}
-          </div>
-        )}
-      </div>
+      <InsightToggle
+        expanded={expanded}
+        onToggle={() => loadExplanation(false)}
+        loading={loadingExplanation}
+        loadingLabel="Generating personalised nudge…"
+        explanation={explanation}
+        onRegenerate={() => loadExplanation(true)}
+        collapsedLabel="Why pick this back up"
+      />
     </motion.div>
   )
 }

@@ -146,6 +146,26 @@ test.describe("Layout contract", () => {
     })
   }
 
+  test("For You's library lane renders as a 2-column grid at desktop width", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    await setup(page)
+    await page.goto("/recommendations")
+    const cards = page.getByTestId("recommendation-card")
+    await cards.nth(1).waitFor({ timeout: 15_000 })
+    const count = await cards.count()
+    expect(count, "expected at least 2 mocked recommendations").toBeGreaterThanOrEqual(2)
+    // Cards animate in (framer-motion, staggered by index) — let that settle
+    // before reading positions, or a slow run can catch the second card
+    // mid-transition and read a false vertical offset.
+    await page.waitForTimeout(500)
+    const [first, second] = await Promise.all([cards.nth(0).boundingBox(), cards.nth(1).boundingBox()])
+    expect(first).not.toBeNull()
+    expect(second).not.toBeNull()
+    // Same row, side by side — not stacked into a single column.
+    expect(Math.abs(first!.y - second!.y)).toBeLessThanOrEqual(1)
+    expect(second!.x).toBeGreaterThan(first!.x)
+  })
+
   test("chat's own workspace scrolls; the document never does", async ({ page }) => {
     await setup(page)
     for (const viewport of [{ width: 1440, height: 900 }, PHONE]) {

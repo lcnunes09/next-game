@@ -34,6 +34,7 @@ describe("Progress", () => {
     ["success", "bg-green-500"],
     ["warning", "bg-warning-500"],
     ["info", "bg-info-500"],
+    ["danger", "bg-danger-500"],
   ] as const)("color %s paints the indicator %s", (color, cls) => {
     const { container } = render(<Progress value={50} color={color} aria-label="x" />)
     expect(container.querySelector(`.${cls.replace("/", "\\/")}`)).not.toBeNull()

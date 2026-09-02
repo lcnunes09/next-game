@@ -4,6 +4,7 @@ import { useEffect, useState, useMemo } from "react"
 import { Heart, BookOpen } from "lucide-react"
 import { DiscoverCard } from "@/components/DiscoverCard"
 import { PageHeader } from "@/components/layout/PageHeader"
+import { EmptyState } from "@/components/ui/empty-state"
 import { SegmentedControl, type SegmentedItem } from "@/components/ui/segmented-control"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ADDABLE_PLATFORM_CONFIG } from "@/lib/platforms"
@@ -108,13 +109,11 @@ export default function WishlistPage() {
             {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
           </div>
         ) : wishlist.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-12 text-center rounded-xl border border-bg-border bg-bg-card">
-            <Heart className="h-10 w-10 text-danger-500/30 mb-3" />
-            <h3 className="font-orbitron text-lg text-text-primary mb-2">Your wishlist is empty</h3>
-            <p className="text-text-muted text-sm max-w-md">
-              Tap the heart on a game in the Catalog or the Discover tab to save it here.
-            </p>
-          </div>
+          <EmptyState
+            icon={Heart}
+            title="Your wishlist is empty"
+            description="Tap the heart on a game in the Catalog or the Discover tab to save it here."
+          />
         ) : (
           <div className="space-y-4">
             {/* Filter chips — narrow to one section; "All" restores every section */}

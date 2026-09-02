@@ -4,7 +4,7 @@ import * as React from "react"
 import * as ProgressPrimitive from "@radix-ui/react-progress"
 import { cn } from "@/lib/utils"
 
-export type ProgressColor = "purple" | "success" | "warning" | "info"
+export type ProgressColor = "purple" | "success" | "warning" | "info" | "danger"
 export type ProgressSize = "sm" | "md" | "lg"
 
 const SIZE_CLASS: Record<ProgressSize, string> = { sm: "h-1", md: "h-1.5", lg: "h-2" }
@@ -13,6 +13,7 @@ const COLOR_CLASS: Record<ProgressColor, string> = {
   success: "bg-green-500",
   warning: "bg-warning-500",
   info: "bg-info-500",
+  danger: "bg-danger-500",
 }
 
 /**

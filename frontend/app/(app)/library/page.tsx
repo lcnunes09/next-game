@@ -7,6 +7,7 @@ import { RefreshCw, Loader2, AlertCircle, Gamepad2, RotateCcw } from "lucide-rea
 import { FilterBar, type FilterState } from "@/components/FilterBar"
 import { GameCard } from "@/components/GameCard"
 import { GameDetailModal } from "@/components/GameDetailModal"
+import { EmptyState } from "@/components/ui/empty-state"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { StatsOverview } from "@/components/StatsOverview"
 import { Button } from "@/components/ui/button"
@@ -462,12 +463,12 @@ export default function LibraryPage() {
 
         {/* ── Error state ── */}
         {pageState === "error" && (
-          <div className="flex flex-col items-center justify-center py-20 text-center space-y-4">
-            <AlertCircle className="h-12 w-12 text-danger-500 opacity-60" />
-            <h2 className="font-orbitron text-lg text-text-primary">Something went wrong</h2>
-            <p className="text-text-muted text-sm">Something went wrong loading your library. Try syncing again — if the problem persists, the service may be restarting.</p>
-            <Button onClick={loadLibrary} variant="secondary" size="sm">Retry</Button>
-          </div>
+          <EmptyState
+            icon={AlertCircle}
+            title="Something went wrong"
+            description="Something went wrong loading your library. Try syncing again — if the problem persists, the service may be restarting."
+            action={<Button onClick={loadLibrary} variant="secondary" size="sm">Retry</Button>}
+          />
         )}
 
         {/* ── Ready: filters + virtual grid ── */}
@@ -490,15 +491,15 @@ export default function LibraryPage() {
               }}
             >
               {visibleGames.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-20 text-center">
-                  <div className="text-5xl mb-4">🎮</div>
-                  <h2 className="font-orbitron text-lg text-text-primary mb-2">No games found</h2>
-                  <p className="text-text-muted text-sm max-w-sm">
-                    {filters.search || filters.status
+                <EmptyState
+                  icon={Gamepad2}
+                  title="No games found"
+                  description={
+                    filters.search || filters.status
                       ? "Try adjusting your filters."
-                      : "Your library is empty. Click Sync Steam to import it."}
-                  </p>
-                </div>
+                      : "Your library is empty. Click Sync Steam to import it."
+                  }
+                />
               ) : (
                 <div
                   ref={gridRef}

@@ -4,6 +4,7 @@ import { useState } from "react"
 import Image from "next/image"
 import { Clock, Trophy, Star, Check, Heart, ThumbsUp, ThumbsDown } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { Progress } from "@/components/ui/progress"
 import { cn, formatPlaytime, formatHltb, getStatusLabel, steamLibraryCoverUrl, displayIgdbRating } from "@/lib/utils"
 import { platformConfig, platformsOf } from "@/lib/platforms"
 import type { UserGame } from "@/types"
@@ -228,16 +229,15 @@ export function GameCard({
               const config = platformConfig(platform)
               if (!config) return null
               return (
-                <span
+                <Badge
                   key={platform}
+                  variant="none"
+                  size="sm"
                   title={`In your ${config.label} library`}
-                  className={cn(
-                    "rounded border px-1.5 py-0.5 text-2xs font-medium backdrop-blur-sm",
-                    config.badgeClass
-                  )}
+                  className={cn("backdrop-blur-sm", config.badgeClass)}
                 >
                   {config.short}
-                </span>
+                </Badge>
               )
             })}
           </div>
@@ -272,9 +272,9 @@ export function GameCard({
         {game.genres && game.genres.length > 0 && (
           <div className="flex flex-wrap gap-1">
             {game.genres.slice(0, 2).map((g) => (
-              <span key={g} className="rounded-full bg-bg-elevated px-2 py-0.5 text-xs text-text-muted">
+              <Badge key={g} variant="secondary" size="sm">
                 {g}
-              </span>
+              </Badge>
             ))}
           </div>
         )}
@@ -309,12 +309,12 @@ export function GameCard({
 
         {/* Achievement bar — only for games that have achievements */}
         {achievement_count > 0 && (
-          <div className="h-0.5 w-full rounded-full bg-bg-elevated overflow-hidden">
-            <div
-              className="h-full bg-linear-to-r from-purple-600 to-green-500 rounded-full transition-all duration-700"
-              style={{ width: `${achievementPct}%` }}
-            />
-          </div>
+          <Progress
+            value={achievementPct}
+            size="sm"
+            color={achievementPct === 100 ? "success" : "purple"}
+            aria-label={`Achievement completion: ${achievementPct}%`}
+          />
         )}
       </div>
     </div>
