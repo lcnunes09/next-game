@@ -66,6 +66,32 @@ def extract_steam_tags(
         return None
 
 
+# Store feature categories that show up in the stored tag list for some
+# games — confirmed live: Terraria's first eight are "Single-player,
+# Multi-player, PvP, Online PvP, Co-op, Online Co-op, Steam Achievements,
+# Full controller support", with its real descriptors (Sandbox, Survival,
+# Crafting, Open World) sitting past the [:8] slice every prompt used to
+# take. Exactly the "generic store categories" the docstring above says
+# carry no mechanic/difficulty signal — filtered BEFORE slicing.
+STEAM_FEATURE_TAGS = frozenset(t.lower() for t in (
+    "Single-player", "Singleplayer", "Multi-player", "Multiplayer", "Co-op", "Online Co-op", "Local Co-op",
+    "Online PvP", "PvP", "Local Multiplayer", "Cross-Platform Multiplayer", "Shared/Split Screen",
+    "Steam Achievements", "Steam Trading Cards", "Steam Cloud", "Steam Workshop", "Steam Leaderboards", "Stats",
+    "Full controller support", "Partial Controller Support", "Controller", "Remote Play on TV",
+    "Remote Play Together", "Family Sharing", "In-App Purchases", "Includes level editor",
+    "Captions available", "Early Access", "Free to Play",
+))
+
+
+def descriptor_tags(tags, limit: int = 8) -> list[str]:
+    """Community descriptors only (Sandbox, Survival, Story Rich, ...) —
+    store feature categories stripped before the slice, so a game whose
+    top-voted tags are all features still yields its real descriptors."""
+    if not isinstance(tags, list):
+        return []
+    return [t for t in tags if isinstance(t, str) and t.lower() not in STEAM_FEATURE_TAGS][:limit]
+
+
 # Generic industry release-type terms, not specific game titles — matched
 # as a literal trailing phrase, optionally preceded by ":" or "-". Ordered
 # longest-first so "game of the year edition" is tried before "edition"

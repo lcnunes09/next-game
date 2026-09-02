@@ -788,12 +788,13 @@ class TestContinuePlayingExplanation:
 
         with (
             patch("llm.ollama_client.generate_continue_playing_nudge", return_value="Get back to it!") as mock_nudge,
-            patch("recommender.hybrid.most_similar_seed_games_blended", return_value=[(other.id, 0.5)]),
-            patch("recommender.hybrid.classify_comparison_strength", return_value="weak"),
+            patch("recommender.nudge_inputs.most_similar_seed_games_blended", return_value=[(other.id, 0.5)]),
+            patch("recommender.nudge_inputs.classify_comparison_strength", return_value="weak"),
         ):
             await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
 
-        assert mock_nudge.call_args.kwargs["most_similar_to"] == []
+        assert mock_nudge.call_args.kwargs["named_games"] == []
+        assert not any(r.kind == "taste_match" for r in mock_nudge.call_args.kwargs["reasons"])
 
     async def test_a_strong_comparison_reaches_the_nudge(self, client: AsyncClient, db):
         from datetime import timedelta
@@ -814,18 +815,49 @@ class TestContinuePlayingExplanation:
         # achievement-detail commit expires prior attributes on next access.
         captured = {}
 
-        def _capture(*, most_similar_to, **kwargs):
-            captured["ids"] = [g.id for g in most_similar_to]
+        def _capture(*, named_games, reasons, **kwargs):
+            captured["ids"] = [g.id for g in named_games]
+            captured["reasons"] = reasons
             return "Get back to it!"
 
         with (
             patch("llm.ollama_client.generate_continue_playing_nudge", side_effect=_capture),
-            patch("recommender.hybrid.most_similar_seed_games_blended", return_value=[(other_id, 0.9)]),
-            patch("recommender.hybrid.classify_comparison_strength", return_value="strong"),
+            patch("recommender.nudge_inputs.most_similar_seed_games_blended", return_value=[(other_id, 0.9)]),
+            patch("recommender.nudge_inputs.classify_comparison_strength", return_value="strong"),
         ):
             await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
 
         assert captured["ids"] == [other_id]
+        taste = next(r for r in captured["reasons"] if r.kind == "taste_match")
+        assert taste.named_game == "Uncharted 4"
+
+    async def test_a_favorite_comparison_is_stated_as_one(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Momodora", genres=["Platform"], themes=["Fantasy"])
+        other = make_game(db, steam_appid=101, name="Hades II", genres=["Platform"], themes=["Fantasy"])
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        make_user_game(db, user, other, playtime_minutes=12000, status="played", is_favorite=True)
+        other_id = other.id
+        db.commit()
+
+        captured = {}
+
+        def _capture(*, reasons, **kwargs):
+            captured["reasons"] = reasons
+            return "Get back to it!"
+
+        with (
+            patch("llm.ollama_client.generate_continue_playing_nudge", side_effect=_capture),
+            patch("recommender.nudge_inputs.most_similar_seed_games_blended", return_value=[(other_id, 0.9)]),
+            patch("recommender.nudge_inputs.classify_comparison_strength", return_value="strong"),
+        ):
+            await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+
+        taste = next(r for r in captured["reasons"] if r.kind == "taste_match")
+        assert taste.text == "It shares Fantasy and Platform with Hades II, one of your favorites."
 
     async def test_fallback_on_llm_error(self, client: AsyncClient, db):
         from datetime import timedelta
@@ -903,18 +935,22 @@ class TestContinuePlayingExplanation:
         captured = {}
 
         def _capture(**kwargs):
-            captured["game_reviews"] = kwargs.get("game_reviews")
+            captured["reasons"] = kwargs.get("reasons")
             return "Get back to it!"
 
+        review = MagicMock()
+        review.voted_up = True
+        review.review_text = "Amazing combat and a genuinely moving story throughout."
         with (
             patch("llm.ollama_client.generate_continue_playing_nudge", side_effect=_capture),
-            patch("services.rag.retrieve_relevant_reviews", return_value=["a review"]) as mock_reviews,
+            patch("services.rag.retrieve_relevant_reviews", return_value=[review]) as mock_reviews,
         ):
             await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
 
         mock_reviews.assert_called_once()
         assert mock_reviews.call_args.kwargs["steam_appid"] == 100
-        assert captured["game_reviews"] == ["a review"]
+        quote = next(r for r in captured["reasons"] if r.kind == "review")
+        assert "Amazing combat" in quote.text
 
     async def test_no_review_fetch_for_a_game_with_no_steam_appid(self, client: AsyncClient, db):
         """An Xbox/PSN-only game has nothing to key a Steam review lookup
@@ -930,7 +966,7 @@ class TestContinuePlayingExplanation:
         captured = {}
 
         def _capture(**kwargs):
-            captured["game_reviews"] = kwargs.get("game_reviews")
+            captured["reasons"] = kwargs.get("reasons")
             return "Get back to it!"
 
         with (
@@ -940,7 +976,7 @@ class TestContinuePlayingExplanation:
             await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
 
         mock_reviews.assert_not_called()
-        assert captured["game_reviews"] == []
+        assert not any(r.kind == "review" for r in captured["reasons"])
 
     async def test_passes_taste_description_through_to_the_nudge(self, client: AsyncClient, db):
         from datetime import timedelta
@@ -966,11 +1002,11 @@ class TestContinuePlayingExplanation:
 
         assert captured["taste_description"] == "cozy slow-paced farming sims"
 
-    async def test_passes_user_avg_playtime_hours_through(self, client: AsyncClient, db):
+    async def test_length_fit_reason_uses_the_players_average_playtime(self, client: AsyncClient, db):
         from datetime import timedelta
 
         user = make_user(db)
-        game = make_game(db, steam_appid=100, name="Some Game")
+        game = make_game(db, steam_appid=100, name="Some Game", hltb_main=30.0)
         ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
         ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
         other = make_game(db, steam_appid=101, name="Other Game")
@@ -980,7 +1016,7 @@ class TestContinuePlayingExplanation:
         captured = {}
 
         def _capture(**kwargs):
-            captured["user_avg_playtime_hours"] = kwargs.get("user_avg_playtime_hours")
+            captured["reasons"] = kwargs.get("reasons")
             return "Get back to it!"
 
         with (
@@ -989,8 +1025,30 @@ class TestContinuePlayingExplanation:
         ):
             await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
 
-        # (1200 + 2400) minutes / 2 games / 60 = 30.0h
-        assert captured["user_avg_playtime_hours"] == 30.0
+        # (1200 + 2400) minutes / 2 games / 60 = 30.0h average → a 30h game fits.
+        fit = next(r for r in captured["reasons"] if r.kind == "length_fit")
+        assert fit.text == "At ~30h, it's about the length of games you usually finish."
+
+    async def test_fallback_on_llm_error_never_states_a_percentage_for_an_early_game(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Terraria")
+        ug = make_user_game(db, user, game, playtime_minutes=30, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=840)
+        ug.achievement_count = 137
+        ug.achievement_unlocked = 3
+        db.commit()
+
+        with (
+            patch("llm.ollama_client.generate_continue_playing_nudge", side_effect=RuntimeError("down")),
+            patch("services.rag.retrieve_relevant_reviews", return_value=[]),
+        ):
+            response = await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+
+        text = response.json()["explanation"]
+        assert "Terraria" in text
+        assert "%" not in text
 
 
 @pytest.mark.asyncio
