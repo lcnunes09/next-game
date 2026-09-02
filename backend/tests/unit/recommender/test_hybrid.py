@@ -1284,6 +1284,210 @@ class TestGetContinuePlayingRecommendations:
         result_ids = [r["game_id"] for r in results]
         assert result_ids.index(stale_game.id) < result_ids.index(less_stale_game.id)
 
+    # ── Round 3: investment-led ranking, reserved slots, rotation, MMR ───
+
+    def _stale(self, db, user, game, *, playtime=300, days=60, unlocked=None, total=None, **ug_kwargs):
+        ug = make_user_game(db, user, game, playtime_minutes=playtime, status="playing", **ug_kwargs)
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=days)
+        if total is not None:
+            ug.achievement_count = total
+            ug.achievement_unlocked = unlocked
+        db.commit()
+        return ug
+
+    def test_midway_outranks_early_at_equal_taste_and_staleness(self, db: Session):
+        user = make_user(db)
+        early = make_game(db, steam_appid=1, name="Early")
+        midway = make_game(db, steam_appid=2, name="Midway")
+        self._stale(db, user, early, unlocked=1, total=10)
+        self._stale(db, user, midway, unlocked=6, total=10)
+
+        with patch("recommender.hybrid.similarity_scores_for_ids", return_value={}):
+            results = get_continue_playing_recommendations(user, db)
+        assert [r["game_id"] for r in results] == [midway.id, early.id]
+        assert results[0]["investment_score"] > results[1]["investment_score"]
+
+    def test_favorite_flips_a_tie(self, db: Session):
+        user = make_user(db)
+        plain = make_game(db, steam_appid=1, name="Plain")
+        fav = make_game(db, steam_appid=2, name="Fav")
+        self._stale(db, user, plain, unlocked=6, total=10)
+        self._stale(db, user, fav, unlocked=6, total=10, is_favorite=True)
+
+        with patch("recommender.hybrid.similarity_scores_for_ids", return_value={}):
+            results = get_continue_playing_recommendations(user, db)
+        assert results[0]["game_id"] == fav.id
+
+    def test_low_personal_rating_ranks_lower(self, db: Session):
+        user = make_user(db)
+        liked = make_game(db, steam_appid=1, name="Liked")
+        disliked = make_game(db, steam_appid=2, name="Disliked")
+        self._stale(db, user, liked, unlocked=6, total=10)
+        self._stale(db, user, disliked, unlocked=6, total=10, personal_rating=3)
+
+        with patch("recommender.hybrid.similarity_scores_for_ids", return_value={}):
+            results = get_continue_playing_recommendations(user, db)
+        assert [r["game_id"] for r in results] == [liked.id, disliked.id]
+
+    def test_finished_game_is_never_nudged(self, db: Session):
+        user = make_user(db)
+        done = make_game(db, steam_appid=1, name="Done")
+        self._stale(db, user, done, unlocked=10, total=10)
+
+        results = get_continue_playing_recommendations(user, db)
+        assert results == []
+
+    def test_staleness_still_separates_games_untouched_over_a_year(self, db: Session):
+        """The old exp(-days/60) rounded to 3dp was a flat 1.000 past ~15
+        months — the exact reason the lane was a pure taste_fit sort."""
+        user = make_user(db)
+        a = make_game(db, steam_appid=1)
+        b = make_game(db, steam_appid=2)
+        self._stale(db, user, a, days=457)
+        self._stale(db, user, b, days=900)
+
+        results = get_continue_playing_recommendations(user, db)
+        by_id = {r["game_id"]: r for r in results}
+        assert by_id[b.id]["staleness_score"] > by_id[a.id]["staleness_score"]
+        assert by_id[a.id]["staleness_score"] < 1.0
+
+    def test_barely_started_games_get_a_reserved_minority_of_slots(self, db: Session):
+        from recommender.hybrid import CONTINUE_PLAYING_BARELY_STARTED_SLOTS
+
+        user = make_user(db)
+        for i in range(10):
+            self._stale(db, user, make_game(db, steam_appid=100 + i), playtime=300)
+        for i in range(10):
+            self._stale(db, user, make_game(db, steam_appid=200 + i), playtime=30)
+
+        with patch("recommender.hybrid.similarity_scores_for_ids", return_value={}):
+            results = get_continue_playing_recommendations(user, db, n=10)
+        flags = [r["barely_started"] for r in results]
+        assert len(results) == 10
+        assert flags.count(True) == CONTINUE_PLAYING_BARELY_STARTED_SLOTS
+        # In-progress first, barely-started at the tail.
+        assert flags == [False] * (10 - CONTINUE_PLAYING_BARELY_STARTED_SLOTS) + [True] * CONTINUE_PLAYING_BARELY_STARTED_SLOTS
+
+    def test_in_progress_tops_up_when_few_barely_started_games_exist(self, db: Session):
+        user = make_user(db)
+        for i in range(10):
+            self._stale(db, user, make_game(db, steam_appid=100 + i), playtime=300)
+        for i in range(2):
+            self._stale(db, user, make_game(db, steam_appid=200 + i), playtime=30)
+
+        with patch("recommender.hybrid.similarity_scores_for_ids", return_value={}):
+            results = get_continue_playing_recommendations(user, db, n=10)
+        flags = [r["barely_started"] for r in results]
+        assert flags.count(True) == 2
+        assert flags.count(False) == 8
+
+    def test_barely_started_tops_up_when_few_in_progress_games_exist(self, db: Session):
+        user = make_user(db)
+        for i in range(2):
+            self._stale(db, user, make_game(db, steam_appid=100 + i), playtime=300)
+        for i in range(10):
+            self._stale(db, user, make_game(db, steam_appid=200 + i), playtime=30)
+
+        with patch("recommender.hybrid.similarity_scores_for_ids", return_value={}):
+            results = get_continue_playing_recommendations(user, db, n=10)
+        flags = [r["barely_started"] for r in results]
+        assert flags.count(False) == 2
+        assert flags.count(True) == 8
+
+    def test_repeat_delivery_penalties_applied_against_the_lanes_own_context(self, db: Session):
+        from recommender.hybrid import CONTINUE_PLAYING_CONTEXT
+
+        user = make_user(db)
+        shown_a_lot = make_game(db, steam_appid=1, name="Shown A Lot")
+        fresh = make_game(db, steam_appid=2, name="Fresh")
+        self._stale(db, user, shown_a_lot, unlocked=6, total=10)
+        self._stale(db, user, fresh, unlocked=6, total=10)
+
+        with (
+            patch("recommender.hybrid.similarity_scores_for_ids", return_value={}),
+            patch("recommender.hybrid._repeat_delivery_penalties", return_value={shown_a_lot.id: 0.5}) as mock_pen,
+        ):
+            results = get_continue_playing_recommendations(user, db)
+
+        assert mock_pen.call_args.kwargs["context"] == CONTINUE_PLAYING_CONTEXT
+        assert [r["game_id"] for r in results] == [fresh.id, shown_a_lot.id]
+
+    def test_mmr_reranks_with_theme_and_tag_keys(self, db: Session):
+        from recommender.hybrid import CONTINUE_PLAYING_MMR_LAMBDA, CONTINUE_PLAYING_GENRE_CAP_RATIO
+
+        user = make_user(db)
+        for i in range(3):
+            self._stale(db, user, make_game(db, steam_appid=100 + i), playtime=300)
+
+        def passthrough(rows, **kwargs):
+            return rows[: kwargs["top_k"]]
+
+        with (
+            patch("recommender.hybrid.similarity_scores_for_ids", return_value={}),
+            patch("recommender.hybrid.mmr_rerank", side_effect=passthrough) as mock_mmr,
+        ):
+            results = get_continue_playing_recommendations(user, db)
+
+        assert len(results) == 3
+        kwargs = mock_mmr.call_args.kwargs
+        assert kwargs["theme_key"] == "themes"
+        assert kwargs["tags_key"] == "steam_tags"
+        assert kwargs["lambda_param"] == CONTINUE_PLAYING_MMR_LAMBDA
+        assert kwargs["genre_cap_ratio"] == CONTINUE_PLAYING_GENRE_CAP_RATIO
+
+    def test_rows_expose_ranking_terms_and_hide_mmr_inputs(self, db: Session):
+        user = make_user(db)
+        self._stale(db, user, make_game(db, steam_appid=1), unlocked=6, total=10)
+
+        results = get_continue_playing_recommendations(user, db)
+        row = results[0]
+        assert 0.0 <= row["investment_score"] <= 1.0
+        assert 0.0 <= row["quality_score"] <= 1.0
+        assert row["barely_started"] is False
+        for mmr_only in ("genres", "themes", "steam_tags"):
+            assert mmr_only not in row
+
+
+class TestContinuePlayingRankingHelpers:
+    def test_investment_ladder_prefers_more_progress(self):
+        from recommender.hybrid import _continue_playing_investment
+
+        tiers = ["edge_of_done", "deep", "midway", "past_main_story", "early", None]
+        scores = [_continue_playing_investment(t, False, None) for t in tiers]
+        assert scores == sorted(scores, reverse=True)
+        assert scores[-1] > 0.0
+
+    def test_favorite_and_rating_bonuses_and_penalty(self):
+        from recommender.hybrid import (
+            _continue_playing_investment, CONTINUE_PLAYING_FAVORITE_BONUS,
+            CONTINUE_PLAYING_RATED_BONUS, CONTINUE_PLAYING_LOW_RATING_PENALTY,
+        )
+
+        base = _continue_playing_investment("midway", False, None)
+        assert _continue_playing_investment("midway", True, None) == pytest.approx(base + CONTINUE_PLAYING_FAVORITE_BONUS)
+        assert _continue_playing_investment("midway", False, 8) == pytest.approx(base + CONTINUE_PLAYING_RATED_BONUS)
+        assert _continue_playing_investment("midway", False, 3) == pytest.approx(base - CONTINUE_PLAYING_LOW_RATING_PENALTY)
+        # A favorite at the top of the ladder clamps at 1.0, never above.
+        assert _continue_playing_investment("edge_of_done", True, 10) == 1.0
+
+    def test_staleness_is_log_scale_monotonic_and_saturates_at_two_years(self):
+        from recommender.hybrid import _continue_playing_staleness, CONTINUE_PLAYING_MIN_STALENESS_DAYS
+
+        floor = _continue_playing_staleness(CONTINUE_PLAYING_MIN_STALENESS_DAYS)
+        assert 0.0 < floor < 0.2
+        assert _continue_playing_staleness(180) < _continue_playing_staleness(365) < _continue_playing_staleness(457) < _continue_playing_staleness(700)
+        assert _continue_playing_staleness(730) == 1.0
+        assert _continue_playing_staleness(5000) == 1.0
+
+    def test_barely_started_needs_low_playtime_and_no_real_progress(self):
+        from recommender.hybrid import _is_barely_started
+
+        assert _is_barely_started(30, "early") is True
+        assert _is_barely_started(30, None) is True
+        assert _is_barely_started(300, "early") is False
+        # Console title: 0 tracked minutes but real trophy progress.
+        assert _is_barely_started(0, "midway") is False
+
 
 class TestRepeatDeliveryPenalties:
     """
@@ -1380,6 +1584,48 @@ class TestRepeatDeliveryPenalties:
 
         penalties = _repeat_delivery_penalties(user.id, db)
         assert old_game.id not in penalties
+
+    # ── Per-lane rotation windows (RecommendationDelivered.context) ───────
+
+    def test_context_rows_are_invisible_to_the_default_stream(self, db: Session):
+        """Continue Playing writes its own context — those rows must not
+        crowd library/discover/new-releases out of their 5-batch window."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        for _ in range(3):
+            make_recommendation_delivered(db, user, game, context="continue_playing")
+
+        assert _repeat_delivery_penalties(user.id, db) == {}
+
+    def test_default_stream_rows_are_invisible_to_a_context(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        for _ in range(3):
+            make_recommendation_delivered(db, user, game)
+
+        assert _repeat_delivery_penalties(user.id, db, context="continue_playing") == {}
+
+    def test_penalized_within_its_own_context(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        for _ in range(3):
+            make_recommendation_delivered(db, user, game, context="continue_playing")
+
+        penalties = _repeat_delivery_penalties(user.id, db, context="continue_playing")
+        assert penalties[game.id] == pytest.approx(_ROTATION_PENALTY_PER_REPEAT_UNVIEWED * 2)
+
+    def test_lookback_window_is_per_context(self, db: Session):
+        """Five newer batches from the OTHER lane must not evict this
+        lane's own history from its window."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        for _ in range(2):
+            make_recommendation_delivered(db, user, game, context="continue_playing")
+        for i in range(5):
+            make_recommendation_delivered(db, user, make_game(db, steam_appid=100 + i))
+
+        penalties = _repeat_delivery_penalties(user.id, db, context="continue_playing")
+        assert game.id in penalties
 
 
 class TestSaveRecommendations:

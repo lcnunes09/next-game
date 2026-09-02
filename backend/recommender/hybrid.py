@@ -4,6 +4,7 @@ library based on similarity to their most-played (enjoyed) games.
 Also supports discover: recommend games outside the user's library (catalog pool).
 """
 import logging
+import math
 from typing import Optional
 import numpy as np
 from sqlalchemy.orm import Session, joinedload
@@ -1259,7 +1260,7 @@ _ROTATION_PENALTY_PER_REPEAT_UNVIEWED = 0.05
 _ROTATION_PENALTY_CAP_UNVIEWED = 0.18
 
 
-def _repeat_delivery_penalties(user_id: int, db: Session) -> dict[int, float]:
+def _repeat_delivery_penalties(user_id: int, db: Session, context: Optional[str] = None) -> dict[int, float]:
     """
     A small decaying score penalty for games delivered repeatedly across the
     user's last few batches without a subsequent like — so near-tied
@@ -1268,6 +1269,12 @@ def _repeat_delivery_penalties(user_id: int, db: Session) -> dict[int, float]:
     than literal randomness undermining trust in the ranking. A like clears
     the penalty outright: repetition is only a problem when a game keeps
     being shown and ignored, not when it's genuinely core to the user's taste.
+
+    context: which lane's delivery history to rotate against. None (the
+    default, and what library/discover/new-releases pass) reads only rows
+    with a NULL RecommendationDelivered.context — the legacy shared stream —
+    so a lane that stamps its own context (Continue Playing) neither crowds
+    those lanes out of their 5-batch window nor gets crowded out by them.
 
     Viewed/interacted-aware: a real click or wishlist-save is as strong a
     "keep showing me this" signal as a like, so it clears the penalty the
@@ -1287,7 +1294,12 @@ def _repeat_delivery_penalties(user_id: int, db: Session) -> dict[int, float]:
                 RecommendationDelivered.recommendation_batch_id,
                 func.max(RecommendationDelivered.delivered_at).label("last_delivered_at"),
             )
-            .filter(RecommendationDelivered.user_id == user_id)
+            .filter(
+                RecommendationDelivered.user_id == user_id,
+                RecommendationDelivered.context == context
+                if context is not None
+                else RecommendationDelivered.context.is_(None),
+            )
             .group_by(RecommendationDelivered.recommendation_batch_id)
             .order_by(func.max(RecommendationDelivered.delivered_at).desc())
             .limit(_ROTATION_LOOKBACK_BATCHES)
@@ -1641,6 +1653,95 @@ def generate_new_releases_recommendations(user: User, db: Session, n: int = 10) 
 CONTINUE_PLAYING_MIN_STALENESS_DAYS = 14
 
 
+#: RecommendationDelivered.context for this lane — see _repeat_delivery_penalties.
+CONTINUE_PLAYING_CONTEXT = "continue_playing"
+
+# Round 3 ranking. Confirmed live before this: the lane was a pure TF-IDF
+# taste_fit sort (staleness saturated at exactly 1.0 for anything untouched
+# ≥457 days, and the top-10 taste_fit spread was only 0.43-0.48), so the same
+# ten barely-started games came back on every visit while genuinely
+# in-progress ones (midway/deep/edge-of-done, favorites) ranked below them.
+# Investment now dominates the ordering (tier ladder spread 0.65 × 0.35 =
+# 0.23 vs taste_fit's 0.02), taste and quality break ties, staleness nudges.
+CONTINUE_PLAYING_WEIGHT_TASTE = 0.35
+CONTINUE_PLAYING_WEIGHT_INVESTMENT = 0.35
+CONTINUE_PLAYING_WEIGHT_QUALITY = 0.20
+CONTINUE_PLAYING_WEIGHT_STALENESS = 0.10
+
+# How much is "already invested", by services/completion.py tier.
+_CONTINUE_PLAYING_INVESTMENT_BY_TIER = {
+    "edge_of_done": 1.0,
+    "deep": 0.9,
+    "midway": 0.7,
+    "past_main_story": 0.6,
+    "early": 0.35,
+}
+CONTINUE_PLAYING_INVESTMENT_UNKNOWN = 0.2  # no completion signal at all
+CONTINUE_PLAYING_FAVORITE_BONUS = 0.15
+CONTINUE_PLAYING_RATED_BONUS = 0.10        # personal_rating >= HIGH_RATING_THRESHOLD
+CONTINUE_PLAYING_LOW_RATING_PENALTY = 0.15  # personal_rating <= this module's "didn't like it" bar
+CONTINUE_PLAYING_LOW_RATING_MAX = 4
+
+# Staleness on a log scale that only reaches 1.0 at two years — the old
+# exp(-days/60) rounded to 3dp was a flat 1.000 for everything past ~15
+# months, so it separated nothing in a backlog of long-abandoned games.
+CONTINUE_PLAYING_STALENESS_SATURATION_DAYS = 730
+
+# A game with under an hour on the clock and no real progress isn't
+# "continue playing" so much as "give it a real try" — it gets a reserved
+# minority of the slots (user's own call), never the whole lane.
+CONTINUE_PLAYING_BARELY_STARTED_MINUTES = 60
+CONTINUE_PLAYING_BARELY_STARTED_SLOTS = 3
+
+# Anti-clumping only (five platformers in a row), not the user's
+# exploration_preference — that setting is about discovery appetite.
+CONTINUE_PLAYING_MMR_LAMBDA = 0.8
+CONTINUE_PLAYING_GENRE_CAP_RATIO = 0.34
+
+
+def _continue_playing_investment(tier: Optional[str], is_favorite: bool, personal_rating: Optional[int]) -> float:
+    base = _CONTINUE_PLAYING_INVESTMENT_BY_TIER.get(tier, CONTINUE_PLAYING_INVESTMENT_UNKNOWN)
+    if is_favorite:
+        base += CONTINUE_PLAYING_FAVORITE_BONUS
+    if personal_rating is not None:
+        if personal_rating >= HIGH_RATING_THRESHOLD:
+            base += CONTINUE_PLAYING_RATED_BONUS
+        elif personal_rating <= CONTINUE_PLAYING_LOW_RATING_MAX:
+            base -= CONTINUE_PLAYING_LOW_RATING_PENALTY
+    return max(0.0, min(1.0, base))
+
+
+def _continue_playing_staleness(days_since: int) -> float:
+    # Measured from the pool floor: 14d ≈ 0.11, 60d ≈ 0.59, 180d ≈ 0.78,
+    # 365d ≈ 0.90, 730d = 1.0 — monotonic and still discriminating well
+    # past a year.
+    over_floor = max(0, days_since - CONTINUE_PLAYING_MIN_STALENESS_DAYS)
+    span = CONTINUE_PLAYING_STALENESS_SATURATION_DAYS - CONTINUE_PLAYING_MIN_STALENESS_DAYS
+    return min(1.0, math.log1p(over_floor + 1) / math.log1p(span + 1))
+
+
+def _is_barely_started(playtime_minutes: Optional[int], tier: Optional[str]) -> bool:
+    # Playtime AND tier: a PSN/Xbox title reporting 0 tracked minutes but
+    # real trophy progress is not "barely started" (the console-playtime
+    # proxy in calculate_implicit_score documents that exact case).
+    return (playtime_minutes or 0) < CONTINUE_PLAYING_BARELY_STARTED_MINUTES and tier in (None, "early")
+
+
+def _continue_playing_rerank(rows: list[dict], k: int) -> list[dict]:
+    if k <= 0 or not rows:
+        return []
+    return mmr_rerank(
+        rows,
+        lambda_param=CONTINUE_PLAYING_MMR_LAMBDA,
+        top_k=k,
+        genre_key="genres",
+        score_key="score",
+        theme_key="themes",
+        tags_key="steam_tags",
+        genre_cap_ratio=CONTINUE_PLAYING_GENRE_CAP_RATIO,
+    )
+
+
 def get_continue_playing_recommendations(user: User, db: Session, n: int = 10) -> list[dict]:
     """
     Resurfaces games the user has started (status "playing" or "paused")
@@ -1649,11 +1750,17 @@ def get_continue_playing_recommendations(user: User, db: Session, n: int = 10) -
     only ever draws from unplayed backlog (0 hours) and never looks back
     at what's already been started.
 
-    Ranks by a blend of taste-fit (content similarity to the user's *other*
-    seed games — the game is excluded from its own comparison set) and
-    staleness (inverted recency boost — the longer it's been untouched, the
-    more it's worth surfacing), so a stale game that barely matches the
-    user's taste doesn't outrank one that's both stale and a strong fit.
+    Ranks by investment (real completion tier, favorite flag, the user's
+    own rating — see the CONTINUE_PLAYING_* constants above for why this
+    term leads), taste-fit (content similarity to the user's *other* seed
+    games — the game is excluded from its own comparison set), quality
+    (quality_prior_score, with the length axis neutral: a game they already
+    own and started shouldn't be ranked down for being long) and a
+    log-scale staleness. Rotates across visits via _repeat_delivery_penalties
+    against this lane's own delivery history, de-clumps genres with MMR,
+    and reserves a minority of slots for barely-started games so they're
+    reachable without swamping the genuinely in-progress ones. Finished
+    games (tier "complete") are never nudged.
     """
     started_rows = (
         db.query(UserGame)
@@ -1688,20 +1795,15 @@ def get_continue_playing_recommendations(user: User, db: Session, n: int = 10) -
     games_by_id = {
         g.id: g for g in db.query(Game).filter(Game.id.in_([ug.game_id for ug, _ in stale_rows])).all()
     }
+    global_mean_rating = _global_mean_igdb_rating(db)
+    repeat_penalties = _repeat_delivery_penalties(user.id, db, context=CONTINUE_PLAYING_CONTEXT)
 
-    results = []
+    in_progress: list[dict] = []
+    barely_started: list[dict] = []
     for ug, days_since in stale_rows:
         game = games_by_id.get(ug.game_id)
         if not game:
             continue
-
-        other_seed_ids = [sid for sid in all_seed_ids if sid != ug.game_id]
-        taste_fit = 0.0
-        if other_seed_ids:
-            taste_fit = similarity_scores_for_ids(other_seed_ids, [ug.game_id]).get(ug.game_id, 0.0)
-
-        staleness_score = 1.0 - calculate_recency_boost(ug.last_played)
-        combined_score = 0.7 * taste_fit + 0.3 * staleness_score
 
         signal = completion_signal(
             playtime_minutes=ug.playtime_minutes,
@@ -1710,8 +1812,27 @@ def get_continue_playing_recommendations(user: User, db: Session, n: int = 10) -
             achievement_unlocked=ug.achievement_unlocked or 0,
             hltb_main=game.hltb_main,
         )
+        if signal.tier == "complete":
+            continue  # never nudge someone about a game they've finished
 
-        results.append({
+        other_seed_ids = [sid for sid in all_seed_ids if sid != ug.game_id]
+        taste_fit = 0.0
+        if other_seed_ids:
+            taste_fit = similarity_scores_for_ids(other_seed_ids, [ug.game_id]).get(ug.game_id, 0.0)
+
+        investment = _continue_playing_investment(signal.tier, bool(ug.is_favorite), ug.personal_rating)
+        quality = quality_prior_score(game, None, global_mean_rating)
+        staleness_score = _continue_playing_staleness(days_since)
+        combined_score = (
+            CONTINUE_PLAYING_WEIGHT_TASTE * taste_fit
+            + CONTINUE_PLAYING_WEIGHT_INVESTMENT * investment
+            + CONTINUE_PLAYING_WEIGHT_QUALITY * quality
+            + CONTINUE_PLAYING_WEIGHT_STALENESS * staleness_score
+        )
+        combined_score = max(0.0, combined_score - repeat_penalties.get(game.id, 0.0))
+        is_barely_started = _is_barely_started(ug.playtime_minutes, signal.tier)
+
+        row = {
             "game_id": game.id,
             "steam_appid": game.steam_appid,
             "name": game.name,
@@ -1719,6 +1840,9 @@ def get_continue_playing_recommendations(user: User, db: Session, n: int = 10) -
             "score": round(combined_score, 4),
             "taste_fit_score": round(taste_fit, 4),
             "staleness_score": round(staleness_score, 4),
+            "investment_score": round(investment, 4),
+            "quality_score": round(quality, 4),
+            "barely_started": is_barely_started,
             "playtime_minutes": ug.playtime_minutes,
             "last_played": ug.last_played,
             "days_since_played": days_since,
@@ -1730,10 +1854,27 @@ def get_continue_playing_recommendations(user: User, db: Session, n: int = 10) -
             "completion_tier": signal.tier,
             "hltb_progress_ratio": signal.hltb_ratio,
             "has_dlc": bool(game.igdb_dlc_ids),
-        })
+            # MMR inputs only — stripped before returning.
+            "genres": game.genres or [],
+            "themes": game.themes or [],
+            "steam_tags": game.steam_tags or [],
+        }
+        (barely_started if is_barely_started else in_progress).append(row)
 
-    results.sort(key=lambda r: r["score"], reverse=True)
-    return results[:n]
+    in_progress.sort(key=lambda r: r["score"], reverse=True)
+    barely_started.sort(key=lambda r: r["score"], reverse=True)
+
+    # Reserved minority for barely-started games; either partition tops the
+    # other up when it's short, in-progress first in the output.
+    barely_slots = min(CONTINUE_PLAYING_BARELY_STARTED_SLOTS, len(barely_started), n)
+    progress_slots = min(n - barely_slots, len(in_progress))
+    barely_slots = min(n - progress_slots, len(barely_started))
+
+    picked = _continue_playing_rerank(in_progress, progress_slots) + _continue_playing_rerank(barely_started, barely_slots)
+    for row in picked:
+        for mmr_only_key in ("genres", "themes", "steam_tags"):
+            row.pop(mmr_only_key, None)
+    return picked
 
 
 def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) -> list[dict]:

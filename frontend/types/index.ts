@@ -235,6 +235,14 @@ export interface ContinuePlayingItem {
   score: number
   taste_fit_score: number
   staleness_score: number
+  /** How much is already invested (completion tier + favorite + own rating) — the term that leads the lane's ranking. */
+  investment_score?: number
+  /** The game's own quality prior (rating/sentiment), length axis neutral. */
+  quality_score?: number | null
+  /** Under an hour in with no real progress — shown in a reserved minority of slots as "give it a real try". */
+  barely_started?: boolean
+  /** RecommendationDelivered.id for this row — report view/interaction tracking events against this. */
+  delivered_id?: number | null
   playtime_minutes: number
   last_played: string | null
   days_since_played: number
