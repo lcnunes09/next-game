@@ -1698,6 +1698,48 @@ class TestGenerateContinuePlayingNudge:
         assert "14 achievements" not in nudge
         assert "81%" in nudge
 
+    def test_a_hallucinated_remaining_count_not_adjacent_to_the_word_is_also_dropped(self) -> None:
+        """Re-verifying live after the fix above, the model found a second
+        way to state the same wrong number: "...achievements, leaving just
+        14 more!" — "achievement(s)" appears in the sentence, just not
+        immediately next to the fabricated "14" this time, so the original
+        adjacent-word-only pattern missed it."""
+        mock_game = _game_mock("Indiana Jones and the Great Circle", genres=[], themes=[])
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": (
+            "You've unlocked 81% of Indiana Jones and the Great Circle's achievements, leaving just 14 more! "
+            "Dive back in and finish the job."
+        )}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                nudge = generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=3540, days_since_played=523,
+                    completion=_completion(unlocked=45, total=55, percent=81, remaining=10, tier="deep"),
+                )
+
+        assert "14 more" not in nudge
+        assert "Dive back in and finish the job." in nudge
+
+    def test_a_correct_remaining_count_not_adjacent_to_the_word_survives(self) -> None:
+        mock_game = _game_mock("Indiana Jones and the Great Circle", genres=[], themes=[])
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": (
+            "You've unlocked 81% of Indiana Jones and the Great Circle's achievements, leaving just 10 more! "
+            "Dive back in and finish the job."
+        )}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                nudge = generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=3540, days_since_played=523,
+                    completion=_completion(unlocked=45, total=55, percent=81, remaining=10, tier="deep"),
+                )
+
+        assert "leaving just 10 more!" in nudge
+
     # ── Quality/taste-fit/relevance material (the "why come back" fix) ────
 
     def test_quality_line_states_igdb_rating_when_rating_count_is_high_enough(self) -> None:
