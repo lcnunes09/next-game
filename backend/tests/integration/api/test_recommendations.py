@@ -836,6 +836,109 @@ class TestContinuePlayingExplanation:
         assert response.status_code == 200
         assert response.json()["explanation"] == "Get back to it!"
 
+    # ── Quality/taste-fit/relevance threading (the "why come back" fix) ───
+
+    async def test_fetches_reviews_for_a_steam_game(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Hades")
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        db.commit()
+
+        captured = {}
+
+        def _capture(**kwargs):
+            captured["game_reviews"] = kwargs.get("game_reviews")
+            return "Get back to it!"
+
+        with (
+            patch("llm.ollama_client.generate_continue_playing_nudge", side_effect=_capture),
+            patch("services.rag.retrieve_relevant_reviews", return_value=["a review"]) as mock_reviews,
+        ):
+            await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+
+        mock_reviews.assert_called_once()
+        assert mock_reviews.call_args.kwargs["steam_appid"] == 100
+        assert captured["game_reviews"] == ["a review"]
+
+    async def test_no_review_fetch_for_a_game_with_no_steam_appid(self, client: AsyncClient, db):
+        """An Xbox/PSN-only game has nothing to key a Steam review lookup
+        on — confirm the endpoint never even attempts the RAG call."""
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=None, name="Xbox-only Game")
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        db.commit()
+
+        captured = {}
+
+        def _capture(**kwargs):
+            captured["game_reviews"] = kwargs.get("game_reviews")
+            return "Get back to it!"
+
+        with (
+            patch("llm.ollama_client.generate_continue_playing_nudge", side_effect=_capture),
+            patch("services.rag.retrieve_relevant_reviews") as mock_reviews,
+        ):
+            await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+
+        mock_reviews.assert_not_called()
+        assert captured["game_reviews"] == []
+
+    async def test_passes_taste_description_through_to_the_nudge(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Some Game")
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        db.add(UserProfile(user_id=user.id, taste_description="cozy slow-paced farming sims"))
+        db.commit()
+
+        captured = {}
+
+        def _capture(**kwargs):
+            captured["taste_description"] = kwargs.get("taste_description")
+            return "Get back to it!"
+
+        with (
+            patch("llm.ollama_client.generate_continue_playing_nudge", side_effect=_capture),
+            patch("services.rag.retrieve_relevant_reviews", return_value=[]),
+        ):
+            await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+
+        assert captured["taste_description"] == "cozy slow-paced farming sims"
+
+    async def test_passes_user_avg_playtime_hours_through(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Some Game")
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        other = make_game(db, steam_appid=101, name="Other Game")
+        make_user_game(db, user, other, playtime_minutes=2400, status="played")
+        db.commit()
+
+        captured = {}
+
+        def _capture(**kwargs):
+            captured["user_avg_playtime_hours"] = kwargs.get("user_avg_playtime_hours")
+            return "Get back to it!"
+
+        with (
+            patch("llm.ollama_client.generate_continue_playing_nudge", side_effect=_capture),
+            patch("services.rag.retrieve_relevant_reviews", return_value=[]),
+        ):
+            await client.get(f"/api/recommendations/continue-playing/{game.id}/explanation")
+
+        # (1200 + 2400) minutes / 2 games / 60 = 30.0h
+        assert captured["user_avg_playtime_hours"] == 30.0
+
 
 @pytest.mark.asyncio
 class TestRefreshRecommendations:
