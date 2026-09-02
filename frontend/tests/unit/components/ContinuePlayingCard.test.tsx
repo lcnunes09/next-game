@@ -118,6 +118,67 @@ describe("ContinuePlayingCard", () => {
     })
   })
 
+  // ── Completion signal (the same fact the AI nudge is grounded in) ──────
+
+  it("shows achievement progress when completion_kind is achievements", () => {
+    render(
+      <ContinuePlayingCard
+        item={makeContinuePlayingItem({
+          completion_kind: "achievements",
+          achievement_unlocked: 45,
+          achievement_count: 55,
+          completion_percent: 81,
+        })}
+      />
+    )
+    expect(screen.getByText("Progress")).toBeInTheDocument()
+    expect(screen.getByText("45/55 (81%)")).toBeInTheDocument()
+  })
+
+  it("shows story progress (HLTB-based) when completion_kind is hltb", () => {
+    render(
+      <ContinuePlayingCard
+        item={makeContinuePlayingItem({
+          completion_kind: "hltb",
+          hltb_progress_ratio: 0.03,
+          playtime_minutes: 30,
+          game: makeGame({ hltb_main: 15 }),
+        })}
+      />
+    )
+    expect(screen.getByText("Story progress")).toBeInTheDocument()
+    expect(screen.getByText("30m of ~15.0h main story")).toBeInTheDocument()
+  })
+
+  it("shows no progress row at all when completion_kind is unknown", () => {
+    render(<ContinuePlayingCard item={makeContinuePlayingItem({ completion_kind: "unknown" })} />)
+    expect(screen.queryByText("Progress")).not.toBeInTheDocument()
+    expect(screen.queryByText("Story progress")).not.toBeInTheDocument()
+  })
+
+  it("does not render the hltb row without a real hltb_main on the game", () => {
+    render(
+      <ContinuePlayingCard
+        item={makeContinuePlayingItem({
+          completion_kind: "hltb",
+          hltb_progress_ratio: 0.03,
+          game: makeGame({ hltb_main: null }),
+        })}
+      />
+    )
+    expect(screen.queryByText("Story progress")).not.toBeInTheDocument()
+  })
+
+  it("shows a Paused pill when the game was deliberately set aside", () => {
+    render(<ContinuePlayingCard item={makeContinuePlayingItem({ status: "paused" })} />)
+    expect(screen.getByText("Paused")).toBeInTheDocument()
+  })
+
+  it("shows no Paused pill for a game still marked playing", () => {
+    render(<ContinuePlayingCard item={makeContinuePlayingItem({ status: "playing" })} />)
+    expect(screen.queryByText("Paused")).not.toBeInTheDocument()
+  })
+
   it("clicking Regenerate re-fetches with forceRefresh=true", async () => {
     render(<ContinuePlayingCard item={makeContinuePlayingItem()} />)
     await user.click(screen.getByText(/Why pick this back up/i))

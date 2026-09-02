@@ -3,12 +3,12 @@
 import Image from "next/image"
 import { useState } from "react"
 import { motion } from "framer-motion"
-import { Sparkles, Clock, Hourglass, ChevronDown, RefreshCw } from "lucide-react"
+import { Sparkles, Clock, Hourglass, ChevronDown, RefreshCw, Trophy } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
 import { InfoTooltip } from "@/components/InfoTooltip"
 import { SimpleMarkdown } from "@/components/SimpleMarkdown"
 import { getContinuePlayingExplanation } from "@/lib/api"
-import { cn, formatPlaytime, formatDaysAgo, scoreToPercent } from "@/lib/utils"
+import { cn, formatPlaytime, formatDaysAgo, formatHltb, scoreToPercent } from "@/lib/utils"
 import { platformConfig } from "@/lib/platforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import type { ContinuePlayingItem } from "@/types"
@@ -94,6 +94,18 @@ export function ContinuePlayingCard({ item, index = 0 }: ContinuePlayingCardProp
               {game?.developer && <p className="text-xs text-text-muted">{game.developer}</p>}
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              {/* A paused game was deliberately set aside, not silently
+                  neglected — without this the card would visually accuse
+                  the user of forgetting something they consciously parked,
+                  the same mistake the nudge copy is grounded against. */}
+              {item.status === "paused" && (
+                <span
+                  title="You set this aside deliberately"
+                  className="rounded-md border border-amber-500/20 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300"
+                >
+                  Paused
+                </span>
+              )}
               {/* Owned platforms — every linked platform this game is in your library on */}
               {ownedPlatforms.map((platform) => {
                 const config = platformConfig(platform)
@@ -131,6 +143,67 @@ export function ContinuePlayingCard({ item, index = 0 }: ContinuePlayingCardProp
               Last played {lastPlayedLabel}
             </span>
           </div>
+
+          {/* Progress row — the same real completion signal (services/completion.py)
+              the AI nudge is grounded in, shown so the nudge can be checked against
+              a real number rather than taken on faith. */}
+          {item.completion_kind === "achievements" &&
+            item.achievement_unlocked != null &&
+            item.achievement_count != null &&
+            item.completion_percent != null && (
+              <div className="flex items-center gap-1.5 text-xs">
+                <Trophy className="h-3 w-3 text-yellow-500 shrink-0" />
+                <span className="text-text-muted">Progress</span>
+                <InfoTooltip ariaLabel="About progress">
+                  <p className="font-medium text-yellow-400 mb-1">Progress</p>
+                  <p className="italic text-text-muted mb-2">&quot;How far into this did I actually get?&quot;</p>
+                  <p>
+                    Achievements you&apos;ve unlocked out of the total this game reports, across every platform you
+                    own it on. It&apos;s the same figure the AI nudge is grounded in.
+                  </p>
+                  <p className="mt-2 text-text-muted">
+                    A high but not-quite-100% number doesn&apos;t always mean unfinished — some achievements only
+                    unlock with DLC, a second playthrough, or online modes, and the app can&apos;t tell which.
+                  </p>
+                </InfoTooltip>
+                <Progress
+                  value={item.completion_percent}
+                  color={item.completion_percent === 100 ? "green" : item.completion_percent >= 90 ? "amber" : "purple"}
+                  className="flex-1 max-w-[80px]"
+                  aria-label={`Progress: ${item.completion_percent}%`}
+                />
+                <span className="font-medium text-yellow-300">
+                  {item.achievement_unlocked}/{item.achievement_count} ({item.completion_percent}%)
+                </span>
+              </div>
+            )}
+          {item.completion_kind === "hltb" && item.hltb_progress_ratio != null && game?.hltb_main != null && (
+            <div className="flex items-center gap-1.5 text-xs">
+              <Hourglass className="h-3 w-3 text-cyan-400 shrink-0" />
+              <span className="text-text-muted">Story progress</span>
+              <InfoTooltip ariaLabel="About story progress">
+                <p className="font-medium text-cyan-400 mb-1">Story progress</p>
+                <p className="italic text-text-muted mb-2">&quot;How far into this did I actually get?&quot;</p>
+                <p>
+                  Your tracked playtime against HowLongToBeat&apos;s main-story estimate — this game has no
+                  achievements to measure by. It&apos;s the same figure the AI nudge is grounded in.
+                </p>
+                <p className="mt-2 text-text-muted">
+                  HowLongToBeat is a community median, not an exact number — treat this as a rough sense of how far
+                  in you are, not a precise measurement.
+                </p>
+              </InfoTooltip>
+              <Progress
+                value={Math.min(100, item.hltb_progress_ratio * 100)}
+                color="purple"
+                className="flex-1 max-w-[80px]"
+                aria-label={`Story progress: ${Math.round(item.hltb_progress_ratio * 100)}%`}
+              />
+              <span className="font-medium text-cyan-300">
+                {formatHltb(item.playtime_minutes / 60)} of ~{formatHltb(game.hltb_main)} main story
+              </span>
+            </div>
+          )}
 
           {/* Taste fit row — same visual language as RecommendationCard/DiscoverCard */}
           <div className="flex items-center gap-1.5 text-xs">
