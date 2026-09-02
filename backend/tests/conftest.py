@@ -396,6 +396,7 @@ def make_recommendation_delivered(
     recommendation_batch_id: str | None = None,
     model_version: str = "tfidf_v1",
     ranking_config_version: str = "baseline_v1",
+    context: str | None = None,
 ):
     """Insert a RecommendationDelivered row (tracking API tests)."""
     import uuid
@@ -410,6 +411,7 @@ def make_recommendation_delivered(
         recommendation_batch_id=batch,
         model_version=model_version,
         ranking_config_version=ranking_config_version,
+        context=context,
     )
     db.add(row)
     db.commit()

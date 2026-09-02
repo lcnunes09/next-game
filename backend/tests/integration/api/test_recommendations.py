@@ -649,6 +649,59 @@ class TestContinuePlaying:
         response = await client.get(f"/api/recommendations/continue-playing")
         assert response.json()[0]["has_dlc"] is True
 
+    # ── Round 3: per-lane delivery logging + ranking fields ───────────────
+
+    async def test_logs_delivered_rows_with_lane_context_and_returns_delivered_id(self, client: AsyncClient, db):
+        from datetime import timedelta
+        from models import RecommendationDelivered
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Rotates")
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        response = await client.get(f"/api/recommendations/continue-playing")
+        item = response.json()[0]
+        rows = db.query(RecommendationDelivered).filter(RecommendationDelivered.user_id == user.id).all()
+        assert len(rows) == 1
+        assert rows[0].context == "continue_playing"
+        assert rows[0].game_id == game.id
+        assert item["delivered_id"] == rows[0].id
+
+    async def test_each_call_mints_its_own_batch(self, client: AsyncClient, db):
+        from datetime import timedelta
+        from models import RecommendationDelivered
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Rotates")
+        ug = make_user_game(db, user, game, playtime_minutes=300, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        await client.get(f"/api/recommendations/continue-playing")
+        await client.get(f"/api/recommendations/continue-playing")
+        batch_ids = {
+            row[0] for row in db.query(RecommendationDelivered.recommendation_batch_id)
+            .filter(RecommendationDelivered.user_id == user.id).all()
+        }
+        assert len(batch_ids) == 2
+
+    async def test_serializes_ranking_terms_and_barely_started(self, client: AsyncClient, db):
+        from datetime import timedelta
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Barely Opened")
+        ug = make_user_game(db, user, game, playtime_minutes=30, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=60)
+        db.commit()
+
+        response = await client.get(f"/api/recommendations/continue-playing")
+        item = response.json()[0]
+        assert item["barely_started"] is True
+        assert "investment_score" in item
+        assert "quality_score" in item
+
 
 class TestContinuePlayingExplanation:
     async def test_404_for_unknown_game(self, client: AsyncClient, db):

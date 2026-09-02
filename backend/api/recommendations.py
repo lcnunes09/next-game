@@ -661,11 +661,46 @@ def set_wishlist_platform(
 @router.get("/continue-playing", response_model=list[ContinuePlayingItemRead])
 def get_continue_playing(limit: int = 10, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """"Playing" games that have gone quiet a while and still match the player's taste. Live only — not persisted."""
-    from recommender.hybrid import get_continue_playing_recommendations
+    from recommender.hybrid import get_continue_playing_recommendations, CONTINUE_PLAYING_CONTEXT
 
     user = get_or_create_user_for_session(db, steam_id)
     recs = get_continue_playing_recommendations(user, db, n=limit)
     rec_game_ids = [r["game_id"] for r in recs]
+
+    # Log a RecommendationDelivered row per game, stamped with this lane's
+    # own context — _repeat_delivery_penalties needs delivery history to
+    # rotate the lane at all (confirmed live: with none, the same ten games
+    # came back on every visit), and the context keeps that history out of
+    # the other lanes' rotation window. Same shape as the discover block.
+    delivered_id_by_game: dict[int, int] = {}
+    if recs:
+        batch_id = str(uuid.uuid4())
+        for idx, r in enumerate(recs, start=1):
+            db.add(RecommendationDelivered(
+                user_id=user.id,
+                game_id=r["game_id"],
+                rank_position=idx,
+                recommendation_batch_id=batch_id,
+                model_version="tfidf_v1",
+                ranking_config_version="continue_playing_v2",
+                context=CONTINUE_PLAYING_CONTEXT,
+            ))
+        try:
+            db.commit()
+            delivered_id_by_game = {
+                row[0]: row[1]
+                for row in db.query(RecommendationDelivered.game_id, RecommendationDelivered.id)
+                .filter(
+                    RecommendationDelivered.user_id == user.id,
+                    RecommendationDelivered.recommendation_batch_id == batch_id,
+                )
+                .all()
+            }
+        except Exception as e:
+            logger.warning("Failed to log Delivered events for continue-playing batch %s: %s", batch_id, e)
+            db.rollback()
+    for r in recs:
+        r["delivered_id"] = delivered_id_by_game.get(r["game_id"])
 
     games_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(rec_game_ids)).all()}
 

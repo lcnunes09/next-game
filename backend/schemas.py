@@ -210,6 +210,18 @@ class ContinuePlayingItemRead(BaseModel):
     score: float = 0.0
     taste_fit_score: float = 0.0
     staleness_score: float = 0.0
+    # Round 3 ranking terms (see hybrid.CONTINUE_PLAYING_WEIGHT_*): how much
+    # is already invested (completion tier + favorite + own rating) and the
+    # game's own quality prior — surfaced so the card can show why a game
+    # ranks where it does.
+    investment_score: float = 0.0
+    quality_score: Optional[float] = None
+    # Under an hour in and no real progress — shown in a reserved minority of
+    # slots as "give it a real try", not as something left unfinished.
+    barely_started: bool = False
+    # RecommendationDelivered.id for this row — report view/interaction
+    # tracking against it, and what the lane's own rotation reads.
+    delivered_id: Optional[int] = None
     playtime_minutes: int = 0
     last_played: Optional[datetime] = None
     days_since_played: int = 0

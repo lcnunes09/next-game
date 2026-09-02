@@ -359,6 +359,7 @@ class RecommendationDelivered(Base):
     __table_args__ = (
         Index("ix_rec_delivered_user_id", "user_id"),
         Index("ix_rec_delivered_batch_id", "recommendation_batch_id"),
+        Index("ix_rec_delivered_user_context", "user_id", "context"),
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -368,6 +369,12 @@ class RecommendationDelivered(Base):
     recommendation_batch_id = Column(String(64), nullable=False, index=True)
     model_version = Column(String(32), nullable=False)
     ranking_config_version = Column(String(32), nullable=False)
+    # Which lane delivered this row ("continue_playing", ...). NULL for the
+    # legacy shared stream (library/discover/new-releases), which
+    # _repeat_delivery_penalties' 5-batch rotation window reads by default
+    # — so a lane that writes its own context rotates against its own
+    # history only, and never crowds the other lanes out of their window.
+    context = Column(String(32), nullable=True)
     delivered_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     user = relationship("User")
