@@ -9,6 +9,7 @@ import { DiscoverCard } from "@/components/DiscoverCard"
 import { ContinuePlayingCard } from "@/components/ContinuePlayingCard"
 import { OnboardingModal, type OnboardingData } from "@/components/OnboardingModal"
 import { PageHeader } from "@/components/layout/PageHeader"
+import { EmptyState } from "@/components/ui/empty-state"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -679,18 +680,17 @@ export default function RecommendationsPage() {
                 {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
               </div>
             ) : recs.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-20 text-center">
-                <Sparkles className="h-12 w-12 text-purple-500/40 mb-4" />
-                <h3 className="font-orbitron text-lg text-text-primary mb-2">No recommendations yet</h3>
-                <p className="text-text-muted text-sm max-w-sm mb-4">
-                  Click the button below to find your best backlog picks based on what you&apos;ve already enjoyed.
-                  The first run takes 30–60 seconds to fetch metadata.
-                </p>
-                <Button onClick={handleRefresh} disabled={refreshing}>
-                  <Sparkles className="h-3.5 w-3.5 mr-2" />
-                  {refreshing ? "Generating…" : "Generate Recommendations"}
-                </Button>
-              </div>
+              <EmptyState
+                icon={Sparkles}
+                title="No recommendations yet"
+                description="Click the button below to find your best backlog picks based on what you've already enjoyed. The first run takes 30–60 seconds to fetch metadata."
+                action={
+                  <Button onClick={handleRefresh} disabled={refreshing}>
+                    <Sparkles className="h-3.5 w-3.5 mr-2" />
+                    {refreshing ? "Generating…" : "Generate Recommendations"}
+                  </Button>
+                }
+              />
             ) : (
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {recs.map((rec, i) => (
@@ -728,10 +728,11 @@ export default function RecommendationsPage() {
                 {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
               </div>
             ) : discoverItemsForMainList.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-12 text-center rounded-xl border border-bg-border bg-bg-card">
-                <Compass className="h-10 w-10 text-purple-500/40 mb-3" />
-                <p className="text-text-muted text-sm">No discover recommendations right now. Try again later.</p>
-              </div>
+              <EmptyState
+                icon={Compass}
+                title="No discover recommendations right now"
+                description="Try again later."
+              />
             ) : (
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {discoverItemsForMainList.map((item, i) => (
@@ -772,14 +773,11 @@ export default function RecommendationsPage() {
                 {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
               </div>
             ) : newReleaseItems.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-12 text-center rounded-xl border border-bg-border bg-bg-card">
-                <Rocket className="h-10 w-10 text-green-500/40 mb-3" />
-                <h3 className="font-orbitron text-lg text-text-primary mb-2">Nothing new right now</h3>
-                <p className="text-text-muted text-sm max-w-md">
-                  Games released in the last 30 days that match your taste show up here — check back soon, this lane
-                  refreshes daily.
-                </p>
-              </div>
+              <EmptyState
+                icon={Rocket}
+                title="Nothing new right now"
+                description="Games released in the last 30 days that match your taste show up here — check back soon, this lane refreshes daily."
+              />
             ) : (
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {newReleaseItems.map((item, i) => (
@@ -820,14 +818,11 @@ export default function RecommendationsPage() {
                 {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
               </div>
             ) : continuePlaying.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-12 text-center rounded-xl border border-bg-border bg-bg-card">
-                <Hourglass className="h-10 w-10 text-purple-500/40 mb-3" />
-                <h3 className="font-orbitron text-lg text-text-primary mb-2">Nothing forgotten right now</h3>
-                <p className="text-text-muted text-sm max-w-md">
-                  Games you&apos;re actively playing show up here once they&apos;ve gone untouched for a couple of
-                  weeks — a nudge to pick them back up, not a new recommendation.
-                </p>
-              </div>
+              <EmptyState
+                icon={Hourglass}
+                title="Nothing forgotten right now"
+                description="Games you're actively playing show up here once they've gone untouched for a couple of weeks — a nudge to pick them back up, not a new recommendation."
+              />
             ) : (
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {continuePlaying.map((item, i) => (

@@ -7,6 +7,7 @@ import {
   Target, Award, TrendingUp,
 } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Progress, type ProgressColor } from "@/components/ui/progress"
 import { StatCard } from "@/components/StatCard"
 import { SectionHeader } from "@/components/ui/section-header"
 import { RecommendationHealth } from "@/components/RecommendationHealth"
@@ -19,27 +20,13 @@ import { getStats, getRecommendationQualityStats } from "@/lib/api"
 function ProgressRow({
   label, value, max, formatted, color = "purple",
 }: {
-  label: string; value: number; max: number; formatted: string; color?: string
+  label: string; value: number; max: number; formatted: string; color?: ProgressColor
 }) {
   const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0
-  const bar: Record<string, string> = {
-    purple:  "from-purple-600 to-purple-400",
-    green:   "from-green-600 to-green-400",
-    yellow:  "from-warning-600 to-warning-400",
-    amber:   "from-warning-600 to-warning-400",
-    red:     "from-danger-600 to-danger-400",
-    blue:    "from-info-600 to-info-400",
-    muted:   "from-bg-border to-bg-border",
-  }
   return (
     <div className="flex items-center gap-3">
       <span className="w-24 text-sm text-text-secondary shrink-0 truncate">{label}</span>
-      <div className="flex-1 h-2 rounded-full bg-bg-elevated overflow-hidden">
-        <div
-          className={cn("h-full rounded-full bg-gradient-to-r transition-all duration-700", bar[color] ?? bar.purple)}
-          style={{ width: `${pct}%` }}
-        />
-      </div>
+      <Progress value={pct} color={color} size="lg" className="flex-1" aria-label={label} />
       <span className="w-28 text-right text-xs text-text-muted shrink-0">{formatted}</span>
     </div>
   )
@@ -185,7 +172,7 @@ function StatsContent({ stats, qualityStats }: { stats: LibraryStats; qualitySta
         <div className="rounded-xl border border-bg-border bg-bg-card p-5 space-y-3">
           {STATUS_CONFIG.map(({ value, label }) => {
             const count = (stats as unknown as Record<string, number>)[`${value}_count`] ?? 0
-            const colorKey = value === "played" ? "green" : value === "playing" ? "purple" : value === "paused" ? "amber" : value === "abandoned" ? "red" : "blue"
+            const colorKey: ProgressColor = value === "played" ? "success" : value === "playing" ? "purple" : value === "paused" ? "warning" : value === "abandoned" ? "danger" : "info"
             return (
               <ProgressRow
                 key={value}
@@ -243,12 +230,12 @@ function StatsContent({ stats, qualityStats }: { stats: LibraryStats; qualitySta
               <span className="text-xs text-text-muted font-normal ml-1">({perfectAchPct}% of all possible)</span>
             </span>
           </div>
-          <div className="h-2 rounded-full bg-bg-elevated overflow-hidden">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-warning-600 to-warning-400 transition-all duration-700"
-              style={{ width: `${perfectAchPct}%` }}
-            />
-          </div>
+          <Progress
+            value={Number(perfectAchPct)}
+            color="warning"
+            size="lg"
+            aria-label={`Achievements in perfect games: ${perfectAchPct}%`}
+          />
           <div className="flex items-center justify-between pt-1 text-sm">
             <span className="text-text-secondary">Games with achievement data</span>
             <span className="text-text-primary font-medium">
@@ -263,7 +250,7 @@ function StatsContent({ stats, qualityStats }: { stats: LibraryStats; qualitySta
 
       {/* ── Top Played ── */}
       <section>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <SectionHeader icon={Gamepad2} title="Top 5 Most Played" />
             <TopPlayedList entries={stats.top_played} />

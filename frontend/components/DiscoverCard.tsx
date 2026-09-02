@@ -1,27 +1,21 @@
 "use client"
 
-import Image from "next/image"
 import { useState } from "react"
 import { motion } from "framer-motion"
 import {
   Sparkles,
-  ChevronDown,
   BookOpen,
   Map,
   Trophy,
   Star,
   ExternalLink,
-  RefreshCw,
   Heart,
   Gamepad2,
   Target,
   Compass,
   Gem,
   HelpCircle,
-  ThumbsUp,
-  ThumbsDown,
   MoreHorizontal,
-  X,
   Joystick,
 } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
@@ -31,10 +25,13 @@ import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating, formatD
 import { ADDABLE_PLATFORM_CONFIG } from "@/lib/platforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import type { DiscoverItem as DiscoverItemType } from "@/types"
-import { SimpleMarkdown } from "@/components/SimpleMarkdown"
 import { toast } from "sonner"
 import { GameDetailModal } from "@/components/GameDetailModal"
 import { InfoTooltip } from "@/components/InfoTooltip"
+import { CoverThumb } from "@/components/cards/CoverThumb"
+import { CardTitleRow } from "@/components/cards/CardTitleRow"
+import { InsightToggle } from "@/components/cards/InsightToggle"
+import { FeedbackFooter } from "@/components/cards/FeedbackFooter"
 import { useRecommendationActions } from "@/lib/hooks/useRecommendationActions"
 import type { RecommendationFeedback } from "@/types"
 import { useViewportTracking, logRecommendationInteracted } from "@/lib/tracking"
@@ -180,122 +177,105 @@ export function DiscoverCard({
       )}
     >
       <div className="flex gap-4 p-4">
-        {/* Cover */}
-        <div className="relative h-24 w-40 shrink-0 overflow-hidden rounded-lg bg-bg-elevated">
-          {headerImage ? (
-            <Image
-              src={headerImage}
-              alt={displayName}
-              fill
-              className="object-cover"
-              unoptimized
-              priority={index !== undefined && index < 6}
-            />
-          ) : (
-            <div className="absolute inset-0 flex items-center justify-center text-2xl">🎮</div>
-          )}
-        </div>
+        <CoverThumb
+          src={headerImage}
+          alt={displayName}
+          priority={index !== undefined && index < 6}
+        />
 
         {/* Info */}
         <div className="flex flex-1 flex-col gap-2 min-w-0">
-          <div className="flex items-start justify-between gap-2">
-            {/* min-w-0: lets `truncate` on the h3 actually truncate (see RecommendationCard). */}
-            <div className="min-w-0 flex-1">
-              <h3 className="font-medium text-text-primary truncate" title={displayName}>
-                {displayName}
-              </h3>
-              {game?.developer && (
-                <p className="text-xs text-text-muted">{game.developer}</p>
-              )}
-              {releasedLabel && (
-                <p className="text-xs text-green-400/80">{releasedLabel}</p>
-              )}
-            </div>
-            <div className="flex max-w-[55%] shrink-0 flex-wrap items-center justify-end gap-1.5">
-              {/* Included with a subscription — why this is recommendable at all, not just how good a fit it is */}
-              {subscriptionBadges.map((config) => (
-                <span
-                  key={config.value}
-                  title={`Included with ${config.label}`}
-                  className={cn(
-                    "rounded-md border px-1.5 py-0.5 text-2xs font-medium",
-                    config.badgeClass
-                  )}
-                >
-                  {config.short}
-                </span>
-              ))}
-              {/* Diversity Badge */}
-              {item.diversity_badge && (
-                <div
-                  className={cn(
-                    "flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs font-medium",
-                    item.diversity_badge === "Familiar" && "bg-info-500/80 text-white",
-                    item.diversity_badge === "New territory" && "bg-purple-500/80 text-white",
-                    item.diversity_badge === "Hidden gem" && "bg-warning-500/80 text-white",
-                    item.diversity_badge === "Insufficient data" && "bg-bg-elevated/90 text-text-secondary"
-                  )}
-                  title={
-                    item.diversity_badge === "Insufficient data"
-                      ? "Not enough metadata to calculate similarity. Add genres, themes, or Steam tags."
-                      : item.diversity_badge === "Familiar"
-                      ? "Familiar — High semantic similarity to your taste profile"
-                      : item.diversity_badge === "New territory"
-                      ? "New territory — Balances familiarity with exploration"
-                      : "Hidden gem — A serendipitous discovery outside your usual genres"
-                  }
-                >
-                  {item.diversity_badge === "Familiar" && <Target className="h-3 w-3" />}
-                  {item.diversity_badge === "New territory" && <Compass className="h-3 w-3" />}
-                  {item.diversity_badge === "Hidden gem" && <Gem className="h-3 w-3" />}
-                  {item.diversity_badge === "Insufficient data" && <HelpCircle className="h-3 w-3" />}
-                  {item.diversity_score !== null && item.diversity_badge !== "Insufficient data" && (
-                    <span className="font-bold">{(item.diversity_score * 100).toFixed(0)}%</span>
-                  )}
-                </div>
-              )}
-              {/* Platform / store links: Steam, IGDB (no "Not on Steam" text) */}
-              {steamAppid != null && (
-                <a
-                  href={`https://store.steampowered.com/app/${steamAppid}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={`View ${displayName} on Steam`}
-                  className="text-text-muted hover:text-text-primary transition-colors"
-                  title="Steam"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <ExternalLink className="h-4 w-4" />
-                </a>
-              )}
-              {igdbId != null && (
-                <a
-                  href={`https://www.igdb.com/games/${(game?.name ?? "").toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "") || igdbId}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={`View ${displayName} on IGDB`}
-                  className="text-text-muted hover:text-purple-400 transition-colors"
-                  title="IGDB"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <Gamepad2 className="h-4 w-4" />
-                </a>
-              )}
-              {onWishlistChange && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 text-text-muted hover:text-danger-400"
-                  onClick={handleWishlistToggle}
-                  aria-label={isInWishlist ? "Remove from wishlist" : "Add to wishlist"}
-                >
-                  <Heart
-                    className={cn("h-4 w-4", isInWishlist && "fill-danger-500 text-danger-500")}
-                  />
-                </Button>
-              )}
-            </div>
-          </div>
+          <CardTitleRow
+            name={displayName}
+            developer={game?.developer}
+            subtitle={releasedLabel && <p className="text-xs text-green-400/80">{releasedLabel}</p>}
+            badges={
+              <>
+                {/* Included with a subscription — why this is recommendable at all, not just how good a fit it is */}
+                {subscriptionBadges.map((config) => (
+                  <span
+                    key={config.value}
+                    title={`Included with ${config.label}`}
+                    className={cn(
+                      "rounded-md border px-1.5 py-0.5 text-2xs font-medium",
+                      config.badgeClass
+                    )}
+                  >
+                    {config.short}
+                  </span>
+                ))}
+                {/* Diversity Badge */}
+                {item.diversity_badge && (
+                  <div
+                    className={cn(
+                      "flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs font-medium",
+                      item.diversity_badge === "Familiar" && "bg-info-500/80 text-white",
+                      item.diversity_badge === "New territory" && "bg-purple-500/80 text-white",
+                      item.diversity_badge === "Hidden gem" && "bg-warning-500/80 text-white",
+                      item.diversity_badge === "Insufficient data" && "bg-bg-elevated/90 text-text-secondary"
+                    )}
+                    title={
+                      item.diversity_badge === "Insufficient data"
+                        ? "Not enough metadata to calculate similarity. Add genres, themes, or Steam tags."
+                        : item.diversity_badge === "Familiar"
+                        ? "Familiar — High semantic similarity to your taste profile"
+                        : item.diversity_badge === "New territory"
+                        ? "New territory — Balances familiarity with exploration"
+                        : "Hidden gem — A serendipitous discovery outside your usual genres"
+                    }
+                  >
+                    {item.diversity_badge === "Familiar" && <Target className="h-3 w-3" />}
+                    {item.diversity_badge === "New territory" && <Compass className="h-3 w-3" />}
+                    {item.diversity_badge === "Hidden gem" && <Gem className="h-3 w-3" />}
+                    {item.diversity_badge === "Insufficient data" && <HelpCircle className="h-3 w-3" />}
+                    {item.diversity_score !== null && item.diversity_badge !== "Insufficient data" && (
+                      <span className="font-bold">{(item.diversity_score * 100).toFixed(0)}%</span>
+                    )}
+                  </div>
+                )}
+                {/* Platform / store links: Steam, IGDB (no "Not on Steam" text) */}
+                {steamAppid != null && (
+                  <a
+                    href={`https://store.steampowered.com/app/${steamAppid}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`View ${displayName} on Steam`}
+                    className="text-text-muted hover:text-text-primary transition-colors"
+                    title="Steam"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                  </a>
+                )}
+                {igdbId != null && (
+                  <a
+                    href={`https://www.igdb.com/games/${(game?.name ?? "").toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "") || igdbId}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`View ${displayName} on IGDB`}
+                    className="text-text-muted hover:text-purple-400 transition-colors"
+                    title="IGDB"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <Gamepad2 className="h-4 w-4" />
+                  </a>
+                )}
+                {onWishlistChange && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 text-text-muted hover:text-danger-400"
+                    onClick={handleWishlistToggle}
+                    aria-label={isInWishlist ? "Remove from wishlist" : "Add to wishlist"}
+                  >
+                    <Heart
+                      className={cn("h-4 w-4", isInWishlist && "fill-danger-500 text-danger-500")}
+                    />
+                  </Button>
+                )}
+              </>
+            }
+          />
 
           {/* Genres */}
           <div className="flex items-center gap-2 flex-wrap">
@@ -440,132 +420,46 @@ export function DiscoverCard({
         </div>
       </div>
 
-      {/* Action buttons */}
-      <div className="border-t border-bg-border px-4 py-3">
-        <div className="flex items-center justify-center gap-2">
-          <button
-            onClick={handleLike}
-            disabled={feedbackLoading}
-            aria-pressed={liked}
-            className={cn(
-              "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all",
-              liked
-                ? "bg-purple-500 text-white shadow-purple-glow"
-                : "bg-bg-elevated border border-bg-border text-text-secondary hover:border-purple-500/50 hover:text-purple-400"
-            )}
-            title="Like this recommendation"
-          >
-            <ThumbsUp className={cn("h-3.5 w-3.5", liked && "fill-current")} />
-            Like
-          </button>
-          
-          <button
-            onClick={handleDislike}
-            disabled={feedbackLoading}
-            aria-pressed={disliked}
-            className={cn(
-              "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all",
-              disliked
-                ? "bg-danger-500 text-white"
-                : "bg-bg-elevated border border-bg-border text-text-secondary hover:border-danger-500/50 hover:text-danger-400"
-            )}
-            title="Dislike this recommendation"
-          >
-            <ThumbsDown className={cn("h-3.5 w-3.5", disliked && "fill-current")} />
-            Dislike
-          </button>
-          
-          <button
-            onClick={handleWishlistClick}
-            disabled={feedbackLoading}
-            className={cn(
-              "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all",
-              wishlisted
-                ? "bg-wishlist-500 text-white shadow-wishlist-glow"
-                : "bg-bg-elevated border border-bg-border text-text-secondary hover:border-wishlist-500/50 hover:text-wishlist-400"
-            )}
-            title="Add to wishlist"
-          >
-            <Heart className={cn("h-3.5 w-3.5", wishlisted && "fill-current")} />
-            Wishlist
-          </button>
+      <FeedbackFooter
+        liked={liked}
+        disliked={disliked}
+        wishlisted={wishlisted}
+        loading={feedbackLoading}
+        onLike={handleLike}
+        onDislike={handleDislike}
+        onWishlist={handleWishlistClick}
+        onMoreDetails={openDetails}
+        onDismiss={onDismiss ? async () => {
+          try {
+            const feedback = await giveFeedback(item.game_id, "dismiss")
+            onFeedbackChange?.(item.game_id, feedback)
+            onDismiss(item.game_id)
+            toast.success("Recommendation dismissed")
+          } catch (err) {
+            console.error("Failed to dismiss:", err)
+            toast.error("Failed to dismiss recommendation")
+          }
+        } : undefined}
+      />
 
+      <InsightToggle
+        expanded={expanded}
+        onToggle={() => loadExplanation(false)}
+        loading={loadingExplanation}
+        loadingLabel="Generating personalised insight…"
+        explanation={explanation}
+        onRegenerate={() => loadExplanation(true)}
+        collapsedLabel="Why you'd like this"
+        extraAction={
           <button
             onClick={openDetails}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all bg-bg-elevated border border-bg-border text-text-secondary hover:border-purple-500/50 hover:text-purple-400"
-            title="View game details"
+            className="text-xs text-text-muted hover:text-purple-400 transition-colors flex items-center gap-1"
           >
-            <MoreHorizontal className="h-3.5 w-3.5" />
+            <MoreHorizontal className="h-2.5 w-2.5" />
             More Details
           </button>
-          
-          {onDismiss && (
-            <button
-              onClick={async () => {
-                try {
-                  const feedback = await giveFeedback(item.game_id, "dismiss")
-                  onFeedbackChange?.(item.game_id, feedback)
-                  onDismiss(item.game_id)
-                  toast.success("Recommendation dismissed")
-                } catch (err) {
-                  console.error("Failed to dismiss:", err)
-                  toast.error("Failed to dismiss recommendation")
-                }
-              }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all bg-bg-elevated border border-bg-border text-text-secondary hover:border-danger-500/50 hover:text-danger-400"
-              title="Dismiss this recommendation"
-            >
-              <X className="h-3.5 w-3.5" />
-              Dismiss
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Explanation toggle */}
-      <div className="border-t border-bg-border">
-        <button
-          onClick={() => loadExplanation(false)}
-          className="flex w-full items-center justify-between px-4 py-2 text-xs text-text-muted hover:text-text-secondary transition-colors"
-        >
-          <span className="flex items-center gap-1.5">
-            <Sparkles className="h-3 w-3 text-purple-500" />
-            {expanded ? "Hide AI insight" : "Why you'd like this"}
-          </span>
-          <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", expanded && "rotate-180")} />
-        </button>
-
-        {expanded && (
-          <div className="px-4 pb-4 space-y-2">
-            {loadingExplanation ? (
-              <div className="flex items-center gap-2 text-xs text-text-muted">
-                <span className="inline-block h-3 w-3 rounded-full border-2 border-purple-500 border-t-transparent animate-spin" />
-                Generating personalised insight…
-              </div>
-            ) : (
-              <>
-                <SimpleMarkdown text={explanation} />
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => loadExplanation(true)}
-                    className="text-xs text-text-muted hover:text-purple-400 transition-colors flex items-center gap-1"
-                  >
-                    <RefreshCw className="h-2.5 w-2.5" />
-                    Regenerate
-                  </button>
-                  <button
-                    onClick={openDetails}
-                    className="text-xs text-text-muted hover:text-purple-400 transition-colors flex items-center gap-1"
-                  >
-                    <MoreHorizontal className="h-2.5 w-2.5" />
-                    More Details
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        )}
-      </div>
+        }
+      />
       
       {/* Game Details Modal - only render when needed */}
       {game && showDetailsModal && (
