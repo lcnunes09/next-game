@@ -70,7 +70,22 @@ _RATING_CLAIM_PATTERN = re.compile(r"\b(\d{1,3}(?:\.\d+)?)\s*(?:/\s*100|%)")
 # therefore the shape the model most often echoes back. The optional "r"
 # group now covers "h" alone too.
 _HOURS_CLAIM_PATTERN = re.compile(r"\b(\d{1,4}(?:\.\d+)?)\s*\+?\s*h(?:(?:ou)?rs?)?\b", re.IGNORECASE)
-RATING_CLAIM_TOLERANCE = 2.0  # +/- on the 0-100 scale
+# Confirmed live: grounding a real "Continue Playing" nudge for Indiana
+# Jones and the Great Circle with real facts (81%, 10 remaining), the
+# model still wrote "just 14 achievements away" — a bare integer next to
+# the word "achievement(s)" isn't rating- or hours-shaped, so neither
+# pattern above ever checked it. Achievement counts need exact matching,
+# not a tolerance band — unlike hours (an inherent range, HLTB) or a
+# percentage (rounding), an achievement count is a specific whole number
+# with one correct value.
+_ACHIEVEMENT_COUNT_CLAIM_PATTERN = re.compile(r"\b(\d{1,4})\s*achievements?\b", re.IGNORECASE)
+# Was RATING_CLAIM_TOLERANCE — renamed because the checked pattern was
+# never really "ratings", it's "every 0-100-scale figure this prompt
+# actually stated" (the regex already matches bare "84%" as much as
+# "84/100"). Kept as a misleading name, an achievement-percentage fact
+# (added when grounding continue-playing nudges) would have been actively
+# confusing to feed into a param called known_ratings.
+PERCENT_CLAIM_TOLERANCE = 2.0  # +/- on the 0-100 scale
 HOURS_CLAIM_TOLERANCE_RATIO = 0.2  # +/- 20%...
 HOURS_CLAIM_TOLERANCE_FLOOR = 2.0  # ...or +/- 2h, whichever is larger (HLTB is a range, not a point)
 
@@ -185,10 +200,12 @@ def _strip_cross_attributed_sentences(
     return (result if result else text), stats
 
 
-def _sentence_has_unverified_number(sentence: str, known_ratings: set, known_hours: set) -> bool:
+def _sentence_has_unverified_number(
+    sentence: str, known_percentages: set, known_hours: set, known_counts: set = frozenset(),
+) -> bool:
     for match in _RATING_CLAIM_PATTERN.finditer(sentence):
         claimed = float(match.group(1))
-        if not any(abs(claimed - k) <= RATING_CLAIM_TOLERANCE for k in known_ratings):
+        if not any(abs(claimed - k) <= PERCENT_CLAIM_TOLERANCE for k in known_percentages):
             return True
     for match in _HOURS_CLAIM_PATTERN.finditer(sentence):
         claimed = float(match.group(1))
@@ -197,31 +214,42 @@ def _sentence_has_unverified_number(sentence: str, known_ratings: set, known_hou
             for k in known_hours
         ):
             return True
+    for match in _ACHIEVEMENT_COUNT_CLAIM_PATTERN.finditer(sentence):
+        claimed = int(match.group(1))
+        # Exact match, no tolerance band — see the pattern's own comment.
+        if claimed not in known_counts:
+            return True
     return False
 
 
-def _check_numeric_claims(text: str, known_ratings: set, known_hours: set) -> tuple[str, dict]:
+def _check_numeric_claims(
+    text: str, known_percentages: set, known_hours: set, known_counts: set = frozenset(),
+) -> tuple[str, dict]:
     """
-    Drop any sentence stating a rating- or hours-shaped number that isn't
-    within tolerance of a real number actually given in the prompt (see
-    the constants above this file's own comment for why). Whole-sentence
-    drop, same as _strip_cross_attributed_sentences, rather than trying to
-    redact just the number — a sentence built around a fabricated figure
-    rarely reads sensibly with just the number removed.
+    Drop any sentence stating a percentage-, hours-, or achievement-count-
+    shaped number that isn't (within tolerance, for percentages/hours; or
+    exactly, for achievement counts) a real number actually given in the
+    prompt (see the constants above this file's own comment for why).
+    Whole-sentence drop, same as _strip_cross_attributed_sentences, rather
+    than trying to redact just the number — a sentence built around a
+    fabricated figure rarely reads sensibly with just the number removed.
 
-    known_ratings/known_hours are the exact numbers that were actually
-    embedded in THIS explanation's own prompt (e.g. each named game's
-    hours-played figure) — not just "any real number in the database" —
-    so this catches genuine hallucination (a figure with no basis in what
-    the model was given at all), not necessarily misattribution (a real
-    figure attached to the wrong game), which this doesn't attempt to
-    catch.
+    known_percentages/known_hours/known_counts are the exact numbers that
+    were actually embedded in THIS explanation's own prompt (e.g. each
+    named game's hours-played figure, a real achievement-completion
+    percentage, or the real unlocked/total/remaining counts) — not just
+    "any real number in the database" — so this catches genuine
+    hallucination (a figure with no basis in what the model was given at
+    all — confirmed live: grounding a real nudge with "81%, 10 remaining",
+    the model still wrote "14 achievements away"), not necessarily
+    misattribution (a real figure attached to the wrong game), which this
+    doesn't attempt to catch.
     """
     sentences = re.split(r"(?<=[.!?])\s+", text)
     kept = []
     drop_reasons = []
     for sentence in sentences:
-        if _sentence_has_unverified_number(sentence, known_ratings, known_hours):
+        if _sentence_has_unverified_number(sentence, known_percentages, known_hours, known_counts):
             drop_reasons.append("unverified_number")
             continue
         kept.append(sentence)
@@ -545,11 +573,12 @@ Rules:
         )
         raw = response["message"]["content"].strip()
         after_tier_a, stats_a = _strip_cross_attributed_sentences(raw, game_name, named_games, game_overlap_terms)
-        # known_ratings stays empty — the recommended game's IGDB rating is
-        # never actually stated as a fact anywhere in this prompt today, so
-        # in practice this means any rating-shaped claim gets dropped,
-        # which is correct: there's nothing for it to be grounded in.
-        after_tier_b, stats_b = _check_numeric_claims(after_tier_a, known_ratings=set(), known_hours=known_hours)
+        # known_percentages stays empty — the recommended game's IGDB
+        # rating is never actually stated as a fact anywhere in this
+        # prompt today, so in practice this means any percentage-shaped
+        # claim gets dropped, which is correct: there's nothing for it to
+        # be grounded in.
+        after_tier_b, stats_b = _check_numeric_claims(after_tier_a, known_percentages=set(), known_hours=known_hours)
 
         # The denominator is the RAW text's own sentence count, not the
         # sum of each tier's self-reported total — Tier B runs on Tier A's
@@ -584,31 +613,120 @@ def generate_explanation(*args, **kwargs) -> str:
     return generate_grounded_explanation(*args, **kwargs).text
 
 
+#: Selected in Python, not left for the model to infer from raw numbers —
+#: a small local model follows one injected instruction far better than a
+#: multi-branch conditional it has to evaluate itself. "complete"/"unknown"
+#: intentionally have no entry: never nudge someone about finishing a game
+#: they've finished, and there's nothing to editorialize about when there's
+#: no completion signal at all.
+_NUDGE_TONE_LINES = {
+    "early": "Tone: they barely got into it. Frame this as a game still waiting to be opened, not one left unfinished.",
+    "midway": "Tone: they were properly into it and stopped mid-run.",
+    "deep": "Tone: they were well past the halfway mark when they put it down.",
+    "past_main_story": "Tone: they have already put in more time than the typical main story takes, but never say they finished it — you do not know that.",
+}
+
+
+def _nudge_progress_line(game_name: str, completion) -> str:
+    if completion is None or completion.kind == "unknown":
+        return ""
+    if completion.kind == "achievements":
+        line = (
+            f"Their own progress in {game_name}: {completion.unlocked} of "
+            f"{completion.total} achievements unlocked ({completion.percent}%)."
+        )
+        if completion.next_locked_achievement_name:
+            line += f' Still locked: "{completion.next_locked_achievement_name}".'
+        return line
+    # kind == "hltb" — two real hour figures, never a derived percentage
+    # (HLTB main is a wide-spread community median, not a point estimate).
+    return (
+        f"Their own progress in {game_name}: {completion.hours_played}h played; "
+        f"HowLongToBeat's main story is about {completion.hltb_main_hours}h. "
+        "This game has no achievements to measure by."
+    )
+
+
+def _nudge_tone_line(completion, has_dlc: bool) -> str:
+    if completion is None or completion.tier in (None, "complete"):
+        return ""
+    if completion.tier == "edge_of_done":
+        line = (
+            f"Tone: they are {completion.remaining} achievement(s) short of a full clear. "
+            "Say plainly how close they are — that closeness IS the reason to return."
+        )
+        if has_dlc:
+            # The one place PR2's DLC data reaches the model at all — and
+            # even here it's a hedge, never a claim: no platform used in
+            # this codebase links a specific locked achievement to DLC.
+            line += (
+                ' DLC exists for this game — you MAY mention that as one *possible* reason '
+                'the last few are still locked (phrase it as "might be" or "could be," never '
+                "as a stated fact, since you don't know for sure). Don't speculate about any "
+                "other reason."
+            )
+        else:
+            line += " Do NOT speculate about why the rest are locked — you do not know, and guessing would be a fabrication."
+        return line
+    return _NUDGE_TONE_LINES.get(completion.tier, "")
+
+
+def _nudge_status_line(status: str) -> str:
+    if status == "paused":
+        return (
+            'They deliberately marked this "Paused" in their library — a conscious '
+            '"not now," not something they forgot. Do not imply they forgot it or lost interest.'
+        )
+    return 'It is still marked "Playing" — they never closed it out.'
+
+
 def generate_continue_playing_nudge(
     game,
     playtime_minutes: int,
     days_since_played: int,
-    most_similar_to: list = None,  # list of (game, playtime_minutes|None) tuples — see
-                                    # recommender/content_model.py's most_similar_seed_games.
+    most_similar_to: list = None,  # list of Game objects, already gated to a "strong"
+                                    # comparison (see recommender/hybrid.classify_
+                                    # comparison_strength) — no playtime attached; a
+                                    # comparison game's hours are never a reason to
+                                    # resume a different one.
+    completion=None,               # Optional[services.completion.CompletionSignal]
+    status: str = "playing",
+    has_dlc: bool = False,
 ) -> str:
     """A short nudge to resume a game the player started, genuinely fits their
     taste, and has quietly stopped touching — distinct from generate_explanation,
     which pitches a game they haven't tried. This one already has their own
-    playtime as proof it worked; the job is reminding them it's still there."""
+    playtime as proof it worked; the job is reminding them it's still there,
+    grounded in their own real progress in THIS game — not a vibe."""
     game_name = game.name if game else "this game"
     hours = round(playtime_minutes / 60, 1)
     staleness = f"{days_since_played} days" if days_since_played < 60 else f"{round(days_since_played / 30)} months"
 
     profile_lines = []
+    named_games = []
+    # {other_game.name: set of genre/theme words it actually shares with
+    # this game} — feeds _strip_cross_attributed_sentences' per-game
+    # cross-attribution check below, same as generate_grounded_explanation.
+    game_overlap_terms = {}
     if most_similar_to:
         parts = []
-        for g, mins in most_similar_to[:2]:
+        for g in most_similar_to[:2]:
             if not g:
                 continue
             label = g.name
-            if mins:
-                label += f" ({round(mins / 60)}h)"
+            if game:
+                shared_genres = sorted(set(game.genres or []) & set(g.genres or []))
+                shared_themes = sorted(set(game.themes or []) & set(g.themes or []))
+                game_overlap_terms[g.name] = {*shared_genres, *shared_themes}
+                overlap = []
+                if shared_genres:
+                    overlap.append(f"genres {', '.join(shared_genres)}")
+                if shared_themes:
+                    overlap.append(f"themes {', '.join(shared_themes)}")
+                if overlap:
+                    label += f" — shares {' and '.join(overlap)}"
             parts.append(label)
+            named_games.append(g)
         if parts:
             profile_lines.append(f"Closest match in the rest of their library: {', '.join(parts)}")
     profile = "\n".join(profile_lines) if profile_lines else "No standout match found elsewhere in their library."
@@ -624,19 +742,31 @@ def generate_continue_playing_nudge(
         if isinstance(game.steam_tags, list) and game.steam_tags:
             game_info.append(f"Player tags: {', '.join(game.steam_tags[:8])}")
 
+    facts = [f"They've played {hours}h total, last played {staleness} ago."]
+    progress_line = _nudge_progress_line(game_name, completion)
+    if progress_line:
+        facts.append(progress_line)
+    facts.append(_nudge_status_line(status))
+    tone_line = _nudge_tone_line(completion, has_dlc)
+    if tone_line:
+        facts.append(tone_line)
+
     prompt = f"""Player profile (ONLY use these facts — do NOT invent reasons, emotions, or assumptions):
 {profile}
 
 Game they started but haven't touched in a while: {game_name}
 {chr(10).join(game_info)}
-They've played {hours}h total, last played {staleness} ago.
+{chr(10).join(facts)}
 
-Task: Write 1-2 SHORT sentences nudging them to pick this game back up.
+Task: Write 1-2 SHORT sentences nudging them to pick this game back up. Always finish your last sentence.
 Rules:
-- Reference their playtime and how long it's been sitting — that's the whole premise
-- If a "Closest match" line is present, tie the nudge to it specifically; if not, don't invent one
+- The hook is THEIR OWN PROGRESS IN {game_name} plus how long it has been sitting. If a "Their own progress" line is present, lead with it — that specific fact is the whole point.
+- Use the exact figures given above and no others. Never round a progress figure up to 100%, and never state a number that does not appear above.
+- NEVER argue from time spent in a different game. Hours in another title are not a reason to return to this one, and no other game's playtime is given to you here.
+- If a "Closest match" line is present, it is only a taste anchor: you may name that game once to say what kind of player this is, using ONLY the shared genres/themes stated next to it. It is never the reason to return, and you must never compare the two games' hours.
+- If the profile says no standout match was found, do not name any other game at all.
+- Do NOT guess why anything is unfinished, locked, or was set aside beyond exactly what the Tone line above allows you to say.
 - If "Player tags" is present, it's real player-voted descriptors (e.g. "Souls-like", "Roguelike", "Difficult") — use it to speak to how this game actually plays or how hard it is, not just its genre bucket
-- ONLY reference games/facts listed above — do not invent or mention any other titles
 - Don't just restate the stats verbatim — turn them into something that reads like a reminder from a friend, not a sales pitch
 - No filler openers ("You might want to consider...", "It looks like...")
 - Maximum 2 sentences"""
@@ -649,11 +779,51 @@ Rules:
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},
             ],
-            options={"temperature": 0.7, "num_predict": 120},
+            # 120 -> 170: this prompt now carries a real progress fact plus
+            # a tone directive to weave in, on top of the same "finish your
+            # last sentence" requirement generate_grounded_explanation's
+            # own num_predict bump exists for (a confirmed live mid-
+            # sentence truncation there).
+            options={"temperature": 0.7, "num_predict": 170},
         )
-        return response["message"]["content"].strip()
+        raw = response["message"]["content"].strip()
+
+        after_tier_a, stats_a = _strip_cross_attributed_sentences(raw, game_name, named_games, game_overlap_terms)
+        known_hours = {hours, round(hours)}
+        known_percentages = set()
+        known_counts = set()
+        if completion is not None:
+            if completion.kind == "achievements":
+                if completion.percent is not None:
+                    known_percentages.add(float(completion.percent))
+                known_counts = {
+                    c for c in (completion.unlocked, completion.total, completion.remaining) if c is not None
+                }
+            elif completion.kind == "hltb" and completion.hltb_main_hours:
+                known_hours |= {completion.hltb_main_hours, round(completion.hltb_main_hours)}
+        # Deliberately absent: the closest-match game's hours — that
+        # omission is what makes "you've got 200 hours in [other game]"
+        # a Tier-B drop instead of a pass.
+        after_tier_b, stats_b = _check_numeric_claims(
+            after_tier_a, known_percentages=known_percentages, known_hours=known_hours, known_counts=known_counts,
+        )
+
+        dropped = stats_a["sentences_dropped"] + stats_b["sentences_dropped"]
+        if dropped:
+            logger.info(
+                "[llm] continue_playing_nudge_grounding game=%r dropped=%d reasons=%s",
+                game_name, dropped, stats_a["drop_reasons"] + stats_b["drop_reasons"],
+            )
+        return after_tier_b
     except Exception:
-        return f"You've put {hours}h into {game_name} and it's been {staleness} — still matches what you're into."
+        fallback = f"You've put {hours}h into {game_name} and it's been {staleness}"
+        if completion is not None and completion.kind == "achievements":
+            fallback += f" — {completion.unlocked} of {completion.total} achievements unlocked ({completion.percent}%)."
+        elif completion is not None and completion.kind == "hltb":
+            fallback += f" — about {completion.hours_played}h of a ~{completion.hltb_main_hours}h main story."
+        else:
+            fallback += " — still matches what you're into."
+        return fallback
 
 
 def improve_review_text(review_text: str) -> str:

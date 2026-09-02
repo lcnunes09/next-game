@@ -24,6 +24,7 @@ from llm.ollama_client import (
     FALLBACK_MODEL,
     SYSTEM_PROMPT,
 )
+from services.completion import CompletionSignal
 
 
 class TestResolveModel:
@@ -260,7 +261,7 @@ class TestNumericClaimGrounding:
 
     def test_matching_hours_claim_is_kept(self) -> None:
         text = "You've put 45 hours into this kind of game before."
-        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours={45})
+        result, stats = _check_numeric_claims(text, known_percentages=set(), known_hours={45})
         assert result == text
         assert stats == {"sentences_total": 1, "sentences_dropped": 0, "drop_reasons": []}
 
@@ -272,14 +273,14 @@ class TestNumericClaimGrounding:
         total"), and therefore the shape a model most often echoes back.
         A claim in this shape must still be checked, not silently ignored."""
         text = "You've already put in 400h on this one. It's still a great pick."
-        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours={45})
+        result, stats = _check_numeric_claims(text, known_percentages=set(), known_hours={45})
         assert "400h" not in result
         assert "great pick" in result
         assert stats == {"sentences_total": 2, "sentences_dropped": 1, "drop_reasons": ["unverified_number"]}
 
     def test_bare_hour_shorthand_within_tolerance_is_kept(self) -> None:
         text = "You've put in 45h on this one already."
-        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours={45})
+        result, stats = _check_numeric_claims(text, known_percentages=set(), known_hours={45})
         assert result == text
         assert stats["sentences_dropped"] == 0
 
@@ -288,7 +289,7 @@ class TestNumericClaimGrounding:
         similar — the pattern still requires a real word boundary right
         after the "h" (or after "r"/"rs"/"our"/"ours"), not just any "h"."""
         text = "There are 200 heroes to unlock in this one."
-        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours=set())
+        result, stats = _check_numeric_claims(text, known_percentages=set(), known_hours=set())
         assert result == text
         assert stats["sentences_dropped"] == 0
 
@@ -296,13 +297,13 @@ class TestNumericClaimGrounding:
         """+/-20% or +/-2h, whichever is larger — HLTB is a range, not a
         point estimate, so a close-enough figure isn't a fabrication."""
         text = "It'll take you about 48 hours to finish."
-        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours={45})
+        result, stats = _check_numeric_claims(text, known_percentages=set(), known_hours={45})
         assert result == text
         assert stats["sentences_dropped"] == 0
 
     def test_hours_claim_far_outside_tolerance_is_dropped(self) -> None:
         text = "You'll sink around 400 hours into this one. It's a great pick."
-        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours={45})
+        result, stats = _check_numeric_claims(text, known_percentages=set(), known_hours={45})
         assert "400 hours" not in result
         assert "great pick" in result
         assert stats == {"sentences_total": 2, "sentences_dropped": 1, "drop_reasons": ["unverified_number"]}
@@ -315,13 +316,13 @@ class TestNumericClaimGrounding:
         the only sentence, but the drop still shows up in stats — that's
         what the grounding score actually reads."""
         text = "This game runs about 40 hours long."
-        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours=set())
+        result, stats = _check_numeric_claims(text, known_percentages=set(), known_hours=set())
         assert result == text
         assert stats["sentences_dropped"] == 1
 
     def test_matching_rating_claim_is_kept(self) -> None:
         text = "It's rated 84/100 by critics."
-        result, stats = _check_numeric_claims(text, known_ratings={84.0}, known_hours=set())
+        result, stats = _check_numeric_claims(text, known_percentages={84.0}, known_hours=set())
         assert result == text
         assert stats["sentences_dropped"] == 0
 
@@ -331,20 +332,62 @@ class TestNumericClaimGrounding:
         anywhere in the prompt, so any rating-shaped claim is currently
         unverifiable by construction."""
         text = "Critics gave it 84/100."
-        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours=set())
+        result, stats = _check_numeric_claims(text, known_percentages=set(), known_hours=set())
         assert result == text  # falls back — only sentence, would otherwise be empty
         assert stats["sentences_dropped"] == 1
 
     def test_sentence_with_no_numbers_is_always_kept(self) -> None:
         text = "This game has a great story and tight combat."
-        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours=set())
+        result, stats = _check_numeric_claims(text, known_percentages=set(), known_hours=set())
         assert result == text
         assert stats["sentences_dropped"] == 0
 
     def test_never_returns_an_empty_string(self) -> None:
         text = "It's rated 99/100, which is incredible."
-        result, stats = _check_numeric_claims(text, known_ratings=set(), known_hours=set())
+        result, stats = _check_numeric_claims(text, known_percentages=set(), known_hours=set())
         assert result == text  # falls back to the original when everything would be dropped
+
+    def test_hallucinated_achievement_count_is_dropped(self) -> None:
+        """Confirmed live: grounding a real "Continue Playing" nudge for
+        Indiana Jones and the Great Circle with the real facts (81%, 10
+        remaining), the model still wrote "just 14 achievements away" —
+        neither the rating nor hours pattern ever checked a bare integer
+        next to the word "achievement(s)"."""
+        text = "You've unlocked 81% of the game. Just 14 achievements away from a full clear!"
+        result, stats = _check_numeric_claims(
+            text, known_percentages={81.0}, known_hours=set(), known_counts={45, 55, 10},
+        )
+        assert "14 achievements" not in result
+        assert "81%" in result
+        assert stats["sentences_dropped"] == 1
+
+    def test_matching_achievement_count_is_kept(self) -> None:
+        text = "You're 10 achievements away from a full clear!"
+        result, stats = _check_numeric_claims(text, known_percentages=set(), known_hours=set(), known_counts={45, 55, 10})
+        assert result == text
+        assert stats["sentences_dropped"] == 0
+
+    def test_achievement_count_requires_an_exact_match_not_a_tolerance_band(self) -> None:
+        """Unlike hours (a real range, HLTB) or a percentage (rounding), an
+        achievement count is a specific whole number with one correct
+        value — 11 is not "close enough" to a real 10."""
+        text = "You're 11 achievements away from a full clear!"
+        result, stats = _check_numeric_claims(text, known_percentages=set(), known_hours=set(), known_counts={45, 55, 10})
+        assert stats["sentences_dropped"] == 1
+
+    def test_achievement_count_claim_with_no_known_counts_at_all_is_dropped(self) -> None:
+        text = "You're 5 achievements away from a full clear!"
+        result, stats = _check_numeric_claims(text, known_percentages=set(), known_hours=set())
+        assert stats["sentences_dropped"] == 1
+
+    def test_known_counts_defaults_to_empty_without_breaking_existing_callers(self) -> None:
+        """generate_grounded_explanation never states achievement counts —
+        confirms the new param is opt-in and doesn't require every
+        existing call site to be updated."""
+        text = "This game has a great story and tight combat."
+        result, stats = _check_numeric_claims(text, known_percentages=set(), known_hours=set())
+        assert result == text
+        assert stats["sentences_dropped"] == 0
 
 
 class TestGenerateGroundedExplanation:
@@ -1215,6 +1258,16 @@ class TestGenerateExplanation:
                 assert "Game B" in prompt
 
 
+def _completion(**overrides) -> CompletionSignal:
+    base = dict(
+        kind="achievements", tier="edge_of_done", percent=94, unlocked=47, total=50,
+        remaining=3, hours_played=12.0, hltb_main_hours=None, hltb_ratio=None,
+        next_locked_achievement_name=None,
+    )
+    base.update(overrides)
+    return CompletionSignal(**base)
+
+
 class TestGenerateContinuePlayingNudge:
     def test_includes_playtime_and_staleness_in_prompt(self) -> None:
         mock_game = MagicMock()
@@ -1268,13 +1321,18 @@ class TestGenerateContinuePlayingNudge:
         assert "20 days" in prompt
 
     def test_includes_most_similar_to_when_present(self) -> None:
+        """most_similar_to is now a plain list of Game objects, already
+        gated to a "strong" comparison by the caller — no playtime
+        attached, and the shared genres/themes are stated as a real fact."""
         mock_game = MagicMock()
         mock_game.name = "Some Game"
-        mock_game.genres = []
-        mock_game.themes = []
+        mock_game.genres = ["RPG", "Action"]
+        mock_game.themes = ["Fantasy"]
 
         similar_game = MagicMock()
         similar_game.name = "Elden Ring"
+        similar_game.genres = ["RPG"]
+        similar_game.themes = ["Fantasy", "Dark Fantasy"]
 
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
@@ -1283,11 +1341,56 @@ class TestGenerateContinuePlayingNudge:
             with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
                 generate_continue_playing_nudge(
                     mock_game, playtime_minutes=60, days_since_played=60,
-                    most_similar_to=[(similar_game, 300)],
+                    most_similar_to=[similar_game],
                 )
 
         prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
         assert "Elden Ring" in prompt
+        assert "shares genres RPG and themes Fantasy" in prompt
+
+    def test_no_standout_match_names_no_other_game(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Some Game"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=60)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "No standout match found elsewhere in their library." in prompt
+
+    def test_never_states_the_closest_match_games_hours(self) -> None:
+        """The exact confirmed non-sequitur bug: another game's playtime
+        must never reach this prompt at all, in any form."""
+        mock_game = MagicMock()
+        mock_game.name = "Indiana Jones and the Great Circle"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        similar_game = MagicMock()
+        similar_game.name = "Assassin's Creed Shadows"
+        similar_game.genres = []
+        similar_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=60, days_since_played=60,
+                    most_similar_to=[similar_game],
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        # No figure at all for the OTHER game — only the rules block's own
+        # generic instruction about hours-in-another-title may mention it.
+        assert "Assassin's Creed Shadows (" not in prompt
 
     def test_returns_fallback_on_ollama_error(self) -> None:
         mock_game = MagicMock()
@@ -1300,6 +1403,356 @@ class TestGenerateContinuePlayingNudge:
 
         assert "Portal 2" in nudge
         assert "2.0h" in nudge
+
+    def test_fallback_includes_the_completion_fact_when_available(self) -> None:
+        """An Ollama outage should degrade to the real achievement figure,
+        not back to the exact filler this feature exists to fix."""
+        mock_game = MagicMock()
+        mock_game.name = "Indiana Jones and the Great Circle"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        with patch("llm.ollama_client._get_client", side_effect=Exception("Ollama unreachable")):
+            nudge = generate_continue_playing_nudge(
+                mock_game, playtime_minutes=120, days_since_played=90,
+                completion=_completion(unlocked=47, total=51, percent=92, remaining=4),
+            )
+
+        assert "47 of 51 achievements unlocked (92%)" in nudge
+
+    def test_fallback_includes_hltb_fact_when_available(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Terraria"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        with patch("llm.ollama_client._get_client", side_effect=Exception("down")):
+            nudge = generate_continue_playing_nudge(
+                mock_game, playtime_minutes=120, days_since_played=90,
+                completion=_completion(kind="hltb", tier="early", percent=None, unlocked=None, total=None,
+                                        remaining=None, hours_played=2.0, hltb_main_hours=15.0, hltb_ratio=0.13),
+            )
+
+        assert "2.0h" in nudge
+        assert "15.0h" in nudge
+
+    # ── Real completion signal grounding ─────────────────────────────────
+
+    def test_achievement_progress_line_states_exact_figures(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Indiana Jones and the Great Circle"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=600, days_since_played=510,
+                    completion=_completion(unlocked=47, total=51, percent=92, remaining=4),
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "47 of 51 achievements unlocked (92%)" in prompt
+
+    def test_achievement_progress_line_cites_a_locked_achievement_when_known(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Indiana Jones and the Great Circle"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=600, days_since_played=510,
+                    completion=_completion(next_locked_achievement_name="Finish The Story"),
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert 'Still locked: "Finish The Story"' in prompt
+
+    def test_hltb_progress_line_states_two_real_hour_figures_never_a_percent(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Terraria"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=30, days_since_played=839,
+                    completion=_completion(kind="hltb", tier="early", percent=None, unlocked=None, total=None,
+                                            remaining=None, hours_played=0.5, hltb_main_hours=15.0, hltb_ratio=0.03),
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "0.5h played" in prompt
+        assert "about 15.0h" in prompt
+        assert "no achievements to measure by" in prompt
+
+    def test_unknown_completion_has_no_progress_line(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Some Game"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=60, days_since_played=60,
+                    completion=_completion(kind="unknown", tier=None, percent=None, unlocked=None, total=None,
+                                            remaining=None, hours_played=None, hltb_main_hours=None, hltb_ratio=None),
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Their own progress in Some Game:" not in prompt
+
+    def test_none_completion_has_no_progress_line(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Some Game"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=60, completion=None)
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Their own progress in Some Game:" not in prompt
+
+    # ── Tone lines per tier ───────────────────────────────────────────────
+
+    @pytest.mark.parametrize("tier,expected_fragment", [
+        ("early", "still waiting to be opened"),
+        ("midway", "properly into it and stopped mid-run"),
+        ("deep", "well past the halfway mark"),
+        ("past_main_story", "more time than the typical main story takes"),
+    ])
+    def test_tone_line_matches_tier(self, tier, expected_fragment) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Some Game"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=60, days_since_played=60,
+                    completion=_completion(kind="hltb", tier=tier, percent=None, unlocked=None, total=None,
+                                            remaining=None, hours_played=5.0, hltb_main_hours=15.0, hltb_ratio=0.3),
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert expected_fragment in prompt
+
+    def test_complete_tier_has_no_tone_line(self) -> None:
+        """Never nudge someone about finishing a game they've finished."""
+        mock_game = MagicMock()
+        mock_game.name = "Some Game"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=60, days_since_played=60,
+                    completion=_completion(tier="complete", percent=100, unlocked=51, total=51, remaining=0),
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Tone:" not in prompt
+
+    def test_edge_of_done_states_exact_remaining_count_and_forbids_speculation(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Indiana Jones and the Great Circle"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=600, days_since_played=510,
+                    completion=_completion(unlocked=47, total=51, percent=92, remaining=4),
+                    has_dlc=False,
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "4 achievement(s) short of a full clear" in prompt
+        assert "Do NOT speculate about why the rest are locked" in prompt
+        assert "DLC" not in prompt
+
+    def test_edge_of_done_with_dlc_hedges_never_claims(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Indiana Jones and the Great Circle"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=600, days_since_played=510,
+                    completion=_completion(unlocked=47, total=51, percent=92, remaining=4),
+                    has_dlc=True,
+                )
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "DLC exists for this game" in prompt
+        assert 'might be" or "could be' in prompt
+
+    # ── Status line ───────────────────────────────────────────────────────
+
+    def test_paused_status_says_it_was_deliberate(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Some Game"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=60, status="paused")
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "conscious" in prompt.lower()
+        assert "do not imply they forgot it" in prompt.lower()
+
+    def test_playing_status_says_never_closed_out(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Some Game"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "Nudge text."}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                generate_continue_playing_nudge(mock_game, playtime_minutes=60, days_since_played=60, status="playing")
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "never closed it out" in prompt
+
+    # ── Grounding guards applied to the model's own output ───────────────
+
+    def test_a_reply_citing_another_games_hours_is_dropped(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Indiana Jones and the Great Circle"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        similar_game = MagicMock()
+        similar_game.name = "Assassin's Creed Shadows"
+        similar_game.genres = []
+        similar_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": (
+            "You've got over 200 hours in Assassin's Creed Shadows. "
+            "Indiana Jones has been sitting idle, but it's still a great pick!"
+        )}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                nudge = generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=600, days_since_played=510,
+                    most_similar_to=[similar_game],
+                )
+
+        assert "200 hours" not in nudge
+        assert "great pick" in nudge
+
+    def test_a_reply_stating_the_real_achievement_percent_survives(self) -> None:
+        """The regression this whole known_percentages threading exists to
+        prevent — a real, verified figure must not be treated the same as
+        an unverified one."""
+        mock_game = MagicMock()
+        mock_game.name = "Indiana Jones and the Great Circle"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "You're 92% of the way to a full clear — worth finishing!"}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                nudge = generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=600, days_since_played=510,
+                    completion=_completion(unlocked=47, total=51, percent=92, remaining=4),
+                )
+
+        assert "92%" in nudge
+
+    def test_a_reply_stating_an_unverified_percent_is_dropped(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Indiana Jones and the Great Circle"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "You're 50% of the way there. Worth a look!"}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                nudge = generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=600, days_since_played=510,
+                    completion=_completion(unlocked=47, total=51, percent=92, remaining=4),
+                )
+
+        assert "50%" not in nudge
+        assert "Worth a look" in nudge
+
+    def test_a_hallucinated_achievement_count_is_dropped_end_to_end(self) -> None:
+        """The exact confirmed live bug, reproduced end to end: grounded
+        with the real remaining count (10), the model still invented a
+        different one ("14 achievements away")."""
+        mock_game = MagicMock()
+        mock_game.name = "Indiana Jones and the Great Circle"
+        mock_game.genres = []
+        mock_game.themes = []
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": (
+            "You've unlocked 81% of Indiana Jones and the Great Circle. "
+            "Just 14 achievements away from a full clear!"
+        )}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                nudge = generate_continue_playing_nudge(
+                    mock_game, playtime_minutes=3540, days_since_played=523,
+                    completion=_completion(unlocked=45, total=55, percent=81, remaining=10, tier="deep"),
+                )
+
+        assert "14 achievements" not in nudge
+        assert "81%" in nudge
 
 
 class TestChat:

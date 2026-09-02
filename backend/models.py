@@ -179,7 +179,17 @@ class UserGame(Base):
     playtime_2weeks = Column(Integer, default=0)
     achievement_count = Column(Integer, default=0)
     achievement_unlocked = Column(Integer, default=0)
-    # Weighted rarity score (higher = rarer achievements unlocked)
+    # Despite the name, NOT a rarity weighting — no rarity data (e.g. Steam's
+    # GetGlobalAchievementPercentagesForApp) is fetched anywhere in this
+    # codebase. library_rollup.recompute() computes this as
+    # Σ(completion_pct_i * total_i) / Σ(total_i) across a game's sources,
+    # and since completion_pct is itself plain unlocked/total*100 per
+    # source, this reduces to the plain aggregate completion percentage —
+    # confirmed live while grounding continue-playing nudges in real
+    # per-game completion (see services/completion.py, which deliberately
+    # uses achievement_unlocked/achievement_count directly instead of this
+    # field, for a second reason: it's summed across sources, so a game
+    # owned on two platforms double-counts here).
     achievement_score = Column(Float, default=0.0)
 
     # backlog | playing | played (auto-assigned by sync)

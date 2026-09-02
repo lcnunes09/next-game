@@ -1,8 +1,8 @@
 # Spec: Enhanced Game Recommendation System
 
-> **Status**: `in-progress` — Phases 0A–3 and **Phase 4 (backend + API + cards)** shipped; Phase 5+ open.
+> **Status**: `in-progress` — Phases 0A–3 and **Phase 4 (backend + API + cards)** shipped; Phase 5–6 open; **Phase 7 (grounded continue-playing nudges) in progress**.
 > **Area**: `full-stack`
-> **Last updated**: 2026-04-07
+> **Last updated**: 2026-09-01
 
 ---
 
@@ -249,6 +249,31 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 
 ---
 
+### Phase 7 — Grounded Continue-Playing Nudges
+
+**Status**: `in-progress` (2026-09-01)
+
+**Goal**: The "Continue Playing" tab's AI-generated nudge had zero grounding — no achievement data, no HLTB data, no game description ever reached its prompt, and its one attempt at personalization (naming the "closest match" library game) had no minimum-similarity gate, producing a confirmed non-sequitur: "You've got over 200 hours in Assassin's Creed Shadows, but Indiana Jones has been sitting idle... maybe it's time to explore that adventure again!" — another game's playtime is never a reason to resume a different one. Separately, the user asked whether real achievement/DLC data could differentiate a genuinely-abandoned game from one that's effectively finished (e.g. sitting at 92% because the last achievements are DLC-gated) — investigation found the raw data exists (every platform sync fetches it) but was discarded after being rolled into aggregate counts, and IGDB's own DLC fields were never queried at all.
+
+**Changes** (3 PRs so far, a 4th — frontend — still open):
+- `backend/models.py` — new `UserGameAchievement` table (per-achievement/trophy name, description, unlock state, keyed off `UserGameSource`); new `Game.igdb_dlc_ids` column; `achievement_score`'s stale "weighted rarity" comment corrected (it's the plain aggregate completion percentage, confirmed live — no rarity data is fetched anywhere in this codebase)
+- `backend/services/achievement_detail.py` — new module: Xbox detail persisted during normal sync (already free); Steam needs a new `GetSchemaForGame` call (new `steam_achievements` rate bucket); PSN needs a new, request-doubling per-trophy call (`Client.trophies(..., include_progress=True, trophy_group_id="all")`) — deliberately fetched **lazily, on demand**, only for whatever game a continue-playing explanation is actually asked to explain, not backfilled for the whole library
+- `backend/services/completion.py` — new module: real per-game completion signal (achievement % when available, an HLTB-based playtime ratio fallback otherwise), five tiers (`early`/`midway`/`deep`/`edge_of_done`/`complete`), floored (never rounded up to a false "100%")
+- `backend/api/igdb.py`, `backend/services/igdb_catalog.py` — `dlcs`/`expansions` added to existing IGDB queries (no new call) — "does this game have DLC", never "does the user own it" or "is a specific achievement DLC-gated" (neither is answerable with any platform API used in this codebase)
+- `backend/recommender/hybrid.py` — `get_continue_playing_recommendations` threads the completion signal + `has_dlc` into each result
+- `backend/api/recommendations.py` — `get_continue_playing_explanation` gates the "closest match" comparison on `classify_comparison_strength(...) == "strong"` (Phase 4's own axis, reused rather than a new invented threshold) instead of an ungated raw similarity call; feeds the real completion signal into the nudge prompt
+- `backend/llm/ollama_client.py` — `generate_continue_playing_nudge` rewritten: a real "their own progress" fact line, a tier-driven tone line (the DLC hedge is explicitly phrased as "might be," never a stated claim), a status line distinguishing a deliberate "paused" from a neglected "playing"; both existing grounding tiers (cross-attribution, numeric-claim) now applied to its output; `known_ratings` renamed to `known_percentages` throughout the module (a real achievement-percentage fact is now something this file states, not just IGDB ratings); `_HOURS_CLAIM_PATTERN` fixed to catch the bare "200h" shorthand the module's own prompts use (shipped as its own tiny PR first, since it changes shared guard behavior)
+- `backend/schemas.py` — `ContinuePlayingItemRead` gains `status`, `achievement_unlocked`, `achievement_count`, `completion_percent`, `completion_kind`, `completion_tier`, `hltb_progress_ratio`, `has_dlc`
+- Frontend surfacing of these same fields on the Continue Playing card (open)
+
+**Explicitly out of scope this phase** (real gaps, not silently dropped): per-platform DLC *ownership* detection (Steam's own owned-games sync has no app-type filter at all today — a separate, pre-existing issue); achievement-to-DLC attribution for Steam/Xbox (no API exposes it; PSN's trophy groups are the one partial exception, not built this round); the multi-platform achievement-count double-counting in `library_rollup.recompute()` (worked around locally in `completion.py`'s per-source selection, not fixed at the source).
+
+**Test plan**: `tests/unit/services/test_completion.py`, `test_achievement_detail.py` (new); `tests/unit/api/test_steam.py`, `tests/unit/services/test_xbox.py`/`test_xbox_sync.py`, `tests/unit/services/test_psn.py`/`test_psn_sync.py` (per-platform detail fetch/parsing); `tests/unit/llm/test_ollama_client.py` (tier boundaries, tone/status lines, the DLC hedge, both grounding tiers against real vs. fabricated claims); `tests/integration/api/test_recommendations.py` (comparison-strength gating, schema serialization, end-to-end). Live-verified against the real dev account at each step (Terraria's actual achievement schema fetched live; Cities: Skylines' 16 real DLC ids persisted end to end).
+
+**Migration**: Yes — `0056_user_game_achievements.py`, `0057_game_igdb_dlc_ids.py`.
+
+---
+
 ## 5. Open questions
 
 - [x] Should questionnaire be raw JSON or normalized columns? **Answered**: Raw JSON for MVP
@@ -268,3 +293,4 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 | 2026-03-14 | Initial draft based on multi-round feedback and constraint analysis | AI Agent |
 | 2026-04-07 | Reevaluation: Phase 4 marked **done** (rec_strength, API enrichment, RecommendationCard/DiscoverCard). Header status clarified. Cross-link: product-facing gaps (match label rename, hidden seeds) live in `recommender-engine-enhancements.md` §1b. | — |
 | 2026-04-07 | Validation pass: intro updated; Outcome tracking unshipped; Phase 0B superseded by `metadata_embedding`; `retrain_tasks.py` → `sync_tasks.py`; Phase 5 task path clarified. | — |
+| 2026-09-01 | Phase 7 added: grounded continue-playing nudges (real per-achievement/trophy detail, IGDB DLC detection, comparison-strength gating, prompt regrounding) — status header and Last updated bumped; this session's own preceding 5-6 phases of shipped recommender work were never retroactively backfilled into this spec, a known gap, out of scope for this entry. | Claude |
