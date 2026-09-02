@@ -7,6 +7,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { Progress } from "@/components/ui/progress"
 import { SectionHeader } from "@/components/ui/section-header"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
@@ -109,12 +110,13 @@ function CatalogEnrichmentSection({ datasetStats }: { datasetStats: DatasetStats
             </span>{" "}
             games ({((datasetStats.hltb_with_data / datasetStats.total_catalog_games) * 100).toFixed(1)}%)
           </p>
-          <div className="mt-1.5 h-1 w-full rounded-full bg-bg-elevated overflow-hidden">
-            <div
-              className="h-full bg-catalog-500 rounded-full transition-all duration-700"
-              style={{ width: `${((datasetStats.hltb_with_data / datasetStats.total_catalog_games) * 100).toFixed(1)}%` }}
-            />
-          </div>
+          <Progress
+            value={(datasetStats.hltb_with_data / datasetStats.total_catalog_games) * 100}
+            size="sm"
+            color="catalog"
+            className="mt-1.5"
+            aria-label="HLTB coverage"
+          />
           {hltbStatus?.last_checked_at && (
             <p className="text-xs text-text-muted/70 mt-1">
               Last checked {formatLocalDate(hltbStatus.last_checked_at)}.
@@ -134,11 +136,7 @@ function CatalogEnrichmentSection({ datasetStats }: { datasetStats: DatasetStats
             )}
             {!anyRunning && hltbStatus?.blocked_by && <>Waiting for the shared HowLongToBeat rate limit to free up…</>}
           </div>
-          {anyRunning && (
-            <div className="h-1.5 w-full rounded-full bg-bg-elevated overflow-hidden">
-              <div className="h-full bg-info-500 transition-all duration-500" style={{ width: `${activePct}%` }} />
-            </div>
-          )}
+          {anyRunning && <Progress value={activePct} size="md" color="info" aria-label="HLTB check progress" />}
         </div>
       )}
 
@@ -158,12 +156,13 @@ function CatalogEnrichmentSection({ datasetStats }: { datasetStats: DatasetStats
             Manual only — nothing retries these on a schedule.
           </p>
           {recheckStatus && recheckStatus.igdb_no_match > 0 && (
-            <button
+            <Button
+              variant="link"
               onClick={() => setManualMatchOpen(true)}
-              className="mt-1 text-xs text-purple-400 hover:underline"
+              className="mt-1 text-xs"
             >
               Match {recheckStatus.igdb_no_match} game{recheckStatus.igdb_no_match === 1 ? "" : "s"} manually
-            </button>
+            </Button>
           )}
         </div>
         <Button
@@ -246,14 +245,7 @@ function EmbedSection() {
                 <span className="text-warning-400">· {status.errors} errors (will retry next run)</span>
               )}
             </div>
-            {status.status === "running" && (
-              <div className="h-1.5 w-full rounded-full bg-bg-elevated overflow-hidden">
-                <div
-                  className="h-full bg-purple-500 transition-all duration-500"
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
-            )}
+            {status.status === "running" && <Progress value={pct} size="md" color="purple" aria-label="Enrichment progress" />}
           </div>
         )}
         {(!status || status.status === "idle") && (
@@ -545,12 +537,12 @@ export function AiDatasetTab({ session }: { session: Session | null }) {
               </div>
 
               {pullStatus.status === "running" && (
-                <div className="h-1.5 w-full rounded-full bg-bg-elevated overflow-hidden">
-                  <div
-                    className="h-full bg-purple-500 transition-all duration-500"
-                    style={{ width: `${Math.round((pullStatus.done / Math.max(pullStatus.total, 1)) * 100)}%` }}
-                  />
-                </div>
+                <Progress
+                  value={Math.round((pullStatus.done / Math.max(pullStatus.total, 1)) * 100)}
+                  size="md"
+                  color="purple"
+                  aria-label="Review pull progress"
+                />
               )}
 
               {(pullStatus.status === "done" || pullStatus.status === "cancelled") && pullStatus.log && pullStatus.log.length > 0 && (
@@ -589,12 +581,9 @@ export function AiDatasetTab({ session }: { session: Session | null }) {
               {(pullStatus.status === "done" || pullStatus.status === "nothing_new") && (
                 <p className="text-xs text-text-muted">
                   Want to refresh existing reviews?{" "}
-                  <button
-                    onClick={() => handlePullLibrary(true)}
-                    className="text-purple-400 hover:text-purple-300 underline underline-offset-2"
-                  >
+                  <Button variant="link" onClick={() => handlePullLibrary(true)}>
                     Re-pull all games
-                  </button>
+                  </Button>
                 </p>
               )}
             </div>
@@ -620,12 +609,13 @@ export function AiDatasetTab({ session }: { session: Session | null }) {
                   }
                 </div>
                 {expandStatus.status === "running" && (
-                  <div className="mt-1.5 h-1.5 w-full rounded-full bg-bg-elevated overflow-hidden">
-                    <div
-                      className="h-full bg-green-500 transition-all duration-500"
-                      style={{ width: `${Math.round((expandStatus.done / Math.max(expandStatus.total, 1)) * 100)}%` }}
-                    />
-                  </div>
+                  <Progress
+                    value={Math.round((expandStatus.done / Math.max(expandStatus.total, 1)) * 100)}
+                    size="md"
+                    color="success"
+                    className="mt-1.5"
+                    aria-label="Semantic embedding progress"
+                  />
                 )}
               </div>
             )}

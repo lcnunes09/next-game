@@ -157,7 +157,7 @@ test.describe("Layout contract", () => {
     // Cards animate in (framer-motion, staggered by index) — let that settle
     // before reading positions, or a slow run can catch the second card
     // mid-transition and read a false vertical offset.
-    await page.waitForTimeout(500)
+    await page.waitForTimeout(900)
     const [first, second] = await Promise.all([cards.nth(0).boundingBox(), cards.nth(1).boundingBox()])
     expect(first).not.toBeNull()
     expect(second).not.toBeNull()

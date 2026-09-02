@@ -464,13 +464,9 @@ export default function CatalogPage() {
               <div className="mx-auto max-w-md">
                 <p className="text-text-muted mb-3">No games found matching your search</p>
                 {!showAddGame ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowAddGame(true)}
-                    className="text-sm text-purple-400 hover:text-purple-300 hover:underline"
-                  >
+                  <Button variant="link" onClick={() => setShowAddGame(true)} className="text-sm">
                     Can&apos;t find it? Search IGDB to add it
-                  </button>
+                  </Button>
                 ) : (
                   <div className="text-left">
                     <p className="mb-2 text-center text-xs text-text-muted">

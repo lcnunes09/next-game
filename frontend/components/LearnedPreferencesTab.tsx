@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react"
 import { getFeedbackStats, type FeedbackStats } from "@/lib/api"
+import { Progress } from "@/components/ui/progress"
 import { ThumbsUp, ThumbsDown, Clock } from "lucide-react"
 
 
@@ -77,12 +78,7 @@ export default function LearnedPreferencesTab() {
                     <span className="text-sm text-text-primary">{genre}</span>
                     <span className="text-xs text-text-secondary">{count} {count === 1 ? "game" : "games"}</span>
                   </div>
-                  <div className="h-2 bg-bg-base rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-purple-500"
-                      style={{ width: `${(count / stats.total_likes) * 100}%` }}
-                    />
-                  </div>
+                  <Progress value={(count / stats.total_likes) * 100} size="lg" color="purple" aria-label={`${genre}: ${count} liked`} />
                 </div>
               </div>
             ))}
@@ -104,12 +100,7 @@ export default function LearnedPreferencesTab() {
                     <span className="text-sm text-text-primary">{genre}</span>
                     <span className="text-xs text-text-secondary">{count} {count === 1 ? "game" : "games"}</span>
                   </div>
-                  <div className="h-2 bg-bg-base rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-danger-500"
-                      style={{ width: `${(count / stats.total_dislikes) * 100}%` }}
-                    />
-                  </div>
+                  <Progress value={(count / stats.total_dislikes) * 100} size="lg" color="danger" aria-label={`${genre}: ${count} disliked`} />
                 </div>
               </div>
             ))}

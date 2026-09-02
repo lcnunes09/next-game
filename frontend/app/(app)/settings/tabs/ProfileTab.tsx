@@ -403,7 +403,6 @@ export function ProfileTab({ session }: { session: Session | null }) {
                             size="sm"
                             onClick={handleSaveQuestionnaire}
                             disabled={savingTaste}
-                            className="bg-purple-600 hover:bg-purple-700"
                           >
                             {savingTaste ? "Saving..." : "Save Changes"}
                           </Button>
@@ -470,7 +469,6 @@ export function ProfileTab({ session }: { session: Session | null }) {
                         size="sm"
                         onClick={handleSaveTaste}
                         disabled={savingTaste}
-                        className="bg-purple-600 hover:bg-purple-700"
                       >
                         {savingTaste ? "Saving..." : "Save"}
                       </Button>
