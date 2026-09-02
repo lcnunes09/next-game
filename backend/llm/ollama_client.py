@@ -53,6 +53,41 @@ _CROSS_ATTRIBUTION_TERMS = (
     "multiplayer", "single-player", "singleplayer",
 )
 
+#: Confirmed live: nudging Windbound, the model wrote "just like the
+#: Roguelike and open world games you love" — neither "Roguelike" nor
+#: "Open World" was anywhere in the Genres/Themes/Player tags actually
+#: given for Windbound (both are real Steam tags ON the game, but past
+#: the top-8 slice this prompt actually shows it). The model echoed the
+#: player's own general taste_description straight onto this specific
+#: game instead of only stating what was confirmed for it — the same
+#: mistake _CROSS_ATTRIBUTION_TERMS/_strip_cross_attributed_sentences
+#: guards against for a NAMED comparison game, but here the "wrong
+#: source" is the player's own stated taste, not another game's data.
+#: IGDB's controlled genre/theme vocabulary is small and stable
+#: (confirmed live: 23 genres, 21 themes cover the entire ~10k-game
+#: catalog) — hardcoded here the same way _CROSS_ATTRIBUTION_TERMS
+#: already hardcodes its own bounded term list, plus a short
+#: supplementary list of genre-shaped words that are common in both
+#: taste descriptions and Steam tags but aren't part of IGDB's own
+#: taxonomy at all (this exact bug's own two terms among them).
+_GENRE_THEME_VOCABULARY = (
+    # IGDB genres (23)
+    "adventure", "arcade", "card & board game", "fighting", "hack and slash",
+    "beat 'em up", "indie", "moba", "music", "pinball", "platform",
+    "point-and-click", "puzzle", "quiz", "trivia", "racing",
+    "real time strategy", "rts", "role-playing", "rpg", "shooter",
+    "simulator", "sport", "strategy", "tactical", "turn-based strategy",
+    "tbs", "visual novel",
+    # IGDB themes (21)
+    "4x", "action", "business", "comedy", "drama", "educational", "fantasy",
+    "historical", "horror", "kids", "mystery", "non-fiction", "open world",
+    "party", "romance", "sandbox", "science fiction", "stealth", "survival",
+    "thriller", "warfare",
+    # Steam-tag-only genre words, not in IGDB's taxonomy at all — same
+    # "confirmed categories, not exhaustive" caveat as _CROSS_ATTRIBUTION_TERMS.
+    "roguelike", "rogue-like", "roguelite", "rogue-lite", "metroidvania",
+)
+
 #: Phase 4 grounding, Tier B: a sentence stating a rating- or hours-shaped
 #: number that doesn't match (within tolerance) a real number actually
 #: given in the prompt is dropped — the class of claim that was
@@ -193,6 +228,52 @@ def _strip_cross_attributed_sentences(
                 break
         if drop:
             drop_reasons.append("cross_attribution")
+            continue
+        kept.append(sentence)
+    result = " ".join(kept).strip()
+    stats = {"sentences_total": len(sentences), "sentences_dropped": len(drop_reasons), "drop_reasons": drop_reasons}
+    return (result if result else text), stats
+
+
+def _strip_taste_only_trait_claims(
+    text: str,
+    taste_description: Optional[str],
+    given_terms: set,
+) -> tuple[str, dict]:
+    """The self-attribution counterpart to _strip_cross_attributed_
+    sentences above: instead of a genre/theme word borrowed from a
+    NAMED comparison game, this catches one borrowed from the player's
+    own general taste_description and credited to the game being
+    nudged as if it were confirmed — see _GENRE_THEME_VOCABULARY's own
+    comment for the confirmed live case (Windbound/"Roguelike and open
+    world").
+
+    given_terms: normalized genre/theme/Player-tags words actually
+    placed into THIS game's own game_info block — the same "only what
+    was actually given in this exact prompt" standard _check_numeric_
+    claims already applies to numbers. A vocabulary term present in
+    taste_description but NOT in given_terms is unverified for this
+    specific game; a sentence claiming one dropped whole, same as the
+    other tiers.
+    """
+    if not taste_description or not taste_description.strip():
+        return text, {"sentences_total": 0, "sentences_dropped": 0, "drop_reasons": []}
+
+    lowered_taste = _normalize_for_matching(taste_description)
+    unverified_terms = {
+        term for term in _GENRE_THEME_VOCABULARY
+        if term in lowered_taste and term not in given_terms
+    }
+    if not unverified_terms:
+        return text, {"sentences_total": 0, "sentences_dropped": 0, "drop_reasons": []}
+
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    kept = []
+    drop_reasons = []
+    for sentence in sentences:
+        lowered = _normalize_for_matching(sentence)
+        if any(term in lowered for term in unverified_terms):
+            drop_reasons.append("taste_only_trait")
             continue
         kept.append(sentence)
     result = " ".join(kept).strip()
@@ -804,15 +885,25 @@ def generate_continue_playing_nudge(
     profile = "\n".join(profile_lines)
 
     game_info = []
+    # Normalized genre/theme/Player-tags words actually placed into
+    # game_info below — the "only what was actually given in THIS prompt"
+    # set _strip_taste_only_trait_claims checks a taste_description-borrowed
+    # claim against (see that function's own docstring for the confirmed
+    # live case this exists for). Built from the exact same slices used in
+    # game_info, not the game's full untruncated data.
+    given_terms: set = set()
     if game:
         if game.genres:
             game_info.append(f"Genres: {', '.join(game.genres[:4])}")
+            given_terms |= {_normalize_for_matching(g) for g in game.genres[:4]}
         if game.themes:
             game_info.append(f"Themes: {', '.join(game.themes[:3])}")
+            given_terms |= {_normalize_for_matching(t) for t in game.themes[:3]}
         # Real community tags (Souls-like, Roguelike, Difficult, ...) — lets
         # the nudge speak to actual mechanics/difficulty, not just genre.
         if isinstance(game.steam_tags, list) and game.steam_tags:
             game_info.append(f"Player tags: {', '.join(game.steam_tags[:8])}")
+            given_terms |= {_normalize_for_matching(t) for t in game.steam_tags[:8]}
         # The game's own premise/setting — real basis for "is this worth
         # returning to" even when there's no rating/reviews yet (a new or
         # Xbox/PSN-only title). Mirrors generate_grounded_explanation's
@@ -858,9 +949,10 @@ Game they started but haven't touched in a while: {game_name}
 {chr(10).join(game_info)}{review_block}
 {chr(10).join(facts)}
 
-Task: Write 2-3 SHORT sentences nudging them to pick this game back up — not just restating their own stats, but giving a real reason THIS game is worth returning to (why it's good, why it fits them, why it beats sitting in the backlog). Always finish your last sentence.
+Task: Write 2-3 SHORT sentences nudging them to pick this game back up. Sentence 1 is the hook: their own progress/staleness. At least one LATER sentence is mandatory and different in kind — it must make the actual case for the game itself (quality, taste fit, or what it's about), using the material below. A nudge that only restates progress/hours/percent/achievement-count facts, with no such sentence, does not complete the task. Always finish your last sentence.
 Rules:
 - The hook is THEIR OWN PROGRESS IN {game_name} plus how long it has been sitting. If a "Their own progress" line is present, lead with it — that specific fact is the whole point.
+- Do not stop at the hook. Beyond it, pick from whichever of the following are present and use at least one, stated as a real reason, not a footnote: the "This game's own track record" fact (rating/reviews/length-fit), "Story/premise", a real "Closest match" comparison, review quotes, or the player's own stated taste. If none of these are present at all, fall back to genres/themes/Player tags instead — but check first, since most of the time at least one is there.
 - Use the exact figures given above and no others. Never round a progress figure up to 100%, and never state a number that does not appear above.
 - NEVER argue from time spent in a different game. Hours in another title are not a reason to return to this one, and no other game's playtime is given to you here.
 - The case for "why this over anything else you could play" must be built from THIS game's own genres/themes/player tags/rating/reviews/story, and — if present — how it resembles a game already proven to work for this player. Never from any other specific game's stats, playtime, or rating.
@@ -869,7 +961,7 @@ Rules:
 - If a "This game's own track record" line is present, use it to answer "is this actually good" — cite the exact rating/reviewer-sentiment/length-fit fact given, don't inflate or soften it. If it's absent, don't invent a quality claim — ground the nudge in genres/themes/player tags/Story-premise instead.
 - If "Story/premise" is present, use it — what the game is actually about is as real a basis for "is this worth returning to" as a genre label.
 - "What players actually say about {game_name}" quotes, if present, are OTHER Steam reviewers' words about {game_name} ONLY — never the profile player's own words, and never about any other game (including a "Closest match" game). Do not say the player "reviewed" or "wrote about" this game.
-- If a line beginning "In their own words, the player describes their taste as" is present, you may reference it directly for why this fits their playstyle — but only for what it actually says, don't expand it into claims it doesn't make.
+- If a line beginning "In their own words, the player describes their taste as" is present, you may reference it directly for why this fits their playstyle — but only for what it actually says, don't expand it into claims it doesn't make. NEVER credit {game_name} itself with a genre/trait mentioned there (e.g. Roguelike, open world, metroidvania) unless that exact trait is ALSO listed in {game_name}'s own Genres/Themes/Player tags above — their taste line says what they generally like, not what this specific game is.
 - Do NOT guess why anything is unfinished, locked, or was set aside beyond exactly what the Tone line above allows you to say.
 - If "Player tags" is present, it's real player-voted descriptors (e.g. "Souls-like", "Roguelike", "Difficult") — use it to speak to how this game actually plays or how hard it is, not just its genre bucket
 - Don't just restate the stats verbatim — turn them into something that reads like a reminder from a friend who actually thinks this game is worth their time, not a sales pitch
@@ -894,6 +986,7 @@ Rules:
         raw = response["message"]["content"].strip()
 
         after_tier_a, stats_a = _strip_cross_attributed_sentences(raw, game_name, named_games, game_overlap_terms)
+        after_tier_a2, stats_a2 = _strip_taste_only_trait_claims(after_tier_a, taste_description, given_terms)
         known_hours = {hours, round(hours)} | quality_hours
         known_percentages = set() | quality_percentages
         known_counts = set()
@@ -910,14 +1003,14 @@ Rules:
         # omission is what makes "you've got 200 hours in [other game]"
         # a Tier-B drop instead of a pass.
         after_tier_b, stats_b = _check_numeric_claims(
-            after_tier_a, known_percentages=known_percentages, known_hours=known_hours, known_counts=known_counts,
+            after_tier_a2, known_percentages=known_percentages, known_hours=known_hours, known_counts=known_counts,
         )
 
-        dropped = stats_a["sentences_dropped"] + stats_b["sentences_dropped"]
+        dropped = stats_a["sentences_dropped"] + stats_a2["sentences_dropped"] + stats_b["sentences_dropped"]
         if dropped:
             logger.info(
                 "[llm] continue_playing_nudge_grounding game=%r dropped=%d reasons=%s",
-                game_name, dropped, stats_a["drop_reasons"] + stats_b["drop_reasons"],
+                game_name, dropped, stats_a["drop_reasons"] + stats_a2["drop_reasons"] + stats_b["drop_reasons"],
             )
         return after_tier_b
     except Exception:
