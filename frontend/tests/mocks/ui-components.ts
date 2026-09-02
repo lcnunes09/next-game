@@ -31,16 +31,6 @@ export const mockSelect = {
     React.createElement("option", { value }, children),
 }
 
-export const mockTabs = {
-  Tabs: ({ children, defaultValue }: { children: React.ReactNode; defaultValue?: string }) =>
-    React.createElement("div", { "data-default-value": defaultValue }, children),
-  TabsList: ({ children }: { children: React.ReactNode }) => React.createElement("div", { role: "tablist" }, children),
-  TabsTrigger: ({ value, children }: { value: string; children: React.ReactNode }) =>
-    React.createElement("button", { role: "tab", "data-value": value }, children),
-  TabsContent: ({ value, children }: { value: string; children: React.ReactNode }) =>
-    React.createElement("div", { role: "tabpanel", "data-value": value }, children),
-}
-
 const TooltipOpenContext = React.createContext(true)
 
 export const mockTooltip = {

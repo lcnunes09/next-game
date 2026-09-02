@@ -9,6 +9,7 @@ import {
   syncPsPlusCatalog, getPsPlusCatalogStatus,
   type UserProfile, type PsPlusCatalogStatus,
 } from "@/lib/api"
+import { Card } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 
 const GAMEPASS_TIERS = [
@@ -84,7 +85,7 @@ export function SubscriptionsTab() {
       </p>
 
       {/* Xbox Game Pass */}
-      <div className="rounded-xl border border-bg-border bg-bg-surface p-5 space-y-4">
+      <Card className="p-5 space-y-4">
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-sm font-medium text-text-primary">Xbox Game Pass</h3>
@@ -132,10 +133,10 @@ export function SubscriptionsTab() {
             ))}
           </div>
         )}
-      </div>
+      </Card>
 
       {/* PlayStation Plus */}
-      <div className="rounded-xl border border-bg-border bg-bg-surface p-5 space-y-4">
+      <Card className="p-5 space-y-4">
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-sm font-medium text-text-primary">PlayStation Plus</h3>
@@ -204,7 +205,7 @@ export function SubscriptionsTab() {
             </button>
           </div>
         )}
-      </div>
+      </Card>
     </section>
   )
 }

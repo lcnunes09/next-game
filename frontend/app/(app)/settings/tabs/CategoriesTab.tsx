@@ -3,6 +3,7 @@
 import { useState } from "react"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
+import { Card } from "@/components/ui/card"
 import { STATUS_CONFIG, loadVisibleStatuses, saveVisibleStatuses } from "@/lib/statuses"
 import type { GameStatus } from "@/types"
 
@@ -29,7 +30,7 @@ export function CategoriesTab() {
         are still tracked — games just won&apos;t show up in that tab.
       </p>
 
-      <div className="rounded-xl border border-bg-border bg-bg-surface divide-y divide-bg-border">
+      <Card padded={false} className="divide-y divide-bg-border">
         {STATUS_CONFIG.map(({ value, label }) => {
           const isVisible = visibleStatuses.includes(value)
           return (
@@ -64,7 +65,7 @@ export function CategoriesTab() {
             </div>
           )
         })}
-      </div>
+      </Card>
 
       <p className="text-xs text-text-muted">
         Preferences are saved locally in your browser.

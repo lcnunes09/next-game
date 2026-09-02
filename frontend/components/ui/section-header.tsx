@@ -10,18 +10,26 @@ export function SectionHeader({
   title,
   action,
   className,
+  titleClassName,
 }: {
   icon?: LucideIcon | React.ElementType
   title: string
   /** Right-aligned slot for a count, a link, or a small button. */
   action?: React.ReactNode
   className?: string
+  /** Override the title's colour — e.g. a danger-toned panel like Settings' "Danger Zone". */
+  titleClassName?: string
 }) {
   return (
     <div className={cn("mb-4 flex items-center justify-between gap-3", className)}>
       <div className="flex min-w-0 items-center gap-2">
         {Icon && <Icon className="h-4 w-4 shrink-0 text-purple-400" aria-hidden="true" />}
-        <h2 className="truncate font-orbitron text-sm font-semibold uppercase tracking-widest text-text-secondary">
+        <h2
+          className={cn(
+            "truncate font-orbitron text-sm font-semibold uppercase tracking-widest text-text-secondary",
+            titleClassName
+          )}
+        >
           {title}
         </h2>
       </div>

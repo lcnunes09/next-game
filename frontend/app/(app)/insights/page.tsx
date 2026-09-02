@@ -2,14 +2,27 @@
 
 import { useState } from "react"
 import { Lightbulb } from "lucide-react"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { PageHeader } from "@/components/layout/PageHeader"
+import {
+  SegmentedControl,
+  segmentedPanelId,
+  segmentedTabId,
+  type SegmentedItem,
+} from "@/components/ui/segmented-control"
 import FeedbackHistoryTab from "@/components/FeedbackHistoryTab"
 import LearnedPreferencesTab from "@/components/LearnedPreferencesTab"
 import HowItWorksTab from "@/components/HowItWorksTab"
 
+const TABS_ID = "insights"
+
+const TABS: (SegmentedItem & { value: "feedback" | "learned" | "how" })[] = [
+  { value: "feedback", label: "Feedback History" },
+  { value: "learned", label: "What I've Learned" },
+  { value: "how", label: "How It Works" },
+]
+
 export default function InsightsPage() {
-  const [activeTab, setActiveTab] = useState("feedback")
+  const [activeTab, setActiveTab] = useState<(typeof TABS)[number]["value"]>("feedback")
 
   return (
     <>
@@ -19,25 +32,31 @@ export default function InsightsPage() {
         subtitle="Understand how your recommendations work and what the system has learned about your taste"
       />
 
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="grid w-full grid-cols-3 mb-8">
-          <TabsTrigger value="feedback">Feedback History</TabsTrigger>
-          <TabsTrigger value="learned">What I&apos;ve Learned</TabsTrigger>
-          <TabsTrigger value="how">How It Works</TabsTrigger>
-        </TabsList>
+      <SegmentedControl
+        id={TABS_ID}
+        label="Insights sections"
+        items={TABS}
+        value={activeTab}
+        onChange={(v) => setActiveTab(v as (typeof TABS)[number]["value"])}
+        className="mb-8"
+      />
 
-        <TabsContent value="feedback" className="space-y-6">
-          <FeedbackHistoryTab />
-        </TabsContent>
-
-        <TabsContent value="learned" className="space-y-6">
-          <LearnedPreferencesTab />
-        </TabsContent>
-
-        <TabsContent value="how" className="space-y-6">
-          <HowItWorksTab />
-        </TabsContent>
-      </Tabs>
+      {TABS.map(({ value }) => (
+        <div
+          key={value}
+          role="tabpanel"
+          id={segmentedPanelId(TABS_ID, value)}
+          aria-labelledby={segmentedTabId(TABS_ID, value)}
+          hidden={activeTab !== value}
+          className="space-y-6"
+        >
+          {activeTab === value && (
+            value === "feedback" ? <FeedbackHistoryTab /> :
+            value === "learned" ? <LearnedPreferencesTab /> :
+            <HowItWorksTab />
+          )}
+        </div>
+      ))}
     </>
   )
 }
