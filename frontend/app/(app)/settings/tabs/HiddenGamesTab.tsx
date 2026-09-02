@@ -6,11 +6,11 @@ import { Eye, EyeOff, Gamepad2 } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { formatPlaytime } from "@/lib/utils"
 import { getHiddenGames, updateUserGame } from "@/lib/api"
-import type { SessionData } from "@/lib/session"
+import type { Session } from "@/lib/auth"
 import type { UserGame } from "@/types"
 
 /** Games hidden from the library, with a one-click restore. */
-export function HiddenGamesTab({ session }: { session: SessionData | null }) {
+export function HiddenGamesTab({ session }: { session: Session | null }) {
   const [hiddenGames, setHiddenGames] = useState<UserGame[]>([])
   // Mounted only while the tab is open, and it fetches immediately, so the
   // loading state is the correct starting point.

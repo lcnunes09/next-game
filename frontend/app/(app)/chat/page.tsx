@@ -1,13 +1,12 @@
 "use client"
 
 import { useState, useRef, useEffect, useCallback } from "react"
-import { Send, Sparkles, Plus, Trash2, MessageSquare, CloudOff } from "lucide-react"
-import { NavBar } from "@/components/NavBar"
+import { Send, Sparkles, Plus, Trash2, MessageSquare, CloudOff, PanelLeft, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { sendChat, loadChatSessions, saveChatSession, deleteChatSession } from "@/lib/api"
-import { getSession } from "@/lib/session"
+import { useSession } from "@/components/SessionProvider"
 
 interface Message {
   role: "user" | "assistant"
@@ -50,8 +49,7 @@ const SUGGESTED_PROMPTS = [
 ]
 
 export default function ChatPage() {
-  const [userSession, setUserSession] = useState<{ steamId: string; name: string; avatar: string } | null>(null)
-  const [steamId, setSteamId] = useState("")
+  const { steamId } = useSession()
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([])
   const [activeId, setActiveId] = useState<string>("")
   const [input, setInput] = useState("")
@@ -59,17 +57,14 @@ export default function ChatPage() {
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [offline, setOffline] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
   // Debounce timer for saving to DB after user activity
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // ── Load sessions on mount ──────────────────────────────────────────────────
   useEffect(() => {
-    getSession().then(async (s) => {
-      if (!s) return
-      setUserSession(s)
-      setSteamId(s.steamId)
-
+    (async () => {
       // Try to load from DB first; fall back to localStorage
       setSyncing(true)
       try {
@@ -121,7 +116,7 @@ export default function ChatPage() {
       } finally {
         setSyncing(false)
       }
-    })
+    })()
   }, [])
 
   useEffect(() => {
@@ -152,6 +147,7 @@ export default function ChatPage() {
     lsSave(updated)
     setActiveId(fresh.id)
     setInput("")
+    setSidebarOpen(false)
     if (steamId && !offline) {
       saveChatSession(fresh).catch(() => setOffline(true))
     }
@@ -161,6 +157,7 @@ export default function ChatPage() {
     setActiveId(id)
     setInput("")
     setDeleteConfirmId(null)
+    setSidebarOpen(false)
   }
 
   async function deleteChat(id: string) {
@@ -220,12 +217,22 @@ export default function ChatPage() {
 
   return (
     <>
-      {userSession && <NavBar session={userSession} />}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/50 md:hidden"
+          aria-hidden="true"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
 
-      <main data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6">
-      <div className="flex h-[calc(100dvh-var(--spacing-navbar)-3rem)] overflow-hidden rounded-xl border border-bg-border bg-bg-card">
-        {/* ── Sidebar ── */}
-        <aside className="w-64 shrink-0 flex flex-col border-r border-bg-border bg-bg-surface">
+      <div className="flex h-[calc(100dvh-var(--spacing-navbar)-3rem-var(--bottom-nav))] overflow-hidden rounded-xl border border-bg-border bg-bg-card">
+        {/* ── Sidebar — a static column at md+, a slide-in drawer below it ── */}
+        <aside
+          className={cn(
+            "fixed inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-bg-border bg-bg-surface transition-transform duration-200 md:static md:z-auto md:w-64 md:translate-x-0",
+            sidebarOpen ? "translate-x-0" : "-translate-x-full"
+          )}
+        >
           <div className="p-3 border-b border-bg-border flex items-center gap-2">
             <button
               onClick={newChat}
@@ -239,6 +246,13 @@ export default function ChatPage() {
                 <CloudOff className="h-4 w-4 text-warning-400 shrink-0" />
               </div>
             )}
+            <button
+              onClick={() => setSidebarOpen(false)}
+              aria-label="Close chat list"
+              className="md:hidden text-text-muted hover:text-text-primary shrink-0"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
 
           <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
@@ -293,15 +307,24 @@ export default function ChatPage() {
 
         {/* ── Chat area ── */}
         <section aria-label="Conversation" className="flex-1 flex flex-col min-w-0">
-          <div className="px-6 py-4 border-b border-bg-border">
-            <h1 className="font-orbitron text-lg font-bold">
-              <span className="gaming-gradient">AI Gaming Assistant</span>
-            </h1>
-            <p className="text-xs text-text-muted mt-0.5">
-              {activeSession?.title === "New chat"
-                ? "Powered by local LLM — ask anything about games"
-                : activeSession?.title}
-            </p>
+          <div className="px-4 py-4 md:px-6 border-b border-bg-border flex items-center gap-3">
+            <button
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open chat list"
+              className="md:hidden shrink-0 text-text-muted hover:text-text-primary"
+            >
+              <PanelLeft className="h-5 w-5" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="font-orbitron text-lg font-bold">
+                <span className="gaming-gradient">AI Gaming Assistant</span>
+              </h1>
+              <p className="text-xs text-text-muted mt-0.5 truncate">
+                {activeSession?.title === "New chat"
+                  ? "Powered by local LLM — ask anything about games"
+                  : activeSession?.title}
+              </p>
+            </div>
           </div>
 
           {/* Messages */}
@@ -381,7 +404,6 @@ export default function ChatPage() {
           </div>
         </section>
       </div>
-      </main>
     </>
   )
 }

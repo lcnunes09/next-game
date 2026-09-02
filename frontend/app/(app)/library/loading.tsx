@@ -1,8 +1,10 @@
 import { Skeleton } from "@/components/ui/skeleton"
 
 export default function LibraryLoading() {
+  // Rendered inside AppShell's <main> (see app/(app)/layout.tsx) — no
+  // container of its own, same as the real page.
   return (
-    <div data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
+    <div className="space-y-6">
       <div className="flex items-center justify-between">
         <Skeleton className="h-8 w-48" />
         <Skeleton className="h-8 w-28" />

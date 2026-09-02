@@ -7,17 +7,16 @@
  * - Opens dropdown on avatar click
  * - Shows Settings and Sign out in dropdown
  * - Sign out button calls router.push
- * - Closes dropdown on outside click
+ *
+ * The mobile row lives in BottomNav now (see BottomNav.test.tsx) — NavBar
+ * only renders the desktop link row and the avatar menu.
  */
 import { describe, it, expect, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { NavBar } from "@/components/NavBar"
+import { SessionProvider } from "@/components/SessionProvider"
 import type { Session } from "@/lib/auth"
-
-vi.mock("@/lib/session", () => ({
-  clearSessionCache: vi.fn(),
-}))
 
 const mockSession: Session = {
   steamId: "76561198000000001",
@@ -25,57 +24,56 @@ const mockSession: Session = {
   avatar: "",
 }
 
+function renderNavBar(session: Session = mockSession) {
+  return render(
+    <SessionProvider session={session}>
+      <NavBar />
+    </SessionProvider>
+  )
+}
+
 describe("NavBar", () => {
   it("renders the NEXTGAME logo link", () => {
-    render(<NavBar session={mockSession} />)
-    // Logo renders as two sibling text nodes: "NEXT" and "GAME" inside the same <span>
+    renderNavBar()
     expect(screen.getByText(/NEXT/)).toBeInTheDocument()
     expect(screen.getByText("GAME")).toBeInTheDocument()
   })
 
-  it("renders all navigation items", () => {
-    render(<NavBar session={mockSession} />)
-    // NavBar has both desktop and mobile nav, so multiple instances exist
-    const libraryLinks = screen.getAllByRole("link", { name: /library/i })
-    expect(libraryLinks.length).toBeGreaterThanOrEqual(1)
-    
-    // Check for navigation text (there will be multiple instances)
-    const forYouTexts = screen.getAllByText("For You")
-    expect(forYouTexts.length).toBeGreaterThanOrEqual(1)
+  it("renders every destination as a link in a named, labelled nav", () => {
+    renderNavBar()
+    const nav = screen.getByRole("navigation", { name: "Primary" })
+    for (const name of ["Library", "Catalog", "Wishlist", "For You", "Insights", "Stats", "AI Chat"]) {
+      expect(screen.getByRole("link", { name })).toBeInTheDocument()
+    }
+    expect(nav.querySelectorAll("a").length).toBe(7)
+  })
 
-    const wishlistTexts = screen.getAllByText("Wishlist")
-    expect(wishlistTexts.length).toBeGreaterThanOrEqual(1)
-
-    const statsTexts = screen.getAllByText("Stats")
-    expect(statsTexts.length).toBeGreaterThanOrEqual(1)
-    
-    const chatTexts = screen.getAllByText("AI Chat")
-    expect(chatTexts.length).toBeGreaterThanOrEqual(1)
+  it("marks the current route with aria-current", () => {
+    renderNavBar()
+    // usePathname() is globally mocked to "/" — no NAV_ITEMS href matches it.
+    expect(screen.getByRole("link", { name: "Library" })).not.toHaveAttribute("aria-current")
   })
 
   it("displays user name in dropdown trigger", () => {
-    render(<NavBar session={mockSession} />)
+    renderNavBar()
     expect(screen.getByRole("button", { name: /testplayer/i })).toBeInTheDocument()
   })
 
   it("shows user initial when no avatar", () => {
-    const noAvatar = { ...mockSession, avatar: "" }
-    render(<NavBar session={noAvatar} />)
+    renderNavBar({ ...mockSession, avatar: "" })
     const avatarButton = screen.getByRole("button", { name: /testplayer/i })
     expect(avatarButton).toHaveTextContent("T")
   })
 
   it("dropdown is hidden before avatar is clicked", () => {
-    render(<NavBar session={mockSession} />)
-    // Sign Out button exists but the dropdown panel should have pointer-events-none
+    renderNavBar()
     const signOutButton = screen.getByRole("button", { name: /sign out/i })
-    // Find the dropdown panel (the grandparent div with the transition classes)
     const dropdownPanel = signOutButton.closest("div.absolute")
     expect(dropdownPanel).toHaveClass("pointer-events-none")
   })
 
   it("excludes Settings and Sign out from tab order until dropdown is open", () => {
-    render(<NavBar session={mockSession} />)
+    renderNavBar()
     const settings = screen.getByRole("link", { name: /settings/i })
     const signOut = screen.getByRole("button", { name: /sign out/i })
     expect(settings).toHaveAttribute("tabindex", "-1")
@@ -83,8 +81,7 @@ describe("NavBar", () => {
   })
 
   it("shows Settings link in dropdown after clicking avatar button", async () => {
-    render(<NavBar session={mockSession} />)
-    // The avatar toggle is the only button visible before the dropdown opens
+    renderNavBar()
     const avatarBtn = screen.getByRole("button", { name: /testplayer/i })
     await userEvent.click(avatarBtn)
     expect(screen.getByText("Settings")).toBeInTheDocument()
@@ -100,22 +97,16 @@ describe("NavBar", () => {
     const pushMock = vi.fn()
     ;(useRouter as ReturnType<typeof vi.fn>).mockReturnValue({ push: pushMock })
 
-    render(<NavBar session={mockSession} />)
-    // Open dropdown by clicking the avatar/name button
+    renderNavBar()
     await userEvent.click(screen.getByRole("button", { name: /testplayer/i }))
-    // Click sign out
     await userEvent.click(screen.getByText("Sign out"))
     expect(pushMock).toHaveBeenCalledWith("/api/auth/signout")
   })
-})
 
-describe("NavBar mobile nav", () => {
-  it("is a labelled, horizontally scrollable strip so it never widens the page", () => {
-    render(<NavBar session={mockSession} />)
-    const nav = screen.getByRole("navigation", { name: "Primary" })
-    expect(nav).toHaveClass("overflow-x-auto")
-    for (const link of nav.querySelectorAll("a")) {
-      expect(link).toHaveClass("shrink-0")
-    }
+  it("throws a clear error when rendered outside SessionProvider", () => {
+    // Swallow the expected React error-boundary console.error noise.
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {})
+    expect(() => render(<NavBar />)).toThrow(/useSession\(\) called outside/)
+    spy.mockRestore()
   })
 })

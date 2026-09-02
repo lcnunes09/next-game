@@ -116,19 +116,47 @@ test.describe("Layout contract", () => {
     })
   }
 
-  test("catalog and insights titles use the app heading style", async ({ page }) => {
-    await setup(page)
-    for (const [route, name] of [
-      ["/catalog", /Game Catalog/i],
-      ["/insights", /Insights/i],
-    ] as const) {
+  for (const route of AUTHENTICATED_ROUTES) {
+    test(`${route} has exactly one Orbitron page title`, async ({ page }) => {
+      await setup(page)
       await page.goto(route)
-      const h1 = page.getByRole("heading", { level: 1, name })
+      const h1 = page.getByRole("heading", { level: 1 })
       await h1.waitFor({ timeout: 15_000 })
+      // Five title treatments (some missing `font-heading`/`text-gradient`
+      // entirely — undefined classes, silent fallback to the body font)
+      // collapsed into one: PageHeader's h1.
+      await expect(h1).toHaveCount(1)
       const font = await h1.evaluate((el) => getComputedStyle(el).fontFamily)
-      // `font-heading` was never a defined class — these two titles used to
-      // fall back to the body font.
       expect(font.toLowerCase()).toContain("orbitron")
+    })
+  }
+
+  for (const route of AUTHENTICATED_ROUTES) {
+    test(`${route} shows the fixed bottom nav at phone width, not the desktop links`, async ({ page }) => {
+      await page.setViewportSize(PHONE)
+      await setup(page)
+      await page.goto(route)
+      const bottomNav = page.getByRole("navigation", { name: "Primary" })
+      await expect(bottomNav).toBeVisible({ timeout: 15_000 })
+      await expect(bottomNav).toHaveCSS("position", "fixed")
+      // NavBar's desktop link row shares the "Primary" name but is
+      // `hidden` below `md` — real CSS applies here, unlike the jsdom
+      // unit tests, so exactly one "Primary" nav is actually visible.
+      await expect(page.getByRole("navigation", { name: "Primary" })).toHaveCount(1)
+    })
+  }
+
+  test("chat's own workspace scrolls; the document never does", async ({ page }) => {
+    await setup(page)
+    for (const viewport of [{ width: 1440, height: 900 }, PHONE]) {
+      await page.setViewportSize(viewport)
+      await page.goto("/chat")
+      await page.locator("header").waitFor({ timeout: 15_000 })
+      await page.waitForTimeout(500)
+      const scrollsVertically = await page.evaluate(
+        () => document.documentElement.scrollHeight > document.documentElement.clientHeight + 1
+      )
+      expect(scrollsVertically, `document scrolls vertically on /chat at ${viewport.width}px`).toBe(false)
     }
   })
 })

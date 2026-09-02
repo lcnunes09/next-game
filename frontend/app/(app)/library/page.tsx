@@ -4,16 +4,16 @@ import { useState, useEffect, useRef, useMemo, useCallback } from "react"
 import { useWindowVirtualizer } from "@tanstack/react-virtual"
 import { toast } from "sonner"
 import { RefreshCw, Loader2, AlertCircle, Gamepad2, RotateCcw } from "lucide-react"
-import { NavBar } from "@/components/NavBar"
 import { FilterBar, type FilterState } from "@/components/FilterBar"
 import { GameCard } from "@/components/GameCard"
 import { GameDetailModal } from "@/components/GameDetailModal"
+import { PageHeader } from "@/components/layout/PageHeader"
 import { StatsOverview } from "@/components/StatsOverview"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { UserGame, LibraryStats, GameStatus } from "@/types"
 import { getLibrary, getCatalogGames, getStats, triggerSync, getSyncStatus, recalculateStatuses, ApiError } from "@/lib/api"
-import { getSession } from "@/lib/session"
+import { useSession } from "@/components/SessionProvider"
 import { loadVisibleStatuses } from "@/lib/statuses"
 import { availablePlatforms, platformsOf } from "@/lib/platforms"
 import { availableSubscriptionFilters, gameMatchesSubscriptionFilter, isSubscriptionFilterValue } from "@/lib/subscriptions"
@@ -107,8 +107,7 @@ function usePriorityVirtualRowCount(
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function LibraryPage() {
-  const [steamId, setSteamId] = useState("")
-  const [session, setSession] = useState<{ steamId: string; name: string; avatar: string } | null>(null)
+  const { steamId } = useSession()
   const [allGames, setAllGames] = useState<UserGame[]>([])
   // Populated only while a subscription tab (Game Pass, PS Plus) is
   // selected — the whole catalog for that subscription, so the filter can
@@ -240,17 +239,15 @@ export default function LibraryPage() {
     rows.length
   )
 
-  // ── Session + prefs ───────────────────────────────────────────────────────
+  // ── Prefs ─────────────────────────────────────────────────────────────────
   useEffect(() => {
-    getSession().then((s) => { if (s) { setSession(s); setSteamId(s.steamId) } })
     setVisibleStatuses(loadVisibleStatuses())
   }, [])
 
   useEffect(() => {
-    if (!steamId) return
     loadLibrary()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [steamId])
+  }, [])
 
   useEffect(() => () => {
     stopPolling()
@@ -368,26 +365,11 @@ export default function LibraryPage() {
   // ── Render ────────────────────────────────────────────────────────────────
   return (
     <>
-      {session && <NavBar session={session} />}
-
-      <main data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
-        {/* Header */}
-        {/* Stacks under sm: title + two sync buttons side by side overflowed a
-            390px viewport once the heading font actually applied. */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-          <div className="min-w-0">
-            <h1 className="font-orbitron text-2xl font-bold text-text-primary">
-              My <span className="gaming-gradient">Library</span>
-            </h1>
-            {stats && (
-              <p className="text-sm text-text-muted mt-0.5">
-                {stats.total_games} games · {stats.total_playtime_hours.toLocaleString()} hours played
-              </p>
-            )}
-          </div>
-
-          {/* Sync controls */}
-          <div className="flex flex-col gap-1.5 sm:shrink-0 sm:items-end">
+      <PageHeader
+        title="My Library"
+        subtitle={stats && `${stats.total_games} games · ${stats.total_playtime_hours.toLocaleString()} hours played`}
+        actions={
+          <div className="flex flex-col items-end gap-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 onClick={handleRecalculate}
@@ -417,9 +399,10 @@ export default function LibraryPage() {
               </span>
             )}
           </div>
-        </div>
+        }
+      />
 
-        {stats && <StatsOverview stats={stats} />}
+      {stats && <StatsOverview stats={stats} />}
 
         {syncFailureMessage && pageState === "ready" && (
           <div
@@ -588,8 +571,6 @@ export default function LibraryPage() {
             </div>
           </>
         )}
-      </main>
-
       <GameDetailModal
         userGame={selectedGame}
         open={modalOpen}

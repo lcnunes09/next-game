@@ -6,16 +6,15 @@ import {
   Trophy, Clock, Gamepad2, Library, Star, Zap,
   Target, Award, TrendingUp,
 } from "lucide-react"
-import { NavBar } from "@/components/NavBar"
 import { Skeleton } from "@/components/ui/skeleton"
 import { StatCard } from "@/components/StatCard"
 import { SectionHeader } from "@/components/ui/section-header"
 import { RecommendationHealth } from "@/components/RecommendationHealth"
+import { PageHeader } from "@/components/layout/PageHeader"
 import { cn, formatPlaytime } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
 import type { LibraryStats, PlayedGameEntry, RecommendationQualityStats } from "@/types"
 import { getStats, getRecommendationQualityStats } from "@/lib/api"
-import { getSession } from "@/lib/session"
 
 function ProgressRow({
   label, value, max, formatted, color = "purple",
@@ -92,43 +91,29 @@ function TopPlayedList({ entries }: { entries: PlayedGameEntry[] }) {
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function StatsPage() {
-  const [session, setSession] = useState<{ steamId: string; name: string; avatar: string } | null>(null)
-  const [steamId, setSteamId] = useState("")
   const [stats, setStats] = useState<LibraryStats | null>(null)
   const [loading, setLoading] = useState(true)
   const [qualityStats, setQualityStats] = useState<RecommendationQualityStats | null>(null)
 
   useEffect(() => {
-    getSession().then((s) => { if (s) { setSession(s); setSteamId(s.steamId) } })
-  }, [])
-
-  useEffect(() => {
-    if (!steamId) return
     getStats().then(setStats).catch(() => null).finally(() => setLoading(false))
-  }, [steamId])
+  }, [])
 
   // Own fetch, own failure mode — a quality-stats error must not blank
   // the rest of the (already-loaded) stats page.
   useEffect(() => {
-    if (!steamId) return
     getRecommendationQualityStats().then(setQualityStats).catch(() => null)
-  }, [steamId])
+  }, [])
 
   return (
     <>
-      {session && <NavBar session={session} />}
+      <PageHeader title="My Stats" />
 
-      <main data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
-        <h1 className="font-orbitron text-2xl font-bold">
-          My <span className="gaming-gradient">Stats</span>
-        </h1>
-
-        {loading ? <LoadingSkeleton /> : !stats ? (
-          <div className="text-center py-20 text-text-muted">
-            Sync your library to see stats.
-          </div>
-        ) : <StatsContent stats={stats} qualityStats={qualityStats} />}
-      </main>
+      {loading ? <LoadingSkeleton /> : !stats ? (
+        <div className="text-center py-20 text-text-muted">
+          Sync your library to see stats.
+        </div>
+      ) : <StatsContent stats={stats} qualityStats={qualityStats} />}
     </>
   )
 }

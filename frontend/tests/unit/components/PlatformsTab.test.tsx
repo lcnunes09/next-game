@@ -9,7 +9,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { PlatformsTab } from "@/app/settings/tabs/PlatformsTab"
+import { PlatformsTab } from "@/app/(app)/settings/tabs/PlatformsTab"
 import * as api from "@/lib/api"
 import type { PlatformAccount, PlatformSyncStatus } from "@/lib/api"
 
