@@ -4,35 +4,28 @@ import Link from "next/link"
 import Image from "next/image"
 import { usePathname, useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
-import {
-  Gamepad2, Library, Sparkles, BarChart3, MessageSquare,
-  Settings, LogOut, ChevronDown, Database, Lightbulb, Heart,
-} from "lucide-react"
+import { Gamepad2, Settings, LogOut, ChevronDown } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { clearSessionCache } from "@/lib/session"
-import type { Session } from "@/lib/auth"
+import { useSession } from "@/components/SessionProvider"
+import { SegmentedControl, type SegmentedItem } from "@/components/ui/segmented-control"
+import { NAV_ITEMS } from "@/lib/nav"
 
-const NAV_ITEMS = [
-  { href: "/library",         label: "Library",  icon: Library },
-  { href: "/catalog",         label: "Catalog",  icon: Database },
-  { href: "/wishlist",        label: "Wishlist", icon: Heart },
-  { href: "/recommendations", label: "For You",  icon: Sparkles },
-  { href: "/insights",        label: "Insights", icon: Lightbulb },
-  { href: "/stats",           label: "Stats",    icon: BarChart3 },
-  { href: "/chat",            label: "AI Chat",  icon: MessageSquare },
-]
+const LINK_ITEMS: SegmentedItem[] = NAV_ITEMS.map(({ href, label, icon: Icon }) => ({
+  value: href,
+  href,
+  label,
+  icon: <Icon className="h-3.5 w-3.5" />,
+}))
 
-interface NavBarProps {
-  session: Session
-}
-
-export function NavBar({ session }: NavBarProps) {
+/** Desktop header: logo, every destination as links, the avatar menu. The
+ *  mobile equivalent is `BottomNav` plus this same avatar menu. */
+export function NavBar() {
+  const session = useSession()
   const pathname = usePathname()
-  const router   = useRouter()
+  const router = useRouter()
   const [open, setOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
 
-  // Close on outside click
   useEffect(() => {
     function onPointerDown(e: PointerEvent) {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
@@ -43,24 +36,22 @@ export function NavBar({ session }: NavBarProps) {
     return () => document.removeEventListener("pointerdown", onPointerDown)
   }, [])
 
-  // Close on route change (defer setState to satisfy react-hooks/set-state-in-effect)
   useEffect(() => {
     const id = setTimeout(() => setOpen(false), 0)
     return () => clearTimeout(id)
   }, [pathname])
 
-  async function handleSignOut() {
+  function handleSignOut() {
     setOpen(false)
-    clearSessionCache()
     router.push("/api/auth/signout")
   }
 
+  const activeHref = NAV_ITEMS.find((item) => pathname.startsWith(item.href))?.href ?? ""
+
   return (
     <header className="sticky top-0 z-40 border-b border-bg-border bg-bg-base/80 backdrop-blur-xl">
-      <div data-testid="navbar-inner" className="mx-auto flex h-14 w-full max-w-page items-center justify-between px-4 md:px-6">
-
-        {/* Logo */}
-        <Link href="/library" className="flex items-center gap-2.5 group">
+      <div data-testid="navbar-inner" className="mx-auto flex h-navbar w-full max-w-page items-center justify-between px-4 md:px-6">
+        <Link href="/library" className="flex items-center gap-2.5 group shrink-0">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-purple-600/20 border border-purple-600/30 group-hover:border-purple-500 transition-colors">
             <Gamepad2 className="h-4 w-4 text-purple-400" />
           </div>
@@ -69,27 +60,16 @@ export function NavBar({ session }: NavBarProps) {
           </span>
         </Link>
 
-        {/* Desktop nav */}
-        <nav className="hidden md:flex items-center gap-1">
-          {NAV_ITEMS.map(({ href, label, icon: Icon }) => (
-            <Link
-              key={href}
-              href={href}
-              className={cn(
-                "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-all duration-200",
-                pathname.startsWith(href)
-                  ? "bg-purple-600/15 text-purple-300 border border-purple-600/25"
-                  : "text-text-secondary hover:text-text-primary hover:bg-bg-elevated"
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {label}
-            </Link>
-          ))}
-        </nav>
+        <SegmentedControl
+          semantics="links"
+          items={LINK_ITEMS}
+          value={activeHref}
+          label="Primary"
+          variant="bare"
+          className="hidden md:flex"
+        />
 
-        {/* User dropdown */}
-        <div ref={menuRef} className="relative">
+        <div ref={menuRef} className="relative shrink-0">
           <button
             onClick={() => setOpen((v) => !v)}
             className={cn(
@@ -123,7 +103,6 @@ export function NavBar({ session }: NavBarProps) {
             />
           </button>
 
-          {/* Dropdown panel */}
           <div
             className={cn(
               "absolute right-0 top-full mt-2 w-60 origin-top-right rounded-xl",
@@ -134,7 +113,6 @@ export function NavBar({ session }: NavBarProps) {
                 : "opacity-0 scale-95 -translate-y-1 pointer-events-none"
             )}
           >
-            {/* Profile header */}
             <div className="flex items-center gap-3 px-4 py-3 border-b border-bg-border">
               {session.avatar ? (
                 <Image
@@ -156,7 +134,6 @@ export function NavBar({ session }: NavBarProps) {
               </div>
             </div>
 
-            {/* Menu items */}
             <div className="p-1.5">
               <Link
                 href="/settings"
@@ -182,29 +159,6 @@ export function NavBar({ session }: NavBarProps) {
           </div>
         </div>
       </div>
-
-      {/* Mobile nav — seven labelled items don't fit 390px; confirmed live
-          this row overflowed the document to 433px on EVERY page. Scrollable
-          for now; a fixed bottom bar with a "More" panel replaces it in the
-          app-shell PR. */}
-      <nav
-        aria-label="Primary"
-        className="flex md:hidden items-center justify-around gap-1 overflow-x-auto no-scrollbar border-t border-bg-border bg-bg-surface px-2 py-1"
-      >
-        {NAV_ITEMS.map(({ href, label, icon: Icon }) => (
-          <Link
-            key={href}
-            href={href}
-            className={cn(
-              "flex shrink-0 flex-col items-center gap-0.5 px-3 py-1.5 rounded-md text-xs whitespace-nowrap transition-colors",
-              pathname.startsWith(href) ? "text-purple-400" : "text-text-muted hover:text-text-secondary"
-            )}
-          >
-            <Icon className="h-4 w-4" />
-            {label}
-          </Link>
-        ))}
-      </nav>
     </header>
   )
 }

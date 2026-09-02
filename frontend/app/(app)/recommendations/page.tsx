@@ -3,11 +3,11 @@
 import { useState, useEffect, useRef, useMemo } from "react"
 import Link from "next/link"
 import { Sparkles, RefreshCw, MessageSquare, AlertCircle, CheckCircle2, BookOpen, Compass, Hourglass, Rocket } from "lucide-react"
-import { NavBar } from "@/components/NavBar"
 import { RecommendationCard } from "@/components/RecommendationCard"
 import { DiscoverCard } from "@/components/DiscoverCard"
 import { ContinuePlayingCard } from "@/components/ContinuePlayingCard"
 import { OnboardingModal, type OnboardingData } from "@/components/OnboardingModal"
+import { PageHeader } from "@/components/layout/PageHeader"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -31,14 +31,13 @@ import {
   getLibrary,
   getFeedbackHistory,
 } from "@/lib/api"
-import { getSession } from "@/lib/session"
+import { useSession } from "@/components/SessionProvider"
 import { SimpleMarkdown } from "@/components/SimpleMarkdown"
 
 type Banner = { type: "info" | "warn" | "success" | "error"; message: string }
 
 export default function RecommendationsPage() {
-  const [session, setSession] = useState<{ steamId: string; name: string; avatar: string } | null>(null)
-  const [steamId, setSteamId] = useState("")
+  const { steamId } = useSession()
   const [recs, setRecs] = useState<Recommendation[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -147,11 +146,7 @@ export default function RecommendationsPage() {
   }
 
   useEffect(() => {
-    getSession().then(async (s) => {
-      if (!s) return
-      setSession(s)
-      setSteamId(s.steamId)
-
+    (async () => {
       // Check if user needs onboarding. The modal renders as an overlay on
       // top of the page (see the JSX below), not in place of it — it used to
       // `return` here before ever loading recs, so dismissing the modal left
@@ -188,7 +183,7 @@ export default function RecommendationsPage() {
         setRecs(existing.filter(r => !dismissedIds.has(r.game_id)))
         
         // Auto-enrich HLTB data for recommendations without it
-        enrichHltbForRecommendations(s.steamId, existing.filter(r => !dismissedIds.has(r.game_id)))
+        enrichHltbForRecommendations(steamId, existing.filter(r => !dismissedIds.has(r.game_id)))
       } catch {
         setRecs([])
       } finally {
@@ -208,7 +203,8 @@ export default function RecommendationsPage() {
       } catch {
         // non-critical
       }
-    })
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current) }, [])
@@ -519,10 +515,8 @@ export default function RecommendationsPage() {
 
   return (
     <>
-      {session && <NavBar session={session} />}
-      
       {/* Onboarding Modal */}
-      {showOnboarding && steamId && (
+      {showOnboarding && (
         <OnboardingModal
           isOpen={showOnboarding}
           onClose={() => setShowOnboarding(false)}
@@ -531,17 +525,10 @@ export default function RecommendationsPage() {
         />
       )}
 
-      <main data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
-        {/* Header */}
-        <div className="flex items-start justify-between">
-          <div>
-            <h1 className="font-orbitron text-2xl font-bold text-text-primary">
-              <span className="gaming-gradient">For You</span>
-            </h1>
-            <p className="text-sm text-text-muted mt-0.5">
-              Backlog picks tailored to your taste — based on what you&apos;ve played and loved
-            </p>
-          </div>
+      <PageHeader
+        title="For You"
+        subtitle="Backlog picks tailored to your taste — based on what you've played and loved"
+        actions={
           <Button
             onClick={handleRefresh}
             disabled={isRefreshingCurrentTab}
@@ -583,9 +570,10 @@ export default function RecommendationsPage() {
                     ? "Refreshing…"
                     : "Refresh"}
           </Button>
-        </div>
+        }
+      />
 
-        {/* Tabs: Library | Discover | Continue playing */}
+      {/* Tabs: Library | Discover | Continue playing */}
         <div className="rounded-lg border border-bg-border bg-bg-elevated/50 p-1">
           <div
             className="flex flex-wrap gap-1"
@@ -901,7 +889,6 @@ export default function RecommendationsPage() {
             )}
           </>
         )}
-      </main>
     </>
   )
 }

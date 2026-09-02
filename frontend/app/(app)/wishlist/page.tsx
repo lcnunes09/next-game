@@ -2,23 +2,15 @@
 
 import { useEffect, useState, useMemo } from "react"
 import { Heart, BookOpen } from "lucide-react"
-import { NavBar } from "@/components/NavBar"
 import { DiscoverCard } from "@/components/DiscoverCard"
+import { PageHeader } from "@/components/layout/PageHeader"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 import { ADDABLE_PLATFORM_CONFIG } from "@/lib/platforms"
 import type { WishlistItem, RecommendationFeedback } from "@/types"
 import { getWishlist, getFeedbackHistory, enrichCatalogGame } from "@/lib/api"
-import { getSession } from "@/lib/session"
-
-interface Session {
-  steamId: string
-  name: string
-  avatar: string
-}
 
 export default function WishlistPage() {
-  const [session, setSession] = useState<Session | null>(null)
   const [wishlist, setWishlist] = useState<WishlistItem[]>([])
   const [loading, setLoading] = useState(true)
   const [enrichingHltb, setEnrichingHltb] = useState(false)
@@ -54,9 +46,7 @@ export default function WishlistPage() {
   }
 
   useEffect(() => {
-    getSession().then(async (s) => {
-      if (!s) return
-      setSession(s)
+    (async () => {
       setLoading(true)
       try {
         const [list, feedbacks] = await Promise.all([getWishlist(), getFeedbackHistory()])
@@ -72,7 +62,7 @@ export default function WishlistPage() {
       } finally {
         setLoading(false)
       }
-    })
+    })()
   }, [])
 
   /** Grouped by intended platform. "Not set" always included — it's every new item's default landing spot and must stay discoverable. */
@@ -99,27 +89,12 @@ export default function WishlistPage() {
     [wishlistSections, platformFilter]
   )
 
-  if (!session) {
-    return (
-      <div className="min-h-screen bg-bg-base flex items-center justify-center">
-        <div className="text-text-muted">Loading...</div>
-      </div>
-    )
-  }
-
   return (
-    <div className="min-h-screen bg-bg-base">
-      <NavBar session={session} />
-
-      <main data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
-        <div>
-          <h1 className="font-orbitron text-2xl font-bold text-text-primary">
-            <span className="gaming-gradient">Wishlist</span>
-          </h1>
-          <p className="text-sm text-text-muted mt-0.5">
-            Games you&apos;ve saved to get later — grouped by which platform you plan to play them on.
-          </p>
-        </div>
+    <>
+      <PageHeader
+        title="Wishlist"
+        subtitle="Games you've saved to get later — grouped by which platform you plan to play them on."
+      />
 
         {enrichingHltb && (
           <div className="flex items-start gap-2.5 rounded-lg border border-catalog-500/20 bg-catalog-500/10 px-4 py-3 text-sm text-catalog-300">
@@ -211,7 +186,6 @@ export default function WishlistPage() {
             ))}
           </div>
         )}
-      </main>
-    </div>
+    </>
   )
 }

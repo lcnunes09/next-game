@@ -10,7 +10,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { SubscriptionsTab } from "@/app/settings/tabs/SubscriptionsTab"
+import { SubscriptionsTab } from "@/app/(app)/settings/tabs/SubscriptionsTab"
 import * as api from "@/lib/api"
 import type { UserProfile, PlatformAccount, PsPlusCatalogStatus } from "@/lib/api"
 

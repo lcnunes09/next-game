@@ -16,10 +16,10 @@ import {
   getQuestionnaire, submitQuestionnaire, type QuestionnaireQuestion,
   getTastePreview, type TastePreview,
 } from "@/lib/api"
-import { clearSessionCache, type SessionData } from "@/lib/session"
+import type { Session } from "@/lib/auth"
 
 /** Steam account, taste profile + questionnaire, status recalculation, account deletion. */
-export function ProfileTab({ session }: { session: SessionData | null }) {
+export function ProfileTab({ session }: { session: Session | null }) {
   const router = useRouter()
 
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null)
@@ -84,7 +84,6 @@ export function ProfileTab({ session }: { session: SessionData | null }) {
     setDeleting(true)
     try {
       await deleteAccount()
-      clearSessionCache()
       router.push("/api/auth/signout")
     } catch {
       setDeleting(false)

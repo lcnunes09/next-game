@@ -20,7 +20,7 @@ import {
 import type {
   DatasetStats, DatasetPullStatus, ModelStatus, GameSearchResult,
 } from "@/lib/api"
-import type { SessionData } from "@/lib/session"
+import type { Session } from "@/lib/auth"
 
 // ── Catalog Enrichment section component ────────────────────────────────────
 //
@@ -292,7 +292,7 @@ function StatCard({ label, value, color }: { label: string; value: string | numb
 }
 
 /** Review dataset, embeddings, HLTB enrichment and model status. */
-export function AiDatasetTab({ session }: { session: SessionData | null }) {
+export function AiDatasetTab({ session }: { session: Session | null }) {
   const [datasetStats, setDatasetStats] = useState<DatasetStats | null>(null)
   const [modelStatus, setModelStatus] = useState<ModelStatus | null>(null)
   const [pullStatus, setPullStatus] = useState<DatasetPullStatus | null>(null)

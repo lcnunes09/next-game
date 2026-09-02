@@ -2,16 +2,16 @@
 
 import { useEffect, useState, useMemo, useCallback } from "react"
 import Image from "next/image"
-import { NavBar } from "@/components/NavBar"
 import { GameCard } from "@/components/GameCard"
 import { GameDetailModal } from "@/components/GameDetailModal"
+import { PageHeader } from "@/components/layout/PageHeader"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Search, Database, Loader2, ArrowRight, Heart, Gamepad2 } from "lucide-react"
 import Link from "next/link"
 import { toast } from "sonner"
-import { getSession } from "@/lib/session"
+import { useSession } from "@/components/SessionProvider"
 import { cn } from "@/lib/utils"
 import {
   getCatalogGames,
@@ -27,16 +27,10 @@ import {
 import { dedupeCatalogGames } from "@/lib/catalog"
 import type { UserGame, IgdbSearchResult } from "@/types"
 
-interface Session {
-  steamId: string
-  name: string
-  avatar: string
-}
-
 const ITEMS_PER_PAGE = 50
 
 export default function CatalogPage() {
-  const [session, setSession] = useState<Session | null>(null)
+  const { steamId } = useSession()
   const [games, setGames] = useState<UserGame[]>([])
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -72,10 +66,6 @@ export default function CatalogPage() {
   const [showSteamLinkFallback, setShowSteamLinkFallback] = useState(false)
   const [addGameUrl, setAddGameUrl] = useState("")
   const [submittingAddGame, setSubmittingAddGame] = useState(false)
-
-  useEffect(() => {
-    getSession().then(setSession)
-  }, [])
 
   // Watch the master-database import from here too, so progress is visible
   // without having to sit on the settings page.
@@ -155,7 +145,7 @@ export default function CatalogPage() {
 
   // Poll for HLTB enrichment completion
   useEffect(() => {
-    if (!enrichingGameId || !session?.steamId) return
+    if (!enrichingGameId || !steamId) return
 
     let attempts = 0
     const maxAttempts = 15 // Poll for up to 30 seconds (15 * 2s)
@@ -196,11 +186,11 @@ export default function CatalogPage() {
 
     return () => clearInterval(pollInterval)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enrichingGameId, session?.steamId])
+  }, [enrichingGameId, steamId])
 
   // Load initial games or search results
   useEffect(() => {
-    if (!session?.steamId) return
+    if (!steamId) return
     setLoading(true)
     setGames([])
     setHasMore(true)
@@ -240,11 +230,11 @@ export default function CatalogPage() {
       })
       .finally(() => setLoading(false))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.steamId, debouncedSearch, reloadKey])
+  }, [steamId, debouncedSearch, reloadKey])
 
   // Load more games
   const loadMore = useCallback(async () => {
-    if (!session?.steamId || loadingMore || !hasMore) return
+    if (!steamId || loadingMore || !hasMore) return
     
     setLoadingMore(true)
     try {
@@ -273,7 +263,7 @@ export default function CatalogPage() {
     } finally {
       setLoadingMore(false)
     }
-  }, [session?.steamId, debouncedSearch, games, loadingMore, hasMore, totalCatalogGames, loadTime, searchTime])
+  }, [steamId, debouncedSearch, games, loadingMore, hasMore, totalCatalogGames, loadTime, searchTime])
 
   // Deduplicate games (backend might return duplicates across pages)
   const uniqueGames = useMemo(() => dedupeCatalogGames(games), [games])
@@ -384,38 +374,22 @@ export default function CatalogPage() {
     }
   }
 
-  if (!session) {
-    return (
-      <div className="min-h-screen bg-bg-base flex items-center justify-center">
-        <div className="text-text-muted">Loading...</div>
-      </div>
-    )
-  }
-
   return (
-    <div className="min-h-screen bg-bg-base">
-      <NavBar session={session} />
-
-      <main data-testid="page-container" className="mx-auto w-full max-w-page px-4 md:px-6 py-6 space-y-6">
-        {/* Header */}
-        <div className="mb-6">
-          <div className="flex items-center gap-3 mb-2">
-            <Database className="h-8 w-8 text-purple-500" />
-            {/* the previous heading utilities were never defined — this title
-                rendered as unstyled Inter. Same recipe as every other page. */}
-            <h1 className="font-orbitron text-2xl font-bold text-text-primary">
-              <span className="gaming-gradient">Game Catalog</span>
-            </h1>
-          </div>
-          <p className="text-text-secondary">
+    <>
+      <PageHeader
+        title="Game Catalog"
+        icon={Database}
+        subtitle={
+          <>
             {totalCatalogGames === null
               ? "Games from all platforms, with the ones you own marked"
               : `${totalCatalogGames.toLocaleString()} games in the master database`}
             {totalCatalogGames !== null && uniqueGames.length > 0 && uniqueGames.length < totalCatalogGames && (
               <> | <span className="text-purple-400">{uniqueGames.length.toLocaleString()} loaded</span></>
             )}
-          </p>
-        </div>
+          </>
+        }
+      />
 
         {/* Live ingestion progress */}
         {ingestion?.status === "in_progress" && (
@@ -656,7 +630,7 @@ export default function CatalogPage() {
                   onClick={async () => {
                     setSelectedGame(game)
                     // Trigger HLTB enrichment if not already enriched
-                    if (session?.steamId && !game.game.hltb_enriched_at) {
+                    if (steamId && !game.game.hltb_enriched_at) {
                       setEnrichingGameId(game.game.id)
                       try {
                         const response = await enrichCatalogGame(game.game.id)
@@ -733,35 +707,31 @@ export default function CatalogPage() {
             )}
           </>
         )}
-      </main>
-
-        <GameDetailModal
-          userGame={selectedGame}
-          open={!!selectedGame}
-          onOpenChange={(open) => {
-            if (!open) {
-              setSelectedGame(null)
-              // Refetch catalog to get any newly enriched HLTB data
-              if (session?.steamId) {
-                getCatalogGames({
-                  search: debouncedSearch,
-                  limit: games.length, // Refetch all currently loaded games
-                  offset: 0
-                }).then((freshGames) => {
-                  setGames(freshGames)
-                }).catch(() => {
-                  // Silently fail
-                })
-              }
-            }
-          }}
-          onUpdate={(updated) => {
-            setGames(games.map(g =>
-              g.game.id === updated.game.id ? updated : g
-            ))
-            setSelectedGame(updated)
-          }}
-        />
-    </div>
+      <GameDetailModal
+        userGame={selectedGame}
+        open={!!selectedGame}
+        onOpenChange={(open) => {
+          if (!open) {
+            setSelectedGame(null)
+            // Refetch catalog to get any newly enriched HLTB data
+            getCatalogGames({
+              search: debouncedSearch,
+              limit: games.length, // Refetch all currently loaded games
+              offset: 0
+            }).then((freshGames) => {
+              setGames(freshGames)
+            }).catch(() => {
+              // Silently fail
+            })
+          }
+        }}
+        onUpdate={(updated) => {
+          setGames(games.map(g =>
+            g.game.id === updated.game.id ? updated : g
+          ))
+          setSelectedGame(updated)
+        }}
+      />
+    </>
   )
 }

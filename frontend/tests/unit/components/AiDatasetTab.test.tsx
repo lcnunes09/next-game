@@ -10,7 +10,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { AiDatasetTab } from "@/app/settings/tabs/AiDatasetTab"
+import { AiDatasetTab } from "@/app/(app)/settings/tabs/AiDatasetTab"
 import type { RecheckUnmatchedStatus, HltbEnrichmentStatus } from "@/lib/api"
 
 vi.mock("@/lib/api", () => ({
