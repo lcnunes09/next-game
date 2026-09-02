@@ -588,7 +588,10 @@ def generate_grounded_explanation(
         # Real community tags (Souls-like, Roguelike, Difficult, ...) — the
         # actual mechanic/difficulty descriptors genres/themes don't capture.
         if isinstance(recommended_game.steam_tags, list) and recommended_game.steam_tags:
-            game_info.append(f"Player tags: {', '.join(recommended_game.steam_tags[:8])}")
+            from services.game_features import descriptor_tags
+            tags = descriptor_tags(recommended_game.steam_tags)
+            if tags:
+                game_info.append(f"Player tags: {', '.join(tags)}")
         if recommended_game.developer:
             game_info.append(f"By: {recommended_game.developer}")
         # The game's own premise/setting — without this, an explanation had
@@ -723,31 +726,17 @@ def generate_explanation(*args, **kwargs) -> str:
 #: they've finished, and there's nothing to editorialize about when there's
 #: no completion signal at all.
 _NUDGE_TONE_LINES = {
-    "early": "Tone: they barely got into it. Frame this as a game still waiting to be opened, not one left unfinished.",
-    "midway": "Tone: they were properly into it and stopped mid-run.",
-    "deep": "Tone: they were well past the halfway mark when they put it down.",
-    "past_main_story": "Tone: they have already put in more time than the typical main story takes, but never say they finished it — you do not know that.",
+    "early": (
+        "They barely opened it. If you mention that at all, make it a light aside at the very "
+        "end — never a shortfall, never a percentage."
+    ),
+    "midway": "They were properly into it and stopped mid-run.",
+    "deep": "They were well past the halfway mark when they put it down.",
+    "past_main_story": (
+        "They have already put in more time than the typical main story takes, but never say "
+        "they finished it — you do not know that."
+    ),
 }
-
-
-def _nudge_progress_line(game_name: str, completion) -> str:
-    if completion is None or completion.kind == "unknown":
-        return ""
-    if completion.kind == "achievements":
-        line = (
-            f"Their own progress in {game_name}: {completion.unlocked} of "
-            f"{completion.total} achievements unlocked ({completion.percent}%)."
-        )
-        if completion.next_locked_achievement_name:
-            line += f' Still locked: "{completion.next_locked_achievement_name}".'
-        return line
-    # kind == "hltb" — two real hour figures, never a derived percentage
-    # (HLTB main is a wide-spread community median, not a point estimate).
-    return (
-        f"Their own progress in {game_name}: {completion.hours_played}h played; "
-        f"HowLongToBeat's main story is about {completion.hltb_main_hours}h. "
-        "This game has no achievements to measure by."
-    )
 
 
 def _nudge_tone_line(completion, has_dlc: bool) -> str:
@@ -755,13 +744,13 @@ def _nudge_tone_line(completion, has_dlc: bool) -> str:
         return ""
     if completion.tier == "edge_of_done":
         line = (
-            f"Tone: they are {completion.remaining} achievement(s) short of a full clear. "
-            "Say plainly how close they are — that closeness IS the reason to return."
+            f"They are {completion.remaining} achievement(s) short of a full clear — say plainly "
+            "how close they are."
         )
         if has_dlc:
-            # The one place PR2's DLC data reaches the model at all — and
-            # even here it's a hedge, never a claim: no platform used in
-            # this codebase links a specific locked achievement to DLC.
+            # The one place the DLC data reaches the model at all — and even
+            # here it's a hedge, never a claim: no platform used in this
+            # codebase links a specific locked achievement to DLC.
             line += (
                 ' DLC exists for this game — you MAY mention that as one *possible* reason '
                 'the last few are still locked (phrase it as "might be" or "could be," never '
@@ -783,212 +772,122 @@ def _nudge_status_line(status: str) -> str:
     return 'It is still marked "Playing" — they never closed it out.'
 
 
-def _nudge_quality_line(game, user_avg_playtime_hours: Optional[float]) -> tuple:
-    """Real quality/fit signal for THIS game alone — never a comparison to
-    another game's numbers. Reads the same three inputs calculate_
-    strength_score (recommender/rec_strength.py) already scores this exact
-    game on for the Discover/Library/Wishlist Strength row, so this nudge's
-    "is this actually good" claim can never disagree with the Strength row
-    the Continue Playing card itself shows. Returns (line, known_percentages,
-    known_hours) — the two sets feed straight into Tier B's numeric-claim
-    check, the same way completion's own facts already do.
-    """
-    if not game:
-        return "", set(), set()
-    parts: list = []
-    known_percentages: set = set()
-    known_hours: set = set()
+# Below this, what survives the grounding guards isn't a nudge — it's an
+# orphaned clause. Confirmed live: a guard dropped sentence 1 and the
+# response shipped as "With its blend of action-adventure elements..." with
+# no game name anywhere.
+MIN_NUDGE_CHARS = 60
 
-    # rating_count gates whether the rating is worth stating at all — a
-    # handful of votes shouldn't read as a settled verdict. The count
-    # itself is deliberately never printed: no existing Tier B claim class
-    # covers a rating-count shape, and adding one isn't needed this round.
-    if game.igdb_rating is not None and (game.igdb_rating_count or 0) >= 10:
-        rating = round(game.igdb_rating)
-        parts.append(f"IGDB rating: {rating}/100.")
-        known_percentages.add(float(rating))
 
-    if game.review_sentiment_score is not None:
-        if game.review_sentiment_score >= 0.5:
-            parts.append("Steam reviewers are overwhelmingly positive about it.")
-        elif game.review_sentiment_score >= 0.2:
-            parts.append("Steam reviewers lean positive on it.")
-        elif game.review_sentiment_score < -0.1:
-            parts.append("Steam reviewers are mixed-to-negative on it.")
-        # Near-zero: no line — "reviewers are neutral" isn't a signal worth stating.
-
-    if game.hltb_main is not None and user_avg_playtime_hours:
-        ratio = game.hltb_main / max(user_avg_playtime_hours, 1.0)
-        hltb_hours = round(game.hltb_main)
-        if 0.5 <= ratio <= 1.5:
-            parts.append(f"Its ~{hltb_hours}h main story is close to the length of games you typically finish.")
-            known_hours.add(float(hltb_hours))
-        elif ratio > 2.0:
-            parts.append(f"At ~{hltb_hours}h for the main story, it runs longer than what you usually play.")
-            known_hours.add(float(hltb_hours))
-
-    if not parts:
-        return "", known_percentages, known_hours
-    return "This game's own track record: " + " ".join(parts), known_percentages, known_hours
+def _mentions_game(text: str, game_name: str) -> bool:
+    lowered = _normalize_for_matching(text)
+    candidates = {_normalize_for_matching(a) for a in _name_aliases(game_name)}
+    before_colon = game_name.split(":")[0].strip()
+    if before_colon:
+        candidates.add(_normalize_for_matching(before_colon))
+    words = game_name.split()
+    if len(words) >= 3:
+        candidates.add(_normalize_for_matching(" ".join(words[:2])))
+    return any(c and c in lowered for c in candidates)
 
 
 def generate_continue_playing_nudge(
     game,
     playtime_minutes: int,
     days_since_played: int,
-    most_similar_to: list = None,  # list of Game objects, already gated to a "strong"
-                                    # comparison (see recommender/hybrid.classify_
-                                    # comparison_strength) — no playtime attached; a
-                                    # comparison game's hours are never a reason to
-                                    # resume a different one.
+    *,
+    reasons: list = None,          # list[services.nudge_reasons.NudgeReason], strongest first
+    named_games: list = None,      # Game objects for any reason.named_game — Tier A only
     completion=None,               # Optional[services.completion.CompletionSignal]
     status: str = "playing",
     has_dlc: bool = False,
-    user_avg_playtime_hours: Optional[float] = None,  # length-fit input, same
-                                    # source calculate_strength_score already uses
-                                    # for the Discover/Library/Wishlist Strength row.
-    game_reviews: list = None,     # Steam-only GameReview objects — same shape
-                                    # generate_grounded_explanation already takes.
-    taste_description: str = None, # UserProfile.taste_description, same as
-                                    # generate_grounded_explanation.
+    taste_description: str = None, # Tier A2 ONLY — deliberately never placed in the prompt
 ) -> str:
-    """A short nudge to resume a game the player started, genuinely fits their
-    taste, and has quietly stopped touching — distinct from generate_explanation,
-    which pitches a game they haven't tried. This one already has their own
-    playtime as proof it worked; the job is reminding them it's still there,
-    grounded in their own real progress in THIS game — not a vibe.
+    """A short nudge to resume a game the player started and has quietly
+    stopped touching — distinct from generate_explanation, which pitches a
+    game they haven't tried.
 
-    Beyond that progress fact, the nudge also argues WHY the game itself is
-    worth returning to — quality (rating/reviews/length-fit), genuine taste
-    fit (a real "Closest match" comparison, not just an anchor), and personal
-    relevance (the player's own stated taste, the game's own premise) — using
-    only real, already-computed signals threaded in via the params above.
-    Never argues from another game's hours — that was the confirmed mechanism
-    of a real non-sequitur bug this function's rules still explicitly guard
-    against.
+    Round 3: the reasoning is no longer the model's job. services/
+    nudge_reasons.py computes the strongest few reasons from real data
+    (a genuinely similar favorite, real progress, the rating, a stated
+    preference the game's own tags confirm, a reviewer's words) and this
+    prompt asks the model to phrase them, in order, and nothing else.
+    Confirmed live before this: handed raw facts and asked to "argue why",
+    the model produced filler and parroted the player's taste_description
+    adjectives back as if they described the game — so that line is no
+    longer in the prompt at all (it's only used by the Tier A2 guard).
+
+    Every number and trait word the model may state is one a reason
+    licensed; anything else is dropped by the existing guards, and if what
+    survives never names the game (or nothing survives), the same reasons
+    are rendered by render_nudge_fallback instead — so the output can
+    never be an orphaned clause or the guards' raw-text passthrough.
     """
+    from services.game_features import descriptor_tags
+    from services.nudge_reasons import licensed_numbers, licensed_terms, render_nudge_fallback
+
     game_name = game.name if game else "this game"
     hours = round(playtime_minutes / 60, 1)
     staleness = f"{days_since_played} days" if days_since_played < 60 else f"{round(days_since_played / 30)} months"
+    reasons = list(reasons or [])
+    named_games = list(named_games or [])
 
-    profile_lines = []
-    named_games = []
-    # {other_game.name: set of genre/theme words it actually shares with
-    # this game} — feeds _strip_cross_attributed_sentences' per-game
-    # cross-attribution check below, same as generate_grounded_explanation.
-    game_overlap_terms = {}
-    if taste_description and taste_description.strip():
-        profile_lines.append(f'In their own words, the player describes their taste as: "{taste_description.strip()}"')
-    if most_similar_to:
-        parts = []
-        for g in most_similar_to[:2]:
-            if not g:
-                continue
-            label = g.name
-            if game:
-                shared_genres = sorted(set(game.genres or []) & set(g.genres or []))
-                shared_themes = sorted(set(game.themes or []) & set(g.themes or []))
-                game_overlap_terms[g.name] = {*shared_genres, *shared_themes}
-                overlap = []
-                if shared_genres:
-                    overlap.append(f"genres {', '.join(shared_genres)}")
-                if shared_themes:
-                    overlap.append(f"themes {', '.join(shared_themes)}")
-                if overlap:
-                    label += f" — shares {' and '.join(overlap)}"
-            parts.append(label)
-            named_games.append(g)
-        if parts:
-            profile_lines.append(f"Closest match in the rest of their library: {', '.join(parts)}")
-        else:
-            profile_lines.append("No standout match found elsewhere in their library.")
-    else:
-        profile_lines.append("No standout match found elsewhere in their library.")
-    profile = "\n".join(profile_lines)
+    genres = list((game.genres or [])[:4]) if game else []
+    themes = list((game.themes or [])[:3]) if game else []
+    tags = descriptor_tags(game.steam_tags if game else None)
+    # Everything the model was actually told about THIS game — the only
+    # trait words it may use (Tier A2), plus each reason's own licensed terms.
+    given_terms = licensed_terms(reasons) | {_normalize_for_matching(x) for x in genres + themes + tags}
+    # {comparison game named in a reason: the shared traits that reason
+    # stated} — Tier A's per-game cross-attribution check.
+    game_overlap_terms = {r.named_game: set(r.given_terms) for r in reasons if r.named_game}
 
-    game_info = []
-    # Normalized genre/theme/Player-tags words actually placed into
-    # game_info below — the "only what was actually given in THIS prompt"
-    # set _strip_taste_only_trait_claims checks a taste_description-borrowed
-    # claim against (see that function's own docstring for the confirmed
-    # live case this exists for). Built from the exact same slices used in
-    # game_info, not the game's full untruncated data.
-    given_terms: set = set()
-    if game:
-        if game.genres:
-            game_info.append(f"Genres: {', '.join(game.genres[:4])}")
-            given_terms |= {_normalize_for_matching(g) for g in game.genres[:4]}
-        if game.themes:
-            game_info.append(f"Themes: {', '.join(game.themes[:3])}")
-            given_terms |= {_normalize_for_matching(t) for t in game.themes[:3]}
-        # Real community tags (Souls-like, Roguelike, Difficult, ...) — lets
-        # the nudge speak to actual mechanics/difficulty, not just genre.
-        if isinstance(game.steam_tags, list) and game.steam_tags:
-            game_info.append(f"Player tags: {', '.join(game.steam_tags[:8])}")
-            given_terms |= {_normalize_for_matching(t) for t in game.steam_tags[:8]}
-        # The game's own premise/setting — real basis for "is this worth
-        # returning to" even when there's no rating/reviews yet (a new or
-        # Xbox/PSN-only title). Mirrors generate_grounded_explanation's
-        # identical use of this same, already-loaded field.
-        if game.description:
-            story_snippet = game.description[:280].strip()
-            if story_snippet:
-                game_info.append(f"Story/premise: {story_snippet}")
+    fallback = render_nudge_fallback(game_name, reasons, status=status, staleness_label=staleness)
+    warning = next((r for r in reasons if r.kind == "quality_warning"), None)
+    # Only taught when there IS a warning — confirmed live: with the rule
+    # present unconditionally, the model invented a "Fair warning: it might
+    # take some getting used to" for a game with no warning at all.
+    warning_rule = (
+        '- A "Fair warning" reason stays a warning — state it as written, do not soften it into praise.\n'
+        if warning is not None else ""
+    )
 
-    # Real Steam reviewer quotes about THIS game — same retrieval/formatting
-    # generate_grounded_explanation already uses for "is this actually
-    # good," and the same anti-misattribution instruction baked into the
-    # formatted block itself (see services/rag.py). Steam-only by
-    # construction (game_reviews is only ever populated for a game with a
-    # steam_appid) — an Xbox/PSN-only game simply gets no review_block.
-    review_block = ""
-    if game_reviews:
-        try:
-            from services.rag import format_reviews_for_prompt
-            block = format_reviews_for_prompt(game_reviews, game_name)
-            if block:
-                review_block = "\n" + block
-        except Exception:
-            pass
+    numbered = "\n".join(f"{i}. {r.text}" for i, r in enumerate(reasons, start=1))
+    if not numbered:
+        numbered = "1. (No computed reasons were available — stick to the facts below and keep it to two sentences.)"
 
-    quality_line, quality_percentages, quality_hours = _nudge_quality_line(game, user_avg_playtime_hours)
-
-    facts = [f"They've played {hours}h total, last played {staleness} ago."]
-    progress_line = _nudge_progress_line(game_name, completion)
-    if progress_line:
-        facts.append(progress_line)
-    facts.append(_nudge_status_line(status))
+    game_info = [f"Game: {game_name}"]
+    if genres:
+        game_info.append(f"Genres: {', '.join(genres)}")
+    if themes:
+        game_info.append(f"Themes: {', '.join(themes)}")
+    if tags:
+        game_info.append(f"Player tags: {', '.join(tags)}")
+    facts = [f"They've played {hours}h total, last played {staleness} ago.", _nudge_status_line(status)]
     tone_line = _nudge_tone_line(completion, has_dlc)
     if tone_line:
         facts.append(tone_line)
-    if quality_line:
-        facts.append(quality_line)
 
-    prompt = f"""Player profile (ONLY use these facts — do NOT invent reasons, emotions, or assumptions):
-{profile}
+    prompt = f"""Reasons to pick {game_name} back up, strongest first — computed from real data. State these, in this order, and add nothing beyond them:
+{numbered}
 
-Game they started but haven't touched in a while: {game_name}
-{chr(10).join(game_info)}{review_block}
+{chr(10).join(game_info)}
 {chr(10).join(facts)}
 
-Task: Write 2-3 SHORT sentences nudging them to pick this game back up. Sentence 1 is the hook: their own progress/staleness. At least one LATER sentence is mandatory and different in kind — it must make the actual case for the game itself (quality, taste fit, or what it's about), using the material below. A nudge that only restates progress/hours/percent/achievement-count facts, with no such sentence, does not complete the task. Always finish your last sentence.
+Task: Write 2-3 short sentences, in the voice of a friend who thinks {game_name} is worth their time. Sentence 1 states reason 1 and names {game_name}. Each later sentence states the next reason in the list. Always finish your last sentence.
 Rules:
-- The hook is THEIR OWN PROGRESS IN {game_name} plus how long it has been sitting. If a "Their own progress" line is present, lead with it — that specific fact is the whole point.
-- Do not stop at the hook. Beyond it, pick from whichever of the following are present and use at least one, stated as a real reason, not a footnote: the "This game's own track record" fact (rating/reviews/length-fit), "Story/premise", a real "Closest match" comparison, review quotes, or the player's own stated taste. If none of these are present at all, fall back to genres/themes/Player tags instead — but check first, since most of the time at least one is there.
-- Use the exact figures given above and no others. Never round a progress figure up to 100%, and never state a number that does not appear above.
-- NEVER argue from time spent in a different game. Hours in another title are not a reason to return to this one, and no other game's playtime is given to you here.
-- The case for "why this over anything else you could play" must be built from THIS game's own genres/themes/player tags/rating/reviews/story, and — if present — how it resembles a game already proven to work for this player. Never from any other specific game's stats, playtime, or rating.
-- If a "Closest match" line is present, it's a real reason to give this a chance, not just a decorative anchor: this game is genuinely similar (by the actual shared genres/themes stated next to its name) to something already proven to work for this player. You may say so directly — e.g. "you're already into [shared trait] through [game], and this leans the same way." Still forbidden, no exceptions: naming any number for that game at all (hours, rating, completion %, anything), comparing the two games' time investment in any way, or claiming any shared trait beyond exactly what's stated next to its name.
-- If the profile says no standout match was found, do not name any other game at all.
-- If a "This game's own track record" line is present, use it to answer "is this actually good" — cite the exact rating/reviewer-sentiment/length-fit fact given, don't inflate or soften it. If it's absent, don't invent a quality claim — ground the nudge in genres/themes/player tags/Story-premise instead.
-- If "Story/premise" is present, use it — what the game is actually about is as real a basis for "is this worth returning to" as a genre label.
-- "What players actually say about {game_name}" quotes, if present, are OTHER Steam reviewers' words about {game_name} ONLY — never the profile player's own words, and never about any other game (including a "Closest match" game). Do not say the player "reviewed" or "wrote about" this game.
-- If a line beginning "In their own words, the player describes their taste as" is present, you may reference it directly for why this fits their playstyle — but only for what it actually says, don't expand it into claims it doesn't make. NEVER credit {game_name} itself with a genre/trait mentioned there (e.g. Roguelike, open world, metroidvania) unless that exact trait is ALSO listed in {game_name}'s own Genres/Themes/Player tags above — their taste line says what they generally like, not what this specific game is.
-- Do NOT guess why anything is unfinished, locked, or was set aside beyond exactly what the Tone line above allows you to say.
-- If "Player tags" is present, it's real player-voted descriptors (e.g. "Souls-like", "Roguelike", "Difficult") — use it to speak to how this game actually plays or how hard it is, not just its genre bucket
-- Don't just restate the stats verbatim — turn them into something that reads like a reminder from a friend who actually thinks this game is worth their time, not a sales pitch
-- No filler openers ("You might want to consider...", "It looks like...")
-- Maximum 3 sentences"""
+- Name {game_name} in the first sentence.
+- Every number you write must appear verbatim in the numbered reasons or the "They've played" line. Do not compute, round, or estimate new ones, and never state a percentage that is not in the list.
+- The only other game you may name is one named inside a numbered reason, and only for the shared traits stated there. You have not been given its hours, rating, or completion — never mention them or compare time spent.
+- Do not describe {game_name} with any trait word (story-rich, open-world, roguelike, relaxing, challenging, innovative, ...) unless that word appears in the numbered reasons or in Genres/Themes/Player tags above.
+- A quoted reviewer line is another Steam player's words about {game_name} only — quote or paraphrase it, never say the player wrote it.
+{warning_rule}- Do not guess why the game was set aside, what they are "missing out on", or how they feel. No filler openers ("You might want to...", "It looks like...").
+- Maximum 3 sentences."""
+
+    logger.info(
+        "[llm] continue_playing_nudge_reasons game=%r kinds=%s",
+        game_name, [r.kind for r in reasons],
+    )
 
     try:
         client = _get_client()
@@ -998,51 +897,52 @@ Rules:
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},
             ],
-            # 170 -> 230: the prompt now also carries real quality/review/
-            # story material and asks for 2-3 sentences instead of 1-2 to
-            # make room for it — same "finish your last sentence" reasoning
-            # as the earlier 120->170 bump and generate_grounded_
-            # explanation's own num_predict increase.
-            options={"temperature": 0.7, "num_predict": 230},
+            # Lower temperature than before: the model is phrasing given
+            # reasons now, not composing an argument, and every deviation
+            # is a guard drop waiting to happen.
+            options={"temperature": 0.6, "num_predict": 200},
         )
         raw = response["message"]["content"].strip()
 
         after_tier_a, stats_a = _strip_cross_attributed_sentences(raw, game_name, named_games, game_overlap_terms)
         after_tier_a2, stats_a2 = _strip_taste_only_trait_claims(after_tier_a, taste_description, given_terms)
-        known_hours = {hours, round(hours)} | quality_hours
-        known_percentages = set() | quality_percentages
-        known_counts = set()
-        if completion is not None:
-            if completion.kind == "achievements":
-                if completion.percent is not None:
-                    known_percentages.add(float(completion.percent))
-                known_counts = {
-                    c for c in (completion.unlocked, completion.total, completion.remaining) if c is not None
-                }
-            elif completion.kind == "hltb" and completion.hltb_main_hours:
-                known_hours |= {completion.hltb_main_hours, round(completion.hltb_main_hours)}
-        # Deliberately absent: the closest-match game's hours — that
-        # omission is what makes "you've got 200 hours in [other game]"
-        # a Tier-B drop instead of a pass.
+        known_percentages, known_hours, known_counts = licensed_numbers(reasons)
+        known_hours = set(known_hours) | {hours, round(hours)}
+        # Deliberately absent: any comparison game's hours — a reason never
+        # carries them, so a sentence inventing one is a Tier-B drop.
         after_tier_b, stats_b = _check_numeric_claims(
-            after_tier_a2, known_percentages=known_percentages, known_hours=known_hours, known_counts=known_counts,
+            after_tier_a2, known_percentages=set(known_percentages), known_hours=known_hours, known_counts=set(known_counts),
         )
 
+        raw_sentences = len(re.split(r"(?<=[.!?])\s+", raw)) if raw else 0
         dropped = stats_a["sentences_dropped"] + stats_a2["sentences_dropped"] + stats_b["sentences_dropped"]
-        if dropped:
+        fallback_reason = None
+        if raw_sentences and dropped >= raw_sentences:
+            # The guards hand back the RAW text when every sentence is
+            # dropped (shared behaviour with discover) — never ship that.
+            fallback_reason = "all_dropped"
+        elif not _mentions_game(after_tier_b, game_name):
+            fallback_reason = "game_not_named"
+        elif len(after_tier_b.strip()) < MIN_NUDGE_CHARS:
+            fallback_reason = "too_short"
+
+        if fallback_reason is None and warning is not None and "fair warning" not in after_tier_b.lower():
+            # Confirmed live: Windbound (45/100) — the model simply left
+            # the warning out in two of two runs. Honesty isn't optional:
+            # append it verbatim rather than trust the rule.
+            after_tier_b = f"{after_tier_b.rstrip()} {warning.text}"
+            fallback_reason = "warning_appended"
+
+        if dropped or fallback_reason:
             logger.info(
-                "[llm] continue_playing_nudge_grounding game=%r dropped=%d reasons=%s",
-                game_name, dropped, stats_a["drop_reasons"] + stats_a2["drop_reasons"] + stats_b["drop_reasons"],
+                "[llm] continue_playing_nudge_grounding game=%r dropped=%d reasons=%s fallback=%s",
+                game_name, dropped,
+                stats_a["drop_reasons"] + stats_a2["drop_reasons"] + stats_b["drop_reasons"],
+                fallback_reason,
             )
-        return after_tier_b
+        return fallback if fallback_reason in ("all_dropped", "game_not_named", "too_short") else after_tier_b
     except Exception:
-        fallback = f"You've put {hours}h into {game_name} and it's been {staleness}"
-        if completion is not None and completion.kind == "achievements":
-            fallback += f" — {completion.unlocked} of {completion.total} achievements unlocked ({completion.percent}%)."
-        elif completion is not None and completion.kind == "hltb":
-            fallback += f" — about {completion.hours_played}h of a ~{completion.hltb_main_hours}h main story."
-        else:
-            fallback += " — still matches what you're into."
+        logger.warning("[llm] continue_playing_nudge failed for %r; using the rendered reasons", game_name, exc_info=True)
         return fallback
 
 

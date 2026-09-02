@@ -559,3 +559,28 @@ class TestEnrichGameFeaturesSentiment:
         enrich_game_features(game, db)
 
         assert game.review_sentiment_score == 1.0
+
+
+class TestDescriptorTags:
+    """Round 3: store feature categories are stripped BEFORE the slice."""
+
+    def test_terraria_yields_its_real_descriptors_not_store_features(self):
+        from services.game_features import descriptor_tags
+
+        terraria = [
+            "Single-player", "Multi-player", "PvP", "Online PvP", "Co-op", "Online Co-op",
+            "Steam Achievements", "Full controller support", "Sandbox", "Survival", "Crafting", "Open World",
+        ]
+        assert descriptor_tags(terraria) == ["Sandbox", "Survival", "Crafting", "Open World"]
+
+    def test_limit_applies_after_filtering(self):
+        from services.game_features import descriptor_tags
+
+        tags = ["Steam Cloud"] + [f"Tag{i}" for i in range(10)]
+        assert descriptor_tags(tags, limit=3) == ["Tag0", "Tag1", "Tag2"]
+
+    def test_non_list_input_is_empty(self):
+        from services.game_features import descriptor_tags
+
+        assert descriptor_tags(None) == []
+        assert descriptor_tags("Sandbox") == []

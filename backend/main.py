@@ -9,9 +9,17 @@ from api import platforms as platforms_api, igdb, hltb, library, recommendations
 
 settings = get_settings()
 
-# Uvicorn configures access logs at INFO; api.*, tasks.* default to WARNING.
+# Uvicorn only installs handlers for its own loggers ("uvicorn",
+# "uvicorn.access"); the root logger gets none, so an INFO record from
+# api.*/tasks.*/llm.* had nowhere to go — confirmed live: `docker compose
+# logs backend` never showed a single api./llm. line despite the setLevel
+# calls below. basicConfig is a no-op if a root handler already exists.
+logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
 logging.getLogger("api").setLevel(logging.INFO)
 logging.getLogger("tasks").setLevel(logging.INFO)
+# The LLM client's grounding-guard drop stats and the nudge's chosen
+# reasons are INFO lines — the whole point of being able to see them.
+logging.getLogger("llm").setLevel(logging.INFO)
 
 security = HTTPBearer(auto_error=False)
 

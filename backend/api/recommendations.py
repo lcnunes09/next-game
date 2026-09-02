@@ -803,80 +803,37 @@ async def get_continue_playing_explanation(
             if locked and locked.name:
                 signal = replace(signal, next_locked_achievement_name=locked.name)
 
+    staleness_label = f"{days_since_played} days" if days_since_played < 60 else f"{round(days_since_played / 30)} months"
+    reasons: list = []
     try:
         from llm.ollama_client import generate_continue_playing_nudge
-        from recommender.hybrid import get_seed_game_ids, most_similar_seed_games_blended, classify_comparison_strength
+        from recommender.nudge_inputs import build_reasons_for_user_game
 
-        # Only a genuinely STRONG comparison (Phase 4's own theme-Jaccard
-        # axis, not the blended TF-IDF score, which the codebase's own
-        # docstrings prove doesn't discriminate weak from strong) is worth
-        # naming — this is the fix for the confirmed non-sequitur ("You've
-        # got over 200 hours in Assassin's Creed Shadows..."): a weak match
-        # is dropped entirely, never downgraded, same call Phase 4 already
-        # made for the main recommendation-explanation path.
-        most_similar_to = []
-        seed_ids = [gid for gid in get_seed_game_ids(user, db) if gid != game_id]
-        for seed_id, _blended in most_similar_seed_games_blended(db, game_id, seed_ids, top_n=2):
-            seed = db.query(Game).filter(Game.id == seed_id).first()
-            if seed is not None and classify_comparison_strength(game, seed) == "strong":
-                most_similar_to.append(seed)
-
-        # Same "why is this actually good/for me" signal sources already
-        # used 4x elsewhere in this file (library/discover/wishlist
-        # Strength) and by generate_grounded_explanation — copied
-        # verbatim rather than abstracted, matching this file's own
-        # established convention.
-        user_avg_playtime_minutes = db.query(func.avg(UserGame.playtime_minutes)).filter(
-            UserGame.user_id == user.id, UserGame.playtime_minutes > 0
-        ).scalar()
-        user_avg_playtime_hours = float(user_avg_playtime_minutes) / 60.0 if user_avg_playtime_minutes else None
+        # Round 3: the reasons are computed here, from real data, and the
+        # model only phrases them — see services/nudge_reasons.py. The
+        # strong-comparison gate (the original non-sequitur fix) lives in
+        # build_comparison_seeds now.
+        reasons, named_games = build_reasons_for_user_game(
+            user, db, game, ug, completion=signal, include_reviews=True,
+        )
         user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
-
-        top_rows = (
-            db.query(Game, UserGame.playtime_minutes)
-            .join(UserGame, UserGame.game_id == Game.id)
-            .filter(UserGame.user_id == user.id, UserGame.playtime_minutes > 0)
-            .order_by(UserGame.playtime_minutes.desc())
-            .limit(8)
-            .all()
-        )
-        top_played = [(g, mins) for g, mins in top_rows]
-        fav_rows = (
-            db.query(Game)
-            .join(UserGame, UserGame.game_id == Game.id)
-            .filter(UserGame.user_id == user.id, UserGame.is_favorite.is_(True))
-            .all()
-        )
-        game_reviews = []
-        if game.steam_appid is not None:
-            from services.rag import retrieve_relevant_reviews
-            game_reviews = retrieve_relevant_reviews(
-                db=db, steam_appid=game.steam_appid, top_played=top_played, favorites=fav_rows,
-            )
 
         explanation = generate_continue_playing_nudge(
             game=game,
             playtime_minutes=ug.playtime_minutes,
             days_since_played=days_since_played,
-            most_similar_to=most_similar_to,
+            reasons=reasons,
+            named_games=named_games,
             completion=signal,
             status=ug.status,
             has_dlc=bool(game.igdb_dlc_ids),
-            user_avg_playtime_hours=user_avg_playtime_hours,
-            game_reviews=game_reviews,
             taste_description=user_profile.taste_description if user_profile else None,
         )
     except Exception:
         logger.warning("Could not generate continue-playing nudge for game %s", game_id, exc_info=True)
-        hours = round(ug.playtime_minutes / 60, 1)
-        fallback = f"You've put {hours}h into {game.name} and it's been a while"
-        if signal.kind == "achievements":
-            fallback += f" — {signal.unlocked} of {signal.total} achievements unlocked ({signal.percent}%)."
-        elif signal.kind == "hltb":
-            fallback += f" — about {signal.hours_played}h of a ~{signal.hltb_main_hours}h main story."
-        else:
-            fallback += " — still matches what you're into."
-        explanation = fallback
+        from services.nudge_reasons import render_nudge_fallback
+
+        explanation = render_nudge_fallback(game.name, reasons, status=ug.status, staleness_label=staleness_label)
 
     return {"explanation": explanation, "game_id": game_id}
 
