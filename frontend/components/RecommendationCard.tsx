@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, memo } from "react"
+import dynamic from "next/dynamic"
 import { motion } from "framer-motion"
 import { Sparkles, BookOpen, Map, Trophy, Star, ExternalLink, Target, Compass, Gem, HelpCircle } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
@@ -8,7 +9,6 @@ import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating } from "
 import type { Recommendation } from "@/types"
 import { getExplanation, giveFeedback } from "@/lib/api"
 import { toast } from "sonner"
-import { GameDetailModal } from "@/components/GameDetailModal"
 import { InfoTooltip } from "@/components/InfoTooltip"
 import { CoverThumb } from "@/components/cards/CoverThumb"
 import { CardTitleRow } from "@/components/cards/CardTitleRow"
@@ -19,6 +19,15 @@ import type { RecommendationFeedback } from "@/types"
 import { platformConfig } from "@/lib/platforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import { useViewportTracking, logRecommendationInteracted } from "@/lib/tracking"
+
+// 1195 lines, only ever needed after a click — code-split it out of every
+// page that renders a RecommendationCard instead of bundling it statically.
+// Only mounted below once showDetailsModal is true, so this also defers the
+// actual chunk fetch, not just the bundle split.
+const GameDetailModal = dynamic(
+  () => import("@/components/GameDetailModal").then((mod) => mod.GameDetailModal),
+  { ssr: false }
+)
 
 /** First N cards match GameCard-style eager loading / LCP behaviour. */
 const PRIORITY_IMAGE_COUNT = 3

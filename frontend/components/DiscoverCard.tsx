@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, memo } from "react"
+import dynamic from "next/dynamic"
 import { motion } from "framer-motion"
 import {
   Sparkles,
@@ -26,7 +27,6 @@ import { ADDABLE_PLATFORM_CONFIG } from "@/lib/platforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import type { DiscoverItem as DiscoverItemType } from "@/types"
 import { toast } from "sonner"
-import { GameDetailModal } from "@/components/GameDetailModal"
 import { InfoTooltip } from "@/components/InfoTooltip"
 import { CoverThumb } from "@/components/cards/CoverThumb"
 import { CardTitleRow } from "@/components/cards/CardTitleRow"
@@ -35,6 +35,13 @@ import { FeedbackFooter } from "@/components/cards/FeedbackFooter"
 import { useRecommendationActions } from "@/lib/hooks/useRecommendationActions"
 import type { RecommendationFeedback } from "@/types"
 import { useViewportTracking, logRecommendationInteracted } from "@/lib/tracking"
+
+// See RecommendationCard.tsx's identical comment — 1195 lines, code-split
+// and only mounted once showDetailsModal is true below.
+const GameDetailModal = dynamic(
+  () => import("@/components/GameDetailModal").then((mod) => mod.GameDetailModal),
+  { ssr: false }
+)
 
 interface DiscoverCardProps {
   item: DiscoverItemType
