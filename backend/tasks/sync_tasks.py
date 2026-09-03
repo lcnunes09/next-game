@@ -1293,7 +1293,11 @@ def ingest_upcoming_releases_task(self):
     db = SessionLocal()
     try:
         count = run_async(ingest_upcoming_releases(db))
-        retrain_models(db, trigger="upcoming_releases_ingest")
+        # RankerEvalRun.trigger is String(20) — "upcoming_releases_ingest"
+        # (24 chars) overflowed it live; confirmed against Column(String(20))
+        # in models.py, same limit "new_releases_ingest" (19 chars) already
+        # sits right against.
+        retrain_models(db, trigger="upcoming_ingest")
         return {"status": "ok", "ingested": count}
     except Exception as exc:
         raise self.retry(exc=exc, countdown=300)
