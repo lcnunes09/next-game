@@ -29,6 +29,15 @@ from llm.ollama_client import (
 from services.completion import CompletionSignal
 
 
+@pytest.fixture(autouse=True)
+def _clear_model_resolution_cache():
+    from llm import ollama_client
+
+    ollama_client._resolved_model_cache.clear()
+    yield
+    ollama_client._resolved_model_cache.clear()
+
+
 class TestResolveModel:
     def test_returns_configured_model_when_available(self) -> None:
         mock_client = MagicMock()
@@ -75,6 +84,68 @@ class TestResolveModel:
             with patch("llm.ollama_client.settings.ollama_model", "openhermes:latest"):
                 model = _resolve_model()
                 assert model == "openhermes:latest"
+
+
+class TestResolveModelCaching:
+    """client.list() is a full round-trip to the Ollama server; a short
+    TTL cache avoids paying it on every single generation call while still
+    picking up a model swap within a few minutes."""
+
+    def test_a_second_call_within_the_ttl_does_not_hit_the_server_again(self) -> None:
+        mock_client = MagicMock()
+        mock_client.list.return_value = {"models": [{"model": "openhermes:latest"}]}
+
+        with (
+            patch("llm.ollama_client._get_client", return_value=mock_client),
+            patch("llm.ollama_client.settings.ollama_model", "openhermes"),
+        ):
+            first = _resolve_model()
+            second = _resolve_model()
+
+        assert first == second == "openhermes"
+        mock_client.list.assert_called_once()
+
+    def test_a_call_after_the_ttl_expires_resolves_again(self) -> None:
+        from llm import ollama_client
+
+        mock_client = MagicMock()
+        mock_client.list.return_value = {"models": [{"model": "openhermes:latest"}]}
+
+        with (
+            patch("llm.ollama_client._get_client", return_value=mock_client),
+            patch("llm.ollama_client.settings.ollama_model", "openhermes"),
+        ):
+            _resolve_model()
+            # Simulate the TTL having elapsed without a real sleep.
+            ollama_client._resolved_model_cache["resolved_at"] -= (
+                ollama_client._MODEL_RESOLUTION_CACHE_TTL_SECONDS + 1
+            )
+            _resolve_model()
+
+        assert mock_client.list.call_count == 2
+
+    def test_a_model_swap_is_picked_up_after_the_ttl_expires(self) -> None:
+        """Proves this is a short-TTL cache, not a permanent one — an
+        operator pulling a new model / changing OLLAMA_MODEL must not need
+        a full restart for it to take effect."""
+        from llm import ollama_client
+
+        mock_client = MagicMock()
+        mock_client.list.return_value = {
+            "models": [{"model": "openhermes:latest"}, {"model": "llama3:latest"}]
+        }
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client.settings.ollama_model", "openhermes"):
+                first = _resolve_model()
+            ollama_client._resolved_model_cache["resolved_at"] -= (
+                ollama_client._MODEL_RESOLUTION_CACHE_TTL_SECONDS + 1
+            )
+            with patch("llm.ollama_client.settings.ollama_model", "llama3"):
+                second = _resolve_model()
+
+        assert first == "openhermes"
+        assert second == "llama3"
 
 
 class TestStripCrossAttributedSentences:

@@ -6,6 +6,7 @@ Ollama LLM client for gaming assistant features.
 """
 import logging
 import re
+import time
 import ollama
 from dataclasses import dataclass, field
 from typing import Optional
@@ -361,8 +362,35 @@ def _check_numeric_claims(
     return (result if result else text), stats
 
 
+# client.list() is a full round-trip to the Ollama server; _resolve_model
+# is called fresh on every single generation call across chat/mood-search/
+# explanation/nudge/review-improve. Cached for a few minutes — the result
+# only changes when the server's installed models change, not per-request
+# — short enough that an operator swapping OLLAMA_MODEL or pulling a new
+# model doesn't need a full restart for it to take effect.
+_MODEL_RESOLUTION_CACHE_TTL_SECONDS = 300
+_resolved_model_cache: dict = {}
+
+
 def _resolve_model() -> str:
-    """Return the configured model if available, else the fallback."""
+    """Return the configured model if available, else the fallback —
+    cached for _MODEL_RESOLUTION_CACHE_TTL_SECONDS. See module-level
+    comment above for why."""
+    now = time.monotonic()
+    cached_at = _resolved_model_cache.get("resolved_at")
+    if cached_at is not None and now - cached_at < _MODEL_RESOLUTION_CACHE_TTL_SECONDS:
+        return _resolved_model_cache["model"]
+
+    resolved = _resolve_model_uncached()
+    _resolved_model_cache["model"] = resolved
+    _resolved_model_cache["resolved_at"] = now
+    return resolved
+
+
+def _resolve_model_uncached() -> str:
+    """The actual client.list() round-trip and fallback logic — always
+    called through _resolve_model()'s caching wrapper above, except in
+    tests exercising this resolution logic directly."""
     try:
         client = _get_client()
         models_list = client.list().get("models", [])
