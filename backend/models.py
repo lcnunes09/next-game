@@ -65,6 +65,15 @@ class Game(Base):
     # game is IGDB-matched. Never overwrites header_image; the modal hero
     # prefers it when present and falls back otherwise.
     igdb_artwork_url = Column(String(500), nullable=True)
+    # When igdb_artwork_url was last pixel-checked for being a corrupted/
+    # blank asset (services/image_validation.py) — null until the first
+    # check. Confirmed live: IGDB's own artworks field can contain a
+    # genuine, valid-JPEG, 200-OK image that is nonetheless entirely solid
+    # black (e.g. "Chaos Warrior") — no existing signal (HTTP status,
+    # content-type, width/height) catches this, only the actual pixels do.
+    # Lets validate_artwork_task converge over the catalog once instead of
+    # re-checking an already-validated URL on every run.
+    igdb_artwork_validated_at = Column(DateTime, nullable=True)
 
     # IGDB enrichment
     genres = Column(ARRAY(String), default=[])
