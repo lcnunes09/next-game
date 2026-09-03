@@ -9,7 +9,7 @@ psycopg2-binary>=2.9.12
 
 # Validation & settings
 pydantic>=2.9.0
-pydantic-settings>=2.5.0
+pydantic-settings>=2.15.0
 
 # Cache & task queue
 redis>=5.0.0
