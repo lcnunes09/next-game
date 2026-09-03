@@ -100,6 +100,10 @@ celery_app.conf.beat_schedule = {
         "task": "tasks.sync_tasks.embed_game_metadata_task",
         "schedule": crontab(minute=20),
     },
+    "validate-artwork-hourly": {
+        "task": "tasks.sync_tasks.validate_artwork_task",
+        "schedule": crontab(minute=50),
+    },
     "ingest-catalog-weekly": {
         "task": "tasks.sync_tasks.ingest_catalog_task",
         "schedule": crontab(hour=4, minute=0, day_of_week=0),

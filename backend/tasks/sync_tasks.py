@@ -461,6 +461,74 @@ def enrich_igdb_task(self, batch_size: int = IGDB_ENRICH_BATCH):
         db.close()
 
 
+IMAGE_VALIDATION_BATCH = 200  # games per run
+IMAGE_VALIDATION_CONCURRENCY = 8  # concurrent image fetches within one run — a CDN, not a documented per-app rate limit like IGDB/Steam/HLTB, so this is local concurrency, not a services.rate_limiter bucket
+
+
+async def validate_pending_artwork(db, batch_size: int = IMAGE_VALIDATION_BATCH) -> dict:
+    """
+    Pixel-check the next batch of unvalidated igdb_artwork_url values,
+    nulling out any that turn out to be corrupted/blank (see
+    services/image_validation.py — confirmed live: IGDB's own artworks
+    field can hold a genuine, valid, 200-OK image that's nonetheless
+    entirely solid black).
+
+    Converges over the catalog like every sibling hourly enrichment task —
+    igdb_artwork_validated_at means an already-checked URL is never
+    re-fetched on a later run. Kept separate from the Celery task so it can
+    be called and tested directly.
+    """
+    from datetime import datetime, timezone
+
+    from models import Game
+    from services.image_validation import is_likely_blank_image
+
+    games = (
+        db.query(Game)
+        .filter(Game.igdb_artwork_url.isnot(None), Game.igdb_artwork_validated_at.is_(None))
+        .limit(batch_size)
+        .all()
+    )
+    if not games:
+        return {"processed": 0, "blanked": 0}
+
+    semaphore = asyncio.Semaphore(IMAGE_VALIDATION_CONCURRENCY)
+
+    async def _check(game):
+        async with semaphore:
+            return game, await is_likely_blank_image(game.igdb_artwork_url)
+
+    results = await asyncio.gather(*[_check(g) for g in games])
+
+    now = datetime.now(timezone.utc)
+    blanked = 0
+    for game, is_blank in results:
+        if is_blank:
+            logger.info(
+                "Blanked corrupted igdb_artwork_url for game_id=%s name=%r url=%r",
+                game.id, game.name, game.igdb_artwork_url,
+            )
+            game.igdb_artwork_url = None
+            blanked += 1
+        game.igdb_artwork_validated_at = now
+    db.commit()
+
+    return {"processed": len(games), "blanked": blanked}
+
+
+@celery_app.task(name="tasks.sync_tasks.validate_artwork_task", bind=True, max_retries=2)
+def validate_artwork_task(self, batch_size: int = IMAGE_VALIDATION_BATCH):
+    """Pixel-check unvalidated igdb_artwork_url values, nulling out any that
+    are corrupted/blank."""
+    from database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        return run_async(validate_pending_artwork(db, batch_size))
+    finally:
+        db.close()
+
+
 REVIEWS_PER_GAME_TARGET = 25
 REVIEW_ENRICH_BATCH = 12  # games per run to avoid Steam rate limits
 STEAM_FEATURES_BATCH = 50  # games per run for Steam tags/features
