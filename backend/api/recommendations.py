@@ -227,12 +227,79 @@ def refresh_discover(db: Session = Depends(get_db), steam_id: str = Depends(curr
         raise HTTPException(status_code=503, detail="Could not queue refresh. Is Celery running?")
 
 
+# Discover/New-Releases run the full hybrid pipeline (candidate query, TF-IDF,
+# per-candidate embedding/quality/learned-ranker scoring, MMR, diversity
+# badges) synchronously and uncached on every GET — confirmed live at
+# ~10-11s per call, the single most expensive request path in the app.
+# Same Redis pattern as _continue_playing_redis/the stats cache; when Redis
+# is unreachable (tests, no-Redis local setups) every call stays live, as
+# before. 30-minute TTL — shorter than continue-playing's 24h since the
+# candidate pool itself (not just per-user state) can move on the hourly
+# embed/ingest tasks, longer than stats' 5 min since neither lane needs
+# near-real-time freshness. See specs/enhanced-recommendations.md Phase 8.
+_DISCOVER_CACHE_PREFIX = "discover:v1:"
+_NEW_RELEASES_CACHE_PREFIX = "new_releases:v1:"
+_DISCOVER_CACHE_TTL = 30 * 60
+_NEW_RELEASES_CACHE_TTL = 30 * 60
+
+
+def _discover_redis():
+    try:
+        from services.redis_client import safe_redis_from_url
+
+        return safe_redis_from_url(get_settings().redis_url, decode_responses=True)
+    except Exception:
+        return None
+
+
+def _new_releases_redis():
+    try:
+        from services.redis_client import safe_redis_from_url
+
+        return safe_redis_from_url(get_settings().redis_url, decode_responses=True)
+    except Exception:
+        return None
+
+
+def invalidate_discover_batches(user_id: int) -> None:
+    """Drop the user's cached discover AND new-releases batches — a status/
+    hidden/favorite change, a sync completion, dismiss/interested feedback,
+    or a profile/questionnaire update all affect the candidate pool or
+    scoring for both lanes identically, so one call site covers both."""
+    for redis_factory, prefix in (
+        (_discover_redis, _DISCOVER_CACHE_PREFIX),
+        (_new_releases_redis, _NEW_RELEASES_CACHE_PREFIX),
+    ):
+        rc = redis_factory()
+        if not rc:
+            continue
+        try:
+            keys = list(rc.scan_iter(match=f"{prefix}{user_id}:*"))
+            if keys:
+                rc.delete(*keys)
+        except Exception:
+            pass
+
+
 @router.get("/discover", response_model=list[DiscoverItemRead])
 def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
-    """Recommendations from the catalog (games not in the user's library). Live only — not persisted."""
+    """Recommendations from the catalog (games not in the user's library).
+    Not persisted as a Recommendation row — cache-backed per-user for up to
+    30 minutes (see invalidate_discover_batches for what clears it early).
+    Delivered-row logging only happens on a cache miss — a cache hit returns
+    the same delivered_ids the miss already logged, never a duplicate batch."""
     from recommender.hybrid import generate_discover_recommendations
 
     user = get_or_create_user_for_session(db, steam_id)
+    cache_key = f"{_DISCOVER_CACHE_PREFIX}{user.id}:{limit}"
+    rc = _discover_redis()
+    if rc:
+        try:
+            hit = rc.get(cache_key)
+            if hit:
+                return json.loads(hit)
+        except Exception:
+            pass
 
     recs = generate_discover_recommendations(user, db, n=limit)
     rec_game_ids = [r["game_id"] for r in recs]
@@ -353,6 +420,11 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
         r["strength_factors"] = strength_factors_dict
         
         out.append(DiscoverItemRead(**r, game=GameRead.model_validate(game) if game else None))
+    if rc:
+        try:
+            rc.setex(cache_key, _DISCOVER_CACHE_TTL, json.dumps([i.model_dump(mode="json") for i in out]))
+        except Exception:
+            pass
     return out
 
 
@@ -360,16 +432,29 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
 def get_new_releases_recommendations(limit: int = 10, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """
     Recently released games (see recommender.hybrid.get_new_releases_candidate_game_ids),
-    ranked by the same hybrid scoring as discover. Live only — not persisted.
+    ranked by the same hybrid scoring as discover. Not persisted as a
+    Recommendation row — cache-backed per-user for up to 30 minutes (see
+    invalidate_discover_batches for what clears it early).
 
     Wires delivered_id the same way discover does, in the same call — the
     frontend's DiscoverCard reads item.delivered_id unconditionally, and
     _repeat_delivery_penalties needs delivered rows to rotate the lane at
-    all, or it would look frozen day to day.
+    all, or it would look frozen day to day. Delivery logging only happens
+    on a cache miss — a cache hit returns the same delivered_ids the miss
+    already logged, so it never mints a duplicate batch.
     """
     from recommender.hybrid import generate_new_releases_recommendations
 
     user = get_or_create_user_for_session(db, steam_id)
+    cache_key = f"{_NEW_RELEASES_CACHE_PREFIX}{user.id}:{limit}"
+    rc = _new_releases_redis()
+    if rc:
+        try:
+            hit = rc.get(cache_key)
+            if hit:
+                return json.loads(hit)
+        except Exception:
+            pass
 
     recs = generate_new_releases_recommendations(user, db, n=limit)
     rec_game_ids = [r["game_id"] for r in recs]
@@ -449,6 +534,11 @@ def get_new_releases_recommendations(limit: int = 10, db: Session = Depends(get_
         r["strength_factors"] = format_strength_factors(strength_factors_obj)
 
         out.append(DiscoverItemRead(**r, game=GameRead.model_validate(game) if game else None))
+    if rc:
+        try:
+            rc.setex(cache_key, _NEW_RELEASES_CACHE_TTL, json.dumps([i.model_dump(mode="json") for i in out]))
+        except Exception:
+            pass
     return out
 
 
@@ -1340,6 +1430,7 @@ def give_feedback(
         if feedback.feedback_type in ("dislike", "dismiss"):
             from recommender.hybrid import replace_disliked_recommendation
             replace_disliked_recommendation(user, db, feedback.game_id)
+            invalidate_discover_batches(user.id)
         from services.retrain_trigger import record_feedback
         _fire_retrain_if_signal_threshold_crossed(record_feedback(settings.redis_url))
         return existing
@@ -1366,6 +1457,7 @@ def give_feedback(
     if feedback.feedback_type in ("dislike", "dismiss"):
         from recommender.hybrid import replace_disliked_recommendation
         replace_disliked_recommendation(user, db, feedback.game_id)
+        invalidate_discover_batches(user.id)
     from services.retrain_trigger import record_feedback
     _fire_retrain_if_signal_threshold_crossed(record_feedback(settings.redis_url))
     return new_feedback
@@ -1401,7 +1493,13 @@ def remove_feedback(
     
     feedback.removed_at = datetime.now(timezone.utc)
     db.commit()
-    
+
+    # Removing a dislike can bring a previously-excluded game back into the
+    # Discover/New-Releases candidate pool — don't leave it excluded for up
+    # to 30 more minutes just because the cache doesn't know yet.
+    if feedback.feedback_type == "dislike":
+        invalidate_discover_batches(user.id)
+
     logger.info(f"Removed feedback for user {steam_id} on game {game_id}")
     return None
 
