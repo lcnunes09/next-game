@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import uuid
@@ -1004,7 +1005,16 @@ async def get_continue_playing_explanation(
         )
         user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
 
-        explanation = generate_continue_playing_nudge(
+        # generate_continue_playing_nudge is a plain sync function wrapping
+        # a blocking Ollama HTTP call. Every sibling explanation route is a
+        # plain `def`, which Starlette automatically threadpools — but this
+        # route is `async def` (it genuinely awaits fetch_and_persist_
+        # achievement_detail above), so calling a blocking function directly
+        # here would block the event loop itself, worse than the siblings'
+        # already-correct threadpooling. asyncio.to_thread gets the same
+        # off-event-loop behavior without giving up the real await above.
+        explanation = await asyncio.to_thread(
+            generate_continue_playing_nudge,
             game=game,
             playtime_minutes=ug.playtime_minutes,
             days_since_played=days_since_played,

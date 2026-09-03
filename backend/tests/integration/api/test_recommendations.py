@@ -1298,6 +1298,63 @@ class TestContinuePlayingExplanation:
         assert response.status_code == 200
         assert response.json()["explanation"] == "Get back to it!"
 
+    # ── The blocking LLM call must not stall the event loop ────────────────
+
+    async def test_a_slow_nudge_generation_does_not_block_the_event_loop(self, client: AsyncClient, db):
+        """generate_continue_playing_nudge is a plain sync function wrapping
+        a blocking Ollama call. This endpoint is `async def` (it genuinely
+        awaits fetch_and_persist_achievement_detail above) — calling a slow
+        sync function directly here would block the whole event loop for the
+        call's entire duration, stalling any other concurrent coroutine.
+
+        Measured directly at the coroutine level (not through the HTTP
+        client/ASGI transport, which has its own internal await points and
+        would make the timing noisy): a "ticker" coroutine records a
+        timestamp on a tight async loop while the explanation coroutine runs
+        alongside it via asyncio.gather. If the event loop was blocked for
+        the mocked call's duration, the ticker will show one large gap
+        roughly that size; if not, every gap stays tiny."""
+        import asyncio
+        import time
+        from datetime import timedelta
+        from api.recommendations import get_continue_playing_explanation
+        from tests.conftest import DEFAULT_STEAM_ID
+
+        user = make_user(db)
+        game = make_game(db, steam_appid=100, name="Slow To Generate")
+        ug = make_user_game(db, user, game, playtime_minutes=1200, status="playing")
+        ug.last_played = datetime.now(timezone.utc) - timedelta(days=90)
+        db.commit()
+
+        BLOCKING_DURATION = 0.4
+
+        def _slow_nudge(**kwargs):
+            time.sleep(BLOCKING_DURATION)
+            return "Get back to it!"
+
+        async def _ticker(gaps: list):
+            last = time.monotonic()
+            while True:
+                await asyncio.sleep(0.01)
+                now = time.monotonic()
+                gaps.append(now - last)
+                last = now
+
+        gaps: list = []
+        ticker_task = asyncio.ensure_future(_ticker(gaps))
+        with patch("llm.ollama_client.generate_continue_playing_nudge", side_effect=_slow_nudge):
+            result = await get_continue_playing_explanation(game_id=game.id, db=db, steam_id=DEFAULT_STEAM_ID)
+        ticker_task.cancel()
+
+        assert result["explanation"] == "Get back to it!"
+        # A blocked loop means the ticker gets no chance to run at all
+        # during the call (zero ticks) or shows one big gap close to
+        # BLOCKING_DURATION; a non-blocked loop ticks steadily throughout.
+        assert len(gaps) >= 3, f"only {len(gaps)} ticks recorded — event loop was blocked"
+        assert max(gaps) < BLOCKING_DURATION / 2, (
+            f"largest gap between ticks was {max(gaps):.3f}s — event loop was blocked"
+        )
+
     # ── Quality/taste-fit/relevance threading (the "why come back" fix) ───
 
     async def test_fetches_reviews_for_a_steam_game(self, client: AsyncClient, db):
