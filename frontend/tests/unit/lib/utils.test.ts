@@ -1,10 +1,53 @@
 /**
  * Unit tests for lib/utils.ts
  *
- * Covers: formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl
+ * Covers: formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, runBounded
  */
-import { describe, it, expect } from "vitest"
-import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, daysSince } from "@/lib/utils"
+import { describe, it, expect, vi } from "vitest"
+import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, daysSince, runBounded } from "@/lib/utils"
+
+describe("runBounded", () => {
+  it("runs fn for every item", async () => {
+    const seen: number[] = []
+    await runBounded([1, 2, 3, 4, 5], 2, async (n) => {
+      seen.push(n)
+    })
+    expect(seen.sort()).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it("never has more than `concurrency` calls in flight at once", async () => {
+    let inFlight = 0
+    let maxInFlight = 0
+    await runBounded([1, 2, 3, 4, 5, 6], 2, async () => {
+      inFlight++
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      inFlight--
+    })
+    expect(maxInFlight).toBeLessThanOrEqual(2)
+  })
+
+  it("does not let one failure stop the rest of the batch", async () => {
+    const seen: number[] = []
+    await runBounded([1, 2, 3], 2, async (n) => {
+      if (n === 2) throw new Error("boom")
+      seen.push(n)
+    })
+    expect(seen.sort()).toEqual([1, 3])
+  })
+
+  it("resolves immediately for an empty list", async () => {
+    const fn = vi.fn()
+    await runBounded([], 3, fn)
+    expect(fn).not.toHaveBeenCalled()
+  })
+
+  it("caps concurrency at the item count when there are fewer items than the limit", async () => {
+    const fn = vi.fn().mockResolvedValue(undefined)
+    await runBounded([1], 5, fn)
+    expect(fn).toHaveBeenCalledTimes(1)
+  })
+})
 
 describe("steamLibraryCoverUrl", () => {
   it("builds the deterministic portrait cover URL from a Steam appid, at the smaller (non-_2x) size", () => {
