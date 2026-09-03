@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, memo } from "react"
 import { motion } from "framer-motion"
 import {
   Sparkles,
@@ -51,7 +51,7 @@ interface DiscoverCardProps {
 }
 
 
-export function DiscoverCard({
+function DiscoverCardImpl({
   item,
   index = 0,
   isInWishlist = false,
@@ -472,3 +472,7 @@ export function DiscoverCard({
     </motion.div>
   )
 }
+
+// See GameCard.tsx's identical comment — memoization only helps when the
+// caller's handler props are stable too (useCallback at each caller).
+export const DiscoverCard = memo(DiscoverCardImpl)

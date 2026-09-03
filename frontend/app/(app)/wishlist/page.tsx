@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useMemo } from "react"
+import { useEffect, useState, useMemo, useCallback } from "react"
 import { Heart, BookOpen } from "lucide-react"
 import { DiscoverCard } from "@/components/DiscoverCard"
 import { PageHeader } from "@/components/layout/PageHeader"
@@ -18,9 +18,23 @@ export default function WishlistPage() {
   const [feedbackMap, setFeedbackMap] = useState<Map<number, RecommendationFeedback>>(new Map())
   const [platformFilter, setPlatformFilter] = useState<string | "all">("all")
 
-  function refreshWishlist() {
+  // Stable identity — passed as a prop to the memoized DiscoverCard below;
+  // an inline/re-declared-per-render function here would defeat React.memo.
+  const refreshWishlist = useCallback(() => {
     getWishlist().then(setWishlist).catch(() => {})
-  }
+  }, [])
+
+  const handleFeedbackChange = useCallback((gameId: number, feedback: RecommendationFeedback | null) => {
+    setFeedbackMap((prev) => {
+      const next = new Map(prev)
+      if (feedback) {
+        next.set(gameId, feedback)
+      } else {
+        next.delete(gameId)
+      }
+      return next
+    })
+  }, [])
 
   /** Auto-enrich HLTB data for wishlisted games missing it (non-blocking). */
   function enrichHltbForWishlist(items: WishlistItem[]) {
@@ -152,17 +166,7 @@ export default function WishlistPage() {
                       hideTasteMetrics
                       showPlatformPicker
                       initialFeedback={feedbackMap.get(w.game_id)}
-                      onFeedbackChange={(gameId, feedback) => {
-                        setFeedbackMap((prev) => {
-                          const next = new Map(prev)
-                          if (feedback) {
-                            next.set(gameId, feedback)
-                          } else {
-                            next.delete(gameId)
-                          }
-                          return next
-                        })
-                      }}
+                      onFeedbackChange={handleFeedbackChange}
                       onWishlistChange={refreshWishlist}
                     />
                   ))}

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, memo } from "react"
 import Image from "next/image"
 import { Clock, Trophy, Star, Check, Heart, ThumbsUp, ThumbsDown } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
@@ -12,22 +12,28 @@ import { toast } from "sonner"
 
 interface GameCardProps {
   userGame: UserGame
-  onClick?: () => void
+  /** Receives the card's own game back — lets the parent pass one stable
+   *  callback (e.g. via useCallback) across every card in a grid instead of
+   *  a per-card closure, which is what makes memo() below actually work. */
+  onClick?: (userGame: UserGame) => void
   onFavoriteToggle?: (updated: UserGame) => void
   /** Catalog grid only — toggles this game's wishlist membership. Receives
-   *  the new state so the parent can update its own list without a refetch. */
-  onWishlistToggle?: (gameId: number, isWishlisted: boolean) => void
+   *  the new state and the game's name (for a parent-side toast) so the
+   *  parent can update its own list, and message the user, without a
+   *  per-card closure or a stale-array lookup. */
+  onWishlistToggle?: (gameId: number, isWishlisted: boolean, gameName: string) => void
   /** Catalog grid only — like/dislike as recommendation-system input for a
    *  game found by browsing rather than being suggested. Receives the new
-   *  state (null when toggling the same feedback off again). */
-  onFeedbackChange?: (gameId: number, feedbackType: "like" | "dislike" | null) => void
+   *  state (null when toggling the same feedback off again) and the game's
+   *  name, same reasoning as onWishlistToggle above. */
+  onFeedbackChange?: (gameId: number, feedbackType: "like" | "dislike" | null, gameName: string) => void
   hideBadge?: boolean
   usePortraitCover?: boolean
   /** Library grid: true for covers in the first ~viewport of virtual rows (LCP). */
   priority?: boolean
 }
 
-export function GameCard({
+function GameCardImpl({
   userGame,
   onClick,
   onFavoriteToggle,
@@ -82,7 +88,7 @@ export function GameCard({
     try {
       const { addToWishlist, removeFromWishlist } = await import("@/lib/api")
       await (next ? addToWishlist(game.id) : removeFromWishlist(game.id))
-      onWishlistToggle(game.id, next)
+      onWishlistToggle(game.id, next, game.name)
     } catch {
       toast.error(next ? "Failed to add to wishlist" : "Failed to remove from wishlist")
     }
@@ -95,7 +101,7 @@ export function GameCard({
     try {
       const { giveFeedback, removeFeedback } = await import("@/lib/api")
       await (next ? giveFeedback(game.id, next) : removeFeedback(game.id))
-      onFeedbackChange(game.id, next)
+      onFeedbackChange(game.id, next, game.name)
     } catch {
       toast.error("Failed to save feedback")
     }
@@ -103,7 +109,7 @@ export function GameCard({
 
   return (
     <div
-      onClick={onClick}
+      onClick={() => onClick?.(userGame)}
       className={cn(
         "group relative flex flex-col overflow-hidden rounded-xl border border-bg-border bg-bg-card",
         "cursor-pointer transition-all duration-300",
@@ -320,3 +326,12 @@ export function GameCard({
     </div>
   )
 }
+
+// Confirmed live: typing in Recommendations' Mood Search re-rendered every
+// visible card on the page (zero React.memo usage anywhere before this) —
+// this and the other three card components below fix that. Memoization
+// alone doesn't help if a parent hands this a new onClick/onWishlistToggle/
+// onFeedbackChange closure on every render — see GameCard's own prop
+// contract comments above, and the useCallback usage at each of this
+// component's callers (Library, Catalog).
+export const GameCard = memo(GameCardImpl)

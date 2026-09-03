@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, memo } from "react"
 import { motion } from "framer-motion"
 import { Sparkles, BookOpen, Map, Trophy, Star, ExternalLink, Target, Compass, Gem, HelpCircle } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
@@ -33,7 +33,7 @@ interface RecommendationCardProps {
 }
 
 
-export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedbackChange, fromLibrary = false, onDismiss }: RecommendationCardProps) {
+function RecommendationCardImpl({ rec, index = 0, initialFeedback, onFeedbackChange, fromLibrary = false, onDismiss }: RecommendationCardProps) {
   const [expanded, setExpanded] = useState(false)
   const [explanation, setExplanation] = useState(rec.explanation_text ?? "")
   const [loadingExplanation, setLoadingExplanation] = useState(false)
@@ -359,3 +359,7 @@ export function RecommendationCard({ rec, index = 0, initialFeedback, onFeedback
     </motion.div>
   )
 }
+
+// See GameCard.tsx's identical comment — memoization only helps when the
+// caller's handler props are stable too (useCallback at each caller).
+export const RecommendationCard = memo(RecommendationCardImpl)

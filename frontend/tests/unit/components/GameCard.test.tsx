@@ -231,12 +231,17 @@ describe("GameCard", () => {
     expect(screen.queryByText("RPG")).not.toBeInTheDocument()
   })
 
-  it("calls onClick when card is clicked", async () => {
+  it("calls onClick with the card's own userGame when clicked", async () => {
+    // Lets a parent pass one stable (e.g. useCallback'd) handler across an
+    // entire grid instead of a per-card closure — required for React.memo
+    // on this component to actually prevent unrelated re-renders.
     const onClick = vi.fn()
-    render(<GameCard userGame={makeUserGame()} onClick={onClick} />)
+    const ug = makeUserGame()
+    render(<GameCard userGame={ug} onClick={onClick} />)
     const heading = screen.getByRole("heading", { name: "Dota 2" })
     await userEvent.click(heading)
     expect(onClick).toHaveBeenCalledOnce()
+    expect(onClick).toHaveBeenCalledWith(ug)
   })
 
   it("favorite button not shown without steamId prop", () => {
@@ -311,7 +316,7 @@ describe("GameCard", () => {
 
       await waitFor(() => {
         expect(addToWishlist).toHaveBeenCalledWith(1)
-        expect(onWishlistToggle).toHaveBeenCalledWith(1, true)
+        expect(onWishlistToggle).toHaveBeenCalledWith(1, true, "Dota 2")
       })
     })
 
@@ -325,7 +330,7 @@ describe("GameCard", () => {
 
       await waitFor(() => {
         expect(removeFromWishlist).toHaveBeenCalledWith(1)
-        expect(onWishlistToggle).toHaveBeenCalledWith(1, false)
+        expect(onWishlistToggle).toHaveBeenCalledWith(1, false, "Dota 2")
       })
     })
 
@@ -379,7 +384,7 @@ describe("GameCard", () => {
 
       await waitFor(() => {
         expect(giveFeedback).toHaveBeenCalledWith(1, "like")
-        expect(onFeedbackChange).toHaveBeenCalledWith(1, "like")
+        expect(onFeedbackChange).toHaveBeenCalledWith(1, "like", "Dota 2")
       })
     })
 
@@ -393,7 +398,7 @@ describe("GameCard", () => {
 
       await waitFor(() => {
         expect(removeFeedback).toHaveBeenCalledWith(1)
-        expect(onFeedbackChange).toHaveBeenCalledWith(1, null)
+        expect(onFeedbackChange).toHaveBeenCalledWith(1, null, "Dota 2")
       })
     })
 
@@ -407,7 +412,7 @@ describe("GameCard", () => {
 
       await waitFor(() => {
         expect(giveFeedback).toHaveBeenCalledWith(1, "dislike")
-        expect(onFeedbackChange).toHaveBeenCalledWith(1, "dislike")
+        expect(onFeedbackChange).toHaveBeenCalledWith(1, "dislike", "Dota 2")
       })
     })
 
