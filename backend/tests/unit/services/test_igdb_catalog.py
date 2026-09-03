@@ -79,6 +79,15 @@ class TestParseCatalogGame:
         assert out["steam_appid"] == 1245620
         assert out.get("header_image") is None
 
+    def test_parses_igdb_status(self):
+        """Confirmed live: relying on first_release_date alone let a
+        wrong/early IGDB date mislabel an unreleased game as "Released N
+        days ago" — this is the cross-check field."""
+        assert _parse_catalog_game({"id": 1, "name": "A", "status": 7})["igdb_status"] == 7
+
+    def test_igdb_status_is_none_when_absent(self):
+        assert _parse_catalog_game({"id": 1, "name": "A"})["igdb_status"] is None
+
     def test_first_release_date_none_when_missing(self):
         out = _parse_catalog_game({"id": 400, "name": "No Date"})
         assert out["first_release_date"] is None
@@ -385,6 +394,16 @@ class TestFetchNewReleasesBatch:
             query = mock_query.call_args[0][1]
             assert "genres != null" in query
             assert "sort follows desc" in query
+
+    async def test_query_fetches_status(self):
+        """The release-status cross-check needs the field fetched at all —
+        without this, igdb_status stays permanently null for every row this
+        path ingests."""
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = []
+            await fetch_new_releases_batch(0, 50)
+            query = mock_query.call_args[0][1]
+            assert "status" in query.split("where")[0]
 
 
 @pytest.mark.asyncio
