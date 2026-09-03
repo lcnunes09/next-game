@@ -1,4 +1,5 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Depends, HTTPException, status, Security
 from fastapi.middleware.cors import CORSMiddleware
@@ -33,10 +34,28 @@ def verify_api_key(credentials: HTTPAuthorizationCredentials = Security(security
     return credentials.credentials
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Loads the sentence-transformer model once per worker at boot instead
+    # of stalling the first post-boot Discover/taste-profile request per
+    # `--workers 4` process. get_embedder()'s own lazy-singleton guard makes
+    # this purely additive — a failure here just means it lazy-loads on
+    # first real use as it does today, so it's logged, never fatal to startup.
+    try:
+        from services.embeddings import get_embedder
+        get_embedder()
+    except Exception:
+        logging.getLogger("services.embeddings").warning(
+            "Embedding model warmup failed at startup — will lazy-load on first use", exc_info=True
+        )
+    yield
+
+
 app = FastAPI(
     title="NextGame API",
     version="1.0.0",
     description="Personal gaming companion — Steam library enrichment & recommendations",
+    lifespan=lifespan,
 )
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)  # compress responses ≥ 1 KB
