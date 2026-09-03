@@ -16,10 +16,41 @@ from llm.ollama_client import GroundedExplanation
 import platforms
 from services import sync_state
 
-from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game, make_user_game_source, make_wishlist, make_recommendation_delivered
+from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game, make_user_game_source, make_wishlist, make_recommendation_delivered, test_engine
+
+import re
+
+from sqlalchemy import event as sa_event
 
 
 STEAM_ID = "76561198000000001"
+
+
+class _QueryCounter:
+    """Counts SELECT statements against a given table, executed on
+    test_engine's shared connection, for the lifetime of a `with` block —
+    a regression guard against N+1s: a batched lookup issues one SELECT
+    regardless of how many rows it returns; a per-row loop issues one per
+    row. Matches the table name as a whole identifier (`\bgames\b`), not a
+    substring — plain substring matching also catches `user_games`,
+    `game_reviews`, etc."""
+
+    def __init__(self, table: str):
+        self._pattern = re.compile(rf"\b{re.escape(table)}\b")
+        self.count = 0
+
+    def __enter__(self):
+        def _before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+            lowered = statement.lower()
+            if lowered.lstrip().startswith("select") and self._pattern.search(lowered):
+                self.count += 1
+        self._listener = _before_cursor_execute
+        sa_event.listen(test_engine, "before_cursor_execute", self._listener)
+        return self
+
+    def __exit__(self, *exc):
+        sa_event.remove(test_engine, "before_cursor_execute", self._listener)
+
 
 
 def _grounded(text: str) -> GroundedExplanation:
@@ -352,6 +383,33 @@ class TestDiscoverRecommendations:
 
         assert first != second
 
+    async def test_discover_looks_up_games_in_one_batch_not_per_row(self, client: AsyncClient, db):
+        """Regression guard: the per-row loop building the response used to
+        run one `Game` SELECT per recommended game. Three candidates prove
+        the difference a single one couldn't — batched is 1 query (+1 for
+        the separate Steam-tags lazy-load step, unrelated to this fix);
+        a reintroduced per-row loop would be 3 (+1)."""
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        games = [
+            make_game(db, steam_appid=None, igdb_id=200 + i, name=f"Catalog Game {i}", genres=["Action"])
+            for i in range(3)
+        ]
+        candidates = [
+            {"game_id": g.id, "steam_appid": None, "name": g.name, "header_image": None,
+             "score": 0.8, "als_score": 0.0, "content_score": 0.8}
+            for g in games
+        ]
+
+        with patch("recommender.hybrid.generate_discover_recommendations", return_value=candidates):
+            with _QueryCounter("games") as counter:
+                response = await client.get(f"/api/recommendations/discover?limit=10")
+
+        assert response.status_code == 200
+        assert len(response.json()) == 3
+        assert counter.count <= 2, f"expected a batched lookup (<=2 SELECTs on games), got {counter.count}"
+
 
 @pytest.mark.asyncio
 class TestNewReleasesRecommendations:
@@ -392,6 +450,32 @@ class TestNewReleasesRecommendations:
             response = await client.get(f"/api/recommendations/new-releases?limit=10")
 
         assert response.json()[0]["delivered_id"] is not None
+
+    async def test_new_releases_looks_up_games_in_one_batch_not_per_row(self, client: AsyncClient, db):
+        """Regression guard, mirrors discover's own — new-releases has no
+        Steam-tags lazy-load step, so a batched lookup here is exactly 1
+        SELECT on games regardless of candidate count; a reintroduced
+        per-row loop would be 3 for these 3 candidates."""
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        games = [
+            make_game(db, steam_appid=None, igdb_id=300 + i, name=f"Fresh Release {i}", genres=["Action"])
+            for i in range(3)
+        ]
+        candidates = [
+            {"game_id": g.id, "steam_appid": None, "name": g.name, "header_image": None,
+             "score": 0.7, "als_score": 0.0, "content_score": 0.7}
+            for g in games
+        ]
+
+        with patch("recommender.hybrid.generate_new_releases_recommendations", return_value=candidates):
+            with _QueryCounter("games") as counter:
+                response = await client.get(f"/api/recommendations/new-releases?limit=10")
+
+        assert response.status_code == 200
+        assert len(response.json()) == 3
+        assert counter.count == 1, f"expected exactly 1 batched SELECT on games, got {counter.count}"
 
     async def test_new_releases_logs_a_fresh_delivered_id_on_each_call(self, client: AsyncClient, db):
         user = make_user(db)
