@@ -50,6 +50,18 @@ NEW_RELEASE_INGEST_CAP = 400
 # platform-specific ownership.
 NEW_RELEASE_PLATFORM_IDS = (6, 48, 49, 167, 169)
 
+# Upcoming-releases lane ("Coming Soon"): the same decoupled-window pattern
+# as New Releases above, mirrored forward instead of back. Ingest window is
+# a wide buffer (an announced title's date can move as it firms up); the
+# lane/display window (applied at read time, in recommender/hybrid.py) is
+# the "worth telling the user about now" bar — a title 5 months out is
+# announced but not yet actionable.
+UPCOMING_RELEASE_INGEST_WINDOW_DAYS = 180
+UPCOMING_LANE_WINDOW_DAYS = 90
+# Same backstop reasoning as NEW_RELEASE_INGEST_CAP — no rating floor to
+# rely on here either.
+UPCOMING_RELEASE_INGEST_CAP = 400
+
 
 def _extract_steam_appid(igdb_game: dict) -> Optional[int]:
     """Get Steam app id from IGDB external_games (external_game_source 1 = Steam)."""
@@ -305,6 +317,92 @@ async def ingest_new_releases(db: Session, now: Optional[datetime] = None, limit
             break
 
     logger.info("New-releases ingestion finished: %d games processed (limit=%d)", total, max_games)
+    return total
+
+
+async def fetch_upcoming_releases_batch(offset: int, limit: int, now: Optional[datetime] = None) -> list[dict]:
+    """
+    Fetch one batch of not-yet-released games from IGDB — the mirror image
+    of fetch_new_releases_batch, bounded forward instead of back:
+    first_release_date > now (must not already be out) and <=
+    now + UPCOMING_RELEASE_INGEST_WINDOW_DAYS (an ingest buffer, not the
+    lane's own tighter display window — see UPCOMING_LANE_WINDOW_DAYS,
+    applied separately at read time).
+
+    Same anti-shovelware gate as new-releases: no rating signal exists yet
+    for an unreleased title, so genres != null + the platform filter +
+    sorting by follows desc stand in. No category = 0 filter either, same
+    reason — IGDB leaves category null for most freshly-listed entries.
+
+    Does NOT require igdb_status to be set (a future date is a far harder
+    signal to get backwards than a past one — see
+    get_new_releases_candidate_game_ids's own status guard for the case
+    that direction actually needed fixing), but status IS fetched so
+    get_upcoming_releases_candidate_game_ids can exclude a row IGDB itself
+    says is cancelled/delisted even if a stale future date is still sitting
+    on it.
+    """
+    from api.igdb import igdb_query
+
+    reference = now or datetime.now(timezone.utc)
+    lower_bound = int(reference.timestamp())
+    upper_bound = int((reference + timedelta(days=UPCOMING_RELEASE_INGEST_WINDOW_DAYS)).timestamp())
+    platform_ids = ",".join(str(p) for p in NEW_RELEASE_PLATFORM_IDS)
+
+    query = (
+        "fields id,name,summary,cover.url,artworks.url,artworks.width,artworks.height,genres.name,themes.name,game_modes.name,"
+        "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
+        "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,status,"
+        "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent,dlcs,expansions; "
+        f"where first_release_date > {lower_bound} & first_release_date <= {upper_bound} & "
+        f"platforms = ({platform_ids}) & genres != null & cover != null & themes != (42); "
+        "sort follows desc; "
+        f"limit {limit}; offset {offset};"
+    )
+    results = await igdb_query("games", query)
+    return results if isinstance(results, list) else []
+
+
+async def ingest_upcoming_releases(db: Session, now: Optional[datetime] = None, limit: Optional[int] = None) -> int:
+    """
+    Fetch and upsert not-yet-released games matching the Coming Soon lane's
+    ingest window. Mirrors ingest_new_releases exactly. Returns number of
+    games processed (upserted or updated).
+    """
+    max_games = limit if limit is not None else UPCOMING_RELEASE_INGEST_CAP
+    total = 0
+
+    offset = 0
+    while offset < max_games:
+        batch_limit = min(BATCH_SIZE, max_games - offset)
+        batch = await fetch_upcoming_releases_batch(offset, batch_limit, now=now)
+        if not batch:
+            break
+
+        cover_ids = []
+        for g in batch:
+            c = g.get("cover")
+            if isinstance(c, int):
+                cover_ids.append(c)
+            elif isinstance(c, dict) and c.get("id") is not None:
+                cover_ids.append(c["id"])
+        cover_map = await _fetch_cover_image_ids(cover_ids) if cover_ids else {}
+
+        for igdb_game in batch:
+            try:
+                parsed = _parse_catalog_game(igdb_game, cover_map)
+                if not parsed.get("igdb_id"):
+                    continue
+                _upsert_catalog_game(db, parsed)
+                total += 1
+            except Exception as e:
+                logger.warning("Upcoming-releases upsert failed for igdb_id %s: %s", igdb_game.get("id"), e)
+
+        offset += len(batch)
+        if len(batch) < batch_limit:
+            break
+
+    logger.info("Upcoming-releases ingestion finished: %d games processed (limit=%d)", total, max_games)
     return total
 
 

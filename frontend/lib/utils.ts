@@ -93,6 +93,38 @@ export function daysSince(iso: string): number {
   return Math.max(0, Math.floor(ms / 86400000))
 }
 
+function _asUtcDate(iso: string): Date {
+  const utc = iso.endsWith("Z") || /[+-]\d{2}:\d{2}$/.test(iso) ? iso : iso + "Z"
+  return new Date(utc)
+}
+
+/** Whether an ISO timestamp (naive UTC, as the backend returns first_release_date)
+ * is still in the future — lets a card branch between "Released N days ago"
+ * and "Releases in N days" for the same field. */
+export function isFutureDate(iso: string): boolean {
+  return _asUtcDate(iso).getTime() > Date.now()
+}
+
+/** The mirror image of daysSince — days between now and a FUTURE ISO
+ * timestamp, for the Coming Soon lane's "Releases in N days" label. Same
+ * UTC-append rationale. */
+export function daysUntil(iso: string): number {
+  const ms = _asUtcDate(iso).getTime() - Date.now()
+  return Math.max(0, Math.floor(ms / 86400000))
+}
+
+export function formatDaysUntil(days: number): string {
+  if (days === 0) return "today"
+  if (days === 1) return "tomorrow"
+  if (days < 14) return `in ${days} days`
+  if (days < 60) {
+    const weeks = Math.round(days / 7)
+    return `in ${weeks} week${weeks === 1 ? "" : "s"}`
+  }
+  const months = Math.round(days / 30)
+  return `in ${months} month${months === 1 ? "" : "s"}`
+}
+
 export function formatHltb(hours: number | null | undefined): string {
   if (!hours) return "—"
   if (hours < 1) return `${Math.round(hours * 60)}m`

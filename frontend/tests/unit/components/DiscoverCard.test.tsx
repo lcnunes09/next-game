@@ -214,6 +214,22 @@ describe("DiscoverCard", () => {
       expect(screen.queryByText(/^Released /)).not.toBeInTheDocument()
     })
 
+    it("shows a forward-looking release label for a coming-soon-lane game", () => {
+      // +1 minute of buffer on top of the 10 days: daysUntil floors a
+      // delta computed from a FRESH Date.now() at render time, which is
+      // always some real (if tiny) elapsed ms after this snapshot — for a
+      // future date that subtracts from the remaining delta, so an exact
+      // 10-day mark can floor down to 9 depending on test execution
+      // overhead. daysSince's own sibling test doesn't need this (elapsed
+      // time there only adds to an already-past mark, which floor can't
+      // cross downward).
+      const tenDaysFromNow = new Date(Date.now() + 10 * 86400000 + 60000).toISOString()
+      const upcoming = { ...mockItem, game: { ...mockItem.game!, first_release_date: tenDaysFromNow } }
+      render(<DiscoverCard item={upcoming} />)
+      expect(screen.getByText("Releases in 10 days")).toBeInTheDocument()
+      expect(screen.queryByText(/^Released /)).not.toBeInTheDocument()
+    })
+
     it("renders Steam link when steam_appid is set", () => {
       render(<DiscoverCard item={mockItem} />)
       const link = screen.getByRole("link", { name: /view elden ring on steam/i })

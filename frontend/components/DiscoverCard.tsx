@@ -22,7 +22,7 @@ import {
 import { Progress } from "@/components/ui/progress"
 import { Button } from "@/components/ui/button"
 import { getDiscoverExplanation, giveFeedback, addToWishlist, removeFromWishlist, setWishlistPlatform } from "@/lib/api"
-import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating, formatDaysAgo, daysSince } from "@/lib/utils"
+import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating, formatDaysAgo, daysSince, isFutureDate, formatDaysUntil, daysUntil } from "@/lib/utils"
 import { ADDABLE_PLATFORM_CONFIG } from "@/lib/platforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import type { DiscoverItem as DiscoverItemType } from "@/types"
@@ -88,13 +88,18 @@ function DiscoverCardImpl({
   const igdbId = game?.igdb_id ?? null
   const igdbRating = displayIgdbRating(game)
   const subscriptionBadges = dedupedSubscriptionBadges(item.subscription_sources)
-  // Only ever populated for games ingested via the new-releases lane — every
-  // other discover item has a null first_release_date, so this label shows
-  // up exactly where it's informative and nowhere else. A relative label
-  // ("Released 12 days ago") reads better here than a "New" badge would on
-  // a lane where every card is new by construction.
+  // Only ever populated for games ingested via the new-releases or
+  // upcoming-releases lanes — every other discover item has a null
+  // first_release_date, so this label shows up exactly where it's
+  // informative and nowhere else. A relative label ("Released 12 days
+  // ago") reads better here than a "New" badge would on a lane where
+  // every card is new by construction. Branches forward-facing for the
+  // Coming Soon lane, whose cards carry a future first_release_date.
+  const isUpcomingRelease = game?.first_release_date ? isFutureDate(game.first_release_date) : false
   const releasedLabel = game?.first_release_date
-    ? `Released ${formatDaysAgo(daysSince(game.first_release_date))}`
+    ? isUpcomingRelease
+      ? `Releases ${formatDaysUntil(daysUntil(game.first_release_date))}`
+      : `Released ${formatDaysAgo(daysSince(game.first_release_date))}`
     : null
   
   // Like / dislike / wishlist — shared with RecommendationCard
@@ -195,7 +200,11 @@ function DiscoverCardImpl({
           <CardTitleRow
             name={displayName}
             developer={game?.developer}
-            subtitle={releasedLabel && <p className="text-xs text-green-400/80">{releasedLabel}</p>}
+            subtitle={releasedLabel && (
+              <p className={cn("text-xs", isUpcomingRelease ? "text-info-400/80" : "text-green-400/80")}>
+                {releasedLabel}
+              </p>
+            )}
             badges={
               <>
                 {/* Included with a subscription — why this is recommendable at all, not just how good a fit it is */}

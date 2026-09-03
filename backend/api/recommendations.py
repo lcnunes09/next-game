@@ -240,8 +240,10 @@ def refresh_discover(db: Session = Depends(get_db), steam_id: str = Depends(curr
 # near-real-time freshness. See specs/enhanced-recommendations.md Phase 8.
 _DISCOVER_CACHE_PREFIX = "discover:v1:"
 _NEW_RELEASES_CACHE_PREFIX = "new_releases:v1:"
+_UPCOMING_RELEASES_CACHE_PREFIX = "upcoming_releases:v1:"
 _DISCOVER_CACHE_TTL = 30 * 60
 _NEW_RELEASES_CACHE_TTL = 30 * 60
+_UPCOMING_RELEASES_CACHE_TTL = 30 * 60
 
 
 def _discover_redis():
@@ -262,14 +264,25 @@ def _new_releases_redis():
         return None
 
 
+def _upcoming_releases_redis():
+    try:
+        from services.redis_client import safe_redis_from_url
+
+        return safe_redis_from_url(get_settings().redis_url, decode_responses=True)
+    except Exception:
+        return None
+
+
 def invalidate_discover_batches(user_id: int) -> None:
-    """Drop the user's cached discover AND new-releases batches — a status/
-    hidden/favorite change, a sync completion, dismiss/interested feedback,
-    or a profile/questionnaire update all affect the candidate pool or
-    scoring for both lanes identically, so one call site covers both."""
+    """Drop the user's cached discover, new-releases, AND upcoming-releases
+    batches — a status/hidden/favorite change, a sync completion, dismiss/
+    interested feedback, or a profile/questionnaire update all affect the
+    candidate pool or scoring for every one of these lanes identically, so
+    one call site covers all three."""
     for redis_factory, prefix in (
         (_discover_redis, _DISCOVER_CACHE_PREFIX),
         (_new_releases_redis, _NEW_RELEASES_CACHE_PREFIX),
+        (_upcoming_releases_redis, _UPCOMING_RELEASES_CACHE_PREFIX),
     ):
         rc = redis_factory()
         if not rc:
@@ -538,6 +551,115 @@ def get_new_releases_recommendations(limit: int = 10, db: Session = Depends(get_
     if rc:
         try:
             rc.setex(cache_key, _NEW_RELEASES_CACHE_TTL, json.dumps([i.model_dump(mode="json") for i in out]))
+        except Exception:
+            pass
+    return out
+
+
+@router.get("/upcoming-releases", response_model=list[DiscoverItemRead])
+def get_upcoming_releases_recommendations(limit: int = 30, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+    """
+    Not-yet-released games matching this user's taste (see
+    recommender.hybrid.get_upcoming_releases_candidate_game_ids),
+    chronologically ordered by release date — "Coming Soon". Mirrors
+    /new-releases closely (same caching shape, same delivered_id wiring),
+    with one real difference: RecommendationDelivered rows here are
+    stamped with UPCOMING_RELEASES_DELIVERY_CONTEXT, keeping this lane's
+    rotation isolated from discover/new-releases' shared, un-contextualized
+    stream (see generate_upcoming_releases_recommendations' own docstring
+    for why that isolation matters here specifically).
+    """
+    from recommender.hybrid import generate_upcoming_releases_recommendations, UPCOMING_RELEASES_DELIVERY_CONTEXT
+
+    user = get_or_create_user_for_session(db, steam_id)
+    cache_key = f"{_UPCOMING_RELEASES_CACHE_PREFIX}{user.id}:{limit}"
+    rc = _upcoming_releases_redis()
+    if rc:
+        try:
+            hit = rc.get(cache_key)
+            if hit:
+                return json.loads(hit)
+        except Exception:
+            pass
+
+    recs = generate_upcoming_releases_recommendations(user, db, n=limit)
+    rec_game_ids = [r["game_id"] for r in recs]
+
+    delivered_id_by_game: dict[int, int] = {}
+    if recs:
+        batch_id = str(uuid.uuid4())
+        for idx, r in enumerate(recs, start=1):
+            db.add(RecommendationDelivered(
+                user_id=user.id,
+                game_id=r["game_id"],
+                rank_position=idx,
+                recommendation_batch_id=batch_id,
+                model_version="tfidf_v1",
+                ranking_config_version="baseline_v1",
+                context=UPCOMING_RELEASES_DELIVERY_CONTEXT,
+            ))
+        try:
+            db.commit()
+            delivered_id_by_game = {
+                row[0]: row[1]
+                for row in db.query(RecommendationDelivered.game_id, RecommendationDelivered.id)
+                .filter(
+                    RecommendationDelivered.user_id == user.id,
+                    RecommendationDelivered.recommendation_batch_id == batch_id,
+                )
+                .all()
+            }
+        except Exception as e:
+            logger.warning("Failed to log Delivered events for upcoming-releases batch %s: %s", batch_id, e)
+            db.rollback()
+
+    user_avg_playtime_minutes = db.query(func.avg(UserGame.playtime_minutes)).filter(
+        UserGame.user_id == user.id,
+        UserGame.playtime_minutes > 0
+    ).scalar()
+    user_avg_playtime_hours = float(user_avg_playtime_minutes) / 60.0 if user_avg_playtime_minutes else None
+    user_profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+
+    subscription_sources_by_game: dict[int, list[str]] = {}
+    for entry in (
+        db.query(SubscriptionCatalogEntry)
+        .filter(
+            SubscriptionCatalogEntry.game_id.in_(rec_game_ids),
+            or_(SubscriptionCatalogEntry.user_id.is_(None), SubscriptionCatalogEntry.user_id == user.id),
+        )
+        .all()
+    ):
+        subscription_sources_by_game.setdefault(entry.game_id, []).append(entry.source)
+
+    games_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(rec_game_ids)).all()}
+
+    out = []
+    for r in recs:
+        game = games_by_id.get(r["game_id"])
+        r["subscription_sources"] = subscription_sources_by_game.get(r["game_id"]) or None
+        r["delivered_id"] = delivered_id_by_game.get(r["game_id"])
+
+        strength_score, strength_factors_obj = calculate_strength_score(
+            igdb_rating=game.igdb_rating if game else None,
+            sentiment_score=game.review_sentiment_score if game else None,
+            hltb_main=game.hltb_main if game else None,
+            user_avg_playtime=user_avg_playtime_hours,
+            questionnaire_match=calculate_questionnaire_match_score(
+                user_profile.questionnaire_responses if user_profile else None,
+                game.genres if game else [],
+                game.themes if game else [],
+                game.game_modes if game else [],
+                game_hltb_main=game.hltb_main if game else None,
+                game_steam_tags=game.steam_tags if game else None,
+            ),
+        )
+        r["strength_score"] = strength_score
+        r["strength_factors"] = format_strength_factors(strength_factors_obj)
+
+        out.append(DiscoverItemRead(**r, game=GameRead.model_validate(game) if game else None))
+    if rc:
+        try:
+            rc.setex(cache_key, _UPCOMING_RELEASES_CACHE_TTL, json.dumps([i.model_dump(mode="json") for i in out]))
         except Exception:
             pass
     return out
