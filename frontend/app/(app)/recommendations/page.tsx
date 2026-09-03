@@ -194,6 +194,14 @@ export default function RecommendationsPage() {
   }
 
   useEffect(() => {
+    // Three fully independent operations — no data dependency between any
+    // of them, each only touches its own state (userGames/showOnboarding;
+    // recs/feedbackMap; banner) — used to run one after another (onboarding
+    // check, then recs+feedback, then the refresh-status banner check),
+    // adding each branch's own latency in front of the next rather than
+    // overlapping it. Kicking all three off together directly cuts
+    // time-to-first-recommendation-card by however long the slower of the
+    // other two used to sit in front of it.
     (async () => {
       // Check if user needs onboarding. The modal renders as an overlay on
       // top of the page (see the JSX below), not in place of it — it used to
@@ -210,7 +218,8 @@ export default function RecommendationsPage() {
       } catch (error) {
         console.error("Failed to check onboarding status:", error)
       }
-
+    })()
+    ;(async () => {
       // Load existing recs and feedback in parallel
       setLoading(true)
       try {
@@ -229,7 +238,7 @@ export default function RecommendationsPage() {
         })
         setFeedbackMap(map)
         setRecs(existing.filter(r => !dismissedIds.has(r.game_id)))
-        
+
         // Auto-enrich HLTB data for recommendations without it
         enrichHltbForRecommendations(steamId, existing.filter(r => !dismissedIds.has(r.game_id)))
       } catch {
@@ -237,7 +246,8 @@ export default function RecommendationsPage() {
       } finally {
         setLoading(false)
       }
-
+    })()
+    ;(async () => {
       // Check enrichment status on mount and warn if games are unenriched
       try {
         const status = await getRefreshStatus()
