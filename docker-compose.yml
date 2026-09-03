@@ -7,7 +7,11 @@ x-backend-build: &backend-build
 
 x-backend-env: &backend-env
   DATABASE_URL: postgresql://nextgame:nextgame@postgres:5432/nextgame
+  # App cache + rate limiter + per-run counters — logical DB 0.
   REDIS_URL: redis://redis:6379/0
+  # Celery broker/result backend — separate logical DB (1), see
+  # config.py's celery_redis_url docstring.
+  CELERY_REDIS_URL: redis://redis:6379/1
   OLLAMA_BASE_URL: http://ollama:11434
   # Maps to Settings.cors_allow_origins. The name must match exactly: Settings
   # uses extra="ignore", so a misspelled var is dropped without any warning.
