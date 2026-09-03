@@ -185,13 +185,20 @@ describe("daysSince", () => {
 })
 
 describe("daysUntil", () => {
+  // +1 minute of buffer on top of the whole-days mark: daysUntil floors a
+  // delta computed from a FRESH Date.now() call inside the function, which
+  // is always some real (if tiny) elapsed ms after this snapshot — for a
+  // future date that subtracts from the remaining delta, so an exact N-day
+  // mark can floor down to N-1 depending on real test execution overhead.
+  // daysSince's own sibling tests don't need this (elapsed time there only
+  // adds to an already-past mark, which floor can't cross downward).
   it("computes whole days remaining for a naive UTC timestamp (no Z suffix)", () => {
-    const tenDaysFromNow = new Date(Date.now() + 10 * 86400000).toISOString().replace("Z", "")
+    const tenDaysFromNow = new Date(Date.now() + 10 * 86400000 + 60000).toISOString().replace("Z", "")
     expect(daysUntil(tenDaysFromNow)).toBe(10)
   })
 
   it("computes whole days remaining for an already-tz-qualified timestamp", () => {
-    const fiveDaysFromNow = new Date(Date.now() + 5 * 86400000).toISOString()
+    const fiveDaysFromNow = new Date(Date.now() + 5 * 86400000 + 60000).toISOString()
     expect(daysUntil(fiveDaysFromNow)).toBe(5)
   })
 
