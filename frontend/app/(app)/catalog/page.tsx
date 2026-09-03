@@ -1,10 +1,10 @@
 "use client"
 
 import { useEffect, useState, useMemo, useCallback, useRef } from "react"
+import dynamic from "next/dynamic"
 import { useWindowVirtualizer } from "@tanstack/react-virtual"
 import Image from "next/image"
 import { GameCard } from "@/components/GameCard"
-import { GameDetailModal } from "@/components/GameDetailModal"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
@@ -27,6 +27,15 @@ import {
 } from "@/lib/api"
 import { dedupeCatalogGames } from "@/lib/catalog"
 import type { UserGame, IgdbSearchResult } from "@/types"
+
+// 1195 lines, only ever needed after a click — code-split it out of this
+// page's bundle. Rendered conditionally below (only once hasOpenedModal is
+// true, set on first click, never reset), so this also defers the actual
+// chunk fetch, not just the split.
+const GameDetailModal = dynamic(
+  () => import("@/components/GameDetailModal").then((mod) => mod.GameDetailModal),
+  { ssr: false }
+)
 
 const ITEMS_PER_PAGE = 50
 
@@ -97,6 +106,12 @@ export default function CatalogPage() {
   const [debouncedSearch, setDebouncedSearch] = useState("")
   const [hasMore, setHasMore] = useState(true)
   const [selectedGame, setSelectedGame] = useState<UserGame | null>(null)
+  // One-way flag: GameDetailModal (a code-split, ~1195-line chunk) is only
+  // mounted once the user actually opens a game (a card click, or the "add
+  // a game" flow's own openGameInLibraryModal), deferring the chunk fetch
+  // — but never unmounted again afterward, so a later close still gets the
+  // Dialog's own exit handling exactly as before this change.
+  const [hasOpenedModal, setHasOpenedModal] = useState(false)
   const [loadTime, setLoadTime] = useState<number | null>(null)
   const [searchTime, setSearchTime] = useState<number | null>(null)
   // Real size of the master database. Never hardcode this: claiming games exist
@@ -392,6 +407,7 @@ export default function CatalogPage() {
       sources: [],
       game,
     })
+    setHasOpenedModal(true)
   }
 
   function closeAddGamePanel() {
@@ -473,6 +489,7 @@ export default function CatalogPage() {
   // over which specific card they belong to.
   const handleCardClick = useCallback(async (game: UserGame) => {
     setSelectedGame(game)
+    setHasOpenedModal(true)
     // Trigger HLTB enrichment if not already enriched
     if (steamId && !game.game.hltb_enriched_at) {
       setEnrichingGameId(game.game.id)
@@ -830,31 +847,33 @@ export default function CatalogPage() {
             )}
           </>
         )}
-      <GameDetailModal
-        userGame={selectedGame}
-        open={!!selectedGame}
-        onOpenChange={(open) => {
-          if (!open) {
-            setSelectedGame(null)
-            // Refetch catalog to get any newly enriched HLTB data
-            getCatalogGames({
-              search: debouncedSearch,
-              limit: games.length, // Refetch all currently loaded games
-              offset: 0
-            }).then((freshGames) => {
-              setGames(freshGames)
-            }).catch(() => {
-              // Silently fail
-            })
-          }
-        }}
-        onUpdate={(updated) => {
-          setGames(games.map(g =>
-            g.game.id === updated.game.id ? updated : g
-          ))
-          setSelectedGame(updated)
-        }}
-      />
+      {hasOpenedModal && (
+        <GameDetailModal
+          userGame={selectedGame}
+          open={!!selectedGame}
+          onOpenChange={(open) => {
+            if (!open) {
+              setSelectedGame(null)
+              // Refetch catalog to get any newly enriched HLTB data
+              getCatalogGames({
+                search: debouncedSearch,
+                limit: games.length, // Refetch all currently loaded games
+                offset: 0
+              }).then((freshGames) => {
+                setGames(freshGames)
+              }).catch(() => {
+                // Silently fail
+              })
+            }
+          }}
+          onUpdate={(updated) => {
+            setGames(games.map(g =>
+              g.game.id === updated.game.id ? updated : g
+            ))
+            setSelectedGame(updated)
+          }}
+        />
+      )}
     </>
   )
 }

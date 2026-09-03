@@ -1,13 +1,14 @@
 "use client"
 
 import { useState, useEffect, useRef, useMemo, useCallback } from "react"
+import dynamic from "next/dynamic"
 import Link from "next/link"
 import { Sparkles, RefreshCw, MessageSquare, AlertCircle, CheckCircle2, BookOpen, Compass, Hourglass, Rocket } from "lucide-react"
 import { RecommendationCard } from "@/components/RecommendationCard"
 import { SegmentedControl, segmentedPanelId, segmentedTabId, type SegmentedItem } from "@/components/ui/segmented-control"
 import { DiscoverCard } from "@/components/DiscoverCard"
 import { ContinuePlayingCard } from "@/components/ContinuePlayingCard"
-import { OnboardingModal, type OnboardingData } from "@/components/OnboardingModal"
+import type { OnboardingData } from "@/components/OnboardingModal"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Button } from "@/components/ui/button"
@@ -37,6 +38,15 @@ import { useSession } from "@/components/SessionProvider"
 import { SimpleMarkdown } from "@/components/SimpleMarkdown"
 
 type Banner = { type: "info" | "warn" | "success" | "error"; message: string }
+
+// 468 lines, only ever needed for a new user's onboarding check — code-split
+// it out of this page's bundle. Already conditionally mounted below
+// ({showOnboarding && ...}), so this also defers the actual chunk fetch,
+// not just the split.
+const OnboardingModal = dynamic(
+  () => import("@/components/OnboardingModal").then((mod) => mod.OnboardingModal),
+  { ssr: false }
+)
 
 const LANES_ID = "lanes"
 type Lane = "library" | "discover" | "new-releases" | "continuing"

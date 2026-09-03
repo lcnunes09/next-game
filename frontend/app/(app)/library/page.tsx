@@ -1,12 +1,12 @@
 "use client"
 
 import { useState, useEffect, useRef, useMemo, useCallback } from "react"
+import dynamic from "next/dynamic"
 import { useWindowVirtualizer } from "@tanstack/react-virtual"
 import { toast } from "sonner"
 import { RefreshCw, Loader2, AlertCircle, Gamepad2, RotateCcw } from "lucide-react"
 import { FilterBar, type FilterState } from "@/components/FilterBar"
 import { GameCard } from "@/components/GameCard"
-import { GameDetailModal } from "@/components/GameDetailModal"
 import { EmptyState } from "@/components/ui/empty-state"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { StatsOverview } from "@/components/StatsOverview"
@@ -19,6 +19,14 @@ import { loadVisibleStatuses } from "@/lib/statuses"
 import { availablePlatforms, platformsOf } from "@/lib/platforms"
 import { availableSubscriptionFilters, gameMatchesSubscriptionFilter, isSubscriptionFilterValue } from "@/lib/subscriptions"
 import { formatLocalDate } from "@/lib/utils"
+
+// 1195 lines, only ever needed after a click — code-split it out of this
+// page's bundle. Rendered conditionally below (only once modalOpen is
+// true), so this also defers the actual chunk fetch, not just the split.
+const GameDetailModal = dynamic(
+  () => import("@/components/GameDetailModal").then((mod) => mod.GameDetailModal),
+  { ssr: false }
+)
 
 const DEFAULT_FILTERS: FilterState = {
   search: "",
@@ -122,6 +130,11 @@ export default function LibraryPage() {
   const [recalculating, setRecalculating] = useState(false)
   const [selectedGame, setSelectedGame] = useState<UserGame | null>(null)
   const [modalOpen, setModalOpen] = useState(false)
+  // One-way flag: GameDetailModal (a code-split, ~1195-line chunk) is only
+  // mounted once the user actually opens a card, deferring the chunk fetch
+  // — but never unmounted again afterward, so a later close still gets the
+  // Dialog's own exit handling exactly as before this change.
+  const [hasOpenedModal, setHasOpenedModal] = useState(false)
   const [visibleStatuses, setVisibleStatuses] = useState<GameStatus[]>([])
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null)
   /** Shown when POST /sync fails or GET /sync-status reports a background sync error */
@@ -371,6 +384,7 @@ export default function LibraryPage() {
   const handleCardClick = useCallback((ug: UserGame) => {
     setSelectedGame(ug)
     setModalOpen(true)
+    setHasOpenedModal(true)
   }, [])
 
   const handleWishlistToggle = useCallback((gameId: number, isWishlisted: boolean, gameName: string) => {
@@ -582,12 +596,14 @@ export default function LibraryPage() {
             </div>
           </>
         )}
-      <GameDetailModal
-        userGame={selectedGame}
-        open={modalOpen}
-        onOpenChange={setModalOpen}
-        onUpdate={handleGameUpdate}
-      />
+      {hasOpenedModal && (
+        <GameDetailModal
+          userGame={selectedGame}
+          open={modalOpen}
+          onOpenChange={setModalOpen}
+          onUpdate={handleGameUpdate}
+        />
+      )}
     </>
   )
 }
