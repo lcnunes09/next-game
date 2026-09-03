@@ -59,6 +59,27 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    # maxmemory: a real ceiling instead of the image's default of 0
+    # (unbounded) — real usage is ~2-9MB, so 384mb is enormous headroom, not
+    # a tight budget; this exists purely to catch a future leak/bug (a key
+    # that should carry a TTL but doesn't) before it can consume the whole
+    # container.
+    #
+    # maxmemory-policy noeviction, deliberately NOT volatile-lru: every real
+    # cache/rate-limiter key in this app already carries a TTL (audited:
+    # rate_limiter.py, retrain_trigger.py, catalog/stats/recommendations
+    # caching, dataset.py/igdb_catalog.py progress tracking), but
+    # maxmemory-policy is server-wide, not per logical DB — it would also
+    # apply to Celery's DB (perf/redis-logical-db-split). Kombu's own queue/
+    # broker keys never carry a TTL (structurally immune to any volatile-*
+    # policy), and the only TTL'd Celery keys — task-result entries — are
+    # never read by any production code path here (every real call site is
+    # fire-and-forget `.delay(...)`), so volatile-lru would have been safe
+    # in practice too. noeviction is still the better choice: it gets the
+    # same real goal (bounded growth) with zero eviction risk in any
+    # direction — if the ceiling is ever actually hit, a write fails loudly
+    # (visible in logs) instead of anything being silently dropped.
+    command: redis-server --maxmemory 384mb --maxmemory-policy noeviction
     ports:
       - "6379:6379"
     volumes:
@@ -73,9 +94,9 @@ services:
     # rate-limiter store (services/redis_client.py) — an OOM-killed Redis
     # here would lose in-flight Celery tasks, a correctness bug, not just a
     # perf one, so this cap exists as a safety net far above anything Redis
-    # itself is expected to need, not a tight ceiling. Redis's own eviction
-    # policy (maxmemory-policy) is a separate, more careful decision — not
-    # made here.
+    # itself is expected to need, not a tight ceiling. It sits well above
+    # maxmemory (384mb) itself, leaving headroom for Redis's own process
+    # overhead beyond just the dataset.
     deploy:
       resources:
         limits:
