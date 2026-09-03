@@ -315,9 +315,17 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
     ):
         subscription_sources_by_game.setdefault(entry.game_id, []).append(entry.source)
 
+    # One query for the whole batch instead of one per row below. Placed
+    # here, after every db.commit() above (delivered-row logging, the
+    # Steam-tags lazy-load) rather than right after rec_game_ids is known —
+    # a commit expires every ORM object tied to this session, so fetching
+    # earlier would have each game silently refetch itself one row at a
+    # time the first time its attributes are read below anyway.
+    games_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(rec_game_ids)).all()}
+
     out = []
     for r in recs:
-        game = db.query(Game).filter(Game.id == r["game_id"]).first()
+        game = games_by_id.get(r["game_id"])
         r["subscription_sources"] = subscription_sources_by_game.get(r["game_id"]) or None
         r["delivered_id"] = delivered_id_by_game.get(r["game_id"])
 
@@ -411,9 +419,15 @@ def get_new_releases_recommendations(limit: int = 10, db: Session = Depends(get_
     ):
         subscription_sources_by_game.setdefault(entry.game_id, []).append(entry.source)
 
+    # One query for the whole batch instead of one per row below — placed
+    # after the delivered-row commit above, since a commit expires every
+    # ORM object tied to this session (see the matching comment in
+    # get_discover_recommendations).
+    games_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(rec_game_ids)).all()}
+
     out = []
     for r in recs:
-        game = db.query(Game).filter(Game.id == r["game_id"]).first()
+        game = games_by_id.get(r["game_id"])
         r["subscription_sources"] = subscription_sources_by_game.get(r["game_id"]) or None
         r["delivered_id"] = delivered_id_by_game.get(r["game_id"])
 
