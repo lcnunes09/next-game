@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import httpx
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, BackgroundTasks
@@ -620,24 +621,28 @@ async def _sync_library_bg(steam_id: str) -> None:
         ach_call_count = 0
         ach_fetched = 0
         ach_skipped = 0
-        for sg in games_for_achievements:
-            game = upsert_game(db, sg)
-            if ach_call_count > 0 and ach_call_count % 10 == 0:
-                await asyncio.sleep(0.15)
-            ach = await fetch_achievements(steam_id, sg["appid"])
-            ach_call_count += 1
-            if ach is not None:
-                ach_fetched += 1
-            else:
-                ach_skipped += 1
-            upsert_user_game(db, user, game, sg, ach)
+        # One client for every achievement call in this sync — a fresh
+        # AsyncClient per game paid a TCP/TLS handshake ~300 times; a shared
+        # client keeps the connection alive across the whole run.
+        async with httpx.AsyncClient(timeout=15) as steam_client:
+            for sg in games_for_achievements:
+                game = upsert_game(db, sg)
+                if ach_call_count > 0 and ach_call_count % 10 == 0:
+                    await asyncio.sleep(0.15)
+                ach = await fetch_achievements(steam_id, sg["appid"], client=steam_client)
+                ach_call_count += 1
+                if ach is not None:
+                    ach_fetched += 1
+                else:
+                    ach_skipped += 1
+                upsert_user_game(db, user, game, sg, ach)
 
-            # Commit every 50 games instead of once per game (upsert_game/
-            # upsert_user_game only flush now) — bounds how long any one
-            # transaction stays open during a sync that's mostly waiting on
-            # Steam's API, without going back to a per-game round trip.
-            if ach_call_count % 50 == 0:
-                db.commit()
+                # Commit every 50 games instead of once per game (upsert_game/
+                # upsert_user_game only flush now) — bounds how long any one
+                # transaction stays open during a sync that's mostly waiting on
+                # Steam's API, without going back to a per-game round trip.
+                if ach_call_count % 50 == 0:
+                    db.commit()
 
         account = sync_state.ensure_account(db, user, platforms.STEAM, steam_id)
         account.last_sync_at = datetime.now(timezone.utc)

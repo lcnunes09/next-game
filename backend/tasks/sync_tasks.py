@@ -7,6 +7,7 @@ Celery tasks for background processing:
 - Recommendation refresh
 """
 import asyncio
+import httpx
 import logging
 import time
 import logging
@@ -149,23 +150,33 @@ def sync_library_task(self, steam_id: str = None):
 
         ach_fetched = 0
         ach_skipped = 0
-        for i, sg in enumerate(games_for_achievements):
-            game = upsert_game(db, sg)
-            if i > 0 and i % 10 == 0:
-                time.sleep(0.15)
-            ach = run_async(fetch_achievements(target_steam_id, sg["appid"]))
-            if ach is not None:
-                ach_fetched += 1
-            else:
-                ach_skipped += 1
-            upsert_user_game(db, user, game, sg, ach)
+        # One client for every achievement call in this sync, same reasoning
+        # as the interactive sync path (api/library.py) — a fresh client per
+        # game paid a TCP/TLS handshake ~300 times. AsyncClient() itself is
+        # a plain constructor (no coroutine needed); only aclose() is async,
+        # so it's opened/closed manually here instead of `async with`, which
+        # would need this whole loop to be one coroutine.
+        steam_client = httpx.AsyncClient(timeout=15)
+        try:
+            for i, sg in enumerate(games_for_achievements):
+                game = upsert_game(db, sg)
+                if i > 0 and i % 10 == 0:
+                    time.sleep(0.15)
+                ach = run_async(fetch_achievements(target_steam_id, sg["appid"], client=steam_client))
+                if ach is not None:
+                    ach_fetched += 1
+                else:
+                    ach_skipped += 1
+                upsert_user_game(db, user, game, sg, ach)
 
-            # Commit every 50 games instead of once per game (upsert_game/
-            # upsert_user_game only flush now) — bounds how long any one
-            # transaction stays open during a sync that's mostly waiting on
-            # Steam's API, without going back to a per-game round trip.
-            if (i + 1) % 50 == 0:
-                db.commit()
+                # Commit every 50 games instead of once per game (upsert_game/
+                # upsert_user_game only flush now) — bounds how long any one
+                # transaction stays open during a sync that's mostly waiting on
+                # Steam's API, without going back to a per-game round trip.
+                if (i + 1) % 50 == 0:
+                    db.commit()
+        finally:
+            run_async(steam_client.aclose())
 
         account.last_sync_at = datetime.now(timezone.utc)
         account.sync_last_error = None

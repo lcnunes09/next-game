@@ -353,6 +353,50 @@ class TestFetchAchievements:
         assert abs(result["score"] - 66.67) < 0.1
 
     @respx.mock
+    async def test_uses_a_passed_in_client_instead_of_opening_its_own(self):
+        """The library sync opens one client for the whole run and passes it
+        to every call — confirm the response is actually served through
+        that client, not a fresh one respx would mock identically either
+        way (so this alone doesn't prove reuse; the next test does)."""
+        url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
+        respx.get(url).mock(return_value=httpx.Response(200, json={
+            "playerstats": {"success": True, "achievements": [{"achieved": 1, "apiname": "A"}]}
+        }))
+        async with httpx.AsyncClient(timeout=15) as shared_client:
+            result = await fetch_achievements(STEAM_ID, 570, client=shared_client)
+        assert result is not None
+        assert result["total"] == 1
+
+    @respx.mock
+    async def test_reuses_the_passed_in_client_across_calls_instead_of_opening_new_ones(self):
+        """Regression guard: a fresh httpx.AsyncClient() per achievement call
+        paid a TCP/TLS handshake ~300 times over one sync. When a client is
+        passed, no new AsyncClient should be constructed internally."""
+        url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
+        respx.get(url).mock(return_value=httpx.Response(200, json={
+            "playerstats": {"success": True, "achievements": [{"achieved": 1, "apiname": "A"}]}
+        }))
+        async with httpx.AsyncClient(timeout=15) as shared_client:
+            with patch("api.steam.httpx.AsyncClient", wraps=httpx.AsyncClient) as spy:
+                for appid in (570, 730, 400):
+                    result = await fetch_achievements(STEAM_ID, appid, client=shared_client)
+                    assert result is not None
+        spy.assert_not_called()
+
+    @respx.mock
+    async def test_omitting_the_client_still_opens_and_closes_its_own(self):
+        """Default (no client passed) behaviour is unchanged — a one-off
+        caller outside a sync loop still gets a client opened just for it."""
+        url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
+        respx.get(url).mock(return_value=httpx.Response(200, json={
+            "playerstats": {"success": True, "achievements": [{"achieved": 1, "apiname": "A"}]}
+        }))
+        with patch("api.steam.httpx.AsyncClient", wraps=httpx.AsyncClient) as spy:
+            result = await fetch_achievements(STEAM_ID, 570)
+        assert result is not None
+        spy.assert_called_once()
+
+    @respx.mock
     async def test_parses_when_success_field_omitted_but_achievements_present(self):
         """Steam sometimes omits success when achievements[] is returned."""
         url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
