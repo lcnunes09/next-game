@@ -200,6 +200,23 @@ class TestUpdateUserGame:
         assert response.status_code == 200
         mock_invalidate.assert_called_once_with(user.id)
 
+    async def test_status_change_invalidates_the_discover_cache(self, client: AsyncClient, db):
+        """Same reasoning as the stats-cache test above — Discover/New
+        Releases are now cache-backed too (see specs/enhanced-recommendations.md
+        Phase 8), and their own candidate filtering can change on a status/
+        hidden/favorite edit here."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=570)
+        make_user_game(db, user, game, status="backlog")
+
+        with patch("api.recommendations.invalidate_discover_batches") as mock_invalidate:
+            response = await client.patch(
+                f"/api/library/game/{game.id}",
+                json={"status": "paused"},
+            )
+        assert response.status_code == 200
+        mock_invalidate.assert_called_once_with(user.id)
+
     async def test_status_updated_at_is_set_on_manual_status_change(self, client: AsyncClient, db):
         from models import UserGame
 
@@ -1183,6 +1200,29 @@ class TestSyncLibraryBackground:
             patch("api.stats._invalidate"),
         ):
             await _sync_library_bg(STEAM_ID)
+
+    async def test_bg_sync_invalidates_the_discover_cache(self, db):
+        """A sync can add/remove owned games, which changes Discover/New
+        Releases' owned-edition exclusion — without this, a newly-synced
+        game could keep showing up in Discover for up to 30 minutes."""
+        from unittest.mock import AsyncMock, patch
+        from api.library import _sync_library_bg
+
+        profile = {"personaname": "Gamer", "avatarfull": "", "profileurl": ""}
+        games_raw = [{"appid": 570, "name": "Dota 2", "playtime_forever": 120}]
+        achievements = {"total": 5, "unlocked": 3, "score": 60.0}
+
+        with (
+            patch("api.steam.fetch_player_summary", new=AsyncMock(return_value=profile)),
+            patch("api.steam.fetch_owned_games", new=AsyncMock(return_value=games_raw)),
+            patch("api.steam.fetch_achievements", new=AsyncMock(return_value=achievements)),
+            patch("api.library._enrich_batch", new=AsyncMock()),
+            patch("api.stats._invalidate"),
+            patch("api.recommendations.invalidate_discover_batches") as mock_invalidate,
+        ):
+            await _sync_library_bg(STEAM_ID)
+
+        mock_invalidate.assert_called_once()
 
     async def test_bg_sync_commits_in_batches_not_once_per_game(self, db):
         """Regression guard: upsert_game/upsert_user_game used to each

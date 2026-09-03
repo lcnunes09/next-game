@@ -160,10 +160,13 @@ def update_user_game(
 
     # The Continue Playing lane serves a cached batch; a status/favorite/
     # rating change here can change what belongs in it (a game just marked
-    # "played" must not come back from the cache on the next visit).
-    from api.recommendations import invalidate_continue_playing_batch
+    # "played" must not come back from the cache on the next visit). Discover
+    # and New Releases are cached the same way — hidden/status changes affect
+    # their own candidate filtering too.
+    from api.recommendations import invalidate_continue_playing_batch, invalidate_discover_batches
 
     invalidate_continue_playing_batch(user.id)
+    invalidate_discover_batches(user.id)
 
     # A status/rating/hidden/favorite edit here can shift the stats the
     # header shows (status breakdown, achievement counts, etc.) — without
@@ -660,6 +663,12 @@ async def _sync_library_bg(steam_id: str) -> None:
         # Bust the stats cache so the next page load reflects fresh data
         from api.stats import _invalidate
         _invalidate(user.id)
+
+        # A sync can add/remove owned games, which changes Discover/New
+        # Releases' owned-edition exclusion — without this, a newly-synced
+        # game could keep showing up in Discover for up to 30 minutes.
+        from api.recommendations import invalidate_discover_batches
+        invalidate_discover_batches(user.id)
 
         try:
             await _enrich_batch(db)

@@ -128,6 +128,15 @@ def update_profile(payload: UserProfileUpdate, db: Session = Depends(get_db), st
     profile.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(profile)
+
+    # Questionnaire answers feed quality_prior_score's questionnaire-match
+    # term; taste_description feeds the semantic-similarity taste embedding.
+    # Both change Discover/New-Releases scoring — don't leave the cache
+    # serving pre-update results for up to 30 more minutes.
+    if payload.questionnaire_responses is not None or payload.taste_description is not None:
+        from api.recommendations import invalidate_discover_batches
+        invalidate_discover_batches(user.id)
+
     return profile
 
 
@@ -158,7 +167,11 @@ def submit_questionnaire(responses: dict, db: Session = Depends(get_db), steam_i
     # Store responses as JSON string
     profile.questionnaire_responses = json.dumps(responses)
     profile.questionnaire_completed_at = datetime.now(timezone.utc)
-    
+
     db.commit()
     db.refresh(profile)
+
+    from api.recommendations import invalidate_discover_batches
+    invalidate_discover_batches(user.id)
+
     return profile

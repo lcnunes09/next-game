@@ -515,6 +515,179 @@ class TestNewReleasesRecommendations:
 
 
 @pytest.mark.asyncio
+class TestDiscoverAndNewReleasesCaching:
+    """Discover/New-Releases run the full hybrid pipeline uncached on every
+    GET (~10-11s live) — same Redis-backed per-user cache pattern already
+    shipped for Continue Playing (see TestContinuePlaying's own caching
+    tests). See specs/enhanced-recommendations.md Phase 8."""
+
+    def _fake_redis(self):
+        import fakeredis
+
+        return fakeredis.FakeRedis(decode_responses=True)
+
+    def _seed_discoverable_game(self, db):
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        catalog = make_game(db, steam_appid=None, igdb_id=100, name="Cacheable Game", genres=["Action"])
+        candidate = {
+            "game_id": catalog.id, "steam_appid": None, "name": catalog.name, "header_image": None,
+            "score": 0.85, "als_score": 0.0, "content_score": 0.85,
+        }
+        return user, catalog, candidate
+
+    async def test_discover_second_call_with_same_limit_is_served_from_cache(self, client: AsyncClient, db):
+        user, catalog, candidate = self._seed_discoverable_game(db)
+
+        with (
+            patch("api.recommendations._discover_redis", return_value=self._fake_redis()),
+            patch("recommender.hybrid.generate_discover_recommendations", return_value=[dict(candidate)]) as mock_gen,
+        ):
+            first = (await client.get(f"/api/recommendations/discover?limit=10")).json()
+            second = (await client.get(f"/api/recommendations/discover?limit=10")).json()
+
+        assert second == first
+        mock_gen.assert_called_once()
+
+    async def test_discover_a_different_limit_is_a_cache_miss(self, client: AsyncClient, db):
+        _, _, candidate = self._seed_discoverable_game(db)
+
+        with (
+            patch("api.recommendations._discover_redis", return_value=self._fake_redis()),
+            patch("recommender.hybrid.generate_discover_recommendations", return_value=[dict(candidate)]) as mock_gen,
+        ):
+            await client.get(f"/api/recommendations/discover?limit=10")
+            await client.get(f"/api/recommendations/discover?limit=20")
+
+        assert mock_gen.call_count == 2
+
+    async def test_discover_a_redis_read_error_falls_through_to_a_live_response(self, client: AsyncClient, db):
+        _, _, candidate = self._seed_discoverable_game(db)
+
+        fake = self._fake_redis()
+        with (
+            patch.object(fake, "get", side_effect=Exception("boom")),
+            patch("api.recommendations._discover_redis", return_value=fake),
+            patch("recommender.hybrid.generate_discover_recommendations", return_value=[dict(candidate)]),
+        ):
+            response = await client.get(f"/api/recommendations/discover?limit=10")
+
+        assert response.status_code == 200
+        assert response.json()[0]["game_id"] == candidate["game_id"]
+
+    async def test_discover_a_redis_write_error_still_returns_a_live_response(self, client: AsyncClient, db):
+        _, _, candidate = self._seed_discoverable_game(db)
+
+        fake = self._fake_redis()
+        with (
+            patch.object(fake, "setex", side_effect=Exception("boom")),
+            patch("api.recommendations._discover_redis", return_value=fake),
+            patch("recommender.hybrid.generate_discover_recommendations", return_value=[dict(candidate)]),
+        ):
+            response = await client.get(f"/api/recommendations/discover?limit=10")
+
+        assert response.status_code == 200
+        assert response.json()[0]["game_id"] == candidate["game_id"]
+
+    async def test_new_releases_second_call_with_same_limit_is_served_from_cache(self, client: AsyncClient, db):
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        new_game = make_game(db, steam_appid=None, igdb_id=100, name="Fresh Release", genres=["Action"])
+        candidate = {
+            "game_id": new_game.id, "steam_appid": None, "name": new_game.name, "header_image": None,
+            "score": 0.7, "als_score": 0.0, "content_score": 0.7,
+        }
+
+        with (
+            patch("api.recommendations._new_releases_redis", return_value=self._fake_redis()),
+            patch("recommender.hybrid.generate_new_releases_recommendations", return_value=[dict(candidate)]) as mock_gen,
+        ):
+            first = (await client.get(f"/api/recommendations/new-releases?limit=10")).json()
+            second = (await client.get(f"/api/recommendations/new-releases?limit=10")).json()
+
+        assert second == first
+        mock_gen.assert_called_once()
+
+    async def test_discover_and_new_releases_caches_are_independent(self, client: AsyncClient, db):
+        """Same user, same limit — a warm Discover cache must not serve a
+        Discover response out of the New Releases endpoint or vice versa."""
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        discover_game = make_game(db, steam_appid=None, igdb_id=100, name="Discover Pick", genres=["Action"])
+        new_game = make_game(db, steam_appid=None, igdb_id=101, name="New Release Pick", genres=["Action"])
+
+        with (
+            patch("api.recommendations._discover_redis", return_value=self._fake_redis()),
+            patch("api.recommendations._new_releases_redis", return_value=self._fake_redis()),
+            patch("recommender.hybrid.generate_discover_recommendations", return_value=[
+                {"game_id": discover_game.id, "steam_appid": None, "name": discover_game.name,
+                 "header_image": None, "score": 0.85, "als_score": 0.0, "content_score": 0.85},
+            ]),
+            patch("recommender.hybrid.generate_new_releases_recommendations", return_value=[
+                {"game_id": new_game.id, "steam_appid": None, "name": new_game.name,
+                 "header_image": None, "score": 0.7, "als_score": 0.0, "content_score": 0.7},
+            ]),
+        ):
+            discover_resp = (await client.get(f"/api/recommendations/discover?limit=10")).json()
+            new_releases_resp = (await client.get(f"/api/recommendations/new-releases?limit=10")).json()
+
+        assert discover_resp[0]["game_id"] == discover_game.id
+        assert new_releases_resp[0]["game_id"] == new_game.id
+
+    async def test_dislike_feedback_invalidates_the_discover_cache(self, client: AsyncClient, db):
+        user, catalog, candidate = self._seed_discoverable_game(db)
+        fake = self._fake_redis()
+
+        with (
+            patch("api.recommendations._discover_redis", return_value=fake),
+            patch("recommender.hybrid.generate_discover_recommendations", return_value=[dict(candidate)]) as mock_gen,
+        ):
+            await client.get(f"/api/recommendations/discover?limit=10")
+            feedback_resp = await client.post(
+                "/api/recommendations/feedback",
+                json={"game_id": catalog.id, "feedback_type": "dislike"},
+            )
+            assert feedback_resp.status_code in (200, 201)
+            await client.get(f"/api/recommendations/discover?limit=10")
+
+        assert mock_gen.call_count == 2
+
+    async def test_status_patch_invalidates_the_discover_cache(self, client: AsyncClient, db):
+        user, catalog, candidate = self._seed_discoverable_game(db)
+        make_user_game(db, user, catalog, status="backlog")
+        fake = self._fake_redis()
+
+        with (
+            patch("api.recommendations._discover_redis", return_value=fake),
+            patch("recommender.hybrid.generate_discover_recommendations", return_value=[dict(candidate)]) as mock_gen,
+        ):
+            await client.get(f"/api/recommendations/discover?limit=10")
+            patched = await client.patch(f"/api/library/game/{catalog.id}", json={"hidden": True})
+            assert patched.status_code == 200
+            await client.get(f"/api/recommendations/discover?limit=10")
+
+        assert mock_gen.call_count == 2
+
+    async def test_profile_update_invalidates_the_discover_cache(self, client: AsyncClient, db):
+        _, _, candidate = self._seed_discoverable_game(db)
+        fake = self._fake_redis()
+
+        with (
+            patch("api.recommendations._discover_redis", return_value=fake),
+            patch("recommender.hybrid.generate_discover_recommendations", return_value=[dict(candidate)]) as mock_gen,
+        ):
+            await client.get(f"/api/recommendations/discover?limit=10")
+            profile_resp = await client.patch("/api/profile", json={"taste_description": "cozy farming sims"})
+            assert profile_resp.status_code == 200
+            await client.get(f"/api/recommendations/discover?limit=10")
+
+        assert mock_gen.call_count == 2
+
+
+@pytest.mark.asyncio
 class TestWishlist:
     async def test_wishlist_empty_by_default(self, client: AsyncClient, db):
         make_user(db)

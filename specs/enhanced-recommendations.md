@@ -1,8 +1,8 @@
 # Spec: Enhanced Game Recommendation System
 
-> **Status**: `in-progress` — Phases 0A–3 and **Phase 4 (backend + API + cards)** shipped; Phase 5–6 open; **Phase 7 (grounded continue-playing nudges) in progress**.
+> **Status**: `in-progress` — Phases 0A–3 and **Phase 4 (backend + API + cards)** shipped; Phase 5–6 open; **Phase 7 (grounded continue-playing nudges) in progress**; **Phase 8 (discover/new-releases response caching) planned**.
 > **Area**: `full-stack`
-> **Last updated**: 2026-09-02
+> **Last updated**: 2026-09-03
 
 ---
 
@@ -293,6 +293,30 @@ Three PRs, in order:
 
 ---
 
+### Phase 8 — Discover/New-Releases Response Caching
+
+**Status**: `planned` (2026-09-03)
+
+**Goal**: Part of a broader app-wide performance pass (backend N+1s, frontend rendering, infra). `get_discover_recommendations`/`get_new_releases_recommendations` are the single most expensive request path in the app — the full hybrid pipeline (candidate query, TF-IDF, a ≤300-candidate scoring loop with per-candidate embedding/quality/learned-ranker inference, MMR rerank, diversity badges) runs synchronously and **uncached on every single GET** (confirmed live: ~10-11s per call against the real dev account). Every sibling recommendation surface already caches: `get_continue_playing` (Redis, 24h TTL, `?refresh=1` bypass, `invalidate_continue_playing_batch` on the library status PATCH — Phase 7 Round 3a, above) and `/api/stats` (`api/stats.py`, same `safe_redis_from_url` pattern). Discover/New-Releases are the two recommendation endpoints that never got this treatment.
+
+This does not weaken `recommender-engine-enhancements.md`'s "no silent long waits" must-have (§2, heavy ranking work must show loading feedback during refresh/recompute): a cache miss still runs the full pipeline behind the frontend's existing loading state, exactly as today; a cache hit just makes the common case fast instead of adding a new wait anywhere.
+
+**Changes**:
+- `backend/api/recommendations.py` — new `_discover_redis()`/`_new_releases_redis()` helpers, structurally identical to `_continue_playing_redis()` (`safe_redis_from_url(get_settings().redis_url, decode_responses=True)`, `except Exception: return None`). Cache keys `f"discover:v1:{user.id}:{limit}"` / `f"new_releases:v1:{user.id}:{limit}"` (versioned prefix, matching `_CONTINUE_PLAYING_CACHE_PREFIX`'s own `:v1:` convention). TTL 30 minutes (`_DISCOVER_CACHE_TTL`/`_NEW_RELEASES_CACHE_TTL` = `30 * 60`) — shorter than continue-playing's 24h since the candidate pool itself (not just per-user state) can move via the hourly `embed_game_metadata_task`/catalog ingest tasks, longer than stats' 5 min since neither lane needs near-real-time freshness. Both endpoints read-through on a hit (return the cached, already-serialized `DiscoverItemRead` list — no delivered-row logging, no strength/subscription computation) and, on a miss, run the existing pipeline unchanged and write the result before returning — the same shape `get_continue_playing` already established, no new caching primitive.
+- New `invalidate_discover_batches(user_id)` (mirrors `invalidate_continue_playing_batch`, `rc.scan_iter(match=f"discover:v1:{user_id}:*")` + `rc.delete(*keys)`, wrapped in the same `try/except: pass`) — one function invalidating both the discover and new-releases prefixes for a user (a status/favorite/hidden change or a profile update affects candidate filtering for both lanes identically, so one call site, not two). Wired into:
+  - `backend/api/library.py` — the game-status/hidden/favorite PATCH (~line 163, the same call site `invalidate_continue_playing_batch` already hooks into for Round 3a).
+  - `backend/api/library.py` — `_sync_library_bg`'s full-sync completion, alongside the existing stats-cache `_invalidate` call there, since a sync can change owned-game exclusions the candidate pool depends on. Its Celery duplicate (`tasks/sync_tasks.py`'s `sync_library_task`, the scheduled/nightly path) does not invalidate the stats cache either today — a pre-existing gap, not fixed in this PR, so this stays consistent with that existing precedent rather than fixing it only for the new cache.
+  - `backend/api/recommendations.py` — the dismiss/interested feedback endpoints (existing `RecommendationFeedback` write sites), since a dislike/dismiss must be reflected in the very next Discover fetch, not up to 30 minutes later.
+  - `backend/api/profile.py` — questionnaire and taste-description update endpoints, since both feed `quality_prior_score`'s questionnaire-match term and the taste embedding used for semantic similarity.
+- Both endpoints' docstrings ("Live only — not persisted") get a short addendum noting the response is now cache-backed per-user for up to 30 minutes, not persisted as a `Recommendation` row — the "not persisted" claim about DB storage stays true, only the "always freshly computed" implication changes.
+- Falls through to live compute on any Redis error (connection failure, serialization issue) — same defensive `try/except: pass` discipline as every existing cached endpoint in this codebase; a cache-layer failure must never break the endpoint itself.
+
+**Test plan**: `tests/integration/api/test_recommendations.py` — a second call with the same `limit` returns the cached payload without re-invoking `generate_discover_recommendations`/`generate_new_releases_recommendations` (mock + call-count assertion, same pattern as the existing query-count regression tests); a differing `limit` misses the cache; each invalidation trigger (status PATCH, sync completion, dismiss/interested feedback, profile update) actually clears the next call's cache hit; a Redis error during read or write falls through to a normal live response rather than a 500. Live-verified against the real dev account: cold (cache-miss) vs. warm (cache-hit) latency captured in the PR description; every invalidation trigger exercised for real, confirming the *next* Discover/New-Releases request reflects the change rather than serving stale cache.
+
+**Migration**: No.
+
+---
+
 ## 5. Open questions
 
 - [x] Should questionnaire be raw JSON or normalized columns? **Answered**: Raw JSON for MVP
@@ -315,3 +339,4 @@ Three PRs, in order:
 | 2026-09-01 | Phase 7 added: grounded continue-playing nudges (real per-achievement/trophy detail, IGDB DLC detection, comparison-strength gating, prompt regrounding) — status header and Last updated bumped; this session's own preceding 5-6 phases of shipped recommender work were never retroactively backfilled into this spec, a known gap, out of scope for this entry. | Claude |
 | 2026-09-02 | Phase 7 extended with a "Round 2" entry: the shipped grounding fixed the non-sequitur but nudges still didn't argue why the game itself was worth returning to (user feedback on 5 real post-fix nudges) — new quality/review/taste-fit/story material threaded into `generate_continue_playing_nudge`, the "closest match" rule loosened from anchor-only to a real (still hours-free) reason. | Claude |
 | 2026-09-02 | Phase 7 "Round 3" added (three PRs): the lane returned the same games every visit (deterministic TF-IDF sort, saturated staleness, no delivery logging) and ranked barely-started games above genuinely in-progress ones; the nudge was still progress-led and unreasoned. (a) investment-led ranking + per-lane rotation via a new `RecommendationDelivered.context` column (migration `0058`) + MMR + reserved barely-started slots; (b) deterministic reasons layer feeding the LLM; (c) card chips + view tracking. | Claude |
+| 2026-09-03 | Phase 8 added: Discover/New-Releases response caching, part of an app-wide performance pass. Mirrors the already-shipped `get_continue_playing` Redis-cache pattern (Phase 7 Round 3a) — 30-minute per-user TTL, invalidated on status/hidden/favorite changes, sync completion, dismiss/interested feedback, and profile updates. Confirmed live: ~10-11s per uncached call today, the single most expensive request path in the app. | Claude |
