@@ -468,10 +468,11 @@ IMAGE_VALIDATION_CONCURRENCY = 8  # concurrent image fetches within one run — 
 async def validate_pending_artwork(db, batch_size: int = IMAGE_VALIDATION_BATCH) -> dict:
     """
     Pixel-check the next batch of unvalidated igdb_artwork_url values,
-    nulling out any that turn out to be corrupted/blank (see
+    nulling out any that turn out to be corrupted or badly composed (see
     services/image_validation.py — confirmed live: IGDB's own artworks
     field can hold a genuine, valid, 200-OK image that's nonetheless
-    entirely solid black).
+    entirely solid black, or real content crammed into a small corner of
+    an otherwise-blank frame).
 
     Converges over the catalog like every sibling hourly enrichment task —
     igdb_artwork_validated_at means an already-checked URL is never
@@ -481,7 +482,7 @@ async def validate_pending_artwork(db, batch_size: int = IMAGE_VALIDATION_BATCH)
     from datetime import datetime, timezone
 
     from models import Game
-    from services.image_validation import is_likely_blank_image
+    from services.image_validation import is_likely_unusable_artwork
 
     games = (
         db.query(Game)
@@ -496,16 +497,16 @@ async def validate_pending_artwork(db, batch_size: int = IMAGE_VALIDATION_BATCH)
 
     async def _check(game):
         async with semaphore:
-            return game, await is_likely_blank_image(game.igdb_artwork_url)
+            return game, await is_likely_unusable_artwork(game.igdb_artwork_url)
 
     results = await asyncio.gather(*[_check(g) for g in games])
 
     now = datetime.now(timezone.utc)
     blanked = 0
-    for game, is_blank in results:
-        if is_blank:
+    for game, is_unusable in results:
+        if is_unusable:
             logger.info(
-                "Blanked corrupted igdb_artwork_url for game_id=%s name=%r url=%r",
+                "Blanked unusable igdb_artwork_url for game_id=%s name=%r url=%r",
                 game.id, game.name, game.igdb_artwork_url,
             )
             game.igdb_artwork_url = None
