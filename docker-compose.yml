@@ -99,6 +99,10 @@ services:
 
   celery:
     build: *backend-build
+    # Consumes the default "celery" queue only — everything except the four
+    # interactive tasks tasks/celery_app.py routes onto "sync" below (a
+    # scheduled catalog ingest or weekly retrain can occupy both slots here
+    # without making a user's "Sync Steam" click wait behind it).
     command: celery -A tasks.celery_app worker --loglevel=info --concurrency=2 --max-tasks-per-child=50
     restart: unless-stopped
     environment:
@@ -114,6 +118,30 @@ services:
         limits:
           cpus: '1.0'
           memory: 1G
+    depends_on: *backend-depends
+
+  # Dedicated worker for user-triggered, latency-sensitive tasks (library
+  # sync, recommendation refresh) — see tasks/celery_app.py's task_routes.
+  # A real reserved slot, not just a hope that the batch queue (above) is
+  # free: one small worker is enough, since this queue's own tasks are
+  # single-account operations, not catalog-wide batch work.
+  celery-sync:
+    build: *backend-build
+    command: celery -A tasks.celery_app worker -Q sync --loglevel=info --concurrency=1 --max-tasks-per-child=50
+    restart: unless-stopped
+    environment:
+      <<: *backend-env
+      CELERYD_PREFETCH_MULTIPLIER: 1
+    env_file:
+      - .env
+    volumes:
+      - ./backend:/app
+      - model_data:/app/model_artifacts
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
     depends_on: *backend-depends
 
   celery-beat:

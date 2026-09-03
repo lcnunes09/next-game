@@ -22,6 +22,45 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
 )
 
+# Everything else lands on the default "celery" queue, consumed by the
+# existing `celery` worker service (docker-compose.yml, --concurrency=2) —
+# unchanged. These are latency-sensitive, single-account operations that
+# would otherwise share a queue with a long-running scheduled batch job
+# (catalog ingest, weekly retrain) that can occupy every worker slot for
+# minutes at a time. Routed onto a "sync" queue instead, consumed by its
+# own small dedicated `celery-sync` worker service — a genuinely reserved
+# slot, not just a hope that the batch queue happens to be free.
+#
+# Confirmed live which of these are actually reachable via Celery today:
+# - sync_xbox_library_task / sync_psn_library_task: real interactive
+#   dispatch — api/platforms.py's link/sync endpoint calls
+#   `_sync_task_for(platform).delay(user.id)` directly, so an Xbox/PSN
+#   "sync" click genuinely queues behind whatever this worker is doing.
+#   This is the case the queue split exists for.
+# - sync_library_task: the interactive "Sync Steam" click (api/library.py's
+#   POST /sync) does NOT go through Celery at all — it runs inline via
+#   FastAPI's own BackgroundTasks (_sync_library_bg), so this routing entry
+#   only affects sync-library-daily's once-a-day scheduled run (below).
+#   Still worth isolating on its own terms — a scheduled full-library sync
+#   shouldn't have to wait behind an unrelated catalog-wide batch job
+#   either — just not the "protects a click" case the plan assumed.
+# - refresh_recommendations_task: defined but not currently dispatched
+#   anywhere (the "Refresh recommendations" endpoint also uses
+#   BackgroundTasks, not this task) — routed here for when/if that changes;
+#   costs nothing to include now.
+# ingest_master_database_task and recheck_unmatched_task are also
+# user-triggered but are themselves long-running batch operations (minutes,
+# not seconds) — putting them on the fast queue would block a real sync
+# behind them just as surely as a scheduled job would, so they stay on the
+# default queue.
+CELERY_SYNC_QUEUE = "sync"
+celery_app.conf.task_routes = {
+    "tasks.sync_tasks.sync_library_task": {"queue": CELERY_SYNC_QUEUE},
+    "tasks.sync_tasks.sync_xbox_library_task": {"queue": CELERY_SYNC_QUEUE},
+    "tasks.sync_tasks.sync_psn_library_task": {"queue": CELERY_SYNC_QUEUE},
+    "tasks.sync_tasks.refresh_recommendations_task": {"queue": CELERY_SYNC_QUEUE},
+}
+
 # Scheduled tasks
 celery_app.conf.beat_schedule = {
     "sync-library-daily": {
