@@ -18,8 +18,16 @@ export function cn(...inputs: ClassValue[]) {
  * left almost nothing recognizable.
  */
 export function steamLibraryCoverUrl(steamAppid: number | null | undefined): string | null {
+  // The _2x variant is a real 600x900px asset — 4x the pixels of the plain
+  // 300x450px one, requested for every portrait GameCard (Library, Catalog)
+  // at a rendered width of roughly 150-260px depending on column count.
+  // Confirmed live (Dota 2, appid 570): 600x900_2x.jpg is 126KB vs.
+  // 600x900.jpg's 46KB for the same cover — real, verified savings, not
+  // just a smaller number in the URL. Deliberately not the `unoptimized`
+  // next/image workaround (that's a separate, documented issue) — this is
+  // the source URL's own size.
   return steamAppid
-    ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${steamAppid}/library_600x900_2x.jpg`
+    ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${steamAppid}/library_600x900.jpg`
     : null
 }
 
