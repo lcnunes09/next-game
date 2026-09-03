@@ -942,20 +942,33 @@ def _hybrid_score(
     )
 
 
-def _candidate_embedding_for(game: Game):
+def _candidate_embedding_for(game: Game, embedding_cache: Optional[dict] = None):
     """A game's metadata embedding — the stored one if enriched (the
     embed-game-metadata-hourly task backfills these), else computed on the
-    fly and not saved, to avoid transaction issues during generation."""
+    fly and not saved, to avoid transaction issues during generation.
+
+    embedding_cache: an optional per-request dict[game_id, embedding|None].
+    The scoring loop and diversity-badge assignment both call this for the
+    same candidate within one request — passing a shared dict avoids
+    recomputing (or re-fetching the stored vector for) the same game twice.
+    Defaults to None, preserving today's uncached behavior for callers that
+    don't opt in."""
+    if embedding_cache is not None and game.id in embedding_cache:
+        return embedding_cache[game.id]
     candidate_embedding = get_game_embedding(game)
     if candidate_embedding is None:
         candidate_embedding = embed_game_metadata(game)
+    if embedding_cache is not None:
+        embedding_cache[game.id] = candidate_embedding
     return candidate_embedding
 
 
-def _diversity_badge_for(game: Game, user_taste_embedding, user_profile_dict: dict):
+def _diversity_badge_for(
+    game: Game, user_taste_embedding, user_profile_dict: dict, embedding_cache: Optional[dict] = None
+):
     """Multi-factor diversity badge for one candidate. Returns (badge, score)."""
     return calculate_diversity_badge_multifactor(
-        candidate_embedding=_candidate_embedding_for(game),
+        candidate_embedding=_candidate_embedding_for(game, embedding_cache),
         user_taste_embedding=user_taste_embedding,
         candidate_genres=game.genres or [],
         candidate_themes=game.themes or [],
@@ -967,7 +980,9 @@ def _diversity_badge_for(game: Game, user_taste_embedding, user_profile_dict: di
     )
 
 
-def _semantic_similarity_for(game: Game, user_taste_embedding) -> Optional[float]:
+def _semantic_similarity_for(
+    game: Game, user_taste_embedding, embedding_cache: Optional[dict] = None
+) -> Optional[float]:
     """Cosine similarity between a candidate's metadata embedding and the
     user's taste embedding, or None when either is unavailable (a brand-new
     user with no taste embedding yet, or a candidate with too little
@@ -975,7 +990,7 @@ def _semantic_similarity_for(game: Game, user_taste_embedding) -> Optional[float
     "Insufficient data" case)."""
     if user_taste_embedding is None:
         return None
-    candidate_embedding = _candidate_embedding_for(game)
+    candidate_embedding = _candidate_embedding_for(game, embedding_cache)
     if candidate_embedding is None:
         return None
     return cosine_similarity_vectors(candidate_embedding, user_taste_embedding)
@@ -1463,11 +1478,15 @@ def _generate_ranked_recommendations(
 
     repeat_penalties = _repeat_delivery_penalties(user.id, db)
 
+    # Shared across this request's scoring loop and diversity-badge
+    # assignment below — both call _candidate_embedding_for per candidate.
+    embedding_cache: dict = {}
+
     scored = []
     for game in candidate_games:
         content_score = content_scores.get(game.id, 0.0)
         content_score = blend_semantic_similarity(
-            content_score, _semantic_similarity_for(game, user_taste_embedding)
+            content_score, _semantic_similarity_for(game, user_taste_embedding, embedding_cache)
         )
         # One strongly-loved seed should be able to outweigh a diluted
         # centroid match — see _best_matching_seed_content_scores' own
@@ -1551,7 +1570,7 @@ def _generate_ranked_recommendations(
     for idx, item in enumerate(reranked):
         game = games_by_id[item["game_id"]]
         diversity_badge, diversity_score = _diversity_badge_for(
-            game, user_taste_embedding, user_profile_dict
+            game, user_taste_embedding, user_profile_dict, embedding_cache
         )
 
         if idx == 0:
@@ -1933,11 +1952,14 @@ def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) 
 
     user_taste_embedding = user_profile_dict.get("taste_embedding")
 
+    # Shared across this loop's two _candidate_embedding_for call sites below.
+    embedding_cache: dict = {}
+
     results: list[dict] = []
     for game in candidate_games:
         content_score = content_scores.get(game.id, 0.0)
         content_score = blend_semantic_similarity(
-            content_score, _semantic_similarity_for(game, user_taste_embedding)
+            content_score, _semantic_similarity_for(game, user_taste_embedding, embedding_cache)
         )
         content_score = max(content_score, best_seed_scores.get(game.id, 0.0))
         learned_score = learned_scores.get(game.id, content_score)
@@ -1946,7 +1968,7 @@ def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) 
         # be `or 0.5` — a real popularity_score=0.0 must not fall back.
         novelty_score = 1.0 - (game.popularity_score if game.popularity_score is not None else 0.5)
         diversity_badge, diversity_score = _diversity_badge_for(
-            game, user_taste_embedding, user_profile_dict
+            game, user_taste_embedding, user_profile_dict, embedding_cache
         )
         results.append(_result_row(
             game,

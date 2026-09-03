@@ -66,6 +66,9 @@ from recommender.hybrid import (
     _top_similar_seed_and_strength,
     _owned_game_names,
     _is_edition_of_an_owned_game,
+    _candidate_embedding_for,
+    _diversity_badge_for,
+    _semantic_similarity_for,
 )
 from models import RankerEvalRun
 
@@ -1078,6 +1081,86 @@ class TestGenerateRecommendations:
 
         result_ids = [r["game_id"] for r in results]
         assert result_ids.index(fresh.id) < result_ids.index(stale.id)
+
+
+class TestCandidateEmbeddingMemoization:
+    """_candidate_embedding_for is called independently from the scoring
+    loop and diversity-badge assignment for the same candidate within one
+    request (see _generate_ranked_recommendations / score_wishlist_
+    discover_games) — an optional per-request cache dict avoids
+    recomputing the same game's embedding twice."""
+
+    def test_returns_the_cached_value_without_recomputing(self, db: Session):
+        game = make_game(db, steam_appid=1)
+        cache = {game.id: "cached-embedding"}
+
+        with patch("recommender.hybrid.get_game_embedding") as mock_get_embedding:
+            result = _candidate_embedding_for(game, cache)
+
+        assert result == "cached-embedding"
+        mock_get_embedding.assert_not_called()
+
+    def test_a_cache_miss_computes_and_stores_the_result(self, db: Session):
+        game = make_game(db, steam_appid=1)
+        cache: dict = {}
+
+        with patch("recommender.hybrid.get_game_embedding", return_value="fresh-embedding") as mock_get_embedding:
+            result = _candidate_embedding_for(game, cache)
+
+        assert result == "fresh-embedding"
+        assert cache[game.id] == "fresh-embedding"
+        mock_get_embedding.assert_called_once()
+
+    def test_a_cached_none_result_is_not_recomputed(self, db: Session):
+        """A candidate with no embedding at all (get_game_embedding and
+        embed_game_metadata both return None) must still be memoized as
+        None, not treated as an absent cache key and recomputed forever."""
+        game = make_game(db, steam_appid=1)
+        cache: dict = {}
+
+        with (
+            patch("recommender.hybrid.get_game_embedding", return_value=None) as mock_get_embedding,
+            patch("recommender.hybrid.embed_game_metadata", return_value=None) as mock_embed,
+        ):
+            _candidate_embedding_for(game, cache)
+            _candidate_embedding_for(game, cache)
+
+        assert cache[game.id] is None
+        mock_get_embedding.assert_called_once()
+        mock_embed.assert_called_once()
+
+    def test_without_a_cache_every_call_recomputes(self, db: Session):
+        game = make_game(db, steam_appid=1)
+
+        with patch("recommender.hybrid.get_game_embedding", return_value="e") as mock_get_embedding:
+            _candidate_embedding_for(game)
+            _candidate_embedding_for(game)
+
+        assert mock_get_embedding.call_count == 2
+
+    def test_generate_recommendations_computes_each_candidates_embedding_only_once(self, db: Session):
+        """End-to-end: the scoring loop (semantic similarity) and the
+        diversity-badge loop both run over every candidate that makes the
+        final batch — without the shared cache this would be 2 calls per
+        candidate, not 1."""
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1)
+        make_user_game(db, user, seed, playtime_minutes=MIN_PLAYTIME_SEED + 30)
+
+        backlog_a = make_game(db, steam_appid=101, igdb_rating=80.0)
+        backlog_b = make_game(db, steam_appid=102, igdb_rating=75.0)
+        make_user_game(db, user, backlog_a, playtime_minutes=0)
+        make_user_game(db, user, backlog_b, playtime_minutes=0)
+
+        with (
+            patch("recommender.hybrid.recommend_content", return_value=[]),
+            patch("recommender.hybrid.get_game_embedding", return_value=None) as mock_get_embedding,
+            patch("recommender.hybrid.embed_game_metadata", return_value=None),
+        ):
+            results = generate_recommendations(user, db, n=10)
+
+        assert len(results) == 2
+        assert mock_get_embedding.call_count == 2
 
 
 class TestGetContinuePlayingRecommendations:
@@ -3040,3 +3123,23 @@ class TestScoreWishlistDiscoverGames:
         with patch("recommender.hybrid.load_content_model", return_value=(None, None, None)):
             out = score_wishlist_discover_games(user, db, [g.id])
         assert out == []
+
+    def test_computes_each_candidates_embedding_only_once(self, db: Session):
+        """The semantic-similarity and diversity-badge calls run back to
+        back for the same game within this function's single loop —
+        without the shared cache this would be 2 calls per candidate."""
+        user = make_user(db)
+        seed_game = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed_game, playtime_minutes=60)
+        catalog_game = make_game(db, steam_appid=None, igdb_id=100, igdb_rating=80.0)
+
+        with (
+            patch("recommender.hybrid.load_content_model", return_value=(None, None, None)),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {}, None)),
+            patch("recommender.hybrid.get_game_embedding", return_value=None) as mock_get_embedding,
+            patch("recommender.hybrid.embed_game_metadata", return_value=None),
+        ):
+            out = score_wishlist_discover_games(user, db, [catalog_game.id])
+
+        assert len(out) == 1
+        mock_get_embedding.assert_called_once()
