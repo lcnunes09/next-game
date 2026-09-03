@@ -239,7 +239,14 @@ def parse_igdb_data(igdb_data: dict) -> dict:
     return {
         "igdb_id": igdb_data.get("id"),
         "description": igdb_data.get("summary"),
-        "header_image": igdb_match.cover_image_url(igdb_data.get("cover")),
+        # No "header_image" key here on purpose: IGDB's `cover` is portrait
+        # box art (t_cover_big), never a landscape banner shape, and every
+        # consumer of header_image renders it with a blind landscape
+        # object-cover crop. header_image is populated only by genuinely
+        # landscape sources (Steam's own header banner, a platform tile as
+        # a gap-filler) — see _apply_igdb_match below. Landscape artwork
+        # comes from igdb_artwork_url, sourced from IGDB's separate
+        # `artworks` field instead.
         "igdb_artwork_url": igdb_match.artwork_image_url(igdb_data.get("artworks")),
         "genres": genres,
         "themes": themes,
@@ -312,14 +319,6 @@ def _apply_igdb_match(game: Game, db: Session, igdb_data: dict, confidence: floa
         game.igdb_match_method = method
 
     for key, value in parsed.items():
-        if key == "header_image":
-            # Steam's header is a wide banner; IGDB's cover is a portrait box
-            # art — visually different shapes, not interchangeable. Fill a gap
-            # only, never replace an existing image regardless of source, the
-            # same rule Xbox's own sync already follows for its own image.
-            if value and not game.header_image:
-                game.header_image = value
-            continue
         # Never overwrite good data with nothing: a fuzzy match that omits
         # genres should not strip the ones the platform supplied.
         if value or getattr(game, key, None) in (None, [], ""):
