@@ -6,6 +6,42 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/** Shared by every HLTB auto-enrichment loop (recommendations, discover,
+ * wishlist) via runBounded below — HLTB's own backend rate bucket is
+ * 0.5 req/s, so the real ceiling is server-side; this is about not letting
+ * one slow request block the next, not raising throughput past that. */
+export const HLTB_ENRICHMENT_CONCURRENCY = 3
+
+/**
+ * Runs `fn` over `items` with at most `concurrency` calls in flight at once
+ * (a small worker pool pulling from a shared index), rather than fully
+ * sequential `for (...) { await fn(item) }`. Used for auto-enrichment loops
+ * (HLTB data for recommendations/discover/wishlist cards) where the real
+ * throughput ceiling is the backend's own rate limiter, not this — the
+ * point is not letting one slow request block the next, not bypassing the
+ * backend's pacing. A failure in one call never stalls the others or the
+ * pool as a whole.
+ */
+export async function runBounded<T>(
+  items: T[],
+  concurrency: number,
+  fn: (item: T) => Promise<unknown>
+): Promise<void> {
+  let index = 0
+  async function worker() {
+    while (index < items.length) {
+      const item = items[index++]
+      try {
+        await fn(item)
+      } catch {
+        // Silently fail for individual items — matches every caller's own
+        // previous per-item try/catch discipline.
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker))
+}
+
 /**
  * Steam's real vertical cover art — a deterministic CDN path from the
  * appid, same construction as header_image's own URL (see backend

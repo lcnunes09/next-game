@@ -14,7 +14,7 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
-import { cn } from "@/lib/utils"
+import { cn, runBounded, HLTB_ENRICHMENT_CONCURRENCY } from "@/lib/utils"
 import type { Recommendation, DiscoverItem, WishlistItem, UserGame, RecommendationFeedback, ContinuePlayingItem } from "@/types"
 import {
   getRecommendations,
@@ -150,16 +150,9 @@ export default function RecommendationsPage() {
     // Run enrichment in background without blocking the UI
     setTimeout(async () => {
       setEnrichingHltb(true)
-      
-      // Enrich in batches to avoid overwhelming the API
-      for (const rec of needsEnrichment) {
-        try {
-          await enrichCatalogGame(rec.game!.id)
-        } catch {
-          // Silently fail for individual games
-        }
-      }
-      
+
+      await runBounded(needsEnrichment, HLTB_ENRICHMENT_CONCURRENCY, (rec) => enrichCatalogGame(rec.game!.id))
+
       // Refresh recommendations to show updated HLTB data
       try {
         const updated = await getRecommendations(20)
@@ -183,16 +176,9 @@ export default function RecommendationsPage() {
     // Run enrichment in background without blocking the UI
     setTimeout(async () => {
       setEnrichingDiscoverHltb(true)
-      
-      // Enrich in batches
-      for (const item of needsEnrichment) {
-        try {
-          await enrichCatalogGame(item.game!.id)
-        } catch {
-          // Silently fail for individual games
-        }
-      }
-      
+
+      await runBounded(needsEnrichment, HLTB_ENRICHMENT_CONCURRENCY, (item) => enrichCatalogGame(item.game!.id))
+
       // Refresh discover + wishlist to show updated HLTB data
       try {
         const [updated, wl] = await Promise.all([getDiscoverRecommendations(20), getWishlist()])

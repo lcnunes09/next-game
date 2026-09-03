@@ -8,6 +8,7 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { SegmentedControl, type SegmentedItem } from "@/components/ui/segmented-control"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ADDABLE_PLATFORM_CONFIG } from "@/lib/platforms"
+import { runBounded, HLTB_ENRICHMENT_CONCURRENCY } from "@/lib/utils"
 import type { WishlistItem, RecommendationFeedback } from "@/types"
 import { getWishlist, getFeedbackHistory, enrichCatalogGame } from "@/lib/api"
 
@@ -43,13 +44,7 @@ export default function WishlistPage() {
 
     setTimeout(async () => {
       setEnrichingHltb(true)
-      for (const item of needsEnrichment) {
-        try {
-          await enrichCatalogGame(item.game!.id)
-        } catch {
-          // Silently fail for individual games
-        }
-      }
+      await runBounded(needsEnrichment, HLTB_ENRICHMENT_CONCURRENCY, (item) => enrichCatalogGame(item.game!.id))
       try {
         setWishlist(await getWishlist())
       } catch {
