@@ -66,6 +66,9 @@ from recommender.hybrid import (
     _top_similar_seed_and_strength,
     _owned_game_names,
     _is_edition_of_an_owned_game,
+    _is_same_underlying_game,
+    _normalize_for_name_match,
+    _dedupe_editions,
     _candidate_embedding_for,
     _diversity_badge_for,
     _semantic_similarity_for,
@@ -641,6 +644,47 @@ class TestMostSimilarSeedGamesBlended:
             most_similar_seed_games_blended(db, candidate.id, [1, 2, 3], top_n=2)
 
         assert mock_tfidf.call_args[1]["top_n"] == 6
+
+    def test_never_cites_the_candidates_own_base_game_as_a_similar_game(self, db: Session):
+        """Confirmed live: an explanation for 'Ghost of Yotei: Complete
+        Edition' cited the player's own owned 'Ghost of Yōtei' as 'games you
+        enjoy such as...' — the same underlying release, just a different
+        Game row/igdb_id with no version_parent link. That's a self-
+        reference, not a real comparison, and must never be returned even
+        when it's the strongest (or only) TF-IDF match."""
+        owned_base_game = make_game(db, steam_appid=1, name="Ghost of Yōtei")
+        candidate = make_game(db, steam_appid=None, name="Ghost of Yotei: Complete Edition")
+
+        with patch(
+            "recommender.content_model.most_similar_seed_games",
+            return_value=[(owned_base_game.id, 0.9)],
+        ):
+            result = most_similar_seed_games_blended(
+                db, candidate.id, [owned_base_game.id], top_n=2,
+            )
+
+        assert result == []
+
+    def test_excludes_the_self_reference_but_keeps_a_genuinely_different_seed(self, db: Session):
+        import numpy as np
+
+        owned_base_game = make_game(db, steam_appid=1, name="Ghost of Yōtei")
+        genuinely_similar = make_game(db, steam_appid=2, name="Sekiro: Shadows Die Twice")
+        candidate = make_game(db, steam_appid=None, name="Ghost of Yotei: Complete Edition")
+
+        with (
+            patch(
+                "recommender.content_model.most_similar_seed_games",
+                return_value=[(owned_base_game.id, 0.9), (genuinely_similar.id, 0.5)],
+            ),
+            patch("recommender.hybrid.get_game_embedding", return_value=None),
+            patch("recommender.hybrid.embed_game_metadata", return_value=None),
+        ):
+            result = most_similar_seed_games_blended(
+                db, candidate.id, [owned_base_game.id, genuinely_similar.id], top_n=2,
+            )
+
+        assert result == [(genuinely_similar.id, 0.5)]
 
 
 class TestThemeJaccard:
@@ -2587,6 +2631,35 @@ class TestIsEditionOfAnOwnedGame:
             "GHOST OF TSUSHIMA: DIRECTOR'S CUT", {"ghost of tsushima"}
         ) is True
 
+    def test_catches_a_bare_space_edition_marker_word(self):
+        """Confirmed live: 'Crimson Desert Enhanced' recommended in New
+        Releases despite an owned 'Crimson Desert' — no colon/dash/paren,
+        just a bare space before a known marketing word."""
+        assert _is_edition_of_an_owned_game(
+            "Crimson Desert Enhanced", {"crimson desert"}
+        ) is True
+
+    def test_catches_a_bare_space_multi_word_edition_phrase(self):
+        assert _is_edition_of_an_owned_game(
+            "Cyberpunk 2077 Ultimate Edition", {"cyberpunk 2077"}
+        ) is True
+
+    def test_does_not_flag_a_different_word_sharing_a_marker_prefix(self):
+        """'Enhancement' is not 'Enhanced' — the phrase match is a whole-
+        word/phrase prefix of the suffix, not a raw substring."""
+        assert _is_edition_of_an_owned_game(
+            "Crimson Desert Enhancement Pack", {"crimson desert"}
+        ) is False
+
+    def test_catches_a_diacritic_mismatched_edition(self):
+        """Confirmed live: the owned 'Ghost of Yōtei' (macron ō) vs. the
+        unowned 'Ghost of Yotei: Complete Edition' (plain o) — a plain
+        .lower() prefix match misses this entirely since they're different
+        Unicode characters, even though it's the same game."""
+        assert _is_edition_of_an_owned_game(
+            "Ghost of Yotei: Complete Edition", {_normalize_for_name_match("Ghost of Yōtei")}
+        ) is True
+
     def test_does_not_flag_a_genuine_sequel_sharing_a_prefix(self):
         """Bare space is deliberately not a separator — otherwise owning
         "Doom" would wrongly exclude the genuinely different "Doom Eternal"."""
@@ -2614,9 +2687,104 @@ class TestOwnedGameNames:
         make_user_game(db, user, game, playtime_minutes=100)
         assert _owned_game_names(user, db) == {"ghost of tsushima"}
 
+    def test_strips_diacritics(self, db: Session):
+        """Confirmed live: 'Ghost of Yōtei' (macron ō) is stored with the
+        accented spelling — normalized here so a plain-'o' edition listing
+        can still match it as the same game."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, name="Ghost of Yōtei")
+        make_user_game(db, user, game, playtime_minutes=100)
+        assert _owned_game_names(user, db) == {"ghost of yotei"}
+
     def test_empty_when_nothing_owned(self, db: Session):
         user = make_user(db)
         assert _owned_game_names(user, db) == set()
+
+
+class TestNormalizeForNameMatch:
+    def test_strips_diacritics_and_lowercases(self):
+        assert _normalize_for_name_match("Ghost of Yōtei") == "ghost of yotei"
+
+    def test_leaves_a_plain_ascii_name_unchanged_besides_case(self):
+        assert _normalize_for_name_match("God of War") == "god of war"
+
+    def test_strips_surrounding_whitespace(self):
+        assert _normalize_for_name_match("  Elden Ring  ") == "elden ring"
+
+
+class TestIsSameUnderlyingGame:
+    """Used to keep a 'why you'd like this' explanation from citing a
+    candidate's own base game (or a sibling edition) as if it were a
+    genuinely different, similar game."""
+
+    def test_true_when_version_parent_links_them(self, db: Session):
+        base = make_game(db, steam_appid=1, igdb_id=11208, name="NieR:Automata")
+        edition = make_game(
+            db, steam_appid=None, igdb_id=113345, name="NieR:Automata - YoRHa Edition",
+            igdb_version_parent=11208,
+        )
+        assert _is_same_underlying_game(base, edition) is True
+        assert _is_same_underlying_game(edition, base) is True
+
+    def test_true_for_an_edition_name_with_no_version_parent_link(self, db: Session):
+        """The exact confirmed-live case: no version_parent connects them at
+        all, only the name."""
+        owned = make_game(db, steam_appid=1, igdb_id=317627, name="Ghost of Yōtei")
+        candidate = make_game(
+            db, steam_appid=None, igdb_id=413275, name="Ghost of Yotei: Complete Edition",
+        )
+        assert _is_same_underlying_game(owned, candidate) is True
+        assert _is_same_underlying_game(candidate, owned) is True
+
+    def test_false_for_an_unrelated_game(self, db: Session):
+        a = make_game(db, steam_appid=1, igdb_id=1, name="Elden Ring")
+        b = make_game(db, steam_appid=2, igdb_id=2, name="Ghost of Tsushima")
+        assert _is_same_underlying_game(a, b) is False
+
+    def test_false_for_a_genuine_sequel(self, db: Session):
+        god_of_war = make_game(db, steam_appid=1, igdb_id=25076, name="God of War")
+        ragnarok = make_game(db, steam_appid=2, igdb_id=119171, name="God of War Ragnarök")
+        assert _is_same_underlying_game(god_of_war, ragnarok) is False
+
+
+class TestDedupeEditions:
+    def _games_by_id(self, *games):
+        return {g.id: g for g in games}
+
+    def test_keeps_only_the_first_occurrence_of_a_canonical_id(self, db: Session):
+        base = make_game(db, steam_appid=1, igdb_id=11208, name="NieR:Automata")
+        edition = make_game(
+            db, steam_appid=None, igdb_id=113345, name="NieR:Automata - YoRHa Edition",
+            igdb_version_parent=11208,
+        )
+        scored = [(base.id, 0.9), (edition.id, 0.8)]
+        deduped = _dedupe_editions(scored, self._games_by_id(base, edition))
+        assert deduped == [(base.id, 0.9)]
+
+    def test_dedupes_an_exact_name_duplicate_with_no_version_parent_link(self, db: Session):
+        """Confirmed live: 'Crimson Desert Enhanced' ingested twice under
+        two different igdb_ids (125633 and 414979) with no version_parent
+        connecting them — the canonical-id check alone has nothing to unify
+        them on, so a second pass on exact normalized name is needed."""
+        first = make_game(db, steam_appid=None, igdb_id=125633, name="Crimson Desert Enhanced")
+        second = make_game(db, steam_appid=None, igdb_id=414979, name="Crimson Desert Enhanced")
+        scored = [(first.id, 0.9), (second.id, 0.85)]
+        deduped = _dedupe_editions(scored, self._games_by_id(first, second))
+        assert deduped == [(first.id, 0.9)]
+
+    def test_name_dedup_is_diacritic_insensitive(self, db: Session):
+        first = make_game(db, steam_appid=None, igdb_id=1, name="Ghost of Yōtei")
+        second = make_game(db, steam_appid=None, igdb_id=2, name="Ghost of Yotei")
+        scored = [(first.id, 0.9), (second.id, 0.85)]
+        deduped = _dedupe_editions(scored, self._games_by_id(first, second))
+        assert deduped == [(first.id, 0.9)]
+
+    def test_does_not_dedupe_two_genuinely_different_games(self, db: Session):
+        a = make_game(db, steam_appid=1, igdb_id=1, name="Elden Ring")
+        b = make_game(db, steam_appid=2, igdb_id=2, name="Ghost of Tsushima")
+        scored = [(a.id, 0.9), (b.id, 0.8)]
+        deduped = _dedupe_editions(scored, self._games_by_id(a, b))
+        assert deduped == [(a.id, 0.9), (b.id, 0.8)]
 
 
 class TestGetDiscoverCandidateGameIds:
@@ -2724,6 +2892,22 @@ class TestGetDiscoverCandidateGameIds:
         )
         candidates = get_discover_candidate_game_ids(user, db)
         assert directors_cut.id not in candidates
+
+    def test_excludes_an_exact_name_duplicate_igdb_lists_under_a_different_id(self, db: Session):
+        """The exact confirmed-live bug: the real dev account owns "Crimson
+        Desert Enhanced", and IGDB separately lists a catalog-side duplicate
+        of the SAME title under a different igdb_id with no version_parent
+        connecting them — neither the id-based exclusion nor
+        _is_edition_of_an_owned_game (which deliberately skips an exact-name
+        match) catches this on its own."""
+        owned = make_game(db, steam_appid=1, igdb_id=125633, name="Crimson Desert Enhanced")
+        user = make_user(db)
+        make_user_game(db, user, owned, playtime_minutes=120)
+        duplicate = make_game(
+            db, steam_appid=None, igdb_id=414979, name="Crimson Desert Enhanced", igdb_rating=90.0,
+        )
+        candidates = get_discover_candidate_game_ids(user, db)
+        assert duplicate.id not in candidates
 
 
 class TestGetSubscriptionCandidateGameIds:
@@ -2951,6 +3135,51 @@ class TestGetNewReleasesCandidateGameIds:
         )
         user = make_user(db)
         assert game.id not in get_new_releases_candidate_game_ids(user, db)
+
+    def test_a_bare_space_edition_of_an_owned_game_is_excluded(self, db: Session):
+        """The exact confirmed-live bug: 'Crimson Desert Enhanced'
+        recommended in New Releases despite an owned 'Crimson Desert' —
+        no colon/dash/paren separator, just a bare space before a known
+        edition marketing word."""
+        owned = make_game(db, steam_appid=1, igdb_id=1, name="Crimson Desert")
+        user = make_user(db)
+        make_user_game(db, user, owned, playtime_minutes=120)
+        edition = make_game(
+            db, steam_appid=None, igdb_id=2, name="Crimson Desert Enhanced",
+            first_release_date=self._within_window(),
+        )
+        assert edition.id not in get_new_releases_candidate_game_ids(user, db)
+
+    def test_a_diacritic_mismatched_edition_of_an_owned_game_is_excluded(self, db: Session):
+        """The exact confirmed-live bug: the owned 'Ghost of Yōtei' (macron)
+        vs. the unowned 'Ghost of Yotei: Complete Edition' (plain o) — no
+        version_parent link, and the diacritic mismatch broke a plain
+        string-prefix match entirely."""
+        owned = make_game(db, steam_appid=1, igdb_id=1, name="Ghost of Yōtei")
+        user = make_user(db)
+        make_user_game(db, user, owned, playtime_minutes=120)
+        edition = make_game(
+            db, steam_appid=None, igdb_id=2, name="Ghost of Yotei: Complete Edition",
+            first_release_date=self._within_window(),
+        )
+        assert edition.id not in get_new_releases_candidate_game_ids(user, db)
+
+    def test_an_exact_name_duplicate_of_an_owned_game_is_excluded(self, db: Session):
+        """The exact confirmed-live bug: the real dev account owns a game
+        named "Crimson Desert Enhanced", and IGDB separately lists a
+        catalog-side duplicate of the SAME title under a different igdb_id
+        (no version_parent connecting the two rows at all) — the id-based
+        canonical-id exclusion has nothing to unify them on, and
+        _is_edition_of_an_owned_game deliberately skips an exact-name match
+        on the (here, wrong) assumption that the id-based check owns it."""
+        owned = make_game(db, steam_appid=1, igdb_id=125633, name="Crimson Desert Enhanced")
+        user = make_user(db)
+        make_user_game(db, user, owned, playtime_minutes=120)
+        duplicate = make_game(
+            db, steam_appid=None, igdb_id=414979, name="Crimson Desert Enhanced",
+            first_release_date=self._within_window(),
+        )
+        assert duplicate.id not in get_new_releases_candidate_game_ids(user, db)
 
     def test_unenriched_game_is_excluded(self, db: Session):
         game = make_game(

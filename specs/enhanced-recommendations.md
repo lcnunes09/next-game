@@ -1,6 +1,6 @@
 # Spec: Enhanced Game Recommendation System
 
-> **Status**: `in-progress` — Phases 0A–3 and **Phase 4 (backend + API + cards)** shipped; Phase 5–6 open; **Phase 7 (grounded continue-playing nudges) in progress**; **Phase 8 (discover/new-releases response caching) planned**.
+> **Status**: `in-progress` — Phases 0A–3 and **Phase 4 (backend + API + cards)** shipped; Phase 5–6 open; **Phase 7 (grounded continue-playing nudges) in progress**; **Phase 8 (discover/new-releases response caching) planned**; **Phase 9 (edition/duplicate-matching fixes) shipped**.
 > **Area**: `full-stack`
 > **Last updated**: 2026-09-03
 
@@ -317,6 +317,31 @@ This does not weaken `recommender-engine-enhancements.md`'s "no silent long wait
 
 ---
 
+### Phase 9 — Edition/Duplicate-Matching Fixes for New Releases
+
+**Status**: `done` (2026-09-03)
+
+**Goal**: User-reported, live: "Ghost of Yotei: Complete Edition" and "Crimson Desert Enhanced" both surfaced in New Releases despite the player already owning/playing a different edition of each — and the "why" explanation for Ghost of Yotei cited the player's own owned "Ghost of Yōtei" as "games you enjoy such as...", a literal self-reference. Root-caused to three independent gaps in the existing owned-edition matching (`recommender/hybrid.py`), all confirmed against the real dev account's actual catalog rows:
+
+1. `_is_edition_of_an_owned_game`'s separator list (`:`, ` -`, ` (`) doesn't cover a bare space before a plain marketing word — "Crimson Desert **Enhanced**" slipped through.
+2. The owned "Ghost of **Yōtei**" (macron) vs. the candidate "Ghost of **Yotei**: Complete Edition" (plain o) — different Unicode characters break a plain `.lower()` prefix match entirely, even though it's the same game.
+3. The real dev account owns a game named "Crimson Desert Enhanced", and IGDB separately lists a catalog-side duplicate of the exact same title under a different, unlinked igdb_id (confirmed live: ids 125633 and 414979, no `igdb_version_parent` connecting them). `_is_edition_of_an_owned_game` deliberately skips an exact-name match on the assumption the id-based canonical-id exclusion (`_owned_canonical_igdb_ids`) already owns that case — it doesn't, since the two ids are entirely unlinked. The same gap exists candidate-pool-internally too (`_dedupe_editions`), independent of ownership: two unowned candidates can be the same real release under two different igdb_ids.
+
+**Changes** (`backend/recommender/hybrid.py`):
+- New `_normalize_for_name_match(name)` (NFKD-decompose + strip combining marks + lowercase) — used everywhere a game name is compared for identity, replacing plain `.lower()`.
+- New `_EDITION_MARKER_PHRASES` (curated: enhanced, remastered, definitive/complete/ultimate/deluxe/goty/anniversary/extended/special/gold/legendary edition, director's cut, redux, reborn, revamped) — checked as a whole-phrase prefix of the suffix after a bare space, deliberately not "any bare space" (would misclassify a genuine sequel like "Doom Eternal" against owned "Doom").
+- New `is_exact_owned_duplicate` check in `_passes_candidate_filters` (shared by discover/subscription/new-releases) — excludes a candidate whose exact normalized name matches an owned game's, closing the gap `_is_edition_of_an_owned_game`'s own exact-match skip left open.
+- `_dedupe_editions` gains a second pass: exact normalized-name match among already-IGDB-matched candidates (gated to `igdb_id is not None` on both sides — two catalog-unmatched rows sharing a name is far more likely coincidental than the same real release, and this gating was needed to stop the pass from colliding with test fixtures that reuse a default game name).
+- New `_is_same_underlying_game(a, b)` (canonical-id match, or the edition-name heuristic checked bidirectionally) — wired into `most_similar_seed_games_blended` so it never returns a seed that is the same underlying release as the candidate, fixing the self-referential explanation at its source (used by every "why you'd like this" explanation path: discover, library, continue-playing).
+
+**Test plan**: `tests/unit/recommender/test_hybrid.py` — new `TestNormalizeForNameMatch`, `TestIsSameUnderlyingGame`, `TestDedupeEditions`; extended `TestIsEditionOfAnOwnedGame` (bare-space marker word, multi-word phrase, word-boundary false-positive guard, diacritic mismatch), `TestOwnedGameNames` (diacritic stripping), `TestMostSimilarSeedGamesBlended` (self-reference excluded; a genuinely different seed still returned), `TestGetNewReleasesCandidateGameIds`/`TestGetDiscoverCandidateGameIds` (both real confirmed-live cases, end to end). `git stash` load-bearing check passed (collection-level `ImportError` without the source change); a targeted second check confirmed the exact-name-duplicate fix specifically (not just the module as a whole) is load-bearing. Full suite green.
+
+**Live-verified** against the real dev account: both "Crimson Desert Enhanced" catalog rows and "Ghost of Yotei: Complete Edition" now excluded from both the New Releases and Discover candidate pools; a fresh `?refresh=1` New Releases batch no longer contains either; `most_similar_seed_games_blended(db, ghost_of_yotei_complete_edition_id, seed_ids)` against the real account's real seed pool (which does contain the owned base game) now returns Assassin's Creed Shadows/Valhalla instead of the self-referential match.
+
+**Migration**: No.
+
+---
+
 ## 5. Open questions
 
 - [x] Should questionnaire be raw JSON or normalized columns? **Answered**: Raw JSON for MVP
@@ -340,3 +365,4 @@ This does not weaken `recommender-engine-enhancements.md`'s "no silent long wait
 | 2026-09-02 | Phase 7 extended with a "Round 2" entry: the shipped grounding fixed the non-sequitur but nudges still didn't argue why the game itself was worth returning to (user feedback on 5 real post-fix nudges) — new quality/review/taste-fit/story material threaded into `generate_continue_playing_nudge`, the "closest match" rule loosened from anchor-only to a real (still hours-free) reason. | Claude |
 | 2026-09-02 | Phase 7 "Round 3" added (three PRs): the lane returned the same games every visit (deterministic TF-IDF sort, saturated staleness, no delivery logging) and ranked barely-started games above genuinely in-progress ones; the nudge was still progress-led and unreasoned. (a) investment-led ranking + per-lane rotation via a new `RecommendationDelivered.context` column (migration `0058`) + MMR + reserved barely-started slots; (b) deterministic reasons layer feeding the LLM; (c) card chips + view tracking. | Claude |
 | 2026-09-03 | Phase 8 added: Discover/New-Releases response caching, part of an app-wide performance pass. Mirrors the already-shipped `get_continue_playing` Redis-cache pattern (Phase 7 Round 3a) — 30-minute per-user TTL, invalidated on status/hidden/favorite changes, sync completion, dismiss/interested feedback, and profile updates. Confirmed live: ~10-11s per uncached call today, the single most expensive request path in the app. | Claude |
+| 2026-09-03 | Phase 9 added and shipped: user-reported live bugs — an already-owned game's edition (or a plain IGDB catalog duplicate under a different igdb_id) surfacing in New Releases, and a self-referential "why" explanation citing the candidate's own owned base game as a "similar" comparison. Fixed via Unicode-diacritic-aware name normalization, a curated bare-space edition-marker-word list, an exact-name-owned-duplicate exclusion, and a same-underlying-game guard on the shared comparison-seed selector. | Claude |
