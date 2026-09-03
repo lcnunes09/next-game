@@ -4,10 +4,14 @@ from config import get_settings
 
 settings = get_settings()
 
+# A separate logical Redis DB from settings.redis_url (the app's own
+# cache/rate-limiter DB, used by rate_limiter.py, catalog/discover/
+# continue-playing caching, retrain_trigger, psn_rate_limit) — see
+# config.py's celery_redis_url docstring for why.
 celery_app = Celery(
     "nextgame",
-    broker=settings.redis_url,
-    backend=settings.redis_url,
+    broker=settings.celery_redis_url,
+    backend=settings.celery_redis_url,
     include=["tasks.sync_tasks"],
 )
 

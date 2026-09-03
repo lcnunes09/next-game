@@ -10,7 +10,25 @@ their own "sync" queue instead, consumed by a dedicated celery-sync worker
 (docker-compose.yml) — a real reserved slot, not just a hope the batch
 queue happens to be free.
 """
+from celery import Celery
+
+from config import get_settings
 from tasks.celery_app import celery_app, CELERY_SYNC_QUEUE
+
+
+class TestBrokerUsesTheSeparateRedisDb:
+    def test_broker_and_backend_use_celery_redis_url_not_redis_url(self):
+        """Celery's broker/result-backend live on a separate logical Redis
+        DB from the app's own cache/rate-limiter DB (redis_url) — a future
+        cache eviction policy on that DB must never be able to touch an
+        in-flight Celery task. celery_app.py is only ever imported once per
+        test session (conftest's Celery stub), so this call_args reflects
+        the real construction call, not a re-run."""
+        settings = get_settings()
+        assert settings.celery_redis_url != settings.redis_url
+        kwargs = Celery.call_args.kwargs
+        assert kwargs["broker"] == settings.celery_redis_url
+        assert kwargs["backend"] == settings.celery_redis_url
 
 
 class TestTaskRoutes:

@@ -25,6 +25,29 @@ def test_cors_origin_list_trims_and_splits() -> None:
     assert s.cors_origin_list() == ["https://app.example.com", "https://staging.example.com"]
 
 
+def test_celery_redis_url_defaults_to_a_separate_db_from_redis_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Assert the built-in defaults, not whatever the environment happens to
+    # set — same reasoning as the CORS default test below.
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.delenv("CELERY_REDIS_URL", raising=False)
+    s = _minimal_settings()
+    assert s.celery_redis_url != s.redis_url
+    assert s.celery_redis_url == "redis://localhost:6379/1"
+    assert s.redis_url == "redis://localhost:6379/0"
+
+
+def test_celery_redis_url_is_independently_overridable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    s = _minimal_settings(celery_redis_url="redis://otherhost:6379/1")
+    assert s.celery_redis_url == "redis://otherhost:6379/1"
+    # Overriding celery_redis_url alone must not drag redis_url along with it.
+    assert s.redis_url != s.celery_redis_url
+
+
 def test_cors_origin_list_default_includes_local_and_docker_frontend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

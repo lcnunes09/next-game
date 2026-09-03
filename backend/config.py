@@ -41,8 +41,18 @@ class Settings(BaseSettings):
     # Database
     database_url: str = "postgresql://nextgame:nextgame@localhost:5432/nextgame"
 
-    # Redis / Celery
+    # Redis — app cache, rate limiter, and per-run counters (retrain_trigger,
+    # psn_rate_limit). Logical DB 0.
     redis_url: str = "redis://localhost:6379/0"
+
+    # Celery broker + result backend — deliberately a SEPARATE logical DB
+    # (1) from redis_url's DB 0. Both used to share DB 0, which meant any
+    # future cache eviction policy (maxmemory-policy) on the app's own
+    # cache/rate-limiter keys could just as easily evict an in-flight Celery
+    # task or unread task result — a correctness bug, not just a cache miss.
+    # Splitting DBs first, before ever touching eviction policy, is the
+    # cheaper and lower-risk fix (see perf/redis-logical-db-split).
+    celery_redis_url: str = "redis://localhost:6379/1"
 
     # Ollama
     ollama_base_url: str = "http://localhost:11434"
