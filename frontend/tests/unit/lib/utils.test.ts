@@ -7,9 +7,12 @@ import { describe, it, expect } from "vitest"
 import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, daysSince } from "@/lib/utils"
 
 describe("steamLibraryCoverUrl", () => {
-  it("builds the deterministic portrait cover URL from a Steam appid", () => {
+  it("builds the deterministic portrait cover URL from a Steam appid, at the smaller (non-_2x) size", () => {
+    // Confirmed live: library_600x900.jpg is a real 300x450px asset (46KB),
+    // vs. library_600x900_2x.jpg's real 600x900px (126KB) — 4x the pixels
+    // for a card rendered at ~150-260px wide.
     expect(steamLibraryCoverUrl(570)).toBe(
-      "https://cdn.cloudflare.steamstatic.com/steam/apps/570/library_600x900_2x.jpg"
+      "https://cdn.cloudflare.steamstatic.com/steam/apps/570/library_600x900.jpg"
     )
   })
 

@@ -97,7 +97,7 @@ describe("GameCard", () => {
       render(<GameCard userGame={ug} usePortraitCover />)
       expect(screen.getByRole("img", { name: "Dota 2" })).toHaveAttribute(
         "src",
-        "https://cdn.cloudflare.steamstatic.com/steam/apps/570/library_600x900_2x.jpg"
+        "https://cdn.cloudflare.steamstatic.com/steam/apps/570/library_600x900.jpg"
       )
     })
 
