@@ -1,6 +1,7 @@
 "use client"
 
-import { useEffect, useState, useMemo, useCallback } from "react"
+import { useEffect, useState, useMemo, useCallback, useRef } from "react"
+import { useWindowVirtualizer } from "@tanstack/react-virtual"
 import Image from "next/image"
 import { GameCard } from "@/components/GameCard"
 import { GameDetailModal } from "@/components/GameDetailModal"
@@ -28,6 +29,64 @@ import { dedupeCatalogGames } from "@/lib/catalog"
 import type { UserGame, IgdbSearchResult } from "@/types"
 
 const ITEMS_PER_PAGE = 50
+
+/**
+ * Estimated row height for a virtual row of portrait (aspect-3/4) cards —
+ * self-corrected per row by `rowVirtualizer.measureElement` (below) once
+ * mounted, same as Library's own `LIBRARY_VIRTUAL_ROW_HEIGHT`, so this only
+ * needs to be in the right ballpark for the first paint, not exact.
+ */
+const CATALOG_VIRTUAL_ROW_HEIGHT = 400
+
+// Mirrors Library's own `useColumnCount` — same grid breakpoints
+// (grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5), duplicated
+// rather than shared so this page's virtualization doesn't risk Library's
+// already-working one.
+function useColumnCount(): number {
+  const [cols, setCols] = useState(5)
+  useEffect(() => {
+    const update = () => {
+      const w = window.innerWidth
+      if (w >= 1280) setCols(5)
+      else if (w >= 1024) setCols(4)
+      else if (w >= 640) setCols(3)
+      else setCols(2)
+    }
+    update()
+    window.addEventListener("resize", update, { passive: true })
+    return () => window.removeEventListener("resize", update)
+  }, [])
+  return cols
+}
+
+/**
+ * How many virtual rows should use `priority` on cover images — mirrors
+ * Library's own `usePriorityVirtualRowCount` so the first on-screen rows
+ * still load eagerly for LCP under virtualization, matching the page's
+ * pre-virtualization behavior for the same rows.
+ */
+function usePriorityVirtualRowCount(
+  scrollMargin: number,
+  gridReady: boolean,
+  rowCount: number
+): number {
+  const [n, setN] = useState(1)
+  useEffect(() => {
+    if (!gridReady || rowCount === 0) return
+    const update = () => {
+      const vh = window.innerHeight
+      const overhead = scrollMargin + 140
+      const visible = Math.max(160, vh - overhead)
+      const rowsVisible = Math.max(1, Math.ceil(visible / CATALOG_VIRTUAL_ROW_HEIGHT))
+      const want = Math.min(rowsVisible + 1, rowCount, 15)
+      setN(Math.max(1, want))
+    }
+    update()
+    window.addEventListener("resize", update, { passive: true })
+    return () => window.removeEventListener("resize", update)
+  }, [scrollMargin, gridReady, rowCount])
+  return n
+}
 
 export default function CatalogPage() {
   const { steamId } = useSession()
@@ -267,6 +326,39 @@ export default function CatalogPage() {
 
   // Deduplicate games (backend might return duplicates across pages)
   const uniqueGames = useMemo(() => dedupeCatalogGames(games), [games])
+
+  // ── Virtual scrolling ─────────────────────────────────────────────────────
+  // Catalog's realistic ceiling (~10k games) is far higher than Library's
+  // (~297), and "Load More" previously accumulated every card as a live DOM
+  // node with no bound — this is the page that actually needs it.
+  const gridRef = useRef<HTMLDivElement>(null)
+  const columns = useColumnCount()
+
+  const rows = useMemo<UserGame[][]>(() => {
+    const result: UserGame[][] = []
+    for (let i = 0; i < uniqueGames.length; i += columns) {
+      result.push(uniqueGames.slice(i, i + columns))
+    }
+    return result
+  }, [uniqueGames, columns])
+
+  const [scrollMargin, setScrollMargin] = useState(0)
+  useEffect(() => {
+    if (gridRef.current) setScrollMargin(gridRef.current.offsetTop)
+  }, [loading])
+
+  const rowVirtualizer = useWindowVirtualizer({
+    count: rows.length,
+    estimateSize: () => CATALOG_VIRTUAL_ROW_HEIGHT,
+    overscan: 2,
+    scrollMargin,
+  })
+
+  const priorityVirtualRows = usePriorityVirtualRowCount(
+    scrollMargin,
+    !loading && rows.length > 0,
+    rows.length
+  )
 
   // The escape hatch for a game the search box can't find at all — e.g.
   // owned only on a platform the catalog has no other way to identify it
@@ -618,57 +710,81 @@ export default function CatalogPage() {
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-              {uniqueGames.map((game) => (
-                <GameCard
-                  key={game.game.id || game.game.steam_appid || game.game.igdb_id}
-                  userGame={game}
-                  onClick={async () => {
-                    setSelectedGame(game)
-                    // Trigger HLTB enrichment if not already enriched
-                    if (steamId && !game.game.hltb_enriched_at) {
-                      setEnrichingGameId(game.game.id)
-                      try {
-                        const response = await enrichCatalogGame(game.game.id)
-                        
-                        if (response.status === "enriched" || response.status === "already_enriched") {
-                          // Immediately refetch this specific game to get updated HLTB data
-                          const freshGames = await getCatalogGames({
-                            search: debouncedSearch,
-                            limit: games.length,
-                            offset: 0
-                          })
-                          const enrichedGame = freshGames.find(g => g.game.id === game.game.id)
-                          if (enrichedGame) {
-                            setGames(freshGames)
-                            setSelectedGame(enrichedGame) // Update modal immediately
+            <div
+              ref={gridRef}
+              style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: "relative" }}
+            >
+              {rowVirtualizer.getVirtualItems().map((vRow) => (
+                <div
+                  key={vRow.key}
+                  data-index={vRow.index}
+                  ref={rowVirtualizer.measureElement}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    transform: `translateY(${vRow.start - scrollMargin}px)`,
+                  }}
+                >
+                  <div
+                    className="grid gap-4 pb-4"
+                    style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+                  >
+                    {rows[vRow.index].map((game) => (
+                      <GameCard
+                        key={game.game.id || game.game.steam_appid || game.game.igdb_id}
+                        userGame={game}
+                        priority={vRow.index < priorityVirtualRows}
+                        onClick={async () => {
+                          setSelectedGame(game)
+                          // Trigger HLTB enrichment if not already enriched
+                          if (steamId && !game.game.hltb_enriched_at) {
+                            setEnrichingGameId(game.game.id)
+                            try {
+                              const response = await enrichCatalogGame(game.game.id)
+
+                              if (response.status === "enriched" || response.status === "already_enriched") {
+                                // Immediately refetch this specific game to get updated HLTB data
+                                const freshGames = await getCatalogGames({
+                                  search: debouncedSearch,
+                                  limit: games.length,
+                                  offset: 0
+                                })
+                                const enrichedGame = freshGames.find(g => g.game.id === game.game.id)
+                                if (enrichedGame) {
+                                  setGames(freshGames)
+                                  setSelectedGame(enrichedGame) // Update modal immediately
+                                }
+                              }
+                              setEnrichingGameId(null)
+                            } catch {
+                              setEnrichingGameId(null)
+                            }
                           }
-                        }
-                        setEnrichingGameId(null)
-                      } catch {
-                        setEnrichingGameId(null)
-                      }
-                    }
-                  }}
-                  onWishlistToggle={(gameId, isWishlisted) => {
-                    setGames((prev) =>
-                      prev.map((g) => (g.game.id === gameId ? { ...g, is_wishlisted: isWishlisted } : g))
-                    )
-                    toast.success(
-                      isWishlisted ? `Added "${game.game.name}" to your wishlist` : `Removed "${game.game.name}" from your wishlist`
-                    )
-                  }}
-                  onFeedbackChange={(gameId, feedbackType) => {
-                    setGames((prev) =>
-                      prev.map((g) => (g.game.id === gameId ? { ...g, feedback_type: feedbackType } : g))
-                    )
-                    if (feedbackType === "like") toast.success(`Liked "${game.game.name}" — we'll recommend more like this`)
-                    else if (feedbackType === "dislike") toast.success(`Disliked "${game.game.name}" — we'll recommend less like this`)
-                    else toast.success("Feedback removed")
-                  }}
-                  hideBadge={true}
-                  usePortraitCover={true}
-                />
+                        }}
+                        onWishlistToggle={(gameId, isWishlisted) => {
+                          setGames((prev) =>
+                            prev.map((g) => (g.game.id === gameId ? { ...g, is_wishlisted: isWishlisted } : g))
+                          )
+                          toast.success(
+                            isWishlisted ? `Added "${game.game.name}" to your wishlist` : `Removed "${game.game.name}" from your wishlist`
+                          )
+                        }}
+                        onFeedbackChange={(gameId, feedbackType) => {
+                          setGames((prev) =>
+                            prev.map((g) => (g.game.id === gameId ? { ...g, feedback_type: feedbackType } : g))
+                          )
+                          if (feedbackType === "like") toast.success(`Liked "${game.game.name}" — we'll recommend more like this`)
+                          else if (feedbackType === "dislike") toast.success(`Disliked "${game.game.name}" — we'll recommend less like this`)
+                          else toast.success("Feedback removed")
+                        }}
+                        hideBadge={true}
+                        usePortraitCover={true}
+                      />
+                    ))}
+                  </div>
+                </div>
               ))}
             </div>
 
