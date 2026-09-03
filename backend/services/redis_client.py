@@ -10,6 +10,14 @@ from __future__ import annotations
 
 from typing import Any
 
+# Every call site passes the same (url, kwargs) signature on every request
+# (e.g. rate_limiter.py's hot path), so each call used to build a brand-new,
+# never-closed ConnectionPool. Memoize successful clients by (url, kwargs) so
+# repeated calls reuse one pool. Failures are deliberately NOT cached — a
+# momentarily-unreachable Redis must still be retried on the next call rather
+# than being remembered as down for the life of the process.
+_CLIENT_CACHE: dict[tuple[str, tuple[tuple[str, Any], ...]], Any] = {}
+
 
 def safe_redis_from_url(url: str | None, **from_url_kwargs: Any):
     """
@@ -18,6 +26,12 @@ def safe_redis_from_url(url: str | None, **from_url_kwargs: Any):
     """
     if not url or "invalid-redis" in url:
         return None
+
+    cache_key = (url, tuple(sorted(from_url_kwargs.items())))
+    cached = _CLIENT_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
     import redis
 
     kwargs: dict[str, Any] = {
@@ -26,6 +40,8 @@ def safe_redis_from_url(url: str | None, **from_url_kwargs: Any):
     }
     kwargs.update(from_url_kwargs)
     try:
-        return redis.from_url(url, **kwargs)
+        client = redis.from_url(url, **kwargs)
     except Exception:
         return None
+    _CLIENT_CACHE[cache_key] = client
+    return client
