@@ -87,6 +87,15 @@ class Game(Base):
     igdb_rating_count = Column(Integer)
     igdb_aggregated_rating = Column(Float)
     category = Column(Integer, nullable=True)  # 0=main_game, 1=dlc_addon, 2=expansion, etc.
+    # IGDB's own release-status enum: 0=released, 2=alpha, 3=beta,
+    # 4=early_access, 5=offline, 6=cancelled, 7=rumored, 8=delisted. Not
+    # backfilled onto existing rows — NULL means "never checked," treated
+    # permissively (same reasoning as first_release_date's own migration).
+    # Confirmed live: relying on first_release_date alone let a wrong/early
+    # IGDB date ("Ghost of Yotei: Complete Edition") mislabel an unreleased
+    # game as "Released N days ago" in New Releases — this is the real
+    # cross-check that catches it.
+    igdb_status = Column(Integer, nullable=True)
     # IGDB's first_release_date, in full — release_year above is a derived
     # display scalar truncated from this at ingest time. Populated only by
     # ingest paths written after this column existed (the new-releases lane);

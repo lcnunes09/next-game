@@ -823,6 +823,19 @@ def get_new_releases_candidate_game_ids(user: User, db: Session) -> set[int]:
     Like get_subscription_candidate_game_ids, no igdb_rating ordering/cap —
     a brand-new release hasn't had time to earn critical acclaim yet, so
     gating on it here would defeat the whole point of the lane.
+
+    Two extra guards, both confirmed live against a real bug: "Ghost of
+    Yotei: Complete Edition" showed up here labeled "Released 22 days ago"
+    despite not actually being out yet — a wrong/early first_release_date
+    in IGDB's own data for a bundle/edition listing.
+    - first_release_date <= now: the ingest query (fetch_new_releases_batch)
+      already enforces this at write time, but nothing re-checked it here —
+      belt-and-suspenders against a future-dated row reaching this pool by
+      any other route.
+    - igdb_status is NULL (never checked — the ~10k pre-existing catalog
+      rows this isn't backfilled onto) or IN (0=released, 4=early_access):
+      excludes a row IGDB itself says isn't out (alpha/beta/rumored/
+      cancelled/delisted/offline) even when its date alone would pass.
     """
     from services.igdb_catalog import NEW_RELEASE_LANE_WINDOW_DAYS
 
@@ -830,13 +843,16 @@ def get_new_releases_candidate_game_ids(user: User, db: Session) -> set[int]:
     wishlist_ids = _wishlisted_game_ids(user, db)
     owned_canonical_ids = _owned_canonical_igdb_ids(user, db)
     owned_names = _owned_game_names(user, db)
-    cutoff = datetime.now(timezone.utc) - timedelta(days=NEW_RELEASE_LANE_WINDOW_DAYS)
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=NEW_RELEASE_LANE_WINDOW_DAYS)
 
     candidates = (
         db.query(Game)
         .filter(
             Game.first_release_date.isnot(None),
             Game.first_release_date >= cutoff,
+            Game.first_release_date <= now,
+            Game.igdb_status.is_(None) | Game.igdb_status.in_([0, 4]),
             Game.igdb_enriched_at.isnot(None),
             ~exists().where(and_(UserGame.user_id == user.id, UserGame.game_id == Game.id)),
             ~func.coalesce(Game.igdb_version_parent, Game.igdb_id).in_(owned_canonical_ids),

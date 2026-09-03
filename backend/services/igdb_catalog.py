@@ -112,6 +112,7 @@ def _parse_catalog_game(igdb_game: dict, cover_map: Optional[dict] = None) -> di
         "igdb_rating": igdb_game.get("rating"),
         "igdb_rating_count": igdb_game.get("rating_count"),
         "igdb_aggregated_rating": igdb_game.get("aggregated_rating"),
+        "igdb_status": igdb_game.get("status"),
         "steam_appid": _extract_steam_appid(igdb_game),
         "header_image": header_image,
         "igdb_artwork_url": igdb_artwork_url,
@@ -170,6 +171,7 @@ def _upsert_catalog_game(db: Session, parsed: dict) -> Game:
         igdb_rating=parsed.get("igdb_rating"),
         igdb_rating_count=parsed.get("igdb_rating_count"),
         igdb_aggregated_rating=parsed.get("igdb_aggregated_rating"),
+        igdb_status=parsed.get("igdb_status"),
         category=parsed.get("category"),
         age_ratings=parsed.get("age_ratings"),
         igdb_version_parent=parsed.get("igdb_version_parent"),
@@ -252,7 +254,7 @@ async def fetch_new_releases_batch(offset: int, limit: int, now: Optional[dateti
     query = (
         "fields id,name,summary,cover.url,artworks.url,artworks.width,artworks.height,genres.name,themes.name,game_modes.name,"
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
-        "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
+        "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,status,"
         "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent,dlcs,expansions; "
         f"where first_release_date >= {lower_bound} & first_release_date <= {upper_bound} & "
         f"platforms = ({platform_ids}) & genres != null & cover != null & themes != (42); "

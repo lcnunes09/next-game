@@ -3085,6 +3085,55 @@ class TestGetNewReleasesCandidateGameIds:
         user = make_user(db)
         assert game.id not in get_new_releases_candidate_game_ids(user, db)
 
+    def _in_the_future(self, days=22):
+        from datetime import datetime, timedelta, timezone
+        return datetime.now(timezone.utc) + timedelta(days=days)
+
+    def test_a_future_dated_release_is_excluded_regardless_of_status(self, db: Session):
+        """Confirmed live: 'Ghost of Yotei: Complete Edition' had a
+        first_release_date within the lane's own display window but in the
+        future — belt-and-suspenders against a wrong/early IGDB date, or
+        any other route that might attach a future date, independent of
+        whether igdb_status is known."""
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Not Actually Out Yet",
+            first_release_date=self._in_the_future(), igdb_status=0,
+        )
+        user = make_user(db)
+        assert game.id not in get_new_releases_candidate_game_ids(user, db)
+
+    def test_a_past_dated_release_with_a_not_released_status_is_excluded(self, db: Session):
+        """The other half of the fix: even a PAST first_release_date must
+        not be trusted alone when IGDB's own status says the game isn't
+        actually out (alpha/beta/rumored/cancelled/delisted/offline)."""
+        user = make_user(db)
+        for status in (2, 3, 5, 6, 7, 8):
+            game = make_game(
+                db, steam_appid=None, igdb_id=status, name=f"Status {status}",
+                first_release_date=self._within_window(), igdb_status=status,
+            )
+            assert game.id not in get_new_releases_candidate_game_ids(user, db)
+
+    def test_a_past_dated_release_with_status_released_or_early_access_is_included(self, db: Session):
+        user = make_user(db)
+        for status in (0, 4):
+            game = make_game(
+                db, steam_appid=None, igdb_id=100 + status, name=f"Status {status}",
+                first_release_date=self._within_window(), igdb_status=status,
+            )
+            assert game.id in get_new_releases_candidate_game_ids(user, db)
+
+    def test_a_past_dated_release_with_unknown_status_is_still_included(self, db: Session):
+        """The ~10k pre-existing catalog rows will never have igdb_status
+        backfilled — NULL must stay permissive, or the lane would silently
+        lose every legacy row on top of the actual bug fix."""
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Never Checked",
+            first_release_date=self._within_window(), igdb_status=None,
+        )
+        user = make_user(db)
+        assert game.id in get_new_releases_candidate_game_ids(user, db)
+
     def test_no_rating_cutoff_or_cap(self, db: Session):
         """Unlike get_discover_candidate_game_ids: a brand-new release
         hasn't had time to earn a rating at all yet."""
