@@ -5,6 +5,7 @@ Also supports discover: recommend games outside the user's library (catalog pool
 """
 import logging
 import math
+import unicodedata
 from typing import Optional
 import numpy as np
 from sqlalchemy.orm import Session, joinedload
@@ -586,7 +587,7 @@ def _owned_canonical_igdb_ids(user: User, db: Session) -> set[int]:
 
 
 def _owned_game_names(user: User, db: Session) -> set[str]:
-    """Every owned game's own name, lowercased — a name-based fallback for
+    """Every owned game's own name, normalized — a name-based fallback for
     catching a same-game edition IGDB's own version_parent field leaves
     unlinked. Confirmed live: 'Ghost of Tsushima' (igdb_id 75235, owned) and
     'Ghost of Tsushima: Director's Cut' (igdb_id 153700, recommended in
@@ -600,7 +601,7 @@ def _owned_game_names(user: User, db: Session) -> set[str]:
         .filter(UserGame.user_id == user.id, Game.name.isnot(None))
         .all()
     )
-    return {r[0].strip().lower() for r in rows if r[0] and r[0].strip()}
+    return {_normalize_for_name_match(r[0]) for r in rows if r[0] and r[0].strip()}
 
 
 # Separators IGDB commonly uses right after a base title to name an edition
@@ -610,11 +611,41 @@ def _owned_game_names(user: User, db: Session) -> set[str]:
 # earlier entry (e.g. excluding "Doom Eternal" from someone who owns "Doom").
 _EDITION_SUFFIX_SEPARATORS = (":", " -", " (")
 
+#: Marketing words/phrases IGDB sometimes appends directly after a base
+#: title with a bare space rather than one of _EDITION_SUFFIX_SEPARATORS
+#: above (confirmed live: "Crimson Desert Enhanced" recommended in
+#: New Releases despite an owned "Crimson Desert" — no colon/dash/paren, so
+#: the separator check alone missed it). A curated word list, not "any bare
+#: space" — that would also misclassify a genuine sequel's own title
+#: (excluding "Doom Eternal" from someone who owns "Doom"). Checked as a
+#: whole-word/phrase prefix of the remaining suffix, so "Enhancement"
+#: (a different word) does not falsely match "Enhanced".
+_EDITION_MARKER_PHRASES = (
+    "enhanced", "remastered", "remaster", "redux", "reborn", "revamped",
+    "definitive edition", "complete edition", "ultimate edition",
+    "deluxe edition", "goty edition", "game of the year edition",
+    "anniversary edition", "extended edition", "director's cut",
+    "special edition", "gold edition", "legendary edition",
+)
+
+
+def _normalize_for_name_match(name: str) -> str:
+    """Strip diacritics before any name-based game-identity comparison —
+    IGDB is not internally consistent about which of a game's own listings
+    carries the accented spelling. Confirmed live: the owned "Ghost of
+    Yōtei" vs. the unowned "Ghost of Yotei: Complete Edition" — a plain 'o'
+    vs. 'ō' broke a plain .lower() prefix match completely, even though
+    these are the same game."""
+    decomposed = unicodedata.normalize("NFKD", name)
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).strip().lower()
+
 
 def _is_edition_of_an_owned_game(candidate_name: Optional[str], owned_names: set[str]) -> bool:
+    """`owned_names` must already be normalized via _normalize_for_name_match
+    (see _owned_game_names) — this only normalizes `candidate_name` itself."""
     if not candidate_name or not owned_names:
         return False
-    name_lower = candidate_name.strip().lower()
+    name_lower = _normalize_for_name_match(candidate_name)
     for owned in owned_names:
         if name_lower == owned:
             continue  # an exact-name duplicate isn't "an edition of" itself; the id-based checks own this case
@@ -622,7 +653,39 @@ def _is_edition_of_an_owned_game(candidate_name: Optional[str], owned_names: set
             suffix = name_lower[len(owned):]
             if any(suffix.startswith(sep) for sep in _EDITION_SUFFIX_SEPARATORS):
                 return True
+            stripped_suffix = suffix.lstrip()
+            if stripped_suffix and any(
+                stripped_suffix.startswith(phrase) for phrase in _EDITION_MARKER_PHRASES
+            ):
+                return True
     return False
+
+
+def _is_same_underlying_game(a: Game, b: Game) -> bool:
+    """True when `a` and `b` are two Game rows for the same real release —
+    either linked by IGDB's own version_parent, or one's name is an
+    edition-suffixed variant of the other's (_is_edition_of_an_owned_game's
+    own heuristic, checked in both directions since either row could be the
+    "base" name IGDB happens to have used). Used to keep a "why you'd like
+    this" explanation from citing a candidate's own base game (or a sibling
+    edition) as if it were a genuinely different, similar game — confirmed
+    live: an explanation for "Ghost of Yotei: Complete Edition" cited the
+    player's own owned "Ghost of Yōtei" as "games you enjoy such as...",
+    since most_similar_seed_games_blended had no notion that the two were
+    the same release."""
+    if a.igdb_id and b.igdb_id:
+        canonical_a = a.igdb_version_parent or a.igdb_id
+        canonical_b = b.igdb_version_parent or b.igdb_id
+        if canonical_a == canonical_b:
+            return True
+    name_a = _normalize_for_name_match(a.name) if a.name else ""
+    name_b = _normalize_for_name_match(b.name) if b.name else ""
+    if not name_a or not name_b:
+        return False
+    return (
+        _is_edition_of_an_owned_game(name_a, {name_b})
+        or _is_edition_of_an_owned_game(name_b, {name_a})
+    )
 
 
 def _passes_candidate_filters(
@@ -631,17 +694,31 @@ def _passes_candidate_filters(
     """Shared Python-side filter tail for every candidate-pool function
     below (discover, subscription, new-releases): has genres (insufficient
     metadata otherwise), not erotic content, not already dismissed/disliked
-    by the user, not already pinned on the wishlist (shown there only), and
-    not a same-game edition of something already owned that the id-based
-    exclusion above missed (see _is_edition_of_an_owned_game). SQLite's test
-    harness can't array_length these — same reason _cleanup_unwanted_games
-    filters in Python rather than SQL."""
+    by the user, not already pinned on the wishlist (shown there only), not
+    an exact-name duplicate of something already owned, and not a same-game
+    edition of something already owned that the id-based exclusion above
+    missed (see _is_edition_of_an_owned_game). SQLite's test harness can't
+    array_length these — same reason _cleanup_unwanted_games filters in
+    Python rather than SQL.
+
+    The exact-name check exists because _is_edition_of_an_owned_game
+    deliberately skips an exact match — its own comment assumes the id-based
+    canonical-id exclusion already owns that case. Confirmed live it does
+    NOT always: the owned "Crimson Desert Enhanced" and a New Releases
+    candidate also named "Crimson Desert Enhanced" are two entirely
+    separate, unlinked igdb_ids (a real IGDB-side duplicate listing, no
+    version_parent connecting them at all) — the id-based check has nothing
+    to unify them on either, so this candidate slipped through both layers.
+    """
+    owned = owned_names or set()
+    is_exact_owned_duplicate = bool(game.name and _normalize_for_name_match(game.name) in owned)
     return (
         bool(game.genres)
         and not (game.themes and "Erotic" in game.themes)
         and game.id not in excluded_ids
         and game.id not in wishlist_ids
-        and not _is_edition_of_an_owned_game(game.name, owned_names or set())
+        and not is_exact_owned_duplicate
+        and not _is_edition_of_an_owned_game(game.name, owned)
     )
 
 
@@ -1012,15 +1089,37 @@ def _dedupe_editions(scored: list[tuple], games_by_id: dict) -> list[tuple]:
     mirrors the coalesce(igdb_version_parent, igdb_id) used for the owned-
     edition exclusion, falling back further to the row's own id so a game
     IGDB has no match for at all never collides with anything else.
+
+    Also catches a second, distinct case with no version_parent link at
+    all: two Game rows for the exact same release under two different
+    igdb_ids. Confirmed live: "Crimson Desert Enhanced" ingested twice
+    (igdb_id 125633 and 414979, presumably a real IGDB-side re-listing) —
+    the canonical-id check above has nothing to unify them on, since
+    neither row points at the other. A second pass on normalized exact
+    name catches this the same way _is_edition_of_an_owned_game already
+    treats an exact name match as "the same game," not just "an edition
+    of" it. Gated to games with a real igdb_id on both sides — two
+    catalog-unmatched rows sharing a name is far more likely coincidental
+    (or a data gap) than the same real release.
     """
     seen_canonical_ids = set()
+    seen_names = set()
     deduped = []
     for entry in scored:
         game = games_by_id[entry[0]]
         canonical_id = game.igdb_version_parent or game.igdb_id or f"g{game.id}"
         if canonical_id in seen_canonical_ids:
             continue
+        normalized_name = (
+            _normalize_for_name_match(game.name)
+            if game.name and game.igdb_id is not None
+            else None
+        )
+        if normalized_name and normalized_name in seen_names:
+            continue
         seen_canonical_ids.add(canonical_id)
+        if normalized_name:
+            seen_names.add(normalized_name)
         deduped.append(entry)
     return deduped
 
@@ -1199,6 +1298,12 @@ def most_similar_seed_games_blended(
     Widens the TF-IDF candidate pool before blending (top_n * 3, min 6) so
     a strong semantic match that would have ranked just outside pure-
     TF-IDF's own top N still gets a chance to surface once blended in.
+
+    Never returns a seed that is the same underlying release as the
+    candidate under a different Game row (see _is_same_underlying_game) —
+    that isn't a "similar" game, it's a literal self-reference, and would
+    otherwise produce a nonsensical explanation like "similar to games you
+    enjoy such as {the candidate's own base game}".
     """
     from recommender.content_model import most_similar_seed_games as _tfidf_most_similar
 
@@ -1207,12 +1312,20 @@ def most_similar_seed_games_blended(
         return []
 
     candidate = db.query(Game).filter(Game.id == candidate_game_id).first()
+    pool_ids = [gid for gid, _ in tfidf_pairs]
+    seeds_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(pool_ids)).all()}
+
+    if candidate is not None:
+        tfidf_pairs = [
+            (gid, score) for gid, score in tfidf_pairs
+            if gid not in seeds_by_id or not _is_same_underlying_game(candidate, seeds_by_id[gid])
+        ]
+    if not tfidf_pairs:
+        return []
+
     candidate_embedding = _candidate_embedding_for(candidate) if candidate else None
     if candidate_embedding is None:
         return tfidf_pairs[:top_n]
-
-    pool_ids = [gid for gid, _ in tfidf_pairs]
-    seeds_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(pool_ids)).all()}
 
     blended = []
     for game_id, tfidf_score in tfidf_pairs:
