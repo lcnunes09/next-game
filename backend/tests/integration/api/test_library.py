@@ -1184,6 +1184,49 @@ class TestSyncLibraryBackground:
         ):
             await _sync_library_bg(STEAM_ID)
 
+    async def test_bg_sync_commits_in_batches_not_once_per_game(self, db):
+        """Regression guard: upsert_game/upsert_user_game used to each
+        commit per call — ~2 round-trip commits per owned game. A 60-game
+        sync (comfortably over one 50-game commit boundary) should commit a
+        small, bounded number of times, not roughly 2x the game count."""
+        from unittest.mock import AsyncMock, patch
+        from sqlalchemy.orm import Session
+        from api.library import _sync_library_bg
+
+        profile = {"personaname": "Gamer", "avatarfull": "", "profileurl": ""}
+        games_raw = [
+            {"appid": 1000 + i, "name": f"Game {i}", "playtime_forever": 30}
+            for i in range(60)
+        ]
+        achievements = {"total": 5, "unlocked": 3, "score": 60.0}
+
+        real_commit = Session.commit
+        commit_count = 0
+
+        def _counting_commit(self, *a, **k):
+            nonlocal commit_count
+            commit_count += 1
+            return real_commit(self, *a, **k)
+
+        with (
+            patch("api.steam.fetch_player_summary", new=AsyncMock(return_value=profile)),
+            patch("api.steam.fetch_owned_games", new=AsyncMock(return_value=games_raw)),
+            patch("api.steam.fetch_achievements", new=AsyncMock(return_value=achievements)),
+            patch("api.library._enrich_batch", new=AsyncMock()),
+            patch("api.stats._invalidate"),
+            patch.object(Session, "commit", _counting_commit),
+        ):
+            await _sync_library_bg(STEAM_ID)
+
+        # Previously: ~2 commits/game (120) + a couple more = well over 100.
+        # Now: one at the 50-game boundary, one for the account row, plus a
+        # couple of incidental commits elsewhere in the sync (user upsert,
+        # sync-state bookkeeping) — a handful, not triple digits.
+        assert commit_count <= 6, f"expected a handful of batched commits, got {commit_count}"
+
+        from models import UserGame
+        assert db.query(UserGame).count() == 60
+
 
 @pytest.mark.asyncio
 class TestEnrichBatch:
