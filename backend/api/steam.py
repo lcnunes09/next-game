@@ -343,8 +343,11 @@ def upsert_game(db: Session, steam_game: dict) -> Game:
             platform_game_id=str(appid),
         ))
 
-    db.commit()
-    db.refresh(game)
+    # flush, not commit — a per-game commit here meant ~297 round-trip
+    # commits for one library sync. The caller commits periodically across
+    # the whole batch instead; flush is enough to make `game`'s id and
+    # updated columns visible to the rest of this request/task.
+    db.flush()
     return game
 
 
@@ -387,9 +390,9 @@ def upsert_user_game(
         completion_pct=float(achievements["score"]) if achievements is not None else None,
         platform_extra={"playtime_2weeks": steam_game.get("playtime_2weeks", 0)},
     )
+    # recompute() already flushes — no separate commit/refresh needed here.
+    # See upsert_game's matching comment: the caller commits periodically
+    # across the whole sync batch instead of once per game.
     recompute(db, ug)
-
-    db.commit()
-    db.refresh(ug)
     return ug
 

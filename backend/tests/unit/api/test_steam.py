@@ -115,6 +115,17 @@ class TestUpsertGame:
 
         assert db.query(GamePlatformRef).filter_by(platform="steam", platform_game_id="730").count() == 1
 
+    def test_does_not_commit_the_transaction(self, db):
+        """A per-game commit here meant ~1 round-trip commit per owned game
+        during a library sync. The caller (api/library.py's sync loop) now
+        owns committing, in batches — this must only flush."""
+        with patch.object(db, "commit") as mock_commit:
+            game = upsert_game(db, {"appid": 730, "name": "CS2"})
+        mock_commit.assert_not_called()
+        # Still visible within the (uncommitted) transaction — flush, not a
+        # no-op — so the caller can immediately use the returned row.
+        assert game.id is not None
+
 
 # ── compute_auto_status ───────────────────────────────────────────────────────
 
@@ -176,6 +187,19 @@ class TestUpsertUserGame:
         assert ug.user_id == user.id
         assert ug.game_id == game.id
         assert db.query(UserGame).filter(UserGame.user_id == user.id).count() == 1
+
+    def test_does_not_commit_the_transaction(self, db):
+        """Same reasoning as upsert_game's own version of this test — the
+        sync loop that calls this now owns committing, in batches."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=570)
+        steam_game = {"appid": 570, "playtime_forever": 0, "playtime_2weeks": 0}
+        achievements = {"total": 0, "unlocked": 0, "score": 0.0}
+
+        with patch.object(db, "commit") as mock_commit:
+            ug = upsert_user_game(db, user, game, steam_game, achievements)
+        mock_commit.assert_not_called()
+        assert ug.id is not None
 
     @pytest.mark.parametrize(
         ("steam_game", "achievements", "expected_status"),
