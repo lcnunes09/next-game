@@ -379,7 +379,17 @@ def sync_psn_library_task(self, user_id: int = None):
             pass
 
 
-IGDB_ENRICH_BATCH = 50  # games per run
+# Confirmed live: enrich_game makes ~2 igdb_query calls per Steam-appid game
+# (find_igdb_id_by_steam + fetch_igdb_game) and 1 per non-Steam game
+# (search_igdb_candidates) — against the "igdb" rate bucket's 3.5 req/s
+# (services/rate_limiter.py, ~12,600 req/hour budget, shared with on-demand
+# enrichment and the weekly catalog ingest), a 50-game batch uses well
+# under 1% of the hourly budget. At this hourly cadence, a large unenriched
+# backlog (a fresh install, or a big batch of newly-ingested catalog rows)
+# took days to clear instead of well under an hour. Raised conservatively,
+# not to the ceiling — 500 games/run still leaves the large majority of the
+# budget for everything else sharing this bucket.
+IGDB_ENRICH_BATCH = 500  # games per run
 
 
 def enrich_pending_games(db, batch_size: int = IGDB_ENRICH_BATCH) -> dict:
