@@ -7,7 +7,7 @@
  * other sections (dataset stats, pull/expand, embeddings, search, export)
  * are stubbed to idle/empty so they render without extra setup.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { AiDatasetTab } from "@/app/(app)/settings/tabs/AiDatasetTab"
@@ -115,6 +115,58 @@ describe("AiDatasetTab — Catalog Enrichment", () => {
     expect(container.textContent).toMatch(/Last checked/)
     // No "Check New Games" affordance anywhere — that pass is schedule-only.
     expect(screen.queryByRole("button", { name: "Check New Games" })).not.toBeInTheDocument()
+  })
+
+  describe("poll cadence", () => {
+    // This section is the one poller in the file that deliberately keeps
+    // polling while idle (an hourly cron can start a run with no user
+    // action on this page) — the fix is a slower idle cadence, not no
+    // idle polling at all. Every other section's poller already gates on
+    // its own running state and isn't re-tested here.
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it("does not re-poll within 3s while idle", async () => {
+      const { getHltbEnrichmentStatus } = await import("@/lib/api")
+
+      render(<AiDatasetTab session={{ steamId: "1", name: "Test", avatar: "" }} />)
+      await vi.waitFor(() => expect(getHltbEnrichmentStatus).toHaveBeenCalledTimes(1))
+
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(getHltbEnrichmentStatus).toHaveBeenCalledTimes(1)
+
+      await vi.advanceTimersByTimeAsync(17000) // total 20s — the idle interval
+      expect(getHltbEnrichmentStatus).toHaveBeenCalledTimes(2)
+    })
+
+    it("re-polls every ~3s once a run is active", async () => {
+      const { getHltbEnrichmentStatus } = await import("@/lib/api")
+      ;(getHltbEnrichmentStatus as ReturnType<typeof vi.fn>).mockResolvedValue(
+        idleHltb({ status: "running", total: 100, done: 10 })
+      )
+
+      render(<AiDatasetTab session={{ steamId: "1", name: "Test", avatar: "" }} />)
+
+      // Wait for the "running" state to actually land (not just the first
+      // fetch call) — the poll effect re-runs off `anyRunning`, which only
+      // flips true after this first response is committed to state, so the
+      // interval isn't re-armed at the fast cadence until then.
+      await vi.waitFor(() => {
+        expect(screen.getByText(/Automatic hourly HowLongToBeat check/)).toBeInTheDocument()
+      })
+      const callsSoFar = (getHltbEnrichmentStatus as ReturnType<typeof vi.fn>).mock.calls.length
+
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(getHltbEnrichmentStatus).toHaveBeenCalledTimes(callsSoFar + 1)
+
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(getHltbEnrichmentStatus).toHaveBeenCalledTimes(callsSoFar + 2)
+    })
   })
 
   it("shows 'nothing to do' text and disables the button when the retry queue is empty", async () => {
