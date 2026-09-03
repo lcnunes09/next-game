@@ -66,17 +66,25 @@ function CatalogEnrichmentSection({ datasetStats }: { datasetStats: DatasetStats
 
   // Load initial status, then poll continuously — even while idle, so a
   // "waiting on the other pass" handoff (blocked_by) or an
-  // externally-triggered run (the hourly schedule) shows up without a page
-  // refresh.
+  // externally-triggered run (the hourly schedule, tasks/celery_app.py's
+  // enrich-hltb-hourly) shows up without a page refresh. Every sibling
+  // poller in this file only polls while its own job is running, since it's
+  // the only thing that can ever start one — this one is the one exception,
+  // for a real reason, not an oversight. Rather than dropping idle polling
+  // entirely (which would silently lose that "started by the hourly cron"
+  // case), it just runs far less often while idle — catching an
+  // hourly-cadence event doesn't need 3-second responsiveness — and speeds
+  // back up to 3s the moment a run is actually active, whichever side
+  // started it.
   useEffect(() => {
     getHltbEnrichmentStatus().then(setHltbStatus).catch(() => {})
     getRecheckUnmatchedStatus().then(setRecheckStatus).catch(() => {})
   }, [])
 
   useEffect(() => {
-    const id = setInterval(() => { refresh() }, 3000)
+    const id = setInterval(() => { refresh() }, anyRunning ? 3000 : 20000)
     return () => clearInterval(id)
-  }, [])
+  }, [anyRunning])
 
   async function handleStartRetry() {
     setLoadingRetry(true)
