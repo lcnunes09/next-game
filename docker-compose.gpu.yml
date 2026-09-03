@@ -1,0 +1,23 @@
+# Opt-in NVIDIA GPU acceleration for Ollama. Merge this on top of the base
+# file — it only adds a device reservation to the existing `ollama` service,
+# it doesn't stand alone:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+#
+# Or, to make plain `docker compose up` include it automatically, set in
+# your local .env (see .env.example):
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.gpu.yml
+#
+# Requires the NVIDIA Container Toolkit on the host
+# (https://github.com/NVIDIA/nvidia-container-toolkit). Without it, Ollama
+# runs on CPU — slower, but fully functional (see docs/architecture.md).
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
