@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useRef, useMemo } from "react"
+import { useState, useEffect, useRef, useMemo, useCallback } from "react"
 import Link from "next/link"
 import { Sparkles, RefreshCw, MessageSquare, AlertCircle, CheckCircle2, BookOpen, Compass, Hourglass, Rocket } from "lucide-react"
 import { RecommendationCard } from "@/components/RecommendationCard"
@@ -87,6 +87,47 @@ export default function RecommendationsPage() {
   
   // Feedback state - fetched once at page level
   const [feedbackMap, setFeedbackMap] = useState<Map<number, RecommendationFeedback>>(new Map())
+
+  // Stable handler identities for the memoized card components below
+  // (RecommendationCard/DiscoverCard/ContinuePlayingCard) — each was
+  // previously an inline arrow function recreated every render, which
+  // defeats React.memo just as surely as not memoizing at all (confirmed
+  // live: typing in Mood Search re-rendered every visible card on the
+  // page, since this whole component re-renders on every keystroke).
+  // All setters use the functional-updater form, so none of these
+  // actually depend on outside state — empty dependency arrays are correct,
+  // not just convenient.
+  const handleFeedbackChange = useCallback((gameId: number, feedback: RecommendationFeedback | null) => {
+    setFeedbackMap((prev) => {
+      const next = new Map(prev)
+      if (feedback) {
+        next.set(gameId, feedback)
+      } else {
+        next.delete(gameId)
+      }
+      return next
+    })
+  }, [])
+
+  const handleDismissRec = useCallback((gameId: number) => {
+    setRecs((prev) => prev.filter((r) => r.game_id !== gameId))
+  }, [])
+
+  const handleDismissDiscoverItem = useCallback((gameId: number) => {
+    setDiscoverItems((prev) => prev.filter((d) => d.game_id !== gameId))
+  }, [])
+
+  const handleDismissNewReleaseItem = useCallback((gameId: number) => {
+    setNewReleaseItems((prev) => prev.filter((d) => d.game_id !== gameId))
+  }, [])
+
+  const handleWishlistChanged = useCallback(() => {
+    getWishlist().then(setWishlist).catch(() => {})
+  }, [])
+
+  const handleContinuePlayingFinished = useCallback((gameId: number) => {
+    setContinuePlaying((prev) => prev.filter((g) => g.game_id !== gameId))
+  }, [])
 
   // Auto-enrich HLTB data for recommendations (non-blocking)
   function enrichHltbForRecommendations(steamId: string, recommendations: Recommendation[]) {
@@ -694,26 +735,14 @@ export default function RecommendationsPage() {
             ) : (
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {recs.map((rec, i) => (
-                  <RecommendationCard 
-                    key={rec.id} 
-                    rec={rec}  
-                    index={i} 
+                  <RecommendationCard
+                    key={rec.id}
+                    rec={rec}
+                    index={i}
                     fromLibrary={true}
                     initialFeedback={feedbackMap.get(rec.game_id)}
-                    onFeedbackChange={(gameId, feedback) => {
-                      setFeedbackMap(prev => {
-                        const next = new Map(prev)
-                        if (feedback) {
-                          next.set(gameId, feedback)
-                        } else {
-                          next.delete(gameId)
-                        }
-                        return next
-                      })
-                    }}
-                    onDismiss={(gameId) => {
-                      setRecs(prev => prev.filter(r => r.game_id !== gameId))
-                    }}
+                    onFeedbackChange={handleFeedbackChange}
+                    onDismiss={handleDismissRec}
                   />
                 ))}
               </div>
@@ -742,23 +771,9 @@ export default function RecommendationsPage() {
                     index={i}
                     isInWishlist={wishlist.some((w) => w.game_id === item.game_id)}
                     initialFeedback={feedbackMap.get(item.game_id)}
-                    onFeedbackChange={(gameId, feedback) => {
-                      setFeedbackMap((prev) => {
-                        const next = new Map(prev)
-                        if (feedback) {
-                          next.set(gameId, feedback)
-                        } else {
-                          next.delete(gameId)
-                        }
-                        return next
-                      })
-                    }}
-                    onWishlistChange={() => {
-                      getWishlist().then(setWishlist).catch(() => {})
-                    }}
-                    onDismiss={(gameId) => {
-                      setDiscoverItems((prev) => prev.filter((d) => d.game_id !== gameId))
-                    }}
+                    onFeedbackChange={handleFeedbackChange}
+                    onWishlistChange={handleWishlistChanged}
+                    onDismiss={handleDismissDiscoverItem}
                   />
                 ))}
               </div>
@@ -787,23 +802,9 @@ export default function RecommendationsPage() {
                     index={i}
                     isInWishlist={wishlist.some((w) => w.game_id === item.game_id)}
                     initialFeedback={feedbackMap.get(item.game_id)}
-                    onFeedbackChange={(gameId, feedback) => {
-                      setFeedbackMap((prev) => {
-                        const next = new Map(prev)
-                        if (feedback) {
-                          next.set(gameId, feedback)
-                        } else {
-                          next.delete(gameId)
-                        }
-                        return next
-                      })
-                    }}
-                    onWishlistChange={() => {
-                      getWishlist().then(setWishlist).catch(() => {})
-                    }}
-                    onDismiss={(gameId) => {
-                      setNewReleaseItems((prev) => prev.filter((d) => d.game_id !== gameId))
-                    }}
+                    onFeedbackChange={handleFeedbackChange}
+                    onWishlistChange={handleWishlistChanged}
+                    onDismiss={handleDismissNewReleaseItem}
                   />
                 ))}
               </div>
@@ -830,7 +831,7 @@ export default function RecommendationsPage() {
                     key={item.game_id}
                     item={item}
                     index={i}
-                    onFinished={(gameId) => setContinuePlaying((prev) => prev.filter((g) => g.game_id !== gameId))}
+                    onFinished={handleContinuePlayingFinished}
                   />
                 ))}
               </div>

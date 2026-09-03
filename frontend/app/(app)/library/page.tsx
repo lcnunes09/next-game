@@ -350,7 +350,12 @@ export default function LibraryPage() {
     }
   }
 
-  function handleGameUpdate(updated: UserGame) {
+  // Stable handler identities for the memoized GameCard below — a per-card
+  // inline closure here would defeat React.memo just as surely as skipping
+  // it. onClick/onWishlistToggle now receive the game (or its id + name)
+  // back from GameCard itself, so none of these need to close over which
+  // specific card they belong to.
+  const handleGameUpdate = useCallback((updated: UserGame) => {
     setAllGames((prev) =>
       updated.hidden
         ? prev.filter((g) => g.id !== updated.id)
@@ -361,7 +366,24 @@ export default function LibraryPage() {
     // left showing whatever was fetched at page load until the next full
     // reload, silently stale after every single edit made from the modal.
     getStats().then(setStats).catch(() => null)
-  }
+  }, [])
+
+  const handleCardClick = useCallback((ug: UserGame) => {
+    setSelectedGame(ug)
+    setModalOpen(true)
+  }, [])
+
+  const handleWishlistToggle = useCallback((gameId: number, isWishlisted: boolean, gameName: string) => {
+    setAllGames((prev) =>
+      prev.map((g) => (g.game.id === gameId ? { ...g, is_wishlisted: isWishlisted } : g))
+    )
+    setSubscriptionCatalogGames((prev) =>
+      prev.map((g) => (g.game.id === gameId ? { ...g, is_wishlisted: isWishlisted } : g))
+    )
+    toast.success(
+      isWishlisted ? `Added "${gameName}" to your wishlist` : `Removed "${gameName}" from your wishlist`
+    )
+  }, [])
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
@@ -539,7 +561,7 @@ export default function LibraryPage() {
                             // real examples), since each row's height
                             // follows its tallest card.
                             usePortraitCover
-                            onClick={() => { setSelectedGame(ug); setModalOpen(true) }}
+                            onClick={handleCardClick}
                             // Favoriting only makes sense for something you
                             // actually own — a Game-Pass-catalog card that
                             // was never played has no UserGame row for
@@ -548,20 +570,8 @@ export default function LibraryPage() {
                             // (that's a catalog-only field), so only an
                             // explicit `false` (a merged-in, unowned
                             // subscription row) disables this.
-                            onFavoriteToggle={ug.in_library !== false ? (updated) => handleGameUpdate(updated) : undefined}
-                            onWishlistToggle={(gameId, isWishlisted) => {
-                              setAllGames((prev) =>
-                                prev.map((g) => (g.game.id === gameId ? { ...g, is_wishlisted: isWishlisted } : g))
-                              )
-                              setSubscriptionCatalogGames((prev) =>
-                                prev.map((g) => (g.game.id === gameId ? { ...g, is_wishlisted: isWishlisted } : g))
-                              )
-                              toast.success(
-                                isWishlisted
-                                  ? `Added "${ug.game.name}" to your wishlist`
-                                  : `Removed "${ug.game.name}" from your wishlist`
-                              )
-                            }}
+                            onFavoriteToggle={ug.in_library !== false ? handleGameUpdate : undefined}
+                            onWishlistToggle={handleWishlistToggle}
                           />
                         ))}
                       </div>

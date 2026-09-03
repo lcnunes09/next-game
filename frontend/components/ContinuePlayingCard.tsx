@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, memo } from "react"
 import { motion } from "framer-motion"
 import { Sparkles, Clock, Hourglass, Trophy, CheckCircle2 } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
@@ -29,7 +29,7 @@ interface ContinuePlayingCardProps {
  * RecommendationCard/DiscoverCard, so opening the tab doesn't fire an Ollama
  * call per stale game.
  */
-export function ContinuePlayingCard({ item, index = 0, onFinished }: ContinuePlayingCardProps) {
+function ContinuePlayingCardImpl({ item, index = 0, onFinished }: ContinuePlayingCardProps) {
   const [expanded, setExpanded] = useState(false)
   const [explanation, setExplanation] = useState("")
   const [loadingExplanation, setLoadingExplanation] = useState(false)
@@ -294,3 +294,7 @@ export function ContinuePlayingCard({ item, index = 0, onFinished }: ContinuePla
     </motion.div>
   )
 }
+
+// See GameCard.tsx's identical comment — memoization only helps when the
+// caller's handler props are stable too (useCallback at each caller).
+export const ContinuePlayingCard = memo(ContinuePlayingCardImpl)

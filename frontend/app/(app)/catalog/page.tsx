@@ -466,6 +466,57 @@ export default function CatalogPage() {
     }
   }
 
+  // Stable handler identities for the memoized GameCard below — a per-card
+  // inline closure here would defeat React.memo just as surely as skipping
+  // it. onClick/onWishlistToggle/onFeedbackChange now receive the game (or
+  // its id + name) back from GameCard itself, so these don't need to close
+  // over which specific card they belong to.
+  const handleCardClick = useCallback(async (game: UserGame) => {
+    setSelectedGame(game)
+    // Trigger HLTB enrichment if not already enriched
+    if (steamId && !game.game.hltb_enriched_at) {
+      setEnrichingGameId(game.game.id)
+      try {
+        const response = await enrichCatalogGame(game.game.id)
+
+        if (response.status === "enriched" || response.status === "already_enriched") {
+          // Immediately refetch this specific game to get updated HLTB data
+          const freshGames = await getCatalogGames({
+            search: debouncedSearch,
+            limit: games.length,
+            offset: 0
+          })
+          const enrichedGame = freshGames.find(g => g.game.id === game.game.id)
+          if (enrichedGame) {
+            setGames(freshGames)
+            setSelectedGame(enrichedGame) // Update modal immediately
+          }
+        }
+        setEnrichingGameId(null)
+      } catch {
+        setEnrichingGameId(null)
+      }
+    }
+  }, [steamId, debouncedSearch, games.length])
+
+  const handleWishlistToggle = useCallback((gameId: number, isWishlisted: boolean, gameName: string) => {
+    setGames((prev) =>
+      prev.map((g) => (g.game.id === gameId ? { ...g, is_wishlisted: isWishlisted } : g))
+    )
+    toast.success(
+      isWishlisted ? `Added "${gameName}" to your wishlist` : `Removed "${gameName}" from your wishlist`
+    )
+  }, [])
+
+  const handleFeedbackChange = useCallback((gameId: number, feedbackType: "like" | "dislike" | null, gameName: string) => {
+    setGames((prev) =>
+      prev.map((g) => (g.game.id === gameId ? { ...g, feedback_type: feedbackType } : g))
+    )
+    if (feedbackType === "like") toast.success(`Liked "${gameName}" — we'll recommend more like this`)
+    else if (feedbackType === "dislike") toast.success(`Disliked "${gameName}" — we'll recommend less like this`)
+    else toast.success("Feedback removed")
+  }, [])
+
   return (
     <>
       <PageHeader
@@ -736,49 +787,9 @@ export default function CatalogPage() {
                         key={game.game.id || game.game.steam_appid || game.game.igdb_id}
                         userGame={game}
                         priority={vRow.index < priorityVirtualRows}
-                        onClick={async () => {
-                          setSelectedGame(game)
-                          // Trigger HLTB enrichment if not already enriched
-                          if (steamId && !game.game.hltb_enriched_at) {
-                            setEnrichingGameId(game.game.id)
-                            try {
-                              const response = await enrichCatalogGame(game.game.id)
-
-                              if (response.status === "enriched" || response.status === "already_enriched") {
-                                // Immediately refetch this specific game to get updated HLTB data
-                                const freshGames = await getCatalogGames({
-                                  search: debouncedSearch,
-                                  limit: games.length,
-                                  offset: 0
-                                })
-                                const enrichedGame = freshGames.find(g => g.game.id === game.game.id)
-                                if (enrichedGame) {
-                                  setGames(freshGames)
-                                  setSelectedGame(enrichedGame) // Update modal immediately
-                                }
-                              }
-                              setEnrichingGameId(null)
-                            } catch {
-                              setEnrichingGameId(null)
-                            }
-                          }
-                        }}
-                        onWishlistToggle={(gameId, isWishlisted) => {
-                          setGames((prev) =>
-                            prev.map((g) => (g.game.id === gameId ? { ...g, is_wishlisted: isWishlisted } : g))
-                          )
-                          toast.success(
-                            isWishlisted ? `Added "${game.game.name}" to your wishlist` : `Removed "${game.game.name}" from your wishlist`
-                          )
-                        }}
-                        onFeedbackChange={(gameId, feedbackType) => {
-                          setGames((prev) =>
-                            prev.map((g) => (g.game.id === gameId ? { ...g, feedback_type: feedbackType } : g))
-                          )
-                          if (feedbackType === "like") toast.success(`Liked "${game.game.name}" — we'll recommend more like this`)
-                          else if (feedbackType === "dislike") toast.success(`Disliked "${game.game.name}" — we'll recommend less like this`)
-                          else toast.success("Feedback removed")
-                        }}
+                        onClick={handleCardClick}
+                        onWishlistToggle={handleWishlistToggle}
+                        onFeedbackChange={handleFeedbackChange}
                         hideBadge={true}
                         usePortraitCover={true}
                       />
