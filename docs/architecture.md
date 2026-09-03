@@ -298,7 +298,8 @@ See `.env.example` for full list. Critical ones:
 Current design is single-user, single-machine:
 - PostgreSQL can handle 100k+ games easily
 - Redis used for caching and job queues
-- Ollama runs on CPU (GPU optional for faster inference)
+- Ollama runs on CPU by default (GPU optional for faster inference — opt in
+  via `docker-compose.gpu.yml`, see `.env.example`)
 - TF-IDF model fits in memory (~10 MB for 5k games)
 
 For multi-user:

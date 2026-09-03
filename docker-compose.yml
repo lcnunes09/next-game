@@ -78,6 +78,12 @@ services:
           cpus: '0.5'
           memory: 512M
 
+  # CPU-only by default, matching docs/architecture.md's documented fallback
+  # ("Ollama runs on CPU, GPU optional for faster inference"). The GPU device
+  # reservation used to live here unconditionally — on a host without
+  # nvidia-container-toolkit, that makes `docker compose up` fail outright
+  # instead of falling back to CPU as documented. GPU acceleration is now
+  # opt-in via docker-compose.gpu.yml (see .env.example's COMPOSE_FILE note).
   ollama:
     image: ollama/ollama:latest
     restart: unless-stopped
@@ -87,13 +93,6 @@ services:
       - "${OLLAMA_HOST_PORT:-11435}:11434"
     volumes:
       - ollama_data:/root/.ollama
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
 
   backend:
     build: *backend-build
