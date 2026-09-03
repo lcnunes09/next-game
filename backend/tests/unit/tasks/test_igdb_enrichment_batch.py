@@ -138,6 +138,19 @@ class TestBatchSelection:
         enricher(_mark_enriched)
         assert enrich_pending_games(db) == {"processed": 0, "enriched": 0, "failed": 0}
 
+    def test_the_default_batch_covers_a_backlog_well_over_the_old_50_game_size(self, db, enricher):
+        """Regression guard for the raised IGDB_ENRICH_BATCH default — a
+        real unenriched backlog (a fresh install, or a big batch of newly-
+        ingested catalog rows) used to take days to clear at 50/hour."""
+        from tasks.sync_tasks import IGDB_ENRICH_BATCH
+
+        assert IGDB_ENRICH_BATCH > 50
+        for i in range(60):
+            make_game(db, steam_appid=300 + i, name=f"Backlog {i}", igdb_enriched_at=None)
+        enricher(_mark_enriched)
+
+        assert enrich_pending_games(db)["processed"] == 60
+
     def test_a_refused_match_counts_as_processed_not_enriched(self, db, enricher):
         """best_match returning nothing is a normal outcome, not a failure."""
         def refuse(game, db_):
