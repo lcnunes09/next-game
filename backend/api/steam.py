@@ -114,7 +114,9 @@ async def fetch_player_summary(steam_id: str) -> Optional[dict]:
     return players[0] if players else None
 
 
-async def _fetch_player_achievements_raw(steam_id: str, appid: int) -> list[dict] | None:
+async def _fetch_player_achievements_raw(
+    steam_id: str, appid: int, client: Optional[httpx.AsyncClient] = None
+) -> list[dict] | None:
     """
     The raw GetPlayerAchievements achievements[] list (apiname/achieved/
     unlocktime per entry, no names or descriptions — Steam only includes
@@ -125,6 +127,12 @@ async def _fetch_player_achievements_raw(steam_id: str, appid: int) -> list[dict
 
     Returns None when the response is unusable (HTTP error, exhausted 429
     retries, transport error, success=false, or missing achievements list).
+
+    `client`: an already-open AsyncClient to reuse (keep-alive connection
+    pooling) — the library sync calls this once per owned game and opens
+    its own client for the whole run rather than paying a fresh TCP/TLS
+    handshake ~300 times. Omit it for a one-off call; a client is opened
+    and closed for just that call, same as before.
     """
     url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
     params = {
@@ -133,27 +141,32 @@ async def _fetch_player_achievements_raw(steam_id: str, appid: int) -> list[dict
         "appid": appid,
         "format": "json",
     }
-    data: dict | None = None
-    async with httpx.AsyncClient(timeout=15) as client:
+
+    async def _do_fetch(c: httpx.AsyncClient) -> dict | None:
         for attempt in range(4):
             try:
-                resp = await client.get(url, params=params)
+                resp = await c.get(url, params=params)
                 if resp.status_code == 429:
                     await asyncio.sleep(0.6 * (2**attempt))
                     continue
                 if resp.status_code != 200:
                     return None
-                data = resp.json()
-                break
+                return resp.json()
             except Exception:
                 return None
-        else:
-            logger.warning(
-                "GetPlayerAchievements rate-limited after retries (appid=%s)", appid
-            )
-            return None
+        logger.warning(
+            "GetPlayerAchievements rate-limited after retries (appid=%s)", appid
+        )
+        return None
 
-    assert data is not None
+    if client is not None:
+        data = await _do_fetch(client)
+    else:
+        async with httpx.AsyncClient(timeout=15) as owned_client:
+            data = await _do_fetch(owned_client)
+    if data is None:
+        return None
+
     ach_data = data.get("playerstats", {})
     if not isinstance(ach_data, dict):
         return None
@@ -173,14 +186,20 @@ async def _fetch_player_achievements_raw(steam_id: str, appid: int) -> list[dict
     return achievements
 
 
-async def fetch_achievements(steam_id: str, appid: int) -> dict | None:
+async def fetch_achievements(
+    steam_id: str, appid: int, client: Optional[httpx.AsyncClient] = None
+) -> dict | None:
     """
     Returns {total, unlocked, score} when Steam returns success + an achievements list.
 
     Returns None when the response is unusable. Callers must
     not overwrite stored stats with None — preserves last known values after rate limits.
+
+    `client`: see _fetch_player_achievements_raw — pass one already-open
+    AsyncClient when calling this in a loop (a library sync), omit it for a
+    one-off call.
     """
-    achievements = await _fetch_player_achievements_raw(steam_id, appid)
+    achievements = await _fetch_player_achievements_raw(steam_id, appid, client=client)
     if achievements is None:
         return None
     total = len(achievements)
