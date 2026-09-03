@@ -46,6 +46,11 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
 
   redis:
     image: redis:7-alpine
@@ -59,6 +64,19 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    # Deliberately generous relative to real usage (a few MB at rest): this
+    # is the Celery broker/result backend as well as the app's own cache and
+    # rate-limiter store (services/redis_client.py) — an OOM-killed Redis
+    # here would lose in-flight Celery tasks, a correctness bug, not just a
+    # perf one, so this cap exists as a safety net far above anything Redis
+    # itself is expected to need, not a tight ceiling. Redis's own eviction
+    # policy (maxmemory-policy) is a separate, more careful decision — not
+    # made here.
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
 
   ollama:
     image: ollama/ollama:latest
@@ -95,6 +113,15 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
+    # 4 uvicorn workers (entrypoint.sh) plus the sentence-transformer model
+    # each now warms at boot (PR: perf/embedder-startup-warmup) — confirmed
+    # live at ~1.6GB at rest before this limit existed, so this is sized
+    # with real headroom above that, not the bare idle number.
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2G
     depends_on: *backend-depends
 
   celery:
@@ -154,6 +181,13 @@ services:
       - .env
     volumes:
       - ./backend:/app
+    # Just the scheduler — no task execution happens in this process — so
+    # this is the lightest limit in the stack (confirmed live: ~50MB at rest).
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 256M
     depends_on: *backend-depends
 
   frontend:
@@ -175,6 +209,11 @@ services:
       STEAM_API_KEY: ${STEAM_API_KEY}
       NEXTAUTH_URL: ${NEXTAUTH_URL}
       BACKEND_URL: http://backend:8000
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
     depends_on:
       - backend
 
