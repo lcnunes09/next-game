@@ -1,5 +1,6 @@
 /**
- * Unit tests for the RecommendationHealth section (app/stats/page.tsx).
+ * Unit tests for the RecommendationHealth section, rendered by the
+ * Insights page's "Recommendation Health" tab (RecommendationHealthTab.tsx).
  *
  * Covers:
  * - Renders real percentages when every section has data
