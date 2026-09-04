@@ -67,6 +67,28 @@ export function steamLibraryCoverUrl(steamAppid: number | null | undefined): str
     : null
 }
 
+/** Below this aspect ratio, igdb_artwork_url is treated as unusable for a
+ * landscape hero slot — real, confirmed-live user reports of "cut/cropped"
+ * images. The backend's own selection (services/igdb_match.py) already
+ * filters to width > height at ingest time, but that alone still lets a
+ * near-square or mildly-portrait pick through, which a wide box (CoverThumb
+ * ~5:3, the detail modal ~2.8:1) then crops hard. This is a second,
+ * render-time line of defense, not a replacement for the backend filter. */
+export const MIN_USABLE_ARTWORK_ASPECT_RATIO = 1.3
+
+/** True when igdb_artwork_url's known dimensions are safe to render
+ * object-cover in a landscape slot. Absent dimensions (legacy rows,
+ * ingested before igdb_artwork_width/height existed — most of the
+ * catalog) default to usable — this only rejects a *confirmed* bad
+ * shape, it never invents suspicion from missing data. */
+export function isUsableLandscapeArtwork(
+  width: number | null | undefined,
+  height: number | null | undefined
+): boolean {
+  if (!width || !height) return true
+  return width / height >= MIN_USABLE_ARTWORK_ASPECT_RATIO
+}
+
 export function formatPlaytime(minutes: number): string {
   if (minutes < 60) return `${minutes}m`
   const h = Math.floor(minutes / 60)

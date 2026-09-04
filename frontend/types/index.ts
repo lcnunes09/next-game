@@ -14,6 +14,12 @@ export interface Game {
    *  Steam/Xbox/PlayStation once IGDB-matched; header_image is only a real
    *  banner for Steam, a tile/icon for Xbox/PlayStation. */
   igdb_artwork_url: string | null
+  /** igdb_artwork_url's real pixel dimensions — lets a landscape hero slot
+   *  detect a mismatched aspect ratio and fall back to the placeholder
+   *  instead of force-cropping it. Null on rows ingested before these
+   *  columns existed (not backfilled). */
+  igdb_artwork_width: number | null
+  igdb_artwork_height: number | null
   description: string | null
   genres: string[]
   themes: string[]

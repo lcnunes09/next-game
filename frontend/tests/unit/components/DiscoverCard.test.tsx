@@ -83,6 +83,8 @@ const mockItem: DiscoverItem = {
     capsule_image: null,
     igdb_cover_url: null,
     igdb_artwork_url: null,
+    igdb_artwork_width: null,
+    igdb_artwork_height: null,
     description: null,
     genres: ["RPG", "Action"],
     themes: ["Fantasy", "Open World"],
@@ -199,6 +201,30 @@ describe("DiscoverCard", () => {
 
     it("falls back to header_image when igdb_artwork_url is absent", () => {
       render(<DiscoverCard item={mockItem} />)
+      const image = screen.getByRole("img", { name: "Elden Ring" })
+      expect(image).toHaveAttribute("src", mockItem.header_image)
+    })
+
+    it("still uses igdb_artwork_url when its known dimensions are a safe landscape aspect ratio", () => {
+      const artworkUrl = "https://images.igdb.com/igdb/image/upload/t_1080p/wide-art.jpg"
+      const withArtwork = {
+        ...mockItem,
+        game: { ...mockItem.game!, igdb_artwork_url: artworkUrl, igdb_artwork_width: 1920, igdb_artwork_height: 1080 },
+      }
+      render(<DiscoverCard item={withArtwork} />)
+      expect(screen.getByRole("img", { name: "Elden Ring" })).toHaveAttribute("src", artworkUrl)
+    })
+
+    it("skips igdb_artwork_url and falls back to header_image when its known dimensions are too close to square", () => {
+      // Regression test for real, confirmed-live user reports of "cut/
+      // cropped" images — a mismatched-aspect pick force-cropped hard by
+      // this card's landscape (h-24 w-40, ~5:3) box.
+      const artworkUrl = "https://images.igdb.com/igdb/image/upload/t_1080p/near-square.jpg"
+      const withBadArtwork = {
+        ...mockItem,
+        game: { ...mockItem.game!, igdb_artwork_url: artworkUrl, igdb_artwork_width: 1000, igdb_artwork_height: 900 },
+      }
+      render(<DiscoverCard item={withBadArtwork} />)
       const image = screen.getByRole("img", { name: "Elden Ring" })
       expect(image).toHaveAttribute("src", mockItem.header_image)
     })

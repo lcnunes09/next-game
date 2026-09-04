@@ -690,3 +690,40 @@ class TestAddCatalogGameFromIgdb:
             response = await client.post("/api/catalog/games/from-igdb", json={"igdb_id": 119133})
 
         assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+class TestCatalogGameImageFields:
+    """The catalog listing endpoint hand-builds its nested "game" dict
+    rather than going through the GameRead schema — a real gap found live
+    when igdb_cover_url was added and this endpoint's dict didn't get it,
+    leaving GameCard with no portrait cover for every Catalog-page row.
+    Regression coverage so a future image field addition can't repeat it
+    silently."""
+
+    async def test_includes_igdb_cover_url(self, client: AsyncClient, db):
+        make_user(db)
+        make_game(
+            db, steam_appid=None, name="Has Cover", igdb_id=555,
+            igdb_cover_url="https://images.igdb.com/igdb/image/upload/t_cover_big/abc.jpg",
+        )
+
+        response = await client.get("/api/catalog", params={"search": "Has Cover"})
+
+        row = next(r for r in response.json() if r["game"]["name"] == "Has Cover")
+        assert row["game"]["igdb_cover_url"] == "https://images.igdb.com/igdb/image/upload/t_cover_big/abc.jpg"
+
+    async def test_includes_igdb_artwork_dimensions(self, client: AsyncClient, db):
+        make_user(db)
+        make_game(
+            db, steam_appid=None, name="Has Artwork", igdb_id=556,
+            igdb_artwork_url="https://images.igdb.com/igdb/image/upload/t_1080p/wide.jpg",
+            igdb_artwork_width=1920, igdb_artwork_height=1080,
+        )
+
+        response = await client.get("/api/catalog", params={"search": "Has Artwork"})
+
+        row = next(r for r in response.json() if r["game"]["name"] == "Has Artwork")
+        assert row["game"]["igdb_artwork_url"] == "https://images.igdb.com/igdb/image/upload/t_1080p/wide.jpg"
+        assert row["game"]["igdb_artwork_width"] == 1920
+        assert row["game"]["igdb_artwork_height"] == 1080

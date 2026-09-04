@@ -259,6 +259,8 @@ def _catalog_entry(
             "header_image": game.header_image,
             "igdb_cover_url": game.igdb_cover_url,
             "igdb_artwork_url": game.igdb_artwork_url,
+            "igdb_artwork_width": game.igdb_artwork_width,
+            "igdb_artwork_height": game.igdb_artwork_height,
             "genres": game.genres or [],
             "themes": game.themes or [],
             "game_modes": game.game_modes or [],

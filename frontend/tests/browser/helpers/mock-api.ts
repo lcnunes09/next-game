@@ -43,6 +43,8 @@ function mockGame(overrides: Partial<UserGame["game"]> = {}): UserGame["game"] {
     capsule_image: null,
     igdb_cover_url: null,
     igdb_artwork_url: null,
+    igdb_artwork_width: null,
+    igdb_artwork_height: null,
     description: "A challenging metroidvania set in an ancient underground kingdom.",
     genres: ["Platform", "Adventure", "Indie"],
     themes: ["Fantasy", "Action"],
