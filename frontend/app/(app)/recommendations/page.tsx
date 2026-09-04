@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from "react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
-import { Sparkles, RefreshCw, MessageSquare, AlertCircle, CheckCircle2, BookOpen, Compass, Hourglass, Rocket } from "lucide-react"
+import { Sparkles, RefreshCw, MessageSquare, AlertCircle, CheckCircle2, BookOpen, Compass, Hourglass, Rocket, Calendar } from "lucide-react"
 import { RecommendationCard } from "@/components/RecommendationCard"
 import { SegmentedControl, segmentedPanelId, segmentedTabId, type SegmentedItem } from "@/components/ui/segmented-control"
 import { DiscoverCard } from "@/components/DiscoverCard"
@@ -24,6 +24,7 @@ import {
   moodSearch,
   getDiscoverRecommendations,
   getNewReleaseRecommendations,
+  getUpcomingReleaseRecommendations,
   getWishlist,
   getContinuePlaying,
   enrichCatalogGame,
@@ -49,11 +50,12 @@ const OnboardingModal = dynamic(
 )
 
 const LANES_ID = "lanes"
-type Lane = "library" | "discover" | "new-releases" | "continuing"
+type Lane = "library" | "discover" | "new-releases" | "upcoming" | "continuing"
 const LANE_ITEMS: (SegmentedItem & { value: Lane })[] = [
   { value: "library", label: "From your library", icon: <BookOpen className="h-4 w-4" /> },
   { value: "discover", label: "Discover (outside your library)", icon: <Compass className="h-4 w-4" /> },
   { value: "new-releases", label: "New releases", icon: <Rocket className="h-4 w-4" /> },
+  { value: "upcoming", label: "Coming soon", icon: <Calendar className="h-4 w-4" /> },
   { value: "continuing", label: "Continue playing", icon: <Hourglass className="h-4 w-4" /> },
 ]
 
@@ -80,11 +82,35 @@ export default function RecommendationsPage() {
   // way Discover and Continue playing are never deduped against each other.
   const [newReleaseItems, setNewReleaseItems] = useState<DiscoverItem[]>([])
   const [loadingNewReleases, setLoadingNewReleases] = useState(false)
+  // Coming Soon: same shape as New Releases, forward-looking instead of
+  // back — its own tab, own pool, own fetch/loading state.
+  const [upcomingItems, setUpcomingItems] = useState<DiscoverItem[]>([])
+  const [loadingUpcoming, setLoadingUpcoming] = useState(false)
   /** Discover list hides games pinned to wishlist (instant UX + matches backend exclusion). */
   const discoverItemsForMainList = useMemo(() => {
     const wl = new Set(wishlist.map((w) => w.game_id))
     return discoverItems.filter((d) => !wl.has(d.game_id))
   }, [discoverItems, wishlist])
+  /** Coming Soon reads as a calendar, not a ranked list — the backend
+   * already returns upcomingItems sorted chronologically by
+   * first_release_date; this only groups that already-ordered list under
+   * month section headers, it doesn't re-sort. */
+  const upcomingItemsByMonth = useMemo(() => {
+    const groups = new Map<string, { label: string; items: DiscoverItem[] }>()
+    for (const item of upcomingItems) {
+      const iso = item.game?.first_release_date
+      if (!iso) continue
+      const utc = iso.endsWith("Z") || /[+-]\d{2}:\d{2}$/.test(iso) ? iso : iso + "Z"
+      const date = new Date(utc)
+      const key = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`
+      if (!groups.has(key)) {
+        const label = date.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" })
+        groups.set(key, { label, items: [] })
+      }
+      groups.get(key)!.items.push(item)
+    }
+    return Array.from(groups.values())
+  }, [upcomingItems])
   const [loadingDiscover, setLoadingDiscover] = useState(false)
   const [discoverRefreshing, setDiscoverRefreshing] = useState(false)
   const [enrichingHltb, setEnrichingHltb] = useState(false)
@@ -129,6 +155,10 @@ export default function RecommendationsPage() {
 
   const handleDismissNewReleaseItem = useCallback((gameId: number) => {
     setNewReleaseItems((prev) => prev.filter((d) => d.game_id !== gameId))
+  }, [])
+
+  const handleDismissUpcomingItem = useCallback((gameId: number) => {
+    setUpcomingItems((prev) => prev.filter((d) => d.game_id !== gameId))
   }, [])
 
   const handleWishlistChanged = useCallback(() => {
@@ -376,6 +406,27 @@ export default function RecommendationsPage() {
   }, [activeTab, steamId])
 
   useEffect(() => {
+    if (activeTab !== "upcoming" || !steamId) return
+    setLoadingUpcoming(true)
+    Promise.all([getUpcomingReleaseRecommendations(30), getWishlist(), getFeedbackHistory()])
+      .then(([upcoming, list, feedbacks]) => {
+        const dismissedIds = new Set(feedbacks.filter(f => !f.removed_at && f.feedback_type === "dismiss").map(f => f.game_id))
+        const wishlistIds = new Set(list.map((w) => w.game_id))
+        setUpcomingItems(upcoming.filter((d) => !dismissedIds.has(d.game_id) && !wishlistIds.has(d.game_id)))
+        setWishlist(list)
+        setFeedbackMap(prev => {
+          const next = new Map(prev)
+          feedbacks.forEach(f => {
+            if (!f.removed_at) next.set(f.game_id, f)
+          })
+          return next
+        })
+      })
+      .catch(() => setUpcomingItems([]))
+      .finally(() => setLoadingUpcoming(false))
+  }, [activeTab, steamId])
+
+  useEffect(() => {
     if (activeTab !== "continuing" || !steamId) return
     setLoadingContinuePlaying(true)
     getContinuePlaying(10)
@@ -526,6 +577,29 @@ export default function RecommendationsPage() {
       return
     }
 
+    if (activeTab === "upcoming") {
+      if (loadingUpcoming) return
+      setLoadingUpcoming(true)
+      try {
+        const [upcoming, list, feedbacks] = await Promise.all([
+          getUpcomingReleaseRecommendations(30),
+          getWishlist(),
+          getFeedbackHistory(),
+        ])
+        const dismissedIds = new Set(
+          feedbacks.filter((f) => !f.removed_at && f.feedback_type === "dismiss").map((f) => f.game_id),
+        )
+        const wishlistIds = new Set(list.map((w) => w.game_id))
+        setUpcomingItems(upcoming.filter((d) => !dismissedIds.has(d.game_id) && !wishlistIds.has(d.game_id)))
+        setWishlist(list)
+      } catch {
+        setBanner({ type: "error", message: "Couldn't reload. Please try again." })
+      } finally {
+        setLoadingUpcoming(false)
+      }
+      return
+    }
+
     if (activeTab === "continuing") {
       if (loadingContinuePlaying) return
       setLoadingContinuePlaying(true)
@@ -569,7 +643,9 @@ export default function RecommendationsPage() {
         ? loadingContinuePlaying
         : activeTab === "new-releases"
           ? loadingNewReleases
-          : discoverRefreshing
+          : activeTab === "upcoming"
+            ? loadingUpcoming
+            : discoverRefreshing
 
   return (
     <>
@@ -606,9 +682,13 @@ export default function RecommendationsPage() {
                     ? loadingNewReleases
                       ? "Reloading new releases"
                       : "Reload new releases"
-                    : discoverRefreshing
-                      ? "Refreshing discover catalog"
-                      : "Refresh discover catalog"
+                    : activeTab === "upcoming"
+                      ? loadingUpcoming
+                        ? "Reloading coming soon"
+                        : "Reload coming soon"
+                      : discoverRefreshing
+                        ? "Refreshing discover catalog"
+                        : "Refresh discover catalog"
             }
           >
             <RefreshCw className={cn("h-3.5 w-3.5", isRefreshingCurrentTab && "animate-spin")} />
@@ -624,9 +704,13 @@ export default function RecommendationsPage() {
                   ? loadingNewReleases
                     ? "Reloading…"
                     : "Refresh"
-                  : discoverRefreshing
-                    ? "Refreshing…"
-                    : "Refresh"}
+                  : activeTab === "upcoming"
+                    ? loadingUpcoming
+                      ? "Reloading…"
+                      : "Refresh"
+                    : discoverRefreshing
+                      ? "Refreshing…"
+                      : "Refresh"}
           </Button>
         }
       />
@@ -665,8 +749,8 @@ export default function RecommendationsPage() {
           </div>
         ) : null}
 
-        {/* Discover / New releases warning: not saved unless pinned/wishlist — same live-only mechanic on both tabs */}
-        {(activeTab === "discover" || activeTab === "new-releases") && (
+        {/* Discover / New releases / Coming soon warning: not saved unless pinned/wishlist — same live-only mechanic on all three tabs */}
+        {(activeTab === "discover" || activeTab === "new-releases" || activeTab === "upcoming") && (
           <div className="flex items-start gap-2.5 rounded-lg border border-warning-500/20 bg-warning-500/10 px-4 py-3 text-sm text-warning-300">
             <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
             <span>
@@ -812,6 +896,44 @@ export default function RecommendationsPage() {
                     onWishlistChange={handleWishlistChanged}
                     onDismiss={handleDismissNewReleaseItem}
                   />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === "upcoming" && (
+          <div role="tabpanel" id={segmentedPanelId(LANES_ID, "upcoming")} aria-labelledby={segmentedTabId(LANES_ID, "upcoming")}>
+            {loadingUpcoming ? (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
+              </div>
+            ) : upcomingItems.length === 0 ? (
+              <EmptyState
+                icon={Calendar}
+                title="Nothing matching your taste is announced yet"
+                description="Games releasing in the next 3 months that match your taste show up here, soonest first — check back soon, this lane refreshes daily."
+              />
+            ) : (
+              <div className="space-y-6">
+                {upcomingItemsByMonth.map((group) => (
+                  <div key={group.label}>
+                    <h3 className="mb-3 text-sm font-semibold text-text-secondary">{group.label}</h3>
+                    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                      {group.items.map((item, i) => (
+                        <DiscoverCard
+                          key={item.game_id}
+                          item={item}
+                          index={i}
+                          isInWishlist={wishlist.some((w) => w.game_id === item.game_id)}
+                          initialFeedback={feedbackMap.get(item.game_id)}
+                          onFeedbackChange={handleFeedbackChange}
+                          onWishlistChange={handleWishlistChanged}
+                          onDismiss={handleDismissUpcomingItem}
+                        />
+                      ))}
+                    </div>
+                  </div>
                 ))}
               </div>
             )}

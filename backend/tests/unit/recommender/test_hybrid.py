@@ -21,8 +21,11 @@ from recommender.hybrid import (
     get_discover_candidate_game_ids,
     get_subscription_candidate_game_ids,
     get_new_releases_candidate_game_ids,
+    get_upcoming_releases_candidate_game_ids,
     generate_discover_recommendations,
     generate_new_releases_recommendations,
+    generate_upcoming_releases_recommendations,
+    UPCOMING_RELEASES_DELIVERY_CONTEXT,
     generate_recommendations,
     get_continue_playing_recommendations,
     save_recommendations,
@@ -3239,6 +3242,107 @@ class TestGetNewReleasesCandidateGameIds:
         assert game.id not in get_new_releases_candidate_game_ids(user, db)
 
 
+class TestGetUpcomingReleasesCandidateGameIds:
+    """The mirror image of TestGetNewReleasesCandidateGameIds, bounded
+    forward instead of back."""
+
+    def _in_the_future(self, days=5):
+        from datetime import datetime, timedelta, timezone
+        return datetime.now(timezone.utc) + timedelta(days=days)
+
+    def _too_far_in_the_future(self, days=180):
+        from datetime import datetime, timedelta, timezone
+        return datetime.now(timezone.utc) + timedelta(days=days)
+
+    def test_upcoming_release_is_a_candidate(self, db: Session):
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Not Out Yet",
+            first_release_date=self._in_the_future(),
+        )
+        user = make_user(db)
+        assert game.id in get_upcoming_releases_candidate_game_ids(user, db)
+
+    def test_release_beyond_the_lane_window_is_excluded(self, db: Session):
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Announced But Distant",
+            first_release_date=self._too_far_in_the_future(),
+        )
+        user = make_user(db)
+        assert game.id not in get_upcoming_releases_candidate_game_ids(user, db)
+
+    def test_a_past_dated_game_is_excluded(self, db: Session):
+        """This lane is exclusively forward-looking — a game already out
+        belongs in New Releases, not here."""
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Already Out",
+            first_release_date=datetime.now(timezone.utc) - timedelta(days=3),
+        )
+        user = make_user(db)
+        assert game.id not in get_upcoming_releases_candidate_game_ids(user, db)
+
+    def test_game_with_no_release_date_is_excluded(self, db: Session):
+        game = make_game(db, steam_appid=None, igdb_id=1, name="No Date", first_release_date=None)
+        user = make_user(db)
+        assert game.id not in get_upcoming_releases_candidate_game_ids(user, db)
+
+    def test_cancelled_status_is_excluded_even_with_a_valid_future_date(self, db: Session):
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Cancelled",
+            first_release_date=self._in_the_future(), igdb_status=6,
+        )
+        user = make_user(db)
+        assert game.id not in get_upcoming_releases_candidate_game_ids(user, db)
+
+    def test_delisted_status_is_excluded(self, db: Session):
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Delisted",
+            first_release_date=self._in_the_future(), igdb_status=8,
+        )
+        user = make_user(db)
+        assert game.id not in get_upcoming_releases_candidate_game_ids(user, db)
+
+    def test_unknown_status_is_still_included(self, db: Session):
+        """Does not require status to be set at all — a future date is a
+        far harder signal to get backwards than a past one."""
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Announced, No Status Yet",
+            first_release_date=self._in_the_future(), igdb_status=None,
+        )
+        user = make_user(db)
+        assert game.id in get_upcoming_releases_candidate_game_ids(user, db)
+
+    def test_rumored_status_is_still_included(self, db: Session):
+        """Unlike New Releases' status guard, rumored/alpha/beta aren't
+        excluded here — this lane is FOR not-yet-released games."""
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Rumored",
+            first_release_date=self._in_the_future(), igdb_status=7,
+        )
+        user = make_user(db)
+        assert game.id in get_upcoming_releases_candidate_game_ids(user, db)
+
+    def test_owned_game_is_excluded(self, db: Session):
+        game = make_game(
+            db, steam_appid=1, igdb_id=1, name="Already Owned",
+            first_release_date=self._in_the_future(),
+        )
+        user = make_user(db)
+        make_user_game(db, user, game, playtime_minutes=10)
+        assert game.id not in get_upcoming_releases_candidate_game_ids(user, db)
+
+    def test_wishlisted_game_is_excluded(self, db: Session):
+        from models import UserWishlist
+
+        game = make_game(
+            db, steam_appid=None, igdb_id=1, name="Wishlisted",
+            first_release_date=self._in_the_future(),
+        )
+        user = make_user(db)
+        db.add(UserWishlist(user_id=user.id, game_id=game.id))
+        db.commit()
+        assert game.id not in get_upcoming_releases_candidate_game_ids(user, db)
+
+
 class TestGenerateDiscoverRecommendations:
     def test_returns_list_respecting_n(self, db: Session):
         user = make_user(db)
@@ -3370,6 +3474,101 @@ class TestGenerateNewReleasesRecommendations:
         make_game(db, steam_appid=None, igdb_id=1, first_release_date=datetime.now(timezone.utc))
         recs = generate_new_releases_recommendations(user, db, n=5)
         assert recs == []
+
+
+class TestGenerateUpcomingReleasesRecommendations:
+    def test_returns_upcoming_release_ranked_by_hybrid_scoring(self, db: Session):
+        user = make_user(db)
+        seed_game = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed_game, playtime_minutes=60)
+        upcoming = make_game(
+            db, steam_appid=None, igdb_id=100, name="Not Out Yet",
+            genres=["Action"], igdb_rating=None,
+            first_release_date=datetime.now(timezone.utc) + timedelta(days=10),
+        )
+        with (
+            patch("recommender.hybrid.recommend_content", return_value=[(upcoming.id, 0.8)]),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {}, None)),
+            patch("recommender.hybrid._semantic_similarity_for", return_value=None),
+        ):
+            recs = generate_upcoming_releases_recommendations(user, db, n=5)
+        assert len(recs) == 1
+        assert recs[0]["game_id"] == upcoming.id
+
+    def test_uses_the_upcoming_pool_not_discover(self, db: Session):
+        """A game that qualifies for discover but sits outside this lane's
+        forward-looking date window must not appear here."""
+        user = make_user(db)
+        seed_game = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed_game, playtime_minutes=60)
+        old_catalog_game = make_game(
+            db, steam_appid=None, igdb_id=100, name="Old Catalog Game",
+            genres=["Action"], igdb_rating=90.0, first_release_date=None,
+        )
+        with patch("recommender.hybrid.recommend_content", return_value=[(old_catalog_game.id, 0.9)]):
+            recs = generate_upcoming_releases_recommendations(user, db, n=5)
+        assert recs == []
+
+    def test_returns_empty_when_no_seeds(self, db: Session):
+        user = make_user(db)
+        make_game(
+            db, steam_appid=None, igdb_id=1,
+            first_release_date=datetime.now(timezone.utc) + timedelta(days=10),
+        )
+        recs = generate_upcoming_releases_recommendations(user, db, n=5)
+        assert recs == []
+
+    def test_result_is_sorted_chronologically_not_by_score(self, db: Session):
+        """Relevance decides WHICH games make the list; the calendar
+        decides display order — the one deliberate deviation from every
+        other lane in this codebase, which all return score order."""
+        user = make_user(db)
+        seed_game = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed_game, playtime_minutes=60)
+        soonest = make_game(
+            db, steam_appid=None, igdb_id=101, name="Soonest", genres=["Action"],
+            first_release_date=datetime.now(timezone.utc) + timedelta(days=5),
+        )
+        latest = make_game(
+            db, steam_appid=None, igdb_id=102, name="Latest", genres=["Action"],
+            first_release_date=datetime.now(timezone.utc) + timedelta(days=60),
+        )
+        middle = make_game(
+            db, steam_appid=None, igdb_id=103, name="Middle", genres=["Action"],
+            first_release_date=datetime.now(timezone.utc) + timedelta(days=20),
+        )
+        # Highest score first (latest), lowest last (soonest) — the inverse
+        # of chronological order, to prove the sort isn't accidentally
+        # matching score order by coincidence.
+        with (
+            patch("recommender.hybrid.recommend_content", return_value=[
+                (latest.id, 0.9), (middle.id, 0.5), (soonest.id, 0.1),
+            ]),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {}, None)),
+            patch("recommender.hybrid._semantic_similarity_for", return_value=None),
+        ):
+            recs = generate_upcoming_releases_recommendations(user, db, n=5)
+        assert [r["game_id"] for r in recs] == [soonest.id, middle.id, latest.id]
+
+    def test_repeat_delivery_penalties_applied_against_the_lanes_own_context(self, db: Session):
+        """Isolated from discover/new-releases' shared, un-contextualized
+        rotation stream — see UPCOMING_RELEASES_DELIVERY_CONTEXT's own
+        docstring for why."""
+        user = make_user(db)
+        seed_game = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed_game, playtime_minutes=60)
+        upcoming = make_game(
+            db, steam_appid=None, igdb_id=100, name="Not Out Yet", genres=["Action"],
+            first_release_date=datetime.now(timezone.utc) + timedelta(days=10),
+        )
+        with (
+            patch("recommender.hybrid.recommend_content", return_value=[(upcoming.id, 0.8)]),
+            patch("recommender.hybrid.load_ranker_model", return_value=(None, [], {}, None)),
+            patch("recommender.hybrid._semantic_similarity_for", return_value=None),
+            patch("recommender.hybrid._repeat_delivery_penalties", return_value={}) as mock_pen,
+        ):
+            generate_upcoming_releases_recommendations(user, db, n=5)
+        assert mock_pen.call_args.kwargs["context"] == UPCOMING_RELEASES_DELIVERY_CONTEXT
 
 
 class TestScoreWishlistDiscoverGames:

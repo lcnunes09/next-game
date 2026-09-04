@@ -4,7 +4,7 @@
  * Covers: formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, runBounded
  */
 import { describe, it, expect, vi } from "vitest"
-import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, daysSince, runBounded } from "@/lib/utils"
+import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, daysSince, daysUntil, formatDaysUntil, isFutureDate, runBounded } from "@/lib/utils"
 
 describe("runBounded", () => {
   it("runs fn for every item", async () => {
@@ -181,5 +181,68 @@ describe("daysSince", () => {
   it("never returns a negative number for a timestamp in the future", () => {
     const tomorrow = new Date(Date.now() + 86400000).toISOString()
     expect(daysSince(tomorrow)).toBe(0)
+  })
+})
+
+describe("daysUntil", () => {
+  // +1 minute of buffer on top of the whole-days mark: daysUntil floors a
+  // delta computed from a FRESH Date.now() call inside the function, which
+  // is always some real (if tiny) elapsed ms after this snapshot — for a
+  // future date that subtracts from the remaining delta, so an exact N-day
+  // mark can floor down to N-1 depending on real test execution overhead.
+  // daysSince's own sibling tests don't need this (elapsed time there only
+  // adds to an already-past mark, which floor can't cross downward).
+  it("computes whole days remaining for a naive UTC timestamp (no Z suffix)", () => {
+    const tenDaysFromNow = new Date(Date.now() + 10 * 86400000 + 60000).toISOString().replace("Z", "")
+    expect(daysUntil(tenDaysFromNow)).toBe(10)
+  })
+
+  it("computes whole days remaining for an already-tz-qualified timestamp", () => {
+    const fiveDaysFromNow = new Date(Date.now() + 5 * 86400000 + 60000).toISOString()
+    expect(daysUntil(fiveDaysFromNow)).toBe(5)
+  })
+
+  it("never returns a negative number for a timestamp in the past", () => {
+    const yesterday = new Date(Date.now() - 86400000).toISOString()
+    expect(daysUntil(yesterday)).toBe(0)
+  })
+})
+
+describe("formatDaysUntil", () => {
+  it("uses 'today' for 0 days", () => {
+    expect(formatDaysUntil(0)).toBe("today")
+  })
+
+  it("uses 'tomorrow' for 1 day", () => {
+    expect(formatDaysUntil(1)).toBe("tomorrow")
+  })
+
+  it("uses 'in N days' under two weeks", () => {
+    expect(formatDaysUntil(10)).toBe("in 10 days")
+  })
+
+  it("switches to weeks under two months", () => {
+    expect(formatDaysUntil(21)).toBe("in 3 weeks")
+  })
+
+  it("switches to months at two months", () => {
+    expect(formatDaysUntil(90)).toBe("in 3 months")
+  })
+})
+
+describe("isFutureDate", () => {
+  it("is true for a timestamp in the future", () => {
+    const tomorrow = new Date(Date.now() + 86400000).toISOString()
+    expect(isFutureDate(tomorrow)).toBe(true)
+  })
+
+  it("is false for a timestamp in the past", () => {
+    const yesterday = new Date(Date.now() - 86400000).toISOString()
+    expect(isFutureDate(yesterday)).toBe(false)
+  })
+
+  it("works for a naive UTC timestamp with no Z suffix", () => {
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().replace("Z", "")
+    expect(isFutureDate(tomorrow)).toBe(true)
   })
 })

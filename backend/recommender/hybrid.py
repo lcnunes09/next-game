@@ -864,6 +864,51 @@ def get_new_releases_candidate_game_ids(user: User, db: Session) -> set[int]:
     return {g.id for g in candidates if _passes_candidate_filters(g, excluded_ids, wishlist_ids, owned_names)}
 
 
+def get_upcoming_releases_candidate_game_ids(user: User, db: Session) -> set[int]:
+    """
+    Not-yet-released games matching the Coming Soon lane's display window —
+    the mirror image of get_new_releases_candidate_game_ids, bounded
+    forward instead of back. See
+    services.igdb_catalog.UPCOMING_LANE_WINDOW_DAYS: a tighter window than
+    the ingest buffer, applied here at read time, same pattern as New
+    Releases.
+
+    Does not require igdb_status to be set (a future date is a far harder
+    signal to get backwards than a past one), but excludes a row IGDB's
+    own status explicitly marks cancelled/delisted even if a stale future
+    date is still sitting on it.
+    """
+    from services.igdb_catalog import UPCOMING_LANE_WINDOW_DAYS
+
+    excluded_ids = _excluded_feedback_game_ids(user, db)
+    wishlist_ids = _wishlisted_game_ids(user, db)
+    owned_canonical_ids = _owned_canonical_igdb_ids(user, db)
+    owned_names = _owned_game_names(user, db)
+    now = datetime.now(timezone.utc)
+    horizon = now + timedelta(days=UPCOMING_LANE_WINDOW_DAYS)
+
+    candidates = (
+        db.query(Game)
+        .filter(
+            Game.first_release_date.isnot(None),
+            Game.first_release_date > now,
+            Game.first_release_date <= horizon,
+            # NULL-safe: `~col.in_(...)` alone evaluates to SQL NULL (excluded,
+            # not included) when igdb_status is NULL, since "unknown NOT IN
+            # (...)" is unknown, not true — explicit is_(None) is required to
+            # keep an unchecked-status row in the pool.
+            Game.igdb_status.is_(None) | ~Game.igdb_status.in_([6, 8]),
+            Game.igdb_enriched_at.isnot(None),
+            ~exists().where(and_(UserGame.user_id == user.id, UserGame.game_id == Game.id)),
+            ~func.coalesce(Game.igdb_version_parent, Game.igdb_id).in_(owned_canonical_ids),
+            (Game.category == 0) | (Game.category.is_(None)),
+        )
+        .all()
+    )
+
+    return {g.id for g in candidates if _passes_candidate_filters(g, excluded_ids, wishlist_ids, owned_names)}
+
+
 # ── Shared scoring pieces ────────────────────────────────────────────────────
 # The library ("what should I play from my backlog") and discover ("what should
 # I buy next") pools differ only in which candidate games they draw from. Every
@@ -1521,6 +1566,7 @@ def _generate_ranked_recommendations(
     n: int,
     context: str,
     resolve_candidate_ids,
+    delivery_context: Optional[str] = None,
 ) -> list[dict]:
     """
     The hybrid ranking pipeline, shared by the library and discover pools.
@@ -1528,6 +1574,17 @@ def _generate_ranked_recommendations(
     `context` ("library" or "discover") selects nothing but the log wording;
     `resolve_candidate_ids(seed_ids)` supplies the candidate pool. Scoring, MMR
     reranking and diversity badges are identical for both.
+
+    `delivery_context` is a SEPARATE, optional knob for
+    _repeat_delivery_penalties' own RecommendationDelivered.context column
+    — defaults to None so every existing caller (library/discover/
+    new-releases) keeps sharing today's one un-contextualized rotation
+    stream, unchanged. Only a lane that genuinely needs isolation from
+    that shared stream (e.g. upcoming-releases, which regenerates daily
+    over a much wider date spread than discover's own churn) should pass
+    a real value here — same mechanism Continue Playing already uses via
+    its own CONTINUE_PLAYING_CONTEXT, just threaded through the shared
+    pipeline instead of a bespoke one.
     """
     seed_ids_list = get_seed_game_ids(user, db)
     if not seed_ids_list:
@@ -1605,7 +1662,7 @@ def _generate_ranked_recommendations(
     global_mean_rating = _global_mean_igdb_rating(db)
     best_seed_scores = _best_matching_seed_content_scores(candidate_games, seed_ids_list, seeds_by_id)
 
-    repeat_penalties = _repeat_delivery_penalties(user.id, db)
+    repeat_penalties = _repeat_delivery_penalties(user.id, db, context=delivery_context)
 
     # Shared across this request's scoring loop and diversity-badge
     # assignment below — both call _candidate_embedding_for per candidate.
@@ -1794,6 +1851,54 @@ def generate_new_releases_recommendations(user: User, db: Session, n: int = 10) 
         context="new_releases",
         resolve_candidate_ids=lambda seed_ids: get_new_releases_candidate_game_ids(user, db),
     )
+
+
+#: Delivery-rotation context for the Coming Soon lane — kept isolated from
+#: discover/new-releases' shared, un-contextualized stream (see
+#: _generate_ranked_recommendations' delivery_context docstring). Without
+#: this, a game surfaced in Discover today could suppress it in Coming Soon
+#: tomorrow, or vice versa — real cross-lane pollution, not hypothetical,
+#: since discover has no release-date filter of its own.
+UPCOMING_RELEASES_DELIVERY_CONTEXT = "upcoming_releases"
+
+
+def generate_upcoming_releases_recommendations(user: User, db: Session, n: int = 30) -> list[dict]:
+    """
+    Returns up to n not-yet-released games (see
+    get_upcoming_releases_candidate_game_ids) matching this user's taste,
+    reusing the exact same hybrid scoring pipeline as discover/new-releases
+    — quality/novelty degrade gracefully to neutral constants for a
+    metadata-sparse unreleased game, same as new-releases' own reasoning.
+
+    n=30, not 10: this lane spans a 90-day window, not "today's picks".
+
+    The one real deviation from new-releases' mirror: relevance decides
+    WHICH games make the list (the scoring pipeline, unchanged); the
+    final list is then re-sorted by first_release_date ascending before
+    returning, so the lane reads as a calendar — soonest release first —
+    rather than a ranked list. No existing lane in this codebase separates
+    admission from display order this way; this is a new pattern here, not
+    a reuse.
+    """
+    results = _generate_ranked_recommendations(
+        user,
+        db,
+        n,
+        context="upcoming_releases",
+        resolve_candidate_ids=lambda seed_ids: get_upcoming_releases_candidate_game_ids(user, db),
+        delivery_context=UPCOMING_RELEASES_DELIVERY_CONTEXT,
+    )
+    if not results:
+        return results
+
+    release_dates = {
+        gid: date
+        for gid, date in db.query(Game.id, Game.first_release_date)
+        .filter(Game.id.in_([r["game_id"] for r in results]))
+        .all()
+    }
+    results.sort(key=lambda r: release_dates.get(r["game_id"]) or datetime.max)
+    return results
 
 
 # A game actively played today isn't "forgotten" — only worth resurfacing

@@ -184,6 +184,10 @@ export function getNewReleaseRecommendations(limit = 10): Promise<DiscoverItem[]
   return apiFetch<DiscoverItem[]>(`/api/recommendations/new-releases?limit=${limit}`)
 }
 
+export function getUpcomingReleaseRecommendations(limit = 30): Promise<DiscoverItem[]> {
+  return apiFetch<DiscoverItem[]>(`/api/recommendations/upcoming-releases?limit=${limit}`)
+}
+
 export function refreshDiscover(): Promise<{ status: string; message: string }> {
   return apiFetch<{ status: string; message: string }>(
     `/api/recommendations/discover/refresh`,

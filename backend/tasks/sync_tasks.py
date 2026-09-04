@@ -1276,6 +1276,35 @@ def ingest_new_releases_task(self):
         db.close()
 
 
+@celery_app.task(name="tasks.sync_tasks.ingest_upcoming_releases_task", bind=True, max_retries=2)
+def ingest_upcoming_releases_task(self):
+    """
+    Ingest not-yet-released games matching the Coming Soon lane's ingest
+    window — see services.igdb_catalog.ingest_upcoming_releases. Mirrors
+    ingest_new_releases_task exactly, including the same mandatory
+    retrain (a freshly-ingested candidate is silently dropped from
+    scoring, not scored low, until the content model is retrained) and the
+    same reasoning for not chaining the hourly enrichment tasks.
+    """
+    from database import SessionLocal
+    from services.igdb_catalog import ingest_upcoming_releases
+    from recommender.hybrid import retrain_models
+
+    db = SessionLocal()
+    try:
+        count = run_async(ingest_upcoming_releases(db))
+        # RankerEvalRun.trigger is String(20) — "upcoming_releases_ingest"
+        # (24 chars) overflowed it live; confirmed against Column(String(20))
+        # in models.py, same limit "new_releases_ingest" (19 chars) already
+        # sits right against.
+        retrain_models(db, trigger="upcoming_ingest")
+        return {"status": "ok", "ingested": count}
+    except Exception as exc:
+        raise self.retry(exc=exc, countdown=300)
+    finally:
+        db.close()
+
+
 @celery_app.task(name="tasks.sync_tasks.sync_gamepass_catalog_task", bind=True, max_retries=2)
 def sync_gamepass_catalog_task(self):
     """

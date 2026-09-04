@@ -514,6 +514,93 @@ class TestNewReleasesRecommendations:
         assert response.json()[0]["subscription_sources"] == [subscriptions.GAMEPASS_CONSOLE]
 
 
+class TestUpcomingReleasesRecommendations:
+    """Mirrors TestNewReleasesRecommendations closely — the one real
+    difference is the RecommendationDelivered context stamped on each row
+    (see UPCOMING_RELEASES_DELIVERY_CONTEXT)."""
+
+    async def test_upcoming_releases_returns_200_empty_when_no_seeds(self, client: AsyncClient, db):
+        with patch("recommender.hybrid.generate_upcoming_releases_recommendations", return_value=[]):
+            response = await client.get(f"/api/recommendations/upcoming-releases")
+        assert response.status_code == 200
+        assert response.json() == []
+
+    async def test_upcoming_releases_returns_200_and_list(self, client: AsyncClient, db):
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        upcoming_game = make_game(db, steam_appid=None, igdb_id=100, name="Not Out Yet", genres=["Action"])
+        with patch("recommender.hybrid.generate_upcoming_releases_recommendations", return_value=[
+            {"game_id": upcoming_game.id, "steam_appid": None, "name": upcoming_game.name, "header_image": None,
+             "score": 0.7, "als_score": 0.0, "content_score": 0.7}
+        ]):
+            response = await client.get(f"/api/recommendations/upcoming-releases?limit=10")
+        assert response.status_code == 200
+        data = response.json()
+        assert data[0]["game_id"] == upcoming_game.id
+
+    async def test_upcoming_releases_exposes_a_delivered_id_for_tracking(self, client: AsyncClient, db):
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        upcoming_game = make_game(db, steam_appid=None, igdb_id=100, name="Not Out Yet", genres=["Action"])
+
+        with patch("recommender.hybrid.generate_upcoming_releases_recommendations", return_value=[
+            {"game_id": upcoming_game.id, "steam_appid": None, "name": upcoming_game.name, "header_image": None,
+             "score": 0.7, "als_score": 0.0, "content_score": 0.7}
+        ]):
+            response = await client.get(f"/api/recommendations/upcoming-releases?limit=10")
+
+        assert response.json()[0]["delivered_id"] is not None
+
+    async def test_upcoming_releases_stamps_its_own_delivered_context(self, client: AsyncClient, db):
+        """The one real code difference from new-releases' delivery
+        logging — keeps this lane's rotation isolated from Discover/
+        New-Releases' shared, un-contextualized stream."""
+        from models import RecommendationDelivered
+        from recommender.hybrid import UPCOMING_RELEASES_DELIVERY_CONTEXT
+
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        upcoming_game = make_game(db, steam_appid=None, igdb_id=100, name="Not Out Yet", genres=["Action"])
+
+        with patch("recommender.hybrid.generate_upcoming_releases_recommendations", return_value=[
+            {"game_id": upcoming_game.id, "steam_appid": None, "name": upcoming_game.name, "header_image": None,
+             "score": 0.7, "als_score": 0.0, "content_score": 0.7}
+        ]):
+            await client.get(f"/api/recommendations/upcoming-releases?limit=10")
+
+        row = db.query(RecommendationDelivered).filter(
+            RecommendationDelivered.user_id == user.id,
+            RecommendationDelivered.game_id == upcoming_game.id,
+        ).first()
+        assert row is not None
+        assert row.context == UPCOMING_RELEASES_DELIVERY_CONTEXT
+
+    async def test_upcoming_releases_looks_up_games_in_one_batch_not_per_row(self, client: AsyncClient, db):
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        games = [
+            make_game(db, steam_appid=None, igdb_id=300 + i, name=f"Not Out Yet {i}", genres=["Action"])
+            for i in range(3)
+        ]
+        candidates = [
+            {"game_id": g.id, "steam_appid": None, "name": g.name, "header_image": None,
+             "score": 0.7, "als_score": 0.0, "content_score": 0.7}
+            for g in games
+        ]
+
+        with patch("recommender.hybrid.generate_upcoming_releases_recommendations", return_value=candidates):
+            with _QueryCounter("games") as counter:
+                response = await client.get(f"/api/recommendations/upcoming-releases?limit=10")
+
+        assert response.status_code == 200
+        assert len(response.json()) == 3
+        assert counter.count == 1, f"expected exactly 1 batched SELECT on games, got {counter.count}"
+
+
 @pytest.mark.asyncio
 class TestDiscoverAndNewReleasesCaching:
     """Discover/New-Releases run the full hybrid pipeline uncached on every
@@ -685,6 +772,63 @@ class TestDiscoverAndNewReleasesCaching:
             await client.get(f"/api/recommendations/discover?limit=10")
 
         assert mock_gen.call_count == 2
+
+    async def test_upcoming_releases_second_call_with_same_limit_is_served_from_cache(self, client: AsyncClient, db):
+        user, catalog, candidate = self._seed_discoverable_game(db)
+
+        with (
+            patch("api.recommendations._upcoming_releases_redis", return_value=self._fake_redis()),
+            patch("recommender.hybrid.generate_upcoming_releases_recommendations", return_value=[dict(candidate)]) as mock_gen,
+        ):
+            first = (await client.get(f"/api/recommendations/upcoming-releases?limit=10")).json()
+            second = (await client.get(f"/api/recommendations/upcoming-releases?limit=10")).json()
+
+        assert second == first
+        mock_gen.assert_called_once()
+
+    async def test_profile_update_invalidates_the_upcoming_releases_cache(self, client: AsyncClient, db):
+        """invalidate_discover_batches now clears all three prefixes
+        (discover, new-releases, upcoming-releases) from one call site —
+        confirms upcoming-releases genuinely participates, not just the
+        two lanes with existing coverage."""
+        user, catalog, candidate = self._seed_discoverable_game(db)
+        fake = self._fake_redis()
+
+        with (
+            patch("api.recommendations._upcoming_releases_redis", return_value=fake),
+            patch("recommender.hybrid.generate_upcoming_releases_recommendations", return_value=[dict(candidate)]) as mock_gen,
+        ):
+            await client.get(f"/api/recommendations/upcoming-releases?limit=10")
+            profile_resp = await client.patch("/api/profile", json={"taste_description": "cozy farming sims"})
+            assert profile_resp.status_code == 200
+            await client.get(f"/api/recommendations/upcoming-releases?limit=10")
+
+        assert mock_gen.call_count == 2
+
+    async def test_upcoming_releases_cache_is_independent_of_discover_and_new_releases(self, client: AsyncClient, db):
+        user = make_user(db)
+        seed = make_game(db, steam_appid=1, genres=["Action"])
+        make_user_game(db, user, seed, playtime_minutes=60)
+        discover_game = make_game(db, steam_appid=None, igdb_id=100, name="Discover Pick", genres=["Action"])
+        upcoming_game = make_game(db, steam_appid=None, igdb_id=101, name="Upcoming Pick", genres=["Action"])
+
+        with (
+            patch("api.recommendations._discover_redis", return_value=self._fake_redis()),
+            patch("api.recommendations._upcoming_releases_redis", return_value=self._fake_redis()),
+            patch("recommender.hybrid.generate_discover_recommendations", return_value=[
+                {"game_id": discover_game.id, "steam_appid": None, "name": discover_game.name,
+                 "header_image": None, "score": 0.85, "als_score": 0.0, "content_score": 0.85},
+            ]),
+            patch("recommender.hybrid.generate_upcoming_releases_recommendations", return_value=[
+                {"game_id": upcoming_game.id, "steam_appid": None, "name": upcoming_game.name,
+                 "header_image": None, "score": 0.7, "als_score": 0.0, "content_score": 0.7},
+            ]),
+        ):
+            discover_resp = (await client.get(f"/api/recommendations/discover?limit=10")).json()
+            upcoming_resp = (await client.get(f"/api/recommendations/upcoming-releases?limit=10")).json()
+
+        assert discover_resp[0]["game_id"] == discover_game.id
+        assert upcoming_resp[0]["game_id"] == upcoming_game.id
 
 
 @pytest.mark.asyncio

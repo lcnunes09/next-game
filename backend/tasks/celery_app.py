@@ -115,6 +115,12 @@ celery_app.conf.beat_schedule = {
         "task": "tasks.sync_tasks.ingest_new_releases_task",
         "schedule": crontab(hour=4, minute=30),
     },
+    # A different minute from the entry above so the two daily
+    # ingest+retrain passes don't collide.
+    "ingest-upcoming-releases-daily": {
+        "task": "tasks.sync_tasks.ingest_upcoming_releases_task",
+        "schedule": crontab(hour=4, minute=40),
+    },
     "retrain-models-weekly": {
         "task": "tasks.sync_tasks.retrain_models_task",
         "schedule": crontab(hour=3, minute=0, day_of_week=0),
