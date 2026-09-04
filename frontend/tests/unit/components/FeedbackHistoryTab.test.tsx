@@ -282,7 +282,7 @@ describe("FeedbackHistoryTab", () => {
     expect(badge.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it("shows a genre/theme/developer breakdown from real feedback stats, with no length stat", async () => {
+  it("shows a genre/theme/developer breakdown as count chips once there is enough feedback, with no length stat", async () => {
     mockGetFeedbackStats.mockResolvedValue({
       liked_genres: [{ genre: "RPG", count: 3 }],
       disliked_genres: [{ genre: "Sports", count: 1 }],
@@ -290,7 +290,7 @@ describe("FeedbackHistoryTab", () => {
       disliked_themes: [],
       liked_developers: [{ developer: "FromSoftware", count: 2 }],
       disliked_developers: [],
-      total_likes: 3,
+      total_likes: 4,
       total_dislikes: 1,
     })
     render(<FeedbackHistoryTab />)
@@ -302,8 +302,35 @@ describe("FeedbackHistoryTab", () => {
     expect(screen.getByText("Themes You Like")).toBeInTheDocument()
     expect(screen.getByText("Fantasy")).toBeInTheDocument()
     expect(screen.getByText("Developers You Like")).toBeInTheDocument()
+    // Counts are the honest unit — no proportional bar sized to count/total.
+    expect(screen.getByText("×3")).toBeInTheDocument()
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument()
     expect(screen.queryByText(/avg\.?\s*liked length/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/\d+(\.\d+)?h/i)).not.toBeInTheDocument()
+  })
+
+  it("does not claim a pattern below the feedback threshold — shows a running count instead", async () => {
+    // 2 likes: every genre would read "1 game" at exactly 50% — a sparse-data
+    // artifact, not a pattern. Confirmed live as the exact complaint.
+    mockGetFeedbackStats.mockResolvedValue({
+      liked_genres: [{ genre: "Shooter", count: 1 }, { genre: "RPG", count: 1 }],
+      disliked_genres: [],
+      liked_themes: [{ theme: "Action", count: 2 }],
+      disliked_themes: [],
+      liked_developers: [{ developer: "Guerrilla Games", count: 1 }],
+      disliked_developers: [],
+      total_likes: 2,
+      total_dislikes: 0,
+    })
+    render(<FeedbackHistoryTab />)
+
+    await waitFor(() => {
+      expect(screen.getByText(/2 of 5/)).toBeInTheDocument()
+    })
+    expect(screen.getByText(/not enough feedback yet/i)).toBeInTheDocument()
+    expect(screen.queryByText("Genres You Like")).not.toBeInTheDocument()
+    expect(screen.queryByText("Themes You Like")).not.toBeInTheDocument()
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument()
   })
 
   it("hides the breakdown when there is no feedback at all", async () => {
