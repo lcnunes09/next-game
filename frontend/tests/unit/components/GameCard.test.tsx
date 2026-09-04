@@ -49,6 +49,7 @@ function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
       name: "Dota 2",
       header_image: null,
       capsule_image: null,
+      igdb_cover_url: null,
       igdb_artwork_url: null,
       description: null,
       genres: ["Action", "Strategy"],
@@ -101,16 +102,36 @@ describe("GameCard", () => {
       )
     })
 
-    it("falls back to header_image in portrait mode when there is no Steam appid", () => {
+    it("falls back to igdb_cover_url in portrait mode when there is no Steam appid", () => {
+      // The actual regression fix: igdb_cover_url is IGDB's own portrait
+      // cover (correctly shaped for this box), and takes priority over
+      // header_image (landscape-only now — see the fix in api/igdb.py).
       const ug = makeUserGame({
-        game: { ...makeUserGame().game, steam_appid: null, header_image: "https://images.igdb.com/cover.jpg" },
+        game: {
+          ...makeUserGame().game, steam_appid: null,
+          igdb_cover_url: "https://images.igdb.com/igdb/image/upload/t_cover_big/cover.jpg",
+          header_image: "https://cdn.example.com/landscape-header.jpg",
+        },
+      })
+      render(<GameCard userGame={ug} usePortraitCover />)
+      expect(screen.getByRole("img", { name: "Dota 2" })).toHaveAttribute(
+        "src",
+        "https://images.igdb.com/igdb/image/upload/t_cover_big/cover.jpg"
+      )
+    })
+
+    it("falls back to header_image in portrait mode when there is no Steam appid or igdb_cover_url", () => {
+      const ug = makeUserGame({
+        game: { ...makeUserGame().game, steam_appid: null, igdb_cover_url: null, header_image: "https://images.igdb.com/cover.jpg" },
       })
       render(<GameCard userGame={ug} usePortraitCover />)
       expect(screen.getByRole("img", { name: "Dota 2" })).toHaveAttribute("src", "https://images.igdb.com/cover.jpg")
     })
 
-    it("shows the fallback icon when neither a Steam appid nor header_image is available", () => {
-      const ug = makeUserGame({ game: { ...makeUserGame().game, steam_appid: null, header_image: null } })
+    it("shows the fallback icon when no image source at all is available", () => {
+      const ug = makeUserGame({
+        game: { ...makeUserGame().game, steam_appid: null, igdb_cover_url: null, header_image: null },
+      })
       render(<GameCard userGame={ug} usePortraitCover />)
       expect(screen.queryByRole("img", { name: "Dota 2" })).not.toBeInTheDocument()
       expect(screen.getByText("🎮")).toBeInTheDocument()

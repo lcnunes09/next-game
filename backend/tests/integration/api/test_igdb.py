@@ -320,6 +320,7 @@ class TestParseIGDBData:
             "category": 0,
             "age_ratings": [{"rating": 3}],
             "artworks": [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/art.jpg", "width": 1920, "height": 1080}],
+            "cover": {"url": "//images.igdb.com/igdb/image/upload/t_thumb/cover.jpg"},
         }
 
         parsed = parse_igdb_data(igdb_data)
@@ -338,6 +339,7 @@ class TestParseIGDBData:
         assert parsed["category"] == 0
         assert parsed["age_ratings"] == [3]
         assert parsed["igdb_artwork_url"] == "https://images.igdb.com/igdb/image/upload/t_1080p/art.jpg"
+        assert parsed["igdb_cover_url"] == "https://images.igdb.com/igdb/image/upload/t_cover_big/cover.jpg"
 
     def test_handles_missing_optional_fields(self):
         from api.igdb import parse_igdb_data
@@ -352,6 +354,7 @@ class TestParseIGDBData:
         assert parsed["publisher"] is None
         assert parsed["release_year"] is None
         assert parsed["igdb_artwork_url"] is None
+        assert parsed["igdb_cover_url"] is None
 
     def test_handles_age_ratings_as_integers(self):
         from api.igdb import parse_igdb_data
@@ -405,6 +408,28 @@ class TestEnrichGameHeaderImage:
             }]):
                 await enrich_game(game, db)
 
+        assert game.header_image is None
+
+    async def test_a_confident_match_fills_igdb_cover_url_instead(self, db: Session):
+        """The actual fix for a real, confirmed-live regression: removing
+        IGDB's cover from header_image (the test above) broke GameCard's
+        portrait grid (Library/Catalog — every real caller renders it with
+        usePortraitCover=true), which relied on header_image as its
+        portrait fallback for a non-Steam game. igdb_cover_url gives that
+        data its own, correctly-shaped home instead of just deleting it."""
+        from tests.conftest import make_game
+        from api.igdb import enrich_game
+
+        game = make_game(db, steam_appid=None, name="Hollow Knight", igdb_enriched_at=None, header_image=None)
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
+            with patch("api.igdb.search_igdb_candidates", return_value=[{
+                "id": 1234, "name": "Hollow Knight",
+                "cover": {"url": "//images.igdb.com/igdb/image/upload/t_thumb/abc.jpg"},
+            }]):
+                await enrich_game(game, db)
+
+        assert game.igdb_cover_url == "https://images.igdb.com/igdb/image/upload/t_cover_big/abc.jpg"
         assert game.header_image is None
 
     async def test_a_confident_match_also_fills_in_the_widescreen_artwork(self, db: Session):

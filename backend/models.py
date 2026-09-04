@@ -57,14 +57,25 @@ class Game(Base):
     header_image = Column(String(500))
     capsule_image = Column(String(500))
     description = Column(Text)
+    # IGDB's portrait box art (t_cover_big, ~2:3) — the fallback for
+    # GameCard's portrait grid (Library/Catalog, every real caller renders
+    # it with usePortraitCover=true) when a game has no steam_appid to
+    # derive steamLibraryCoverUrl from. Deliberately its own field, never
+    # header_image: a real, confirmed-live regression happened when this
+    # data briefly lived in header_image (a landscape-shaped field) and
+    # every landscape consumer force-cropped it — see igdb_artwork_url's
+    # own comment below for that history. Populated by
+    # services.igdb_match.cover_image_url.
+    igdb_cover_url = Column(String(500), nullable=True)
     # IGDB's widescreen artwork (~16:9) — Steam's own header_image is already
     # a real banner, but Xbox/PlayStation titles often have no landscape
     # header_image of their own (a platform tile, not a banner). This is the
     # one genuinely universal wide image across all three platforms, once a
     # game is IGDB-matched. header_image is never populated from IGDB's
-    # cover (portrait box art) — see services/igdb_match.py — so this field
-    # is the only IGDB-sourced hero image candidate; the modal hero prefers
-    # it when present and falls back to header_image/placeholder otherwise.
+    # cover (portrait box art, igdb_cover_url above) — see
+    # services/igdb_match.py — so this field is the only IGDB-sourced hero
+    # image candidate; the modal hero prefers it when present and falls
+    # back to header_image/placeholder otherwise.
     igdb_artwork_url = Column(String(500), nullable=True)
     # The chosen candidate's real pixel dimensions, from IGDB's own
     # artworks.width/height — persisted instead of discarded after
