@@ -51,9 +51,12 @@ function GameCardImpl({
   // recognizable. Steam's real portrait cover lives at a separate,
   // deterministic URL; falls back to header_image if that specific asset
   // doesn't exist for this appid (rare, but not guaranteed for every app).
+  // For a non-Steam game (no steam_appid), igdb_cover_url — IGDB's own
+  // portrait box art, a real, correctly-shaped fallback — comes next,
+  // before header_image's landscape-cropped-into-portrait last resort.
   const [portraitCoverFailed, setPortraitCoverFailed] = useState(false)
   const portraitCoverUrl = !portraitCoverFailed ? steamLibraryCoverUrl(game.steam_appid) : null
-  const coverImage = (usePortraitCover && portraitCoverUrl) || game.header_image
+  const coverImage = (usePortraitCover && (portraitCoverUrl || game.igdb_cover_url)) || game.header_image
 
   const achievementPct = achievement_count > 0
     ? Math.round((achievement_unlocked / achievement_count) * 100)

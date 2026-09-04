@@ -12,6 +12,7 @@ export function makeGame(overrides: Partial<Game> = {}): Game {
     name: "Dota 2",
     header_image: "https://cdn.akamai.steamstatic.com/steam/apps/570/header.jpg",
     capsule_image: "https://cdn.akamai.steamstatic.com/steam/apps/570/capsule_231x87.jpg",
+    igdb_cover_url: null,
     igdb_artwork_url: null,
     description: "A multiplayer online battle arena game",
     genres: ["MOBA", "Strategy"],

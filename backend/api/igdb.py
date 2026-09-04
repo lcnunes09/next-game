@@ -239,14 +239,17 @@ def parse_igdb_data(igdb_data: dict) -> dict:
     return {
         "igdb_id": igdb_data.get("id"),
         "description": igdb_data.get("summary"),
-        # No "header_image" key here on purpose: IGDB's `cover` is portrait
-        # box art (t_cover_big), never a landscape banner shape, and every
-        # consumer of header_image renders it with a blind landscape
-        # object-cover crop. header_image is populated only by genuinely
+        # IGDB's portrait cover — its own field (igdb_cover_url), never
+        # header_image. header_image is populated only by genuinely
         # landscape sources (Steam's own header banner, a platform tile as
-        # a gap-filler) — see _apply_igdb_match below. Landscape artwork
-        # comes from igdb_artwork_url, sourced from IGDB's separate
-        # `artworks` field instead.
+        # a gap-filler) — see _apply_igdb_match below. A confirmed-live
+        # regression happened when this data briefly lived in header_image:
+        # every landscape consumer (DiscoverCard, GameDetailModal)
+        # force-cropped it, while GameCard's portrait grid — which actually
+        # needs a portrait image — was left with nothing once that got
+        # fixed. Landscape artwork comes from igdb_artwork_url, sourced
+        # from IGDB's separate `artworks` field instead.
+        "igdb_cover_url": igdb_match.cover_image_url(igdb_data.get("cover")),
         **igdb_match.artwork_fields(igdb_data.get("artworks")),
         "genres": genres,
         "themes": themes,

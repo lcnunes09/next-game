@@ -5,6 +5,11 @@ export interface Game {
   name: string
   header_image: string | null
   capsule_image: string | null
+  /** IGDB's portrait cover (~2:3) — the fallback for GameCard's portrait
+   *  grid (Library/Catalog) when a game has no steam_appid to derive the
+   *  Steam portrait cover URL from. Never a landscape shape — kept
+   *  separate from header_image on purpose (see backend Game model). */
+  igdb_cover_url: string | null
   /** IGDB's widescreen artwork (~16:9) — the universal wide image across
    *  Steam/Xbox/PlayStation once IGDB-matched; header_image is only a real
    *  banner for Steam, a tile/icon for Xbox/PlayStation. */

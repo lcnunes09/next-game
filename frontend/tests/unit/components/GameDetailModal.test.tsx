@@ -70,6 +70,7 @@ function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
       name: "Dota 2",
       header_image: null,
       capsule_image: null,
+      igdb_cover_url: null,
       igdb_artwork_url: null,
       description: "A great game.",
       genres: ["Strategy", "Action"],

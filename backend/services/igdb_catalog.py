@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 
 from config import get_settings
 from models import Game
-from services.igdb_match import artwork_fields
+from services.igdb_match import artwork_fields, cover_image_url
 
 logger = logging.getLogger(__name__)
 
@@ -123,10 +123,13 @@ def _parse_catalog_game(igdb_game: dict) -> dict:
         "igdb_aggregated_rating": igdb_game.get("aggregated_rating"),
         "igdb_status": igdb_game.get("status"),
         "steam_appid": _extract_steam_appid(igdb_game),
-        # No "header_image" key on purpose — see the matching note in
-        # api/igdb.py's parse_igdb_data. header_image is filled only by a
+        # IGDB's portrait cover — its own field (igdb_cover_url), never
+        # header_image. See the matching note in api/igdb.py's
+        # parse_igdb_data for why: header_image is filled only by a
         # genuinely landscape source (Steam sync), never by IGDB's portrait
-        # cover art.
+        # cover art — that's what GameCard's portrait grid needs this
+        # separate field for.
+        "igdb_cover_url": cover_image_url(igdb_game.get("cover")),
         **artwork_fields(igdb_game.get("artworks")),
         "category": igdb_game.get("category"),
         "age_ratings": age_ratings if age_ratings else None,
@@ -170,6 +173,7 @@ def _upsert_catalog_game(db: Session, parsed: dict) -> Game:
         igdb_id=igdb_id,
         name=parsed["name"],
         description=parsed.get("description"),
+        igdb_cover_url=parsed.get("igdb_cover_url"),
         igdb_artwork_url=parsed.get("igdb_artwork_url"),
         igdb_artwork_width=parsed.get("igdb_artwork_width"),
         igdb_artwork_height=parsed.get("igdb_artwork_height"),

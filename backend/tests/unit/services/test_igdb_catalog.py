@@ -106,6 +106,19 @@ class TestParseCatalogGame:
         out = _parse_catalog_game(igdb)
         assert "header_image" not in out
 
+    def test_igdb_cover_url_from_cover(self):
+        """Regression test: igdb_cover_url gives IGDB's portrait cover its
+        own, correctly-typed home — GameCard's portrait grid (Library/
+        Catalog) needs a real portrait fallback for non-Steam games, and
+        header_image is landscape-only now (see the test above)."""
+        igdb = {"id": 301, "name": "With Cover", "cover": {"url": "//images.igdb.com/igdb/image/upload/t_thumb/abc.jpg"}}
+        out = _parse_catalog_game(igdb)
+        assert out["igdb_cover_url"] == "https://images.igdb.com/igdb/image/upload/t_cover_big/abc.jpg"
+
+    def test_igdb_cover_url_is_none_when_no_cover(self):
+        out = _parse_catalog_game({"id": 309, "name": "No Cover"})
+        assert out.get("igdb_cover_url") is None
+
     def test_igdb_artwork_url_from_artworks(self):
         igdb = {
             "id": 302, "name": "With Artwork",
@@ -166,6 +179,26 @@ class TestUpsertCatalogGame:
         assert game.steam_appid is None
         assert game.name == "Catalog Only"
         assert game.igdb_enriched_at is not None
+
+    def test_insert_new_persists_igdb_cover_url(self, db):
+        parsed = {
+            "igdb_id": 99997,
+            "name": "Has Cover",
+            "steam_appid": None,
+            "genres": ["RPG"],
+            "themes": [],
+            "game_modes": [],
+            "player_perspectives": [],
+            "developer": None,
+            "publisher": None,
+            "release_year": 2022,
+            "igdb_rating": None,
+            "igdb_rating_count": None,
+            "igdb_aggregated_rating": None,
+            "igdb_cover_url": "https://images.igdb.com/igdb/image/upload/t_cover_big/xyz.jpg",
+        }
+        game = _upsert_catalog_game(db, parsed)
+        assert game.igdb_cover_url == "https://images.igdb.com/igdb/image/upload/t_cover_big/xyz.jpg"
 
     def test_insert_new_persists_igdb_dlc_ids(self, db):
         parsed = {
