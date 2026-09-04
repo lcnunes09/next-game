@@ -11,6 +11,7 @@ from services.igdb_catalog import (
     _extract_steam_appid,
     _parse_catalog_game,
     _upsert_catalog_game,
+    backfill_cover_url,
     backfill_version_parent,
     fetch_catalog_batch,
     fetch_new_releases_batch,
@@ -370,6 +371,67 @@ class TestBackfillVersionParent:
             await backfill_version_parent(db, game_ids=[g.id for g in games])
 
         assert mock_query.call_count == 2
+
+
+@pytest.mark.asyncio
+class TestBackfillCoverUrl:
+    """Fixes a real, confirmed-live regression: GameCard's portrait grid
+    (Library/Catalog) needs igdb_cover_url for any non-Steam game, but the
+    column didn't exist until 0063 — no amount of past enrichment
+    populated it, so every already-matched row needs this targeted
+    re-fetch, not just future ones."""
+
+    async def test_populates_cover_url_for_a_matched_game(self, db):
+        game = make_game(db, steam_appid=None, igdb_id=113345, name="Hollow Knight")
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = [{"id": 113345, "cover": {"url": "//images.igdb.com/igdb/image/upload/t_thumb/abc.jpg"}}]
+            updated = await backfill_cover_url(db, game_ids=[game.id])
+
+        assert updated == 1
+        db.refresh(game)
+        assert game.igdb_cover_url == "https://images.igdb.com/igdb/image/upload/t_cover_big/abc.jpg"
+
+    async def test_ignores_unenriched_unmatched_and_already_populated_games(self, db):
+        unmatched = make_game(db, steam_appid=2, igdb_id=None, name="Not Yet Matched")
+        unenriched = make_game(db, steam_appid=3, igdb_id=555, name="Not Enriched", igdb_enriched_at=None)
+        already_has_one = make_game(
+            db, steam_appid=4, igdb_id=556, name="Already Has A Cover",
+            igdb_cover_url="https://images.igdb.com/igdb/image/upload/t_cover_big/existing.jpg",
+        )
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            updated = await backfill_cover_url(
+                db, game_ids=[unmatched.id, unenriched.id, already_has_one.id],
+            )
+
+        assert updated == 0
+        mock_query.assert_not_called()
+
+    async def test_skips_a_game_igdb_has_no_cover_for(self, db):
+        game = make_game(db, steam_appid=None, igdb_id=999, name="No Cover On IGDB")
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = [{"id": 999}]  # no "cover" key at all
+            updated = await backfill_cover_url(db, game_ids=[game.id])
+
+        assert updated == 0
+        db.refresh(game)
+        assert game.igdb_cover_url is None
+
+    async def test_batches_requests_past_the_igdb_page_size(self, db):
+        games = [
+            make_game(db, steam_appid=100 + i, igdb_id=2000 + i, name=f"Game {i}")
+            for i in range(3)
+        ]
+        with patch("services.igdb_catalog.BATCH_SIZE", 2), \
+             patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.side_effect = [
+                [{"id": 2000, "cover": {"url": "//images.igdb.com/igdb/image/upload/t_thumb/a.jpg"}},
+                 {"id": 2001, "cover": {"url": "//images.igdb.com/igdb/image/upload/t_thumb/b.jpg"}}],
+                [{"id": 2002, "cover": {"url": "//images.igdb.com/igdb/image/upload/t_thumb/c.jpg"}}],
+            ]
+            updated = await backfill_cover_url(db, game_ids=[g.id for g in games])
+
+        assert mock_query.call_count == 2
+        assert updated == 3
 
 
 @pytest.mark.asyncio

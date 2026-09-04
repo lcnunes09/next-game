@@ -638,3 +638,52 @@ async def backfill_version_parent(db: Session, game_ids: Optional[list[int]] = N
     db.commit()
     logger.info("IGDB version_parent backfill: %d/%d games updated", updated, len(games))
     return updated
+
+
+async def backfill_cover_url(db: Session, game_ids: Optional[list[int]] = None) -> int:
+    """
+    One-time targeted backfill: fetch IGDB's portrait `cover` for
+    IGDB-matched games missing igdb_cover_url (see 0063_game_igdb_cover_url
+    — the field didn't exist before, so no amount of past enrichment
+    populated it). Same shape as backfill_version_parent above — a scoped
+    re-fetch of just `id, cover.url` per batch, through the same
+    rate-limited igdb_query chokepoint, not a full re-enrichment.
+
+    Real urgency behind this one, not routine: GameCard's portrait grid
+    (Library/Catalog) relied on header_image as its portrait fallback for
+    a non-Steam game until a separate fix (see igdb_cover_url's own model
+    comment) correctly stopped that — leaving every affected row with no
+    image at all until this backfill runs.
+    """
+    from api.igdb import igdb_query
+
+    query = db.query(Game).filter(
+        Game.igdb_id.isnot(None), Game.igdb_enriched_at.isnot(None), Game.igdb_cover_url.is_(None)
+    )
+    if game_ids is not None:
+        query = query.filter(Game.id.in_(game_ids))
+    games = query.all()
+    if not games:
+        return 0
+
+    by_igdb_id = {g.igdb_id: g for g in games}
+    igdb_ids = list(by_igdb_id.keys())
+
+    updated = 0
+    for i in range(0, len(igdb_ids), BATCH_SIZE):
+        chunk = igdb_ids[i:i + BATCH_SIZE]
+        ids_str = ",".join(str(x) for x in chunk)
+        results = await igdb_query(
+            "games",
+            f"fields id,cover.url; where id = ({ids_str}); limit {BATCH_SIZE};",
+        )
+        for row in results or []:
+            game = by_igdb_id.get(row.get("id"))
+            cover_url = cover_image_url(row.get("cover"))
+            if game is not None and cover_url is not None:
+                game.igdb_cover_url = cover_url
+                updated += 1
+
+    db.commit()
+    logger.info("IGDB cover_url backfill: %d/%d games updated", updated, len(games))
+    return updated
