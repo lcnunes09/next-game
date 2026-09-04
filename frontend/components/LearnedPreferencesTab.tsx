@@ -27,7 +27,7 @@ function WeightBar({ name, weight, max, color }: { name: string; weight: number;
   const pct = max > 0 ? Math.min(100, Math.round((weight / max) * 100)) : 0
   return (
     <div className="flex items-center gap-3">
-      <span className="w-32 shrink-0 truncate text-sm text-text-secondary">{name}</span>
+      <span className="w-32 shrink-0 truncate text-sm text-text-secondary sm:w-52" title={name}>{name}</span>
       <Progress value={pct} color={color} size="lg" className="flex-1" aria-label={name} />
     </div>
   )

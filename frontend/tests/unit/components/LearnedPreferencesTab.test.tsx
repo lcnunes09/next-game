@@ -131,6 +131,21 @@ describe("LearnedPreferencesTab", () => {
         expect(screen.getByText("Play some games to build this up.")).toBeInTheDocument()
       })
     })
+
+    it("carries the full name via title so a long genre/theme name is never lost to truncation", async () => {
+      mockGetTasteProfile.mockResolvedValue(makeTasteProfile({
+        play_history: {
+          top_genres: [{ name: "Hack and slash/Beat 'em up", weight: 0.8 }],
+          top_themes: [],
+          games_considered: 3,
+          note: "Based on 3 game(s) you've played, weighted by playtime, rating, and status.",
+        },
+      }))
+      render(<LearnedPreferencesTab />)
+      await waitFor(() => {
+        expect(screen.getByText("Hack and slash/Beat 'em up")).toHaveAttribute("title", "Hack and slash/Beat 'em up")
+      })
+    })
   })
 
   describe("ratings section", () => {
