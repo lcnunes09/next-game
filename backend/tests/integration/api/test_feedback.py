@@ -294,22 +294,36 @@ async def test_get_feedback_stats_empty_before_sync(client: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_get_taste_profile_full_shape(client: AsyncClient, db: Session):
-    """The new /taste-profile endpoint returns all four real signal
-    sections, not just the like/dislike slice /feedback/stats shows."""
+    """The /taste-profile endpoint returns the system's inferred signal
+    sections only — explicit feedback (likes/dislikes) lives on
+    /feedback/stats instead, not duplicated here."""
     user = make_user(db)
-    game = make_game(db, steam_appid=570, name="Dota 2", genres=["MOBA", "Strategy"])
-    await client.post(
-        f"/api/recommendations/feedback",
-        json={"game_id": game.id, "feedback_type": "like"}
-    )
 
     response = await client.get(f"/api/recommendations/taste-profile")
     assert response.status_code == 200
     data = response.json()
 
-    assert set(data.keys()) == {"play_history", "ratings", "questionnaire", "feedback", "taste_description"}
-    assert data["feedback"]["total_likes"] == 1
+    assert set(data.keys()) == {"play_history", "ratings", "questionnaire", "taste_description"}
     assert data["play_history"]["games_considered"] == 0
     assert data["ratings"]["rated_count"] == 0
     assert data["questionnaire"]["completed"] is False
     assert data["taste_description"] is None
+
+
+@pytest.mark.asyncio
+async def test_feedback_stats_includes_themes_and_no_length_stat(client: AsyncClient, db: Session):
+    """A like/dislike verdict is about genre/theme/developer fit, not
+    game length — the response has no length-derived field at all."""
+    user = make_user(db)
+    liked = make_game(db, steam_appid=570, name="Liked Game", genres=["RPG"], themes=["Fantasy"])
+    disliked = make_game(db, steam_appid=571, name="Disliked Game", genres=["Sports"], themes=["Modern"])
+    await client.post(f"/api/recommendations/feedback", json={"game_id": liked.id, "feedback_type": "like"})
+    await client.post(f"/api/recommendations/feedback", json={"game_id": disliked.id, "feedback_type": "dislike"})
+
+    response = await client.get(f"/api/recommendations/feedback/stats")
+    assert response.status_code == 200
+    data = response.json()
+
+    assert "avg_liked_length" not in data
+    assert data["liked_themes"] == [{"theme": "Fantasy", "count": 1}]
+    assert data["disliked_themes"] == [{"theme": "Modern", "count": 1}]

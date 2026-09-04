@@ -145,9 +145,10 @@ describe("getFeedbackStats", () => {
             { genre: "Adventure", count: 3 },
           ],
           disliked_genres: [{ genre: "Horror", count: 2 }],
+          liked_themes: [{ theme: "Fantasy", count: 4 }],
+          disliked_themes: [],
           liked_developers: [{ developer: "FromSoftware", count: 2 }],
           disliked_developers: [],
-          avg_liked_length: 25.5,
           total_likes: 8,
           total_dislikes: 2,
         })
@@ -159,6 +160,6 @@ describe("getFeedbackStats", () => {
     expect(result.total_dislikes).toBe(2)
     expect(result.liked_genres).toHaveLength(2)
     expect(result.liked_genres[0].genre).toBe("RPG")
-    expect(result.avg_liked_length).toBe(25.5)
+    expect(result.liked_themes[0].theme).toBe("Fantasy")
   })
 })

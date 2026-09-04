@@ -214,9 +214,10 @@ export interface RecommendationQualityStats {
 export interface FeedbackStats {
   liked_genres: Array<{ genre: string; count: number }>
   disliked_genres: Array<{ genre: string; count: number }>
+  liked_themes: Array<{ theme: string; count: number }>
+  disliked_themes: Array<{ theme: string; count: number }>
   liked_developers: Array<{ developer: string; count: number }>
   disliked_developers: Array<{ developer: string; count: number }>
-  avg_liked_length?: number
   total_likes: number
   total_dislikes: number
 }
@@ -260,12 +261,11 @@ export interface TasteProfileQuestionnaire {
   note: string
 }
 
-/** Every real signal that feeds the recommender for this user — the honest counterpart to the old "What I've Learned" tab, which showed only `feedback` and implied that was the whole picture. */
+/** The system's inferred understanding of this user's taste, built from aggregate play history and the questionnaire — not explicit feedback, which lives on Feedback History's Likes & Dislikes / Ratings & Reviews sections instead. */
 export interface TasteProfileRead {
   play_history: TasteProfilePlayHistory
   ratings: TasteProfileRatings
   questionnaire: TasteProfileQuestionnaire
-  feedback: FeedbackStats
   taste_description: string | null
 }
 

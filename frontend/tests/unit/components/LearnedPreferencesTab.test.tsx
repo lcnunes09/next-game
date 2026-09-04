@@ -1,8 +1,10 @@
 /**
  * Unit tests for LearnedPreferencesTab — the Insights "What I've Learned"
- * tab. Covers every real signal section (play history, ratings, questionnaire,
- * feedback), each section's independent sparse-data note, and the
+ * tab. Covers every inferred-signal section (play history, ratings,
+ * questionnaire), each section's independent sparse-data note, and the
  * loading/error/retry discipline shared with the other Insights tabs.
+ * Explicit feedback (likes/dislikes) lives on Feedback History instead —
+ * see FeedbackHistoryTab.test.tsx.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, waitFor } from "@testing-library/react"
@@ -54,18 +56,6 @@ function makeTasteProfile(overrides: Partial<TasteProfileRead> = {}): TasteProfi
       ],
       note: "From your questionnaire, answered 2 question(s).",
     },
-    feedback: {
-      total_likes: 10,
-      total_dislikes: 5,
-      liked_genres: [
-        { genre: "RPG", count: 5 },
-        { genre: "Action", count: 3 },
-      ],
-      disliked_genres: [{ genre: "Sports", count: 2 }],
-      liked_developers: [{ developer: "FromSoftware", count: 3 }],
-      disliked_developers: [],
-      avg_liked_length: 30.5,
-    },
     taste_description: "story-driven RPGs with a strong sense of place",
     ...overrides,
   }
@@ -91,7 +81,6 @@ describe("LearnedPreferencesTab", () => {
     })
     expect(screen.getByText("From Your Ratings & Reviews")).toBeInTheDocument()
     expect(screen.getByText("From Your Questionnaire")).toBeInTheDocument()
-    expect(screen.getByText("From Your Likes & Dislikes")).toBeInTheDocument()
   })
 
   it("shows the taste_description quote block when set", async () => {
@@ -114,9 +103,7 @@ describe("LearnedPreferencesTab", () => {
     it("renders genre and theme bars from real weights", async () => {
       render(<LearnedPreferencesTab />)
       await waitFor(() => {
-        // "RPG" also appears in the feedback section's liked-genres list —
-        // this fixture deliberately overlaps both, so assert presence, not uniqueness.
-        expect(screen.getAllByText("RPG").length).toBeGreaterThan(0)
+        expect(screen.getByText("RPG")).toBeInTheDocument()
       })
       expect(screen.getByText("Strategy")).toBeInTheDocument()
       expect(screen.getByText("Fantasy")).toBeInTheDocument()
@@ -212,29 +199,6 @@ describe("LearnedPreferencesTab", () => {
     })
   })
 
-  describe("feedback section (existing likes/dislikes content)", () => {
-    it("displays top liked and disliked genres", async () => {
-      render(<LearnedPreferencesTab />)
-      await waitFor(() => {
-        expect(screen.getByText("Genres You Like")).toBeInTheDocument()
-      })
-      expect(screen.getByText("Sports")).toBeInTheDocument()
-    })
-
-    it("shows a call-to-action note when there is no feedback at all", async () => {
-      mockGetTasteProfile.mockResolvedValue(makeTasteProfile({
-        feedback: {
-          total_likes: 0, total_dislikes: 0, liked_genres: [], disliked_genres: [],
-          liked_developers: [], disliked_developers: [],
-        },
-      }))
-      render(<LearnedPreferencesTab />)
-      await waitFor(() => {
-        expect(screen.getByText(/No feedback data yet/i)).toBeInTheDocument()
-      })
-    })
-  })
-
   it("shows a distinct error state on a genuine fetch failure, not the empty-data copy", async () => {
     mockGetTasteProfile.mockRejectedValue(new Error("API Error"))
     render(<LearnedPreferencesTab />)
@@ -242,7 +206,7 @@ describe("LearnedPreferencesTab", () => {
     await waitFor(() => {
       expect(screen.getByText("Couldn't load your learned preferences")).toBeInTheDocument()
     })
-    expect(screen.queryByText(/no feedback data yet/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/rate a few games/i)).not.toBeInTheDocument()
   })
 
   it("retries the fetch when Try again is clicked on the error state", async () => {

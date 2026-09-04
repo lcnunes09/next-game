@@ -1,14 +1,20 @@
 """
 Every real signal that feeds the recommender for one user, reshaped for
-display — the backend counterpart to the "What I've Learned" Insights tab.
+display across two Insights tabs. `build_taste_profile_summary` backs
+"What I've Learned" — the system's *inferred* understanding, built from
+aggregate play history and the questionnaire (see `TasteProfileRead`'s own
+docstring). `compute_feedback_stats` and `_build_ratings` back Feedback
+History's "Likes & Dislikes" and "Ratings & Reviews" sections instead —
+explicit signals the user actively gave, kept separate from the inferred
+profile on purpose.
 
 Computes nothing new: `build_user_profile_dict` (recommender/hybrid.py)
 already builds the real playtime/rating/status-weighted taste profile for
 ranking, and this module just re-shapes that plus ratings/reviews and the
-questionnaire into a display-friendly, sparse-data-safe response. The one
-thing genuinely new here is `compute_feedback_stats` — moved from
-api/recommendations.py so /feedback/stats and /taste-profile share one
-definition of "what counts as a liked/disliked genre or developer."
+questionnaire into a display-friendly, sparse-data-safe response.
+`compute_feedback_stats` was moved here from api/recommendations.py so
+/feedback/stats and the Feedback History tab share one definition of "what
+counts as a liked/disliked genre, theme, or developer."
 """
 import json
 import logging
@@ -46,8 +52,12 @@ _TOP_N = 8
 def compute_feedback_stats(user: User, db: Session) -> FeedbackStatsRead:
     """
     Aggregate stats from the user's explicit like/dislike feedback
-    history: genres, developers, game length. Shared by /feedback/stats
-    and /taste-profile so there's exactly one definition of this signal.
+    history: genres, themes, developers — what actually drove a like or
+    dislike verdict on a recommendation. Deliberately does NOT include
+    game length: liking a recommendation is about genre/theme/developer
+    fit, not how long the game is, and a length stat here implied a
+    causation that doesn't exist. Shared by /feedback/stats and
+    /taste-profile so there's exactly one definition of this signal.
     """
     likes = db.query(RecommendationFeedback).options(
         joinedload(RecommendationFeedback.game)
@@ -78,6 +88,19 @@ def compute_feedback_stats(user: User, db: Session) -> FeedbackStatsRead:
             for genre in fb.game.genres:
                 disliked_genre_counts[genre] = disliked_genre_counts.get(genre, 0) + 1
 
+    liked_theme_counts: dict[str, int] = {}
+    disliked_theme_counts: dict[str, int] = {}
+
+    for fb in likes:
+        if fb.game and fb.game.themes:
+            for theme in fb.game.themes:
+                liked_theme_counts[theme] = liked_theme_counts.get(theme, 0) + 1
+
+    for fb in dislikes:
+        if fb.game and fb.game.themes:
+            for theme in fb.game.themes:
+                disliked_theme_counts[theme] = disliked_theme_counts.get(theme, 0) + 1
+
     liked_dev_counts: dict[str, int] = {}
     disliked_dev_counts: dict[str, int] = {}
 
@@ -91,15 +114,13 @@ def compute_feedback_stats(user: User, db: Session) -> FeedbackStatsRead:
             dev = fb.game.developer
             disliked_dev_counts[dev] = disliked_dev_counts.get(dev, 0) + 1
 
-    liked_lengths = [fb.game.hltb_main for fb in likes if fb.game and fb.game.hltb_main]
-    avg_liked_length = sum(liked_lengths) / len(liked_lengths) if liked_lengths else None
-
     return FeedbackStatsRead(
         liked_genres=[{"genre": g, "count": c} for g, c in sorted(liked_genre_counts.items(), key=lambda x: x[1], reverse=True)],
         disliked_genres=[{"genre": g, "count": c} for g, c in sorted(disliked_genre_counts.items(), key=lambda x: x[1], reverse=True)],
+        liked_themes=[{"theme": t, "count": c} for t, c in sorted(liked_theme_counts.items(), key=lambda x: x[1], reverse=True)],
+        disliked_themes=[{"theme": t, "count": c} for t, c in sorted(disliked_theme_counts.items(), key=lambda x: x[1], reverse=True)],
         liked_developers=[{"developer": d, "count": c} for d, c in sorted(liked_dev_counts.items(), key=lambda x: x[1], reverse=True)],
         disliked_developers=[{"developer": d, "count": c} for d, c in sorted(disliked_dev_counts.items(), key=lambda x: x[1], reverse=True)],
-        avg_liked_length=avg_liked_length,
         total_likes=len(likes),
         total_dislikes=len(dislikes),
     )
@@ -226,8 +247,8 @@ def _build_questionnaire(user_profile_row: Optional[UserProfile]) -> TasteProfil
 
 
 def build_taste_profile_summary(user: User, db: Session) -> TasteProfileRead:
-    """Every real signal that feeds the recommender for this user, in one
-    response. See TasteProfileRead's docstring."""
+    """The system's inferred understanding of this user's taste. See
+    TasteProfileRead's docstring."""
     profile_dict = build_user_profile_dict(user, db)
     user_profile_row = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
 
@@ -235,6 +256,5 @@ def build_taste_profile_summary(user: User, db: Session) -> TasteProfileRead:
         play_history=_build_play_history(profile_dict),
         ratings=_build_ratings(user, db),
         questionnaire=_build_questionnaire(user_profile_row),
-        feedback=compute_feedback_stats(user, db),
         taste_description=user_profile_row.taste_description if user_profile_row else None,
     )

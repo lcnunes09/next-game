@@ -3,11 +3,14 @@
 import { useState, useEffect, useMemo, useCallback } from "react"
 import Image from "next/image"
 import { ThumbsUp, ThumbsDown, X, AlertCircle } from "lucide-react"
-import { getFeedbackHistory, removeFeedback } from "@/lib/api"
-import type { RecommendationFeedback } from "@/types"
+import { getFeedbackHistory, removeFeedback, getFeedbackStats } from "@/lib/api"
+import type { RecommendationFeedback, FeedbackStats } from "@/types"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EmptyState } from "@/components/ui/empty-state"
+import { SectionHeader } from "@/components/ui/section-header"
+import { Card } from "@/components/ui/card"
+import { Progress } from "@/components/ui/progress"
 import { coverThumbSrcs } from "@/lib/utils"
 import { useCoverImageCascade } from "@/lib/hooks/useCoverImageCascade"
 import { toast } from "sonner"
@@ -64,19 +67,161 @@ function FeedbackCardCover({ fb }: { fb: RecommendationFeedback }) {
   )
 }
 
+/**
+ * What actually drove your like/dislike verdicts — genres, themes,
+ * developers. Deliberately excludes game length: liking a recommendation
+ * is about fit, not duration. Independent of the All/Likes/Dislikes
+ * filter above it — always reflects the full history.
+ */
+function FeedbackBreakdown({ stats }: { stats: FeedbackStats }) {
+  const hasAny = stats.total_likes > 0 || stats.total_dislikes > 0
+  if (!hasAny) return null
+
+  return (
+    <div className="mt-8 space-y-6">
+      <h3 className="text-sm font-semibold text-text-primary">What Your Feedback Shows</h3>
+
+      {(stats.liked_genres?.length ?? 0) > 0 && (
+        <Card>
+          <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
+            <ThumbsUp className="h-4 w-4 text-purple-400" />
+            Genres You Like
+          </h4>
+          <div className="space-y-3">
+            {(stats.liked_genres ?? []).slice(0, 8).map(({ genre, count }) => (
+              <div key={genre} className="flex items-center gap-3">
+                <div className="flex-1">
+                  <div className="mb-1 flex justify-between">
+                    <span className="text-sm text-text-primary">{genre}</span>
+                    <span className="text-xs text-text-secondary">{count} {count === 1 ? "game" : "games"}</span>
+                  </div>
+                  <Progress value={(count / stats.total_likes) * 100} size="lg" color="purple" aria-label={`${genre}: ${count} liked`} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {(stats.disliked_genres?.length ?? 0) > 0 && (
+        <Card>
+          <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
+            <ThumbsDown className="h-4 w-4 text-danger-400" />
+            Genres You Dislike
+          </h4>
+          <div className="space-y-3">
+            {(stats.disliked_genres ?? []).slice(0, 8).map(({ genre, count }) => (
+              <div key={genre} className="flex items-center gap-3">
+                <div className="flex-1">
+                  <div className="mb-1 flex justify-between">
+                    <span className="text-sm text-text-primary">{genre}</span>
+                    <span className="text-xs text-text-secondary">{count} {count === 1 ? "game" : "games"}</span>
+                  </div>
+                  <Progress value={(count / stats.total_dislikes) * 100} size="lg" color="danger" aria-label={`${genre}: ${count} disliked`} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {(stats.liked_themes?.length ?? 0) > 0 && (
+        <Card>
+          <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
+            <ThumbsUp className="h-4 w-4 text-purple-400" />
+            Themes You Like
+          </h4>
+          <div className="space-y-3">
+            {(stats.liked_themes ?? []).slice(0, 8).map(({ theme, count }) => (
+              <div key={theme} className="flex items-center gap-3">
+                <div className="flex-1">
+                  <div className="mb-1 flex justify-between">
+                    <span className="text-sm text-text-primary">{theme}</span>
+                    <span className="text-xs text-text-secondary">{count} {count === 1 ? "game" : "games"}</span>
+                  </div>
+                  <Progress value={(count / stats.total_likes) * 100} size="lg" color="info" aria-label={`${theme}: ${count} liked`} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {(stats.disliked_themes?.length ?? 0) > 0 && (
+        <Card>
+          <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
+            <ThumbsDown className="h-4 w-4 text-danger-400" />
+            Themes You Dislike
+          </h4>
+          <div className="space-y-3">
+            {(stats.disliked_themes ?? []).slice(0, 8).map(({ theme, count }) => (
+              <div key={theme} className="flex items-center gap-3">
+                <div className="flex-1">
+                  <div className="mb-1 flex justify-between">
+                    <span className="text-sm text-text-primary">{theme}</span>
+                    <span className="text-xs text-text-secondary">{count} {count === 1 ? "game" : "games"}</span>
+                  </div>
+                  <Progress value={(count / stats.total_dislikes) * 100} size="lg" color="danger" aria-label={`${theme}: ${count} disliked`} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {(stats.liked_developers?.length ?? 0) > 0 && (
+        <Card>
+          <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
+            <ThumbsUp className="h-4 w-4 text-purple-400" />
+            Developers You Like
+          </h4>
+          <div className="flex flex-wrap gap-2">
+            {(stats.liked_developers ?? []).slice(0, 12).map(({ developer, count }) => (
+              <div key={developer} className="rounded-full border border-purple-500/30 bg-purple-500/20 px-3 py-1.5 text-sm">
+                <span className="text-text-primary">{developer}</span>
+                <span className="ml-1.5 text-text-secondary">×{count}</span>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {(stats.disliked_developers?.length ?? 0) > 0 && (
+        <Card>
+          <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
+            <ThumbsDown className="h-4 w-4 text-danger-400" />
+            Developers You Dislike
+          </h4>
+          <div className="flex flex-wrap gap-2">
+            {(stats.disliked_developers ?? []).slice(0, 12).map(({ developer, count }) => (
+              <div key={developer} className="rounded-full border border-danger-500/30 bg-danger-500/20 px-3 py-1.5 text-sm">
+                <span className="text-text-primary">{developer}</span>
+                <span className="ml-1.5 text-text-secondary">×{count}</span>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+    </div>
+  )
+}
+
 export default function FeedbackHistoryTab() {
   const [allFeedbacks, setAllFeedbacks] = useState<RecommendationFeedback[]>([])
+  const [feedbackStats, setFeedbackStats] = useState<FeedbackStats | null>(null)
   const [filter, setFilter] = useState<"all" | "like" | "dislike">("all")
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
 
-  // Load all feedback once
+  // Both calls describe the same "Likes & Dislikes" section, so they share
+  // one loading/error gate rather than two near-identical skeleton states.
   const loadFeedback = useCallback(async () => {
     setLoading(true)
     setError(false)
     try {
-      const data = await getFeedbackHistory()
-      setAllFeedbacks(data)
+      const [history, stats] = await Promise.all([getFeedbackHistory(), getFeedbackStats()])
+      setAllFeedbacks(history)
+      setFeedbackStats(stats)
     } catch (err) {
       console.error("Failed to load feedback:", err)
       toast.error("Failed to load feedback history")
@@ -146,115 +291,124 @@ export default function FeedbackHistoryTab() {
     )
   }
 
-  if (filteredFeedbacks.length === 0) {
-    return (
-      <EmptyState
-        icon={ThumbsUp}
-        title={filter === "all" ? "No feedback yet" : filter === "like" ? "No likes yet" : "No dislikes yet"}
-        description={
-          filter === "all"
-            ? "Like or dislike recommendations to help us learn your taste."
-            : filter === "like"
-              ? "Click the thumbs up button on recommendations you're interested in."
-              : "Click the thumbs down button on recommendations you're not interested in."
-        }
-        action={
-          <>
+  return (
+    <section>
+      <SectionHeader icon={ThumbsUp} title="Likes & Dislikes" />
+      <p className="mb-4 text-sm text-text-muted">
+        Your feedback on AI recommendations — the genres, themes, and
+        developers below are what actually drove each verdict, not how
+        long a game is.
+      </p>
+
+      {filteredFeedbacks.length === 0 ? (
+        <EmptyState
+          icon={ThumbsUp}
+          title={filter === "all" ? "No feedback yet" : filter === "like" ? "No likes yet" : "No dislikes yet"}
+          description={
+            filter === "all"
+              ? "Like or dislike recommendations to help us learn your taste."
+              : filter === "like"
+                ? "Click the thumbs up button on recommendations you're interested in."
+                : "Click the thumbs down button on recommendations you're not interested in."
+          }
+          action={
+            <>
+              <Button
+                variant={filter === "all" ? "default" : "outline"}
+                onClick={() => setFilter("all")}
+                size="sm"
+              >
+                All
+              </Button>
+              <Button
+                variant={filter === "like" ? "default" : "outline"}
+                onClick={() => setFilter("like")}
+                size="sm"
+              >
+                Likes
+              </Button>
+              <Button
+                variant={filter === "dislike" ? "default" : "outline"}
+                onClick={() => setFilter("dislike")}
+                size="sm"
+              >
+                Dislikes
+              </Button>
+            </>
+          }
+        />
+      ) : (
+        <>
+          <div className="flex gap-2 justify-end mb-4">
             <Button
               variant={filter === "all" ? "default" : "outline"}
               onClick={() => setFilter("all")}
               size="sm"
             >
-              All
+              All ({counts.all})
             </Button>
             <Button
               variant={filter === "like" ? "default" : "outline"}
               onClick={() => setFilter("like")}
               size="sm"
             >
-              Likes
+              Likes ({counts.likes})
             </Button>
             <Button
               variant={filter === "dislike" ? "default" : "outline"}
               onClick={() => setFilter("dislike")}
               size="sm"
             >
-              Dislikes
+              Dislikes ({counts.dislikes})
             </Button>
-          </>
-        }
-      />
-    )
-  }
-
-  return (
-    <div className="space-y-6">
-      <div className="flex gap-2 justify-end">
-        <Button
-          variant={filter === "all" ? "default" : "outline"}
-          onClick={() => setFilter("all")}
-          size="sm"
-        >
-          All ({counts.all})
-        </Button>
-        <Button
-          variant={filter === "like" ? "default" : "outline"}
-          onClick={() => setFilter("like")}
-          size="sm"
-        >
-          Likes ({counts.likes})
-        </Button>
-        <Button
-          variant={filter === "dislike" ? "default" : "outline"}
-          onClick={() => setFilter("dislike")}
-          size="sm"
-        >
-          Dislikes ({counts.dislikes})
-        </Button>
-      </div>
-
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
-        {filteredFeedbacks.map(fb => (
-          <div
-            key={fb.id}
-            className="bg-bg-elevated border border-bg-border rounded-lg overflow-hidden relative group hover:border-purple-500/50 transition-all"
-          >
-            <button
-              onClick={() => handleRemove(fb.game_id)}
-              className="absolute top-1 right-1 z-10 opacity-0 group-hover:opacity-100 transition-opacity p-1 bg-bg-base/90 hover:bg-bg-elevated rounded"
-              title="Remove feedback"
-            >
-              <X className="w-3 h-3 text-text-secondary hover:text-text-primary" />
-            </button>
-
-            <FeedbackCardCover fb={fb} />
-
-            <div className="p-2">
-              <h3 className="font-medium text-sm text-text-primary truncate mb-1">
-                {fb.game?.name || `Game ${fb.game_id}`}
-              </h3>
-              <p className="text-xs text-text-secondary mb-2">
-                {new Date(fb.created_at).toLocaleDateString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                })}
-              </p>
-              {fb.game?.genres && fb.game.genres.length > 0 && (
-                <div className="flex flex-wrap gap-1">
-                  {fb.game.genres.slice(0, 2).map((genre: string) => (
-                    <span
-                      key={genre}
-                      className="text-xs px-1.5 py-0.5 bg-bg-base rounded text-text-secondary"
-                    >
-                      {genre}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
           </div>
-        ))}
-      </div>
-    </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+            {filteredFeedbacks.map(fb => (
+              <div
+                key={fb.id}
+                className="bg-bg-elevated border border-bg-border rounded-lg overflow-hidden relative group hover:border-purple-500/50 transition-all"
+              >
+                <button
+                  onClick={() => handleRemove(fb.game_id)}
+                  className="absolute top-1 right-1 z-10 opacity-0 group-hover:opacity-100 transition-opacity p-1 bg-bg-base/90 hover:bg-bg-elevated rounded"
+                  title="Remove feedback"
+                >
+                  <X className="w-3 h-3 text-text-secondary hover:text-text-primary" />
+                </button>
+
+                <FeedbackCardCover fb={fb} />
+
+                <div className="p-2">
+                  <h3 className="font-medium text-sm text-text-primary truncate mb-1">
+                    {fb.game?.name || `Game ${fb.game_id}`}
+                  </h3>
+                  <p className="text-xs text-text-secondary mb-2">
+                    {new Date(fb.created_at).toLocaleDateString("en-US", {
+                      month: "short",
+                      day: "numeric",
+                    })}
+                  </p>
+                  {fb.game?.genres && fb.game.genres.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {fb.game.genres.slice(0, 2).map((genre: string) => (
+                        <span
+                          key={genre}
+                          className="text-xs px-1.5 py-0.5 bg-bg-base rounded text-text-secondary"
+                        >
+                          {genre}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {feedbackStats && <FeedbackBreakdown stats={feedbackStats} />}
+    </section>
   )
 }

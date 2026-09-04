@@ -168,6 +168,30 @@ class TestComputeFeedbackStats:
         assert result.liked_genres[0].genre == "RPG"
         assert result.disliked_genres[0].genre == "Sports"
 
+    def test_aggregates_themes_the_same_way_as_genres(self, db):
+        user = make_user(db)
+        liked = make_game(db, steam_appid=1, name="Liked Game", genres=["RPG"], themes=["Fantasy", "Drama"])
+        disliked = make_game(db, steam_appid=2, name="Disliked Game", genres=["Sports"], themes=["Modern"])
+        db.add(RecommendationFeedback(user_id=user.id, game_id=liked.id, feedback_type="like"))
+        db.add(RecommendationFeedback(user_id=user.id, game_id=disliked.id, feedback_type="dislike"))
+        db.commit()
+
+        result = compute_feedback_stats(user, db)
+
+        liked_theme_names = {t.theme for t in result.liked_themes}
+        assert liked_theme_names == {"Fantasy", "Drama"}
+        assert result.disliked_themes[0].theme == "Modern"
+
+    def test_has_no_length_stat(self, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, name="Liked Game", hltb_main=25.5)
+        db.add(RecommendationFeedback(user_id=user.id, game_id=game.id, feedback_type="like"))
+        db.commit()
+
+        result = compute_feedback_stats(user, db)
+
+        assert not hasattr(result, "avg_liked_length")
+
 
 class TestBuildTasteProfileSummary:
     def test_fresh_account_gets_honest_notes_in_every_section_not_a_crash(self, db):
@@ -178,15 +202,13 @@ class TestBuildTasteProfileSummary:
         assert result.play_history.games_considered == 0
         assert result.ratings.rated_count == 0
         assert result.questionnaire.completed is False
-        assert result.feedback.total_likes == 0
         assert result.taste_description is None
+        assert not hasattr(result, "feedback")
 
     def test_populated_account_reflects_every_real_signal(self, db):
         user = make_user(db)
         played_game = make_game(db, steam_appid=1, name="Played Game", genres=["RPG"])
-        liked_game = make_game(db, steam_appid=2, name="Liked Game", genres=["Strategy"])
         make_user_game(db, user, played_game, playtime_minutes=600, personal_rating=9)
-        db.add(RecommendationFeedback(user_id=user.id, game_id=liked_game.id, feedback_type="like"))
         db.add(UserProfile(
             user_id=user.id,
             taste_description="story-driven RPGs",
@@ -201,5 +223,4 @@ class TestBuildTasteProfileSummary:
         assert any(g.name == "RPG" for g in result.play_history.top_genres)
         assert result.ratings.rated_count == 1
         assert result.questionnaire.completed is True
-        assert result.feedback.total_likes == 1
         assert result.taste_description == "story-driven RPGs"
