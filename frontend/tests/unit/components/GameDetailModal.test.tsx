@@ -72,6 +72,8 @@ function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
       capsule_image: null,
       igdb_cover_url: null,
       igdb_artwork_url: null,
+      igdb_artwork_width: null,
+      igdb_artwork_height: null,
       description: "A great game.",
       genres: ["Strategy", "Action"],
       themes: [],
@@ -139,6 +141,49 @@ describe("GameDetailModal", () => {
   it("renders the game name in the dialog title", () => {
     renderModal(makeUserGame())
     expect(screen.getByRole("heading", { name: "Dota 2" })).toBeInTheDocument()
+  })
+
+  describe("Hero image", () => {
+    it("uses igdb_artwork_url when its known dimensions are a safe landscape aspect ratio", () => {
+      const artworkUrl = "https://images.igdb.com/igdb/image/upload/t_1080p/wide-art.jpg"
+      const userGame = makeUserGame({
+        game: { ...makeUserGame().game, igdb_artwork_url: artworkUrl, igdb_artwork_width: 1920, igdb_artwork_height: 1080, header_image: "https://cdn.example.com/header.jpg" },
+      })
+      renderModal(userGame)
+      expect(screen.getByRole("img", { name: "Dota 2" })).toHaveAttribute("src", artworkUrl)
+    })
+
+    it("skips igdb_artwork_url and falls back to header_image when its known dimensions are too close to square", () => {
+      // Regression test for real, confirmed-live user reports of "cut/
+      // cropped" images — this hero box (~2.8:1) crops a mismatched-aspect
+      // pick hard.
+      const artworkUrl = "https://images.igdb.com/igdb/image/upload/t_1080p/near-square.jpg"
+      const headerImage = "https://cdn.example.com/header.jpg"
+      const userGame = makeUserGame({
+        game: { ...makeUserGame().game, igdb_artwork_url: artworkUrl, igdb_artwork_width: 1000, igdb_artwork_height: 900, header_image: headerImage },
+      })
+      renderModal(userGame)
+      expect(screen.getByRole("img", { name: "Dota 2" })).toHaveAttribute("src", headerImage)
+    })
+
+    it("falls back to the placeholder when igdb_artwork_url has a bad aspect ratio and there is no header_image", () => {
+      const artworkUrl = "https://images.igdb.com/igdb/image/upload/t_1080p/near-square.jpg"
+      const userGame = makeUserGame({
+        game: { ...makeUserGame().game, igdb_artwork_url: artworkUrl, igdb_artwork_width: 1000, igdb_artwork_height: 900, header_image: null },
+      })
+      renderModal(userGame)
+      expect(screen.queryByRole("img", { name: "Dota 2" })).not.toBeInTheDocument()
+      expect(screen.getByText("🎮")).toBeInTheDocument()
+    })
+
+    it("still uses igdb_artwork_url when its dimensions are unknown (legacy row, not backfilled)", () => {
+      const artworkUrl = "https://images.igdb.com/igdb/image/upload/t_1080p/legacy-art.jpg"
+      const userGame = makeUserGame({
+        game: { ...makeUserGame().game, igdb_artwork_url: artworkUrl, igdb_artwork_width: null, igdb_artwork_height: null },
+      })
+      renderModal(userGame)
+      expect(screen.getByRole("img", { name: "Dota 2" })).toHaveAttribute("src", artworkUrl)
+    })
   })
 
   it("renders community tags alongside genres", () => {

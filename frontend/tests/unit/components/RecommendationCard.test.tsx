@@ -66,6 +66,8 @@ function makeRec(overrides: Partial<Recommendation> = {}): Recommendation {
       capsule_image: null,
       igdb_cover_url: null,
       igdb_artwork_url: null,
+      igdb_artwork_width: null,
+      igdb_artwork_height: null,
       description: "A challenging 2D action-adventure",
       genres: ["Platform", "Adventure"],
       themes: ["Fantasy"],

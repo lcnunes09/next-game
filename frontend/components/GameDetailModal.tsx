@@ -9,7 +9,7 @@ import { ReviewForm } from "@/components/ReviewForm"
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { InfoTooltip } from "@/components/InfoTooltip"
-import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreColors, displayIgdbRating } from "@/lib/utils"
+import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreColors, displayIgdbRating, isUsableLandscapeArtwork } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
 import { ADDABLE_PLATFORM_CONFIG, PS_CONSOLE_CONFIG, platformConfig } from "@/lib/platforms"
 import type { UserGame, UserGameSource, GameStatus } from "@/types"
@@ -369,6 +369,14 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const igdbRating = displayIgdbRating(game)
   const igdbNoRating = !!game.igdb_enriched_at && !igdbRating
 
+  // Hero — IGDB's widescreen artwork is the only genuinely banner-shaped
+  // image across all three platforms (Steam's header_image is a real
+  // banner too, but Xbox/PlayStation sync a tile/icon into that same
+  // field). A known-bad aspect ratio (real user reports of cut/cropped
+  // images) skips it, same guard as the card thumbnails.
+  const heroArtworkIsUsable = isUsableLandscapeArtwork(game.igdb_artwork_width, game.igdb_artwork_height)
+  const heroImage = (heroArtworkIsUsable && game.igdb_artwork_url) || game.header_image || null
+
   const handleRecheckIgdb = async () => {
     if (recheckingIgdb) return
     const gameId = game.id
@@ -556,16 +564,10 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
         <DialogDescription className="sr-only">
           Library details for {game.name}: playtime, achievements, status, and personal rating.
         </DialogDescription>
-        {/* Hero — IGDB's widescreen artwork is the only genuinely banner-
-            shaped image across all three platforms (Steam's header_image is
-            a real banner too, but Xbox/PlayStation sync a tile/icon into
-            that same field, and IGDB's own cover fallback is portrait box
-            art) — prefer it, falling back to header_image when a game
-            isn't IGDB-matched yet. */}
         <div className="relative h-60 w-full overflow-hidden rounded-t-xl">
-          {game.igdb_artwork_url || game.header_image ? (
+          {heroImage ? (
             <Image
-              src={game.igdb_artwork_url || game.header_image!}
+              src={heroImage}
               alt={game.name}
               fill
               sizes="(max-width: 42rem) 100vw, 42rem"

@@ -51,6 +51,8 @@ function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
       capsule_image: null,
       igdb_cover_url: null,
       igdb_artwork_url: null,
+      igdb_artwork_width: null,
+      igdb_artwork_height: null,
       description: null,
       genres: ["Action", "Strategy"],
       themes: [],

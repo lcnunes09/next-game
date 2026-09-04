@@ -22,7 +22,7 @@ import {
 import { Progress } from "@/components/ui/progress"
 import { Button } from "@/components/ui/button"
 import { getDiscoverExplanation, giveFeedback, addToWishlist, removeFromWishlist, setWishlistPlatform } from "@/lib/api"
-import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating, formatDaysAgo, daysSince, isFutureDate, formatDaysUntil, daysUntil } from "@/lib/utils"
+import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating, formatDaysAgo, daysSince, isFutureDate, formatDaysUntil, daysUntil, isUsableLandscapeArtwork } from "@/lib/utils"
 import { ADDABLE_PLATFORM_CONFIG } from "@/lib/platforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import type { DiscoverItem as DiscoverItemType } from "@/types"
@@ -83,7 +83,11 @@ function DiscoverCardImpl({
   // box art, which object-cover crops/squishes badly into a landscape box.
   // igdb_artwork_url exists specifically for this (see its own doc comment
   // on the Game model) but was previously only wired into the detail modal.
-  const headerImage = game?.igdb_artwork_url ?? item.header_image ?? game?.header_image
+  // A known-bad aspect ratio (real user reports of cut/cropped images)
+  // skips straight past it to the same fallback chain a legacy row (no
+  // igdb_artwork_url at all) already uses.
+  const artworkIsUsable = isUsableLandscapeArtwork(game?.igdb_artwork_width, game?.igdb_artwork_height)
+  const headerImage = (artworkIsUsable && game?.igdb_artwork_url) || item.header_image || game?.header_image || null
   const steamAppid = item.steam_appid ?? game?.steam_appid ?? null
   const igdbId = game?.igdb_id ?? null
   const igdbRating = displayIgdbRating(game)

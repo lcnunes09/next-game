@@ -4,7 +4,7 @@
  * Covers: formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, runBounded
  */
 import { describe, it, expect, vi } from "vitest"
-import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, daysSince, daysUntil, formatDaysUntil, isFutureDate, runBounded } from "@/lib/utils"
+import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, daysSince, daysUntil, formatDaysUntil, isFutureDate, runBounded, isUsableLandscapeArtwork } from "@/lib/utils"
 
 describe("runBounded", () => {
   it("runs fn for every item", async () => {
@@ -62,6 +62,40 @@ describe("steamLibraryCoverUrl", () => {
   it("returns null for a non-Steam game", () => {
     expect(steamLibraryCoverUrl(null)).toBeNull()
     expect(steamLibraryCoverUrl(undefined)).toBeNull()
+  })
+})
+
+describe("isUsableLandscapeArtwork", () => {
+  it("accepts a real widescreen aspect ratio (1920x1080)", () => {
+    expect(isUsableLandscapeArtwork(1920, 1080)).toBe(true)
+  })
+
+  it("accepts a moderately wide aspect ratio just at the threshold", () => {
+    expect(isUsableLandscapeArtwork(1300, 1000)).toBe(true)
+  })
+
+  it("rejects a near-square aspect ratio just under the threshold", () => {
+    // Regression test for real, confirmed-live user reports of "cut/
+    // cropped" images — the backend's own ingest filter only guarantees
+    // width > height, not a usable landscape shape for a wide card box.
+    expect(isUsableLandscapeArtwork(1000, 900)).toBe(false)
+  })
+
+  it("rejects a portrait aspect ratio, if one ever slipped past the backend filter", () => {
+    expect(isUsableLandscapeArtwork(800, 1200)).toBe(false)
+  })
+
+  it("defaults to usable when dimensions are missing — never invents suspicion from absent data", () => {
+    // Most of the catalog predates igdb_artwork_width/height (not
+    // backfilled) — this must not regress every legacy row to a placeholder.
+    expect(isUsableLandscapeArtwork(null, null)).toBe(true)
+    expect(isUsableLandscapeArtwork(undefined, undefined)).toBe(true)
+    expect(isUsableLandscapeArtwork(1920, null)).toBe(true)
+    expect(isUsableLandscapeArtwork(null, 1080)).toBe(true)
+  })
+
+  it("defaults to usable when a dimension is zero (never a real image)", () => {
+    expect(isUsableLandscapeArtwork(0, 0)).toBe(true)
   })
 })
 

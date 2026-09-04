@@ -31,6 +31,12 @@ class GameBase(BaseModel):
     #: IGDB's widescreen artwork — the universal wide image across all three
     #: platforms once IGDB-matched; header_image is Steam-only banner-shaped.
     igdb_artwork_url: Optional[str] = None
+    #: The chosen artwork's real pixel dimensions — lets the frontend detect
+    #: a mismatched aspect ratio (e.g. a portrait pick that slipped past the
+    #: landscape filter) and fall back to the placeholder instead of force-
+    #: cropping it. Null on rows ingested before these columns existed.
+    igdb_artwork_width: Optional[int] = None
+    igdb_artwork_height: Optional[int] = None
 
 class GameRead(GameBase):
     model_config = ConfigDict(from_attributes=True)
