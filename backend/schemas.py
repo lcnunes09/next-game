@@ -463,16 +463,24 @@ class GenreCount(BaseModel):
     genre: str
     count: int
 
+class ThemeCount(BaseModel):
+    theme: str
+    count: int
+
 class DeveloperCount(BaseModel):
     developer: str
     count: int
 
 class FeedbackStatsRead(BaseModel):
+    """What actually drove a like/dislike verdict on a recommendation —
+    genre, theme, and developer fit. Deliberately no length stat: liking
+    a recommendation isn't about how long the game is."""
     liked_genres: list[GenreCount]
     disliked_genres: list[GenreCount]
+    liked_themes: list[ThemeCount]
+    disliked_themes: list[ThemeCount]
     liked_developers: list[DeveloperCount]
     disliked_developers: list[DeveloperCount]
-    avg_liked_length: Optional[float] = None
     total_likes: int
     total_dislikes: int
 
@@ -581,12 +589,11 @@ class TasteProfileQuestionnaire(BaseModel):
 
 
 class TasteProfileRead(BaseModel):
-    """Every real signal that feeds the recommender for this user, in
-    one response — the honest counterpart to the old "What I've Learned"
-    tab, which showed only the `feedback` section below and implied that
-    was the whole picture."""
+    """The system's inferred understanding of this user's taste, built
+    from aggregate behavior — not explicit feedback, which lives on
+    Feedback History's Likes & Dislikes / Ratings & Reviews sections
+    instead (see compute_feedback_stats / build_ratings_summary)."""
     play_history: TasteProfilePlayHistory
     ratings: TasteProfileRatings
     questionnaire: TasteProfileQuestionnaire
-    feedback: FeedbackStatsRead
     taste_description: Optional[str] = None

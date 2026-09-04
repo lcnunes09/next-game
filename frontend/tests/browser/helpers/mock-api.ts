@@ -149,6 +149,8 @@ function feedbackStatsFromStore(): FeedbackStats {
     total_dislikes: totalDislikes,
     liked_genres: [],
     disliked_genres: [],
+    liked_themes: [],
+    disliked_themes: [],
     liked_developers: [],
     disliked_developers: [],
   }

@@ -12,7 +12,7 @@ import { Card } from "@/components/ui/card"
 import { StatCard } from "@/components/StatCard"
 import { InfoTooltip } from "@/components/InfoTooltip"
 import {
-  ThumbsUp, ThumbsDown, Clock, AlertCircle, Gamepad2, Star,
+  ThumbsUp, AlertCircle, Gamepad2, Star,
   ClipboardList, Quote,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -137,122 +137,6 @@ function QuestionnaireSection({ data }: { data: TasteProfileRead["questionnaire"
   )
 }
 
-function FeedbackSection({ data }: { data: TasteProfileRead["feedback"] }) {
-  const hasAny = data.total_likes > 0 || data.total_dislikes > 0
-  return (
-    <section>
-      <SectionHeader icon={ThumbsUp} title="From Your Likes & Dislikes" />
-      {!hasAny ? (
-        <Card>
-          <p className="text-sm text-text-muted">
-            No feedback data yet. Like or dislike recommendations to add this signal.
-          </p>
-        </Card>
-      ) : (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <Card className="text-center">
-              <ThumbsUp className="mx-auto mb-2 h-6 w-6 text-purple-400" />
-              <div className="text-2xl font-bold text-text-primary">{data.total_likes}</div>
-              <div className="text-sm text-text-secondary">Games Liked</div>
-            </Card>
-            <Card className="text-center">
-              <ThumbsDown className="mx-auto mb-2 h-6 w-6 text-danger-400" />
-              <div className="text-2xl font-bold text-text-primary">{data.total_dislikes}</div>
-              <div className="text-sm text-text-secondary">Games Disliked</div>
-            </Card>
-            {data.avg_liked_length && (
-              <Card className="text-center">
-                <Clock className="mx-auto mb-2 h-6 w-6 text-warning-400" />
-                <div className="text-2xl font-bold text-text-primary">{data.avg_liked_length.toFixed(1)}h</div>
-                <div className="text-sm text-text-secondary">Avg. Liked Length</div>
-              </Card>
-            )}
-          </div>
-
-          {(data.liked_genres?.length ?? 0) > 0 && (
-            <Card>
-              <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
-                <ThumbsUp className="h-4 w-4 text-purple-400" />
-                Genres You Like
-              </h3>
-              <div className="space-y-3">
-                {(data.liked_genres ?? []).slice(0, 8).map(({ genre, count }) => (
-                  <div key={genre} className="flex items-center gap-3">
-                    <div className="flex-1">
-                      <div className="mb-1 flex justify-between">
-                        <span className="text-sm text-text-primary">{genre}</span>
-                        <span className="text-xs text-text-secondary">{count} {count === 1 ? "game" : "games"}</span>
-                      </div>
-                      <Progress value={(count / data.total_likes) * 100} size="lg" color="purple" aria-label={`${genre}: ${count} liked`} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </Card>
-          )}
-
-          {(data.disliked_genres?.length ?? 0) > 0 && (
-            <Card>
-              <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
-                <ThumbsDown className="h-4 w-4 text-danger-400" />
-                Genres You Dislike
-              </h3>
-              <div className="space-y-3">
-                {(data.disliked_genres ?? []).slice(0, 8).map(({ genre, count }) => (
-                  <div key={genre} className="flex items-center gap-3">
-                    <div className="flex-1">
-                      <div className="mb-1 flex justify-between">
-                        <span className="text-sm text-text-primary">{genre}</span>
-                        <span className="text-xs text-text-secondary">{count} {count === 1 ? "game" : "games"}</span>
-                      </div>
-                      <Progress value={(count / data.total_dislikes) * 100} size="lg" color="danger" aria-label={`${genre}: ${count} disliked`} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </Card>
-          )}
-
-          {(data.liked_developers?.length ?? 0) > 0 && (
-            <Card>
-              <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
-                <ThumbsUp className="h-4 w-4 text-purple-400" />
-                Developers You Like
-              </h3>
-              <div className="flex flex-wrap gap-2">
-                {(data.liked_developers ?? []).slice(0, 12).map(({ developer, count }) => (
-                  <div key={developer} className="rounded-full border border-purple-500/30 bg-purple-500/20 px-3 py-1.5 text-sm">
-                    <span className="text-text-primary">{developer}</span>
-                    <span className="ml-1.5 text-text-secondary">×{count}</span>
-                  </div>
-                ))}
-              </div>
-            </Card>
-          )}
-
-          {(data.disliked_developers?.length ?? 0) > 0 && (
-            <Card>
-              <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
-                <ThumbsDown className="h-4 w-4 text-danger-400" />
-                Developers You Dislike
-              </h3>
-              <div className="flex flex-wrap gap-2">
-                {(data.disliked_developers ?? []).slice(0, 12).map(({ developer, count }) => (
-                  <div key={developer} className="rounded-full border border-danger-500/30 bg-danger-500/20 px-3 py-1.5 text-sm">
-                    <span className="text-text-primary">{developer}</span>
-                    <span className="ml-1.5 text-text-secondary">×{count}</span>
-                  </div>
-                ))}
-              </div>
-            </Card>
-          )}
-        </div>
-      )}
-    </section>
-  )
-}
-
 export default function LearnedPreferencesTab() {
   const [profile, setProfile] = useState<TasteProfileRead | null>(null)
   const [loading, setLoading] = useState(true)
@@ -308,8 +192,10 @@ export default function LearnedPreferencesTab() {
   return (
     <div className="space-y-8">
       <p className="text-sm text-text-muted">
-        Everything below is a real signal the recommender actually uses —
-        not just your likes and dislikes. See{" "}
+        This is the system&apos;s inferred understanding of your taste, built
+        from how you&apos;ve actually played and what you&apos;ve told us — not
+        your likes/dislikes on recommendations or your ratings, which live
+        on Feedback History. See{" "}
         <span className="text-text-secondary">How It Works</span> for the
         technical breakdown.
       </p>
@@ -327,7 +213,6 @@ export default function LearnedPreferencesTab() {
       <PlayHistorySection data={profile.play_history} />
       <RatingsSection data={profile.ratings} />
       <QuestionnaireSection data={profile.questionnaire} />
-      <FeedbackSection data={profile.feedback} />
     </div>
   )
 }

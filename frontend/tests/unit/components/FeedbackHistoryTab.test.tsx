@@ -23,10 +23,12 @@ vi.mock("sonner", () => ({
 
 const mockGetFeedbackHistory = vi.fn()
 const mockRemoveFeedback = vi.fn()
+const mockGetFeedbackStats = vi.fn()
 
 vi.mock("@/lib/api", () => ({
   getFeedbackHistory: (...args: unknown[]) => mockGetFeedbackHistory(...args),
   removeFeedback: (...args: unknown[]) => mockRemoveFeedback(...args),
+  getFeedbackStats: (...args: unknown[]) => mockGetFeedbackStats(...args),
 }))
 
 vi.mock("@/components/ui/button", () => ({
@@ -120,11 +122,23 @@ const mockFeedbacks: RecommendationFeedback[] = [
   },
 ]
 
+const emptyFeedbackStats = {
+  liked_genres: [],
+  disliked_genres: [],
+  liked_themes: [],
+  disliked_themes: [],
+  liked_developers: [],
+  disliked_developers: [],
+  total_likes: 0,
+  total_dislikes: 0,
+}
+
 describe("FeedbackHistoryTab", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockGetFeedbackHistory.mockResolvedValue(mockFeedbacks)
     mockRemoveFeedback.mockResolvedValue({ status: "removed" })
+    mockGetFeedbackStats.mockResolvedValue(emptyFeedbackStats)
   })
 
   it("shows loading skeletons initially", () => {
@@ -251,6 +265,45 @@ describe("FeedbackHistoryTab", () => {
     const badge = screen.getByLabelText("Liked")
     const title = screen.getByText("Game 1")
     expect(badge.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it("shows a genre/theme/developer breakdown from real feedback stats, with no length stat", async () => {
+    mockGetFeedbackStats.mockResolvedValue({
+      liked_genres: [{ genre: "RPG", count: 3 }],
+      disliked_genres: [{ genre: "Sports", count: 1 }],
+      liked_themes: [{ theme: "Fantasy", count: 2 }],
+      disliked_themes: [],
+      liked_developers: [{ developer: "FromSoftware", count: 2 }],
+      disliked_developers: [],
+      total_likes: 3,
+      total_dislikes: 1,
+    })
+    render(<FeedbackHistoryTab />)
+
+    await waitFor(() => {
+      expect(screen.getByText("What Your Feedback Shows")).toBeInTheDocument()
+    })
+    expect(screen.getByText("Genres You Like")).toBeInTheDocument()
+    expect(screen.getByText("Themes You Like")).toBeInTheDocument()
+    expect(screen.getByText("Fantasy")).toBeInTheDocument()
+    expect(screen.getByText("Developers You Like")).toBeInTheDocument()
+    expect(screen.queryByText(/avg\.?\s*liked length/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/\d+(\.\d+)?h/i)).not.toBeInTheDocument()
+  })
+
+  it("hides the breakdown when there is no feedback at all", async () => {
+    render(<FeedbackHistoryTab />)
+    await waitFor(() => {
+      expect(screen.getByText("Game 1")).toBeInTheDocument()
+    })
+    expect(screen.queryByText("What Your Feedback Shows")).not.toBeInTheDocument()
+  })
+
+  it("explains that recommendation feedback is about fit, not game length", async () => {
+    render(<FeedbackHistoryTab />)
+    await waitFor(() => {
+      expect(screen.getByText(/not how long a game is/i)).toBeInTheDocument()
+    })
   })
 
   it("shows the placeholder inside the cover box when no image source is available", async () => {
