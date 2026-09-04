@@ -363,20 +363,24 @@ class TestSelectArtworkCandidates:
         ]
         assert select_artwork_candidates(artworks) == []
 
-    def test_excludes_a_landscape_entry_below_the_resolution_floor(self):
-        """Regression test for the "looks right, but blurry when smaller"
-        report — a low native-resolution pick used to win purely by being
-        first-landscape, then got stretched past its native pixels."""
-        from services.igdb_match import select_artwork_candidates, IGDB_ARTWORK_MIN_WIDTH
+    def test_does_not_reject_a_landscape_entry_with_a_low_reported_metadata_width(self):
+        """Regression test for a real, confirmed-live bug: an earlier
+        version of this function rejected any candidate below a fixed
+        metadata-width floor, on the theory that a low-resolution pick
+        renders blurry once stretched to fill a card. That floor checked
+        IGDB's *reported* artworks.width, which does not reliably match
+        what the t_1080p CDN transform actually serves — "Code Vein II:
+        Mask of Idris" reports 1120x740 but serves a genuinely sharp
+        1635x1080 (confirmed live via a direct fetch-and-pixel-check), and
+        the floor discarded it entirely, leaving the game with no artwork
+        at all. Only the landscape check (width > height, which IS
+        reliably preserved between metadata and served size) still gates."""
+        from services.igdb_match import select_artwork_candidates
 
-        artworks = [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/tiny.jpg", "width": IGDB_ARTWORK_MIN_WIDTH - 1, "height": 400}]
-        assert select_artwork_candidates(artworks) == []
-
-    def test_includes_a_landscape_entry_exactly_at_the_resolution_floor(self):
-        from services.igdb_match import select_artwork_candidates, IGDB_ARTWORK_MIN_WIDTH
-
-        artworks = [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/edge.jpg", "width": IGDB_ARTWORK_MIN_WIDTH, "height": 700}]
-        assert len(select_artwork_candidates(artworks)) == 1
+        artworks = [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/lowmeta.jpg", "width": 1120, "height": 740}]
+        result = select_artwork_candidates(artworks)
+        assert len(result) == 1
+        assert result[0]["url"] == "https://images.igdb.com/igdb/image/upload/t_1080p/lowmeta.jpg"
 
     def test_sorts_multiple_qualifying_candidates_by_resolution_descending(self):
         from services.igdb_match import select_artwork_candidates

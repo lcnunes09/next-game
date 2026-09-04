@@ -337,22 +337,10 @@ def cover_image_url(cover, cover_map: Optional[dict] = None) -> Optional[str]:
     return None
 
 
-#: Below this, an artwork candidate is dropped entirely rather than just
-#: deprioritized — confirmed live as a real bug: "first landscape entry
-#: wins" (the old rule) could pick a genuinely low-resolution asset, which
-#: then gets stretched by the browser past its native pixels to fill a
-#: card, rendering visibly blurry ("looks like the right image, but when
-#: it's smaller it's completely blurried" — a real user report). 1280
-#: gives comfortable headroom above every render site found in this
-#: codebase (a 160px CSS-wide card thumbnail under 3x device-pixel-ratio
-#: still only needs ~480 real pixels; the game detail modal's ~672px-wide
-#: hero needs the most, at ~1 device-pixel-ratio in the common case).
-IGDB_ARTWORK_MIN_WIDTH = 1280
-
-#: How many landscape, floor-clearing candidates to keep beyond the top
-#: pick — a real fallback pool for services/image_validation.py's hourly
-#: validator to promote from when the current pick turns out corrupted or
-#: badly composed, instead of nulling out to a worse fallback.
+#: How many landscape candidates to keep beyond the top pick — a real
+#: fallback pool for services/image_validation.py's hourly validator to
+#: promote from when the current pick turns out corrupted or badly
+#: composed, instead of nulling out to a worse fallback.
 ARTWORK_CANDIDATE_POOL_SIZE = 3
 
 
@@ -369,30 +357,36 @@ def select_artwork_candidates(artworks) -> list[dict]:
     thumbnails.
 
     IGDB orders `artworks` with its own featured piece first, but that
-    ordering is a curation choice, not a shape or quality guarantee —
-    confirmed live, "Assassin's Creed Odyssey"'s own first artwork entry is
-    an 835x1080 *portrait* key-art poster, which a fixed-landscape
-    thumbnail slot would crop into an unrecognizable close-up, and real
-    artwork resolution varies widely game to game (confirmed live: 1635x1080,
-    1920x1080, and 1920x620 all seen on real catalog rows). So this:
-    1. Filters to landscape entries only (width > height) — a portrait
-       poster is never a usable candidate for a landscape slot.
-    2. Filters out anything below IGDB_ARTWORK_MIN_WIDTH — a candidate
-       that would render blurry is worse than no candidate at all; the
-       caller stores None rather than a known-bad pick.
-    3. Sorts the remainder by resolution (width*height) descending — a
-       real quality proxy, replacing "first entry wins." Also the best
-       available (non-guaranteed) signal against IGDB's `artworks` bucket
-       sometimes holding a plain screenshot rather than curated key art:
-       curated key art tends to be submitted at meaningfully higher
-       resolution than an incidental screenshot, though this is a
-       mitigation, not a guarantee — no reliable metadata distinguishes
-       the two.
+    ordering is a curation choice, not a shape guarantee — confirmed live,
+    "Assassin's Creed Odyssey"'s own first artwork entry is an 835x1080
+    *portrait* key-art poster, which a fixed-landscape thumbnail slot would
+    crop into an unrecognizable close-up. So this filters to landscape
+    entries only (width > height — a portrait poster is never a usable
+    candidate for a landscape slot) and sorts the remainder by resolution
+    (width*height) descending, replacing the old "first entry wins" rule.
+
+    Deliberately does NOT reject a candidate for low absolute resolution.
+    An earlier version of this function did (a fixed IGDB_ARTWORK_MIN_WIDTH
+    floor on the *reported metadata* width) — confirmed live to be a real
+    bug, not a fix: IGDB's reported artworks.width/height do not reliably
+    match what the t_1080p CDN transform actually serves. "Code Vein II:
+    Mask of Idris" reports 1120x740 in its artworks metadata but serves a
+    genuinely sharp 1635x1080 at the t_1080p URL — a real, high-quality
+    image this filter wrongly discarded entirely, leaving the game with NO
+    artwork at all (confirmed live: a direct fetch-and-pixel-check of the
+    served image passed every real quality check). Aspect ratio IS reliably
+    preserved between metadata and served size (confirmed on the same
+    example: 1120/740 and 1635/1080 are the same ratio), which is why the
+    landscape filter above stays metadata-based — only an absolute-size
+    floor on metadata was the unreliable part. A genuine resolution/blur
+    problem, if one exists, needs to be checked against the actually-served
+    bytes (services/image_validation.py already does this for corruption/
+    dead-space) — not guessed at from ingest-time metadata.
 
     Returns up to ARTWORK_CANDIDATE_POOL_SIZE entries, each
     {"url", "width", "height"} with url already transformed to t_1080p.
-    Empty list when nothing clears the bar — a valid, expected result,
-    not an error.
+    Empty list when nothing is landscape — a valid, expected result, not
+    an error.
     """
     if not artworks:
         return []
@@ -402,7 +396,7 @@ def select_artwork_candidates(artworks) -> list[dict]:
         if not isinstance(e, dict) or not e.get("url"):
             continue
         width, height = e.get("width") or 0, e.get("height") or 0
-        if width <= height or width < IGDB_ARTWORK_MIN_WIDTH:
+        if width <= height:
             continue
         url = e["url"] if e["url"].startswith("http") else f"https:{e['url']}"
         # Replace t_thumb with t_1080p for a real widescreen banner (1920x1080 vs 90x128).
