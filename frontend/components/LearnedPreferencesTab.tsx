@@ -9,10 +9,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { EmptyState } from "@/components/ui/empty-state"
 import { SectionHeader } from "@/components/ui/section-header"
 import { Card } from "@/components/ui/card"
-import { StatCard } from "@/components/StatCard"
 import { InfoTooltip } from "@/components/InfoTooltip"
 import {
-  ThumbsUp, AlertCircle, Gamepad2, Star,
+  AlertCircle, Gamepad2,
   ClipboardList, Quote,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -74,34 +73,6 @@ function PlayHistorySection({ data }: { data: TasteProfileRead["play_history"] }
           </>
         )}
       </Card>
-    </section>
-  )
-}
-
-function RatingsSection({ data }: { data: TasteProfileRead["ratings"] }) {
-  return (
-    <section>
-      <SectionHeader icon={Star} title="From Your Ratings & Reviews" />
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        <StatCard
-          icon={Star}
-          label="Games Rated"
-          value={data.rated_count}
-          sub={data.avg_rating !== null ? `avg ${data.avg_rating.toFixed(1)}/10` : undefined}
-          color="warning"
-        />
-        <StatCard icon={Quote} label="Reviews Written" value={data.reviews_written} color="purple" />
-        <StatCard
-          icon={ThumbsUp}
-          label="Would Recommend"
-          value={data.reviews_written > 0 ? `${data.would_recommend_count}/${data.reviews_written}` : "—"}
-          sub={data.would_not_recommend_count > 0 ? `${data.would_not_recommend_count} would not` : undefined}
-          color="green"
-        />
-      </div>
-      {data.rated_count === 0 && data.reviews_written === 0 && (
-        <p className="mt-2 text-xs text-text-muted">{data.note}</p>
-      )}
     </section>
   )
 }
@@ -194,8 +165,8 @@ export default function LearnedPreferencesTab() {
       <p className="text-sm text-text-muted">
         This is the system&apos;s inferred understanding of your taste, built
         from how you&apos;ve actually played and what you&apos;ve told us — not
-        your likes/dislikes on recommendations or your ratings, which live
-        on Feedback History. See{" "}
+        your likes/dislikes on recommendations or your personal ratings and
+        reviews, which live on Feedback History. See{" "}
         <span className="text-text-secondary">How It Works</span> for the
         technical breakdown.
       </p>
@@ -211,7 +182,6 @@ export default function LearnedPreferencesTab() {
       )}
 
       <PlayHistorySection data={profile.play_history} />
-      <RatingsSection data={profile.ratings} />
       <QuestionnaireSection data={profile.questionnaire} />
     </div>
   )

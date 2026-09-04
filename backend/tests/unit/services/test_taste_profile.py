@@ -12,8 +12,9 @@ from models import UserProfile, UserReview, RecommendationFeedback
 from services.taste_profile import (
     compute_feedback_stats,
     build_taste_profile_summary,
+    build_ratings_summary,
+    list_rated_reviewed_games,
     _build_play_history,
-    _build_ratings,
     _build_questionnaire,
     _format_answer,
     _QUESTIONNAIRE_IDS_NOT_USED_IN_MATCHING,
@@ -47,7 +48,7 @@ class TestBuildPlayHistory:
 class TestBuildRatings:
     def test_no_ratings_or_reviews_gets_a_call_to_action_note(self, db):
         user = make_user(db)
-        result = _build_ratings(user, db)
+        result = build_ratings_summary(user, db)
         assert result.rated_count == 0
         assert result.avg_rating is None
         assert result.reviews_written == 0
@@ -64,7 +65,7 @@ class TestBuildRatings:
         db.add(UserReview(user_id=user.id, game_id=g3.id, review_text="Not for me", would_recommend=False))
         db.commit()
 
-        result = _build_ratings(user, db)
+        result = build_ratings_summary(user, db)
 
         assert result.rated_count == 2
         assert result.avg_rating == 7.0
@@ -200,10 +201,10 @@ class TestBuildTasteProfileSummary:
         result = build_taste_profile_summary(user, db)
 
         assert result.play_history.games_considered == 0
-        assert result.ratings.rated_count == 0
         assert result.questionnaire.completed is False
         assert result.taste_description is None
         assert not hasattr(result, "feedback")
+        assert not hasattr(result, "ratings")
 
     def test_populated_account_reflects_every_real_signal(self, db):
         user = make_user(db)
@@ -221,6 +222,94 @@ class TestBuildTasteProfileSummary:
 
         assert result.play_history.games_considered == 1
         assert any(g.name == "RPG" for g in result.play_history.top_genres)
-        assert result.ratings.rated_count == 1
         assert result.questionnaire.completed is True
         assert result.taste_description == "story-driven RPGs"
+
+
+class TestListRatedReviewedGames:
+    def test_empty_when_nothing_rated_or_reviewed(self, db):
+        user = make_user(db)
+        assert list_rated_reviewed_games(user, db) == []
+
+    def test_includes_a_game_with_only_a_rating_and_no_review(self, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, name="Rated Only")
+        make_user_game(db, user, game, personal_rating=8)
+
+        entries = list_rated_reviewed_games(user, db)
+
+        assert len(entries) == 1
+        assert entries[0].name == "Rated Only"
+        assert entries[0].personal_rating == 8
+        assert entries[0].review_text is None
+        assert entries[0].would_recommend is None
+
+    def test_includes_a_game_with_only_a_review_and_no_rating(self, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, name="Reviewed Only")
+        make_user_game(db, user, game)
+        db.add(UserReview(user_id=user.id, game_id=game.id, review_text="Great story", would_recommend=True))
+        db.commit()
+
+        entries = list_rated_reviewed_games(user, db)
+
+        assert len(entries) == 1
+        assert entries[0].name == "Reviewed Only"
+        assert entries[0].personal_rating is None
+        assert entries[0].review_text == "Great story"
+        assert entries[0].would_recommend is True
+
+    def test_includes_a_game_with_both_rating_and_review(self, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, name="Both")
+        make_user_game(db, user, game, personal_rating=10)
+        db.add(UserReview(user_id=user.id, game_id=game.id, review_text="Loved it", would_recommend=True))
+        db.commit()
+
+        entries = list_rated_reviewed_games(user, db)
+
+        assert len(entries) == 1
+        assert entries[0].personal_rating == 10
+        assert entries[0].review_text == "Loved it"
+
+    def test_excludes_a_game_with_neither_rating_nor_review(self, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, name="Untouched")
+        make_user_game(db, user, game, playtime_minutes=120)
+
+        assert list_rated_reviewed_games(user, db) == []
+
+    def test_sorted_by_rating_descending_with_unrated_last(self, db):
+        user = make_user(db)
+        low = make_game(db, steam_appid=1, name="Low Rated")
+        high = make_game(db, steam_appid=2, name="High Rated")
+        unrated = make_game(db, steam_appid=3, name="Unrated Reviewed")
+        make_user_game(db, user, low, personal_rating=3)
+        make_user_game(db, user, high, personal_rating=9)
+        make_user_game(db, user, unrated)
+        db.add(UserReview(user_id=user.id, game_id=unrated.id, review_text="No score given", would_recommend=None))
+        db.commit()
+
+        entries = list_rated_reviewed_games(user, db)
+
+        assert [e.name for e in entries] == ["High Rated", "Low Rated", "Unrated Reviewed"]
+
+    def test_carries_cover_fields_coverThumbSrcs_needs(self, db):
+        user = make_user(db)
+        game = make_game(
+            db, steam_appid=570, name="Covered Game",
+            header_image="https://example.com/header.jpg",
+            igdb_cover_url="https://example.com/cover.jpg",
+            igdb_artwork_url="https://example.com/art.jpg",
+            igdb_artwork_width=1920, igdb_artwork_height=1080,
+        )
+        make_user_game(db, user, game, personal_rating=7)
+
+        entry = list_rated_reviewed_games(user, db)[0]
+
+        assert entry.steam_appid == 570
+        assert entry.header_image == "https://example.com/header.jpg"
+        assert entry.igdb_cover_url == "https://example.com/cover.jpg"
+        assert entry.igdb_artwork_url == "https://example.com/art.jpg"
+        assert entry.igdb_artwork_width == 1920
+        assert entry.igdb_artwork_height == 1080

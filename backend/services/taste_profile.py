@@ -3,10 +3,10 @@ Every real signal that feeds the recommender for one user, reshaped for
 display across two Insights tabs. `build_taste_profile_summary` backs
 "What I've Learned" — the system's *inferred* understanding, built from
 aggregate play history and the questionnaire (see `TasteProfileRead`'s own
-docstring). `compute_feedback_stats` and `_build_ratings` back Feedback
-History's "Likes & Dislikes" and "Ratings & Reviews" sections instead —
-explicit signals the user actively gave, kept separate from the inferred
-profile on purpose.
+docstring). `compute_feedback_stats`, `build_ratings_summary`, and
+`list_rated_reviewed_games` back Feedback History's "Likes & Dislikes" and
+"Ratings & Reviews" sections instead — explicit signals the user actively
+gave, kept separate from the inferred profile on purpose.
 
 Computes nothing new: `build_user_profile_dict` (recommender/hybrid.py)
 already builds the real playtime/rating/status-weighted taste profile for
@@ -20,6 +20,7 @@ import json
 import logging
 from typing import Optional
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from models import User, UserGame, UserReview, UserProfile, RecommendationFeedback
@@ -28,7 +29,8 @@ from schemas import (
     FeedbackStatsRead,
     TasteProfileGenreWeight,
     TasteProfilePlayHistory,
-    TasteProfileRatings,
+    RatingsSummaryRead,
+    RatedReviewedGameEntry,
     TasteProfileQuestionnaireAnswer,
     TasteProfileQuestionnaire,
     TasteProfileRead,
@@ -158,7 +160,10 @@ def _build_play_history(profile_dict: dict) -> TasteProfilePlayHistory:
     )
 
 
-def _build_ratings(user: User, db: Session) -> TasteProfileRatings:
+def build_ratings_summary(user: User, db: Session) -> RatingsSummaryRead:
+    """Aggregate counts for Feedback History's "Ratings & Reviews"
+    section — the user's own assessment of games they've played, separate
+    from a like/dislike verdict on a recommendation."""
     rated = (
         db.query(UserGame.personal_rating)
         .filter(UserGame.user_id == user.id, UserGame.personal_rating.isnot(None))
@@ -180,7 +185,7 @@ def _build_ratings(user: User, db: Session) -> TasteProfileRatings:
         else f"From {rated_count} rating(s) and {reviews_written} review(s)."
     )
 
-    return TasteProfileRatings(
+    return RatingsSummaryRead(
         rated_count=rated_count,
         avg_rating=avg_rating,
         reviews_written=reviews_written,
@@ -188,6 +193,49 @@ def _build_ratings(user: User, db: Session) -> TasteProfileRatings:
         would_not_recommend_count=would_not_recommend_count,
         note=note,
     )
+
+
+def list_rated_reviewed_games(user: User, db: Session) -> list[RatedReviewedGameEntry]:
+    """Every game the user has personally rated and/or reviewed, with
+    enough game detail to render a cover — the individual-game view
+    backing Feedback History's "Ratings & Reviews" section, alongside
+    build_ratings_summary's aggregate. A game with only a rating (no
+    review) and one with only a review (no rating) both count."""
+    reviews_by_game = {r.game_id: r for r in db.query(UserReview).filter(UserReview.user_id == user.id).all()}
+
+    rows = (
+        db.query(UserGame)
+        .options(joinedload(UserGame.game))
+        .filter(
+            UserGame.user_id == user.id,
+            or_(UserGame.personal_rating.isnot(None), UserGame.game_id.in_(reviews_by_game.keys())),
+        )
+        .all()
+    )
+
+    entries = []
+    for ug in rows:
+        if not ug.game:
+            continue
+        review = reviews_by_game.get(ug.game_id)
+        entries.append(
+            RatedReviewedGameEntry(
+                game_id=ug.game.id,
+                steam_appid=ug.game.steam_appid,
+                name=ug.game.name,
+                header_image=ug.game.header_image,
+                igdb_cover_url=ug.game.igdb_cover_url,
+                igdb_artwork_url=ug.game.igdb_artwork_url,
+                igdb_artwork_width=ug.game.igdb_artwork_width,
+                igdb_artwork_height=ug.game.igdb_artwork_height,
+                personal_rating=ug.personal_rating,
+                review_text=review.review_text if review else None,
+                would_recommend=review.would_recommend if review else None,
+            )
+        )
+
+    entries.sort(key=lambda e: (e.personal_rating is None, -(e.personal_rating or 0)))
+    return entries
 
 
 def _format_answer(question, value) -> Optional[str]:
@@ -254,7 +302,6 @@ def build_taste_profile_summary(user: User, db: Session) -> TasteProfileRead:
 
     return TasteProfileRead(
         play_history=_build_play_history(profile_dict),
-        ratings=_build_ratings(user, db),
         questionnaire=_build_questionnaire(user_profile_row),
         taste_description=user_profile_row.taste_description if user_profile_row else None,
     )

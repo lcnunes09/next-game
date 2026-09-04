@@ -30,10 +30,17 @@ from schemas import (
     ComparisonQualityStats,
     ExplanationQualityStats,
     TasteProfileRead,
+    RatingsSummaryRead,
+    RatedReviewedGameEntry,
 )
 from recommender.rec_strength import calculate_strength_score, format_strength_factors
 from recommender.features import calculate_questionnaire_match_score
-from services.taste_profile import compute_feedback_stats, build_taste_profile_summary
+from services.taste_profile import (
+    compute_feedback_stats,
+    build_taste_profile_summary,
+    build_ratings_summary,
+    list_rated_reviewed_games,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -1752,19 +1759,44 @@ def get_quality_stats(db: Session = Depends(get_db), steam_id: str = Depends(cur
 @router.get("/feedback/stats", response_model=FeedbackStatsRead)
 def get_feedback_stats(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """
-    Get aggregated statistics from user's feedback history.
-    Shows learned preferences: genres, developers, game length.
+    Aggregated stats from the user's like/dislike feedback history —
+    genres, themes, developers. Backs Feedback History's "Likes &
+    Dislikes" section.
     """
     user = get_or_create_user_for_session(db, steam_id)
     return compute_feedback_stats(user, db)
 
 
+@router.get("/ratings/stats", response_model=RatingsSummaryRead)
+def get_ratings_summary(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+    """
+    Aggregate counts for the user's personal ratings and written reviews
+    — their own assessment of games they've played, separate from a
+    like/dislike verdict on a recommendation. Backs Feedback History's
+    "Ratings & Reviews" section, alongside GET /ratings below.
+    """
+    user = get_or_create_user_for_session(db, steam_id)
+    return build_ratings_summary(user, db)
+
+
+@router.get("/ratings", response_model=list[RatedReviewedGameEntry])
+def get_ratings(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+    """
+    Every game the user has personally rated and/or reviewed, with cover
+    details — the individual-game list backing Feedback History's
+    "Ratings & Reviews" section.
+    """
+    user = get_or_create_user_for_session(db, steam_id)
+    return list_rated_reviewed_games(user, db)
+
+
 @router.get("/taste-profile", response_model=TasteProfileRead)
 def get_taste_profile(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """
-    Every real signal that feeds the recommender for this user — play
-    history, ratings/reviews, questionnaire answers, and explicit
-    feedback — not just the like/dislike slice `/feedback/stats` shows.
+    The system's inferred understanding of this user's taste — play
+    history and questionnaire answers — not explicit feedback, which
+    lives on Feedback History's Likes & Dislikes / Ratings & Reviews
+    sections instead.
     """
     user = get_or_create_user_for_session(db, steam_id)
     return build_taste_profile_summary(user, db)
