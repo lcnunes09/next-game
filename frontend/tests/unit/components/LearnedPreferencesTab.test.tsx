@@ -3,6 +3,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import LearnedPreferencesTab from "@/components/LearnedPreferencesTab"
 import type { FeedbackStats } from "@/lib/api"
 
@@ -35,9 +36,10 @@ describe("LearnedPreferencesTab", () => {
     mockGetFeedbackStats.mockResolvedValue(mockStats)
   })
 
-  it("shows loading state initially", () => {
-    render(<LearnedPreferencesTab />)
-    expect(screen.getByText(/Loading preferences/i)).toBeInTheDocument()
+  it("shows loading skeletons initially", () => {
+    mockGetFeedbackStats.mockReturnValue(new Promise(() => {}))
+    const { container } = render(<LearnedPreferencesTab />)
+    expect(container.querySelectorAll(".skeleton-shimmer").length).toBeGreaterThan(0)
   })
 
   it("loads and displays feedback stats", async () => {
@@ -89,12 +91,30 @@ describe("LearnedPreferencesTab", () => {
     })
   })
 
-  it("handles API error gracefully", async () => {
+  it("shows a distinct error state on a genuine fetch failure, not the empty-data copy", async () => {
     mockGetFeedbackStats.mockRejectedValue(new Error("API Error"))
     render(<LearnedPreferencesTab />)
-    
+
     await waitFor(() => {
-      expect(mockGetFeedbackStats).toHaveBeenCalled()
+      expect(screen.getByText("Couldn't load your learned preferences")).toBeInTheDocument()
+    })
+    expect(screen.queryByText(/no feedback data yet/i)).not.toBeInTheDocument()
+  })
+
+  it("retries the fetch when Try again is clicked on the error state", async () => {
+    mockGetFeedbackStats.mockRejectedValueOnce(new Error("API Error"))
+    const user = userEvent.setup()
+    render(<LearnedPreferencesTab />)
+
+    await waitFor(() => {
+      expect(screen.getByText("Couldn't load your learned preferences")).toBeInTheDocument()
+    })
+
+    mockGetFeedbackStats.mockResolvedValueOnce(mockStats)
+    await user.click(screen.getByRole("button", { name: /try again/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText("Games Liked")).toBeInTheDocument()
     })
   })
 })

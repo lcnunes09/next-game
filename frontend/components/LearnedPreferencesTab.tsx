@@ -1,44 +1,68 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
 import { getFeedbackStats, type FeedbackStats } from "@/lib/api"
 import { Progress } from "@/components/ui/progress"
-import { ThumbsUp, ThumbsDown, Clock } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
+import { EmptyState } from "@/components/ui/empty-state"
+import { ThumbsUp, ThumbsDown, Clock, AlertCircle } from "lucide-react"
+import { toast } from "sonner"
 
 
 export default function LearnedPreferencesTab() {
   const [stats, setStats] = useState<FeedbackStats | null>(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(false)
 
-  useEffect(() => {
-    const loadStats = async () => {
-      setLoading(true)
-      try {
-        const data = await getFeedbackStats()
-        setStats(data)
-      } catch (err) {
-        console.error("Failed to load feedback stats:", err)
-      } finally {
-        setLoading(false)
-      }
+  const loadStats = useCallback(async () => {
+    setLoading(true)
+    setError(false)
+    try {
+      const data = await getFeedbackStats()
+      setStats(data)
+    } catch (err) {
+      console.error("Failed to load feedback stats:", err)
+      toast.error("Failed to load your learned preferences")
+      setError(true)
+    } finally {
+      setLoading(false)
     }
-    loadStats()
   }, [])
 
+  useEffect(() => {
+    loadStats()
+  }, [loadStats])
+
   if (loading) {
-    return <div className="text-center text-text-secondary py-8">Loading preferences...</div>
+    return (
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-28 rounded-lg" />)}
+      </div>
+    )
+  }
+
+  // A genuine fetch failure is not the same thing as "you have no feedback
+  // yet" — falling through to the friendly empty copy either way used to
+  // hide real errors entirely (this catch only ever logged to the console).
+  if (error) {
+    return (
+      <EmptyState
+        icon={AlertCircle}
+        title="Couldn't load your learned preferences"
+        description="Something went wrong fetching this. Try again — if the problem persists, the service may be restarting."
+        action={<Button onClick={loadStats} variant="secondary" size="sm">Try again</Button>}
+      />
+    )
   }
 
   if (!stats || (stats.total_likes === 0 && stats.total_dislikes === 0)) {
     return (
-      <div className="text-center py-12">
-        <p className="text-text-secondary mb-4">
-          No feedback data yet. Like or dislike recommendations to help us learn your preferences.
-        </p>
-        <p className="text-xs text-text-muted">
-          The more feedback you give, the better we can understand what you&apos;re looking for.
-        </p>
-      </div>
+      <EmptyState
+        icon={ThumbsUp}
+        title="No feedback data yet"
+        description="Like or dislike recommendations to help us learn your preferences. The more feedback you give, the better we can understand what you're looking for."
+      />
     )
   }
 

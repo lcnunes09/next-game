@@ -2,11 +2,12 @@
 
 import { useState, useEffect, useMemo, useCallback } from "react"
 import Image from "next/image"
-import { ThumbsUp, ThumbsDown, X } from "lucide-react"
+import { ThumbsUp, ThumbsDown, X, AlertCircle } from "lucide-react"
 import { getFeedbackHistory, removeFeedback } from "@/lib/api"
 import type { RecommendationFeedback } from "@/types"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { EmptyState } from "@/components/ui/empty-state"
 import { coverThumbSrcs } from "@/lib/utils"
 import { useCoverImageCascade } from "@/lib/hooks/useCoverImageCascade"
 import { toast } from "sonner"
@@ -67,16 +68,19 @@ export default function FeedbackHistoryTab() {
   const [allFeedbacks, setAllFeedbacks] = useState<RecommendationFeedback[]>([])
   const [filter, setFilter] = useState<"all" | "like" | "dislike">("all")
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(false)
 
   // Load all feedback once
   const loadFeedback = useCallback(async () => {
     setLoading(true)
+    setError(false)
     try {
       const data = await getFeedbackHistory()
       setAllFeedbacks(data)
     } catch (err) {
       console.error("Failed to load feedback:", err)
       toast.error("Failed to load feedback history")
+      setError(true)
     } finally {
       setLoading(false)
     }
@@ -127,38 +131,59 @@ export default function FeedbackHistoryTab() {
     )
   }
 
+  // A genuine fetch failure is not the same thing as "you have no feedback
+  // yet" — the old code fell through to the friendly empty copy either way,
+  // which reads as "go like some games" when the real problem is the
+  // request never succeeded.
+  if (error) {
+    return (
+      <EmptyState
+        icon={AlertCircle}
+        title="Couldn't load your feedback history"
+        description="Something went wrong fetching this. Try again — if the problem persists, the service may be restarting."
+        action={<Button onClick={loadFeedback} variant="secondary" size="sm">Try again</Button>}
+      />
+    )
+  }
+
   if (filteredFeedbacks.length === 0) {
     return (
-      <div className="text-center py-12">
-        <div className="text-text-secondary mb-4">
-          {filter === "all" && "No feedback yet. Like or dislike recommendations to help us learn your taste."}
-          {filter === "like" && "No likes yet. Click the thumbs up button on recommendations you're interested in."}
-          {filter === "dislike" && "No dislikes yet. Click the thumbs down button on recommendations you're not interested in."}
-        </div>
-        <div className="flex gap-2 justify-center">
-          <Button
-            variant={filter === "all" ? "default" : "outline"}
-            onClick={() => setFilter("all")}
-            size="sm"
-          >
-            All
-          </Button>
-          <Button
-            variant={filter === "like" ? "default" : "outline"}
-            onClick={() => setFilter("like")}
-            size="sm"
-          >
-            Likes
-          </Button>
-          <Button
-            variant={filter === "dislike" ? "default" : "outline"}
-            onClick={() => setFilter("dislike")}
-            size="sm"
-          >
-            Dislikes
-          </Button>
-        </div>
-      </div>
+      <EmptyState
+        icon={ThumbsUp}
+        title={filter === "all" ? "No feedback yet" : filter === "like" ? "No likes yet" : "No dislikes yet"}
+        description={
+          filter === "all"
+            ? "Like or dislike recommendations to help us learn your taste."
+            : filter === "like"
+              ? "Click the thumbs up button on recommendations you're interested in."
+              : "Click the thumbs down button on recommendations you're not interested in."
+        }
+        action={
+          <>
+            <Button
+              variant={filter === "all" ? "default" : "outline"}
+              onClick={() => setFilter("all")}
+              size="sm"
+            >
+              All
+            </Button>
+            <Button
+              variant={filter === "like" ? "default" : "outline"}
+              onClick={() => setFilter("like")}
+              size="sm"
+            >
+              Likes
+            </Button>
+            <Button
+              variant={filter === "dislike" ? "default" : "outline"}
+              onClick={() => setFilter("dislike")}
+              size="sm"
+            >
+              Dislikes
+            </Button>
+          </>
+        }
+      />
     )
   }
 

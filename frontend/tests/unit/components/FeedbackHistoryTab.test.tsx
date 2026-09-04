@@ -201,17 +201,30 @@ describe("FeedbackHistoryTab", () => {
     })
   })
 
-  it("handles API error gracefully", async () => {
+  it("shows a distinct error state on a genuine fetch failure, not the empty-data copy", async () => {
     mockGetFeedbackHistory.mockRejectedValue(new Error("API Error"))
     render(<FeedbackHistoryTab />)
 
     await waitFor(() => {
-      expect(mockGetFeedbackHistory).toHaveBeenCalled()
+      expect(screen.getByText("Couldn't load your feedback history")).toBeInTheDocument()
+    })
+    expect(screen.queryByText(/no feedback yet/i)).not.toBeInTheDocument()
+  })
+
+  it("retries the fetch when Try again is clicked on the error state", async () => {
+    mockGetFeedbackHistory.mockRejectedValueOnce(new Error("API Error"))
+    const user = userEvent.setup()
+    render(<FeedbackHistoryTab />)
+
+    await waitFor(() => {
+      expect(screen.getByText("Couldn't load your feedback history")).toBeInTheDocument()
     })
 
-    // Should show empty state after error
+    mockGetFeedbackHistory.mockResolvedValueOnce(mockFeedbacks)
+    await user.click(screen.getByRole("button", { name: /try again/i }))
+
     await waitFor(() => {
-      expect(screen.getByText(/no feedback yet/i)).toBeInTheDocument()
+      expect(screen.getByText("Game 1")).toBeInTheDocument()
     })
   })
 
