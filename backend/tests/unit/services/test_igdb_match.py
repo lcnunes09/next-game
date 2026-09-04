@@ -297,60 +297,143 @@ class TestCoverImageUrl:
         assert cover_image_url({}) is None
 
 
-class TestArtworkImageUrl:
-    def test_takes_the_first_artwork_and_upgrades_to_widescreen(self):
-        from services.igdb_match import artwork_image_url
+class TestSelectArtworkCandidates:
+    def test_picks_the_highest_resolution_landscape_entry_first(self):
+        """Replaces the old "first entry wins" rule — confirmed live as a
+        real bug: a low-resolution first-landscape pick renders blurry once
+        stretched to fill a card. Resolution is a real quality proxy;
+        position in the array is not."""
+        from services.igdb_match import select_artwork_candidates
 
         artworks = [
-            {"url": "//images.igdb.com/igdb/image/upload/t_thumb/art1.jpg"},
-            {"url": "//images.igdb.com/igdb/image/upload/t_thumb/art2.jpg"},
+            {"url": "//images.igdb.com/igdb/image/upload/t_thumb/small.jpg", "width": 1280, "height": 720},
+            {"url": "//images.igdb.com/igdb/image/upload/t_thumb/big.jpg", "width": 1920, "height": 1080},
         ]
-        assert artwork_image_url(artworks) == "https://images.igdb.com/igdb/image/upload/t_1080p/art1.jpg"
+        result = select_artwork_candidates(artworks)
+        assert result[0]["url"] == "https://images.igdb.com/igdb/image/upload/t_1080p/big.jpg"
+        assert result[0]["width"] == 1920 and result[0]["height"] == 1080
 
     def test_a_protocol_relative_url_gets_https_added(self):
-        from services.igdb_match import artwork_image_url
+        from services.igdb_match import select_artwork_candidates
 
-        artworks = [{"url": "//images.igdb.com/igdb/image/upload/t_1080p/xyz.jpg"}]
-        assert artwork_image_url(artworks).startswith("https://")
+        artworks = [{"url": "//images.igdb.com/igdb/image/upload/t_1080p/xyz.jpg", "width": 1920, "height": 1080}]
+        assert select_artwork_candidates(artworks)[0]["url"].startswith("https://")
 
-    def test_no_artworks_is_none_not_an_error(self):
-        from services.igdb_match import artwork_image_url
+    def test_no_artworks_is_empty_list_not_an_error(self):
+        from services.igdb_match import select_artwork_candidates
 
-        assert artwork_image_url(None) is None
-        assert artwork_image_url([]) is None
-        assert artwork_image_url([{}]) is None
+        assert select_artwork_candidates(None) == []
+        assert select_artwork_candidates([]) == []
+        assert select_artwork_candidates([{}]) == []
 
-    def test_prefers_a_landscape_entry_over_a_portrait_one_listed_first(self):
+    def test_excludes_a_portrait_entry_even_when_listed_first(self):
         """Confirmed live: "Assassin's Creed Odyssey"'s own first artwork
         entry is an 835x1080 portrait key-art poster, which a fixed-
         landscape thumbnail slot then crops into an unrecognizable close-up
         — IGDB's own featured-first ordering is a curation choice, not a
         shape guarantee."""
-        from services.igdb_match import artwork_image_url
+        from services.igdb_match import select_artwork_candidates
 
         artworks = [
             {"url": "//images.igdb.com/igdb/image/upload/t_thumb/portrait.jpg", "width": 835, "height": 1080},
             {"url": "//images.igdb.com/igdb/image/upload/t_thumb/landscape.jpg", "width": 1920, "height": 1080},
         ]
-        assert artwork_image_url(artworks) == "https://images.igdb.com/igdb/image/upload/t_1080p/landscape.jpg"
+        result = select_artwork_candidates(artworks)
+        assert len(result) == 1
+        assert result[0]["url"] == "https://images.igdb.com/igdb/image/upload/t_1080p/landscape.jpg"
 
-    def test_falls_back_to_the_first_entry_when_none_are_landscape(self):
-        from services.igdb_match import artwork_image_url
+    def test_empty_when_no_entry_is_landscape(self):
+        from services.igdb_match import select_artwork_candidates
 
         artworks = [
             {"url": "//images.igdb.com/igdb/image/upload/t_thumb/portrait1.jpg", "width": 800, "height": 1080},
             {"url": "//images.igdb.com/igdb/image/upload/t_thumb/portrait2.jpg", "width": 900, "height": 1200},
         ]
-        assert artwork_image_url(artworks) == "https://images.igdb.com/igdb/image/upload/t_1080p/portrait1.jpg"
+        assert select_artwork_candidates(artworks) == []
 
-    def test_falls_back_to_the_first_entry_when_no_dimensions_were_requested(self):
-        """A caller that didn't query width/height (or an older cached
-        response) still gets the pre-existing behavior — no regression,
-        just no longer silently missing a landscape option that IS there."""
-        from services.igdb_match import artwork_image_url
+    def test_empty_when_no_dimensions_were_requested(self):
+        """A caller that didn't query width/height gets an empty pool, not
+        a blind guess — a candidate this function can't confirm is
+        landscape and above the resolution floor is not a safe pick."""
+        from services.igdb_match import select_artwork_candidates
 
         artworks = [
             {"url": "//images.igdb.com/igdb/image/upload/t_thumb/art1.jpg"},
             {"url": "//images.igdb.com/igdb/image/upload/t_thumb/art2.jpg"},
         ]
-        assert artwork_image_url(artworks) == "https://images.igdb.com/igdb/image/upload/t_1080p/art1.jpg"
+        assert select_artwork_candidates(artworks) == []
+
+    def test_excludes_a_landscape_entry_below_the_resolution_floor(self):
+        """Regression test for the "looks right, but blurry when smaller"
+        report — a low native-resolution pick used to win purely by being
+        first-landscape, then got stretched past its native pixels."""
+        from services.igdb_match import select_artwork_candidates, IGDB_ARTWORK_MIN_WIDTH
+
+        artworks = [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/tiny.jpg", "width": IGDB_ARTWORK_MIN_WIDTH - 1, "height": 400}]
+        assert select_artwork_candidates(artworks) == []
+
+    def test_includes_a_landscape_entry_exactly_at_the_resolution_floor(self):
+        from services.igdb_match import select_artwork_candidates, IGDB_ARTWORK_MIN_WIDTH
+
+        artworks = [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/edge.jpg", "width": IGDB_ARTWORK_MIN_WIDTH, "height": 700}]
+        assert len(select_artwork_candidates(artworks)) == 1
+
+    def test_sorts_multiple_qualifying_candidates_by_resolution_descending(self):
+        from services.igdb_match import select_artwork_candidates
+
+        artworks = [
+            {"url": "//images.igdb.com/igdb/image/upload/t_thumb/mid.jpg", "width": 1600, "height": 900},
+            {"url": "//images.igdb.com/igdb/image/upload/t_thumb/highest.jpg", "width": 1920, "height": 1080},
+            {"url": "//images.igdb.com/igdb/image/upload/t_thumb/lowest.jpg", "width": 1280, "height": 720},
+        ]
+        result = select_artwork_candidates(artworks)
+        assert [c["url"] for c in result] == [
+            "https://images.igdb.com/igdb/image/upload/t_1080p/highest.jpg",
+            "https://images.igdb.com/igdb/image/upload/t_1080p/mid.jpg",
+            "https://images.igdb.com/igdb/image/upload/t_1080p/lowest.jpg",
+        ]
+
+    def test_caps_the_pool_at_three_candidates(self):
+        from services.igdb_match import select_artwork_candidates, ARTWORK_CANDIDATE_POOL_SIZE
+
+        artworks = [
+            {"url": f"//images.igdb.com/igdb/image/upload/t_thumb/art{i}.jpg", "width": 1920 - i, "height": 1080}
+            for i in range(6)
+        ]
+        assert len(select_artwork_candidates(artworks)) == ARTWORK_CANDIDATE_POOL_SIZE
+
+
+class TestArtworkFields:
+    def test_empty_pool_returns_all_nones(self):
+        from services.igdb_match import artwork_fields
+
+        result = artwork_fields(None)
+        assert result == {
+            "igdb_artwork_url": None,
+            "igdb_artwork_width": None,
+            "igdb_artwork_height": None,
+            "igdb_artwork_candidates": None,
+        }
+
+    def test_single_candidate_has_no_runner_ups(self):
+        from services.igdb_match import artwork_fields
+
+        artworks = [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/only.jpg", "width": 1920, "height": 1080}]
+        result = artwork_fields(artworks)
+        assert result["igdb_artwork_url"] == "https://images.igdb.com/igdb/image/upload/t_1080p/only.jpg"
+        assert result["igdb_artwork_width"] == 1920
+        assert result["igdb_artwork_height"] == 1080
+        assert result["igdb_artwork_candidates"] is None
+
+    def test_runner_ups_land_in_candidates_in_ranked_order(self):
+        from services.igdb_match import artwork_fields
+
+        artworks = [
+            {"url": "//images.igdb.com/igdb/image/upload/t_thumb/second.jpg", "width": 1600, "height": 900},
+            {"url": "//images.igdb.com/igdb/image/upload/t_thumb/first.jpg", "width": 1920, "height": 1080},
+        ]
+        result = artwork_fields(artworks)
+        assert result["igdb_artwork_url"] == "https://images.igdb.com/igdb/image/upload/t_1080p/first.jpg"
+        assert result["igdb_artwork_candidates"] == [
+            {"url": "https://images.igdb.com/igdb/image/upload/t_1080p/second.jpg", "width": 1600, "height": 900},
+        ]

@@ -109,10 +109,13 @@ class TestParseCatalogGame:
     def test_igdb_artwork_url_from_artworks(self):
         igdb = {
             "id": 302, "name": "With Artwork",
-            "artworks": [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/wide.jpg"}],
+            "artworks": [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/wide.jpg", "width": 1920, "height": 1080}],
         }
         out = _parse_catalog_game(igdb)
         assert out["igdb_artwork_url"] == "https://images.igdb.com/igdb/image/upload/t_1080p/wide.jpg"
+        assert out["igdb_artwork_width"] == 1920
+        assert out["igdb_artwork_height"] == 1080
+        assert out["igdb_artwork_candidates"] is None
 
     def test_no_artworks_is_none(self):
         igdb = {"id": 303, "name": "No Artwork"}

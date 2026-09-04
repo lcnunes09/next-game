@@ -17,7 +17,7 @@ import httpx
 import respx
 from PIL import Image
 
-from services.image_validation import is_likely_unusable_artwork, DEAD_SPACE_TILE_GRID
+from services.image_validation import is_likely_unusable_artwork, _dead_space_grid_for
 
 URL = "https://images.igdb.com/igdb/image/upload/t_1080p/artwork.jpg"
 
@@ -56,15 +56,16 @@ def _checkerboard(img: Image.Image, box: tuple[int, int, int, int]) -> None:
             pixels[x, y] = (255, 255, 255) if (x // 15 + y // 15) % 2 == 0 else (0, 0, 0)
 
 
-def _dead_space_image() -> bytes:
+def _dead_space_image(width: int = WIDTH, height: int = HEIGHT) -> bytes:
     """Mirrors the confirmed-live Hitherto case: real content (a
     checkerboard, standing in for a real illustration) confined to a
     small corner of the frame, the rest a flat, near-uniform background —
-    22 of 24 grid cells flat (~92%), well past the threshold."""
-    img = Image.new("RGB", (WIDTH, HEIGHT), color=(230, 225, 220))
-    grid_w, grid_h = DEAD_SPACE_TILE_GRID
-    tile_w, tile_h = WIDTH // grid_w, HEIGHT // grid_h
-    _checkerboard(img, (0, 0, tile_w, HEIGHT))  # leftmost column only
+    well past the dead-space ratio threshold regardless of the image's own
+    aspect ratio (only the leftmost tile column is real content)."""
+    img = Image.new("RGB", (width, height), color=(230, 225, 220))
+    grid_w, grid_h = _dead_space_grid_for(width, height)
+    tile_w = width // grid_w
+    _checkerboard(img, (0, 0, tile_w, height))  # leftmost column only
     return _jpeg_bytes(img)
 
 
@@ -76,6 +77,33 @@ def _atmospheric_image() -> bytes:
     img = Image.new("RGB", (WIDTH, HEIGHT), color=(20, 10, 10))
     _checkerboard(img, (0, 0, WIDTH // 2, HEIGHT))  # left half textured
     return _jpeg_bytes(img)
+
+
+class TestDeadSpaceGridFor:
+    """Regression coverage for a real, confirmed-live flaw: the grid used
+    to be a fixed (8, 3), tuned for one assumed shape (1920x620). Real
+    igdb_artwork_url assets vary widely — 1635x1080 and 1920x1080 were both
+    confirmed live this session, in addition to the original 1920x620."""
+
+    def test_reproduces_the_original_grid_for_1920x620(self):
+        assert _dead_space_grid_for(1920, 620) == (8, 3)
+
+    def test_scales_sensibly_for_a_1635x1080_image(self):
+        grid_w, grid_h = _dead_space_grid_for(1635, 1080)
+        assert grid_w >= 3 and grid_h >= 2
+        # A much taller image than 1920x620 needs meaningfully more rows,
+        # not the same flat 3 the old fixed grid would have applied.
+        assert grid_h > 3
+
+    def test_scales_sensibly_for_a_1920x1080_image(self):
+        grid_w, grid_h = _dead_space_grid_for(1920, 1080)
+        assert grid_w >= 3 and grid_h >= 2
+        assert grid_h > 3
+
+    def test_respects_the_minimum_grid_floor_for_a_small_image(self):
+        from services.image_validation import DEAD_SPACE_MIN_GRID
+
+        assert _dead_space_grid_for(50, 50) == DEAD_SPACE_MIN_GRID
 
 
 class TestIsLikelyUnusableArtwork:
@@ -92,6 +120,16 @@ class TestIsLikelyUnusableArtwork:
     async def test_flags_real_content_crammed_into_a_corner_of_an_otherwise_blank_frame(self):
         with respx.mock:
             respx.get(URL).mock(return_value=httpx.Response(200, content=_dead_space_image()))
+            assert await is_likely_unusable_artwork(URL) is True
+
+    async def test_flags_dead_space_on_a_non_1920x620_aspect_ratio(self):
+        """The actual regression this grid-derivation fix targets: a real
+        1635x1080 artwork (confirmed live this session) sliced by the OLD
+        fixed (8, 3) grid — tuned for a 3.1:1 image — would badly distort
+        each tile on a 1.5:1 image. Confirms detection still works
+        correctly once the grid is derived from the image's own shape."""
+        with respx.mock:
+            respx.get(URL).mock(return_value=httpx.Response(200, content=_dead_space_image(1635, 1080)))
             assert await is_likely_unusable_artwork(URL) is True
 
     async def test_does_not_flag_a_legitimately_atmospheric_image(self):

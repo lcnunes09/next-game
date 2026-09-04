@@ -319,7 +319,7 @@ class TestParseIGDBData:
             "first_release_date": 1303171200,  # 2011-04-19
             "category": 0,
             "age_ratings": [{"rating": 3}],
-            "artworks": [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/art.jpg"}],
+            "artworks": [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/art.jpg", "width": 1920, "height": 1080}],
         }
 
         parsed = parse_igdb_data(igdb_data)
@@ -419,11 +419,13 @@ class TestEnrichGameHeaderImage:
         with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
             with patch("api.igdb.search_igdb_candidates", return_value=[{
                 "id": 1234, "name": "Hollow Knight",
-                "artworks": [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/wide.jpg"}],
+                "artworks": [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/wide.jpg", "width": 1920, "height": 1080}],
             }]):
                 await enrich_game(game, db)
 
         assert game.igdb_artwork_url == "https://images.igdb.com/igdb/image/upload/t_1080p/wide.jpg"
+        assert game.igdb_artwork_width == 1920
+        assert game.igdb_artwork_height == 1080
 
     async def test_an_existing_header_image_is_never_replaced(self, db: Session):
         """The regression this guards against: Steam's banner must survive
