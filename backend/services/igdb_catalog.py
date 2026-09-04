@@ -687,3 +687,56 @@ async def backfill_cover_url(db: Session, game_ids: Optional[list[int]] = None) 
     db.commit()
     logger.info("IGDB cover_url backfill: %d/%d games updated", updated, len(games))
     return updated
+
+
+async def backfill_artwork_url(db: Session, game_ids: Optional[list[int]] = None) -> int:
+    """
+    One-time targeted backfill: re-run select_artwork_candidates against
+    already-enriched games that ended up with no igdb_artwork_url. Same
+    shape as backfill_cover_url above.
+
+    Real cause behind this one: services.igdb_match.select_artwork_candidates
+    used to reject any candidate below a fixed metadata-width floor —
+    confirmed live to be a real bug (IGDB's reported artworks.width/height
+    do not reliably match what the t_1080p CDN transform actually serves,
+    e.g. "Code Vein II: Mask of Idris" reports 1120x740 but serves a
+    genuinely sharp 1635x1080), since fixed to only filter on aspect ratio.
+    Every game this floor wrongly emptied stays igdb_artwork_url=None
+    until either its next natural re-enrichment or this backfill runs —
+    the fix alone doesn't retroactively repair rows it already touched.
+    """
+    from api.igdb import igdb_query
+
+    query = db.query(Game).filter(
+        Game.igdb_id.isnot(None), Game.igdb_enriched_at.isnot(None), Game.igdb_artwork_url.is_(None)
+    )
+    if game_ids is not None:
+        query = query.filter(Game.id.in_(game_ids))
+    games = query.all()
+    if not games:
+        return 0
+
+    by_igdb_id = {g.igdb_id: g for g in games}
+    igdb_ids = list(by_igdb_id.keys())
+
+    updated = 0
+    for i in range(0, len(igdb_ids), BATCH_SIZE):
+        chunk = igdb_ids[i:i + BATCH_SIZE]
+        ids_str = ",".join(str(x) for x in chunk)
+        results = await igdb_query(
+            "games",
+            f"fields id,artworks.url,artworks.width,artworks.height; where id = ({ids_str}); limit {BATCH_SIZE};",
+        )
+        for row in results or []:
+            game = by_igdb_id.get(row.get("id"))
+            fields = artwork_fields(row.get("artworks"))
+            if game is not None and fields["igdb_artwork_url"] is not None:
+                game.igdb_artwork_url = fields["igdb_artwork_url"]
+                game.igdb_artwork_width = fields["igdb_artwork_width"]
+                game.igdb_artwork_height = fields["igdb_artwork_height"]
+                game.igdb_artwork_candidates = fields["igdb_artwork_candidates"]
+                updated += 1
+
+    db.commit()
+    logger.info("IGDB artwork_url backfill: %d/%d games updated", updated, len(games))
+    return updated

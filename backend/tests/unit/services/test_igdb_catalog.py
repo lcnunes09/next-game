@@ -11,6 +11,7 @@ from services.igdb_catalog import (
     _extract_steam_appid,
     _parse_catalog_game,
     _upsert_catalog_game,
+    backfill_artwork_url,
     backfill_cover_url,
     backfill_version_parent,
     fetch_catalog_batch,
@@ -429,6 +430,74 @@ class TestBackfillCoverUrl:
                 [{"id": 2002, "cover": {"url": "//images.igdb.com/igdb/image/upload/t_thumb/c.jpg"}}],
             ]
             updated = await backfill_cover_url(db, game_ids=[g.id for g in games])
+
+        assert mock_query.call_count == 2
+        assert updated == 3
+
+
+@pytest.mark.asyncio
+class TestBackfillArtworkUrl:
+    """Fixes a real, confirmed-live regression: select_artwork_candidates
+    used to reject any candidate below a fixed metadata-width floor —
+    IGDB's reported artworks.width does not reliably match what the
+    t_1080p CDN transform actually serves ("Code Vein II: Mask of Idris"
+    reports 1120x740 but serves a genuinely sharp 1635x1080), so the floor
+    wrongly emptied igdb_artwork_url for real, good candidates. The
+    selection bug is fixed; this repairs the rows it already touched."""
+
+    async def test_populates_artwork_for_a_matched_game(self, db):
+        game = make_game(db, steam_appid=None, igdb_id=113345, name="Code Vein II: Mask of Idris")
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = [{
+                "id": 113345,
+                "artworks": [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/ar6gk4.jpg", "width": 1120, "height": 740}],
+            }]
+            updated = await backfill_artwork_url(db, game_ids=[game.id])
+
+        assert updated == 1
+        db.refresh(game)
+        assert game.igdb_artwork_url == "https://images.igdb.com/igdb/image/upload/t_1080p/ar6gk4.jpg"
+        assert game.igdb_artwork_width == 1120
+        assert game.igdb_artwork_height == 740
+
+    async def test_ignores_unenriched_unmatched_and_already_populated_games(self, db):
+        unmatched = make_game(db, steam_appid=2, igdb_id=None, name="Not Yet Matched")
+        unenriched = make_game(db, steam_appid=3, igdb_id=555, name="Not Enriched", igdb_enriched_at=None)
+        already_has_one = make_game(
+            db, steam_appid=4, igdb_id=556, name="Already Has Artwork",
+            igdb_artwork_url="https://images.igdb.com/igdb/image/upload/t_1080p/existing.jpg",
+        )
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            updated = await backfill_artwork_url(
+                db, game_ids=[unmatched.id, unenriched.id, already_has_one.id],
+            )
+
+        assert updated == 0
+        mock_query.assert_not_called()
+
+    async def test_skips_a_game_with_no_landscape_artwork_on_igdb(self, db):
+        game = make_game(db, steam_appid=None, igdb_id=999, name="No Landscape Artwork")
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = [{"id": 999, "artworks": [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/portrait.jpg", "width": 800, "height": 1200}]}]
+            updated = await backfill_artwork_url(db, game_ids=[game.id])
+
+        assert updated == 0
+        db.refresh(game)
+        assert game.igdb_artwork_url is None
+
+    async def test_batches_requests_past_the_igdb_page_size(self, db):
+        games = [
+            make_game(db, steam_appid=100 + i, igdb_id=3000 + i, name=f"Game {i}")
+            for i in range(3)
+        ]
+        with patch("services.igdb_catalog.BATCH_SIZE", 2), \
+             patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.side_effect = [
+                [{"id": 3000, "artworks": [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/a.jpg", "width": 1920, "height": 1080}]},
+                 {"id": 3001, "artworks": [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/b.jpg", "width": 1920, "height": 1080}]}],
+                [{"id": 3002, "artworks": [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/c.jpg", "width": 1920, "height": 1080}]}],
+            ]
+            updated = await backfill_artwork_url(db, game_ids=[g.id for g in games])
 
         assert mock_query.call_count == 2
         assert updated == 3
