@@ -4,7 +4,8 @@
  * Covers: formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, runBounded
  */
 import { describe, it, expect, vi } from "vitest"
-import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, daysSince, daysUntil, formatDaysUntil, isFutureDate, runBounded, isUsableLandscapeArtwork } from "@/lib/utils"
+import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, daysSince, daysUntil, formatDaysUntil, isFutureDate, runBounded, isUsableLandscapeArtwork, coverThumbSrcs } from "@/lib/utils"
+import { makeGame } from "../../fixtures/factories"
 
 describe("runBounded", () => {
   it("runs fn for every item", async () => {
@@ -96,6 +97,74 @@ describe("isUsableLandscapeArtwork", () => {
 
   it("defaults to usable when a dimension is zero (never a real image)", () => {
     expect(isUsableLandscapeArtwork(0, 0)).toBe(true)
+  })
+})
+
+describe("coverThumbSrcs", () => {
+  it("prefers Steam's portrait cover over everything else when a steam_appid is present", () => {
+    const game = makeGame({
+      igdb_cover_url: "https://images.igdb.com/igdb/image/upload/t_cover_big/cover.jpg",
+      igdb_artwork_url: "https://images.igdb.com/igdb/image/upload/t_1080p/art.jpg",
+      igdb_artwork_width: 1920, igdb_artwork_height: 1080,
+      header_image: "https://cdn.example.com/header.jpg",
+    })
+    const srcs = coverThumbSrcs(1245620, game)
+    expect(srcs[0]).toBe("https://cdn.cloudflare.steamstatic.com/steam/apps/1245620/library_600x900.jpg")
+  })
+
+  it("falls to igdb_cover_url when there is no steam_appid", () => {
+    const game = makeGame({
+      steam_appid: null,
+      igdb_cover_url: "https://images.igdb.com/igdb/image/upload/t_cover_big/cover.jpg",
+      igdb_artwork_url: "https://images.igdb.com/igdb/image/upload/t_1080p/art.jpg",
+    })
+    const srcs = coverThumbSrcs(null, game).filter(Boolean)
+    expect(srcs[0]).toBe("https://images.igdb.com/igdb/image/upload/t_cover_big/cover.jpg")
+  })
+
+  it("falls to a usable landscape igdb_artwork_url when there is no portrait cover of any kind", () => {
+    const game = makeGame({
+      steam_appid: null,
+      igdb_cover_url: null,
+      igdb_artwork_url: "https://images.igdb.com/igdb/image/upload/t_1080p/art.jpg",
+      igdb_artwork_width: 1920, igdb_artwork_height: 1080,
+    })
+    const srcs = coverThumbSrcs(null, game).filter(Boolean)
+    expect(srcs[0]).toBe("https://images.igdb.com/igdb/image/upload/t_1080p/art.jpg")
+  })
+
+  it("skips a landscape igdb_artwork_url with a bad aspect ratio", () => {
+    const game = makeGame({
+      steam_appid: null,
+      igdb_cover_url: null,
+      igdb_artwork_url: "https://images.igdb.com/igdb/image/upload/t_1080p/near-square.jpg",
+      igdb_artwork_width: 1000, igdb_artwork_height: 900,
+      header_image: "https://cdn.example.com/header.jpg",
+    })
+    const srcs = coverThumbSrcs(null, game).filter(Boolean)
+    expect(srcs[0]).toBe("https://cdn.example.com/header.jpg")
+  })
+
+  it("prefers the caller's own item-level header image over the game's", () => {
+    const game = makeGame({
+      steam_appid: null, igdb_cover_url: null, igdb_artwork_url: null,
+      header_image: "https://cdn.example.com/game-header.jpg",
+    })
+    const srcs = coverThumbSrcs(null, game, "https://cdn.example.com/item-header.jpg").filter(Boolean)
+    expect(srcs[0]).toBe("https://cdn.example.com/item-header.jpg")
+  })
+
+  it("returns only nulls/undefined when the game has no image source at all", () => {
+    const game = makeGame({ steam_appid: null, igdb_cover_url: null, igdb_artwork_url: null, header_image: null })
+    const srcs = coverThumbSrcs(null, game)
+    expect(srcs.filter(Boolean)).toEqual([])
+  })
+
+  it("handles a null/undefined game gracefully", () => {
+    expect(coverThumbSrcs(null, null).filter(Boolean)).toEqual([])
+    expect(coverThumbSrcs(570, undefined).filter(Boolean)).toEqual([
+      "https://cdn.cloudflare.steamstatic.com/steam/apps/570/library_600x900.jpg",
+    ])
   })
 })
 

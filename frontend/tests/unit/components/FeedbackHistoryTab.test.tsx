@@ -204,14 +204,63 @@ describe("FeedbackHistoryTab", () => {
   it("handles API error gracefully", async () => {
     mockGetFeedbackHistory.mockRejectedValue(new Error("API Error"))
     render(<FeedbackHistoryTab />)
-    
+
     await waitFor(() => {
       expect(mockGetFeedbackHistory).toHaveBeenCalled()
     })
-    
+
     // Should show empty state after error
     await waitFor(() => {
       expect(screen.getByText(/no feedback yet/i)).toBeInTheDocument()
     })
+  })
+
+  it("labels the like/dislike badge for accessibility", async () => {
+    render(<FeedbackHistoryTab />)
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Liked")).toBeInTheDocument()
+      expect(screen.getByLabelText("Disliked")).toBeInTheDocument()
+    })
+  })
+
+  it("keeps the badge inside the cover box, never overlapping the title", async () => {
+    render(<FeedbackHistoryTab />)
+
+    await waitFor(() => {
+      expect(screen.getByText("Game 1")).toBeInTheDocument()
+    })
+
+    // A regression test for the exact bug this was built to fix: the badge
+    // used to be positioned relative to the card, landing directly on the
+    // title whenever no image rendered. It now lives inside the cover box,
+    // which always precedes the title in document order.
+    const badge = screen.getByLabelText("Liked")
+    const title = screen.getByText("Game 1")
+    expect(badge.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it("shows the placeholder inside the cover box when no image source is available", async () => {
+    mockGetFeedbackHistory.mockResolvedValue([
+      {
+        ...mockFeedbacks[0],
+        game: {
+          ...mockFeedbacks[0].game!,
+          steam_appid: null,
+          header_image: null,
+          igdb_cover_url: null,
+          igdb_artwork_url: null,
+        },
+      },
+    ])
+    render(<FeedbackHistoryTab />)
+
+    await waitFor(() => {
+      expect(screen.getByText("Game 1")).toBeInTheDocument()
+    })
+
+    expect(screen.queryByRole("img", { name: "Game 1" })).not.toBeInTheDocument()
+    expect(screen.getByText("🎮")).toBeInTheDocument()
+    expect(screen.getByLabelText("Liked")).toBeInTheDocument()
   })
 })

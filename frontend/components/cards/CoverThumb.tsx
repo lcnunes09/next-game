@@ -1,7 +1,7 @@
 "use client"
 
-import { useState } from "react"
 import Image from "next/image"
+import { useCoverImageCascade } from "@/lib/hooks/useCoverImageCascade"
 
 /**
  * The portrait cover slot shared by every list card (Recommendation,
@@ -16,14 +16,13 @@ import Image from "next/image"
  * portrait cover keeps intact.
  *
  * Takes an ordered list of candidates, not a single src, and cascades
- * through them live on load failure — confirmed live as a real, necessary
- * behavior: Steam's deterministic library_600x900.jpg URL genuinely 404s
- * for an unreleased game (the asset isn't generated until closer to
- * release), and with no live fallback every such game rendered a broken
- * image instead of the perfectly good igdb_cover_url sitting right behind
- * it in the priority chain. GameCard.tsx already solved this same problem
- * for its own single Steam-cover tier (onError + a failed-flag); this
- * generalizes it to however many candidates a caller passes.
+ * through them live on load failure via useCoverImageCascade — confirmed
+ * live as a real, necessary behavior: Steam's deterministic
+ * library_600x900.jpg URL genuinely 404s for an unreleased game (the
+ * asset isn't generated until closer to release), and with no live
+ * fallback every such game rendered a broken image instead of the
+ * perfectly good igdb_cover_url sitting right behind it in the priority
+ * chain.
  */
 export function CoverThumb({
   srcs,
@@ -38,9 +37,7 @@ export function CoverThumb({
   /** 1-indexed position — shows a numbered badge for the top few cards. */
   rank?: number
 }) {
-  const candidates = srcs.filter((s): s is string => !!s)
-  const [failedCount, setFailedCount] = useState(0)
-  const src = candidates[failedCount]
+  const { src, onError } = useCoverImageCascade(srcs)
 
   return (
     <div className="relative aspect-3/4 w-28 shrink-0 overflow-hidden rounded-lg bg-bg-elevated">
@@ -55,7 +52,7 @@ export function CoverThumb({
           unoptimized
           priority={priority}
           loading={priority ? undefined : "lazy"}
-          onError={() => setFailedCount((n) => n + 1)}
+          onError={onError}
         />
       ) : (
         <div className="absolute inset-0 flex items-center justify-center text-2xl">🎮</div>

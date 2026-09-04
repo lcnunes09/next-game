@@ -10,7 +10,7 @@ import { CardTitleRow } from "@/components/cards/CardTitleRow"
 import { InsightToggle } from "@/components/cards/InsightToggle"
 import { getContinuePlayingExplanation, updateUserGame } from "@/lib/api"
 import { useViewportTracking, logRecommendationInteracted } from "@/lib/tracking"
-import { cn, formatPlaytime, formatDaysAgo, formatHltb, scoreToPercent, isUsableLandscapeArtwork, steamLibraryCoverUrl } from "@/lib/utils"
+import { cn, formatPlaytime, formatDaysAgo, formatHltb, scoreToPercent, coverThumbSrcs } from "@/lib/utils"
 import { platformConfig } from "@/lib/platforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import type { ContinuePlayingItem } from "@/types"
@@ -52,22 +52,8 @@ function ContinuePlayingCardImpl({ item, index = 0, onFinished }: ContinuePlayin
   const game = item.game
   const tasteFitPct = scoreToPercent(item.taste_fit_score)
   const displayName = item.name ?? game?.name ?? `Game ${item.game_id}`
-  // CoverThumb is a portrait slot — see DiscoverCard.tsx's identical
-  // comment for why a curated box-art cover wins over IGDB's landscape
-  // "artwork" (frequently a secondary banner, not real key art).
   const steamAppid = item.steam_appid ?? game?.steam_appid ?? null
-  const artworkIsUsable = isUsableLandscapeArtwork(game?.igdb_artwork_width, game?.igdb_artwork_height)
-  // An ordered candidate list, not a single value — see DiscoverCard.tsx's
-  // identical comment: Steam's deterministic cover URL genuinely 404s for
-  // an unreleased game, so CoverThumb needs to fall through live on a real
-  // load failure, not just at compute time.
-  const coverSrcs = [
-    steamLibraryCoverUrl(steamAppid),
-    game?.igdb_cover_url,
-    artworkIsUsable ? game?.igdb_artwork_url : null,
-    item.header_image,
-    game?.header_image,
-  ]
+  const coverSrcs = coverThumbSrcs(steamAppid, game, item.header_image)
   const playtimeLabel = formatPlaytime(item.playtime_minutes)
   const lastPlayedLabel = formatDaysAgo(item.days_since_played)
   const ownedPlatforms = item.platforms ?? []

@@ -7,8 +7,61 @@ import { getFeedbackHistory, removeFeedback } from "@/lib/api"
 import type { RecommendationFeedback } from "@/types"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { coverThumbSrcs } from "@/lib/utils"
+import { useCoverImageCascade } from "@/lib/hooks/useCoverImageCascade"
 import { toast } from "sonner"
 
+
+/**
+ * One feedback card's cover — a reserved aspect-3/4 box (matches Catalog/
+ * Library's GameCard, and every other card's portrait slot post-refactor)
+ * with a placeholder shown when there's no image, so the like/dislike
+ * badge (rendered inside this same box, not the outer card) never has
+ * nothing to sit on top of. A real, confirmed-live bug before this: the
+ * badge was positioned relative to the *card*, and the image only
+ * rendered conditionally on header_image existing — for any feedback row
+ * whose game lacked one, the badge landed directly on the title text
+ * instead ("🔵👍rizon Zero Dawn"). Also switches from raw header_image to
+ * the same portrait-cover-first priority chain every other card in the
+ * app uses (Steam's cover → igdb_cover_url → a usable igdb_artwork_url →
+ * header_image) — this was the one remaining card still reading
+ * header_image alone.
+ */
+function FeedbackCardCover({ fb }: { fb: RecommendationFeedback }) {
+  const { src, onError } = useCoverImageCascade(coverThumbSrcs(fb.game?.steam_appid, fb.game))
+
+  return (
+    <div className="relative aspect-3/4 w-full overflow-hidden bg-bg-elevated">
+      {src ? (
+        <Image
+          key={src}
+          src={src}
+          alt={fb.game?.name || `Game ${fb.game_id}`}
+          fill
+          sizes="(max-width: 768px) 50vw, (max-width: 1280px) 25vw, 20vw"
+          className="object-cover"
+          unoptimized
+          onError={onError}
+        />
+      ) : (
+        <div className="absolute inset-0 flex items-center justify-center text-2xl">🎮</div>
+      )}
+
+      {/* Feedback type badge — inside the image box, never over the text below it. */}
+      <div
+        className={`absolute top-1 left-1 z-10 p-1 rounded ${fb.feedback_type === "like" ? "bg-purple-500/90" : "bg-danger-500/90"}`}
+        role="img"
+        aria-label={fb.feedback_type === "like" ? "Liked" : "Disliked"}
+      >
+        {fb.feedback_type === "like" ? (
+          <ThumbsUp className="w-3 h-3 text-white" aria-hidden="true" />
+        ) : (
+          <ThumbsDown className="w-3 h-3 text-white" aria-hidden="true" />
+        )}
+      </div>
+    </div>
+  )
+}
 
 export default function FeedbackHistoryTab() {
   const [allFeedbacks, setAllFeedbacks] = useState<RecommendationFeedback[]>([])
@@ -149,25 +202,7 @@ export default function FeedbackHistoryTab() {
               <X className="w-3 h-3 text-text-secondary hover:text-text-primary" />
             </button>
 
-            {/* Feedback type badge */}
-            <div className={`absolute top-1 left-1 z-10 p-1 rounded ${fb.feedback_type === "like" ? "bg-purple-500/90" : "bg-danger-500/90"}`}>
-              {fb.feedback_type === "like" ? (
-                <ThumbsUp className="w-3 h-3 text-white" />
-              ) : (
-                <ThumbsDown className="w-3 h-3 text-white" />
-              )}
-            </div>
-
-            {fb.game?.header_image && (
-              <Image
-                src={fb.game.header_image}
-                alt={fb.game.name || ""}
-                width={460}
-                height={215}
-                className="w-full aspect-460/215 object-cover"
-                unoptimized
-              />
-            )}
+            <FeedbackCardCover fb={fb} />
 
             <div className="p-2">
               <h3 className="font-medium text-sm text-text-primary truncate mb-1">
