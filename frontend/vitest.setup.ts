@@ -28,11 +28,13 @@ vi.mock("next/image", () => ({
     src,
     alt,
     className,
+    onError,
   }: {
     src: string
     alt: string
     className?: string
-  }) => React.createElement("img", { src, alt, className }),
+    onError?: React.ReactEventHandler<HTMLImageElement>
+  }) => React.createElement("img", { src, alt, className, onError }),
 }))
 
 // Mock next/navigation

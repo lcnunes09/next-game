@@ -72,8 +72,17 @@ function RecommendationCardImpl({ rec, index = 0, initialFeedback, onFeedbackCha
   // comment for why a curated box-art cover wins over IGDB's landscape
   // "artwork" (frequently a secondary banner, not real key art).
   const artworkIsUsable = isUsableLandscapeArtwork(game?.igdb_artwork_width, game?.igdb_artwork_height)
-  const landscapeFallback = (artworkIsUsable && game?.igdb_artwork_url) || rec.header_image || game?.header_image || null
-  const coverImage = steamLibraryCoverUrl(steamAppid) || game?.igdb_cover_url || landscapeFallback
+  // An ordered candidate list, not a single value — see DiscoverCard.tsx's
+  // identical comment: Steam's deterministic cover URL genuinely 404s for
+  // an unreleased game, so CoverThumb needs to fall through live on a real
+  // load failure, not just at compute time.
+  const coverSrcs = [
+    steamLibraryCoverUrl(steamAppid),
+    game?.igdb_cover_url,
+    artworkIsUsable ? game?.igdb_artwork_url : null,
+    rec.header_image,
+    game?.header_image,
+  ]
   const ownedPlatforms = rec.platforms ?? []
   const subscriptionBadges = dedupedSubscriptionBadges(rec.subscription_sources)
 
@@ -126,7 +135,7 @@ function RecommendationCardImpl({ rec, index = 0, initialFeedback, onFeedbackCha
     >
       <div className="flex gap-4 p-4">
         <CoverThumb
-          src={coverImage}
+          srcs={coverSrcs}
           alt={rec.name ?? "Game"}
           priority={imagePriority}
           rank={index < PRIORITY_IMAGE_COUNT ? index + 1 : undefined}

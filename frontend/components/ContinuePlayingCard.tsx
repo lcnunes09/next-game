@@ -57,8 +57,17 @@ function ContinuePlayingCardImpl({ item, index = 0, onFinished }: ContinuePlayin
   // "artwork" (frequently a secondary banner, not real key art).
   const steamAppid = item.steam_appid ?? game?.steam_appid ?? null
   const artworkIsUsable = isUsableLandscapeArtwork(game?.igdb_artwork_width, game?.igdb_artwork_height)
-  const landscapeFallback = (artworkIsUsable && game?.igdb_artwork_url) || item.header_image || game?.header_image || null
-  const headerImage = steamLibraryCoverUrl(steamAppid) || game?.igdb_cover_url || landscapeFallback
+  // An ordered candidate list, not a single value — see DiscoverCard.tsx's
+  // identical comment: Steam's deterministic cover URL genuinely 404s for
+  // an unreleased game, so CoverThumb needs to fall through live on a real
+  // load failure, not just at compute time.
+  const coverSrcs = [
+    steamLibraryCoverUrl(steamAppid),
+    game?.igdb_cover_url,
+    artworkIsUsable ? game?.igdb_artwork_url : null,
+    item.header_image,
+    game?.header_image,
+  ]
   const playtimeLabel = formatPlaytime(item.playtime_minutes)
   const lastPlayedLabel = formatDaysAgo(item.days_since_played)
   const ownedPlatforms = item.platforms ?? []
@@ -104,7 +113,7 @@ function ContinuePlayingCardImpl({ item, index = 0, onFinished }: ContinuePlayin
       )}
     >
       <div className="flex gap-4 p-4">
-        <CoverThumb src={headerImage} alt={displayName} priority={index < 6} />
+        <CoverThumb srcs={coverSrcs} alt={displayName} priority={index < 6} />
 
         {/* Info */}
         <div className="flex flex-1 flex-col gap-2 min-w-0">

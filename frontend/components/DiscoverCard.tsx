@@ -89,8 +89,17 @@ function DiscoverCardImpl({
   // ratio skips it entirely.
   const steamAppid = item.steam_appid ?? game?.steam_appid ?? null
   const artworkIsUsable = isUsableLandscapeArtwork(game?.igdb_artwork_width, game?.igdb_artwork_height)
-  const landscapeFallback = (artworkIsUsable && game?.igdb_artwork_url) || item.header_image || game?.header_image || null
-  const headerImage = steamLibraryCoverUrl(steamAppid) || game?.igdb_cover_url || landscapeFallback
+  // An ordered candidate list, not a single value — Steam's deterministic
+  // cover URL genuinely 404s for an unreleased game (confirmed live: the
+  // asset isn't generated until closer to release), so CoverThumb needs to
+  // fall through live on a real load failure, not just at compute time.
+  const coverSrcs = [
+    steamLibraryCoverUrl(steamAppid),
+    game?.igdb_cover_url,
+    artworkIsUsable ? game?.igdb_artwork_url : null,
+    item.header_image,
+    game?.header_image,
+  ]
   const igdbId = game?.igdb_id ?? null
   const igdbRating = displayIgdbRating(game)
   const subscriptionBadges = dedupedSubscriptionBadges(item.subscription_sources)
@@ -196,7 +205,7 @@ function DiscoverCardImpl({
     >
       <div className="flex gap-4 p-4">
         <CoverThumb
-          src={headerImage}
+          srcs={coverSrcs}
           alt={displayName}
           priority={index !== undefined && index < 6}
         />
