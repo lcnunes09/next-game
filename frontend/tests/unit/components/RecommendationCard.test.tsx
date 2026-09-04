@@ -292,13 +292,13 @@ describe("RecommendationCard", () => {
     expect(screen.queryByText("Basic")).not.toBeInTheDocument()
   })
 
-  it("shows placeholder cover when no header images", () => {
+  it("shows placeholder cover when no image source is available at all", () => {
     const g = makeRec().game!
     render(
       <RecommendationCard
         rec={makeRec({
-          header_image: null,
-          game: { ...g, header_image: null },
+          steam_appid: null, header_image: null,
+          game: { ...g, steam_appid: null, header_image: null, igdb_cover_url: null, igdb_artwork_url: null },
         })}
       />
     )

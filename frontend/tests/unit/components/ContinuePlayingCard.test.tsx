@@ -79,10 +79,13 @@ describe("ContinuePlayingCard", () => {
     expect(screen.getByText("PS Plus")).toBeInTheDocument()
   })
 
-  it("falls back to the placeholder icon when there's no header image", () => {
+  it("falls back to the placeholder icon when there's no image source at all", () => {
     render(
       <ContinuePlayingCard
-        item={makeContinuePlayingItem({ header_image: null, game: makeGame({ header_image: null }) })}
+        item={makeContinuePlayingItem({
+          steam_appid: null, header_image: null,
+          game: makeGame({ steam_appid: null, header_image: null, igdb_cover_url: null, igdb_artwork_url: null }),
+        })}
       />
     )
     expect(screen.getByText("🎮")).toBeInTheDocument()
