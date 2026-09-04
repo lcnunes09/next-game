@@ -22,10 +22,10 @@ function makeTasteProfile(overrides: Partial<TasteProfileRead> = {}): TasteProfi
   return {
     play_history: {
       top_genres: [
-        { name: "RPG", weight: 0.8 },
-        { name: "Strategy", weight: 0.4 },
+        { name: "RPG", example_games: ["Elden Ring", "Disco Elysium"] },
+        { name: "Strategy", example_games: ["Into the Breach"] },
       ],
-      top_themes: [{ name: "Fantasy", weight: 0.6 }],
+      top_themes: [{ name: "Fantasy", example_games: ["Elden Ring"] }],
       games_considered: 12,
       note: "Based on 12 game(s) you've played, weighted by playtime, rating, and status.",
     },
@@ -91,13 +91,24 @@ describe("LearnedPreferencesTab", () => {
   })
 
   describe("play history section", () => {
-    it("renders genre and theme bars from real weights", async () => {
+    it("renders ranked genres and themes with the real games behind each one", async () => {
       render(<LearnedPreferencesTab />)
       await waitFor(() => {
         expect(screen.getByText("RPG")).toBeInTheDocument()
       })
+      expect(screen.getByText("Elden Ring, Disco Elysium")).toBeInTheDocument()
       expect(screen.getByText("Strategy")).toBeInTheDocument()
+      expect(screen.getByText("Into the Breach")).toBeInTheDocument()
       expect(screen.getByText("Fantasy")).toBeInTheDocument()
+    })
+
+    it("never shows a bare number or percentage as the reason for a ranking", async () => {
+      render(<LearnedPreferencesTab />)
+      await waitFor(() => {
+        expect(screen.getByText("RPG")).toBeInTheDocument()
+      })
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument()
+      expect(screen.queryByText(/%/)).not.toBeInTheDocument()
     })
 
     it("shows a call-to-action note when no games have been played", async () => {
@@ -110,10 +121,11 @@ describe("LearnedPreferencesTab", () => {
       })
     })
 
-    it("carries the full name via title so a long genre/theme name is never lost to truncation", async () => {
+    it("carries the full example-games list via title so it's never lost to truncation", async () => {
+      const examples = ["A Very Long Game Title Indeed", "Another Fairly Long One Too", "Third Game Also Long"]
       mockGetTasteProfile.mockResolvedValue(makeTasteProfile({
         play_history: {
-          top_genres: [{ name: "Hack and slash/Beat 'em up", weight: 0.8 }],
+          top_genres: [{ name: "Hack and slash/Beat 'em up", example_games: examples }],
           top_themes: [],
           games_considered: 3,
           note: "Based on 3 game(s) you've played, weighted by playtime, rating, and status.",
@@ -121,8 +133,9 @@ describe("LearnedPreferencesTab", () => {
       }))
       render(<LearnedPreferencesTab />)
       await waitFor(() => {
-        expect(screen.getByText("Hack and slash/Beat 'em up")).toHaveAttribute("title", "Hack and slash/Beat 'em up")
+        expect(screen.getByText("Hack and slash/Beat 'em up")).toBeInTheDocument()
       })
+      expect(screen.getByText(examples.join(", "))).toHaveAttribute("title", examples.join(", "))
     })
   })
 

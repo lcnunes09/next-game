@@ -23,11 +23,11 @@ from typing import Optional
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
-from models import User, UserGame, UserReview, UserProfile, RecommendationFeedback
+from models import User, UserGame, UserReview, UserProfile, RecommendationFeedback, Game
 from recommender.hybrid import build_user_profile_dict
 from schemas import (
     FeedbackStatsRead,
-    TasteProfileGenreWeight,
+    TasteProfileGenreExamples,
     TasteProfilePlayHistory,
     RatingsSummaryRead,
     RatedReviewedGameEntry,
@@ -128,20 +128,45 @@ def compute_feedback_stats(user: User, db: Session) -> FeedbackStatsRead:
     )
 
 
+#: How many real games to name behind each genre/theme — enough to show a
+#: real pattern, not so many the card turns back into a wall of text.
+_EXAMPLE_GAMES_PER_ENTRY = 3
+
+
+def _example_games_for(name: str, played_games_by_weight: list[tuple[float, Game]], attr: str, limit: int = _EXAMPLE_GAMES_PER_ENTRY) -> list[str]:
+    """The real played games behind one genre/theme, highest-taste-weight
+    first — grounds an abstract ranking in games the user actually
+    recognizes instead of a bare number. A wishlist-only genre/theme (no
+    real Game object in played_games_by_weight — see
+    build_user_profile_dict's own docstring note) correctly returns []."""
+    matches = sorted(
+        ((weight, game) for weight, game in played_games_by_weight if name in (getattr(game, attr) or [])),
+        key=lambda pair: pair[0],
+        reverse=True,
+    )
+    return [game.name for _, game in matches[:limit]]
+
+
 def _build_play_history(profile_dict: dict) -> TasteProfilePlayHistory:
     genre_prefs: dict[str, float] = profile_dict.get("genre_prefs") or {}
     theme_prefs: dict[str, float] = profile_dict.get("theme_prefs") or {}
     games_considered: int = profile_dict.get("total_played_games") or 0
+    played_games_by_weight: list[tuple[float, Game]] = profile_dict.get("played_games_by_weight") or []
 
+    ranked_genre_names = [name for name, weight in sorted(genre_prefs.items(), key=lambda kv: kv[1], reverse=True) if weight > 0]
+    ranked_theme_names = [name for name, weight in sorted(theme_prefs.items(), key=lambda kv: kv[1], reverse=True) if weight > 0]
+
+    # A wishlist-only entry has no real played game behind it — dropped
+    # rather than shown as an example-less card (see Context/Decisions).
     top_genres = [
-        TasteProfileGenreWeight(name=name, weight=weight)
-        for name, weight in sorted(genre_prefs.items(), key=lambda kv: kv[1], reverse=True)[:_TOP_N]
-        if weight > 0
+        TasteProfileGenreExamples(name=name, example_games=examples)
+        for name in ranked_genre_names[:_TOP_N]
+        if (examples := _example_games_for(name, played_games_by_weight, "genres"))
     ]
     top_themes = [
-        TasteProfileGenreWeight(name=name, weight=weight)
-        for name, weight in sorted(theme_prefs.items(), key=lambda kv: kv[1], reverse=True)[:_TOP_N]
-        if weight > 0
+        TasteProfileGenreExamples(name=name, example_games=examples)
+        for name in ranked_theme_names[:_TOP_N]
+        if (examples := _example_games_for(name, played_games_by_weight, "themes"))
     ]
 
     note = (

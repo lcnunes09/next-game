@@ -222,16 +222,16 @@ export interface FeedbackStats {
   total_dislikes: number
 }
 
-/** One genre/theme and its relative weight (0-1) in the playtime/rating/status-derived taste profile — render as a bar relative to the top entry, not an absolute percentage. */
-export interface TasteProfileGenreWeight {
+/** One genre/theme, ranked by its weight in the playtime/rating/status-derived taste profile (the weight itself never reaches the client, only the resulting order), with the real played games that earned it that rank. */
+export interface TasteProfileGenreExamples {
   name: string
-  weight: number
+  example_games: string[]
 }
 
 /** The real taste signal the ranker scores against — deliberately NOT the same computation as Stats' Top Genres (an unweighted library-wide incidence count). */
 export interface TasteProfilePlayHistory {
-  top_genres: TasteProfileGenreWeight[]
-  top_themes: TasteProfileGenreWeight[]
+  top_genres: TasteProfileGenreExamples[]
+  top_themes: TasteProfileGenreExamples[]
   games_considered: number
   note: string
 }

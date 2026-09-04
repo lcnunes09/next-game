@@ -383,6 +383,14 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
         "themes_played": themes_played,
         "total_played_games": len(played_games),
         "total_playtime": total_playtime,
+        # (taste_weight, Game) per played game — already built above for the
+        # taste-embedding text; also lets a display layer trace a top genre/
+        # theme back to the real games behind it (services/taste_profile.py).
+        # Wishlist entries have no Game object here (see
+        # _wishlist_pseudo_games), so a wishlist-only genre/theme has no
+        # entries in this list even though it contributes to genre_prefs/
+        # theme_prefs above.
+        "played_games_by_weight": played_games_by_weight,
         **_feedback_signals(user, db),
     }
 

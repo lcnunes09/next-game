@@ -535,12 +535,15 @@ class RecommendationQualityStats(BaseModel):
     explanations: ExplanationQualityStats
 
 
-class TasteProfileGenreWeight(BaseModel):
-    """One genre/theme and its relative weight (0-1) in the user's
-    playtime/rating/status-derived taste profile — render as a bar
-    relative to the top entry, not as an absolute percentage."""
+class TasteProfileGenreExamples(BaseModel):
+    """One genre/theme, ranked by its weight in the user's
+    playtime/rating/status-derived taste profile (genre_prefs/theme_prefs
+    — the weight itself never reaches the client, only the resulting
+    order), with the 2-3 real played games that actually earned it that
+    rank. A bare number here was confirmed to communicate nothing on its
+    own — naming the games behind it does."""
     name: str
-    weight: float
+    example_games: list[str]
 
 
 class TasteProfilePlayHistory(BaseModel):
@@ -549,8 +552,8 @@ class TasteProfilePlayHistory(BaseModel):
     playtime, rating, status, and achievements. Deliberately NOT the
     same computation as Stats page's Top Genres (a flat, unweighted
     incidence count across the whole owned library)."""
-    top_genres: list[TasteProfileGenreWeight]
-    top_themes: list[TasteProfileGenreWeight]
+    top_genres: list[TasteProfileGenreExamples]
+    top_themes: list[TasteProfileGenreExamples]
     games_considered: int
     note: str
 
