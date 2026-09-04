@@ -22,7 +22,7 @@ import {
 import { Progress } from "@/components/ui/progress"
 import { Button } from "@/components/ui/button"
 import { getDiscoverExplanation, giveFeedback, addToWishlist, removeFromWishlist, setWishlistPlatform } from "@/lib/api"
-import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating, formatDaysAgo, daysSince, isFutureDate, formatDaysUntil, daysUntil, isUsableLandscapeArtwork } from "@/lib/utils"
+import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating, formatDaysAgo, daysSince, isFutureDate, formatDaysUntil, daysUntil, isUsableLandscapeArtwork, steamLibraryCoverUrl } from "@/lib/utils"
 import { ADDABLE_PLATFORM_CONFIG } from "@/lib/platforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import type { DiscoverItem as DiscoverItemType } from "@/types"
@@ -76,19 +76,21 @@ function DiscoverCardImpl({
   const game = item.game
   const matchPct = scoreToPercent(item.score)
   const displayName = item.name ?? game?.name ?? `Game ${item.game_id}`
-  // Prefer IGDB's widescreen artwork over header_image for this card's
-  // landscape (h-24 w-40) cover slot. header_image is a real banner only
-  // for a Steam-matched game — for a catalog-only game (the common case for
-  // a brand-new, not-yet-Steam-matched release) it's IGDB's own *portrait*
-  // box art, which object-cover crops/squishes badly into a landscape box.
-  // igdb_artwork_url exists specifically for this (see its own doc comment
-  // on the Game model) but was previously only wired into the detail modal.
-  // A known-bad aspect ratio (real user reports of cut/cropped images)
-  // skips straight past it to the same fallback chain a legacy row (no
-  // igdb_artwork_url at all) already uses.
-  const artworkIsUsable = isUsableLandscapeArtwork(game?.igdb_artwork_width, game?.igdb_artwork_height)
-  const headerImage = (artworkIsUsable && game?.igdb_artwork_url) || item.header_image || game?.header_image || null
+  // CoverThumb is a portrait slot (matches Catalog/Library's GameCard) —
+  // a real, curated box-art cover reads as the correct, complete image far
+  // more often than IGDB's landscape "artwork" does, which is frequently a
+  // secondary promotional banner rather than the game's actual key art
+  // (confirmed live: a real user report showed a technically-correct crop
+  // of a wide banner that nonetheless lost the title logo and full
+  // character composition a portrait cover kept intact). Steam's own
+  // portrait cover wins when available, then IGDB's; the landscape
+  // artwork is only a last-resort fallback (still better than the
+  // placeholder), gated the same way it always was — a known-bad aspect
+  // ratio skips it entirely.
   const steamAppid = item.steam_appid ?? game?.steam_appid ?? null
+  const artworkIsUsable = isUsableLandscapeArtwork(game?.igdb_artwork_width, game?.igdb_artwork_height)
+  const landscapeFallback = (artworkIsUsable && game?.igdb_artwork_url) || item.header_image || game?.header_image || null
+  const headerImage = steamLibraryCoverUrl(steamAppid) || game?.igdb_cover_url || landscapeFallback
   const igdbId = game?.igdb_id ?? null
   const igdbRating = displayIgdbRating(game)
   const subscriptionBadges = dedupedSubscriptionBadges(item.subscription_sources)

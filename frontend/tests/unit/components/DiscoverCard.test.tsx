@@ -179,54 +179,77 @@ describe("DiscoverCard", () => {
       render(<DiscoverCard item={mockItem} />)
       const image = screen.getByRole("img", { name: "Elden Ring" })
       expect(image).toBeInTheDocument()
-      expect(image).toHaveAttribute("src", mockItem.header_image)
     })
 
-    it("renders fallback icon when no image provided", () => {
-      const itemNoImage = { ...mockItem, header_image: null, game: { ...mockItem.game!, header_image: null } }
+    it("renders fallback icon when no image source is available at all", () => {
+      const itemNoImage = {
+        ...mockItem, steam_appid: null, header_image: null,
+        game: { ...mockItem.game!, steam_appid: null, header_image: null, igdb_cover_url: null, igdb_artwork_url: null },
+      }
       render(<DiscoverCard item={itemNoImage} />)
       expect(screen.getByText("🎮")).toBeInTheDocument()
     })
 
-    it("prefers igdb_artwork_url (landscape) over header_image (often a portrait cover) for the card thumbnail", () => {
-      const artworkUrl = "https://images.igdb.com/igdb/image/upload/t_1080p/wide-art.jpg"
+    it("prefers Steam's portrait cover over everything else when a steam_appid is present", () => {
+      // The card's cover slot is portrait (matches Catalog/Library) —
+      // Steam's own portrait cover is the most reliably curated box-art
+      // source, confirmed live to read as more "correct" than IGDB's
+      // landscape "artwork" (often a secondary banner, not real key art).
       const withArtwork = {
         ...mockItem,
-        game: { ...mockItem.game!, igdb_artwork_url: artworkUrl },
+        game: { ...mockItem.game!, igdb_cover_url: "https://images.igdb.com/igdb/image/upload/t_cover_big/cover.jpg", igdb_artwork_url: "https://images.igdb.com/igdb/image/upload/t_1080p/wide-art.jpg" },
       }
       render(<DiscoverCard item={withArtwork} />)
       const image = screen.getByRole("img", { name: "Elden Ring" })
+      expect(image).toHaveAttribute("src", "https://cdn.cloudflare.steamstatic.com/steam/apps/1245620/library_600x900.jpg")
+    })
+
+    it("prefers igdb_cover_url over landscape artwork when there is no steam_appid", () => {
+      const coverUrl = "https://images.igdb.com/igdb/image/upload/t_cover_big/cover.jpg"
+      const withCover = {
+        ...mockItemNoSteam,
+        game: { ...mockItemNoSteam.game!, igdb_cover_url: coverUrl, igdb_artwork_url: "https://images.igdb.com/igdb/image/upload/t_1080p/wide-art.jpg" },
+      }
+      render(<DiscoverCard item={withCover} />)
+      expect(screen.getByRole("img", { name: "Catalog-only Game" })).toHaveAttribute("src", coverUrl)
+    })
+
+    it("falls back to landscape artwork when there is no portrait cover of any kind", () => {
+      const artworkUrl = "https://images.igdb.com/igdb/image/upload/t_1080p/wide-art.jpg"
+      const withArtwork = {
+        ...mockItemNoSteam,
+        game: { ...mockItemNoSteam.game!, igdb_cover_url: null, igdb_artwork_url: artworkUrl },
+      }
+      render(<DiscoverCard item={withArtwork} />)
+      const image = screen.getByRole("img", { name: "Catalog-only Game" })
       expect(image).toHaveAttribute("src", artworkUrl)
     })
 
-    it("falls back to header_image when igdb_artwork_url is absent", () => {
-      render(<DiscoverCard item={mockItem} />)
-      const image = screen.getByRole("img", { name: "Elden Ring" })
-      expect(image).toHaveAttribute("src", mockItem.header_image)
-    })
-
-    it("still uses igdb_artwork_url when its known dimensions are a safe landscape aspect ratio", () => {
-      const artworkUrl = "https://images.igdb.com/igdb/image/upload/t_1080p/wide-art.jpg"
-      const withArtwork = {
-        ...mockItem,
-        game: { ...mockItem.game!, igdb_artwork_url: artworkUrl, igdb_artwork_width: 1920, igdb_artwork_height: 1080 },
+    it("falls back to header_image when no portrait cover or usable artwork exists", () => {
+      const withHeaderOnly = {
+        ...mockItemNoSteam,
+        header_image: "https://cdn.example.com/header.jpg",
+        game: { ...mockItemNoSteam.game!, igdb_cover_url: null, igdb_artwork_url: null },
       }
-      render(<DiscoverCard item={withArtwork} />)
-      expect(screen.getByRole("img", { name: "Elden Ring" })).toHaveAttribute("src", artworkUrl)
+      render(<DiscoverCard item={withHeaderOnly} />)
+      const image = screen.getByRole("img", { name: "Catalog-only Game" })
+      expect(image).toHaveAttribute("src", "https://cdn.example.com/header.jpg")
     })
 
-    it("skips igdb_artwork_url and falls back to header_image when its known dimensions are too close to square", () => {
+    it("skips landscape artwork with a bad aspect ratio, still preferring header_image over it", () => {
       // Regression test for real, confirmed-live user reports of "cut/
       // cropped" images — a mismatched-aspect pick force-cropped hard by
-      // this card's landscape (h-24 w-40, ~5:3) box.
+      // this card's box.
       const artworkUrl = "https://images.igdb.com/igdb/image/upload/t_1080p/near-square.jpg"
+      const headerImage = "https://cdn.example.com/header.jpg"
       const withBadArtwork = {
-        ...mockItem,
-        game: { ...mockItem.game!, igdb_artwork_url: artworkUrl, igdb_artwork_width: 1000, igdb_artwork_height: 900 },
+        ...mockItemNoSteam,
+        header_image: headerImage,
+        game: { ...mockItemNoSteam.game!, igdb_cover_url: null, igdb_artwork_url: artworkUrl, igdb_artwork_width: 1000, igdb_artwork_height: 900 },
       }
       render(<DiscoverCard item={withBadArtwork} />)
-      const image = screen.getByRole("img", { name: "Elden Ring" })
-      expect(image).toHaveAttribute("src", mockItem.header_image)
+      const image = screen.getByRole("img", { name: "Catalog-only Game" })
+      expect(image).toHaveAttribute("src", headerImage)
     })
 
     it("shows a relative release-date label for a new-releases-lane game", () => {

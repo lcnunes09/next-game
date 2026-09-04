@@ -5,7 +5,7 @@ import dynamic from "next/dynamic"
 import { motion } from "framer-motion"
 import { Sparkles, BookOpen, Map, Trophy, Star, ExternalLink, Target, Compass, Gem, HelpCircle } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
-import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating } from "@/lib/utils"
+import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating, isUsableLandscapeArtwork, steamLibraryCoverUrl } from "@/lib/utils"
 import type { Recommendation } from "@/types"
 import { getExplanation, giveFeedback } from "@/lib/api"
 import { toast } from "sonner"
@@ -68,6 +68,12 @@ function RecommendationCardImpl({ rec, index = 0, initialFeedback, onFeedbackCha
   const matchPct = scoreToPercent(rec.score)
   const imagePriority = index < PRIORITY_IMAGE_COUNT
   const steamAppid = rec.steam_appid ?? game?.steam_appid ?? null
+  // CoverThumb is a portrait slot — see DiscoverCard.tsx's identical
+  // comment for why a curated box-art cover wins over IGDB's landscape
+  // "artwork" (frequently a secondary banner, not real key art).
+  const artworkIsUsable = isUsableLandscapeArtwork(game?.igdb_artwork_width, game?.igdb_artwork_height)
+  const landscapeFallback = (artworkIsUsable && game?.igdb_artwork_url) || rec.header_image || game?.header_image || null
+  const coverImage = steamLibraryCoverUrl(steamAppid) || game?.igdb_cover_url || landscapeFallback
   const ownedPlatforms = rec.platforms ?? []
   const subscriptionBadges = dedupedSubscriptionBadges(rec.subscription_sources)
 
@@ -120,7 +126,7 @@ function RecommendationCardImpl({ rec, index = 0, initialFeedback, onFeedbackCha
     >
       <div className="flex gap-4 p-4">
         <CoverThumb
-          src={rec.header_image ?? game?.header_image}
+          src={coverImage}
           alt={rec.name ?? "Game"}
           priority={imagePriority}
           rank={index < PRIORITY_IMAGE_COUNT ? index + 1 : undefined}
