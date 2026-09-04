@@ -5,7 +5,7 @@ import dynamic from "next/dynamic"
 import { motion } from "framer-motion"
 import { Sparkles, BookOpen, Map, Trophy, Star, ExternalLink, Target, Compass, Gem, HelpCircle } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
-import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating, isUsableLandscapeArtwork, steamLibraryCoverUrl } from "@/lib/utils"
+import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating, coverThumbSrcs } from "@/lib/utils"
 import type { Recommendation } from "@/types"
 import { getExplanation, giveFeedback } from "@/lib/api"
 import { toast } from "sonner"
@@ -68,21 +68,7 @@ function RecommendationCardImpl({ rec, index = 0, initialFeedback, onFeedbackCha
   const matchPct = scoreToPercent(rec.score)
   const imagePriority = index < PRIORITY_IMAGE_COUNT
   const steamAppid = rec.steam_appid ?? game?.steam_appid ?? null
-  // CoverThumb is a portrait slot — see DiscoverCard.tsx's identical
-  // comment for why a curated box-art cover wins over IGDB's landscape
-  // "artwork" (frequently a secondary banner, not real key art).
-  const artworkIsUsable = isUsableLandscapeArtwork(game?.igdb_artwork_width, game?.igdb_artwork_height)
-  // An ordered candidate list, not a single value — see DiscoverCard.tsx's
-  // identical comment: Steam's deterministic cover URL genuinely 404s for
-  // an unreleased game, so CoverThumb needs to fall through live on a real
-  // load failure, not just at compute time.
-  const coverSrcs = [
-    steamLibraryCoverUrl(steamAppid),
-    game?.igdb_cover_url,
-    artworkIsUsable ? game?.igdb_artwork_url : null,
-    rec.header_image,
-    game?.header_image,
-  ]
+  const coverSrcs = coverThumbSrcs(steamAppid, game, rec.header_image)
   const ownedPlatforms = rec.platforms ?? []
   const subscriptionBadges = dedupedSubscriptionBadges(rec.subscription_sources)
 

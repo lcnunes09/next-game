@@ -22,7 +22,7 @@ import {
 import { Progress } from "@/components/ui/progress"
 import { Button } from "@/components/ui/button"
 import { getDiscoverExplanation, giveFeedback, addToWishlist, removeFromWishlist, setWishlistPlatform } from "@/lib/api"
-import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating, formatDaysAgo, daysSince, isFutureDate, formatDaysUntil, daysUntil, isUsableLandscapeArtwork, steamLibraryCoverUrl } from "@/lib/utils"
+import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating, formatDaysAgo, daysSince, isFutureDate, formatDaysUntil, daysUntil, coverThumbSrcs } from "@/lib/utils"
 import { ADDABLE_PLATFORM_CONFIG } from "@/lib/platforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import type { DiscoverItem as DiscoverItemType } from "@/types"
@@ -76,30 +76,8 @@ function DiscoverCardImpl({
   const game = item.game
   const matchPct = scoreToPercent(item.score)
   const displayName = item.name ?? game?.name ?? `Game ${item.game_id}`
-  // CoverThumb is a portrait slot (matches Catalog/Library's GameCard) —
-  // a real, curated box-art cover reads as the correct, complete image far
-  // more often than IGDB's landscape "artwork" does, which is frequently a
-  // secondary promotional banner rather than the game's actual key art
-  // (confirmed live: a real user report showed a technically-correct crop
-  // of a wide banner that nonetheless lost the title logo and full
-  // character composition a portrait cover kept intact). Steam's own
-  // portrait cover wins when available, then IGDB's; the landscape
-  // artwork is only a last-resort fallback (still better than the
-  // placeholder), gated the same way it always was — a known-bad aspect
-  // ratio skips it entirely.
   const steamAppid = item.steam_appid ?? game?.steam_appid ?? null
-  const artworkIsUsable = isUsableLandscapeArtwork(game?.igdb_artwork_width, game?.igdb_artwork_height)
-  // An ordered candidate list, not a single value — Steam's deterministic
-  // cover URL genuinely 404s for an unreleased game (confirmed live: the
-  // asset isn't generated until closer to release), so CoverThumb needs to
-  // fall through live on a real load failure, not just at compute time.
-  const coverSrcs = [
-    steamLibraryCoverUrl(steamAppid),
-    game?.igdb_cover_url,
-    artworkIsUsable ? game?.igdb_artwork_url : null,
-    item.header_image,
-    game?.header_image,
-  ]
+  const coverSrcs = coverThumbSrcs(steamAppid, game, item.header_image)
   const igdbId = game?.igdb_id ?? null
   const igdbRating = displayIgdbRating(game)
   const subscriptionBadges = dedupedSubscriptionBadges(item.subscription_sources)

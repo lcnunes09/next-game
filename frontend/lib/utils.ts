@@ -1,6 +1,6 @@
 import { type ClassValue, clsx } from "clsx"
 import { twMerge } from "tailwind-merge"
-import type { GameStatus } from "@/types"
+import type { GameStatus, Game } from "@/types"
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -87,6 +87,42 @@ export function isUsableLandscapeArtwork(
 ): boolean {
   if (!width || !height) return true
   return width / height >= MIN_USABLE_ARTWORK_ASPECT_RATIO
+}
+
+/**
+ * The ordered, best-first cover-image candidate list shared by every
+ * portrait cover slot in the app (CoverThumb's consumers — Discover,
+ * Recommendations, Continue Playing, Wishlist — and Feedback History).
+ * Previously hand-duplicated three times before Feedback History became
+ * a fourth consumer forced the extraction.
+ *
+ * A real, curated box-art cover reads as the correct, complete image far
+ * more often than IGDB's landscape "artwork" does, which is frequently a
+ * secondary promotional banner rather than the game's actual key art
+ * (confirmed live: a real user report showed a technically-correct crop
+ * of a wide banner that nonetheless lost the title logo and full
+ * character composition a portrait cover kept intact). Steam's own
+ * portrait cover wins when available, then IGDB's; the landscape artwork
+ * is only a last-resort fallback (still better than the placeholder),
+ * gated by isUsableLandscapeArtwork — a known-bad aspect ratio skips it
+ * entirely. Returns candidates only, doesn't filter nulls — CoverThumb
+ * does that itself, and cascades live through them on a real load
+ * failure (Steam's deterministic cover URL genuinely 404s for an
+ * unreleased game).
+ */
+export function coverThumbSrcs(
+  steamAppid: number | null | undefined,
+  game: Pick<Game, "igdb_cover_url" | "igdb_artwork_url" | "igdb_artwork_width" | "igdb_artwork_height" | "header_image"> | null | undefined,
+  itemHeaderImage?: string | null
+): (string | null | undefined)[] {
+  const artworkIsUsable = isUsableLandscapeArtwork(game?.igdb_artwork_width, game?.igdb_artwork_height)
+  return [
+    steamLibraryCoverUrl(steamAppid),
+    game?.igdb_cover_url,
+    artworkIsUsable ? game?.igdb_artwork_url : null,
+    itemHeaderImage,
+    game?.header_image,
+  ]
 }
 
 export function formatPlaytime(minutes: number): string {
