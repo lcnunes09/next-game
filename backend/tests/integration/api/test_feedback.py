@@ -290,3 +290,26 @@ async def test_get_feedback_stats_empty_before_sync(client: AsyncClient):
     data = response.json()
     assert data["total_likes"] == 0
     assert data["total_dislikes"] == 0
+
+
+@pytest.mark.asyncio
+async def test_get_taste_profile_full_shape(client: AsyncClient, db: Session):
+    """The new /taste-profile endpoint returns all four real signal
+    sections, not just the like/dislike slice /feedback/stats shows."""
+    user = make_user(db)
+    game = make_game(db, steam_appid=570, name="Dota 2", genres=["MOBA", "Strategy"])
+    await client.post(
+        f"/api/recommendations/feedback",
+        json={"game_id": game.id, "feedback_type": "like"}
+    )
+
+    response = await client.get(f"/api/recommendations/taste-profile")
+    assert response.status_code == 200
+    data = response.json()
+
+    assert set(data.keys()) == {"play_history", "ratings", "questionnaire", "feedback", "taste_description"}
+    assert data["feedback"]["total_likes"] == 1
+    assert data["play_history"]["games_considered"] == 0
+    assert data["ratings"]["rated_count"] == 0
+    assert data["questionnaire"]["completed"] is False
+    assert data["taste_description"] is None
