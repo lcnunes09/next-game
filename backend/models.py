@@ -2,8 +2,26 @@ from sqlalchemy import (
     Column, Integer, String, Float, Text, DateTime, Boolean,
     ForeignKey, UniqueConstraint, Index, ARRAY, LargeBinary, JSON, text
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, relationship
 from datetime import datetime, timezone
+
+
+def json_column():
+    """
+    Plain JSON on every dialect except Postgres, where it becomes JSONB —
+    a real, confirmed-live bug otherwise: plain Postgres `json` has no
+    equality operator, so any query doing `SELECT DISTINCT` over a row
+    that includes a plain-JSON column fails outright
+    (psycopg2.errors.UndefinedFunction). Confirmed live this silently
+    broke three separate hourly Celery tasks' tiered-priority queries
+    (games_needing_embeddings, games_needing_steam_features,
+    games_needing_reviews) — never caught by the test suite, which runs
+    entirely against SQLite, whose JSON compiler is unaffected either
+    way but can't render `postgresql.JSONB` directly (hence needing the
+    portable with_variant form here, not a bare JSONB import).
+    """
+    return JSON().with_variant(JSONB(), "postgresql")
 
 
 class Base(DeclarativeBase):
@@ -91,7 +109,7 @@ class Game(Base):
     # promote a real next option when the current pick turns out corrupted
     # or badly composed, instead of nulling out to header_image/placeholder
     # (a strictly worse fallback than trying another real candidate).
-    igdb_artwork_candidates = Column(JSON, nullable=True)
+    igdb_artwork_candidates = Column(json_column(), nullable=True)
     # When igdb_artwork_url was last pixel-checked for being a corrupted/
     # blank asset (services/image_validation.py) — null until the first
     # check. Confirmed live: IGDB's own artworks field can contain a
@@ -806,7 +824,7 @@ class UserGameSource(Base):
 
     # Anything genuinely specific to one platform belongs here, not in a new
     # column — that is what keeps this table platform-neutral.
-    platform_extra = Column(JSON, nullable=True)
+    platform_extra = Column(json_column(), nullable=True)
 
     synced_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
