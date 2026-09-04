@@ -58,13 +58,29 @@ class Game(Base):
     capsule_image = Column(String(500))
     description = Column(Text)
     # IGDB's widescreen artwork (~16:9) — Steam's own header_image is already
-    # a real banner, but Xbox/PlayStation titles land in header_image via
-    # their platform sync (a tile/icon, not a banner) or via IGDB's cover
-    # (portrait box art) — neither is banner-shaped. This is the one
-    # genuinely universal wide image across all three platforms, once a
-    # game is IGDB-matched. Never overwrites header_image; the modal hero
-    # prefers it when present and falls back otherwise.
+    # a real banner, but Xbox/PlayStation titles often have no landscape
+    # header_image of their own (a platform tile, not a banner). This is the
+    # one genuinely universal wide image across all three platforms, once a
+    # game is IGDB-matched. header_image is never populated from IGDB's
+    # cover (portrait box art) — see services/igdb_match.py — so this field
+    # is the only IGDB-sourced hero image candidate; the modal hero prefers
+    # it when present and falls back to header_image/placeholder otherwise.
     igdb_artwork_url = Column(String(500), nullable=True)
+    # The chosen candidate's real pixel dimensions, from IGDB's own
+    # artworks.width/height — persisted instead of discarded after
+    # selection (see services.igdb_match.select_artwork_candidates) so a
+    # low-resolution pick can be identified without re-fetching the image,
+    # and so the frontend can avoid force-cropping a shape it was never
+    # meant for.
+    igdb_artwork_width = Column(Integer, nullable=True)
+    igdb_artwork_height = Column(Integer, nullable=True)
+    # Runner-up landscape candidates that cleared the resolution floor but
+    # weren't the top pick — [{"url", "width", "height"}, ...], newest-
+    # ingest order. Lets the hourly validator (services/image_validation.py)
+    # promote a real next option when the current pick turns out corrupted
+    # or badly composed, instead of nulling out to header_image/placeholder
+    # (a strictly worse fallback than trying another real candidate).
+    igdb_artwork_candidates = Column(JSON, nullable=True)
     # When igdb_artwork_url was last pixel-checked for being a corrupted/
     # blank asset (services/image_validation.py) — null until the first
     # check. Confirmed live: IGDB's own artworks field can contain a

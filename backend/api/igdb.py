@@ -247,7 +247,7 @@ def parse_igdb_data(igdb_data: dict) -> dict:
         # a gap-filler) — see _apply_igdb_match below. Landscape artwork
         # comes from igdb_artwork_url, sourced from IGDB's separate
         # `artworks` field instead.
-        "igdb_artwork_url": igdb_match.artwork_image_url(igdb_data.get("artworks")),
+        **igdb_match.artwork_fields(igdb_data.get("artworks")),
         "genres": genres,
         "themes": themes,
         "game_modes": game_modes,

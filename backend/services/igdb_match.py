@@ -337,9 +337,29 @@ def cover_image_url(cover, cover_map: Optional[dict] = None) -> Optional[str]:
     return None
 
 
-def artwork_image_url(artworks) -> Optional[str]:
+#: Below this, an artwork candidate is dropped entirely rather than just
+#: deprioritized — confirmed live as a real bug: "first landscape entry
+#: wins" (the old rule) could pick a genuinely low-resolution asset, which
+#: then gets stretched by the browser past its native pixels to fill a
+#: card, rendering visibly blurry ("looks like the right image, but when
+#: it's smaller it's completely blurried" — a real user report). 1280
+#: gives comfortable headroom above every render site found in this
+#: codebase (a 160px CSS-wide card thumbnail under 3x device-pixel-ratio
+#: still only needs ~480 real pixels; the game detail modal's ~672px-wide
+#: hero needs the most, at ~1 device-pixel-ratio in the common case).
+IGDB_ARTWORK_MIN_WIDTH = 1280
+
+#: How many landscape, floor-clearing candidates to keep beyond the top
+#: pick — a real fallback pool for services/image_validation.py's hourly
+#: validator to promote from when the current pick turns out corrupted or
+#: badly composed, instead of nulling out to a worse fallback.
+ARTWORK_CANDIDATE_POOL_SIZE = 3
+
+
+def select_artwork_candidates(artworks) -> list[dict]:
     """
-    A game's widescreen artwork (~16:9), from IGDB's `artworks` field.
+    A game's widescreen artwork candidates (~16:9), from IGDB's `artworks`
+    field, ranked best-first.
 
     Unlike `cover` (portrait box art) or a platform's own header_image
     (a real banner for Steam, but a tile/icon for Xbox/PlayStation), this is
@@ -349,27 +369,62 @@ def artwork_image_url(artworks) -> Optional[str]:
     thumbnails.
 
     IGDB orders `artworks` with its own featured piece first, but that
-    ordering is a curation choice, not a shape guarantee — confirmed live,
-    "Assassin's Creed Odyssey"'s own first artwork entry is an 835x1080
-    *portrait* key-art poster, which a fixed-landscape thumbnail slot then
-    crops into an unrecognizable close-up. Picks the first entry whose own
-    width/height (when the caller queried for them — see _GAME_DETAIL_FIELDS
-    and igdb_catalog.py's game-list queries) is actually landscape, instead
-    of blindly trusting position 0. Falls back to position 0 when no
-    width/height data was requested, or every entry is portrait — no worse
-    than before, just no longer silently missing a real landscape option
-    that was sitting right there in the same array.
+    ordering is a curation choice, not a shape or quality guarantee —
+    confirmed live, "Assassin's Creed Odyssey"'s own first artwork entry is
+    an 835x1080 *portrait* key-art poster, which a fixed-landscape
+    thumbnail slot would crop into an unrecognizable close-up, and real
+    artwork resolution varies widely game to game (confirmed live: 1635x1080,
+    1920x1080, and 1920x620 all seen on real catalog rows). So this:
+    1. Filters to landscape entries only (width > height) — a portrait
+       poster is never a usable candidate for a landscape slot.
+    2. Filters out anything below IGDB_ARTWORK_MIN_WIDTH — a candidate
+       that would render blurry is worse than no candidate at all; the
+       caller stores None rather than a known-bad pick.
+    3. Sorts the remainder by resolution (width*height) descending — a
+       real quality proxy, replacing "first entry wins." Also the best
+       available (non-guaranteed) signal against IGDB's `artworks` bucket
+       sometimes holding a plain screenshot rather than curated key art:
+       curated key art tends to be submitted at meaningfully higher
+       resolution than an incidental screenshot, though this is a
+       mitigation, not a guarantee — no reliable metadata distinguishes
+       the two.
+
+    Returns up to ARTWORK_CANDIDATE_POOL_SIZE entries, each
+    {"url", "width", "height"} with url already transformed to t_1080p.
+    Empty list when nothing clears the bar — a valid, expected result,
+    not an error.
     """
     if not artworks:
-        return None
+        return []
     entries = artworks if isinstance(artworks, list) else [artworks]
-    dict_entries = [e for e in entries if isinstance(e, dict) and e.get("url")]
-    if not dict_entries:
-        return None
-    chosen = next(
-        (e for e in dict_entries if (e.get("width") or 0) > (e.get("height") or 0)),
-        dict_entries[0],
-    )
-    url = chosen["url"] if chosen["url"].startswith("http") else f"https:{chosen['url']}"
-    # Replace t_thumb with t_1080p for a real widescreen banner (1920x1080 vs 90x128).
-    return url.replace("/t_thumb/", "/t_1080p/")
+    candidates = []
+    for e in entries:
+        if not isinstance(e, dict) or not e.get("url"):
+            continue
+        width, height = e.get("width") or 0, e.get("height") or 0
+        if width <= height or width < IGDB_ARTWORK_MIN_WIDTH:
+            continue
+        url = e["url"] if e["url"].startswith("http") else f"https:{e['url']}"
+        # Replace t_thumb with t_1080p for a real widescreen banner (1920x1080 vs 90x128).
+        candidates.append({"url": url.replace("/t_thumb/", "/t_1080p/"), "width": width, "height": height})
+    candidates.sort(key=lambda c: c["width"] * c["height"], reverse=True)
+    return candidates[:ARTWORK_CANDIDATE_POOL_SIZE]
+
+
+def artwork_fields(artworks) -> dict:
+    """
+    select_artwork_candidates(...), unpacked into the shape both ingest
+    paths (api/igdb.py's parse_igdb_data, igdb_catalog.py's
+    _parse_catalog_game) write onto a Game row — shared so the two paths
+    can't drift on how the candidate list maps onto the four columns.
+    """
+    candidates = select_artwork_candidates(artworks)
+    if not candidates:
+        return {"igdb_artwork_url": None, "igdb_artwork_width": None, "igdb_artwork_height": None, "igdb_artwork_candidates": None}
+    top, rest = candidates[0], candidates[1:]
+    return {
+        "igdb_artwork_url": top["url"],
+        "igdb_artwork_width": top["width"],
+        "igdb_artwork_height": top["height"],
+        "igdb_artwork_candidates": rest or None,
+    }

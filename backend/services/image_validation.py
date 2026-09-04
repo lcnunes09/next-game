@@ -37,12 +37,32 @@ logger = logging.getLogger(__name__)
 #: compression noise on an otherwise-solid frame.
 BLANK_IMAGE_STDDEV_THRESHOLD = 3.0
 
-#: Tuned for IGDB's 1920x620 landscape artwork crop specifically — this
-#: function is only ever called against igdb_artwork_url, never a portrait
-#: cover, so a fixed grid for that one aspect ratio is fine.
-DEAD_SPACE_TILE_GRID = (8, 3)  # 24 cells
+#: A fixed (8, 3) grid was originally tuned for one assumed shape, IGDB's
+#: 1920x620 landscape crop. Confirmed live this was wrong: real
+#: igdb_artwork_url assets vary widely (1635x1080, 1920x1080, and 1920x620
+#: all seen on real catalog rows) — IGDB's t_1080p transform preserves the
+#: source's own aspect ratio, it doesn't normalize to one shape. A grid
+#: sized for 3.1:1 sliced into badly distorted tiles on a 1.5:1 or 1.78:1
+#: image. These targets reproduce the original (8, 3) grid exactly for a
+#: 1920x620 image (1920/240=8, 620/207≈3) while scaling sensibly for any
+#: other real aspect ratio — see _dead_space_grid_for below.
+DEAD_SPACE_TARGET_TILE_WIDTH = 240
+DEAD_SPACE_TARGET_TILE_HEIGHT = 207
+DEAD_SPACE_MIN_GRID = (3, 2)  # floor so a small/odd image still gets a meaningful grid
 DEAD_SPACE_TILE_STDDEV_THRESHOLD = 8.0
 DEAD_SPACE_RATIO_THRESHOLD = 0.55
+
+
+def _dead_space_grid_for(width: int, height: int) -> tuple[int, int]:
+    """Tile grid sized to the image's own dimensions, not a fixed assumed
+    shape — aims for roughly DEAD_SPACE_TARGET_TILE_WIDTH x
+    DEAD_SPACE_TARGET_TILE_HEIGHT tiles regardless of the source's aspect
+    ratio."""
+    min_w, min_h = DEAD_SPACE_MIN_GRID
+    grid_w = max(min_w, round(width / DEAD_SPACE_TARGET_TILE_WIDTH))
+    grid_h = max(min_h, round(height / DEAD_SPACE_TARGET_TILE_HEIGHT))
+    return grid_w, grid_h
+
 
 IMAGE_VALIDATION_TIMEOUT_SECONDS = 10.0
 
@@ -50,8 +70,8 @@ IMAGE_VALIDATION_TIMEOUT_SECONDS = 10.0
 def _is_mostly_dead_space(img: Image.Image) -> bool:
     """True when a large fraction of the frame is itself near-uniform,
     even though the image as a whole has real content somewhere in it."""
-    grid_w, grid_h = DEAD_SPACE_TILE_GRID
     w, h = img.size
+    grid_w, grid_h = _dead_space_grid_for(w, h)
     tile_w, tile_h = max(1, w // grid_w), max(1, h // grid_h)
 
     flat_tiles = 0

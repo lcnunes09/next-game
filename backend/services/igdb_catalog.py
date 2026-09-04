@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 
 from config import get_settings
 from models import Game
-from services.igdb_match import artwork_image_url
+from services.igdb_match import artwork_fields
 
 logger = logging.getLogger(__name__)
 
@@ -98,8 +98,6 @@ def _parse_catalog_game(igdb_game: dict) -> dict:
         first_release_date = datetime.fromtimestamp(release_ts, tz=timezone.utc)
         release_year = first_release_date.year
 
-    igdb_artwork_url = artwork_image_url(igdb_game.get("artworks"))
-
     # Extract age ratings (to filter adult content)
     age_ratings = []
     for rating in igdb_game.get("age_ratings") or []:
@@ -129,7 +127,7 @@ def _parse_catalog_game(igdb_game: dict) -> dict:
         # api/igdb.py's parse_igdb_data. header_image is filled only by a
         # genuinely landscape source (Steam sync), never by IGDB's portrait
         # cover art.
-        "igdb_artwork_url": igdb_artwork_url,
+        **artwork_fields(igdb_game.get("artworks")),
         "category": igdb_game.get("category"),
         "age_ratings": age_ratings if age_ratings else None,
         "igdb_version_parent": igdb_game.get("version_parent"),
@@ -173,6 +171,9 @@ def _upsert_catalog_game(db: Session, parsed: dict) -> Game:
         name=parsed["name"],
         description=parsed.get("description"),
         igdb_artwork_url=parsed.get("igdb_artwork_url"),
+        igdb_artwork_width=parsed.get("igdb_artwork_width"),
+        igdb_artwork_height=parsed.get("igdb_artwork_height"),
+        igdb_artwork_candidates=parsed.get("igdb_artwork_candidates"),
         genres=parsed.get("genres") or [],
         themes=parsed.get("themes") or [],
         game_modes=parsed.get("game_modes") or [],
@@ -357,18 +358,9 @@ async def ingest_upcoming_releases(db: Session, now: Optional[datetime] = None, 
         if not batch:
             break
 
-        cover_ids = []
-        for g in batch:
-            c = g.get("cover")
-            if isinstance(c, int):
-                cover_ids.append(c)
-            elif isinstance(c, dict) and c.get("id") is not None:
-                cover_ids.append(c["id"])
-        cover_map = await _fetch_cover_image_ids(cover_ids) if cover_ids else {}
-
         for igdb_game in batch:
             try:
-                parsed = _parse_catalog_game(igdb_game, cover_map)
+                parsed = _parse_catalog_game(igdb_game)
                 if not parsed.get("igdb_id"):
                     continue
                 _upsert_catalog_game(db, parsed)

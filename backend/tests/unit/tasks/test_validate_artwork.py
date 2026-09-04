@@ -33,10 +33,11 @@ def validator(monkeypatch):
 
 
 class TestValidatePendingArtwork:
-    async def test_nulls_out_a_blank_image(self, db, validator):
+    async def test_nulls_out_a_blank_image_with_no_candidates_to_fall_back_to(self, db, validator):
         game = make_game(
             db, steam_appid=1, name="Chaos Warrior",
             igdb_artwork_url="https://images.igdb.com/blank.jpg",
+            igdb_artwork_width=1920, igdb_artwork_height=1080,
         )
         validator({"https://images.igdb.com/blank.jpg"})
 
@@ -44,8 +45,10 @@ class TestValidatePendingArtwork:
 
         db.refresh(game)
         assert game.igdb_artwork_url is None
+        assert game.igdb_artwork_width is None
+        assert game.igdb_artwork_height is None
         assert game.igdb_artwork_validated_at is not None
-        assert stats == {"processed": 1, "blanked": 1}
+        assert stats == {"processed": 1, "blanked": 1, "promoted": 0}
 
     async def test_leaves_a_real_image_untouched(self, db, validator):
         game = make_game(
@@ -59,7 +62,66 @@ class TestValidatePendingArtwork:
         db.refresh(game)
         assert game.igdb_artwork_url == "https://images.igdb.com/real.jpg"
         assert game.igdb_artwork_validated_at is not None
-        assert stats == {"processed": 1, "blanked": 0}
+        assert stats == {"processed": 1, "blanked": 0, "promoted": 0}
+
+    async def test_promotes_a_fallback_candidate_when_the_primary_is_unusable(self, db, validator):
+        """The actual fix this rework exists for: a bad primary pick used
+        to fall straight to None (worse than trying a real, if second-
+        choice, landscape image)."""
+        game = make_game(
+            db, steam_appid=1, name="Has A Fallback",
+            igdb_artwork_url="https://images.igdb.com/bad.jpg",
+            igdb_artwork_width=1920, igdb_artwork_height=1080,
+            igdb_artwork_candidates=[{"url": "https://images.igdb.com/good.jpg", "width": 1600, "height": 900}],
+        )
+        validator({"https://images.igdb.com/bad.jpg"})  # only the primary is flagged
+
+        stats = await validate_pending_artwork(db)
+
+        db.refresh(game)
+        assert game.igdb_artwork_url == "https://images.igdb.com/good.jpg"
+        assert game.igdb_artwork_width == 1600
+        assert game.igdb_artwork_height == 900
+        assert game.igdb_artwork_candidates is None  # pool exhausted — promoted its only entry
+        assert game.igdb_artwork_validated_at is not None
+        assert stats == {"processed": 1, "blanked": 0, "promoted": 1}
+
+    async def test_tries_every_candidate_before_giving_up(self, db, validator):
+        game = make_game(
+            db, steam_appid=1, name="All Bad",
+            igdb_artwork_url="https://images.igdb.com/bad1.jpg",
+            igdb_artwork_width=1920, igdb_artwork_height=1080,
+            igdb_artwork_candidates=[
+                {"url": "https://images.igdb.com/bad2.jpg", "width": 1600, "height": 900},
+                {"url": "https://images.igdb.com/good3.jpg", "width": 1400, "height": 800},
+            ],
+        )
+        validator({"https://images.igdb.com/bad1.jpg", "https://images.igdb.com/bad2.jpg"})
+
+        stats = await validate_pending_artwork(db)
+
+        db.refresh(game)
+        assert game.igdb_artwork_url == "https://images.igdb.com/good3.jpg"
+        assert game.igdb_artwork_candidates is None
+        assert stats == {"processed": 1, "blanked": 0, "promoted": 1}
+
+    async def test_nulls_out_once_the_whole_candidate_pool_is_exhausted(self, db, validator):
+        game = make_game(
+            db, steam_appid=1, name="Every Candidate Bad",
+            igdb_artwork_url="https://images.igdb.com/bad1.jpg",
+            igdb_artwork_width=1920, igdb_artwork_height=1080,
+            igdb_artwork_candidates=[{"url": "https://images.igdb.com/bad2.jpg", "width": 1600, "height": 900}],
+        )
+        validator({"https://images.igdb.com/bad1.jpg", "https://images.igdb.com/bad2.jpg"})
+
+        stats = await validate_pending_artwork(db)
+
+        db.refresh(game)
+        assert game.igdb_artwork_url is None
+        assert game.igdb_artwork_width is None
+        assert game.igdb_artwork_height is None
+        assert game.igdb_artwork_candidates is None
+        assert stats == {"processed": 1, "blanked": 1, "promoted": 0}
 
     async def test_skips_already_validated_games(self, db, validator):
         from datetime import datetime, timezone
@@ -75,7 +137,7 @@ class TestValidatePendingArtwork:
         stats = await validate_pending_artwork(db)
 
         assert seen == []
-        assert stats == {"processed": 0, "blanked": 0}
+        assert stats == {"processed": 0, "blanked": 0, "promoted": 0}
         db.refresh(already_checked)
         assert already_checked.igdb_artwork_url == "https://images.igdb.com/checked.jpg"
 
@@ -86,11 +148,11 @@ class TestValidatePendingArtwork:
         stats = await validate_pending_artwork(db)
 
         assert seen == []
-        assert stats == {"processed": 0, "blanked": 0}
+        assert stats == {"processed": 0, "blanked": 0, "promoted": 0}
 
     async def test_empty_when_nothing_to_validate(self, db, validator):
         validator(set())
-        assert await validate_pending_artwork(db) == {"processed": 0, "blanked": 0}
+        assert await validate_pending_artwork(db) == {"processed": 0, "blanked": 0, "promoted": 0}
 
     async def test_respects_batch_size(self, db, validator):
         for i in range(5):

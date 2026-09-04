@@ -467,12 +467,16 @@ IMAGE_VALIDATION_CONCURRENCY = 8  # concurrent image fetches within one run — 
 
 async def validate_pending_artwork(db, batch_size: int = IMAGE_VALIDATION_BATCH) -> dict:
     """
-    Pixel-check the next batch of unvalidated igdb_artwork_url values,
-    nulling out any that turn out to be corrupted or badly composed (see
-    services/image_validation.py — confirmed live: IGDB's own artworks
-    field can hold a genuine, valid, 200-OK image that's nonetheless
-    entirely solid black, or real content crammed into a small corner of
-    an otherwise-blank frame).
+    Pixel-check the next batch of unvalidated igdb_artwork_url values.
+    A corrupted or badly composed pick (see services/image_validation.py
+    — confirmed live: IGDB's own artworks field can hold a genuine, valid,
+    200-OK image that's nonetheless entirely solid black, or real content
+    crammed into a small corner of an otherwise-blank frame) is no longer
+    just nulled out — igdb_artwork_candidates (services/igdb_match.py's
+    resolution-floor-filtered runner-ups) gives this a real next option to
+    try first. Falling straight to None used to fall through to
+    header_image/the placeholder, both worse than a real, if second-choice,
+    landscape image.
 
     Converges over the catalog like every sibling hourly enrichment task —
     igdb_artwork_validated_at means an already-checked URL is never
@@ -491,7 +495,7 @@ async def validate_pending_artwork(db, batch_size: int = IMAGE_VALIDATION_BATCH)
         .all()
     )
     if not games:
-        return {"processed": 0, "blanked": 0}
+        return {"processed": 0, "blanked": 0, "promoted": 0}
 
     semaphore = asyncio.Semaphore(IMAGE_VALIDATION_CONCURRENCY)
 
@@ -503,24 +507,49 @@ async def validate_pending_artwork(db, batch_size: int = IMAGE_VALIDATION_BATCH)
 
     now = datetime.now(timezone.utc)
     blanked = 0
+    promoted = 0
     for game, is_unusable in results:
         if is_unusable:
             logger.info(
-                "Blanked unusable igdb_artwork_url for game_id=%s name=%r url=%r",
+                "Unusable igdb_artwork_url for game_id=%s name=%r url=%r — trying fallback candidates",
                 game.id, game.name, game.igdb_artwork_url,
             )
-            game.igdb_artwork_url = None
-            blanked += 1
+            # Sequential, off the shared semaphore: a game with multiple bad
+            # candidates in its pool is rare enough that this doesn't need
+            # its own concurrency, and keeps the promotion logic simple.
+            remaining = list(game.igdb_artwork_candidates or [])
+            promoted_candidate = None
+            while remaining:
+                candidate = remaining.pop(0)
+                if not await is_likely_unusable_artwork(candidate["url"]):
+                    promoted_candidate = candidate
+                    break
+                logger.info(
+                    "Fallback candidate also unusable for game_id=%s url=%r", game.id, candidate["url"],
+                )
+            if promoted_candidate:
+                game.igdb_artwork_url = promoted_candidate["url"]
+                game.igdb_artwork_width = promoted_candidate["width"]
+                game.igdb_artwork_height = promoted_candidate["height"]
+                game.igdb_artwork_candidates = remaining or None
+                promoted += 1
+            else:
+                game.igdb_artwork_url = None
+                game.igdb_artwork_width = None
+                game.igdb_artwork_height = None
+                game.igdb_artwork_candidates = None
+                blanked += 1
         game.igdb_artwork_validated_at = now
     db.commit()
 
-    return {"processed": len(games), "blanked": blanked}
+    return {"processed": len(games), "blanked": blanked, "promoted": promoted}
 
 
 @celery_app.task(name="tasks.sync_tasks.validate_artwork_task", bind=True, max_retries=2)
 def validate_artwork_task(self, batch_size: int = IMAGE_VALIDATION_BATCH):
-    """Pixel-check unvalidated igdb_artwork_url values, nulling out any that
-    are corrupted/blank."""
+    """Pixel-check unvalidated igdb_artwork_url values, promoting a fallback
+    candidate when the current pick is corrupted/blank, nulling out only
+    once its candidate pool is exhausted."""
     from database import SessionLocal
 
     db = SessionLocal()
