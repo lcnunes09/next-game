@@ -236,14 +236,29 @@ export interface TasteProfilePlayHistory {
   note: string
 }
 
-/** Personal ratings and written reviews — real ranker inputs, independent of like/dislike feedback. */
-export interface TasteProfileRatings {
+/** Personal ratings and written reviews — the user's own assessment of games they've played, independent of a like/dislike verdict on a recommendation. Backs Feedback History's "Ratings & Reviews" section. */
+export interface RatingsSummary {
   rated_count: number
   avg_rating: number | null
   reviews_written: number
   would_recommend_count: number
   would_not_recommend_count: number
   note: string
+}
+
+/** One game the user has personally rated and/or reviewed — either field may be null on its own, but never both. */
+export interface RatedReviewedGameEntry {
+  game_id: number
+  steam_appid: number | null
+  name: string
+  header_image: string | null
+  igdb_cover_url: string | null
+  igdb_artwork_url: string | null
+  igdb_artwork_width: number | null
+  igdb_artwork_height: number | null
+  personal_rating: number | null
+  review_text: string | null
+  would_recommend: boolean | null
 }
 
 /** One answered questionnaire question. used_in_matching is false only for q1_gameplay_preference/q7_graphics_importance — the backend's matching function never reads either. */
@@ -264,7 +279,6 @@ export interface TasteProfileQuestionnaire {
 /** The system's inferred understanding of this user's taste, built from aggregate play history and the questionnaire — not explicit feedback, which lives on Feedback History's Likes & Dislikes / Ratings & Reviews sections instead. */
 export interface TasteProfileRead {
   play_history: TasteProfilePlayHistory
-  ratings: TasteProfileRatings
   questionnaire: TasteProfileQuestionnaire
   taste_description: string | null
 }

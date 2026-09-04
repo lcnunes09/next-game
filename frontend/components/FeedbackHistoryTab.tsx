@@ -2,15 +2,16 @@
 
 import { useState, useEffect, useMemo, useCallback } from "react"
 import Image from "next/image"
-import { ThumbsUp, ThumbsDown, X, AlertCircle } from "lucide-react"
-import { getFeedbackHistory, removeFeedback, getFeedbackStats } from "@/lib/api"
-import type { RecommendationFeedback, FeedbackStats } from "@/types"
+import { ThumbsUp, ThumbsDown, X, AlertCircle, Star, Quote } from "lucide-react"
+import { getFeedbackHistory, removeFeedback, getFeedbackStats, getRatingsSummary, getRatedReviewedGames } from "@/lib/api"
+import type { RecommendationFeedback, FeedbackStats, RatingsSummary, RatedReviewedGameEntry } from "@/types"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EmptyState } from "@/components/ui/empty-state"
 import { SectionHeader } from "@/components/ui/section-header"
 import { Card } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
+import { StatCard } from "@/components/StatCard"
 import { coverThumbSrcs } from "@/lib/utils"
 import { useCoverImageCascade } from "@/lib/hooks/useCoverImageCascade"
 import { toast } from "sonner"
@@ -206,7 +207,43 @@ function FeedbackBreakdown({ stats }: { stats: FeedbackStats }) {
   )
 }
 
-export default function FeedbackHistoryTab() {
+/**
+ * One rated/reviewed game's cover — mirrors FeedbackCardCover's reserved
+ * box exactly, badge swapped for a rating pill (amber, matching GameCard's
+ * own personal-rating badge convention) instead of a like/dislike thumb.
+ * No badge at all when there's no numeric rating (a review-only entry).
+ */
+function RatedGameCover({ entry }: { entry: RatedReviewedGameEntry }) {
+  const { src, onError } = useCoverImageCascade(coverThumbSrcs(entry.steam_appid, entry))
+
+  return (
+    <div className="relative aspect-3/4 w-full overflow-hidden bg-bg-elevated">
+      {src ? (
+        <Image
+          key={src}
+          src={src}
+          alt={entry.name}
+          fill
+          sizes="(max-width: 768px) 50vw, (max-width: 1280px) 25vw, 20vw"
+          className="object-cover"
+          unoptimized
+          onError={onError}
+        />
+      ) : (
+        <div className="absolute inset-0 flex items-center justify-center text-2xl">🎮</div>
+      )}
+
+      {entry.personal_rating != null && (
+        <div className="absolute top-1 left-1 z-10 flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-xs font-medium text-warning-400">
+          <Star className="h-3 w-3 fill-warning-400" aria-hidden="true" />
+          {entry.personal_rating}/10
+        </div>
+      )}
+    </div>
+  )
+}
+
+function LikesDislikesSection() {
   const [allFeedbacks, setAllFeedbacks] = useState<RecommendationFeedback[]>([])
   const [feedbackStats, setFeedbackStats] = useState<FeedbackStats | null>(null)
   const [filter, setFilter] = useState<"all" | "like" | "dislike">("all")
@@ -261,18 +298,21 @@ export default function FeedbackHistoryTab() {
 
   if (loading) {
     return (
-      <div className="space-y-6">
-        <div className="flex gap-2 justify-end">
-          <Skeleton className="h-9 w-20" />
-          <Skeleton className="h-9 w-20" />
-          <Skeleton className="h-9 w-24" />
+      <section>
+        <SectionHeader icon={ThumbsUp} title="Likes & Dislikes" />
+        <div className="space-y-6">
+          <div className="flex gap-2 justify-end">
+            <Skeleton className="h-9 w-20" />
+            <Skeleton className="h-9 w-20" />
+            <Skeleton className="h-9 w-24" />
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {[...Array(6)].map((_, i) => (
+              <Skeleton key={i} className="h-64 w-full" />
+            ))}
+          </div>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {[...Array(6)].map((_, i) => (
-            <Skeleton key={i} className="h-64 w-full" />
-          ))}
-        </div>
-      </div>
+      </section>
     )
   }
 
@@ -282,12 +322,15 @@ export default function FeedbackHistoryTab() {
   // request never succeeded.
   if (error) {
     return (
-      <EmptyState
-        icon={AlertCircle}
-        title="Couldn't load your feedback history"
-        description="Something went wrong fetching this. Try again — if the problem persists, the service may be restarting."
-        action={<Button onClick={loadFeedback} variant="secondary" size="sm">Try again</Button>}
-      />
+      <section>
+        <SectionHeader icon={ThumbsUp} title="Likes & Dislikes" />
+        <EmptyState
+          icon={AlertCircle}
+          title="Couldn't load your feedback history"
+          description="Something went wrong fetching this. Try again — if the problem persists, the service may be restarting."
+          action={<Button onClick={loadFeedback} variant="secondary" size="sm">Try again</Button>}
+        />
+      </section>
     )
   }
 
@@ -410,5 +453,141 @@ export default function FeedbackHistoryTab() {
 
       {feedbackStats && <FeedbackBreakdown stats={feedbackStats} />}
     </section>
+  )
+}
+
+function RatingsReviewsSection() {
+  const [summary, setSummary] = useState<RatingsSummary | null>(null)
+  const [games, setGames] = useState<RatedReviewedGameEntry[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(false)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError(false)
+    try {
+      const [summaryData, gamesData] = await Promise.all([getRatingsSummary(), getRatedReviewedGames()])
+      setSummary(summaryData)
+      setGames(gamesData)
+    } catch (err) {
+      console.error("Failed to load ratings & reviews:", err)
+      toast.error("Failed to load ratings & reviews")
+      setError(true)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  if (loading) {
+    return (
+      <section>
+        <SectionHeader icon={Star} title="Ratings & Reviews" />
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <Skeleton className="h-24 rounded-xl" />
+            <Skeleton className="h-24 rounded-xl" />
+            <Skeleton className="h-24 rounded-xl" />
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+            {[...Array(5)].map((_, i) => (
+              <Skeleton key={i} className="h-64 w-full" />
+            ))}
+          </div>
+        </div>
+      </section>
+    )
+  }
+
+  if (error) {
+    return (
+      <section>
+        <SectionHeader icon={Star} title="Ratings & Reviews" />
+        <EmptyState
+          icon={AlertCircle}
+          title="Couldn't load your ratings & reviews"
+          description="Something went wrong fetching this. Try again — if the problem persists, the service may be restarting."
+          action={<Button onClick={load} variant="secondary" size="sm">Try again</Button>}
+        />
+      </section>
+    )
+  }
+
+  const isEmpty = games.length === 0
+
+  return (
+    <section>
+      <SectionHeader icon={Star} title="Ratings & Reviews" />
+      <p className="mb-4 text-sm text-text-muted">
+        Your own assessment of games you&apos;ve played — separate from
+        whether a recommendation was a good match.
+      </p>
+
+      {isEmpty ? (
+        <EmptyState
+          icon={Star}
+          title="No ratings or reviews yet"
+          description="Rate a game or write a review from its detail page to see it here."
+        />
+      ) : (
+        <div className="space-y-6">
+          {summary && (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              <StatCard
+                icon={Star}
+                label="Games Rated"
+                value={summary.rated_count}
+                sub={summary.avg_rating !== null ? `avg ${summary.avg_rating.toFixed(1)}/10` : undefined}
+                color="warning"
+              />
+              <StatCard icon={Quote} label="Reviews Written" value={summary.reviews_written} color="purple" />
+              <StatCard
+                icon={ThumbsUp}
+                label="Would Recommend"
+                value={summary.reviews_written > 0 ? `${summary.would_recommend_count}/${summary.reviews_written}` : "—"}
+                sub={summary.would_not_recommend_count > 0 ? `${summary.would_not_recommend_count} would not` : undefined}
+                color="green"
+              />
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+            {games.map((entry) => (
+              <div
+                key={entry.game_id}
+                className="bg-bg-elevated border border-bg-border rounded-lg overflow-hidden"
+              >
+                <RatedGameCover entry={entry} />
+                <div className="p-2">
+                  <h3 className="font-medium text-sm text-text-primary truncate mb-1">{entry.name}</h3>
+                  {entry.review_text && (
+                    <p className="text-xs text-text-secondary line-clamp-2 mb-1">{entry.review_text}</p>
+                  )}
+                  {entry.would_recommend != null && (
+                    <span
+                      className={`text-xs px-1.5 py-0.5 rounded ${entry.would_recommend ? "bg-green-500/20 text-green-400" : "bg-danger-500/20 text-danger-400"}`}
+                    >
+                      {entry.would_recommend ? "Would recommend" : "Would not recommend"}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
+
+export default function FeedbackHistoryTab() {
+  return (
+    <div className="space-y-10">
+      <LikesDislikesSection />
+      <RatingsReviewsSection />
+    </div>
   )
 }

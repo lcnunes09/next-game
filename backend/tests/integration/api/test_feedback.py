@@ -7,7 +7,8 @@ import pytest
 from httpx import AsyncClient
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
-from tests.conftest import DEFAULT_STEAM_ID, UNKNOWN_STEAM_ID, make_user, make_game
+from tests.conftest import DEFAULT_STEAM_ID, UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
+from models import UserReview
 
 
 @pytest.mark.asyncio
@@ -295,19 +296,51 @@ async def test_get_feedback_stats_empty_before_sync(client: AsyncClient):
 @pytest.mark.asyncio
 async def test_get_taste_profile_full_shape(client: AsyncClient, db: Session):
     """The /taste-profile endpoint returns the system's inferred signal
-    sections only — explicit feedback (likes/dislikes) lives on
-    /feedback/stats instead, not duplicated here."""
+    sections only — explicit feedback (likes/dislikes) and ratings/reviews
+    live on their own Feedback History endpoints instead, not duplicated
+    here."""
     user = make_user(db)
 
     response = await client.get(f"/api/recommendations/taste-profile")
     assert response.status_code == 200
     data = response.json()
 
-    assert set(data.keys()) == {"play_history", "ratings", "questionnaire", "taste_description"}
+    assert set(data.keys()) == {"play_history", "questionnaire", "taste_description"}
     assert data["play_history"]["games_considered"] == 0
-    assert data["ratings"]["rated_count"] == 0
     assert data["questionnaire"]["completed"] is False
     assert data["taste_description"] is None
+
+
+@pytest.mark.asyncio
+async def test_get_ratings_summary(client: AsyncClient, db: Session):
+    user = make_user(db)
+    game = make_game(db, steam_appid=570, name="Dota 2")
+    make_user_game(db, user, game, personal_rating=8)
+
+    response = await client.get(f"/api/recommendations/ratings/stats")
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["rated_count"] == 1
+    assert data["avg_rating"] == 8.0
+
+
+@pytest.mark.asyncio
+async def test_get_ratings_list(client: AsyncClient, db: Session):
+    user = make_user(db)
+    game = make_game(db, steam_appid=570, name="Dota 2")
+    make_user_game(db, user, game, personal_rating=8)
+    db.add(UserReview(user_id=user.id, game_id=game.id, review_text="Great game", would_recommend=True))
+    db.commit()
+
+    response = await client.get(f"/api/recommendations/ratings")
+    assert response.status_code == 200
+    data = response.json()
+
+    assert len(data) == 1
+    assert data[0]["name"] == "Dota 2"
+    assert data[0]["personal_rating"] == 8
+    assert data[0]["review_text"] == "Great game"
 
 
 @pytest.mark.asyncio

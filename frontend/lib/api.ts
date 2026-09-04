@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead } from "@/types"
+import type { UserGame, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry } from "@/types"
 export type { FeedbackStats } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
@@ -721,6 +721,12 @@ export const getFeedbackHistory = (
 
 export const getFeedbackStats = (): Promise<FeedbackStats> =>
   apiFetch(`/api/recommendations/feedback/stats`)
+
+export const getRatingsSummary = (): Promise<RatingsSummary> =>
+  apiFetch(`/api/recommendations/ratings/stats`)
+
+export const getRatedReviewedGames = (): Promise<RatedReviewedGameEntry[]> =>
+  apiFetch(`/api/recommendations/ratings`)
 
 export const getTasteProfile = (): Promise<TasteProfileRead> =>
   apiFetch(`/api/recommendations/taste-profile`)

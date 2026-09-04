@@ -24,11 +24,15 @@ vi.mock("sonner", () => ({
 const mockGetFeedbackHistory = vi.fn()
 const mockRemoveFeedback = vi.fn()
 const mockGetFeedbackStats = vi.fn()
+const mockGetRatingsSummary = vi.fn()
+const mockGetRatedReviewedGames = vi.fn()
 
 vi.mock("@/lib/api", () => ({
   getFeedbackHistory: (...args: unknown[]) => mockGetFeedbackHistory(...args),
   removeFeedback: (...args: unknown[]) => mockRemoveFeedback(...args),
   getFeedbackStats: (...args: unknown[]) => mockGetFeedbackStats(...args),
+  getRatingsSummary: (...args: unknown[]) => mockGetRatingsSummary(...args),
+  getRatedReviewedGames: (...args: unknown[]) => mockGetRatedReviewedGames(...args),
 }))
 
 vi.mock("@/components/ui/button", () => ({
@@ -133,12 +137,23 @@ const emptyFeedbackStats = {
   total_dislikes: 0,
 }
 
+const emptyRatingsSummary = {
+  rated_count: 0,
+  avg_rating: null,
+  reviews_written: 0,
+  would_recommend_count: 0,
+  would_not_recommend_count: 0,
+  note: "Rate a few games or write a review to add this signal.",
+}
+
 describe("FeedbackHistoryTab", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockGetFeedbackHistory.mockResolvedValue(mockFeedbacks)
     mockRemoveFeedback.mockResolvedValue({ status: "removed" })
     mockGetFeedbackStats.mockResolvedValue(emptyFeedbackStats)
+    mockGetRatingsSummary.mockResolvedValue(emptyRatingsSummary)
+    mockGetRatedReviewedGames.mockResolvedValue([])
   })
 
   it("shows loading skeletons initially", () => {
@@ -328,5 +343,84 @@ describe("FeedbackHistoryTab", () => {
     expect(screen.queryByRole("img", { name: "Game 1" })).not.toBeInTheDocument()
     expect(screen.getByText("🎮")).toBeInTheDocument()
     expect(screen.getByLabelText("Liked")).toBeInTheDocument()
+  })
+
+  describe("Ratings & Reviews section", () => {
+    const mockRatedGames = [
+      {
+        game_id: 1, steam_appid: 100, name: "Rated Game", header_image: "https://example.com/rated.jpg",
+        igdb_cover_url: null, igdb_artwork_url: null, igdb_artwork_width: null, igdb_artwork_height: null,
+        personal_rating: 9, review_text: "Loved every minute of it", would_recommend: true,
+      },
+      {
+        game_id: 2, steam_appid: 200, name: "Reviewed Only Game", header_image: "https://example.com/reviewed.jpg",
+        igdb_cover_url: null, igdb_artwork_url: null, igdb_artwork_width: null, igdb_artwork_height: null,
+        personal_rating: null, review_text: "Not for me", would_recommend: false,
+      },
+    ]
+    const populatedRatingsSummary = {
+      rated_count: 1, avg_rating: 9.0, reviews_written: 2,
+      would_recommend_count: 1, would_not_recommend_count: 1,
+      note: "From 1 rating(s) and 2 review(s).",
+    }
+
+    it("shows an empty state when nothing is rated or reviewed", async () => {
+      render(<FeedbackHistoryTab />)
+      await waitFor(() => {
+        expect(screen.getByText("No ratings or reviews yet")).toBeInTheDocument()
+      })
+    })
+
+    it("renders the aggregate summary and individual rated/reviewed games", async () => {
+      mockGetRatingsSummary.mockResolvedValue(populatedRatingsSummary)
+      mockGetRatedReviewedGames.mockResolvedValue(mockRatedGames)
+      render(<FeedbackHistoryTab />)
+
+      await waitFor(() => {
+        expect(screen.getByText("Rated Game")).toBeInTheDocument()
+      })
+      expect(screen.getByText("Games Rated")).toBeInTheDocument()
+      expect(screen.getByText("avg 9.0/10")).toBeInTheDocument()
+      expect(screen.getByText("9/10")).toBeInTheDocument()
+      expect(screen.getByText("Loved every minute of it")).toBeInTheDocument()
+      expect(screen.getByText("Would recommend")).toBeInTheDocument()
+      expect(screen.getByText("Reviewed Only Game")).toBeInTheDocument()
+      expect(screen.getByText("Would not recommend")).toBeInTheDocument()
+    })
+
+    it("shows a distinct error state on a genuine fetch failure, not the empty-data copy", async () => {
+      mockGetRatingsSummary.mockRejectedValue(new Error("API Error"))
+      render(<FeedbackHistoryTab />)
+
+      await waitFor(() => {
+        expect(screen.getByText("Couldn't load your ratings & reviews")).toBeInTheDocument()
+      })
+      expect(screen.queryByText("No ratings or reviews yet")).not.toBeInTheDocument()
+    })
+
+    it("retries the fetch when Try again is clicked on the error state", async () => {
+      mockGetRatingsSummary.mockRejectedValueOnce(new Error("API Error"))
+      const user = userEvent.setup()
+      render(<FeedbackHistoryTab />)
+
+      await waitFor(() => {
+        expect(screen.getByText("Couldn't load your ratings & reviews")).toBeInTheDocument()
+      })
+
+      mockGetRatingsSummary.mockResolvedValueOnce(populatedRatingsSummary)
+      mockGetRatedReviewedGames.mockResolvedValueOnce(mockRatedGames)
+      await user.click(screen.getByRole("button", { name: /try again/i }))
+
+      await waitFor(() => {
+        expect(screen.getByText("Rated Game")).toBeInTheDocument()
+      })
+    })
+
+    it("explains that ratings are the user's own assessment, separate from recommendation fit", async () => {
+      render(<FeedbackHistoryTab />)
+      await waitFor(() => {
+        expect(screen.getByText(/whether a recommendation was a good match/i)).toBeInTheDocument()
+      })
+    })
   })
 })

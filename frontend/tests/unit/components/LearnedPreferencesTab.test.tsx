@@ -1,10 +1,10 @@
 /**
  * Unit tests for LearnedPreferencesTab — the Insights "What I've Learned"
- * tab. Covers every inferred-signal section (play history, ratings,
- * questionnaire), each section's independent sparse-data note, and the
- * loading/error/retry discipline shared with the other Insights tabs.
- * Explicit feedback (likes/dislikes) lives on Feedback History instead —
- * see FeedbackHistoryTab.test.tsx.
+ * tab. Covers every inferred-signal section (play history, questionnaire),
+ * each section's independent sparse-data note, and the loading/error/retry
+ * discipline shared with the other Insights tabs. Explicit feedback
+ * (likes/dislikes) and personal ratings/reviews both live on Feedback
+ * History instead — see FeedbackHistoryTab.test.tsx.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, waitFor } from "@testing-library/react"
@@ -28,14 +28,6 @@ function makeTasteProfile(overrides: Partial<TasteProfileRead> = {}): TasteProfi
       top_themes: [{ name: "Fantasy", weight: 0.6 }],
       games_considered: 12,
       note: "Based on 12 game(s) you've played, weighted by playtime, rating, and status.",
-    },
-    ratings: {
-      rated_count: 4,
-      avg_rating: 7.5,
-      reviews_written: 2,
-      would_recommend_count: 1,
-      would_not_recommend_count: 1,
-      note: "From 4 rating(s) and 2 review(s).",
     },
     questionnaire: {
       completed: true,
@@ -79,7 +71,6 @@ describe("LearnedPreferencesTab", () => {
     await waitFor(() => {
       expect(screen.getByText("From Your Play History")).toBeInTheDocument()
     })
-    expect(screen.getByText("From Your Ratings & Reviews")).toBeInTheDocument()
     expect(screen.getByText("From Your Questionnaire")).toBeInTheDocument()
   })
 
@@ -135,32 +126,6 @@ describe("LearnedPreferencesTab", () => {
     })
   })
 
-  describe("ratings section", () => {
-    it("renders rated count, avg rating, and review counts", async () => {
-      render(<LearnedPreferencesTab />)
-      await waitFor(() => {
-        expect(screen.getByText("Games Rated")).toBeInTheDocument()
-      })
-      expect(screen.getByText("avg 7.5/10")).toBeInTheDocument()
-      expect(screen.getByText("Reviews Written")).toBeInTheDocument()
-      expect(screen.getByText("1/2")).toBeInTheDocument()
-    })
-
-    it("shows a call-to-action note when nothing rated or reviewed", async () => {
-      mockGetTasteProfile.mockResolvedValue(makeTasteProfile({
-        ratings: {
-          rated_count: 0, avg_rating: null, reviews_written: 0,
-          would_recommend_count: 0, would_not_recommend_count: 0,
-          note: "Rate a few games or write a review to add this signal.",
-        },
-      }))
-      render(<LearnedPreferencesTab />)
-      await waitFor(() => {
-        expect(screen.getByText("Rate a few games or write a review to add this signal.")).toBeInTheDocument()
-      })
-    })
-  })
-
   describe("questionnaire section", () => {
     it("renders each answered question with its display text", async () => {
       render(<LearnedPreferencesTab />)
@@ -206,7 +171,7 @@ describe("LearnedPreferencesTab", () => {
     await waitFor(() => {
       expect(screen.getByText("Couldn't load your learned preferences")).toBeInTheDocument()
     })
-    expect(screen.queryByText(/rate a few games/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/play some games/i)).not.toBeInTheDocument()
   })
 
   it("retries the fetch when Try again is clicked on the error state", async () => {

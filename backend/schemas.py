@@ -555,17 +555,34 @@ class TasteProfilePlayHistory(BaseModel):
     note: str
 
 
-class TasteProfileRatings(BaseModel):
+class RatingsSummaryRead(BaseModel):
     """Personal ratings (UserGame.personal_rating) and written reviews
-    (UserReview.would_recommend) — both real inputs to the ranker's
-    implicit-score/questionnaire-adjacent signals, entirely separate
-    from like/dislike feedback."""
+    (UserReview.would_recommend) — the user's own assessment of games
+    they've played, entirely separate from a like/dislike verdict on a
+    recommendation. Backs Feedback History's "Ratings & Reviews" section."""
     rated_count: int
     avg_rating: Optional[float] = None
     reviews_written: int
     would_recommend_count: int
     would_not_recommend_count: int
     note: str
+
+
+class RatedReviewedGameEntry(BaseModel):
+    """One game the user has personally rated and/or reviewed — either
+    field may be null on its own (a rating with no written review, or a
+    review with no numeric rating), but never both."""
+    game_id: int
+    steam_appid: Optional[int] = None
+    name: str
+    header_image: Optional[str] = None
+    igdb_cover_url: Optional[str] = None
+    igdb_artwork_url: Optional[str] = None
+    igdb_artwork_width: Optional[int] = None
+    igdb_artwork_height: Optional[int] = None
+    personal_rating: Optional[int] = None
+    review_text: Optional[str] = None
+    would_recommend: Optional[bool] = None
 
 
 class TasteProfileQuestionnaireAnswer(BaseModel):
@@ -594,6 +611,5 @@ class TasteProfileRead(BaseModel):
     Feedback History's Likes & Dislikes / Ratings & Reviews sections
     instead (see compute_feedback_stats / build_ratings_summary)."""
     play_history: TasteProfilePlayHistory
-    ratings: TasteProfileRatings
     questionnaire: TasteProfileQuestionnaire
     taste_description: Optional[str] = None
