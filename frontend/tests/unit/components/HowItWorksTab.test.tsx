@@ -60,9 +60,24 @@ describe("HowItWorksTab", () => {
     expect(hiddenGemElements.length).toBeGreaterThan(0)
   })
 
-  it("displays action impact table", () => {
+  it("displays action impact table exactly once, with no fabricated point weights", () => {
     render(<HowItWorksTab />)
-    expect(screen.getAllByText(/Like a recommendation/i).length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/\+5/i).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/^Like a recommendation$/i).length).toBe(1)
+    expect(screen.queryByText(/\+5/)).not.toBeInTheDocument()
+    expect(screen.getByText(/These aren't fixed point values/i)).toBeInTheDocument()
+  })
+
+  it("lists the real 11 learned-ranker features, not the old wrong count of 7", async () => {
+    const user = userEvent.setup()
+    render(<HowItWorksTab />)
+
+    await user.click(screen.getByRole("button", { name: /show technical details/i }))
+
+    expect(screen.getByText(/Features \(11\):/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /genre_match, theme_match, questionnaire_match, liked_genre_overlap, disliked_genre_overlap, liked_same_dev, disliked_same_dev, popularity, sentiment, igdb_rating, hltb_main/
+      )
+    ).toBeInTheDocument()
   })
 })

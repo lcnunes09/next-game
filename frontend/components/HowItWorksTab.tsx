@@ -106,60 +106,51 @@ export default function HowItWorksTab() {
                 <thead>
                   <tr className="border-b border-bg-border">
                     <th className="text-left py-2 text-text-primary font-medium">Action</th>
-                    <th className="text-center py-2 text-text-primary font-medium">Weight</th>
-                    <th className="text-left py-2 text-text-primary font-medium">Impact</th>
+                    <th className="text-left py-2 text-text-primary font-medium">What it signals</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-bg-border">
                   <tr>
                     <td className="py-2 text-text-secondary">Like a recommendation</td>
-                    <td className="text-center py-2 text-green-400 font-mono">+5</td>
                     <td className="py-2 text-text-muted">Recommend more games like this</td>
                   </tr>
                   <tr>
                     <td className="py-2 text-text-secondary">Dislike a recommendation</td>
-                    <td className="text-center py-2 text-danger-400 font-mono">-5</td>
                     <td className="py-2 text-text-muted">Recommend fewer games like this</td>
                   </tr>
                   <tr>
                     <td className="py-2 text-text-secondary">Add to wishlist</td>
-                    <td className="text-center py-2 text-green-400 font-mono">+8</td>
-                    <td className="py-2 text-text-muted">Strong positive signal</td>
+                    <td className="py-2 text-text-muted">A strong positive signal — you want this</td>
                   </tr>
                   <tr>
                     <td className="py-2 text-text-secondary">Rate game ≥8★</td>
-                    <td className="text-center py-2 text-green-400 font-mono">+10</td>
                     <td className="py-2 text-text-muted">Loved it — find more like this</td>
                   </tr>
                   <tr>
                     <td className="py-2 text-text-secondary">Rate game ≤4★</td>
-                    <td className="text-center py-2 text-danger-400 font-mono">-8</td>
                     <td className="py-2 text-text-muted">Didn&apos;t enjoy — avoid similar</td>
                   </tr>
                   <tr>
                     <td className="py-2 text-text-secondary">Play game for 60+ min</td>
-                    <td className="text-center py-2 text-green-400 font-mono">+3</td>
                     <td className="py-2 text-text-muted">Engaged with it</td>
                   </tr>
                   <tr>
                     <td className="py-2 text-text-secondary">Finish a game</td>
-                    <td className="text-center py-2 text-green-400 font-mono">+10</td>
-                    <td className="py-2 text-text-muted">Completed — strong positive</td>
+                    <td className="py-2 text-text-muted">Completed — a strong positive signal</td>
                   </tr>
                   <tr>
                     <td className="py-2 text-text-secondary">Mark as abandoned</td>
-                    <td className="text-center py-2 text-danger-400 font-mono">-5</td>
-                    <td className="py-2 text-text-muted">Didn&apos;t finish — negative signal</td>
+                    <td className="py-2 text-text-muted">Didn&apos;t finish — a negative signal</td>
                   </tr>
                   <tr>
                     <td className="py-2 text-text-secondary">Mark as paused</td>
-                    <td className="text-center py-2 text-danger-400 font-mono">-3</td>
                     <td className="py-2 text-text-muted">Not currently interested</td>
                   </tr>
                 </tbody>
               </table>
               <p className="text-xs text-text-muted mt-3 italic">
-                These weights are combined during model training (weekly) to learn your preferences.
+                These aren&apos;t fixed point values — a trained model learns how much each signal
+                actually matters from your own history, and that weighting updates every time it retrains.
               </p>
             </div>
           </div>
@@ -175,7 +166,7 @@ export default function HowItWorksTab() {
                   <li><strong>Training Data:</strong> Games with playtime &gt; 0 minutes</li>
                   <li><strong>Positive Labels:</strong> Games with ≥60 min playtime OR status=played/playing OR is_favorite=true</li>
                   <li><strong>Negative Labels:</strong> Games with &lt;60 min playtime OR status=abandoned/paused</li>
-                  <li><strong>Features (7):</strong> genre_match, theme_match, questionnaire_match, igdb_rating, popularity, sentiment, hltb_main</li>
+                  <li><strong>Features (11):</strong> genre_match, theme_match, questionnaire_match, liked_genre_overlap, disliked_genre_overlap, liked_same_dev, disliked_same_dev, popularity, sentiment, igdb_rating, hltb_main</li>
                   <li><strong>Normalization:</strong> StandardScaler (zero mean, unit variance)</li>
                   <li><strong>Model File:</strong> <code>models/logistic_ranker_v1.pkl</code></li>
                 </ul>
@@ -225,77 +216,6 @@ export default function HowItWorksTab() {
             </div>
           </div>
         )}
-      </div>
-
-      <div className="bg-bg-elevated border border-bg-border rounded-lg p-6">
-        <h2 className="text-xl font-semibold text-text-primary mb-4">
-          What Actions Impact Your Recommendations
-        </h2>
-        <p className="text-sm text-text-secondary mb-4">
-          Every action you take helps the system learn your preferences. Here&apos;s how different signals are weighted during model training:
-        </p>
-        <div className="bg-bg-base/50 p-4 rounded-lg border border-bg-border overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-bg-border">
-                <th className="text-left py-3 text-text-primary font-medium">Action</th>
-                <th className="text-center py-3 text-text-primary font-medium">Weight</th>
-                <th className="text-left py-3 text-text-primary font-medium">Impact</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-bg-border">
-              <tr>
-                <td className="py-3 text-text-secondary">Like a recommendation</td>
-                <td className="text-center py-3 text-green-400 font-mono font-semibold">+5</td>
-                <td className="py-3 text-text-muted">Recommend more games like this</td>
-              </tr>
-              <tr>
-                <td className="py-3 text-text-secondary">Dislike a recommendation</td>
-                <td className="text-center py-3 text-danger-400 font-mono font-semibold">-5</td>
-                <td className="py-3 text-text-muted">Recommend fewer games like this</td>
-              </tr>
-              <tr>
-                <td className="py-3 text-text-secondary">Add to wishlist</td>
-                <td className="text-center py-3 text-green-400 font-mono font-semibold">+8</td>
-                <td className="py-3 text-text-muted">Strong positive signal — you want this</td>
-              </tr>
-              <tr>
-                <td className="py-3 text-text-secondary">Rate game ≥8★</td>
-                <td className="text-center py-3 text-green-400 font-mono font-semibold">+10</td>
-                <td className="py-3 text-text-muted">Loved it — find more like this</td>
-              </tr>
-              <tr>
-                <td className="py-3 text-text-secondary">Rate game ≤4★</td>
-                <td className="text-center py-3 text-danger-400 font-mono font-semibold">-8</td>
-                <td className="py-3 text-text-muted">Didn&apos;t enjoy — avoid similar</td>
-              </tr>
-              <tr>
-                <td className="py-3 text-text-secondary">Play game for 60+ min</td>
-                <td className="text-center py-3 text-green-400 font-mono font-semibold">+3</td>
-                <td className="py-3 text-text-muted">Engaged with it</td>
-              </tr>
-              <tr>
-                <td className="py-3 text-text-secondary">Finish a game</td>
-                <td className="text-center py-3 text-green-400 font-mono font-semibold">+10</td>
-                <td className="py-3 text-text-muted">Completed — strong positive</td>
-              </tr>
-              <tr>
-                <td className="py-3 text-text-secondary">Mark as abandoned</td>
-                <td className="text-center py-3 text-danger-400 font-mono font-semibold">-5</td>
-                <td className="py-3 text-text-muted">Didn&apos;t finish — negative signal</td>
-              </tr>
-              <tr>
-                <td className="py-3 text-text-secondary">Mark as paused</td>
-                <td className="text-center py-3 text-danger-400 font-mono font-semibold">-3</td>
-                <td className="py-3 text-text-muted">Not currently interested</td>
-              </tr>
-            </tbody>
-          </table>
-          <p className="text-xs text-text-muted mt-4 italic">
-            These weights are combined during model training (weekly) to learn your preferences.
-            The more feedback you give, the better the system understands your taste.
-          </p>
-        </div>
       </div>
     </div>
   )
