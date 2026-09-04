@@ -2,9 +2,11 @@
 The hourly artwork-validation batch.
 
 Confirmed live: IGDB's own artworks field can hold a genuine, valid-JPEG,
-200-OK image ("Chaos Warrior") that is nonetheless entirely solid black —
-no existing signal (HTTP status, content-type, width/height) catches this,
-only a pixel-level check does (services/image_validation.py).
+200-OK image ("Chaos Warrior") that is nonetheless entirely solid black,
+or real content crammed into a small corner of an otherwise-blank frame
+("Hitherto: School of Swordcery and Shieldjuration") — no existing signal
+(HTTP status, content-type, width/height) catches either, only a
+pixel-level check does (services/image_validation.py).
 """
 import pytest
 
@@ -24,7 +26,7 @@ def validator(monkeypatch):
             seen.append(url)
             return url in blank_urls
 
-        monkeypatch.setattr(services.image_validation, "is_likely_blank_image", fake)
+        monkeypatch.setattr(services.image_validation, "is_likely_unusable_artwork", fake)
         return seen
 
     return install
