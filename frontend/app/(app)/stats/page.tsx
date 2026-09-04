@@ -10,12 +10,11 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Progress, type ProgressColor } from "@/components/ui/progress"
 import { StatCard } from "@/components/StatCard"
 import { SectionHeader } from "@/components/ui/section-header"
-import { RecommendationHealth } from "@/components/RecommendationHealth"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { cn, formatPlaytime } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
-import type { LibraryStats, PlayedGameEntry, RecommendationQualityStats } from "@/types"
-import { getStats, getRecommendationQualityStats } from "@/lib/api"
+import type { LibraryStats, PlayedGameEntry } from "@/types"
+import { getStats } from "@/lib/api"
 
 function ProgressRow({
   label, value, max, formatted, color = "purple",
@@ -80,16 +79,9 @@ function TopPlayedList({ entries }: { entries: PlayedGameEntry[] }) {
 export default function StatsPage() {
   const [stats, setStats] = useState<LibraryStats | null>(null)
   const [loading, setLoading] = useState(true)
-  const [qualityStats, setQualityStats] = useState<RecommendationQualityStats | null>(null)
 
   useEffect(() => {
     getStats().then(setStats).catch(() => null).finally(() => setLoading(false))
-  }, [])
-
-  // Own fetch, own failure mode — a quality-stats error must not blank
-  // the rest of the (already-loaded) stats page.
-  useEffect(() => {
-    getRecommendationQualityStats().then(setQualityStats).catch(() => null)
   }, [])
 
   return (
@@ -100,7 +92,7 @@ export default function StatsPage() {
         <div className="text-center py-20 text-text-muted">
           Sync your library to see stats.
         </div>
-      ) : <StatsContent stats={stats} qualityStats={qualityStats} />}
+      ) : <StatsContent stats={stats} />}
     </>
   )
 }
@@ -117,7 +109,7 @@ function LoadingSkeleton() {
   )
 }
 
-function StatsContent({ stats, qualityStats }: { stats: LibraryStats; qualityStats: RecommendationQualityStats | null }) {
+function StatsContent({ stats }: { stats: LibraryStats }) {
   const gamesWithAch = stats.games_with_achievements
   const perfectPct = gamesWithAch > 0
     ? ((stats.perfect_games / gamesWithAch) * 100).toFixed(1)
@@ -288,9 +280,6 @@ function StatsContent({ stats, qualityStats }: { stats: LibraryStats; qualitySta
           </div>
         </section>
       )}
-
-      {/* ── Recommendation health ── */}
-      {qualityStats && <RecommendationHealth stats={qualityStats} />}
 
     </div>
   )
