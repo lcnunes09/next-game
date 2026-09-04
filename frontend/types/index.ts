@@ -210,6 +210,65 @@ export interface RecommendationQualityStats {
   explanations: ExplanationQualityStats
 }
 
+/** Aggregated stats from the user's explicit like/dislike feedback history — genres, developers, game length. Only ONE of several real signals the recommender uses; see TasteProfileRead for the rest. */
+export interface FeedbackStats {
+  liked_genres: Array<{ genre: string; count: number }>
+  disliked_genres: Array<{ genre: string; count: number }>
+  liked_developers: Array<{ developer: string; count: number }>
+  disliked_developers: Array<{ developer: string; count: number }>
+  avg_liked_length?: number
+  total_likes: number
+  total_dislikes: number
+}
+
+/** One genre/theme and its relative weight (0-1) in the playtime/rating/status-derived taste profile — render as a bar relative to the top entry, not an absolute percentage. */
+export interface TasteProfileGenreWeight {
+  name: string
+  weight: number
+}
+
+/** The real taste signal the ranker scores against — deliberately NOT the same computation as Stats' Top Genres (an unweighted library-wide incidence count). */
+export interface TasteProfilePlayHistory {
+  top_genres: TasteProfileGenreWeight[]
+  top_themes: TasteProfileGenreWeight[]
+  games_considered: number
+  note: string
+}
+
+/** Personal ratings and written reviews — real ranker inputs, independent of like/dislike feedback. */
+export interface TasteProfileRatings {
+  rated_count: number
+  avg_rating: number | null
+  reviews_written: number
+  would_recommend_count: number
+  would_not_recommend_count: number
+  note: string
+}
+
+/** One answered questionnaire question. used_in_matching is false only for q1_gameplay_preference/q7_graphics_importance — the backend's matching function never reads either. */
+export interface TasteProfileQuestionnaireAnswer {
+  question_id: string
+  question_text: string
+  answer_display: string
+  used_in_matching: boolean
+}
+
+export interface TasteProfileQuestionnaire {
+  completed: boolean
+  completed_at: string | null
+  answers: TasteProfileQuestionnaireAnswer[]
+  note: string
+}
+
+/** Every real signal that feeds the recommender for this user — the honest counterpart to the old "What I've Learned" tab, which showed only `feedback` and implied that was the whole picture. */
+export interface TasteProfileRead {
+  play_history: TasteProfilePlayHistory
+  ratings: TasteProfileRatings
+  questionnaire: TasteProfileQuestionnaire
+  feedback: FeedbackStats
+  taste_description: string | null
+}
+
 /** Discover recommendation (games not in library). steam_appid may be null for catalog-only games. */
 export interface DiscoverItem {
   game_id: number

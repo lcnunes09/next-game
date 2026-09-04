@@ -1,0 +1,205 @@
+"""
+build_taste_profile_summary and its section builders — the backend for
+the "What I've Learned" Insights tab. Confirms every real signal (play
+history, ratings/reviews, questionnaire, feedback) is reshaped honestly,
+and that each section degrades independently with a real note rather
+than a misleading 0/empty.
+"""
+import json
+from datetime import datetime, timezone
+
+from models import UserProfile, UserReview, RecommendationFeedback
+from services.taste_profile import (
+    compute_feedback_stats,
+    build_taste_profile_summary,
+    _build_play_history,
+    _build_ratings,
+    _build_questionnaire,
+    _format_answer,
+    _QUESTIONNAIRE_IDS_NOT_USED_IN_MATCHING,
+)
+from tests.conftest import make_game, make_user, make_user_game
+
+
+class TestBuildPlayHistory:
+    def test_zero_games_considered_gets_a_call_to_action_note(self):
+        result = _build_play_history({"genre_prefs": {}, "theme_prefs": {}, "total_played_games": 0})
+        assert result.games_considered == 0
+        assert result.top_genres == []
+        assert "play some games" in result.note.lower()
+
+    def test_top_genres_sorted_descending_and_capped_at_eight(self):
+        genre_prefs = {f"Genre{i}": float(i) for i in range(1, 12)}
+        result = _build_play_history({"genre_prefs": genre_prefs, "theme_prefs": {}, "total_played_games": 5})
+        assert len(result.top_genres) == 8
+        assert [g.name for g in result.top_genres] == ["Genre11", "Genre10", "Genre9", "Genre8", "Genre7", "Genre6", "Genre5", "Genre4"]
+        assert result.top_genres[0].weight == 11.0
+
+    def test_zero_weight_entries_are_excluded(self):
+        result = _build_play_history({"genre_prefs": {"Action": 0.0, "RPG": 0.5}, "theme_prefs": {}, "total_played_games": 3})
+        assert [g.name for g in result.top_genres] == ["RPG"]
+
+    def test_populated_note_cites_the_real_game_count(self):
+        result = _build_play_history({"genre_prefs": {"RPG": 0.5}, "theme_prefs": {}, "total_played_games": 7})
+        assert "7 game" in result.note
+
+
+class TestBuildRatings:
+    def test_no_ratings_or_reviews_gets_a_call_to_action_note(self, db):
+        user = make_user(db)
+        result = _build_ratings(user, db)
+        assert result.rated_count == 0
+        assert result.avg_rating is None
+        assert result.reviews_written == 0
+        assert "rate a few games" in result.note.lower()
+
+    def test_aggregates_personal_ratings_and_review_recommend_counts(self, db):
+        user = make_user(db)
+        g1 = make_game(db, steam_appid=1, name="Game 1")
+        g2 = make_game(db, steam_appid=2, name="Game 2")
+        g3 = make_game(db, steam_appid=3, name="Game 3")
+        make_user_game(db, user, g1, personal_rating=9)
+        make_user_game(db, user, g2, personal_rating=5)
+        db.add(UserReview(user_id=user.id, game_id=g1.id, review_text="Loved it", would_recommend=True))
+        db.add(UserReview(user_id=user.id, game_id=g3.id, review_text="Not for me", would_recommend=False))
+        db.commit()
+
+        result = _build_ratings(user, db)
+
+        assert result.rated_count == 2
+        assert result.avg_rating == 7.0
+        assert result.reviews_written == 2
+        assert result.would_recommend_count == 1
+        assert result.would_not_recommend_count == 1
+        assert "2 rating(s) and 2 review(s)" in result.note
+
+
+class TestFormatAnswer:
+    def test_multiple_choice_joins_with_commas(self):
+        q = {"type": "multiple_choice", "max_value": 5}
+        assert _format_answer(q, ["Action", "RPG"]) == "Action, RPG"
+
+    def test_multiple_choice_empty_list_is_none(self):
+        q = {"type": "multiple_choice", "max_value": 5}
+        assert _format_answer(q, []) is None
+
+    def test_scale_renders_as_fraction_of_max(self):
+        q = {"type": "scale", "max_value": 5}
+        assert _format_answer(q, 3) == "3/5"
+
+    def test_single_choice_passes_through(self):
+        q = {"type": "single_choice", "max_value": 5}
+        assert _format_answer(q, "Hard - I like a challenge") == "Hard - I like a challenge"
+
+    def test_missing_value_is_none(self):
+        q = {"type": "single_choice", "max_value": 5}
+        assert _format_answer(q, None) is None
+
+
+class TestBuildQuestionnaire:
+    def test_no_profile_row_is_not_completed(self):
+        result = _build_questionnaire(None)
+        assert result.completed is False
+        assert result.answers == []
+        assert "settings" in result.note.lower()
+
+    def test_completed_at_with_no_real_answers_is_not_completed(self):
+        profile = UserProfile(
+            user_id=1,
+            questionnaire_responses=json.dumps({}),
+            questionnaire_completed_at=datetime.now(timezone.utc),
+        )
+        result = _build_questionnaire(profile)
+        assert result.completed is False
+        assert result.answers == []
+
+    def test_q1_and_q7_are_marked_not_used_in_matching_everything_else_is(self):
+        responses = {
+            "q1_gameplay_preference": ["Exploration and discovery"],
+            "q2_game_length": "Long (20-50 hours) - I want depth",
+            "q3_difficulty": "Hard - I like a challenge",
+            "q4_multiplayer": "Strictly single-player",
+            "q5_genres": ["Role-playing (RPG)", "Strategy"],
+            "q6_themes": ["Fantasy"],
+            "q7_graphics_importance": 4,
+            "q8_replayability": "Sometimes, if I really loved it",
+        }
+        profile = UserProfile(
+            user_id=1,
+            questionnaire_responses=json.dumps(responses),
+            questionnaire_completed_at=datetime.now(timezone.utc),
+        )
+        result = _build_questionnaire(profile)
+
+        assert result.completed is True
+        assert len(result.answers) == 8
+        by_id = {a.question_id: a for a in result.answers}
+        for qid in _QUESTIONNAIRE_IDS_NOT_USED_IN_MATCHING:
+            assert by_id[qid].used_in_matching is False
+        for qid in set(responses) - _QUESTIONNAIRE_IDS_NOT_USED_IN_MATCHING:
+            assert by_id[qid].used_in_matching is True
+        assert by_id["q5_genres"].answer_display == "Role-playing (RPG), Strategy"
+        assert by_id["q7_graphics_importance"].answer_display == "4/5"
+
+    def test_malformed_json_degrades_to_empty_instead_of_raising(self):
+        profile = UserProfile(
+            user_id=1,
+            questionnaire_responses="not valid json{",
+            questionnaire_completed_at=datetime.now(timezone.utc),
+        )
+        result = _build_questionnaire(profile)
+        assert result.completed is False
+        assert result.answers == []
+
+
+class TestComputeFeedbackStats:
+    def test_matches_the_original_feedback_stats_endpoint_shape(self, db):
+        user = make_user(db)
+        game1 = make_game(db, steam_appid=1, name="Liked Game", genres=["RPG"])
+        game2 = make_game(db, steam_appid=2, name="Disliked Game", genres=["Sports"])
+        db.add(RecommendationFeedback(user_id=user.id, game_id=game1.id, feedback_type="like"))
+        db.add(RecommendationFeedback(user_id=user.id, game_id=game2.id, feedback_type="dislike"))
+        db.commit()
+
+        result = compute_feedback_stats(user, db)
+
+        assert result.total_likes == 1
+        assert result.total_dislikes == 1
+        assert result.liked_genres[0].genre == "RPG"
+        assert result.disliked_genres[0].genre == "Sports"
+
+
+class TestBuildTasteProfileSummary:
+    def test_fresh_account_gets_honest_notes_in_every_section_not_a_crash(self, db):
+        user = make_user(db)
+
+        result = build_taste_profile_summary(user, db)
+
+        assert result.play_history.games_considered == 0
+        assert result.ratings.rated_count == 0
+        assert result.questionnaire.completed is False
+        assert result.feedback.total_likes == 0
+        assert result.taste_description is None
+
+    def test_populated_account_reflects_every_real_signal(self, db):
+        user = make_user(db)
+        played_game = make_game(db, steam_appid=1, name="Played Game", genres=["RPG"])
+        liked_game = make_game(db, steam_appid=2, name="Liked Game", genres=["Strategy"])
+        make_user_game(db, user, played_game, playtime_minutes=600, personal_rating=9)
+        db.add(RecommendationFeedback(user_id=user.id, game_id=liked_game.id, feedback_type="like"))
+        db.add(UserProfile(
+            user_id=user.id,
+            taste_description="story-driven RPGs",
+            questionnaire_responses=json.dumps({"q2_game_length": "Long (20-50 hours) - I want depth"}),
+            questionnaire_completed_at=datetime.now(timezone.utc),
+        ))
+        db.commit()
+
+        result = build_taste_profile_summary(user, db)
+
+        assert result.play_history.games_considered == 1
+        assert any(g.name == "RPG" for g in result.play_history.top_genres)
+        assert result.ratings.rated_count == 1
+        assert result.questionnaire.completed is True
+        assert result.feedback.total_likes == 1
+        assert result.taste_description == "story-driven RPGs"

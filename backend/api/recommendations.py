@@ -29,9 +29,11 @@ from schemas import (
     RankerQualityStats,
     ComparisonQualityStats,
     ExplanationQualityStats,
+    TasteProfileRead,
 )
 from recommender.rec_strength import calculate_strength_score, format_strength_factors
 from recommender.features import calculate_questionnaire_match_score
+from services.taste_profile import compute_feedback_stats, build_taste_profile_summary
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -1754,62 +1756,15 @@ def get_feedback_stats(db: Session = Depends(get_db), steam_id: str = Depends(cu
     Shows learned preferences: genres, developers, game length.
     """
     user = get_or_create_user_for_session(db, steam_id)
-    
-    # Get active feedback (not removed)
-    likes = db.query(RecommendationFeedback).options(
-        joinedload(RecommendationFeedback.game)
-    ).filter(
-        RecommendationFeedback.user_id == user.id,
-        RecommendationFeedback.feedback_type == 'like',
-        RecommendationFeedback.removed_at == None
-    ).all()
-    
-    dislikes = db.query(RecommendationFeedback).options(
-        joinedload(RecommendationFeedback.game)
-    ).filter(
-        RecommendationFeedback.user_id == user.id,
-        RecommendationFeedback.feedback_type == 'dislike',
-        RecommendationFeedback.removed_at == None
-    ).all()
-    
-    # Aggregate genres
-    liked_genre_counts: dict[str, int] = {}
-    disliked_genre_counts: dict[str, int] = {}
-    
-    for fb in likes:
-        if fb.game and fb.game.genres:
-            for genre in fb.game.genres:
-                liked_genre_counts[genre] = liked_genre_counts.get(genre, 0) + 1
-    
-    for fb in dislikes:
-        if fb.game and fb.game.genres:
-            for genre in fb.game.genres:
-                disliked_genre_counts[genre] = disliked_genre_counts.get(genre, 0) + 1
-    
-    # Aggregate developers
-    liked_dev_counts: dict[str, int] = {}
-    disliked_dev_counts: dict[str, int] = {}
-    
-    for fb in likes:
-        if fb.game and fb.game.developer:
-            dev = fb.game.developer
-            liked_dev_counts[dev] = liked_dev_counts.get(dev, 0) + 1
-    
-    for fb in dislikes:
-        if fb.game and fb.game.developer:
-            dev = fb.game.developer
-            disliked_dev_counts[dev] = disliked_dev_counts.get(dev, 0) + 1
-    
-    # Average liked game length (HLTB main)
-    liked_lengths = [fb.game.hltb_main for fb in likes if fb.game and fb.game.hltb_main]
-    avg_liked_length = sum(liked_lengths) / len(liked_lengths) if liked_lengths else None
-    
-    return FeedbackStatsRead(
-        liked_genres=[{"genre": g, "count": c} for g, c in sorted(liked_genre_counts.items(), key=lambda x: x[1], reverse=True)],
-        disliked_genres=[{"genre": g, "count": c} for g, c in sorted(disliked_genre_counts.items(), key=lambda x: x[1], reverse=True)],
-        liked_developers=[{"developer": d, "count": c} for d, c in sorted(liked_dev_counts.items(), key=lambda x: x[1], reverse=True)],
-        disliked_developers=[{"developer": d, "count": c} for d, c in sorted(disliked_dev_counts.items(), key=lambda x: x[1], reverse=True)],
-        avg_liked_length=avg_liked_length,
-        total_likes=len(likes),
-        total_dislikes=len(dislikes),
-    )
+    return compute_feedback_stats(user, db)
+
+
+@router.get("/taste-profile", response_model=TasteProfileRead)
+def get_taste_profile(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+    """
+    Every real signal that feeds the recommender for this user — play
+    history, ratings/reviews, questionnaire answers, and explicit
+    feedback — not just the like/dislike slice `/feedback/stats` shows.
+    """
+    user = get_or_create_user_for_session(db, steam_id)
+    return build_taste_profile_summary(user, db)

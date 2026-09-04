@@ -525,3 +525,68 @@ class RecommendationQualityStats(BaseModel):
     ranker: RankerQualityStats
     comparisons: ComparisonQualityStats
     explanations: ExplanationQualityStats
+
+
+class TasteProfileGenreWeight(BaseModel):
+    """One genre/theme and its relative weight (0-1) in the user's
+    playtime/rating/status-derived taste profile — render as a bar
+    relative to the top entry, not as an absolute percentage."""
+    name: str
+    weight: float
+
+
+class TasteProfilePlayHistory(BaseModel):
+    """The real taste signal the ranker actually scores against —
+    genre_prefs/theme_prefs from build_user_profile_dict, weighted by
+    playtime, rating, status, and achievements. Deliberately NOT the
+    same computation as Stats page's Top Genres (a flat, unweighted
+    incidence count across the whole owned library)."""
+    top_genres: list[TasteProfileGenreWeight]
+    top_themes: list[TasteProfileGenreWeight]
+    games_considered: int
+    note: str
+
+
+class TasteProfileRatings(BaseModel):
+    """Personal ratings (UserGame.personal_rating) and written reviews
+    (UserReview.would_recommend) — both real inputs to the ranker's
+    implicit-score/questionnaire-adjacent signals, entirely separate
+    from like/dislike feedback."""
+    rated_count: int
+    avg_rating: Optional[float] = None
+    reviews_written: int
+    would_recommend_count: int
+    would_not_recommend_count: int
+    note: str
+
+
+class TasteProfileQuestionnaireAnswer(BaseModel):
+    """One answered questionnaire question, already formatted for
+    display. used_in_matching is False only for q1_gameplay_preference
+    and q7_graphics_importance — calculate_questionnaire_match_score
+    never reads either (no reliable game data to check them against);
+    stating that honestly here, rather than implying every answer
+    shapes recommendations, is the whole point of this endpoint."""
+    question_id: str
+    question_text: str
+    answer_display: str
+    used_in_matching: bool
+
+
+class TasteProfileQuestionnaire(BaseModel):
+    completed: bool
+    completed_at: Optional[datetime] = None
+    answers: list[TasteProfileQuestionnaireAnswer]
+    note: str
+
+
+class TasteProfileRead(BaseModel):
+    """Every real signal that feeds the recommender for this user, in
+    one response — the honest counterpart to the old "What I've Learned"
+    tab, which showed only the `feedback` section below and implied that
+    was the whole picture."""
+    play_history: TasteProfilePlayHistory
+    ratings: TasteProfileRatings
+    questionnaire: TasteProfileQuestionnaire
+    feedback: FeedbackStatsRead
+    taste_description: Optional[str] = None
