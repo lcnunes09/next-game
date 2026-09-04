@@ -381,13 +381,18 @@ class TestParseIGDBData:
 class TestEnrichGameHeaderImage:
     """
     Steam's header is a wide banner; IGDB's cover is a portrait box art —
-    visually different shapes, not interchangeable. Confirmed missing
-    entirely on real Xbox/PlayStation library games that had a confident IGDB
-    match but no cover, because the enrichment path never queried IGDB's
-    cover field at all until this was added.
+    visually different shapes, not interchangeable. An earlier version of
+    this enrichment path gap-filled a missing header_image with IGDB's
+    portrait cover anyway ("something is better than nothing") — confirmed
+    live this session to be actively wrong: every consumer renders
+    header_image with a blind landscape object-cover crop, so a portrait
+    cover in that slot renders as a badly-cropped sliver, worse than the
+    placeholder shown for a null header_image. IGDB's cover is never used
+    to fill header_image at all now — only a genuinely landscape source
+    (Steam's own sync, a platform tile) ever populates it.
     """
 
-    async def test_a_confident_match_fills_in_a_missing_header_image(self, db: Session):
+    async def test_a_confident_match_does_not_fill_header_image_from_igdbs_cover(self, db: Session):
         from tests.conftest import make_game
         from api.igdb import enrich_game
 
@@ -400,7 +405,7 @@ class TestEnrichGameHeaderImage:
             }]):
                 await enrich_game(game, db)
 
-        assert game.header_image == "https://images.igdb.com/igdb/image/upload/t_cover_big/abc.jpg"
+        assert game.header_image is None
 
     async def test_a_confident_match_also_fills_in_the_widescreen_artwork(self, db: Session):
         """The wide artwork isn't aliased onto header_image (unlike the cover

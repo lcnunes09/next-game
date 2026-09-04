@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 
 from config import get_settings
 from models import Game
-from services.igdb_match import cover_image_url, artwork_image_url
+from services.igdb_match import artwork_image_url
 
 logger = logging.getLogger(__name__)
 
@@ -76,8 +76,8 @@ def _extract_steam_appid(igdb_game: dict) -> Optional[int]:
     return None
 
 
-def _parse_catalog_game(igdb_game: dict, cover_map: Optional[dict] = None) -> dict:
-    """Parse IGDB game dict into fields for Game upsert. cover_map: cover_id -> image_id (fallback)."""
+def _parse_catalog_game(igdb_game: dict) -> dict:
+    """Parse IGDB game dict into fields for Game upsert."""
     genres = [g["name"] for g in igdb_game.get("genres") or []]
     themes = [t["name"] for t in igdb_game.get("themes") or []]
     game_modes = [m["name"] for m in igdb_game.get("game_modes") or []]
@@ -98,7 +98,6 @@ def _parse_catalog_game(igdb_game: dict, cover_map: Optional[dict] = None) -> di
         first_release_date = datetime.fromtimestamp(release_ts, tz=timezone.utc)
         release_year = first_release_date.year
 
-    header_image = cover_image_url(igdb_game.get("cover"), cover_map)
     igdb_artwork_url = artwork_image_url(igdb_game.get("artworks"))
 
     # Extract age ratings (to filter adult content)
@@ -126,7 +125,10 @@ def _parse_catalog_game(igdb_game: dict, cover_map: Optional[dict] = None) -> di
         "igdb_aggregated_rating": igdb_game.get("aggregated_rating"),
         "igdb_status": igdb_game.get("status"),
         "steam_appid": _extract_steam_appid(igdb_game),
-        "header_image": header_image,
+        # No "header_image" key on purpose — see the matching note in
+        # api/igdb.py's parse_igdb_data. header_image is filled only by a
+        # genuinely landscape source (Steam sync), never by IGDB's portrait
+        # cover art.
         "igdb_artwork_url": igdb_artwork_url,
         "category": igdb_game.get("category"),
         "age_ratings": age_ratings if age_ratings else None,
@@ -170,7 +172,6 @@ def _upsert_catalog_game(db: Session, parsed: dict) -> Game:
         igdb_id=igdb_id,
         name=parsed["name"],
         description=parsed.get("description"),
-        header_image=parsed.get("header_image"),
         igdb_artwork_url=parsed.get("igdb_artwork_url"),
         genres=parsed.get("genres") or [],
         themes=parsed.get("themes") or [],
@@ -194,20 +195,6 @@ def _upsert_catalog_game(db: Session, parsed: dict) -> Game:
     db.commit()
     db.refresh(game)
     return game
-
-
-async def _fetch_cover_image_ids(cover_ids: list[int]) -> dict[int, str]:
-    """Fetch image_id for each cover id from IGDB covers endpoint. Returns map cover_id -> image_id."""
-    if not cover_ids:
-        return {}
-    from api.igdb import igdb_query
-
-    ids_str = ",".join(str(i) for i in cover_ids[:500])
-    query = f"fields id,image_id; where id = ({ids_str}); limit 500;"
-    results = await igdb_query("covers", query)
-    if not isinstance(results, list):
-        return {}
-    return {c["id"]: c["image_id"] for c in results if c.get("image_id")}
 
 
 async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
@@ -293,18 +280,9 @@ async def ingest_new_releases(db: Session, now: Optional[datetime] = None, limit
         if not batch:
             break
 
-        cover_ids = []
-        for g in batch:
-            c = g.get("cover")
-            if isinstance(c, int):
-                cover_ids.append(c)
-            elif isinstance(c, dict) and c.get("id") is not None:
-                cover_ids.append(c["id"])
-        cover_map = await _fetch_cover_image_ids(cover_ids) if cover_ids else {}
-
         for igdb_game in batch:
             try:
-                parsed = _parse_catalog_game(igdb_game, cover_map)
+                parsed = _parse_catalog_game(igdb_game)
                 if not parsed.get("igdb_id"):
                     continue
                 _upsert_catalog_game(db, parsed)
@@ -476,18 +454,9 @@ async def ingest_catalog(db: Session, limit: Optional[int] = None) -> int:
         if not batch:
             break
 
-        cover_ids = []
-        for g in batch:
-            c = g.get("cover")
-            if isinstance(c, int):
-                cover_ids.append(c)
-            elif isinstance(c, dict) and c.get("id") is not None:
-                cover_ids.append(c["id"])
-        cover_map = await _fetch_cover_image_ids(cover_ids) if cover_ids else {}
-
         for igdb_game in batch:
             try:
-                parsed = _parse_catalog_game(igdb_game, cover_map)
+                parsed = _parse_catalog_game(igdb_game)
                 if not parsed.get("igdb_id"):
                     continue
                 _upsert_catalog_game(db, parsed)
@@ -565,21 +534,11 @@ async def ingest_master_database(db: Session, redis_client) -> int:
             logger.warning("Empty batch at offset %d, stopping", offset)
             break
         
-        # Process cover images
-        cover_ids = []
-        for g in batch:
-            c = g.get("cover")
-            if isinstance(c, int):
-                cover_ids.append(c)
-            elif isinstance(c, dict) and c.get("id") is not None:
-                cover_ids.append(c["id"])
-        cover_map = await _fetch_cover_image_ids(cover_ids) if cover_ids else {}
-        
         # Upsert games
         batch_count = 0
         for igdb_game in batch:
             try:
-                parsed = _parse_catalog_game(igdb_game, cover_map)
+                parsed = _parse_catalog_game(igdb_game)
                 if not parsed.get("igdb_id"):
                     continue
                 

@@ -25,23 +25,22 @@ async def test_ingest_master_database_from_scratch(db, redis_client):
     ]
     
     with patch("services.igdb_catalog._fetch_master_batch", new_callable=AsyncMock) as mock_fetch:
-        with patch("services.igdb_catalog._fetch_cover_image_ids", new_callable=AsyncMock, return_value={}):
-            # Return one batch, then empty to stop
-            mock_fetch.side_effect = [mock_batch, []]
-            
-            count = await ingest_master_database(db, redis_client)
-            
-            # Verify started from batch 0
-            assert mock_fetch.call_count == 2
-            first_call = mock_fetch.call_args_list[0]
-            assert first_call[0][0] == 0  # offset = 0
-            
-            # Verify progress was tracked
-            assert redis_client.setex.called
-            
-            # Verify completion
-            progress = redis_client.get("master_db_progress")
-            assert progress.decode() == "complete"
+        # Return one batch, then empty to stop
+        mock_fetch.side_effect = [mock_batch, []]
+
+        count = await ingest_master_database(db, redis_client)
+
+        # Verify started from batch 0
+        assert mock_fetch.call_count == 2
+        first_call = mock_fetch.call_args_list[0]
+        assert first_call[0][0] == 0  # offset = 0
+
+        # Verify progress was tracked
+        assert redis_client.setex.called
+
+        # Verify completion
+        progress = redis_client.get("master_db_progress")
+        assert progress.decode() == "complete"
 
 
 @pytest.mark.asyncio
@@ -51,15 +50,14 @@ async def test_ingest_master_database_resume_from_last_batch(db, redis_client):
     redis_client.setex("master_db_last_batch", 3600, "5")
     
     with patch("services.igdb_catalog._fetch_master_batch", new_callable=AsyncMock) as mock_fetch:
-        with patch("services.igdb_catalog._fetch_cover_image_ids", new_callable=AsyncMock, return_value={}):
-            # Return empty to stop immediately
-            mock_fetch.return_value = []
-            
-            await ingest_master_database(db, redis_client)
-            
-            # Verify started from batch 6 (last_batch + 1)
-            first_call = mock_fetch.call_args_list[0]
-            assert first_call[0][0] == 3000  # offset = 6 * 500
+        # Return empty to stop immediately
+        mock_fetch.return_value = []
+
+        await ingest_master_database(db, redis_client)
+
+        # Verify started from batch 6 (last_batch + 1)
+        first_call = mock_fetch.call_args_list[0]
+        assert first_call[0][0] == 3000  # offset = 6 * 500
 
 
 @pytest.mark.asyncio
@@ -81,15 +79,14 @@ async def test_ingest_master_database_tracks_progress(db, redis_client):
     ]
     
     with patch("services.igdb_catalog._fetch_master_batch", new_callable=AsyncMock) as mock_fetch:
-        with patch("services.igdb_catalog._fetch_cover_image_ids", new_callable=AsyncMock, return_value={}):
-            # Return 2 batches, then empty
-            mock_fetch.side_effect = [mock_batch, mock_batch, []]
-            
-            await ingest_master_database(db, redis_client)
-            
-            # Verify progress was set multiple times
-            setex_calls = [call for call in redis_client.setex.call_args_list if call[0][0] == "master_db_progress"]
-            assert len(setex_calls) >= 2  # At least 2 progress updates
+        # Return 2 batches, then empty
+        mock_fetch.side_effect = [mock_batch, mock_batch, []]
+
+        await ingest_master_database(db, redis_client)
+
+        # Verify progress was set multiple times
+        setex_calls = [call for call in redis_client.setex.call_args_list if call[0][0] == "master_db_progress"]
+        assert len(setex_calls) >= 2  # At least 2 progress updates
 
 
 @pytest.mark.asyncio
@@ -123,17 +120,16 @@ async def test_ingest_master_database_skips_duplicates(db, redis_client):
     ]
     
     with patch("services.igdb_catalog._fetch_master_batch", new_callable=AsyncMock) as mock_fetch:
-        with patch("services.igdb_catalog._fetch_cover_image_ids", new_callable=AsyncMock, return_value={}):
-            mock_fetch.side_effect = [mock_batch, []]
-            
-            count = await ingest_master_database(db, redis_client)
-            
-            # Verify no new games added (duplicate skipped)
-            assert count == 0
-            
-            # Verify existing game not modified
-            db.refresh(existing_game)
-            assert existing_game.name == "Existing Game"
+        mock_fetch.side_effect = [mock_batch, []]
+
+        count = await ingest_master_database(db, redis_client)
+
+        # Verify no new games added (duplicate skipped)
+        assert count == 0
+
+        # Verify existing game not modified
+        db.refresh(existing_game)
+        assert existing_game.name == "Existing Game"
 
 
 @pytest.mark.asyncio
@@ -184,16 +180,15 @@ async def test_ingest_master_database_cleans_up_unwanted_games_first(db, redis_c
     db.commit()
     
     with patch("services.igdb_catalog._fetch_master_batch", new_callable=AsyncMock) as mock_fetch:
-        with patch("services.igdb_catalog._fetch_cover_image_ids", new_callable=AsyncMock, return_value={}):
-            mock_fetch.return_value = []
-            
-            await ingest_master_database(db, redis_client)
-            
-            # Verify unwanted games were deleted
-            from models import Game
-            remaining_games = db.query(Game).all()
-            remaining_ids = [g.igdb_id for g in remaining_games]
-            
-            assert 2001 not in remaining_ids  # DLC removed
-            assert 2002 not in remaining_ids  # Adult removed
-            assert 2003 not in remaining_ids  # No genres removed
+        mock_fetch.return_value = []
+
+        await ingest_master_database(db, redis_client)
+
+        # Verify unwanted games were deleted
+        from models import Game
+        remaining_games = db.query(Game).all()
+        remaining_ids = [g.igdb_id for g in remaining_games]
+
+        assert 2001 not in remaining_ids  # DLC removed
+        assert 2002 not in remaining_ids  # Adult removed
+        assert 2003 not in remaining_ids  # No genres removed

@@ -80,7 +80,7 @@ class TestParseCatalogGame:
         assert out["release_year"] == 2022
         assert out["first_release_date"] == datetime.fromtimestamp(1645689600, tz=timezone.utc)
         assert out["steam_appid"] == 1245620
-        assert out.get("header_image") is None
+        assert "header_image" not in out
 
     def test_parses_igdb_status(self):
         """Confirmed live: relying on first_release_date alone let a
@@ -96,16 +96,15 @@ class TestParseCatalogGame:
         assert out["first_release_date"] is None
         assert out["release_year"] is None
 
-    def test_header_image_from_cover_url(self):
+    def test_never_produces_a_header_image_key(self):
+        """header_image must never be sourced from IGDB's cover art — it's
+        portrait box art, not a landscape banner, and every consumer of
+        header_image renders it with a blind landscape object-cover crop.
+        Confirmed live: this was landing real portrait covers in landscape
+        hero slots across Library and Discover alike."""
         igdb = {"id": 300, "name": "With Cover", "cover": {"url": "//images.igdb.com/igdb/image/upload/t_thumb/abc.jpg"}}
-        out = _parse_catalog_game(igdb, None)
-        assert out["header_image"] == "https://images.igdb.com/igdb/image/upload/t_cover_big/abc.jpg"
-
-    def test_header_image_from_cover_map(self):
-        igdb = {"id": 301, "name": "With Cover Id", "cover": 999}
-        cover_map = {999: "abc123xyz"}
-        out = _parse_catalog_game(igdb, cover_map)
-        assert out["header_image"] == "https://images.igdb.com/igdb/image/upload/t_cover_big/abc123xyz.jpg"
+        out = _parse_catalog_game(igdb)
+        assert "header_image" not in out
 
     def test_igdb_artwork_url_from_artworks(self):
         igdb = {
@@ -210,6 +209,41 @@ class TestUpsertCatalogGame:
         }
         game = _upsert_catalog_game(db, parsed)
         assert game.igdb_dlc_ids == [333]
+
+    def test_update_existing_never_clobbers_a_real_header_image(self, db):
+        """Regression test for a real, confirmed-live bug: a weekly catalog
+        re-ingest used to unconditionally overwrite header_image with
+        parsed["header_image"] on every refresh — silently replacing a real
+        Steam banner with IGDB's portrait cover on the very next ingest.
+        Since _parse_catalog_game no longer produces a header_image key at
+        all, the update loop (which only setattrs keys present in parsed)
+        can never touch it again."""
+        from models import Game
+        existing = Game(
+            steam_appid=570, igdb_id=77777, name="Real Banner",
+            header_image="https://cdn.cloudflare.steamstatic.com/steam/apps/570/header.jpg",
+        )
+        db.add(existing)
+        db.commit()
+        db.refresh(existing)
+
+        parsed = {
+            "igdb_id": 77777,
+            "name": "Real Banner",
+            "steam_appid": 570,
+            "genres": ["Action"],
+            "themes": [],
+            "game_modes": [],
+            "player_perspectives": [],
+            "developer": None,
+            "publisher": None,
+            "release_year": 2013,
+            "igdb_rating": None,
+            "igdb_rating_count": None,
+            "igdb_aggregated_rating": None,
+        }
+        game = _upsert_catalog_game(db, parsed)
+        assert game.header_image == "https://cdn.cloudflare.steamstatic.com/steam/apps/570/header.jpg"
 
     def test_insert_new_with_steam_appid(self, db):
         parsed = {
