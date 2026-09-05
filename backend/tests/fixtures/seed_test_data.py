@@ -14,20 +14,26 @@ Environment:
 """
 import os
 import sys
-from datetime import datetime, UTC
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 # Add backend to path so we can import models
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 
-from models import Base, User, Game, UserGame, Recommendation
+import platforms
+from models import Base, User, Game, UserGame, Recommendation, PlatformAccount
+from services import sync_state
 from config import get_settings
 
 # Test user credentials (known, deterministic)
 TEST_STEAM_ID = "76561198000000000"  # Fake Steam ID for testing
 TEST_DISPLAY_NAME = "E2E Test User"
 TEST_AVATAR_URL = "https://avatars.steamstatic.com/test.jpg"
+# steam_appid has a unique constraint (models.Game) — reseeding must clear
+# these exact rows too, or a second run fails outright instead of resetting
+# to a known state, the same idempotency the user/library/rec cleanup below
+# already assumes.
+TEST_GAME_STEAM_APPIDS = [570, 1091500, 1245620, 292030, 1174180]
 
 def get_test_engine():
     """Get SQLAlchemy engine for test database."""
@@ -46,6 +52,13 @@ def get_test_engine():
     
     return create_engine(test_db_url)
 
+def _existing_test_user_id(session):
+    """Identity now lives on PlatformAccount, not a User.steam_id column
+    (see models.User's own comment) — resolve the seeded user's id the same
+    way the app does everywhere else, via services.sync_state."""
+    account = sync_state.get_by_identity(session, platforms.STEAM, TEST_STEAM_ID)
+    return account.user_id if account else None
+
 def seed_test_data():
     """Seed test database with known data for E2E tests."""
     engine = get_test_engine()
@@ -57,21 +70,29 @@ def seed_test_data():
     session = Session()
     
     try:
-        # Clear existing test data
-        session.query(Recommendation).filter(Recommendation.user_id == 1).delete()
-        session.query(UserGame).filter(UserGame.user_id == 1).delete()
-        session.query(User).filter(User.steam_id == TEST_STEAM_ID).delete()
+        # Clear existing test data — makes reseeding idempotent instead of
+        # failing on the steam_appid/PlatformAccount unique constraints a
+        # second run would otherwise hit.
+        existing_user_id = _existing_test_user_id(session)
+        if existing_user_id is not None:
+            session.query(Recommendation).filter(Recommendation.user_id == existing_user_id).delete()
+            session.query(UserGame).filter(UserGame.user_id == existing_user_id).delete()
+            # Bulk .delete() doesn't fire ORM cascades — PlatformAccount
+            # must go before User explicitly, or the FK delete below fails.
+            session.query(PlatformAccount).filter(PlatformAccount.user_id == existing_user_id).delete()
+            session.query(User).filter(User.id == existing_user_id).delete()
+        session.query(Game).filter(Game.steam_appid.in_(TEST_GAME_STEAM_APPIDS)).delete(synchronize_session=False)
         session.commit()
-        
-        # Create test user
-        user = User(
-            steam_id=TEST_STEAM_ID,
-            display_name=TEST_DISPLAY_NAME,
-            avatar_url=TEST_AVATAR_URL,
-            last_sync_at=datetime.now(UTC)
-        )
+
+        # Create test user — identity (Steam id) lives on PlatformAccount,
+        # linked via sync_state.ensure_account, the same path every real
+        # sign-in and tests/conftest.py's own make_user() already use.
+        user = User(display_name=TEST_DISPLAY_NAME, avatar_url=TEST_AVATAR_URL, profile_url="")
         session.add(user)
         session.flush()  # Get user.id
+        sync_state.ensure_account(
+            session, user, platforms.STEAM, TEST_STEAM_ID, display_name=TEST_DISPLAY_NAME
+        )
         
         # Create test games
         games_data = [
@@ -83,7 +104,6 @@ def seed_test_data():
                 "themes": ["Fantasy"],
                 "game_modes": ["Multiplayer"],
                 "igdb_rating": 85.0,
-                "igdb_slug": "dota-2",
             },
             {
                 "steam_appid": 1091500,  # Cyberpunk 2077
@@ -93,7 +113,6 @@ def seed_test_data():
                 "themes": ["Sci-Fi", "Open World"],
                 "game_modes": ["Single Player"],
                 "igdb_rating": 78.0,
-                "igdb_slug": "cyberpunk-2077",
                 "hltb_main": 25.0,
                 "hltb_completionist": 103.0,
             },
@@ -105,7 +124,6 @@ def seed_test_data():
                 "themes": ["Fantasy", "Open World"],
                 "game_modes": ["Single Player", "Multiplayer"],
                 "igdb_rating": 93.0,
-                "igdb_slug": "elden-ring",
                 "hltb_main": 53.0,
                 "hltb_completionist": 133.0,
             },
@@ -117,7 +135,6 @@ def seed_test_data():
                 "themes": ["Fantasy", "Open World"],
                 "game_modes": ["Single Player"],
                 "igdb_rating": 92.0,
-                "igdb_slug": "the-witcher-3-wild-hunt",
                 "hltb_main": 51.0,
                 "hltb_completionist": 173.0,
             },
@@ -129,44 +146,47 @@ def seed_test_data():
                 "themes": ["Western", "Open World"],
                 "game_modes": ["Single Player", "Multiplayer"],
                 "igdb_rating": 93.0,
-                "igdb_slug": "red-dead-redemption-2",
                 "hltb_main": 50.0,
                 "hltb_completionist": 181.0,
             },
         ]
         
-        for game_data in games_data:
-            game = Game(**game_data)
+        # Real inserted ids, not assumed positions — a fresh auto-increment
+        # sequence does NOT reset on DELETE (only TRUNCATE does), so a
+        # second seed run allocates new ids past whatever the first run
+        # used. Hardcoding game_id 1-5 here worked only ever once.
+        created_games = [Game(**game_data) for game_data in games_data]
+        for game in created_games:
             session.add(game)
-        
         session.flush()  # Get game IDs
-        
+        dota2, cyberpunk, elden_ring, witcher3, rdr2 = created_games
+
         # Create user_games (library entries)
         # First 3 games are in library with playtime
         user_games_data = [
             {
                 "user_id": user.id,
-                "game_id": 1,  # Dota 2
+                "game_id": dota2.id,
                 "playtime_minutes": 12000,  # 200 hours
                 "status": "played",
-                "achievements_unlocked": 50,
-                "achievements_total": 100,
+                "achievement_unlocked": 50,
+                "achievement_count": 100,
             },
             {
                 "user_id": user.id,
-                "game_id": 2,  # Cyberpunk 2077
+                "game_id": cyberpunk.id,
                 "playtime_minutes": 3000,  # 50 hours
                 "status": "playing",
-                "achievements_unlocked": 20,
-                "achievements_total": 50,
+                "achievement_unlocked": 20,
+                "achievement_count": 50,
             },
             {
                 "user_id": user.id,
-                "game_id": 3,  # Elden Ring
+                "game_id": elden_ring.id,
                 "playtime_minutes": 600,  # 10 hours
                 "status": "backlog",
-                "achievements_unlocked": 5,
-                "achievements_total": 42,
+                "achievement_unlocked": 5,
+                "achievement_count": 42,
             },
         ]
         
@@ -178,14 +198,14 @@ def seed_test_data():
         recommendations_data = [
             {
                 "user_id": user.id,
-                "game_id": 4,  # The Witcher 3
+                "game_id": witcher3.id,
                 "score": 0.92,
                 "content_score": 0.88,
                 "explanation_text": "Based on your love for open-world RPGs like Cyberpunk 2077 and Elden Ring, The Witcher 3 is a perfect match. It features a rich fantasy world, deep storytelling, and engaging combat.",
             },
             {
                 "user_id": user.id,
-                "game_id": 5,  # Red Dead Redemption 2
+                "game_id": rdr2.id,
                 "score": 0.85,
                 "content_score": 0.82,
                 "explanation_text": "If you enjoyed the open-world exploration in Elden Ring, Red Dead Redemption 2 offers a similarly immersive experience with a stunning Western setting and compelling narrative.",
@@ -217,9 +237,15 @@ def clean_test_data():
     session = Session()
     
     try:
-        session.query(Recommendation).filter(Recommendation.user_id == 1).delete()
-        session.query(UserGame).filter(UserGame.user_id == 1).delete()
-        session.query(User).filter(User.steam_id == TEST_STEAM_ID).delete()
+        existing_user_id = _existing_test_user_id(session)
+        if existing_user_id is not None:
+            session.query(Recommendation).filter(Recommendation.user_id == existing_user_id).delete()
+            session.query(UserGame).filter(UserGame.user_id == existing_user_id).delete()
+            # Bulk .delete() doesn't fire ORM cascades — PlatformAccount
+            # must go before User explicitly, or the FK delete below fails.
+            session.query(PlatformAccount).filter(PlatformAccount.user_id == existing_user_id).delete()
+            session.query(User).filter(User.id == existing_user_id).delete()
+        session.query(Game).filter(Game.steam_appid.in_(TEST_GAME_STEAM_APPIDS)).delete(synchronize_session=False)
         session.commit()
         print("✅ Test data cleaned successfully!")
     except Exception as e:

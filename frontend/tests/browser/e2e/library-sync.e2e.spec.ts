@@ -46,8 +46,10 @@ test.describe("Library Sync (True E2E)", () => {
     await page.goto("/library")
     await page.waitForLoadState("networkidle")
 
-    // Find Elden Ring card (status: backlog in seed data)
-    const eldenRingCard = page.locator('[data-testid="game-card"]').filter({ hasText: "Elden Ring" })
+    // Find Elden Ring card (status: backlog in seed data) — GameCard has no
+    // data-testid; this app's established e2e convention (see accessibility.spec.ts)
+    // locates a card via its .group wrapper + h2[title] heading instead.
+    const eldenRingCard = page.locator(".group").filter({ has: page.locator('h2[title="Elden Ring"]') })
     await eldenRingCard.waitFor({ timeout: 10_000 })
 
     // Open game detail modal
@@ -70,7 +72,7 @@ test.describe("Library Sync (True E2E)", () => {
     await page.waitForLoadState("networkidle")
 
     // Open modal again
-    const eldenRingCardAfter = page.locator('[data-testid="game-card"]').filter({ hasText: "Elden Ring" })
+    const eldenRingCardAfter = page.locator(".group").filter({ has: page.locator('h2[title="Elden Ring"]') })
     await eldenRingCardAfter.click()
     await page.getByRole("heading", { name: "Elden Ring" }).waitFor({ timeout: 5_000 })
 
