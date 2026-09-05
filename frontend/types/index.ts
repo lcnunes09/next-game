@@ -360,3 +360,69 @@ export interface RecommendationFeedback {
   removed_at: string | null
   game?: Game
 }
+
+// ── Patterns (Insights → Patterns tab) ─────────────────────────────
+// Data-analyst findings computed per user from the whole library. Every
+// finding carries the same three-way status; headlines are generated
+// server-side from the user's own numbers so the frontend never invents a
+// claim. See backend services/patterns.py.
+
+/** "found": a real pattern, stated in `headline`. "no_pattern": enough data, no signal — `headline` says so. "no_data": below the minimum sample — `note` says what's needed. */
+export type PatternStatus = "found" | "no_pattern" | "no_data"
+
+/** One bar of a bucketed comparison (a length band, a recency band). */
+export interface PatternBucket {
+  label: string
+  games: number
+  hours: number
+  finished: number
+  finished_pct: number | null
+  avg_rating: number | null
+}
+
+/** A named example — the thing that makes a finding recognizable. */
+export interface PatternGameRef {
+  game_id: number
+  name: string
+  hours: number
+  personal_rating: number | null
+}
+
+export interface LengthVsFinishing {
+  status: PatternStatus
+  headline: string
+  note: string
+  buckets: PatternBucket[]
+}
+
+export interface ShelvedPlaying {
+  status: PatternStatus
+  headline: string
+  note: string
+  total_playing: number
+  buckets: PatternBucket[]
+  top_shelved: PatternGameRef[]
+}
+
+export interface GenreUntouched {
+  genre: string
+  owned: number
+  untouched: number
+  untouched_pct: number
+}
+
+export interface NeverPlayed {
+  status: PatternStatus
+  headline: string
+  note: string
+  owned: number
+  untouched: number
+  untouched_pct: number | null
+  by_genre: GenreUntouched[]
+}
+
+export interface PatternsRead {
+  length_vs_finishing: LengthVsFinishing
+  shelved_playing: ShelvedPlaying
+  never_played: NeverPlayed
+}

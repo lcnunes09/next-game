@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry } from "@/types"
+import type { UserGame, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead } from "@/types"
 export type { FeedbackStats } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
@@ -144,6 +144,10 @@ export function recalculateStatuses(): Promise<{ updated: number; total: number 
 
 export function getStats(): Promise<LibraryStats> {
   return apiFetch<LibraryStats>(`/api/stats`)
+}
+
+export function getPatterns(): Promise<PatternsRead> {
+  return apiFetch<PatternsRead>(`/api/stats/patterns`)
 }
 
 // ── Users ─────────────────────────────────────────────────────────────────────

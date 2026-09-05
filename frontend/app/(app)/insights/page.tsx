@@ -13,12 +13,14 @@ import FeedbackHistoryTab from "@/components/FeedbackHistoryTab"
 import LearnedPreferencesTab from "@/components/LearnedPreferencesTab"
 import HowItWorksTab from "@/components/HowItWorksTab"
 import RecommendationHealthTab from "@/components/RecommendationHealthTab"
+import PatternsTab from "@/components/PatternsTab"
 
 const TABS_ID = "insights"
 
-const TABS: (SegmentedItem & { value: "feedback" | "learned" | "how" | "health" })[] = [
+const TABS: (SegmentedItem & { value: "feedback" | "learned" | "patterns" | "how" | "health" })[] = [
   { value: "feedback", label: "Feedback History" },
   { value: "learned", label: "What I've Learned" },
+  { value: "patterns", label: "Patterns" },
   { value: "how", label: "How It Works" },
   { value: "health", label: "Recommendation Health" },
 ]
@@ -55,6 +57,7 @@ export default function InsightsPage() {
           {activeTab === value && (
             value === "feedback" ? <FeedbackHistoryTab /> :
             value === "learned" ? <LearnedPreferencesTab /> :
+            value === "patterns" ? <PatternsTab /> :
             value === "how" ? <HowItWorksTab /> :
             <RecommendationHealthTab />
           )}

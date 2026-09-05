@@ -277,3 +277,66 @@ def test_invalidate_swallows_redis_delete_error():
         from api.stats import _invalidate
 
         _invalidate(1)
+
+
+# ── GET /api/stats/patterns ─────────────────────────────────────────────
+
+async def test_patterns_returns_every_section_with_honest_no_data_for_a_fresh_account(client: AsyncClient, db):
+    make_user(db)
+    response = await client.get("/api/stats/patterns")
+    assert response.status_code == 200
+    data = response.json()
+    assert set(data) == {"length_vs_finishing", "shelved_playing", "never_played"}
+    for section in data.values():
+        assert section["status"] == "no_data"
+        assert section["headline"] and section["note"]
+
+
+async def test_patterns_computes_a_real_finding_from_library_rows(client: AsyncClient, db):
+    user = make_user(db)
+    for i in range(30):
+        game = make_game(db, steam_appid=1000 + i, name=f"Owned {i}", genres=["RPG"])
+        make_user_game(db, user, game, playtime_minutes=0 if i < 15 else 120)
+    response = await client.get("/api/stats/patterns")
+    assert response.status_code == 200
+    never = response.json()["never_played"]
+    assert never["status"] == "found"
+    assert never["owned"] == 30 and never["untouched"] == 15
+    assert "15 of 30 games (50%)" in never["headline"]
+
+
+async def test_patterns_served_from_redis_cache_when_available(client: AsyncClient, db):
+    make_user(db)
+    cached = {
+        "length_vs_finishing": {"status": "no_data", "headline": "CACHED", "note": "n", "buckets": []},
+        "shelved_playing": {"status": "no_data", "headline": "CACHED", "note": "n", "total_playing": 0, "buckets": [], "top_shelved": []},
+        "never_played": {"status": "no_data", "headline": "CACHED", "note": "n", "owned": 0, "untouched": 0, "untouched_pct": None, "by_genre": []},
+    }
+    mock_rc = MagicMock()
+    mock_rc.get.return_value = json.dumps(cached)
+    with patch("api.stats._get_redis", return_value=mock_rc):
+        response = await client.get("/api/stats/patterns")
+    assert response.status_code == 200
+    assert response.json()["never_played"]["headline"] == "CACHED"
+
+
+async def test_patterns_writes_cache_after_compute(client: AsyncClient, db):
+    make_user(db)
+    mock_rc = MagicMock()
+    mock_rc.get.return_value = None
+    with patch("api.stats._get_redis", return_value=mock_rc):
+        response = await client.get("/api/stats/patterns")
+    assert response.status_code == 200
+    key, ttl, payload = mock_rc.setex.call_args.args
+    assert key.startswith("patterns:v1:")
+    assert ttl == 300
+    assert "never_played" in payload
+
+
+def test_invalidate_clears_the_patterns_key_alongside_stats():
+    from api.stats import _invalidate
+    mock_rc = MagicMock()
+    with patch("api.stats._get_redis", return_value=mock_rc):
+        _invalidate(7)
+    deleted = {call.args[0] for call in mock_rc.delete.call_args_list}
+    assert deleted == {"stats:v6:7", "patterns:v1:7"}

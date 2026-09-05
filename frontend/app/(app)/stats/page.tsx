@@ -8,6 +8,7 @@ import {
 } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Progress, type ProgressColor } from "@/components/ui/progress"
+import { ProgressRow } from "@/components/ui/progress-row"
 import { StatCard } from "@/components/StatCard"
 import { SectionHeader } from "@/components/ui/section-header"
 import { PageHeader } from "@/components/layout/PageHeader"
@@ -15,21 +16,6 @@ import { cn, formatPlaytime } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
 import type { LibraryStats, PlayedGameEntry } from "@/types"
 import { getStats } from "@/lib/api"
-
-function ProgressRow({
-  label, value, max, formatted, color = "purple",
-}: {
-  label: string; value: number; max: number; formatted: string; color?: ProgressColor
-}) {
-  const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0
-  return (
-    <div className="flex items-center gap-3">
-      <span className="w-24 text-sm text-text-secondary shrink-0 truncate">{label}</span>
-      <Progress value={pct} color={color} size="lg" className="flex-1" aria-label={label} />
-      <span className="w-28 text-right text-xs text-text-muted shrink-0">{formatted}</span>
-    </div>
-  )
-}
 
 function TopPlayedList({ entries }: { entries: PlayedGameEntry[] }) {
   if (entries.length === 0) {
