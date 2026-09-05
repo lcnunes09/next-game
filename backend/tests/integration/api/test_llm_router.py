@@ -9,7 +9,7 @@ import pytest
 from unittest.mock import patch
 from httpx import AsyncClient
 
-from tests.conftest import UNKNOWN_STEAM_ID, make_user, make_game, make_user_game
+from tests.conftest import UNKNOWN_STEAM_ID, as_platform_user, make_user, make_game, make_user_game
 
 
 STEAM_ID = "76561198000000001"
@@ -91,3 +91,26 @@ class TestMoodSearch:
             )
         assert response.status_code == 200
         mock_mood.assert_called_once()
+
+    async def test_chat_and_mood_work_for_an_account_with_no_linked_steam_profile(self, client: AsyncClient):
+        """The route only needs user.id — depending on current_steam_id was
+        dead code that also 400'd any Xbox/PlayStation-only account."""
+        xbox_headers = as_platform_user("xbox-user-1", platform="xbox")
+        with patch("api.llm_router.chat", return_value="Try something new!"):
+            chat_response = await client.post("/api/llm/chat", json={"message": "hi"}, headers=xbox_headers)
+        assert chat_response.status_code == 200
+
+        with patch("api.llm_router.mood_search", return_value="Try Celeste!"):
+            mood_response = await client.post("/api/llm/mood", json={"message": "something relaxing"}, headers=xbox_headers)
+        assert mood_response.status_code == 200
+
+    async def test_mood_search_rejects_an_overlong_message(self, client: AsyncClient):
+        response = await client.post("/api/llm/mood", json={"message": "a" * 501})
+        assert response.status_code == 422
+
+    async def test_mood_search_returns_503_when_ollama_is_busy(self, client: AsyncClient):
+        from services.rate_limiter import RateLimitTimeout
+
+        with patch("api.llm_router.acquire", side_effect=RateLimitTimeout("no token")):
+            response = await client.post("/api/llm/mood", json={"message": "something relaxing"})
+        assert response.status_code == 503

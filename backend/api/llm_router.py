@@ -1,17 +1,33 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from config import get_settings
 from database import get_db
-from api.deps import current_steam_id, current_user
+from api.deps import current_user
 from models import User, UserGame, Game
 from schemas import ChatMessage, ChatResponse
 from llm.ollama_client import chat, mood_search
+from services.rate_limiter import acquire, Lane, RateLimitTimeout
 
 router = APIRouter()
+settings = get_settings()
+
+#: Both routes below hit the same single local Ollama process — one shared
+#: bucket protects that one resource, not a per-user quota (same shape as
+#: every other host-facing bucket in rate_limiter.BUCKETS).
+_OLLAMA_BUCKET = "ollama"
+
+
+def _acquire_ollama_or_503() -> None:
+    try:
+        acquire(settings.redis_url, _OLLAMA_BUCKET, lane=Lane.INTERACTIVE, timeout=10)
+    except RateLimitTimeout:
+        raise HTTPException(status_code=503, detail="The AI assistant is busy right now — try again in a moment.")
 
 
 @router.post("/chat", response_model=ChatResponse)
-def gaming_chat(body: ChatMessage, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id), user: User = Depends(current_user)):
+def gaming_chat(body: ChatMessage, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    _acquire_ollama_or_503()
     context_games = None
     if user and body.context_game_ids:
         context_games = (
@@ -33,7 +49,8 @@ def gaming_chat(body: ChatMessage, db: Session = Depends(get_db), steam_id: str 
 
 
 @router.post("/mood", response_model=ChatResponse)
-def mood_game_search(body: ChatMessage, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id), user: User = Depends(current_user)):
+def mood_game_search(body: ChatMessage, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    _acquire_ollama_or_503()
     player_profile = None
 
     if user:

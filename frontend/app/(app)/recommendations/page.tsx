@@ -781,6 +781,7 @@ export default function RecommendationsPage() {
               onChange={(e) => setMoodQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleMoodSearch()}
               placeholder="Something like Dark Souls but in space…"
+              maxLength={500}
             />
             <Button
               onClick={handleMoodSearch}

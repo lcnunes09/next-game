@@ -1790,11 +1790,14 @@ class TestMoodSearch:
                 
                 assert "Witcher" in response or "epic" in response.lower()
 
-    def test_returns_error_message_on_failure(self) -> None:
-        with patch("llm.ollama_client._get_client", side_effect=Exception("Connection failed")):
-            response = mood_search("test query", None)
-            
-            assert "taking a break" in response
+    def test_returns_error_message_on_failure(self, caplog) -> None:
+        with caplog.at_level("WARNING", logger="llm.ollama_client"):
+            with patch("llm.ollama_client._get_client", side_effect=Exception("Connection failed")):
+                response = mood_search("test query", None)
+
+        assert "taking a break" in response
+        assert "mood_search_failed" in caplog.text
+        assert "Connection failed" in caplog.text
 
     def test_formats_backlog_with_genres(self) -> None:
         player_profile = {
