@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead } from "@/types"
+import type { UserGame, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult } from "@/types"
 export type { FeedbackStats } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
@@ -294,8 +294,8 @@ export function sendChat(
   })
 }
 
-export function moodSearch(query: string): Promise<{ response: string }> {
-  return apiFetch(`/api/llm/mood`, {
+export function moodSearch(query: string): Promise<MoodSearchResult> {
+  return apiFetch<MoodSearchResult>(`/api/llm/mood`, {
     method: "POST",
     body: JSON.stringify({ message: query }),
   })

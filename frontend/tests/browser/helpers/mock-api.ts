@@ -331,6 +331,18 @@ export async function mockApiRoutes(page: Page, options?: MockApiRoutesOptions):
   })
 
   // ── LLM ──────────────────────────────────────────────────────────────────
+  // Specific path first, per this file's own rule (first matching handler
+  // wins) — Mood Search returns real, structured matches, not free text.
+  await page.route("**/api/proxy/llm/mood", (route) =>
+    mockJsonOk(route, {
+      query: "something relaxing",
+      matches: [{
+        game_id: 1, name: "Hades", steam_appid: 1145360, header_image: null,
+        igdb_cover_url: null, in_backlog: true, similarity: 0.42,
+        reason: "A perfect fit for a relaxing mood.",
+      }],
+    })
+  )
   await page.route("**/api/proxy/llm/**", (route) =>
     mockJsonOk(route, { response: "Try Hades — it's a perfect fit for your taste!" })
   )
