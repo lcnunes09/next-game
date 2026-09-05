@@ -10,7 +10,6 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { EmptyState } from "@/components/ui/empty-state"
 import { SectionHeader } from "@/components/ui/section-header"
 import { Card } from "@/components/ui/card"
-import { Progress } from "@/components/ui/progress"
 import { StatCard } from "@/components/StatCard"
 import { coverThumbSrcs } from "@/lib/utils"
 import { useCoverImageCascade } from "@/lib/hooks/useCoverImageCascade"
@@ -69,140 +68,78 @@ function FeedbackCardCover({ fb }: { fb: RecommendationFeedback }) {
 }
 
 /**
+ * Below this many like/dislike verdicts there is no pattern to show — a
+ * bar per genre sized to `count / total` is a sparse-data artifact, not a
+ * chart (with 2 likes every genre reads "1 game" at exactly 50%). Confirmed
+ * live as "those two graphics do not make any sense."
+ */
+export const FEEDBACK_PATTERN_MIN = 5
+
+/** One like/dislike breakdown group rendered as count chips — a count is
+ *  the honest unit here; a proportional bar implies a share that a handful
+ *  of verdicts can't support. */
+function FeedbackChipGroup({
+  title, tone, items,
+}: {
+  title: string
+  tone: "like" | "dislike"
+  items: { name: string; count: number }[]
+}) {
+  if (items.length === 0) return null
+  const Icon = tone === "like" ? ThumbsUp : ThumbsDown
+  const chipClass = tone === "like"
+    ? "border-purple-500/30 bg-purple-500/20"
+    : "border-danger-500/30 bg-danger-500/20"
+  return (
+    <Card>
+      <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
+        <Icon className={`h-4 w-4 ${tone === "like" ? "text-purple-400" : "text-danger-400"}`} aria-hidden="true" />
+        {title}
+      </h4>
+      <div className="flex flex-wrap gap-2">
+        {items.slice(0, 12).map(({ name, count }) => (
+          <div key={name} className={`rounded-full border px-3 py-1.5 text-sm ${chipClass}`}>
+            <span className="text-text-primary">{name}</span>
+            <span className="ml-1.5 text-text-secondary">×{count}</span>
+          </div>
+        ))}
+      </div>
+    </Card>
+  )
+}
+
+/**
  * What actually drove your like/dislike verdicts — genres, themes,
  * developers. Deliberately excludes game length: liking a recommendation
  * is about fit, not duration. Independent of the All/Likes/Dislikes
- * filter above it — always reflects the full history.
+ * filter above it — always reflects the full history. Gated behind
+ * FEEDBACK_PATTERN_MIN so it only ever claims a pattern that can exist.
  */
 function FeedbackBreakdown({ stats }: { stats: FeedbackStats }) {
-  const hasAny = stats.total_likes > 0 || stats.total_dislikes > 0
-  if (!hasAny) return null
+  const total = stats.total_likes + stats.total_dislikes
+  if (total === 0) return null
+
+  if (total < FEEDBACK_PATTERN_MIN) {
+    return (
+      <div className="mt-8">
+        <h3 className="text-sm font-semibold text-text-primary">What Your Feedback Shows</h3>
+        <p className="mt-2 text-sm text-text-muted">
+          {total} of {FEEDBACK_PATTERN_MIN} — not enough feedback yet to spot
+          patterns. Keep liking and disliking recommendations and this fills in.
+        </p>
+      </div>
+    )
+  }
 
   return (
     <div className="mt-8 space-y-6">
       <h3 className="text-sm font-semibold text-text-primary">What Your Feedback Shows</h3>
-
-      {(stats.liked_genres?.length ?? 0) > 0 && (
-        <Card>
-          <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
-            <ThumbsUp className="h-4 w-4 text-purple-400" />
-            Genres You Like
-          </h4>
-          <div className="space-y-3">
-            {(stats.liked_genres ?? []).slice(0, 8).map(({ genre, count }) => (
-              <div key={genre} className="flex items-center gap-3">
-                <div className="flex-1">
-                  <div className="mb-1 flex justify-between">
-                    <span className="text-sm text-text-primary">{genre}</span>
-                    <span className="text-xs text-text-secondary">{count} {count === 1 ? "game" : "games"}</span>
-                  </div>
-                  <Progress value={(count / stats.total_likes) * 100} size="lg" color="purple" aria-label={`${genre}: ${count} liked`} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
-
-      {(stats.disliked_genres?.length ?? 0) > 0 && (
-        <Card>
-          <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
-            <ThumbsDown className="h-4 w-4 text-danger-400" />
-            Genres You Dislike
-          </h4>
-          <div className="space-y-3">
-            {(stats.disliked_genres ?? []).slice(0, 8).map(({ genre, count }) => (
-              <div key={genre} className="flex items-center gap-3">
-                <div className="flex-1">
-                  <div className="mb-1 flex justify-between">
-                    <span className="text-sm text-text-primary">{genre}</span>
-                    <span className="text-xs text-text-secondary">{count} {count === 1 ? "game" : "games"}</span>
-                  </div>
-                  <Progress value={(count / stats.total_dislikes) * 100} size="lg" color="danger" aria-label={`${genre}: ${count} disliked`} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
-
-      {(stats.liked_themes?.length ?? 0) > 0 && (
-        <Card>
-          <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
-            <ThumbsUp className="h-4 w-4 text-purple-400" />
-            Themes You Like
-          </h4>
-          <div className="space-y-3">
-            {(stats.liked_themes ?? []).slice(0, 8).map(({ theme, count }) => (
-              <div key={theme} className="flex items-center gap-3">
-                <div className="flex-1">
-                  <div className="mb-1 flex justify-between">
-                    <span className="text-sm text-text-primary">{theme}</span>
-                    <span className="text-xs text-text-secondary">{count} {count === 1 ? "game" : "games"}</span>
-                  </div>
-                  <Progress value={(count / stats.total_likes) * 100} size="lg" color="info" aria-label={`${theme}: ${count} liked`} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
-
-      {(stats.disliked_themes?.length ?? 0) > 0 && (
-        <Card>
-          <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
-            <ThumbsDown className="h-4 w-4 text-danger-400" />
-            Themes You Dislike
-          </h4>
-          <div className="space-y-3">
-            {(stats.disliked_themes ?? []).slice(0, 8).map(({ theme, count }) => (
-              <div key={theme} className="flex items-center gap-3">
-                <div className="flex-1">
-                  <div className="mb-1 flex justify-between">
-                    <span className="text-sm text-text-primary">{theme}</span>
-                    <span className="text-xs text-text-secondary">{count} {count === 1 ? "game" : "games"}</span>
-                  </div>
-                  <Progress value={(count / stats.total_dislikes) * 100} size="lg" color="danger" aria-label={`${theme}: ${count} disliked`} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
-
-      {(stats.liked_developers?.length ?? 0) > 0 && (
-        <Card>
-          <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
-            <ThumbsUp className="h-4 w-4 text-purple-400" />
-            Developers You Like
-          </h4>
-          <div className="flex flex-wrap gap-2">
-            {(stats.liked_developers ?? []).slice(0, 12).map(({ developer, count }) => (
-              <div key={developer} className="rounded-full border border-purple-500/30 bg-purple-500/20 px-3 py-1.5 text-sm">
-                <span className="text-text-primary">{developer}</span>
-                <span className="ml-1.5 text-text-secondary">×{count}</span>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
-
-      {(stats.disliked_developers?.length ?? 0) > 0 && (
-        <Card>
-          <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
-            <ThumbsDown className="h-4 w-4 text-danger-400" />
-            Developers You Dislike
-          </h4>
-          <div className="flex flex-wrap gap-2">
-            {(stats.disliked_developers ?? []).slice(0, 12).map(({ developer, count }) => (
-              <div key={developer} className="rounded-full border border-danger-500/30 bg-danger-500/20 px-3 py-1.5 text-sm">
-                <span className="text-text-primary">{developer}</span>
-                <span className="ml-1.5 text-text-secondary">×{count}</span>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
+      <FeedbackChipGroup title="Genres You Like" tone="like" items={(stats.liked_genres ?? []).map(({ genre, count }) => ({ name: genre, count }))} />
+      <FeedbackChipGroup title="Genres You Dislike" tone="dislike" items={(stats.disliked_genres ?? []).map(({ genre, count }) => ({ name: genre, count }))} />
+      <FeedbackChipGroup title="Themes You Like" tone="like" items={(stats.liked_themes ?? []).map(({ theme, count }) => ({ name: theme, count }))} />
+      <FeedbackChipGroup title="Themes You Dislike" tone="dislike" items={(stats.disliked_themes ?? []).map(({ theme, count }) => ({ name: theme, count }))} />
+      <FeedbackChipGroup title="Developers You Like" tone="like" items={(stats.liked_developers ?? []).map(({ developer, count }) => ({ name: developer, count }))} />
+      <FeedbackChipGroup title="Developers You Dislike" tone="dislike" items={(stats.disliked_developers ?? []).map(({ developer, count }) => ({ name: developer, count }))} />
     </div>
   )
 }
