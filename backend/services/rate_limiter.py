@@ -81,6 +81,10 @@ BUCKETS: dict[str, Bucket] = {
     # conservative rate matching steam_store's own pacing is more than
     # sufficient for how rarely it actually fires.
     "steam_achievements": Bucket("steam_achievements", rate=0.7, capacity=2, reserve=1),
+    # Protects the single local Ollama process /chat and /mood both call —
+    # a shared resource limit, not a per-user quota. Both routes only ever
+    # acquire at Lane.INTERACTIVE, so reserve is never actually tested.
+    "ollama": Bucket("ollama", rate=0.5, capacity=2, reserve=1),
 }
 
 

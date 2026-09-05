@@ -1101,5 +1101,6 @@ Instructions:
             options={"temperature": 0.85, "num_predict": 500},
         )
         return response["message"]["content"].strip()
-    except Exception:
+    except Exception as exc:
+        logger.warning("[llm] mood_search_failed error=%s", exc)
         return "Our AI assistant is taking a break right now. Please try again in a moment."

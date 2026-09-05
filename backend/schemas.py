@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from typing import Optional, List
 from datetime import datetime
 
@@ -302,7 +302,7 @@ class LibraryStats(BaseModel):
 # ── LLM ───────────────────────────────────────────────────────
 
 class ChatMessage(BaseModel):
-    message: str
+    message: str = Field(min_length=1, max_length=500)
     context_game_ids: Optional[List[int]] = None
 
 class ChatResponse(BaseModel):
