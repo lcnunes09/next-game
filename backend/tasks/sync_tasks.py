@@ -1288,7 +1288,7 @@ def ingest_new_releases_task(self):
     markers whose whole purpose is distinguishing "checked, genuinely
     nothing there" from "not checked yet". Also skips
     embed_game_metadata_task — also hourly already, and
-    _candidate_embedding_for computes an embedding on the fly when none is
+    candidate_embedding_for computes an embedding on the fly when none is
     stored, so a missing one is a slower path, not an invisible one.
     """
     from database import SessionLocal

@@ -72,7 +72,7 @@ from recommender.hybrid import (
     _is_same_underlying_game,
     _normalize_for_name_match,
     _dedupe_editions,
-    _candidate_embedding_for,
+    candidate_embedding_for,
     _diversity_badge_for,
     _semantic_similarity_for,
 )
@@ -1152,7 +1152,7 @@ class TestGenerateRecommendations:
 
 
 class TestCandidateEmbeddingMemoization:
-    """_candidate_embedding_for is called independently from the scoring
+    """candidate_embedding_for is called independently from the scoring
     loop and diversity-badge assignment for the same candidate within one
     request (see _generate_ranked_recommendations / score_wishlist_
     discover_games) — an optional per-request cache dict avoids
@@ -1163,7 +1163,7 @@ class TestCandidateEmbeddingMemoization:
         cache = {game.id: "cached-embedding"}
 
         with patch("recommender.hybrid.get_game_embedding") as mock_get_embedding:
-            result = _candidate_embedding_for(game, cache)
+            result = candidate_embedding_for(game, cache)
 
         assert result == "cached-embedding"
         mock_get_embedding.assert_not_called()
@@ -1173,7 +1173,7 @@ class TestCandidateEmbeddingMemoization:
         cache: dict = {}
 
         with patch("recommender.hybrid.get_game_embedding", return_value="fresh-embedding") as mock_get_embedding:
-            result = _candidate_embedding_for(game, cache)
+            result = candidate_embedding_for(game, cache)
 
         assert result == "fresh-embedding"
         assert cache[game.id] == "fresh-embedding"
@@ -1190,8 +1190,8 @@ class TestCandidateEmbeddingMemoization:
             patch("recommender.hybrid.get_game_embedding", return_value=None) as mock_get_embedding,
             patch("recommender.hybrid.embed_game_metadata", return_value=None) as mock_embed,
         ):
-            _candidate_embedding_for(game, cache)
-            _candidate_embedding_for(game, cache)
+            candidate_embedding_for(game, cache)
+            candidate_embedding_for(game, cache)
 
         assert cache[game.id] is None
         mock_get_embedding.assert_called_once()
@@ -1201,8 +1201,8 @@ class TestCandidateEmbeddingMemoization:
         game = make_game(db, steam_appid=1)
 
         with patch("recommender.hybrid.get_game_embedding", return_value="e") as mock_get_embedding:
-            _candidate_embedding_for(game)
-            _candidate_embedding_for(game)
+            candidate_embedding_for(game)
+            candidate_embedding_for(game)
 
         assert mock_get_embedding.call_count == 2
 
