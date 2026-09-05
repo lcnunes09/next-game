@@ -53,4 +53,15 @@ test.describe("Recommendations", () => {
 
   // NOTE: Feedback behavior tests (like, dislike, dismiss) have been moved to
   // feedback-persistence.spec.ts for proper integration testing with real backend
+
+  test("mood search types a query, submits, and renders a real result card", async ({ page }) => {
+    // Closes the e2e gap this feature's grounding fix was built to prove:
+    // a submitted mood query renders a real, named game — not just an
+    // input box that's merely present.
+    await page.getByPlaceholder(/Dark Souls but in space/i).fill("something relaxing")
+    await page.getByRole("button", { name: /search by mood/i }).click()
+    await expect(page.getByText("Hades", { exact: true }).first()).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByText(/A perfect fit for a relaxing mood/i)).toBeVisible()
+    await expect(page.getByText(/In your backlog/i)).toBeVisible()
+  })
 })

@@ -136,7 +136,13 @@ const server = setupServer(
     HttpResponse.json({ response: "Try Hollow Knight!" })
   ),
   mswPost(`llm/mood`, () =>
-    HttpResponse.json({ response: "Based on your taste, try Hades." })
+    HttpResponse.json({
+      query: "something relaxing",
+      matches: [{
+        game_id: 1, name: "Stardew Valley", steam_appid: 413150, header_image: null,
+        igdb_cover_url: null, in_backlog: true, similarity: 0.42, reason: "A relaxing farming sim.",
+      }],
+    })
   ),
 
   // Chat sessions
@@ -524,10 +530,11 @@ describe("getExplanation", () => {
 // ── LLM functions ─────────────────────────────────────────────────────────────
 
 describe("moodSearch", () => {
-  it("returns AI response to a natural-language mood query", async () => {
+  it("returns structured, real game matches for a natural-language mood query", async () => {
     const { moodSearch } = await import("@/lib/api")
     const result = await moodSearch("something relaxing")
-    expect(result.response).toContain("Hades")
+    expect(result.matches[0].name).toBe("Stardew Valley")
+    expect(result.matches[0].in_backlog).toBe(true)
   })
 })
 

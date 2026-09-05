@@ -310,6 +310,27 @@ export interface DiscoverItem {
 /** Pinned discover game (persisted in wishlist). Same shape as discover rows, including scores and nested `game`. */
 export type WishlistItem = DiscoverItem
 
+/** One Mood Search result — a real, retrieved game the model picked from a
+ *  bounded candidate list, never a name it invented. */
+export interface MoodMatch {
+  game_id: number
+  name: string
+  steam_appid: number | null
+  header_image: string | null
+  igdb_cover_url: string | null
+  in_backlog: boolean
+  similarity: number
+  reason: string
+  game?: Game | null
+}
+
+export interface MoodSearchResult {
+  query: string
+  matches: MoodMatch[]
+  /** An honest static message when there's nothing to show — never a fabricated result. */
+  note?: string | null
+}
+
 /** A "playing" game that's gone stale a while and still matches the player's taste (live, not persisted). */
 export interface ContinuePlayingItem {
   game_id: number

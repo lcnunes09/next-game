@@ -15,7 +15,8 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn, runBounded, HLTB_ENRICHMENT_CONCURRENCY } from "@/lib/utils"
-import type { Recommendation, DiscoverItem, WishlistItem, UserGame, RecommendationFeedback, ContinuePlayingItem } from "@/types"
+import type { Recommendation, DiscoverItem, WishlistItem, UserGame, RecommendationFeedback, ContinuePlayingItem, MoodSearchResult } from "@/types"
+import { MoodResultCard } from "@/components/MoodResultCard"
 import {
   getRecommendations,
   refreshRecommendations,
@@ -36,7 +37,6 @@ import {
   getFeedbackHistory,
 } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
-import { SimpleMarkdown } from "@/components/SimpleMarkdown"
 
 type Banner = { type: "info" | "warn" | "success" | "error"; message: string }
 
@@ -66,7 +66,8 @@ export default function RecommendationsPage() {
   const [refreshing, setRefreshing] = useState(false)
   const [banner, setBanner] = useState<Banner | null>(null)
   const [moodQuery, setMoodQuery] = useState("")
-  const [moodResult, setMoodResult] = useState("")
+  const [moodResult, setMoodResult] = useState<MoodSearchResult | null>(null)
+  const [moodError, setMoodError] = useState<string | null>(null)
   const [moodLoading, setMoodLoading] = useState(false)
   const [activeTab, setActiveTab] = useState<Lane>("library")
   const [discoverItems, setDiscoverItems] = useState<DiscoverItem[]>([])
@@ -618,12 +619,12 @@ export default function RecommendationsPage() {
   async function handleMoodSearch() {
     if (!steamId || !moodQuery.trim()) return
     setMoodLoading(true)
-    setMoodResult("")
+    setMoodResult(null)
+    setMoodError(null)
     try {
-      const { response } = await moodSearch(moodQuery)
-      setMoodResult(response)
+      setMoodResult(await moodSearch(moodQuery))
     } catch {
-      setMoodResult("The AI assistant is unavailable right now. Try again in a moment.")
+      setMoodError("The AI assistant is unavailable right now. Try again in a moment.")
     } finally {
       setMoodLoading(false)
     }
@@ -797,10 +798,20 @@ export default function RecommendationsPage() {
               )}
             </Button>
           </div>
-          {moodResult && (
-            <div className="mt-3 rounded-lg bg-bg-elevated p-3">
-              <SimpleMarkdown text={moodResult} />
+          {moodError && (
+            <div className={`mt-3 rounded-lg border px-4 py-3 text-sm ${bannerColors.warn}`}>
+              {moodError}
             </div>
+          )}
+          {!moodError && moodResult && moodResult.matches.length > 0 && (
+            <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
+              {moodResult.matches.map((match) => (
+                <MoodResultCard key={match.game_id} match={match} />
+              ))}
+            </div>
+          )}
+          {!moodError && moodResult && moodResult.matches.length === 0 && moodResult.note && (
+            <p className="mt-3 text-sm text-text-muted">{moodResult.note}</p>
           )}
         </div>
 
