@@ -12,10 +12,19 @@ from sqlalchemy.orm import Session
 
 from models import Game
 from services.embeddings import embed_text, vec_to_bytes, bytes_to_vec
+from services.game_features import descriptor_tags
 
 logger = logging.getLogger(__name__)
 
-EMBEDDING_VERSION = "v1_minilm"
+# v2: build_game_metadata_text filters generic Steam store categories
+# (STEAM_FEATURE_TAGS) out of steam_tags before embedding — confirmed live,
+# a game's real descriptors were routinely pushed past the old raw [:10]
+# slice by "Single-player"/"Steam Achievements"/"Full controller support"
+# etc. Nothing reads this constant automatically (the hourly embedding task
+# gates on metadata_embedded_at, not this version) — it documents the
+# change; re-embedding the existing catalog is a one-off backfill
+# (backfill_metadata_embeddings, below), not triggered by this bump.
+EMBEDDING_VERSION = "v2_minilm_filtered_tags"
 MIN_WORDS_REQUIRED = 2  # Minimum words needed for meaningful embedding (genre names count as meaningful)
 
 
@@ -40,8 +49,14 @@ def build_game_metadata_text(game: Game) -> str:
         parts.append(" ".join(game.themes))
     
     if game.steam_tags:
-        # Use top 10 tags only (most relevant)
-        parts.append(" ".join(game.steam_tags[:10]))
+        # Real community descriptors only — generic store categories
+        # (Single-player, Steam Achievements, Full controller support, ...)
+        # stripped first, same filter the Continue Playing nudge prompt
+        # already uses, so a game's top tags here mean the same thing in
+        # both places.
+        tags = descriptor_tags(game.steam_tags)
+        if tags:
+            parts.append(" ".join(tags))
     
     # IGDB description (if available - not all games have it)
     if game.description:
@@ -130,6 +145,38 @@ def enrich_game_embedding(game: Game, db: Session) -> bool:
         game.steam_appid,
     )
     return True
+
+
+def backfill_metadata_embeddings(db: Session, game_ids: Optional[list[int]] = None) -> int:
+    """
+    One-time targeted backfill: re-embed already-embedded games now that
+    build_game_metadata_text filters out generic Steam store categories
+    (see EMBEDDING_VERSION's v2 comment above). The hourly embedding task
+    only ever looks at games with metadata_embedded_at IS NULL — once a
+    game has been embedded once, it's never revisited — so a text-builder
+    change like this one needs an explicit backfill to actually reach the
+    catalog. Same shape as igdb_catalog.py's backfill_version_parent/
+    backfill_cover_url/backfill_artwork_url: a plain function, not a Celery
+    task, not wired into sync_tasks.py, meant to be invoked once, manually,
+    against the live database.
+
+    Unlike those three, this isn't rate-limited by an external API — embed_
+    text is local sentence-transformer inference — so it commits per game
+    via the existing enrich_game_embedding (already does compute + overwrite
+    + commit unconditionally) rather than batching network calls.
+    """
+    query = db.query(Game).filter(Game.metadata_embedding.isnot(None))
+    if game_ids is not None:
+        query = query.filter(Game.id.in_(game_ids))
+    games = query.all()
+
+    updated = 0
+    for game in games:
+        if enrich_game_embedding(game, db):
+            updated += 1
+
+    logger.info("Metadata embedding backfill: %d/%d games re-embedded", updated, len(games))
+    return updated
 
 
 def get_game_embedding(game: Game) -> Optional[np.ndarray]:
