@@ -21,20 +21,21 @@ test.describe("Insights Page", () => {
   test("tabs switch and feedback tab does not show load failure", async ({ page }) => {
     await page.getByRole("heading", { name: /^Insights$/i }).waitFor({ timeout: 15_000 })
 
+    // Feedback History, What I've Learned, Patterns, How It Works, Recommendation Health
     const tabs = page.getByRole("tab")
-    await expect(tabs).toHaveCount(3)
+    await expect(tabs).toHaveCount(5)
 
-    await expect(tabs.nth(0)).toHaveAttribute("data-state", "active")
+    await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "true")
     await expect(page.getByText(/Failed to load feedback history/i)).toHaveCount(0)
 
     await tabs.nth(1).click()
-    await expect(tabs.nth(1)).toHaveAttribute("data-state", "active")
+    await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true")
 
     await tabs.nth(2).click()
-    await expect(tabs.nth(2)).toHaveAttribute("data-state", "active")
+    await expect(tabs.nth(2)).toHaveAttribute("aria-selected", "true")
 
     await tabs.nth(0).click()
-    await expect(tabs.nth(0)).toHaveAttribute("data-state", "active")
+    await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "true")
     await expect(page.getByText(/Failed to load feedback history/i)).toHaveCount(0)
   })
 })
