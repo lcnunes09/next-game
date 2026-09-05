@@ -326,6 +326,27 @@ class TestBuildUserProfileDict:
 
         assert spy.call_args.kwargs["achievement_progress"] == pytest.approx(0.45)
 
+    def test_played_games_by_weight_carries_the_real_game_and_its_taste_weight(self, db: Session):
+        """Additive for services/taste_profile.py's example-driven Play
+        History display — lets it trace a top genre/theme back to the
+        real games behind it instead of showing a bare number. Purely
+        additive: the tuples were already built for the taste-embedding
+        text above, just discarded before this change instead of
+        returned."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, name="Hollow Knight", genres=["Metroidvania"])
+        make_user_game(db, user, game, playtime_minutes=600)
+
+        profile = build_user_profile_dict(user, db)
+
+        assert "played_games_by_weight" in profile
+        entries = profile["played_games_by_weight"]
+        assert len(entries) == 1
+        weight, returned_game = entries[0]
+        assert isinstance(weight, float)
+        assert returned_game.name == "Hollow Knight"
+        assert returned_game.genres == ["Metroidvania"]
+
     def test_feedback_signals_are_included_in_the_inference_profile(self, db: Session):
         """Confirmed live: feedback_genre_prefs/liked_developers/
         disliked_developers were computed only inside retrain_models and

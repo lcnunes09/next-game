@@ -7,6 +7,7 @@ than a misleading 0/empty.
 """
 import json
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from models import UserProfile, UserReview, RecommendationFeedback
 from services.taste_profile import (
@@ -15,11 +16,43 @@ from services.taste_profile import (
     build_ratings_summary,
     list_rated_reviewed_games,
     _build_play_history,
+    _example_games_for,
     _build_questionnaire,
     _format_answer,
     _QUESTIONNAIRE_IDS_NOT_USED_IN_MATCHING,
 )
 from tests.conftest import make_game, make_user, make_user_game
+
+
+def _fake_game(name, genres=None, themes=None):
+    """A lightweight stand-in for a Game ORM row — _example_games_for only
+    ever reads .name/.genres/.themes, so a real Game/DB isn't needed."""
+    return SimpleNamespace(name=name, genres=genres or [], themes=themes or [])
+
+
+class TestExampleGamesFor:
+    def test_finds_games_carrying_the_name_ranked_by_weight_descending(self):
+        played = [
+            (0.2, _fake_game("Low Weight RPG", genres=["RPG"])),
+            (0.9, _fake_game("High Weight RPG", genres=["RPG"])),
+            (0.5, _fake_game("Mid Weight RPG", genres=["RPG"])),
+        ]
+        assert _example_games_for("RPG", played, "genres") == ["High Weight RPG", "Mid Weight RPG", "Low Weight RPG"]
+
+    def test_excludes_games_that_do_not_carry_the_name(self):
+        played = [(0.9, _fake_game("Strategy Game", genres=["Strategy"]))]
+        assert _example_games_for("RPG", played, "genres") == []
+
+    def test_caps_at_the_limit(self):
+        played = [(float(i), _fake_game(f"Game{i}", genres=["RPG"])) for i in range(5)]
+        assert len(_example_games_for("RPG", played, "genres", limit=3)) == 3
+
+    def test_empty_played_games_returns_empty(self):
+        assert _example_games_for("RPG", [], "genres") == []
+
+    def test_works_for_themes_via_the_attr_param(self):
+        played = [(0.9, _fake_game("Fantasy Game", themes=["Fantasy"]))]
+        assert _example_games_for("Fantasy", played, "themes") == ["Fantasy Game"]
 
 
 class TestBuildPlayHistory:
@@ -29,15 +62,36 @@ class TestBuildPlayHistory:
         assert result.top_genres == []
         assert "play some games" in result.note.lower()
 
-    def test_top_genres_sorted_descending_and_capped_at_eight(self):
+    def test_top_genres_ranked_by_weight_and_capped_at_eight_with_real_examples(self):
         genre_prefs = {f"Genre{i}": float(i) for i in range(1, 12)}
-        result = _build_play_history({"genre_prefs": genre_prefs, "theme_prefs": {}, "total_played_games": 5})
+        played_games_by_weight = [(float(i), _fake_game(f"Game{i}", genres=[f"Genre{i}"])) for i in range(1, 12)]
+        result = _build_play_history({
+            "genre_prefs": genre_prefs, "theme_prefs": {}, "total_played_games": 5,
+            "played_games_by_weight": played_games_by_weight,
+        })
         assert len(result.top_genres) == 8
         assert [g.name for g in result.top_genres] == ["Genre11", "Genre10", "Genre9", "Genre8", "Genre7", "Genre6", "Genre5", "Genre4"]
-        assert result.top_genres[0].weight == 11.0
+        assert result.top_genres[0].example_games == ["Game11"]
 
     def test_zero_weight_entries_are_excluded(self):
-        result = _build_play_history({"genre_prefs": {"Action": 0.0, "RPG": 0.5}, "theme_prefs": {}, "total_played_games": 3})
+        played_games_by_weight = [(0.5, _fake_game("Elden Ring", genres=["RPG"]))]
+        result = _build_play_history({
+            "genre_prefs": {"Action": 0.0, "RPG": 0.5}, "theme_prefs": {}, "total_played_games": 3,
+            "played_games_by_weight": played_games_by_weight,
+        })
+        assert [g.name for g in result.top_genres] == ["RPG"]
+        assert result.top_genres[0].example_games == ["Elden Ring"]
+
+    def test_a_wishlist_only_genre_with_no_played_game_is_dropped_not_shown_empty(self):
+        # "Horror" is the top genre_prefs weight but has no entry in
+        # played_games_by_weight (a wishlist-only pseudo-game has no real
+        # Game object) — it must not render as an example-less card.
+        result = _build_play_history({
+            "genre_prefs": {"Horror": 0.9, "RPG": 0.5},
+            "theme_prefs": {},
+            "total_played_games": 3,
+            "played_games_by_weight": [(0.5, _fake_game("Elden Ring", genres=["RPG"]))],
+        })
         assert [g.name for g in result.top_genres] == ["RPG"]
 
     def test_populated_note_cites_the_real_game_count(self):

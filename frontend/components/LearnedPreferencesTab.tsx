@@ -3,7 +3,6 @@
 import { useState, useEffect, useCallback } from "react"
 import Link from "next/link"
 import { getTasteProfile } from "@/lib/api"
-import { Progress, type ProgressColor } from "@/components/ui/progress"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EmptyState } from "@/components/ui/empty-state"
@@ -15,27 +14,32 @@ import {
   ClipboardList, Quote,
 } from "lucide-react"
 import { toast } from "sonner"
-import type { TasteProfileRead } from "@/types"
+import type { TasteProfileRead, TasteProfileGenreExamples } from "@/types"
 
 /**
- * One genre/theme bar, sized relative to the section's own top entry (not
- * an absolute percentage) — mirrors Stats page's own ProgressRow visual
- * language for the same "ranked bars" job.
+ * One ranked genre/theme entry — a number (rank order, not a percentage)
+ * plus the real games that earned it that rank. Replaces a bar sized to a
+ * bare weight number, which was confirmed to communicate nothing on its
+ * own ("this graphic tells me nothing") — naming the games behind it does.
  */
-function WeightBar({ name, weight, max, color }: { name: string; weight: number; max: number; color: ProgressColor }) {
-  const pct = max > 0 ? Math.min(100, Math.round((weight / max) * 100)) : 0
+function RankedExampleRow({ rank, entry }: { rank: number; entry: TasteProfileGenreExamples }) {
   return (
-    <div className="flex items-center gap-3">
-      <span className="w-32 shrink-0 truncate text-sm text-text-secondary sm:w-52" title={name}>{name}</span>
-      <Progress value={pct} color={color} size="lg" className="flex-1" aria-label={name} />
+    <div className="flex items-start gap-3">
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-bg-elevated font-orbitron text-xs font-bold text-text-muted">
+        {rank}
+      </span>
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-text-primary">{entry.name}</p>
+        <p className="truncate text-xs text-text-muted" title={entry.example_games.join(", ")}>
+          {entry.example_games.join(", ")}
+        </p>
+      </div>
     </div>
   )
 }
 
 function PlayHistorySection({ data }: { data: TasteProfileRead["play_history"] }) {
-  const maxGenreWeight = data.top_genres[0]?.weight ?? 0
-  const maxThemeWeight = data.top_themes[0]?.weight ?? 0
-  const hasBars = data.top_genres.length > 0 || data.top_themes.length > 0
+  const hasEntries = data.top_genres.length > 0 || data.top_themes.length > 0
 
   return (
     <section>
@@ -52,25 +56,25 @@ function PlayHistorySection({ data }: { data: TasteProfileRead["play_history"] }
       />
       <Card className="space-y-4">
         <p className="text-xs text-text-muted">{data.note}</p>
-        {hasBars && (
-          <>
+        {hasEntries && (
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
             {data.top_genres.length > 0 && (
-              <div className="space-y-2">
+              <div className="space-y-3">
                 <p className="text-xs font-medium uppercase tracking-wide text-text-secondary">Genres</p>
-                {data.top_genres.map((g) => (
-                  <WeightBar key={g.name} name={g.name} weight={g.weight} max={maxGenreWeight} color="purple" />
+                {data.top_genres.map((g, i) => (
+                  <RankedExampleRow key={g.name} rank={i + 1} entry={g} />
                 ))}
               </div>
             )}
             {data.top_themes.length > 0 && (
-              <div className="space-y-2">
+              <div className="space-y-3">
                 <p className="text-xs font-medium uppercase tracking-wide text-text-secondary">Themes</p>
-                {data.top_themes.map((t) => (
-                  <WeightBar key={t.name} name={t.name} weight={t.weight} max={maxThemeWeight} color="info" />
+                {data.top_themes.map((t, i) => (
+                  <RankedExampleRow key={t.name} rank={i + 1} entry={t} />
                 ))}
               </div>
             )}
-          </>
+          </div>
         )}
       </Card>
     </section>
