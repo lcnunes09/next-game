@@ -51,15 +51,48 @@ _QUESTIONNAIRE_IDS_NOT_USED_IN_MATCHING = {"q1_gameplay_preference", "q7_graphic
 _TOP_N = 8
 
 
+#: A genre/theme/developer needs to show up on at least this many
+#: verdicts on one side, and more often there than on the other side,
+#: before it's shown as a driver of a like or dislike. A single
+#: co-occurrence says nothing about *why* a verdict happened — a game's
+#: genre/theme tags are incidental facts about it, not necessarily the
+#: reason for the reaction (confirmed live: a dislike driven by art style
+#: still tagged the game's genre as "disliked", and that same genre
+#: also showed up in several likes). A tag equally common on both sides
+#: is a driver of neither.
+MIN_TAG_DRIVER_COUNT = 2
+
+
+def _net_driver_counts(liked: dict[str, int], disliked: dict[str, int]) -> tuple[dict[str, int], dict[str, int]]:
+    """Keep a tag on the side where it clears MIN_TAG_DRIVER_COUNT AND
+    outnumbers its count on the other side. Drops it entirely otherwise —
+    including when it's tied, or hasn't been seen enough times to mean
+    anything yet — rather than showing a bare count that implies more
+    confidence than the data supports."""
+    liked_out: dict[str, int] = {}
+    disliked_out: dict[str, int] = {}
+    for tag in set(liked) | set(disliked):
+        l, d = liked.get(tag, 0), disliked.get(tag, 0)
+        if l >= MIN_TAG_DRIVER_COUNT and l > d:
+            liked_out[tag] = l
+        elif d >= MIN_TAG_DRIVER_COUNT and d > l:
+            disliked_out[tag] = d
+    return liked_out, disliked_out
+
+
 def compute_feedback_stats(user: User, db: Session) -> FeedbackStatsRead:
     """
     Aggregate stats from the user's explicit like/dislike feedback
-    history: genres, themes, developers — what actually drove a like or
-    dislike verdict on a recommendation. Deliberately does NOT include
-    game length: liking a recommendation is about genre/theme/developer
-    fit, not how long the game is, and a length stat here implied a
-    causation that doesn't exist. Shared by /feedback/stats and
-    /taste-profile so there's exactly one definition of this signal.
+    history: genres, themes, developers that plausibly drove a verdict.
+    A genre/theme/developer only surfaces on one side once it clears
+    MIN_TAG_DRIVER_COUNT there and outnumbers its count on the other side
+    (see _net_driver_counts) — a single dislike's genre tags aren't "genres
+    you dislike", and a tag common to both likes and dislikes isn't a
+    driver of either. Deliberately does NOT include game length: liking a
+    recommendation is about genre/theme/developer fit, not how long the
+    game is, and a length stat here implied a causation that doesn't
+    exist. Shared by /feedback/stats and /taste-profile so there's exactly
+    one definition of this signal.
     """
     likes = db.query(RecommendationFeedback).options(
         joinedload(RecommendationFeedback.game)
@@ -115,6 +148,10 @@ def compute_feedback_stats(user: User, db: Session) -> FeedbackStatsRead:
         if fb.game and fb.game.developer:
             dev = fb.game.developer
             disliked_dev_counts[dev] = disliked_dev_counts.get(dev, 0) + 1
+
+    liked_genre_counts, disliked_genre_counts = _net_driver_counts(liked_genre_counts, disliked_genre_counts)
+    liked_theme_counts, disliked_theme_counts = _net_driver_counts(liked_theme_counts, disliked_theme_counts)
+    liked_dev_counts, disliked_dev_counts = _net_driver_counts(liked_dev_counts, disliked_dev_counts)
 
     return FeedbackStatsRead(
         liked_genres=[{"genre": g, "count": c} for g, c in sorted(liked_genre_counts.items(), key=lambda x: x[1], reverse=True)],

@@ -207,28 +207,25 @@ async def test_get_feedback_history_filtered_by_type(client: AsyncClient, db: Se
 
 @pytest.mark.asyncio
 async def test_get_feedback_stats(client: AsyncClient, db: Session):
-    """Test getting aggregated feedback statistics."""
+    """Test getting aggregated feedback statistics. Two likes and two
+    dislikes so a genre clears the net-driver minimum on each side —
+    below it, a genre never surfaces at all (see test_taste_profile.py's
+    TestNetDriverCounts for that threshold's own dedicated tests)."""
     user = make_user(db)
-    game1 = make_game(db, steam_appid=570, name="Dota 2", genres=["MOBA", "Strategy"])
-    game2 = make_game(db, steam_appid=730, name="CS:GO", genres=["Shooter", "Action"])
-    
-    # Give feedback
-    await client.post(
-        f"/api/recommendations/feedback",
-        json={"game_id": game1.id, "feedback_type": "like"}
-    )
-    await client.post(
-        f"/api/recommendations/feedback",
-        json={"game_id": game2.id, "feedback_type": "dislike"}
-    )
-    
-    # Get stats
+    liked_games = [make_game(db, steam_appid=570 + i, name=f"Liked {i}", genres=["MOBA", "Strategy"]) for i in range(2)]
+    disliked_games = [make_game(db, steam_appid=730 + i, name=f"Disliked {i}", genres=["Shooter", "Action"]) for i in range(2)]
+
+    for g in liked_games:
+        await client.post(f"/api/recommendations/feedback", json={"game_id": g.id, "feedback_type": "like"})
+    for g in disliked_games:
+        await client.post(f"/api/recommendations/feedback", json={"game_id": g.id, "feedback_type": "dislike"})
+
     response = await client.get(f"/api/recommendations/feedback/stats")
     assert response.status_code == 200
     data = response.json()
-    
-    assert data["total_likes"] == 1
-    assert data["total_dislikes"] == 1
+
+    assert data["total_likes"] == 2
+    assert data["total_dislikes"] == 2
     assert len(data["liked_genres"]) > 0
     assert len(data["disliked_genres"]) > 0
 
@@ -346,17 +343,20 @@ async def test_get_ratings_list(client: AsyncClient, db: Session):
 @pytest.mark.asyncio
 async def test_feedback_stats_includes_themes_and_no_length_stat(client: AsyncClient, db: Session):
     """A like/dislike verdict is about genre/theme/developer fit, not
-    game length — the response has no length-derived field at all."""
+    game length — the response has no length-derived field at all. Two
+    games per side so the theme clears the net-driver minimum."""
     user = make_user(db)
-    liked = make_game(db, steam_appid=570, name="Liked Game", genres=["RPG"], themes=["Fantasy"])
-    disliked = make_game(db, steam_appid=571, name="Disliked Game", genres=["Sports"], themes=["Modern"])
-    await client.post(f"/api/recommendations/feedback", json={"game_id": liked.id, "feedback_type": "like"})
-    await client.post(f"/api/recommendations/feedback", json={"game_id": disliked.id, "feedback_type": "dislike"})
+    liked_games = [make_game(db, steam_appid=570 + i, name=f"Liked {i}", genres=["RPG"], themes=["Fantasy"]) for i in range(2)]
+    disliked_games = [make_game(db, steam_appid=572 + i, name=f"Disliked {i}", genres=["Sports"], themes=["Modern"]) for i in range(2)]
+    for g in liked_games:
+        await client.post(f"/api/recommendations/feedback", json={"game_id": g.id, "feedback_type": "like"})
+    for g in disliked_games:
+        await client.post(f"/api/recommendations/feedback", json={"game_id": g.id, "feedback_type": "dislike"})
 
     response = await client.get(f"/api/recommendations/feedback/stats")
     assert response.status_code == 200
     data = response.json()
 
     assert "avg_liked_length" not in data
-    assert data["liked_themes"] == [{"theme": "Fantasy", "count": 1}]
-    assert data["disliked_themes"] == [{"theme": "Modern", "count": 1}]
+    assert data["liked_themes"] == [{"theme": "Fantasy", "count": 2}]
+    assert data["disliked_themes"] == [{"theme": "Modern", "count": 2}]
