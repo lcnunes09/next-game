@@ -69,13 +69,16 @@ class TestMoodSearch:
         did when the caller put an arbitrary id in the URL: first contact creates
         the account.
         """
-        with patch("api.llm_router.mood_search", return_value="Try Celeste!"):
+        from schemas import MoodSearchRead
+
+        with patch("api.llm_router.build_mood_search_results", return_value=MoodSearchRead(query="x", matches=[], note="Not enough library or catalog data yet to search by mood.")):
             response = await client.post(
                 f"/api/llm/mood",
                 json={"message": "I want something relaxing"},
             )
         assert response.status_code == 200
-        assert "response" in response.json()
+        assert response.json()["matches"] == []
+        assert response.json()["note"]
 
     async def test_mood_search_with_known_user_builds_profile(self, client: AsyncClient, db):
         user = make_user(db)
@@ -84,23 +87,27 @@ class TestMoodSearch:
         make_user_game(db, user, game, playtime_minutes=600, is_favorite=True)
         make_user_game(db, user, backlog_game, playtime_minutes=0)
 
-        with patch("api.llm_router.mood_search", return_value="Based on your taste...") as mock_mood:
+        from schemas import MoodSearchRead
+
+        with patch("api.llm_router.build_mood_search_results", return_value=MoodSearchRead(query="x", matches=[])) as mock_build:
             response = await client.post(
                 f"/api/llm/mood",
                 json={"message": "I want something competitive"},
             )
         assert response.status_code == 200
-        mock_mood.assert_called_once()
+        mock_build.assert_called_once()
 
     async def test_chat_and_mood_work_for_an_account_with_no_linked_steam_profile(self, client: AsyncClient):
         """The route only needs user.id — depending on current_steam_id was
         dead code that also 400'd any Xbox/PlayStation-only account."""
+        from schemas import MoodSearchRead
+
         xbox_headers = as_platform_user("xbox-user-1", platform="xbox")
         with patch("api.llm_router.chat", return_value="Try something new!"):
             chat_response = await client.post("/api/llm/chat", json={"message": "hi"}, headers=xbox_headers)
         assert chat_response.status_code == 200
 
-        with patch("api.llm_router.mood_search", return_value="Try Celeste!"):
+        with patch("api.llm_router.build_mood_search_results", return_value=MoodSearchRead(query="x", matches=[])):
             mood_response = await client.post("/api/llm/mood", json={"message": "something relaxing"}, headers=xbox_headers)
         assert mood_response.status_code == 200
 
@@ -114,3 +121,35 @@ class TestMoodSearch:
         with patch("api.llm_router.acquire", side_effect=RateLimitTimeout("no token")):
             response = await client.post("/api/llm/mood", json={"message": "something relaxing"})
         assert response.status_code == 503
+
+    async def test_a_played_favorited_game_never_appears_in_the_live_response(self, client: AsyncClient, db):
+        """End-to-end regression test for the live-confirmed bug (a 90+
+        hour favorite recommended back as a fresh "cozy" discovery):
+        drives the real route -> real service -> real (patched-at-the-ML-
+        boundary) ranking, and asserts the played game's id is absent from
+        the response — structural, not a string match on generated text."""
+        from unittest.mock import MagicMock
+
+        user = make_user(db)
+        played_favorite = make_game(db, steam_appid=570, name="Hades II")
+        make_user_game(db, user, played_favorite, playtime_minutes=5400, is_favorite=True, status="playing")
+        backlog_game = make_game(db, steam_appid=571, name="Stardew Valley")
+        make_user_game(db, user, backlog_game, playtime_minutes=0)
+
+        fake_vec = __import__("numpy").array([1.0, 0.0], dtype="float32")
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "B1 | A relaxing farming sim."}}
+
+        with (
+            patch("services.mood_search.embed_text", return_value=fake_vec),
+            patch("services.mood_search.candidate_embedding_for", return_value=fake_vec),
+            patch("llm.ollama_client._get_client", return_value=mock_client),
+            patch("llm.ollama_client._resolve_model", return_value="openhermes"),
+        ):
+            response = await client.post("/api/llm/mood", json={"message": "something cozy and relaxing"})
+
+        assert response.status_code == 200
+        data = response.json()
+        returned_ids = {m["game_id"] for m in data["matches"]}
+        assert played_favorite.id not in returned_ids
+        assert backlog_game.id in returned_ids

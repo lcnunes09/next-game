@@ -917,6 +917,23 @@ def get_upcoming_releases_candidate_game_ids(user: User, db: Session) -> set[int
     return {g.id for g in candidates if _passes_candidate_filters(g, excluded_ids, wishlist_ids, owned_names)}
 
 
+def get_mood_search_backlog_candidate_ids(user: User, db: Session) -> set[int]:
+    """Owned, unplayed, not-hidden games — Mood Search's backlog pool. Id-only,
+    same shape as this function's siblings above, so services/mood_search.py
+    can rank it by query similarity rather than the flat rating-sort it used
+    to get inline in api/llm_router.py."""
+    rows = (
+        db.query(UserGame.game_id)
+        .filter(
+            UserGame.user_id == user.id,
+            UserGame.playtime_minutes == 0,
+            UserGame.hidden.is_(False),
+        )
+        .all()
+    )
+    return {row[0] for row in rows}
+
+
 # ── Shared scoring pieces ────────────────────────────────────────────────────
 # The library ("what should I play from my backlog") and discover ("what should
 # I buy next") pools differ only in which candidate games they draw from. Every
@@ -1088,7 +1105,7 @@ def _hybrid_score(
     )
 
 
-def _candidate_embedding_for(game: Game, embedding_cache: Optional[dict] = None):
+def candidate_embedding_for(game: Game, embedding_cache: Optional[dict] = None):
     """A game's metadata embedding — the stored one if enriched (the
     embed-game-metadata-hourly task backfills these), else computed on the
     fly and not saved, to avoid transaction issues during generation.
@@ -1114,7 +1131,7 @@ def _diversity_badge_for(
 ):
     """Multi-factor diversity badge for one candidate. Returns (badge, score)."""
     return calculate_diversity_badge_multifactor(
-        candidate_embedding=_candidate_embedding_for(game, embedding_cache),
+        candidate_embedding=candidate_embedding_for(game, embedding_cache),
         user_taste_embedding=user_taste_embedding,
         candidate_genres=game.genres or [],
         candidate_themes=game.themes or [],
@@ -1136,7 +1153,7 @@ def _semantic_similarity_for(
     "Insufficient data" case)."""
     if user_taste_embedding is None:
         return None
-    candidate_embedding = _candidate_embedding_for(game, embedding_cache)
+    candidate_embedding = candidate_embedding_for(game, embedding_cache)
     if candidate_embedding is None:
         return None
     return cosine_similarity_vectors(candidate_embedding, user_taste_embedding)
@@ -1392,7 +1409,7 @@ def most_similar_seed_games_blended(
     if not tfidf_pairs:
         return []
 
-    candidate_embedding = _candidate_embedding_for(candidate) if candidate else None
+    candidate_embedding = candidate_embedding_for(candidate) if candidate else None
     if candidate_embedding is None:
         return tfidf_pairs[:top_n]
 
@@ -1401,7 +1418,7 @@ def most_similar_seed_games_blended(
         seed = seeds_by_id.get(game_id)
         semantic_sim = None
         if seed is not None:
-            seed_embedding = _candidate_embedding_for(seed)
+            seed_embedding = candidate_embedding_for(seed)
             if seed_embedding is not None:
                 semantic_sim = cosine_similarity_vectors(candidate_embedding, seed_embedding)
         score = blend_semantic_similarity(tfidf_score, semantic_sim)
@@ -1673,7 +1690,7 @@ def _generate_ranked_recommendations(
     repeat_penalties = _repeat_delivery_penalties(user.id, db, context=delivery_context)
 
     # Shared across this request's scoring loop and diversity-badge
-    # assignment below — both call _candidate_embedding_for per candidate.
+    # assignment below — both call candidate_embedding_for per candidate.
     embedding_cache: dict = {}
 
     scored = []
@@ -2194,7 +2211,7 @@ def score_wishlist_discover_games(user: User, db: Session, game_ids: list[int]) 
 
     user_taste_embedding = user_profile_dict.get("taste_embedding")
 
-    # Shared across this loop's two _candidate_embedding_for call sites below.
+    # Shared across this loop's two candidate_embedding_for call sites below.
     embedding_cache: dict = {}
 
     results: list[dict] = []

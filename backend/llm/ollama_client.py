@@ -1042,53 +1042,87 @@ def chat(message: str, context_games: Optional[list] = None) -> str:
         return f"Sorry, I couldn't process that request. Is Ollama running at {settings.ollama_base_url}?"
 
 
+#: One pick line: a tag ("B1"/"C12"), a separator, then the reason. Matched
+#: per-line (not MULTILINE-anchored across the whole text) so a stray line
+#: before/after the picks doesn't break parsing of the good ones.
+_MOOD_PICK_LINE = re.compile(r"^\s*([BC]\d{1,3})\s*[|\-:]\s*(.+?)\s*$")
+
+
+def _parse_and_validate_mood_picks(raw: str, valid_tags: set[str], max_picks: int = 5) -> list[dict]:
+    """Cheap, deterministic backstop for mood_search's output: a pick only
+    survives if its tag is one this exact request actually handed the
+    model — not a fuzzy name match, since the model was never shown a game
+    name it could subtly misquote or invent a variant of. A tag either
+    matches exactly or the line is dropped. Dedupes by tag (first
+    occurrence wins), skips unparseable lines and empty reasons, stops at
+    max_picks."""
+    picks: list[dict] = []
+    seen: set[str] = set()
+    for line in raw.splitlines():
+        match = _MOOD_PICK_LINE.match(line)
+        if not match:
+            continue
+        tag, reason = match.group(1), match.group(2).strip()
+        if tag not in valid_tags or tag in seen or not reason:
+            continue
+        seen.add(tag)
+        picks.append({"tag": tag, "reason": reason})
+        if len(picks) >= max_picks:
+            break
+    return picks
+
+
+def _format_mood_candidates(items: list[dict]) -> str:
+    if not items:
+        return "  (none)"
+    lines = []
+    for c in items:
+        genres = f" [{c['genres']}]" if c.get("genres") else ""
+        rating = f" (rating: {c['rating']:.0f})" if c.get("rating") is not None else ""
+        lines.append(f"  {c['tag']}: {c['name']}{genres}{rating}")
+    return "\n".join(lines)
+
+
 def mood_search(
     query: str,
-    player_profile: Optional[dict] = None,
-) -> str:
-    """Mood-based game search that prioritises the player's own backlog.
+    backlog_candidates: list[dict],
+    catalog_candidates: list[dict],
+) -> list[dict]:
+    """Pick 3-5 games for a mood query from a bounded, already-retrieved
+    candidate list — never freeform generation. Each candidate dict is
+    {"tag": "B1"/"C1", "name": str, "genres": str, "rating": float|None} —
+    real games a caller (services/mood_search.py) already retrieved and
+    filtered through the same exclusion rules every other recommendation
+    lane uses. The model is never shown a game_id, and is never asked to
+    invent a suggestion outside the given tags — unlike the old version of
+    this function, which explicitly told the model to invent a purchase
+    suggestion when backlog matches ran short, directly contradicting
+    SYSTEM_PROMPT's "ONLY mention games in the provided profile" rule.
+    This version makes that rule actually true and enforceable.
 
-    player_profile keys:
-      backlog: list of (name, genres_str) — unplayed games the player owns
-      played:  list of (name, hours)     — already played (exclude from suggestions)
-      favorites: list of names
+    Returns validated [{"tag": .., "reason": ..}, ...] — never raw text,
+    so a caller can map tags straight back to real Game rows. Returns []
+    on any failure (network, timeout, model error) or when nothing in the
+    response survives validation; the caller turns that into an honest
+    static message rather than a generated one.
     """
-    profile_lines = []
-    played_names: set[str] = set()
+    valid_tags = {c["tag"] for c in backlog_candidates} | {c["tag"] for c in catalog_candidates}
 
-    if player_profile:
-        if player_profile.get("played"):
-            played_str = ", ".join(
-                f"{name} ({hours}h)" for name, hours in player_profile["played"][:8]
-            )
-            profile_lines.append(f"Already played: {played_str}")
-            played_names = {n for n, _ in player_profile["played"]}
+    prompt = f"""Backlog games they already own, unplayed:
+{_format_mood_candidates(backlog_candidates)}
 
-        if player_profile.get("favorites"):
-            profile_lines.append(f"Favorites: {', '.join(player_profile['favorites'][:5])}")
-
-        if player_profile.get("backlog"):
-            backlog_items = [
-                f"{name} [{genres}]" if genres else name
-                for name, genres in player_profile["backlog"][:30]
-            ]
-            profile_lines.append(
-                "Unplayed games they already own (backlog):\n" + "\n".join(f"  • {x}" for x in backlog_items)
-            )
-
-    profile_block = "\n".join(profile_lines)
-
-    prompt = f"""Player profile:
-{profile_block if profile_block else "No library data available."}
+Other games that could fit, not owned:
+{_format_mood_candidates(catalog_candidates)}
 
 Mood request: "{query}"
 
 Instructions:
-1. Check the backlog list first. If any backlog games match the mood, list them with "(in your backlog ✓)" so the player knows they already own it.
-2. If fewer than 3 backlog games match, suggest additional games they could purchase to fill the gap — do NOT re-suggest anything from "Already played".
-3. Return 3–5 results total, backlog matches first.
-4. For each entry: **Game Name** — one sentence on why it fits the mood.
-5. Use a simple numbered list. No headers, no markdown sections."""
+1. Pick 3-5 of the games listed above that genuinely fit the mood. Prefer a backlog (B) tag over a catalog (C) tag when they fit comparably well — the player already owns it.
+2. Picking fewer than 3 is fine if fewer genuinely fit. Never force a bad match.
+3. Never invent a tag, a game name, or a fact not given above. Only use the exact tags listed.
+4. Answer with exactly one line per pick, nothing else: TAG | one-sentence reason it fits the mood.
+   Example: B1 | Its slow platforming and quiet soundtrack make for an easy, low-stress session.
+5. No headers, no numbering, no markdown — just the tag lines."""
 
     try:
         client = _get_client()
@@ -1098,9 +1132,10 @@ Instructions:
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},
             ],
-            options={"temperature": 0.85, "num_predict": 500},
+            options={"temperature": 0.4, "num_predict": 200},
         )
-        return response["message"]["content"].strip()
+        raw = response["message"]["content"].strip()
+        return _parse_and_validate_mood_picks(raw, valid_tags)
     except Exception as exc:
         logger.warning("[llm] mood_search_failed error=%s", exc)
-        return "Our AI assistant is taking a break right now. Please try again in a moment."
+        return []

@@ -22,6 +22,7 @@ from llm.ollama_client import (
     generate_continue_playing_nudge,
     chat,
     mood_search,
+    _parse_and_validate_mood_picks,
     improve_review_text,
     FALLBACK_MODEL,
     SYSTEM_PROMPT,
@@ -1710,121 +1711,137 @@ class TestChat:
                 assert "Game 10" not in system_message
 
 
+class TestParseAndValidateMoodPicks:
+    def test_keeps_a_line_with_a_valid_tag(self) -> None:
+        picks = _parse_and_validate_mood_picks("B1 | It's cozy and slow-paced.", {"B1", "C1"})
+        assert picks == [{"tag": "B1", "reason": "It's cozy and slow-paced."}]
+
+    def test_drops_a_tag_the_model_invented(self) -> None:
+        picks = _parse_and_validate_mood_picks("Z9 | Something", {"B1", "C1"})
+        assert picks == []
+
+    def test_drops_an_unparseable_line(self) -> None:
+        picks = _parse_and_validate_mood_picks("Here are some picks for you:", {"B1"})
+        assert picks == []
+
+    def test_accepts_dash_and_colon_separators(self) -> None:
+        assert _parse_and_validate_mood_picks("B1 - reason one", {"B1"}) == [{"tag": "B1", "reason": "reason one"}]
+        assert _parse_and_validate_mood_picks("B1: reason one", {"B1"}) == [{"tag": "B1", "reason": "reason one"}]
+
+    def test_dedupes_by_tag_first_occurrence_wins(self) -> None:
+        raw = "B1 | first reason\nB1 | second reason"
+        assert _parse_and_validate_mood_picks(raw, {"B1"}) == [{"tag": "B1", "reason": "first reason"}]
+
+    def test_drops_an_empty_reason(self) -> None:
+        assert _parse_and_validate_mood_picks("B1 |   ", {"B1"}) == []
+
+    def test_caps_at_max_picks(self) -> None:
+        raw = "\n".join(f"B{i} | reason {i}" for i in range(1, 8))
+        tags = {f"B{i}" for i in range(1, 8)}
+        picks = _parse_and_validate_mood_picks(raw, tags, max_picks=3)
+        assert len(picks) == 3
+        assert [p["tag"] for p in picks] == ["B1", "B2", "B3"]
+
+    def test_keeps_valid_lines_and_drops_invalid_ones_from_the_same_response(self) -> None:
+        raw = "B1 | good\nnonsense line\nZ9 | invented\nC2 | also good"
+        picks = _parse_and_validate_mood_picks(raw, {"B1", "C2"})
+        assert [p["tag"] for p in picks] == ["B1", "C2"]
+
+
 class TestMoodSearch:
-    def test_prioritizes_backlog_games(self) -> None:
-        player_profile = {
-            "backlog": [
-                ("Hollow Knight", "Metroidvania, Platform"),
-                ("Celeste", "Platform, Indie"),
-            ],
-            "played": [("Portal 2", 20)],
-            "favorites": ["The Witcher 3"],
-        }
-        
+    """mood_search now picks from a bounded, pre-retrieved candidate list —
+    it is never handed a raw player profile and never told to invent a
+    purchase suggestion (the old prompt's own instruction, and the direct
+    cause of the live-confirmed bug where an already-played favorite was
+    recommended back to the user as a fresh discovery)."""
+
+    def _candidates(self, prefix: str, n: int) -> list[dict]:
+        return [
+            {"tag": f"{prefix}{i+1}", "name": f"{prefix} Game {i+1}", "genres": "Indie", "rating": 80.0}
+            for i in range(n)
+        ]
+
+    def test_returns_validated_picks_from_the_llm_response(self) -> None:
+        backlog = self._candidates("B", 2)
         mock_client = MagicMock()
-        mock_client.chat.return_value = {
-            "message": {"content": "1. **Hollow Knight** (in your backlog ✓) — Challenging platformer"}
-        }
-        
+        mock_client.chat.return_value = {"message": {"content": "B1 | A relaxing pick."}}
+
         with patch("llm.ollama_client._get_client", return_value=mock_client):
             with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
-                response = mood_search("something challenging", player_profile)
-                
-                assert "Hollow Knight" in response
-                mock_client.chat.assert_called_once()
+                picks = mood_search("something relaxing", backlog, [])
 
-    def test_includes_played_games_in_prompt(self) -> None:
-        player_profile = {
-            "backlog": [],
-            "played": [("Dark Souls", 100), ("Bloodborne", 80)],
-            "favorites": [],
-        }
-        
+        assert picks == [{"tag": "B1", "reason": "A relaxing pick."}]
+        mock_client.chat.assert_called_once()
+
+    def test_prompt_lists_only_the_given_candidates_by_tag(self) -> None:
+        backlog = self._candidates("B", 2)
+        catalog = self._candidates("C", 1)
         mock_client = MagicMock()
-        mock_client.chat.return_value = {
-            "message": {"content": "Try Sekiro or Elden Ring"}
-        }
-        
+        mock_client.chat.return_value = {"message": {"content": "B1 | fits"}}
+
         with patch("llm.ollama_client._get_client", return_value=mock_client):
             with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
-                mood_search("more souls-like games", player_profile)
-                
-                call_args = mock_client.chat.call_args
-                prompt = call_args[1]["messages"][1]["content"]
-                assert "Dark Souls" in prompt
-                assert "100h" in prompt
-                assert "Bloodborne" in prompt
+                mood_search("something", backlog, catalog)
 
-    def test_limits_backlog_to_30_games(self) -> None:
-        player_profile = {
-            "backlog": [(f"Game {i}", "Genre") for i in range(50)],
-            "played": [],
-            "favorites": [],
-        }
-        
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "B1: B Game 1" in prompt
+        assert "B2: B Game 2" in prompt
+        assert "C1: C Game 1" in prompt
+
+    def test_prompt_never_tells_the_model_to_invent_a_purchase_suggestion(self) -> None:
         mock_client = MagicMock()
-        mock_client.chat.return_value = {
-            "message": {"content": "Try Game 0"}
-        }
-        
+        mock_client.chat.return_value = {"message": {"content": "B1 | fits"}}
+
         with patch("llm.ollama_client._get_client", return_value=mock_client):
             with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
-                mood_search("anything", player_profile)
-                
-                call_args = mock_client.chat.call_args
-                prompt = call_args[1]["messages"][1]["content"]
-                # Should only include first 30
-                assert "Game 0" in prompt
-                assert "Game 29" in prompt
-                assert "Game 30" not in prompt
+                mood_search("something", self._candidates("B", 1), [])
 
-    def test_handles_missing_profile_gracefully(self) -> None:
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "invent" in prompt.lower()  # the rule against it, not an instruction to do it
+        assert "purchase" not in prompt.lower()
+        assert "suggest additional games" not in prompt.lower()
+
+    def test_uses_a_constrained_low_temperature(self) -> None:
         mock_client = MagicMock()
-        mock_client.chat.return_value = {
-            "message": {"content": "Try The Witcher 3"}
-        }
-        
+        mock_client.chat.return_value = {"message": {"content": "B1 | fits"}}
+
         with patch("llm.ollama_client._get_client", return_value=mock_client):
             with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
-                response = mood_search("something epic", None)
-                
-                assert "Witcher" in response or "epic" in response.lower()
+                mood_search("something", self._candidates("B", 1), [])
 
-    def test_returns_error_message_on_failure(self, caplog) -> None:
+        options = mock_client.chat.call_args[1]["options"]
+        assert options["temperature"] < 0.5
+
+    def test_empty_candidate_lists_still_produce_a_valid_call(self) -> None:
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "no picks"}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                picks = mood_search("something", [], [])
+
+        assert picks == []
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "(none)" in prompt
+
+    def test_a_tag_outside_what_was_given_is_dropped(self) -> None:
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "B99 | invented tag"}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                picks = mood_search("something", self._candidates("B", 1), [])
+
+        assert picks == []
+
+    def test_returns_empty_list_and_logs_on_failure(self, caplog) -> None:
         with caplog.at_level("WARNING", logger="llm.ollama_client"):
             with patch("llm.ollama_client._get_client", side_effect=Exception("Connection failed")):
-                response = mood_search("test query", None)
+                picks = mood_search("test query", [], [])
 
-        assert "taking a break" in response
+        assert picks == []
         assert "mood_search_failed" in caplog.text
         assert "Connection failed" in caplog.text
-
-    def test_formats_backlog_with_genres(self) -> None:
-        player_profile = {
-            "backlog": [
-                ("Hades", "Roguelike, Action"),
-                ("Slay the Spire", ""),  # No genres
-            ],
-            "played": [],
-            "favorites": [],
-        }
-        
-        mock_client = MagicMock()
-        mock_client.chat.return_value = {
-            "message": {"content": "Test"}
-        }
-        
-        with patch("llm.ollama_client._get_client", return_value=mock_client):
-            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
-                mood_search("roguelike", player_profile)
-                
-                call_args = mock_client.chat.call_args
-                prompt = call_args[1]["messages"][1]["content"]
-                # Game with genres should show genres in brackets
-                assert "Hades [Roguelike, Action]" in prompt
-                # Game without genres should show just name
-                assert "Slay the Spire" in prompt
-                assert "[" not in prompt.split("Slay the Spire")[0][-5:]
 
     def test_uses_correct_temperature_and_token_limits(self) -> None:
         mock_game = MagicMock()
@@ -1855,13 +1872,6 @@ class TestMoodSearch:
                 call_args = mock_client.chat.call_args
                 assert call_args[1]["options"]["temperature"] == 0.8
                 assert call_args[1]["options"]["num_predict"] == 500
-                
-                mock_client.reset_mock()
-                
-                # Test mood_search
-                mood_search("test", None)
-                call_args = mock_client.chat.call_args
-                assert call_args[1]["options"]["temperature"] == 0.85
 
 
 class TestImproveReviewText:

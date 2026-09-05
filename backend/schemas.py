@@ -169,6 +169,33 @@ class RecommendationRead(BaseModel):
     game: Optional[GameRead] = None
 
 
+class MoodMatchRead(BaseModel):
+    """One Mood Search result — a real, retrieved Game the model picked
+    from a bounded candidate list, never a name it invented. Backlog
+    matches (in_backlog=True) are already owned; the rest are unowned
+    catalog games that already passed the same exclusion filters every
+    other lane uses (dismissed/disliked/wishlisted/DLC/erotic)."""
+    model_config = ConfigDict(from_attributes=True)
+    game_id: int
+    name: str
+    steam_appid: Optional[int] = None
+    header_image: Optional[str] = None
+    igdb_cover_url: Optional[str] = None
+    in_backlog: bool
+    similarity: float
+    reason: str
+    game: Optional[GameRead] = None
+
+
+class MoodSearchRead(BaseModel):
+    """Response for POST /api/llm/mood. `note` carries an honest static
+    message when there's nothing to show (no candidates, or the model
+    found no confident match) — never a fabricated result."""
+    query: str
+    matches: List[MoodMatchRead] = []
+    note: Optional[str] = None
+
+
 class DiscoverItemRead(BaseModel):
     """One discover recommendation (live, not persisted). steam_appid is optional for catalog-only games."""
     model_config = ConfigDict(from_attributes=True)
