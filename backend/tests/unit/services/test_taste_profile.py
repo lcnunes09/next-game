@@ -11,6 +11,8 @@ from types import SimpleNamespace
 
 from models import UserProfile, UserReview, RecommendationFeedback
 from services.taste_profile import (
+    MIN_TAG_DRIVER_COUNT,
+    _net_driver_counts,
     compute_feedback_stats,
     build_taste_profile_summary,
     build_ratings_summary,
@@ -207,35 +209,67 @@ class TestBuildQuestionnaire:
         assert result.answers == []
 
 
+class TestNetDriverCounts:
+    def test_a_single_occurrence_never_surfaces_even_unopposed(self):
+        liked, disliked = _net_driver_counts({"RPG": 1}, {})
+        assert liked == {} and disliked == {}
+
+    def test_a_tag_equally_common_on_both_sides_is_dropped_from_both(self):
+        liked, disliked = _net_driver_counts({"RPG": 2}, {"RPG": 2})
+        assert liked == {} and disliked == {}
+
+    def test_the_winning_side_keeps_its_count_the_losing_side_is_dropped(self):
+        liked, disliked = _net_driver_counts({"RPG": 4}, {"RPG": 1})
+        assert liked == {"RPG": 4}
+        assert disliked == {}
+
+    def test_a_tied_count_is_dropped_even_below_the_minimum(self):
+        liked, disliked = _net_driver_counts({"RPG": 1}, {"RPG": 1})
+        assert liked == {} and disliked == {}
+
+    def test_exactly_the_minimum_with_nothing_on_the_other_side_surfaces(self):
+        liked, disliked = _net_driver_counts({"RPG": MIN_TAG_DRIVER_COUNT}, {})
+        assert liked == {"RPG": MIN_TAG_DRIVER_COUNT} and disliked == {}
+
+    def test_independent_tags_are_judged_on_their_own(self):
+        liked, disliked = _net_driver_counts({"RPG": 3, "Indie": 1}, {"Sports": 2, "RPG": 1})
+        assert liked == {"RPG": 3}
+        assert disliked == {"Sports": 2}
+
+
 class TestComputeFeedbackStats:
     def test_matches_the_original_feedback_stats_endpoint_shape(self, db):
         user = make_user(db)
-        game1 = make_game(db, steam_appid=1, name="Liked Game", genres=["RPG"])
-        game2 = make_game(db, steam_appid=2, name="Disliked Game", genres=["Sports"])
-        db.add(RecommendationFeedback(user_id=user.id, game_id=game1.id, feedback_type="like"))
-        db.add(RecommendationFeedback(user_id=user.id, game_id=game2.id, feedback_type="dislike"))
+        liked_games = [make_game(db, steam_appid=i, name=f"Liked {i}", genres=["RPG"]) for i in range(1, 3)]
+        disliked_games = [make_game(db, steam_appid=i, name=f"Disliked {i}", genres=["Sports"]) for i in range(3, 5)]
+        for g in liked_games:
+            db.add(RecommendationFeedback(user_id=user.id, game_id=g.id, feedback_type="like"))
+        for g in disliked_games:
+            db.add(RecommendationFeedback(user_id=user.id, game_id=g.id, feedback_type="dislike"))
         db.commit()
 
         result = compute_feedback_stats(user, db)
 
-        assert result.total_likes == 1
-        assert result.total_dislikes == 1
-        assert result.liked_genres[0].genre == "RPG"
-        assert result.disliked_genres[0].genre == "Sports"
+        assert result.total_likes == 2
+        assert result.total_dislikes == 2
+        assert result.liked_genres[0].genre == "RPG" and result.liked_genres[0].count == 2
+        assert result.disliked_genres[0].genre == "Sports" and result.disliked_genres[0].count == 2
 
     def test_aggregates_themes_the_same_way_as_genres(self, db):
         user = make_user(db)
-        liked = make_game(db, steam_appid=1, name="Liked Game", genres=["RPG"], themes=["Fantasy", "Drama"])
-        disliked = make_game(db, steam_appid=2, name="Disliked Game", genres=["Sports"], themes=["Modern"])
-        db.add(RecommendationFeedback(user_id=user.id, game_id=liked.id, feedback_type="like"))
-        db.add(RecommendationFeedback(user_id=user.id, game_id=disliked.id, feedback_type="dislike"))
+        liked_games = [make_game(db, steam_appid=i, name=f"Liked {i}", genres=["RPG"], themes=["Fantasy", "Drama"]) for i in range(1, 3)]
+        disliked_games = [make_game(db, steam_appid=i, name=f"Disliked {i}", genres=["Sports"], themes=["Modern"]) for i in range(3, 5)]
+        for g in liked_games:
+            db.add(RecommendationFeedback(user_id=user.id, game_id=g.id, feedback_type="like"))
+        for g in disliked_games:
+            db.add(RecommendationFeedback(user_id=user.id, game_id=g.id, feedback_type="dislike"))
         db.commit()
 
         result = compute_feedback_stats(user, db)
 
         liked_theme_names = {t.theme for t in result.liked_themes}
         assert liked_theme_names == {"Fantasy", "Drama"}
-        assert result.disliked_themes[0].theme == "Modern"
+        assert result.disliked_themes[0].theme == "Modern" and result.disliked_themes[0].count == 2
 
     def test_has_no_length_stat(self, db):
         user = make_user(db)
@@ -246,6 +280,25 @@ class TestComputeFeedbackStats:
         result = compute_feedback_stats(user, db)
 
         assert not hasattr(result, "avg_liked_length")
+
+    def test_a_genre_common_to_several_likes_and_one_dislike_is_not_listed_as_disliked(self, db):
+        # The exact case flagged live: RPG showed up in 4 liked games and
+        # 1 disliked one; the disliked game's genre isn't why it was
+        # disliked, and a single occurrence there is noise regardless.
+        user = make_user(db)
+        liked_games = [make_game(db, steam_appid=i, name=f"Liked {i}", genres=["RPG"]) for i in range(1, 5)]
+        disliked_game = make_game(db, steam_appid=5, name="Disliked", genres=["RPG", "Adventure", "Indie"])
+        for g in liked_games:
+            db.add(RecommendationFeedback(user_id=user.id, game_id=g.id, feedback_type="like"))
+        db.add(RecommendationFeedback(user_id=user.id, game_id=disliked_game.id, feedback_type="dislike"))
+        db.commit()
+
+        result = compute_feedback_stats(user, db)
+
+        disliked_genre_names = {g.genre for g in result.disliked_genres}
+        assert "RPG" not in disliked_genre_names
+        assert disliked_genre_names == set()  # Adventure/Indie are also single occurrences
+        assert [(g.genre, g.count) for g in result.liked_genres] == [("RPG", 4)]
 
 
 class TestBuildTasteProfileSummary:
