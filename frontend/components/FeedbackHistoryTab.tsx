@@ -183,7 +183,7 @@ function RatedGameCover({ entry }: { entry: RatedReviewedGameEntry }) {
 function LikesDislikesSection() {
   const [allFeedbacks, setAllFeedbacks] = useState<RecommendationFeedback[]>([])
   const [feedbackStats, setFeedbackStats] = useState<FeedbackStats | null>(null)
-  const [filter, setFilter] = useState<"all" | "like" | "dislike">("all")
+  const [filter, setFilter] = useState<"all" | "like" | "dislike">("like")
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
 
@@ -283,13 +283,19 @@ function LikesDislikesSection() {
       {filteredFeedbacks.length === 0 ? (
         <EmptyState
           icon={ThumbsUp}
-          title={filter === "all" ? "No feedback yet" : filter === "like" ? "No likes yet" : "No dislikes yet"}
+          title={
+            allFeedbacks.length === 0
+              ? "No feedback yet"
+              : filter === "all" ? "No feedback yet" : filter === "like" ? "No likes yet" : "No dislikes yet"
+          }
           description={
-            filter === "all"
+            allFeedbacks.length === 0
               ? "Like or dislike recommendations to help us learn your taste."
-              : filter === "like"
-                ? "Click the thumbs up button on recommendations you're interested in."
-                : "Click the thumbs down button on recommendations you're not interested in."
+              : filter === "all"
+                ? "Like or dislike recommendations to help us learn your taste."
+                : filter === "like"
+                  ? "Click the thumbs up button on recommendations you're interested in."
+                  : "Click the thumbs down button on recommendations you're not interested in."
           }
           action={
             <>

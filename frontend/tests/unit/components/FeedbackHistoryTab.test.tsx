@@ -161,15 +161,23 @@ describe("FeedbackHistoryTab", () => {
     expect(screen.getAllByTestId("skeleton").length).toBeGreaterThan(0)
   })
 
-  it("loads and displays feedback history", async () => {
+  it("loads feedback history and defaults to showing only likes", async () => {
     render(<FeedbackHistoryTab />)
-    
+
     await waitFor(() => {
       expect(mockGetFeedbackHistory).toHaveBeenCalledWith()
     })
-    
+
     await waitFor(() => {
       expect(screen.getByText("Game 1")).toBeInTheDocument()
+    })
+    // Game 2 is a dislike — hidden by default, the user doesn't want to see it.
+    expect(screen.queryByText("Game 2")).not.toBeInTheDocument()
+
+    const allButtons = screen.getAllByText(/All \(2\)/i)
+    await userEvent.click(allButtons[0])
+
+    await waitFor(() => {
       expect(screen.getByText("Game 2")).toBeInTheDocument()
     })
   })
@@ -262,6 +270,13 @@ describe("FeedbackHistoryTab", () => {
 
     await waitFor(() => {
       expect(screen.getByLabelText("Liked")).toBeInTheDocument()
+    })
+
+    // Dislikes are hidden by the default "Liked" filter — switch to All to see the badge.
+    const allButtons = screen.getAllByText(/All \(2\)/i)
+    await userEvent.click(allButtons[0])
+
+    await waitFor(() => {
       expect(screen.getByLabelText("Disliked")).toBeInTheDocument()
     })
   })
