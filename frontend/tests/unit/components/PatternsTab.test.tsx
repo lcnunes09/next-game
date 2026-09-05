@@ -92,6 +92,31 @@ function makePatterns(overrides: Partial<PatternsRead> = {}): PatternsRead {
       ],
       run_based: [{ game_id: 24, name: "Pesticide Not Required", hours: 41, personal_rating: 6 }],
     },
+    reality_check: {
+      status: "found",
+      headline: "1 of 3 checks differ from what you said — genre: you said Turn-based strategy (TBS), but 11 of your 17 Turn-based strategy (TBS) games have never been opened (65%).",
+      note: "Length is checked against your finish rate by length band.",
+      rows: [
+        { question_id: "q5_genres", label: "Genre", stated: "Turn-based strategy (TBS)", observed: "11 of your 17 Turn-based strategy (TBS) games have never been opened (65%).", verdict: "differs", examples: [] },
+        { question_id: "q8_replayability", label: "Replay", stated: "Rarely", observed: "58 of 137 games went past their completionist time — 45 to 100%, 12 still working toward it, 1 finished without 100%. When you go past the credits, it's to finish the game.", verdict: "matches", examples: [{ game_id: 31, name: "Dandy Ace", hours: 44.7, personal_rating: null }] },
+        { question_id: "q2_game_length", label: "Length", stated: "No preference", observed: "You said it depends on the game, so there's nothing to check.", verdict: "not_judged", examples: [] },
+      ],
+      replay: { eligible: 137, over_length: 58, completed_100: 45, still_working: 12, finished_short: 1, run_based_excluded: ["Brotato", "Vampire Survivors"] },
+    },
+    loyalty_and_era: {
+      status: "found",
+      headline: "51% of your 3,924h are in games released 2020–2024. Sucker Punch Productions is the studio you return to most: 216h across 2 games.",
+      note: "Studios with at least 2 played games, ranked by hours.",
+      total_hours: 3924,
+      developers: [
+        { developer: "Sucker Punch Productions", games: 2, hours: 216, finished: 0, avg_rating: null, examples: ["Ghost of Tsushima", "Ghost of Yotei"] },
+        { developer: "SIE Santa Monica Studio", games: 2, hours: 137, finished: 2, avg_rating: 10, examples: ["God of War Ragnarök", "God of War"] },
+      ],
+      eras: [
+        { label: "2015–2019", games: 36, hours: 492, hours_pct: 13 },
+        { label: "2020–2024", games: 86, hours: 2019, hours_pct: 51 },
+      ],
+    },
     ...overrides,
   }
 }
@@ -106,6 +131,8 @@ const NO_DATA: PatternsRead = {
     vs_critics: { status: "no_data", headline: "Not enough rated games with an IGDB score yet.", note: "Rate at least 10 games that have an IGDB rating (2 so far).", pairs: 2, correlation: null, disagreements: [] },
   },
   hours_vs_love: { status: "no_data", headline: "Not enough rated games with playtime yet.", note: "Rate at least 10 games you've played (2 so far).", rated_played: 2, correlation: null, median_rating: null, median_hours: null, groups: [], run_based: [] },
+  reality_check: { status: "no_data", headline: "Fill in the questionnaire to compare what you said with what you play.", note: "The questionnaire lives in Settings → Profile.", rows: [], replay: null },
+  loyalty_and_era: { status: "no_data", headline: "Not enough played games yet to see studio loyalty or a favorite era.", note: "Play at least 20 games with a known release year (3 so far).", total_hours: 0, developers: [], eras: [] },
 }
 
 describe("PatternsTab", () => {
@@ -190,6 +217,34 @@ describe("PatternsTab", () => {
     expect(screen.getByText("Pesticide Not Required")).toBeInTheDocument()
   })
 
+  it("shows each questionnaire check with what was said, what the library shows, and a worded verdict", async () => {
+    render(<PatternsTab />)
+    await waitFor(() => {
+      expect(screen.getByText("What you said vs. what you play")).toBeInTheDocument()
+    })
+    expect(screen.getByText("Turn-based strategy (TBS)")).toBeInTheDocument()
+    expect(screen.getAllByText(/11 of your 17 Turn-based strategy/).length).toBeGreaterThanOrEqual(2) // headline + row
+    expect(screen.getByText("Differs")).toBeInTheDocument()
+    expect(screen.getByText("Matches")).toBeInTheDocument()
+    expect(screen.getByText("Not judged")).toBeInTheDocument()
+    expect(screen.getByText(/e\.g\. Dandy Ace \(44\.7h\)/)).toBeInTheDocument()
+    expect(screen.getByText(/left out of the replay check/)).toBeInTheDocument()
+    expect(screen.getByText("Brotato, Vampire Survivors")).toBeInTheDocument()
+  })
+
+  it("ranks studios with their games and shows hours per release era as labeled bars", async () => {
+    render(<PatternsTab />)
+    await waitFor(() => {
+      expect(screen.getByText("Studios and eras")).toBeInTheDocument()
+    })
+    expect(screen.getByTitle("Sucker Punch Productions")).toBeInTheDocument()
+    expect(screen.getByText("Ghost of Tsushima, Ghost of Yotei")).toBeInTheDocument()
+    expect(screen.getByText("137h · 2/2 finished · ★10.0")).toBeInTheDocument()
+    expect(screen.getByText("216h · 0/2 finished")).toBeInTheDocument()
+    expect(screen.getByRole("progressbar", { name: "2020–2024" })).toHaveAttribute("aria-valuenow", "51")
+    expect(screen.getByText("2019h · 86 games")).toBeInTheDocument()
+  })
+
   it("renders no_data findings as their note-style headline with no evidence bars", async () => {
     mockGetPatterns.mockResolvedValue(NO_DATA)
     render(<PatternsTab />)
@@ -200,6 +255,9 @@ describe("PatternsTab", () => {
     expect(screen.getByText(/Mark at least 5 games as Playing/)).toBeInTheDocument()
     expect(screen.getByText("Not enough ratings yet to see how you use the scale.")).toBeInTheDocument()
     expect(screen.getByText("Not enough rated games with playtime yet.")).toBeInTheDocument()
+    expect(screen.getByText(/Fill in the questionnaire/)).toBeInTheDocument()
+    expect(screen.getByText(/studio loyalty or a favorite era/)).toBeInTheDocument()
+    expect(screen.queryByText("Matches")).not.toBeInTheDocument()
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument()
     expect(screen.queryByRole("img")).not.toBeInTheDocument()
     expect(screen.queryByText("You vs. critics")).not.toBeInTheDocument()

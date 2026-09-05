@@ -263,6 +263,8 @@ class TestBuildPatterns:
         assert result.rating_scale.status == "no_data"
         assert result.rating_scale.vs_critics.status == "no_data"
         assert result.hours_vs_love.status == "no_data"
+        assert result.reality_check.status == "no_data"
+        assert result.loyalty_and_era.status == "no_data"
 
 
 # ── Shared helpers for findings 4 and 5 ─────────────────────────────────
@@ -461,3 +463,218 @@ class TestHoursVsLove:
         loved = next(g for g in out.groups if g.key == "loved_and_played")
         assert loved.count == EXAMPLE_LIMIT + 3
         assert len(loved.examples) == EXAMPLE_LIMIT
+
+
+# ── Reality check + loyalty/era ─────────────────────────────────────────
+
+from services.patterns import (  # noqa: E402
+    ERA_SHARE_MIN,
+    MIN_ELIGIBLE_FOR_REPLAY,
+    MIN_PLAYED_FOR_ERA,
+    _short_answer,
+    load_questionnaire,
+    loyalty_and_era,
+    reality_check,
+)
+from models import UserProfile  # noqa: E402
+
+Q2_LONG = "Long (20-50 hours) - I want depth"
+Q2_SHORT = "Short (< 5 hours) - I like quick experiences"
+Q2_NONE = "No preference - depends on the game"
+Q8_RARELY = "Rarely, I prefer new experiences"
+Q8_YES = "Yes, I love replaying favorites"
+Q8_SOMETIMES = "Sometimes, if I really loved it"
+
+
+def crow(name, *, hours, comp, score=100.0, status="played", tags=(), genres=(), rating=None, game_id=None):
+    """A played row with a completionist time — the replay check's input."""
+    return LibraryRow(
+        game_id=game_id or abs(hash(name)) % 100_000, name=name, playtime_minutes=int(hours * 60),
+        status=status, last_played=None, personal_rating=rating, hltb_main=None, genres=tuple(genres),
+        steam_tags=tuple(tags), hltb_completionist=comp, achievement_score=score,
+    )
+
+
+def prow(name, *, hours, developer=None, year=None, status="played", rating=None, genres=()):
+    return LibraryRow(
+        game_id=abs(hash(name)) % 100_000, name=name, playtime_minutes=int(hours * 60), status=status,
+        last_played=None, personal_rating=rating, hltb_main=None, genres=tuple(genres),
+        developer=developer, release_year=year,
+    )
+
+
+def length_rows(short_finish_pct=80, long_finish_pct=20):
+    """20 short + 20 long played games with HLTB times, at given finish rates."""
+    rows = []
+    for i in range(20):
+        rows.append(row(f"s{i}", hours=2, hltb=3, status="played" if i < short_finish_pct / 5 else "playing"))
+        rows.append(row(f"l{i}", hours=40, hltb=40, status="played" if i < long_finish_pct / 5 else "playing"))
+    return rows
+
+
+class TestShortAnswer:
+    def test_strips_the_pitch(self):
+        assert _short_answer(Q8_RARELY) == "Rarely"
+        assert _short_answer(Q2_LONG) == "Long (20-50 hours)"
+        assert _short_answer("Hard - I like a challenge") == "Hard"
+
+
+class TestRealityCheck:
+    def test_no_data_without_questionnaire(self):
+        out = reality_check(length_rows(), {})
+        assert out.status == "no_data"
+        assert "questionnaire" in out.headline.lower()
+        assert out.rows == []
+
+    def test_length_matches_when_best_finished_band_is_in_the_claim(self):
+        out = reality_check(length_rows(80, 20), {"q2_game_length": Q2_SHORT})
+        [r] = out.rows
+        assert r.verdict == "matches" and r.stated == "Short (< 5 hours)"
+        assert "under 5h most often (80%)" in r.observed
+        assert out.status == "no_pattern" and "all 1 checks line up" in out.headline
+
+    def test_length_differs_and_leads_the_headline(self):
+        out = reality_check(length_rows(80, 20), {"q2_game_length": Q2_LONG})
+        [r] = out.rows
+        assert r.verdict == "differs"
+        assert out.status == "found"
+        assert out.headline.startswith("1 of 1 checks differ from what you said — length: you said Long (20-50 hours), but you finish")
+
+    def test_length_no_preference_and_missing_data_are_not_judged(self):
+        out = reality_check(length_rows(), {"q2_game_length": Q2_NONE})
+        assert out.rows[0].verdict == "not_judged"
+        assert out.status == "no_data"
+        out = reality_check([row("x", hours=1, hltb=2, status="played")], {"q2_game_length": Q2_LONG})
+        assert out.rows[0].verdict == "not_judged"
+        assert "Not enough" in out.rows[0].observed
+
+    def test_replay_not_judged_below_eligible_and_run_based_do_not_count_toward_it(self):
+        rows = [crow(f"g{i}", hours=1, comp=5) for i in range(MIN_ELIGIBLE_FOR_REPLAY - 1)]
+        rows += [crow("Hades", hours=90, comp=30, tags=("Roguelike",))]
+        out = reality_check(rows, {"q8_replayability": Q8_RARELY})
+        assert out.rows[0].verdict == "not_judged"
+        assert f"({MIN_ELIGIBLE_FOR_REPLAY - 1} so far)" in out.rows[0].observed
+        assert out.replay is None
+
+    def test_replay_rarely_matches_when_extra_time_is_completion_work(self):
+        rows = [crow(f"g{i}", hours=1, comp=5) for i in range(15)]
+        rows += [crow(f"done{i}", hours=20, comp=10, score=100) for i in range(5)]      # 100%'d
+        rows += [crow("wip", hours=20, comp=10, score=80, status="playing")]           # still working
+        rows += [crow("wip2", hours=30, comp=10, score=60, status="paused")]
+        rows += [crow("revisit", hours=20, comp=10, score=70, status="played")]         # finished short
+        rows += [crow("Brotato", hours=80, comp=60, score=100, tags=("Survivors-like",)), crow("Balatro", hours=1, comp=50, genres=("Card & Board Game",))]
+        out = reality_check(rows, {"q8_replayability": Q8_RARELY})
+        [r] = out.rows
+        assert r.verdict == "matches"
+        assert "8 of 23 games went past their completionist time — 5 to 100%, 2 still working toward it, 1 finished without 100%." in r.observed
+        assert r.observed.endswith("When you go past the credits, it's to finish the game.")
+        assert [e.name for e in r.examples] == ["revisit"]
+        assert out.replay is not None
+        assert (out.replay.eligible, out.replay.over_length, out.replay.completed_100, out.replay.still_working, out.replay.finished_short) == (23, 8, 5, 2, 1)
+        assert out.replay.run_based_excluded == ["Brotato"]
+
+    def test_replay_rarely_differs_when_many_are_finished_without_100(self):
+        rows = [crow(f"g{i}", hours=1, comp=5) for i in range(18)]
+        rows += [crow(f"re{i}", hours=20, comp=10, score=50, status="played") for i in range(4)]
+        rows += [crow("done", hours=20, comp=10, score=100)]
+        out = reality_check(rows, {"q8_replayability": Q8_RARELY})
+        assert out.rows[0].verdict == "differs"
+        assert out.status == "found"
+
+    def test_replay_yes_differs_without_replays_and_sometimes_needs_one(self):
+        rows = [crow(f"g{i}", hours=1, comp=5) for i in range(20)] + [crow("done", hours=20, comp=10, score=100)]
+        assert reality_check(rows, {"q8_replayability": Q8_YES}).rows[0].verdict == "differs"
+        assert reality_check(rows, {"q8_replayability": Q8_SOMETIMES}).rows[0].verdict == "differs"
+        rows += [crow("re", hours=25, comp=10, score=40, status="played")]
+        assert reality_check(rows, {"q8_replayability": Q8_SOMETIMES}).rows[0].verdict == "matches"
+        rows += [crow("re2", hours=25, comp=10, score=40, status="played")]
+        assert reality_check(rows, {"q8_replayability": Q8_YES}).rows[0].verdict == "matches"
+
+    def test_replay_none_over_length_wording(self):
+        rows = [crow(f"g{i}", hours=1, comp=5) for i in range(20)]
+        r = reality_check(rows, {"q8_replayability": Q8_RARELY}).rows[0]
+        assert r.verdict == "matches"
+        assert r.observed == "None of your 20 games went past their completionist time."
+
+    def test_genres_differ_when_mostly_unopened_and_match_when_top_by_hours(self):
+        rows = [prow(f"tbs{i}", hours=0 if i < 4 else 2, genres=("TBS",)) for i in range(6)]
+        rows += [prow(f"rpg{i}", hours=50, genres=("RPG",)) for i in range(5)]
+        rows += [prow(f"ind{i}", hours=1, genres=("Indie",)) for i in range(5)]
+        rows += [prow(f"puz{i}", hours=0 if i < 2 else 1, genres=("Puzzle",)) for i in range(5)]
+        rows += [prow("rare", hours=0, genres=("Rare",))]
+        out = reality_check(rows, {"q5_genres": ["TBS", "RPG", "Puzzle", "Rare"]})
+        by = {r.stated: r for r in out.rows}
+        assert by["TBS"].verdict == "differs" and "4 of your 6 TBS games have never been opened (67%)" in by["TBS"].observed
+        assert by["RPG"].verdict == "matches" and "top 3 genres by hours (250h)" in by["RPG"].observed
+        assert "Puzzle" not in by and "Rare" not in by  # no clear signal / too few owned
+        assert out.rows[0].verdict == "differs"  # differs sort first
+        assert out.headline.startswith("1 of 2 checks differ from what you said — genre: you said TBS, but 4 of your 6")
+
+    def test_difficulty_and_multiplayer_are_listed_but_not_judged(self):
+        out = reality_check(length_rows(), {"q3_difficulty": "Hard - I like a challenge", "q4_multiplayer": "Solo"})
+        assert [(r.label, r.verdict, r.stated) for r in out.rows] == [("Difficulty", "not_judged", "Hard"), ("Multiplayer", "not_judged", "Solo")]
+        assert out.status == "no_data"
+
+    def test_ignores_malformed_answer_types(self):
+        out = reality_check(length_rows(), {"q2_game_length": ["Long"], "q5_genres": "RPG", "q8_replayability": 3})
+        assert out.rows == []
+
+
+class TestLoyaltyAndEra:
+    def test_no_data_without_enough_years_or_a_repeat_studio(self):
+        rows = [prow(f"g{i}", hours=5, developer=f"dev{i}", year=2020) for i in range(MIN_PLAYED_FOR_ERA - 1)]
+        out = loyalty_and_era(rows)
+        assert out.status == "no_data"
+        assert f"({MIN_PLAYED_FOR_ERA - 1} so far)" in out.note
+
+    def test_found_when_one_era_dominates_and_names_the_top_studio(self):
+        rows = [prow(f"new{i}", hours=10, year=2021 + (i % 4)) for i in range(16)]
+        rows += [prow(f"old{i}", hours=5, year=2012 + i, developer="Old Co") for i in range(4)]
+        rows += [prow("GoT", hours=200, developer="Sucker Punch", year=2020), prow("GoY", hours=16, developer="Sucker Punch", year=2025, status="playing")]
+        rows += [prow("Santa1", hours=70, developer="Santa Monica", year=2018, rating=10), prow("Santa2", hours=67, developer="Santa Monica", year=2022, rating=10)]
+        out = loyalty_and_era(rows)
+        assert out.status == "found"
+        assert out.total_hours == 533
+        assert out.headline.startswith("80% of your 533h are in games released 2020–2024.")
+        assert "Sucker Punch is the studio you return to most: 216h across 2 games." in out.headline
+        assert [d.developer for d in out.developers] == ["Sucker Punch", "Santa Monica", "Old Co"]
+        santa = out.developers[1]
+        assert santa.finished == 2 and santa.avg_rating == 10.0 and santa.examples == ["Santa1", "Santa2"]
+        assert out.developers[0].avg_rating is None  # fewer than 2 rated
+        assert [e.label for e in out.eras] == ["2010–2014", "2015–2019", "2020–2024", "2025–2029"]
+        assert sum(e.hours_pct for e in out.eras) in (99, 100, 101)
+
+    def test_all_finished_wording(self):
+        rows = [prow(f"g{i}", hours=1, year=2000 + i) for i in range(20)]
+        rows += [prow("a", hours=30, developer="Hazelight"), prow("b", hours=5, developer="Hazelight")]
+        out = loyalty_and_era(rows)
+        assert "Hazelight is the studio you return to most: 35h across 2 games — all finished." in out.headline
+
+    def test_no_pattern_when_hours_spread_across_eras(self):
+        rows = [prow(f"g{i}", hours=10, year=2000 + i) for i in range(25)]
+        out = loyalty_and_era(rows)
+        assert out.status == "no_pattern"
+        assert out.headline.startswith("Your hours spread across eras — the biggest window is")
+        assert out.developers == []
+
+    def test_studio_only_when_years_are_missing(self):
+        rows = [prow("a", hours=30, developer="Asobo"), prow("b", hours=25, developer="Asobo")]
+        out = loyalty_and_era(rows)
+        assert out.status == "found" and out.eras == []
+        assert out.headline == "Asobo is the studio you return to most: 55h across 2 games — all finished."
+
+
+class TestLoadQuestionnaire:
+    def test_decodes_json_and_tolerates_missing_or_broken(self, db):
+        user = make_user(db)
+        assert load_questionnaire(user, db) == {}
+        profile = UserProfile(user_id=user.id, questionnaire_responses='{"q8_replayability": "Rarely, I prefer new experiences"}')
+        db.add(profile)
+        db.commit()
+        assert load_questionnaire(user, db) == {"q8_replayability": "Rarely, I prefer new experiences"}
+        profile.questionnaire_responses = "{not json"
+        db.commit()
+        assert load_questionnaire(user, db) == {}
+        profile.questionnaire_responses = "[1, 2]"
+        db.commit()
+        assert load_questionnaire(user, db) == {}

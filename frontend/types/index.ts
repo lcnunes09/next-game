@@ -477,10 +477,67 @@ export interface HoursVsLove {
   run_based: PatternGameRef[]
 }
 
+export type RealityVerdict = "matches" | "differs" | "not_judged"
+
+/** One questionnaire answer held up against the library. */
+export interface RealityCheckRow {
+  question_id: string
+  label: string
+  stated: string
+  observed: string
+  verdict: RealityVerdict
+  examples: PatternGameRef[]
+}
+
+/** Games played past their completionist time, split by what the extra time was for. */
+export interface ReplayBreakdown {
+  eligible: number
+  over_length: number
+  completed_100: number
+  still_working: number
+  finished_short: number
+  run_based_excluded: string[]
+}
+
+export interface RealityCheck {
+  status: PatternStatus
+  headline: string
+  note: string
+  rows: RealityCheckRow[]
+  replay: ReplayBreakdown | null
+}
+
+export interface DeveloperLoyalty {
+  developer: string
+  games: number
+  hours: number
+  finished: number
+  avg_rating: number | null
+  examples: string[]
+}
+
+export interface EraBucket {
+  label: string
+  games: number
+  hours: number
+  hours_pct: number
+}
+
+export interface LoyaltyAndEra {
+  status: PatternStatus
+  headline: string
+  note: string
+  total_hours: number
+  developers: DeveloperLoyalty[]
+  eras: EraBucket[]
+}
+
 export interface PatternsRead {
   length_vs_finishing: LengthVsFinishing
   shelved_playing: ShelvedPlaying
   never_played: NeverPlayed
   rating_scale: RatingScale
   hours_vs_love: HoursVsLove
+  reality_check: RealityCheck
+  loyalty_and_era: LoyaltyAndEra
 }

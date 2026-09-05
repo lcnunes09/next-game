@@ -749,9 +749,70 @@ class HoursVsLove(BaseModel):
     run_based: list[PatternGameRef] = []
 
 
+class RealityCheckRow(BaseModel):
+    """One questionnaire answer held up against the library. verdict is
+    "matches" / "differs" / "not_judged" — the last when there's no
+    reliable game-side data (difficulty, multiplayer) or the answer makes
+    no claim ("No preference")."""
+    question_id: str
+    label: str
+    stated: str
+    observed: str
+    verdict: str
+    examples: list[PatternGameRef] = []
+
+
+class ReplayBreakdown(BaseModel):
+    """Games played past their HowLongToBeat completionist time, split by
+    what that extra time was for. Run-based games are excluded and named."""
+    eligible: int
+    over_length: int
+    completed_100: int
+    still_working: int
+    finished_short: int
+    run_based_excluded: list[str] = []
+
+
+class RealityCheck(BaseModel):
+    """What you said in the questionnaire vs. what the library shows."""
+    status: str
+    headline: str
+    note: str
+    rows: list[RealityCheckRow] = []
+    replay: Optional[ReplayBreakdown] = None
+
+
+class DeveloperLoyalty(BaseModel):
+    developer: str
+    games: int
+    hours: float
+    finished: int
+    avg_rating: Optional[float] = None
+    examples: list[str] = []
+
+
+class EraBucket(BaseModel):
+    label: str
+    games: int
+    hours: float
+    hours_pct: float
+
+
+class LoyaltyAndEra(BaseModel):
+    """Studios the user returns to, and which release era holds their hours."""
+    status: str
+    headline: str
+    note: str
+    total_hours: float = 0.0
+    developers: list[DeveloperLoyalty] = []
+    eras: list[EraBucket] = []
+
+
 class PatternsRead(BaseModel):
     length_vs_finishing: LengthVsFinishing
     shelved_playing: ShelvedPlaying
     never_played: NeverPlayed
     rating_scale: RatingScale
     hours_vs_love: HoursVsLove
+    reality_check: RealityCheck
+    loyalty_and_era: LoyaltyAndEra
