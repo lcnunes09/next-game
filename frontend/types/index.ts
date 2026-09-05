@@ -421,8 +421,66 @@ export interface NeverPlayed {
   by_genre: GenreUntouched[]
 }
 
+export interface RatingHistogramBar {
+  score: number
+  count: number
+}
+
+/** A game where your score and IGDB's differ by a wide margin, either way. */
+export interface CriticDisagreement {
+  game_id: number
+  name: string
+  personal_rating: number
+  igdb_rating: number
+  /** personal_rating*10 - igdb_rating; positive = you liked it more */
+  delta: number
+}
+
+export interface VsCritics {
+  status: PatternStatus
+  headline: string
+  note: string
+  pairs: number
+  correlation: number | null
+  disagreements: CriticDisagreement[]
+}
+
+export interface RatingScale {
+  status: PatternStatus
+  headline: string
+  note: string
+  rated: number
+  modal_score: number | null
+  modal_share_pct: number | null
+  median: number | null
+  histogram: RatingHistogramBar[]
+  vs_critics: VsCritics
+}
+
+export interface HoursVsLoveGroup {
+  key: "loved_and_played" | "quick_loves" | "long_hours_cooler" | string
+  label: string
+  count: number
+  examples: PatternGameRef[]
+}
+
+export interface HoursVsLove {
+  status: PatternStatus
+  headline: string
+  note: string
+  rated_played: number
+  correlation: number | null
+  median_rating: number | null
+  median_hours: number | null
+  groups: HoursVsLoveGroup[]
+  /** Built to be replayed — listed, not counted in long_hours_cooler. */
+  run_based: PatternGameRef[]
+}
+
 export interface PatternsRead {
   length_vs_finishing: LengthVsFinishing
   shelved_playing: ShelvedPlaying
   never_played: NeverPlayed
+  rating_scale: RatingScale
+  hours_vs_love: HoursVsLove
 }

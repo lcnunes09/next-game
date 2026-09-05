@@ -15,7 +15,7 @@ export function ProgressRow({
   const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0
   return (
     <div className="flex items-center gap-3">
-      <span className="w-24 text-sm text-text-secondary shrink-0 truncate" title={label}>{label}</span>
+      <span className="w-32 text-sm text-text-secondary shrink-0 truncate" title={label}>{label}</span>
       <Progress value={pct} color={color} size="lg" className="flex-1" aria-label={label} />
       <span className="w-28 text-right text-xs text-text-muted shrink-0">{formatted}</span>
     </div>

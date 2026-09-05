@@ -686,7 +686,72 @@ class NeverPlayed(BaseModel):
     by_genre: list[GenreUntouched] = []
 
 
+class RatingHistogramBar(BaseModel):
+    score: int
+    count: int
+
+
+class CriticDisagreement(BaseModel):
+    """A game where the user's score and IGDB's differ by a wide margin, in
+    either direction — the interesting part of "you vs. critics"."""
+    game_id: int
+    name: str
+    personal_rating: int
+    igdb_rating: float
+    delta: float  # personal_rating*10 - igdb_rating; positive = you liked it more
+
+
+class VsCritics(BaseModel):
+    """How the user's 1-10 ratings track IGDB's 0-100 score, plus the named
+    outliers. Lives inside RatingScale — it's the same rated set."""
+    status: str
+    headline: str
+    note: str
+    pairs: int = 0
+    correlation: Optional[float] = None
+    disagreements: list[CriticDisagreement] = []
+
+
+class RatingScale(BaseModel):
+    """How the user actually uses the 1-10 scale — a histogram, the modal
+    score and its share, the median — so an "8" can be read in context."""
+    status: str
+    headline: str
+    note: str
+    rated: int = 0
+    modal_score: Optional[int] = None
+    modal_share_pct: Optional[float] = None
+    median: Optional[float] = None
+    histogram: list[RatingHistogramBar] = []
+    vs_critics: VsCritics
+
+
+class HoursVsLoveGroup(BaseModel):
+    key: str  # loved_and_played | quick_loves | long_hours_cooler
+    label: str
+    count: int
+    examples: list[PatternGameRef] = []
+
+
+class HoursVsLove(BaseModel):
+    """Does time sunk equal love? Correlation between hours (log scale) and
+    rating, and three named groups split at the user's own medians. Games
+    built to be replayed (roguelikes and the like) are listed, not counted,
+    in the long-hours-cooler-rating group — hours there aren't "sunk"."""
+    status: str
+    headline: str
+    note: str
+    rated_played: int = 0
+    correlation: Optional[float] = None
+    median_rating: Optional[float] = None
+    median_hours: Optional[float] = None
+    groups: list[HoursVsLoveGroup] = []
+    run_based: list[PatternGameRef] = []
+
+
 class PatternsRead(BaseModel):
     length_vs_finishing: LengthVsFinishing
     shelved_playing: ShelvedPlaying
     never_played: NeverPlayed
+    rating_scale: RatingScale
+    hours_vs_love: HoursVsLove

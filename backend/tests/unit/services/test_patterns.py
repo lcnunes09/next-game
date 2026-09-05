@@ -260,3 +260,204 @@ class TestBuildPatterns:
         assert result.length_vs_finishing.status == "no_data"
         assert result.shelved_playing.status == "no_data"
         assert result.never_played.status == "no_data"
+        assert result.rating_scale.status == "no_data"
+        assert result.rating_scale.vs_critics.status == "no_data"
+        assert result.hours_vs_love.status == "no_data"
+
+
+# ── Shared helpers for findings 4 and 5 ─────────────────────────────────
+
+from services.patterns import (  # noqa: E402
+    CRITIC_DISAGREEMENT_POINTS,
+    DISAGREEMENT_LIMIT,
+    MIN_PAIRS_FOR_CRITICS,
+    MIN_RATED_FOR_SCALE,
+    MIN_RATED_PLAYED_FOR_HOURS,
+    _is_run_based,
+    _median,
+    _pearson,
+    hours_vs_love,
+    rating_scale,
+    vs_critics,
+)
+
+
+def rrow(name, *, rating, hours=10.0, igdb=None, tags=(), genres=(), game_id=None):
+    """A rated, played row — the input findings 4 and 5 read."""
+    return LibraryRow(
+        game_id=game_id or abs(hash(name)) % 100_000,
+        name=name,
+        playtime_minutes=int(hours * 60),
+        status="played",
+        last_played=None,
+        personal_rating=rating,
+        hltb_main=None,
+        genres=tuple(genres),
+        igdb_rating=igdb,
+        steam_tags=tuple(tags),
+    )
+
+
+class TestHelpers:
+    def test_pearson_perfect_positive_and_negative(self):
+        assert _pearson([1, 2, 3, 4], [10, 20, 30, 40]) == 1.0
+        assert _pearson([1, 2, 3, 4], [40, 30, 20, 10]) == -1.0
+
+    def test_pearson_is_none_without_variance_or_enough_points(self):
+        assert _pearson([10, 10, 10], [50, 60, 70]) is None
+        assert _pearson([1], [2]) is None
+
+    def test_median_even_and_odd(self):
+        assert _median([3, 1, 2]) == 2
+        assert _median([1, 2, 3, 4]) == 2.5
+
+    def test_is_run_based_by_tag_by_genre_and_case_insensitive(self):
+        assert _is_run_based(("Roguelike",), ("Adventure",))
+        assert _is_run_based(("Story Rich",), ("Card & Board Game",))
+        assert _is_run_based(("survivors-like",), ())
+        assert not _is_run_based(("Story Rich", "Open World"), ("Adventure", "RPG"))
+
+
+# ── Rating scale ────────────────────────────────────────────────────────
+
+class TestRatingScale:
+    def test_no_data_below_minimum_ratings(self):
+        rows = [rrow(f"g{i}", rating=10) for i in range(MIN_RATED_FOR_SCALE - 1)]
+        out = rating_scale(rows)
+        assert out.status == "no_data"
+        assert f"({MIN_RATED_FOR_SCALE - 1} so far)" in out.note
+        assert out.vs_critics.status == "no_data"
+
+    def test_found_when_one_score_dominates_and_reads_the_score_below(self):
+        rows = [rrow(f"ten{i}", rating=10) for i in range(7)] + [rrow("a", rating=9), rrow("b", rating=8), rrow("c", rating=6)]
+        out = rating_scale(rows)
+        assert out.status == "found"
+        assert out.headline == "70% of your ratings are a 10 — a 9 from you is a real reservation."
+        assert out.modal_score == 10 and out.modal_share_pct == 70
+        assert out.median == 10
+        assert [b.score for b in out.histogram] == list(range(1, 11))
+        assert {b.score: b.count for b in out.histogram}[10] == 7
+        assert {b.score: b.count for b in out.histogram}[1] == 0
+
+    def test_found_uses_an_before_eight(self):
+        rows = [rrow(f"n{i}", rating=9) for i in range(6)] + [rrow(f"m{i}", rating=7) for i in range(4)]
+        assert "an 8 from you is a real reservation" in rating_scale(rows).headline
+
+    def test_found_with_a_low_modal_score_does_not_talk_about_reservations(self):
+        rows = [rrow(f"n{i}", rating=6) for i in range(6)] + [rrow(f"m{i}", rating=3 + i) for i in range(4)]
+        out = rating_scale(rows)
+        assert out.status == "found"
+        assert "sits tightly around 6" in out.headline
+
+    def test_no_pattern_when_the_whole_scale_is_used(self):
+        rows = [rrow(f"n{i}", rating=(i % 8) + 3) for i in range(16)]
+        out = rating_scale(rows)
+        assert out.status == "no_pattern"
+        assert "You use the whole scale" in out.headline
+        assert "run from 3 to 10" in out.headline
+        assert out.histogram and out.modal_score is not None
+
+
+class TestVsCritics:
+    def test_no_data_below_minimum_pairs_counts_only_rows_with_both_scores(self):
+        rows = [rrow(f"n{i}", rating=8, igdb=80) for i in range(MIN_PAIRS_FOR_CRITICS - 1)] + [rrow("x", rating=9)]
+        out = vs_critics(rows)
+        assert out.status == "no_data"
+        assert out.pairs == MIN_PAIRS_FOR_CRITICS - 1
+
+    def test_no_data_when_ratings_have_no_variance(self):
+        rows = [rrow(f"n{i}", rating=10, igdb=50 + i) for i in range(12)]
+        out = vs_critics(rows)
+        assert out.status == "no_data"
+        assert "all the same score" in out.headline
+
+    def test_mostly_agree_names_the_two_biggest_gaps(self):
+        rows = [rrow(f"n{i}", rating=5 + (i % 5), igdb=50 + (i % 5) * 10) for i in range(30)]
+        rows += [rrow("Forspoken", rating=10, igdb=59), rrow("Overhyped", rating=5, igdb=90)]
+        out = vs_critics(rows)
+        assert out.status == "found"
+        assert out.correlation is not None and out.correlation >= 0.6
+        assert out.headline.startswith("You mostly agree with critics")
+        assert "Forspoken (you 10/10, IGDB 59)" in out.headline
+        assert "Overhyped (you 5/10, IGDB 90)" in out.headline
+        assert [d.name for d in out.disagreements[:2]] == ["Forspoken", "Overhyped"]
+        assert out.disagreements[0].delta == 41 and out.disagreements[1].delta == -40
+
+    def test_disagreements_need_the_gap_and_are_capped(self):
+        rows = [rrow(f"n{i}", rating=5 + (i % 5), igdb=50 + (i % 5) * 10) for i in range(10)]
+        rows += [rrow(f"gap{i}", rating=10, igdb=100 - CRITIC_DISAGREEMENT_POINTS - i) for i in range(DISAGREEMENT_LIMIT + 3)]
+        rows += [rrow("small", rating=8, igdb=80 - CRITIC_DISAGREEMENT_POINTS + 1)]
+        out = vs_critics(rows)
+        assert len(out.disagreements) == DISAGREEMENT_LIMIT
+        assert all(abs(d.delta) >= CRITIC_DISAGREEMENT_POINTS for d in out.disagreements)
+        assert "small" not in [d.name for d in out.disagreements]
+
+    def test_does_not_track_critics_wording(self):
+        rows = [rrow(f"n{i}", rating=5 + (i % 5), igdb=90 - (i % 3) * 25) for i in range(15)]
+        out = vs_critics(rows)
+        assert out.status == "found"
+        assert out.correlation is not None and abs(out.correlation) < 0.3
+        assert out.headline.startswith("Your taste doesn't track critic scores")
+
+
+# ── Hours vs. love ──────────────────────────────────────────────────────
+
+class TestHoursVsLove:
+    def test_no_data_below_minimum_rated_played(self):
+        rows = [rrow(f"n{i}", rating=8, hours=5) for i in range(MIN_RATED_PLAYED_FOR_HOURS - 1)]
+        rows.append(LibraryRow(game_id=1, name="unplayed", playtime_minutes=0, status="backlog", last_played=None, personal_rating=9, hltb_main=None, genres=()))
+        out = hours_vs_love(rows)
+        assert out.status == "no_data"
+        assert out.rated_played == MIN_RATED_PLAYED_FOR_HOURS - 1
+
+    def test_no_data_when_all_ratings_identical(self):
+        rows = [rrow(f"n{i}", rating=10, hours=2 + i * 5) for i in range(12)]
+        assert hours_vs_love(rows).status == "no_data"
+
+    def test_found_groups_split_at_the_users_own_medians(self):
+        # Seven 10s and seven 8s (median 9) with hours chosen so the hours
+        # median is 23.5 and long play shows up on both scores — hours
+        # should not predict the rating here.
+        rows = [
+            rrow("Long love", rating=10, hours=100),
+            rrow("Long love 2", rating=10, hours=60),
+            rrow("Long love 3", rating=10, hours=45),
+            rrow("Quick love", rating=10, hours=5),
+            rrow("Quick love 2", rating=10, hours=6),
+            rrow("Quick love 3", rating=10, hours=7),
+            rrow("Quick love 4", rating=10, hours=1),
+            rrow("Sunk", rating=8, hours=80),
+            rrow("Sunk 2", rating=8, hours=50),
+            rrow("Cheap 8", rating=8, hours=2),
+            rrow("Cheap 8 b", rating=8, hours=3),
+            rrow("Cheap 8 c", rating=8, hours=4),
+            rrow("Hades II", rating=8, hours=90, tags=("Roguelike", "Action")),
+            rrow("Brotato", rating=8, hours=40, genres=("Indie",), tags=("Survivors-like",)),
+        ]
+        out = hours_vs_love(rows)
+        assert out.status == "found"
+        assert out.correlation is not None and abs(out.correlation) < 0.4
+        assert out.median_rating == 9.0 and out.median_hours == 23.5
+        by_key = {g.key: g for g in out.groups}
+        assert [e.name for e in by_key["loved_and_played"].examples] == ["Long love", "Long love 2", "Long love 3"]
+        assert set(e.name for e in by_key["quick_loves"].examples) == {"Quick love", "Quick love 2", "Quick love 3", "Quick love 4"}
+        assert [e.name for e in by_key["long_hours_cooler"].examples] == ["Sunk", "Sunk 2"]
+        assert by_key["long_hours_cooler"].count == 2
+        assert [g.name for g in out.run_based] == ["Hades II", "Brotato"]
+        assert "4 of your top-rated games took under 23.5h" in out.headline
+        assert "2 you played for 23.5h+ scored below your usual 9" in out.headline
+
+    def test_no_pattern_when_hours_and_rating_move_together(self):
+        rows = [rrow(f"n{i}", rating=min(10, 3 + i), hours=2 ** i) for i in range(10)]
+        out = hours_vs_love(rows)
+        assert out.status == "no_pattern"
+        assert out.headline.startswith("You rate what you play most")
+        assert out.groups and out.correlation is not None and out.correlation >= 0.4
+
+    def test_examples_are_capped(self):
+        rows = [rrow(f"big{i}", rating=10, hours=100 + i) for i in range(EXAMPLE_LIMIT + 3)]
+        rows += [rrow(f"small{i}", rating=6, hours=1 + i) for i in range(EXAMPLE_LIMIT + 3)]
+        out = hours_vs_love(rows)
+        loved = next(g for g in out.groups if g.key == "loved_and_played")
+        assert loved.count == EXAMPLE_LIMIT + 3
+        assert len(loved.examples) == EXAMPLE_LIMIT

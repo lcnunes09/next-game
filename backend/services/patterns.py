@@ -19,21 +19,29 @@ Pure section builders take plain LibraryRow values (no ORM access), so they
 unit-test without a database; `build_patterns` is the one DB-touching
 assembler.
 """
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from math import log1p, sqrt
 from typing import Optional
 
 from sqlalchemy.orm import Session, joinedload
 
 from models import User, UserGame
 from schemas import (
+    CriticDisagreement,
     GenreUntouched,
+    HoursVsLove,
+    HoursVsLoveGroup,
     LengthVsFinishing,
     NeverPlayed,
     PatternBucket,
     PatternGameRef,
     PatternsRead,
+    RatingHistogramBar,
+    RatingScale,
     ShelvedPlaying,
+    VsCritics,
 )
 
 # ── Thresholds ──────────────────────────────────────────────────────────
@@ -63,6 +71,33 @@ UNTOUCHED_SHARE_MIN = 0.25
 MIN_OWNED_PER_GENRE = 5
 #: Named examples per finding — enough to recognize, not a wall.
 EXAMPLE_LIMIT = 5
+#: A 1-10 histogram needs this many ratings before its shape means anything.
+MIN_RATED_FOR_SCALE = 10
+#: If one score holds at least this share of all ratings, the scale is
+#: effectively compressed around it — a lower score is a real reservation.
+MODAL_SHARE_MIN = 0.5
+#: Rated games that also have an IGDB score, needed to correlate the two.
+MIN_PAIRS_FOR_CRITICS = 10
+#: Pearson r bands for "mostly agree" / "loosely agree" / "doesn't track".
+CRITIC_AGREE_R = 0.6
+CRITIC_LOOSE_R = 0.3
+#: |personal*10 - igdb| this large (on a 0-100 scale) is a named outlier.
+CRITIC_DISAGREEMENT_POINTS = 15
+DISAGREEMENT_LIMIT = 6
+#: Rated games with playtime needed before hours-vs-rating is judged.
+MIN_RATED_PLAYED_FOR_HOURS = 10
+#: Below this |r| (rating vs log-hours) hours don't predict love.
+HOURS_LOVE_R_MAX = 0.4
+#: Games built to be replayed — hours in them are the point, not time sunk.
+#: A heuristic on Steam tags and IGDB genres, documented as such; excluded
+#: games are always named in the finding rather than silently dropped.
+RUN_BASED_TAGS = frozenset(t.lower() for t in (
+    "Roguelike", "Roguelite", "Rogue-like", "Rogue-lite", "Endless", "Bullet Hell",
+    "Auto Battler", "Survivors-like", "Arcade",
+))
+RUN_BASED_GENRES = frozenset(g.lower() for g in (
+    "Arcade", "Fighting", "Sport", "Racing", "Music", "Card & Board Game",
+))
 
 #: (label, lower_hours_inclusive, upper_hours_exclusive, phrase for prose)
 LENGTH_BANDS: list[tuple[str, float, float, str]] = [
@@ -93,6 +128,8 @@ class LibraryRow:
     personal_rating: Optional[int]
     hltb_main: Optional[float]
     genres: tuple[str, ...]
+    igdb_rating: Optional[float] = None
+    steam_tags: tuple[str, ...] = ()
 
     @property
     def hours(self) -> float:
@@ -126,6 +163,8 @@ def load_library_rows(user: User, db: Session) -> list[LibraryRow]:
             personal_rating=ug.personal_rating,
             hltb_main=ug.game.hltb_main,
             genres=tuple(ug.game.genres or []),
+            igdb_rating=ug.game.igdb_rating,
+            steam_tags=tuple(ug.game.steam_tags or []),
         )
         for ug in rows
         if ug.game is not None
@@ -138,6 +177,42 @@ def _pct(part: int, whole: int) -> float:
 
 def _avg(values: list[float]) -> Optional[float]:
     return round(sum(values) / len(values), 1) if values else None
+
+
+def _median(values: list[float]) -> float:
+    ordered = sorted(values)
+    n = len(ordered)
+    mid = n // 2
+    return ordered[mid] if n % 2 else (ordered[mid - 1] + ordered[mid]) / 2
+
+
+def _pearson(xs: list[float], ys: list[float]) -> Optional[float]:
+    """None when there are fewer than two points or either side has no
+    variance (all ratings identical) — a correlation is undefined then,
+    and saying so beats printing 0.0 as if it were measured."""
+    n = len(xs)
+    if n < 2:
+        return None
+    mx, my = sum(xs) / n, sum(ys) / n
+    sxx = sum((x - mx) ** 2 for x in xs)
+    syy = sum((y - my) ** 2 for y in ys)
+    if sxx == 0 or syy == 0:
+        return None
+    sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+    return round(sxy / sqrt(sxx * syy), 2)
+
+
+def _is_run_based(steam_tags: tuple[str, ...], genres: tuple[str, ...]) -> bool:
+    """Roguelikes, survivors-likes, arcade/sport/racing/card games: replay
+    is the design, so hours in them say nothing about being stuck or
+    hooked the way hours in a story game do."""
+    return any(t.lower() in RUN_BASED_TAGS for t in steam_tags) or any(
+        g.lower() in RUN_BASED_GENRES for g in genres
+    )
+
+
+def _ref(g: "LibraryRow") -> PatternGameRef:
+    return PatternGameRef(game_id=g.game_id, name=g.name, hours=round(g.hours, 1), personal_rating=g.personal_rating)
 
 
 # ── 1. Length vs. finishing ─────────────────────────────────────────────
@@ -380,6 +455,214 @@ def never_played(rows: list[LibraryRow]) -> NeverPlayed:
     )
 
 
+# ── 4. Rating scale + you vs. critics ───────────────────────────────────
+
+def vs_critics(rows: list[LibraryRow]) -> VsCritics:
+    pairs = [r for r in rows if r.personal_rating is not None and r.igdb_rating is not None]
+    if len(pairs) < MIN_PAIRS_FOR_CRITICS:
+        return VsCritics(
+            status="no_data",
+            headline="Not enough rated games with an IGDB score yet.",
+            note=(
+                f"Rate at least {MIN_PAIRS_FOR_CRITICS} games that have an IGDB rating "
+                f"({len(pairs)} so far) to see how your taste tracks critics."
+            ),
+            pairs=len(pairs),
+        )
+
+    xs = [float(r.personal_rating) * 10 for r in pairs]  # type: ignore[arg-type]
+    ys = [float(r.igdb_rating) for r in pairs]  # type: ignore[arg-type]
+    corr = _pearson(xs, ys)
+    if corr is None:
+        return VsCritics(
+            status="no_data",
+            headline="Your ratings are all the same score, so agreement with critics can't be measured.",
+            note="A correlation needs some spread in your own ratings.",
+            pairs=len(pairs),
+        )
+
+    disagreements = sorted(
+        (
+            CriticDisagreement(
+                game_id=r.game_id, name=r.name,
+                personal_rating=r.personal_rating,  # type: ignore[arg-type]
+                igdb_rating=round(r.igdb_rating, 1),  # type: ignore[arg-type]
+                delta=round(r.personal_rating * 10 - r.igdb_rating, 1),  # type: ignore[operator]
+            )
+            for r in pairs
+        ),
+        key=lambda d: abs(d.delta),
+        reverse=True,
+    )
+    disagreements = [d for d in disagreements if abs(d.delta) >= CRITIC_DISAGREEMENT_POINTS][:DISAGREEMENT_LIMIT]
+
+    if corr >= CRITIC_AGREE_R:
+        lead = f"You mostly agree with critics (correlation {corr:.2f} across {len(pairs)} games)"
+    elif corr >= CRITIC_LOOSE_R:
+        lead = f"You loosely agree with critics (correlation {corr:.2f} across {len(pairs)} games)"
+    else:
+        lead = f"Your taste doesn't track critic scores (correlation {corr:.2f} across {len(pairs)} games)"
+
+    if disagreements:
+        named = [
+            f"{d.name} (you {d.personal_rating}/10, IGDB {d.igdb_rating:.0f})"
+            for d in disagreements[:2]
+        ]
+        tail = " — the biggest gaps are " + " and ".join(named) + "." if len(named) == 2 else f" — the biggest gap is {named[0]}."
+    else:
+        tail = "."
+    return VsCritics(
+        status="found",
+        headline=lead + tail,
+        note=(
+            "Your 1-10 rating scaled to 100 against IGDB's community score. "
+            f"Gaps of {CRITIC_DISAGREEMENT_POINTS}+ points are listed, in both directions."
+        ),
+        pairs=len(pairs),
+        correlation=corr,
+        disagreements=disagreements,
+    )
+
+
+def rating_scale(rows: list[LibraryRow]) -> RatingScale:
+    rated = [r for r in rows if r.personal_rating is not None]
+    critics = vs_critics(rows)
+    if len(rated) < MIN_RATED_FOR_SCALE:
+        return RatingScale(
+            status="no_data",
+            headline="Not enough ratings yet to see how you use the scale.",
+            note=f"Rate at least {MIN_RATED_FOR_SCALE} games ({len(rated)} so far).",
+            rated=len(rated),
+            vs_critics=critics,
+        )
+
+    counts = Counter(int(r.personal_rating) for r in rated)  # type: ignore[arg-type]
+    histogram = [RatingHistogramBar(score=s, count=counts.get(s, 0)) for s in range(1, 11)]
+    modal_score, modal_count = max(counts.items(), key=lambda kv: (kv[1], kv[0]))
+    share = modal_count / len(rated)
+    share_pct = _pct(modal_count, len(rated))
+    median = _median([float(r.personal_rating) for r in rated])  # type: ignore[arg-type]
+    note = f"Based on {len(rated)} personal ratings on a 1-10 scale."
+
+    if share >= MODAL_SHARE_MIN:
+        below = modal_score - 1
+        article = "an" if below == 8 else "a"
+        if modal_score >= 8:
+            reading = f"{article} {below} from you is a real reservation"
+        else:
+            reading = f"your scale sits tightly around {modal_score}"
+        return RatingScale(
+            status="found",
+            headline=f"{share_pct:.0f}% of your ratings are a {modal_score} — {reading}.",
+            note=note,
+            rated=len(rated), modal_score=modal_score, modal_share_pct=share_pct,
+            median=median, histogram=histogram, vs_critics=critics,
+        )
+
+    lo, hi = min(counts), max(counts)
+    return RatingScale(
+        status="no_pattern",
+        headline=(
+            f"You use the whole scale — your {len(rated)} ratings run from {lo} to {hi} "
+            f"(median {median:g}) and no single score dominates; {modal_score} is the most "
+            f"common at {share_pct:.0f}%."
+        ),
+        note=note,
+        rated=len(rated), modal_score=modal_score, modal_share_pct=share_pct,
+        median=median, histogram=histogram, vs_critics=critics,
+    )
+
+
+# ── 5. Hours vs. love ───────────────────────────────────────────────────
+
+GROUP_LABELS = {
+    "loved_and_played": "Loved and played",
+    "quick_loves": "Quick loves",
+    "long_hours_cooler": "Long hours, cooler rating",
+}
+
+
+def hours_vs_love(rows: list[LibraryRow]) -> HoursVsLove:
+    eligible = [r for r in rows if r.personal_rating is not None and r.played]
+    if len(eligible) < MIN_RATED_PLAYED_FOR_HOURS:
+        return HoursVsLove(
+            status="no_data",
+            headline="Not enough rated games with playtime yet.",
+            note=(
+                f"Rate at least {MIN_RATED_PLAYED_FOR_HOURS} games you've played "
+                f"({len(eligible)} so far) to see whether hours and love go together."
+            ),
+            rated_played=len(eligible),
+        )
+
+    ratings = [float(r.personal_rating) for r in eligible]  # type: ignore[arg-type]
+    corr = _pearson([log1p(r.hours) for r in eligible], ratings)
+    if corr is None:
+        return HoursVsLove(
+            status="no_data",
+            headline="Your ratings are all the same score, so hours can't be compared against them.",
+            note="A correlation needs some spread in your own ratings.",
+            rated_played=len(eligible),
+        )
+
+    median_rating = _median(ratings)
+    median_hours = round(_median([r.hours for r in eligible]), 1)
+    loved = [r for r in eligible if r.personal_rating >= median_rating and r.hours >= median_hours]  # type: ignore[operator]
+    quick = [r for r in eligible if r.personal_rating >= median_rating and r.hours < median_hours]  # type: ignore[operator]
+    cooler_all = [r for r in eligible if r.personal_rating < median_rating and r.hours >= median_hours]  # type: ignore[operator]
+    run_based = [r for r in cooler_all if _is_run_based(r.steam_tags, r.genres)]
+    cooler = [r for r in cooler_all if not _is_run_based(r.steam_tags, r.genres)]
+
+    groups = [
+        HoursVsLoveGroup(
+            key="loved_and_played", label=GROUP_LABELS["loved_and_played"], count=len(loved),
+            examples=[_ref(g) for g in sorted(loved, key=lambda g: g.hours, reverse=True)[:EXAMPLE_LIMIT]],
+        ),
+        HoursVsLoveGroup(
+            key="quick_loves", label=GROUP_LABELS["quick_loves"], count=len(quick),
+            examples=[_ref(g) for g in sorted(quick, key=lambda g: (g.personal_rating or 0, -g.hours), reverse=True)[:EXAMPLE_LIMIT]],
+        ),
+        HoursVsLoveGroup(
+            key="long_hours_cooler", label=GROUP_LABELS["long_hours_cooler"], count=len(cooler),
+            examples=[_ref(g) for g in sorted(cooler, key=lambda g: g.hours, reverse=True)[:EXAMPLE_LIMIT]],
+        ),
+    ]
+    note = (
+        f"Your rating against hours (log scale) over {len(eligible)} rated games you've played. "
+        f"Groups split at your own medians: {median_rating:g}/10 and {median_hours:g}h."
+    )
+
+    if abs(corr) < HOURS_LOVE_R_MAX:
+        parts = [f"Hours barely predict how much you love a game (correlation {corr:.2f})"]
+        detail = []
+        if quick:
+            detail.append(f"{len(quick)} of your top-rated games took under {median_hours:g}h")
+        if cooler:
+            detail.append(
+                f"{len(cooler)} you played for {median_hours:g}h+ scored below your usual {median_rating:g}"
+            )
+        headline = parts[0] + (" — " + ", while ".join(detail) if detail else "") + "."
+        return HoursVsLove(
+            status="found", headline=headline, note=note,
+            rated_played=len(eligible), correlation=corr,
+            median_rating=median_rating, median_hours=median_hours,
+            groups=groups, run_based=[_ref(g) for g in sorted(run_based, key=lambda g: g.hours, reverse=True)],
+        )
+
+    direction = "together" if corr > 0 else "in opposite directions"
+    return HoursVsLove(
+        status="no_pattern",
+        headline=(
+            f"You rate what you play most — hours and rating move {direction} "
+            f"(correlation {corr:.2f} across {len(eligible)} games)."
+        ),
+        note=note,
+        rated_played=len(eligible), correlation=corr,
+        median_rating=median_rating, median_hours=median_hours,
+        groups=groups, run_based=[_ref(g) for g in sorted(run_based, key=lambda g: g.hours, reverse=True)],
+    )
+
+
 # ── Assembler ───────────────────────────────────────────────────────────
 
 def build_patterns(user: User, db: Session) -> PatternsRead:
@@ -388,4 +671,6 @@ def build_patterns(user: User, db: Session) -> PatternsRead:
         length_vs_finishing=length_vs_finishing(rows),
         shelved_playing=shelved_playing(rows),
         never_played=never_played(rows),
+        rating_scale=rating_scale(rows),
+        hours_vs_love=hours_vs_love(rows),
     )
