@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 # gates on metadata_embedded_at, not this version) — it documents the
 # change; re-embedding the existing catalog is a one-off backfill
 # (backfill_metadata_embeddings, below), not triggered by this bump.
-EMBEDDING_VERSION = "v2_minilm_filtered_tags"
+EMBEDDING_VERSION = "v2_minilm_filtered"  # metadata_embedding_version is String(20) — must stay <= 20 chars
 MIN_WORDS_REQUIRED = 2  # Minimum words needed for meaningful embedding (genre names count as meaningful)
 
 
