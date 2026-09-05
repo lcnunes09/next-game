@@ -10,13 +10,17 @@ from sqlalchemy import func, case, and_, cast, Float, extract
 from database import get_db
 from api.deps import current_user
 from models import User, UserGame, Game
-from schemas import LibraryStats, PlayedGameEntry
+from schemas import LibraryStats, PlayedGameEntry, PatternsRead
+from services.patterns import build_patterns
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
 _CACHE_KEY_PREFIX = "stats:v6:"  # v6: keyed by user id, not steam id
 _STATS_TTL = 300  # 5 minutes
+# Bump the version whenever PatternsRead's shape changes — a stale cached
+# payload would otherwise fail response validation for up to _STATS_TTL.
+_PATTERNS_KEY_PREFIX = "patterns:v1:"
 
 
 def _get_redis():
@@ -30,12 +34,41 @@ def _get_redis():
 
 
 def _invalidate(user_id: int) -> None:
+    """Both stats and patterns derive from the same UserGame rows, so every
+    caller that busts one must bust the other."""
+    rc = _get_redis()
+    if not rc:
+        return
+    for key in (f"{_CACHE_KEY_PREFIX}{user_id}", f"{_PATTERNS_KEY_PREFIX}{user_id}"):
+        try:
+            rc.delete(key)
+        except Exception:
+            pass
+
+
+@router.get("/patterns", response_model=PatternsRead)
+def get_patterns(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Data-analyst findings from the whole library (Insights → Patterns).
+    Same 5-minute cache discipline as GET /stats, own key."""
+    cache_key = f"{_PATTERNS_KEY_PREFIX}{user.id}"
     rc = _get_redis()
     if rc:
         try:
-            rc.delete(f"{_CACHE_KEY_PREFIX}{user_id}")
+            hit = rc.get(cache_key)
+            if hit:
+                return json.loads(hit)
         except Exception:
             pass
+
+    result = build_patterns(user, db)
+
+    if rc:
+        try:
+            rc.setex(cache_key, _STATS_TTL, result.model_dump_json())
+        except Exception:
+            pass
+
+    return result
 
 
 @router.get("", response_model=LibraryStats)

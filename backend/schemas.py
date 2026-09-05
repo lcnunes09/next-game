@@ -616,3 +616,77 @@ class TasteProfileRead(BaseModel):
     play_history: TasteProfilePlayHistory
     questionnaire: TasteProfileQuestionnaire
     taste_description: Optional[str] = None
+
+
+# ── Patterns (Insights → Patterns tab) ─────────────────────────────
+#
+# Data-analyst findings computed from the whole library, per user. Every
+# finding carries the same three-way `status`:
+#   "found"      — a real pattern; `headline` states it in plain English
+#   "no_pattern" — enough data, no meaningful signal; `headline` says so
+#   "no_data"    — below the minimum sample; `note` says what's needed
+# Headlines are generated server-side from the user's own numbers so the
+# frontend never invents a claim. See services/patterns.py.
+
+class PatternBucket(BaseModel):
+    """One bar of a bucketed comparison (a length band, a recency band)."""
+    label: str
+    games: int
+    hours: float = 0.0
+    finished: int = 0
+    finished_pct: Optional[float] = None
+    avg_rating: Optional[float] = None
+
+
+class PatternGameRef(BaseModel):
+    """A named example — the thing that makes a finding recognizable."""
+    game_id: int
+    name: str
+    hours: float
+    personal_rating: Optional[int] = None
+
+
+class LengthVsFinishing(BaseModel):
+    """Finish rate (status == played) across HowLongToBeat length bands,
+    with the average personal rating per band where enough games are
+    rated. Answers "does length change whether you finish?"."""
+    status: str
+    headline: str
+    note: str
+    buckets: list[PatternBucket] = []
+
+
+class ShelvedPlaying(BaseModel):
+    """Games marked Playing, split by when they were last touched. A
+    'Playing' list is often where unfinished games quietly go to sit."""
+    status: str
+    headline: str
+    note: str
+    total_playing: int = 0
+    buckets: list[PatternBucket] = []
+    top_shelved: list[PatternGameRef] = []
+
+
+class GenreUntouched(BaseModel):
+    genre: str
+    owned: int
+    untouched: int
+    untouched_pct: float
+
+
+class NeverPlayed(BaseModel):
+    """Owned but never opened, overall and by genre — what gets bought
+    but not played."""
+    status: str
+    headline: str
+    note: str
+    owned: int = 0
+    untouched: int = 0
+    untouched_pct: Optional[float] = None
+    by_genre: list[GenreUntouched] = []
+
+
+class PatternsRead(BaseModel):
+    length_vs_finishing: LengthVsFinishing
+    shelved_playing: ShelvedPlaying
+    never_played: NeverPlayed
