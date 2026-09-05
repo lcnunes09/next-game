@@ -19,7 +19,9 @@ Pure section builders take plain LibraryRow values (no ORM access), so they
 unit-test without a database; `build_patterns` is the one DB-touching
 assembler.
 """
-from collections import Counter
+import json
+import logging
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from math import log1p, sqrt
@@ -27,22 +29,30 @@ from typing import Optional
 
 from sqlalchemy.orm import Session, joinedload
 
-from models import User, UserGame
+from models import User, UserGame, UserProfile
 from schemas import (
     CriticDisagreement,
+    DeveloperLoyalty,
+    EraBucket,
     GenreUntouched,
     HoursVsLove,
     HoursVsLoveGroup,
     LengthVsFinishing,
+    LoyaltyAndEra,
     NeverPlayed,
     PatternBucket,
     PatternGameRef,
     PatternsRead,
     RatingHistogramBar,
     RatingScale,
+    RealityCheck,
+    RealityCheckRow,
+    ReplayBreakdown,
     ShelvedPlaying,
     VsCritics,
 )
+
+logger = logging.getLogger(__name__)
 
 # ── Thresholds ──────────────────────────────────────────────────────────
 #: Five length bands need a real spread of games before a finish-rate
@@ -98,6 +108,27 @@ RUN_BASED_TAGS = frozenset(t.lower() for t in (
 RUN_BASED_GENRES = frozenset(g.lower() for g in (
     "Arcade", "Fighting", "Sport", "Racing", "Music", "Card & Board Game",
 ))
+#: Played games with a completionist time needed before the replay answer
+#: is judged at all.
+MIN_ELIGIBLE_FOR_REPLAY = 20
+#: Hours past this multiple of HLTB's completionist time count as "over
+#: length" — 1.0 is already generous, the completionist figure is the
+#: long end of the community's range.
+REPLAY_RATIO_MIN = 1.0
+#: Among over-length games, this share finished *without* 100% reads as
+#: genuine replaying; below it the extra time was completion work.
+REPLAY_SHARE = 0.3
+#: A stated genre with at least this share unopened contradicts "I enjoy it".
+STATED_GENRE_UNTOUCHED_MIN = 0.6
+#: A stated genre this high in the hours ranking confirms it.
+STATED_GENRE_TOP_N = 3
+#: Studios with fewer played games than this aren't loyalty, they're a purchase.
+MIN_GAMES_PER_DEVELOPER = 2
+#: Played games with a release year needed before eras are compared.
+MIN_PLAYED_FOR_ERA = 20
+#: One 5-year release window holding this share of all hours is a pattern.
+ERA_SHARE_MIN = 0.5
+ERA_YEARS = 5
 
 #: (label, lower_hours_inclusive, upper_hours_exclusive, phrase for prose)
 LENGTH_BANDS: list[tuple[str, float, float, str]] = [
@@ -130,6 +161,10 @@ class LibraryRow:
     genres: tuple[str, ...]
     igdb_rating: Optional[float] = None
     steam_tags: tuple[str, ...] = ()
+    hltb_completionist: Optional[float] = None
+    achievement_score: Optional[float] = None
+    developer: Optional[str] = None
+    release_year: Optional[int] = None
 
     @property
     def hours(self) -> float:
@@ -165,6 +200,10 @@ def load_library_rows(user: User, db: Session) -> list[LibraryRow]:
             genres=tuple(ug.game.genres or []),
             igdb_rating=ug.game.igdb_rating,
             steam_tags=tuple(ug.game.steam_tags or []),
+            hltb_completionist=ug.game.hltb_completionist,
+            achievement_score=ug.achievement_score,
+            developer=ug.game.developer,
+            release_year=ug.game.release_year,
         )
         for ug in rows
         if ug.game is not None
@@ -663,14 +702,315 @@ def hours_vs_love(rows: list[LibraryRow]) -> HoursVsLove:
     )
 
 
+# ── 6. Reality check: questionnaire vs. library ─────────────────────────
+
+#: Stored q2 option prefix → the length bands it claims. "No preference"
+#: makes no claim and is not judged.
+_Q2_BANDS: list[tuple[str, frozenset[str]]] = [
+    ("Short", frozenset({"<5h"})),
+    ("Medium", frozenset({"5-15h", "15-30h"})),
+    ("Long", frozenset({"15-30h", "30-60h"})),
+    ("Very long", frozenset({"30-60h", "60h+"})),
+]
+_Q8_REPLAYERS = ("Yes,", "Sometimes")
+_Q8_NON_REPLAYERS = ("Rarely", "Never")
+
+
+def _short_answer(stated: str) -> str:
+    """'Rarely, I prefer new experiences' → 'Rarely'; 'Long (20-50 hours) - I
+    want depth' → 'Long (20-50 hours)'. The stored strings are the full
+    option labels; the UI wants the claim, not the pitch."""
+    return stated.split(" - ")[0].split(", ")[0].strip()
+
+
+def _length_row(stated: str, lvf: LengthVsFinishing) -> RealityCheckRow:
+    stated_short = _short_answer(stated)
+    claimed = next((bands for prefix, bands in _Q2_BANDS if stated.startswith(prefix)), None)
+    if claimed is None:
+        return RealityCheckRow(
+            question_id="q2_game_length", label="Length", stated=stated_short,
+            observed="You said it depends on the game, so there's nothing to check.",
+            verdict="not_judged",
+        )
+    populated = [b for b in lvf.buckets if b.games >= MIN_PER_END_BUCKET]
+    if lvf.status == "no_data" or not populated:
+        return RealityCheckRow(
+            question_id="q2_game_length", label="Length", stated=stated_short,
+            observed="Not enough played games with a known length to check yet.",
+            verdict="not_judged",
+        )
+    best = max(populated, key=lambda b: (b.finished_pct or 0, b.games))
+    phrases = {label: phrase for label, _, _, phrase in LENGTH_BANDS}
+    observed = f"You finish games {phrases[best.label]} most often ({best.finished_pct:.0f}%)."
+    return RealityCheckRow(
+        question_id="q2_game_length", label="Length", stated=stated_short,
+        observed=observed, verdict="matches" if best.label in claimed else "differs",
+    )
+
+
+def _replay_row(stated: str, rows: list[LibraryRow]) -> tuple[RealityCheckRow, Optional[ReplayBreakdown]]:
+    stated_short = _short_answer(stated)
+    with_comp = [r for r in rows if r.played and r.hltb_completionist and r.hltb_completionist > 0]
+    run_based = [r for r in with_comp if _is_run_based(r.steam_tags, r.genres)]
+    eligible = [r for r in with_comp if not _is_run_based(r.steam_tags, r.genres)]
+    if len(eligible) < MIN_ELIGIBLE_FOR_REPLAY:
+        return RealityCheckRow(
+            question_id="q8_replayability", label="Replay", stated=stated_short,
+            observed=(
+                f"Needs at least {MIN_ELIGIBLE_FOR_REPLAY} played games with a HowLongToBeat "
+                f"completionist time ({len(eligible)} so far)."
+            ),
+            verdict="not_judged",
+        ), None
+
+    over = [r for r in eligible if r.hours > (r.hltb_completionist or 0) * REPLAY_RATIO_MIN]
+    completed = [r for r in over if (r.achievement_score or 0) >= 100]
+    working = [r for r in over if (r.achievement_score or 0) < 100 and r.status in ("playing", "paused")]
+    short = [r for r in over if (r.achievement_score or 0) < 100 and r.status not in ("playing", "paused")]
+    over_run = [r for r in run_based if r.hours > (r.hltb_completionist or 0) * REPLAY_RATIO_MIN]
+    breakdown = ReplayBreakdown(
+        eligible=len(eligible), over_length=len(over), completed_100=len(completed),
+        still_working=len(working), finished_short=len(short),
+        run_based_excluded=[r.name for r in sorted(over_run, key=lambda g: g.hours, reverse=True)],
+    )
+    replay_share = len(short) / len(over) if over else 0.0
+
+    if over:
+        observed = (
+            f"{len(over)} of {len(eligible)} games went past their completionist time — "
+            f"{len(completed)} to 100%, {len(working)} still working toward it, "
+            f"{len(short)} finished without 100%."
+        )
+    else:
+        observed = f"None of your {len(eligible)} games went past their completionist time."
+
+    if stated.startswith(_Q8_NON_REPLAYERS):
+        verdict = "matches" if replay_share < REPLAY_SHARE else "differs"
+        if verdict == "matches" and over:
+            observed += " When you go past the credits, it's to finish the game."
+    elif stated.startswith(_Q8_REPLAYERS):
+        if stated.startswith("Sometimes"):
+            verdict = "matches" if short else "differs"
+        else:
+            verdict = "matches" if replay_share >= REPLAY_SHARE else "differs"
+    else:
+        verdict = "not_judged"
+
+    examples = [_ref(r) for r in sorted(short, key=lambda g: g.hours / (g.hltb_completionist or 1), reverse=True)[:EXAMPLE_LIMIT]]
+    return RealityCheckRow(
+        question_id="q8_replayability", label="Replay", stated=stated_short,
+        observed=observed, verdict=verdict, examples=examples,
+    ), breakdown
+
+
+def _genre_rows(stated: list[str], rows: list[LibraryRow]) -> list[RealityCheckRow]:
+    owned: Counter = Counter()
+    untouched: Counter = Counter()
+    hours: dict[str, float] = defaultdict(float)
+    for r in rows:
+        for g in r.genres:
+            owned[g] += 1
+            if not r.played:
+                untouched[g] += 1
+            hours[g] += r.hours
+    top_by_hours = [g for g, _ in sorted(hours.items(), key=lambda kv: kv[1], reverse=True)[:STATED_GENRE_TOP_N]]
+
+    out: list[RealityCheckRow] = []
+    for g in stated:
+        if owned[g] < MIN_OWNED_PER_GENRE:
+            continue
+        share = untouched[g] / owned[g]
+        if share >= STATED_GENRE_UNTOUCHED_MIN:
+            out.append(RealityCheckRow(
+                question_id="q5_genres", label="Genre", stated=g,
+                observed=f"{untouched[g]} of your {owned[g]} {g} games have never been opened ({share * 100:.0f}%).",
+                verdict="differs",
+            ))
+        elif g in top_by_hours:
+            out.append(RealityCheckRow(
+                question_id="q5_genres", label="Genre", stated=g,
+                observed=f"One of your top {STATED_GENRE_TOP_N} genres by hours ({round(hours[g])}h).",
+                verdict="matches",
+            ))
+    out.sort(key=lambda r: r.verdict != "differs")
+    return out[:EXAMPLE_LIMIT]
+
+
+def reality_check(rows: list[LibraryRow], responses: dict, lvf: Optional[LengthVsFinishing] = None) -> RealityCheck:
+    """`responses` is the decoded questionnaire dict (may be empty)."""
+    if not responses:
+        return RealityCheck(
+            status="no_data",
+            headline="Fill in the questionnaire to compare what you said with what you play.",
+            note="The questionnaire lives in Settings → Profile. Only answered questions are checked.",
+        )
+    lvf = lvf or length_vs_finishing(rows)
+    out_rows: list[RealityCheckRow] = []
+    replay: Optional[ReplayBreakdown] = None
+
+    q2 = responses.get("q2_game_length")
+    if isinstance(q2, str) and q2:
+        out_rows.append(_length_row(q2, lvf))
+    q8 = responses.get("q8_replayability")
+    if isinstance(q8, str) and q8:
+        row_, replay = _replay_row(q8, rows)
+        out_rows.append(row_)
+    q5 = responses.get("q5_genres")
+    if isinstance(q5, list) and q5:
+        out_rows.extend(_genre_rows([str(g) for g in q5], rows))
+    for qid, label in (("q3_difficulty", "Difficulty"), ("q4_multiplayer", "Multiplayer")):
+        val = responses.get(qid)
+        if isinstance(val, str) and val:
+            out_rows.append(RealityCheckRow(
+                question_id=qid, label=label, stated=_short_answer(val),
+                observed="No reliable game-side data to check this against yet.",
+                verdict="not_judged",
+            ))
+
+    judged = [r for r in out_rows if r.verdict != "not_judged"]
+    differs = [r for r in judged if r.verdict == "differs"]
+    note = (
+        "Length is checked against your finish rate by length band, replay against games played past "
+        "their HowLongToBeat completionist time (run-based games excluded and named), genres against "
+        "what you own but never open and where your hours go. Difficulty and multiplayer have no reliable "
+        "game-side data and aren't judged."
+    )
+    if not judged:
+        return RealityCheck(
+            status="no_data",
+            headline="Not enough library data to check your answers yet.",
+            note=note, rows=out_rows, replay=replay,
+        )
+    if differs:
+        first = differs[0]
+        return RealityCheck(
+            status="found",
+            headline=(
+                f"{len(differs)} of {len(judged)} checks differ from what you said — "
+                f"{first.label.lower()}: you said {first.stated}, but {first.observed[0].lower() + first.observed[1:]}"
+            ),
+            note=note, rows=out_rows, replay=replay,
+        )
+    return RealityCheck(
+        status="no_pattern",
+        headline=f"Your questionnaire matches how you play — all {len(judged)} checks line up.",
+        note=note, rows=out_rows, replay=replay,
+    )
+
+
+# ── 7. Developer loyalty + era ──────────────────────────────────────────
+
+def loyalty_and_era(rows: list[LibraryRow]) -> LoyaltyAndEra:
+    played = [r for r in rows if r.played]
+    by_dev: dict[str, list[LibraryRow]] = defaultdict(list)
+    for r in played:
+        if r.developer:
+            by_dev[r.developer].append(r)
+    developers = sorted(
+        (
+            DeveloperLoyalty(
+                developer=dev, games=len(gs), hours=round(sum(g.hours for g in gs), 1),
+                finished=sum(1 for g in gs if g.finished),
+                avg_rating=_avg([float(g.personal_rating) for g in gs if g.personal_rating is not None])
+                if sum(1 for g in gs if g.personal_rating is not None) >= 2 else None,
+                examples=[g.name for g in sorted(gs, key=lambda g: g.hours, reverse=True)[:3]],
+            )
+            for dev, gs in by_dev.items()
+            if len(gs) >= MIN_GAMES_PER_DEVELOPER
+        ),
+        key=lambda d: d.hours, reverse=True,
+    )[:EXAMPLE_LIMIT]
+
+    with_year = [r for r in played if r.release_year]
+    total_hours = round(sum(r.hours for r in with_year), 1)
+    eras: list[EraBucket] = []
+    if len(with_year) >= MIN_PLAYED_FOR_ERA and total_hours > 0:
+        by_era: dict[int, list[LibraryRow]] = defaultdict(list)
+        for r in with_year:
+            by_era[(r.release_year // ERA_YEARS) * ERA_YEARS].append(r)  # type: ignore[operator]
+        eras = [
+            EraBucket(
+                label=f"{start}–{start + ERA_YEARS - 1}", games=len(gs),
+                hours=round(sum(g.hours for g in gs), 1),
+                hours_pct=_pct(round(sum(g.hours for g in gs)), round(total_hours)),
+            )
+            for start, gs in sorted(by_era.items())
+        ]
+
+    note = (
+        f"Studios with at least {MIN_GAMES_PER_DEVELOPER} played games, ranked by hours. "
+        f"Eras are {ERA_YEARS}-year release windows over {len(with_year)} played games with a known release year."
+    )
+    if not eras and not developers:
+        return LoyaltyAndEra(
+            status="no_data",
+            headline="Not enough played games yet to see studio loyalty or a favorite era.",
+            note=(
+                f"Play at least {MIN_PLAYED_FOR_ERA} games with a known release year "
+                f"({len(with_year)} so far), or two games from the same studio."
+            ),
+        )
+
+    dev_sentence = ""
+    if developers:
+        top = developers[0]
+        done = " — all finished" if top.finished == top.games else ""
+        dev_sentence = (
+            f" {top.developer} is the studio you return to most: {top.hours:.0f}h across "
+            f"{top.games} games{done}."
+        )
+
+    if eras:
+        biggest = max(eras, key=lambda e: e.hours)
+        if biggest.hours / total_hours >= ERA_SHARE_MIN:
+            return LoyaltyAndEra(
+                status="found",
+                headline=(
+                    f"{biggest.hours_pct:.0f}% of your {total_hours:,.0f}h are in games released "
+                    f"{biggest.label}." + dev_sentence
+                ),
+                note=note, total_hours=total_hours, developers=developers, eras=eras,
+            )
+        return LoyaltyAndEra(
+            status="no_pattern",
+            headline=(
+                f"Your hours spread across eras — the biggest window is {biggest.label} at "
+                f"{biggest.hours_pct:.0f}%." + dev_sentence
+            ),
+            note=note, total_hours=total_hours, developers=developers, eras=eras,
+        )
+
+    return LoyaltyAndEra(
+        status="found" if developers else "no_data",
+        headline=dev_sentence.strip() or "Not enough played games with a release year to compare eras.",
+        note=note, total_hours=total_hours, developers=developers, eras=eras,
+    )
+
+
+def load_questionnaire(user: User, db: Session) -> dict:
+    profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    raw = profile.questionnaire_responses if profile else None
+    if not raw:
+        return {}
+    try:
+        decoded = json.loads(raw)
+    except (TypeError, ValueError):
+        logger.warning("Failed to decode questionnaire_responses for user %s", user.id)
+        return {}
+    return decoded if isinstance(decoded, dict) else {}
+
+
 # ── Assembler ───────────────────────────────────────────────────────────
 
 def build_patterns(user: User, db: Session) -> PatternsRead:
     rows = load_library_rows(user, db)
+    lvf = length_vs_finishing(rows)
     return PatternsRead(
-        length_vs_finishing=length_vs_finishing(rows),
+        length_vs_finishing=lvf,
         shelved_playing=shelved_playing(rows),
         never_played=never_played(rows),
         rating_scale=rating_scale(rows),
         hours_vs_love=hours_vs_love(rows),
+        reality_check=reality_check(rows, load_questionnaire(user, db), lvf),
+        loyalty_and_era=loyalty_and_era(rows),
     )

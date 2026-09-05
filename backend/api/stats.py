@@ -20,7 +20,7 @@ _CACHE_KEY_PREFIX = "stats:v6:"  # v6: keyed by user id, not steam id
 _STATS_TTL = 300  # 5 minutes
 # Bump the version whenever PatternsRead's shape changes — a stale cached
 # payload would otherwise fail response validation for up to _STATS_TTL.
-_PATTERNS_KEY_PREFIX = "patterns:v2:"  # v2: rating_scale + hours_vs_love
+_PATTERNS_KEY_PREFIX = "patterns:v3:"  # v3: reality_check + loyalty_and_era
 
 
 def _get_redis():

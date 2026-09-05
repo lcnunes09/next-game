@@ -8,10 +8,11 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { SectionHeader } from "@/components/ui/section-header"
 import { Card } from "@/components/ui/card"
 import { ProgressRow } from "@/components/ui/progress-row"
+import { Badge } from "@/components/ui/badge"
 import type { ProgressColor } from "@/components/ui/progress"
-import { AlertCircle, Hourglass, Pause, Package, Star, HeartHandshake } from "lucide-react"
+import { AlertCircle, Hourglass, Pause, Package, Star, HeartHandshake, ClipboardCheck, Building2, Check, X, Minus } from "lucide-react"
 import { toast } from "sonner"
-import type { PatternsRead, PatternStatus, PatternGameRef, RatingHistogramBar } from "@/types"
+import type { PatternsRead, PatternStatus, PatternGameRef, RatingHistogramBar, RealityVerdict } from "@/types"
 
 /**
  * One finding: a plain-English headline first, evidence second. The headline
@@ -232,6 +233,94 @@ function HoursVsLoveFinding({ data }: { data: PatternsRead["hours_vs_love"] }) {
   )
 }
 
+// A verdict is an icon + a word, never color alone.
+const VERDICT: Record<RealityVerdict, { label: string; variant: "green" | "danger" | "secondary"; icon: React.ElementType }> = {
+  matches: { label: "Matches", variant: "green", icon: Check },
+  differs: { label: "Differs", variant: "danger", icon: X },
+  not_judged: { label: "Not judged", variant: "secondary", icon: Minus },
+}
+
+function RealityCheckFinding({ data }: { data: PatternsRead["reality_check"] }) {
+  const replay = data.replay
+  return (
+    <FindingCard icon={ClipboardCheck} title="What you said vs. what you play" status={data.status} headline={data.headline} note={data.note}>
+      {data.rows.length > 0 && (
+        <div className="divide-y divide-bg-border">
+          {data.rows.map((r, i) => {
+            const v = VERDICT[r.verdict] ?? VERDICT.not_judged
+            const Icon = v.icon
+            return (
+              <div key={`${r.question_id}-${i}`} className="flex items-start gap-3 py-2.5 first:pt-0 last:pb-0">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="text-sm text-text-primary">
+                    <span className="text-text-muted">{r.label} · you said</span>{" "}
+                    <span className="font-medium">{r.stated}</span>
+                  </p>
+                  <p className={r.verdict === "not_judged" ? "text-xs text-text-muted" : "text-sm text-text-secondary"}>{r.observed}</p>
+                  {r.examples.length > 0 && (
+                    <p className="text-xs text-text-muted">
+                      e.g. {r.examples.map((e) => `${e.name} (${e.hours}h)`).join(", ")}
+                    </p>
+                  )}
+                </div>
+                <Badge variant={v.variant} className="shrink-0 gap-1">
+                  <Icon className="h-3 w-3" aria-hidden />
+                  {v.label}
+                </Badge>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {replay && replay.run_based_excluded.length > 0 && (
+        <p className="text-xs text-text-muted">
+          Built to be replayed, so left out of the replay check:{" "}
+          <span className="text-text-secondary">{replay.run_based_excluded.join(", ")}</span>.
+        </p>
+      )}
+    </FindingCard>
+  )
+}
+
+function LoyaltyAndEraFinding({ data }: { data: PatternsRead["loyalty_and_era"] }) {
+  return (
+    <FindingCard icon={Building2} title="Studios and eras" status={data.status} headline={data.headline} note={data.note}>
+      {data.developers.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs font-medium uppercase tracking-wide text-text-secondary">Studios you return to</p>
+          {data.developers.map((d, i) => (
+            <div key={d.developer} className="flex items-center gap-3">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-bg-elevated font-orbitron text-xs font-bold text-text-muted">{i + 1}</span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm text-text-primary" title={d.developer}>{d.developer}</p>
+                <p className="truncate text-xs text-text-muted" title={d.examples.join(", ")}>{d.examples.join(", ")}</p>
+              </div>
+              <span className="shrink-0 text-right text-xs tabular-nums text-text-muted">
+                {Math.round(d.hours)}h · {d.finished}/{d.games} finished{d.avg_rating != null ? ` · ★${d.avg_rating.toFixed(1)}` : ""}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {data.eras.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs font-medium uppercase tracking-wide text-text-secondary">Hours by release era</p>
+          {data.eras.map((e) => (
+            <ProgressRow
+              key={e.label}
+              label={e.label}
+              value={e.hours_pct}
+              max={100}
+              formatted={`${Math.round(e.hours)}h · ${e.games} ${e.games === 1 ? "game" : "games"}`}
+              color="purple"
+            />
+          ))}
+        </div>
+      )}
+    </FindingCard>
+  )
+}
+
 export default function PatternsTab() {
   const [patterns, setPatterns] = useState<PatternsRead | null>(null)
   const [loading, setLoading] = useState(true)
@@ -258,7 +347,7 @@ export default function PatternsTab() {
   if (loading) {
     return (
       <div className="space-y-6">
-        {[...Array(5)].map((_, i) => (
+        {[...Array(7)].map((_, i) => (
           <div key={i} className="space-y-3">
             <Skeleton className="h-5 w-48" />
             <Skeleton className="h-36 rounded-xl" />
@@ -293,6 +382,8 @@ export default function PatternsTab() {
       <NeverPlayedFinding data={patterns.never_played} />
       <RatingScaleFinding data={patterns.rating_scale} />
       <HoursVsLoveFinding data={patterns.hours_vs_love} />
+      <RealityCheckFinding data={patterns.reality_check} />
+      <LoyaltyAndEraFinding data={patterns.loyalty_and_era} />
     </div>
   )
 }
