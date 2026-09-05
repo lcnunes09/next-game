@@ -9,9 +9,9 @@ import { SectionHeader } from "@/components/ui/section-header"
 import { Card } from "@/components/ui/card"
 import { ProgressRow } from "@/components/ui/progress-row"
 import type { ProgressColor } from "@/components/ui/progress"
-import { AlertCircle, Hourglass, Pause, Package } from "lucide-react"
+import { AlertCircle, Hourglass, Pause, Package, Star, HeartHandshake } from "lucide-react"
 import { toast } from "sonner"
-import type { PatternsRead, PatternStatus, PatternGameRef } from "@/types"
+import type { PatternsRead, PatternStatus, PatternGameRef, RatingHistogramBar } from "@/types"
 
 /**
  * One finding: a plain-English headline first, evidence second. The headline
@@ -140,6 +140,98 @@ function NeverPlayedFinding({ data }: { data: PatternsRead["never_played"] }) {
   )
 }
 
+/**
+ * A 1-10 histogram as ten thin columns. The modal score — the pattern the
+ * headline names — is the only accented column; every count is also printed
+ * as text so the shape is never read from bar height alone.
+ */
+function RatingHistogram({ bars, modal }: { bars: RatingHistogramBar[]; modal: number | null }) {
+  const max = Math.max(1, ...bars.map((b) => b.count))
+  const summary = bars.filter((b) => b.count > 0).map((b) => `${b.score}: ${b.count}`).join(", ")
+  return (
+    <div role="img" aria-label={`Ratings given — ${summary}`} className="flex items-end gap-1.5 sm:gap-2">
+      {bars.map((b) => (
+        <div key={b.score} className="flex min-w-0 flex-1 flex-col items-center gap-1" title={`${b.count} rated ${b.score}/10`}>
+          <span className="text-2xs tabular-nums text-text-muted">{b.count > 0 ? b.count : ""}</span>
+          <div className="flex h-16 w-full items-end">
+            <div
+              className={b.score === modal ? "w-full rounded-t bg-purple-500" : "w-full rounded-t bg-purple-500/35"}
+              style={{ height: `${Math.max(b.count > 0 ? 6 : 2, Math.round((b.count / max) * 100))}%` }}
+            />
+          </div>
+          <span className={b.score === modal ? "text-xs font-medium text-text-primary" : "text-xs text-text-muted"}>{b.score}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function RatingScaleFinding({ data }: { data: PatternsRead["rating_scale"] }) {
+  const critics = data.vs_critics
+  return (
+    <FindingCard icon={Star} title="Your rating scale" status={data.status} headline={data.headline} note={data.note}>
+      <RatingHistogram bars={data.histogram} modal={data.modal_score} />
+      <div className="space-y-3 border-t border-bg-border pt-4">
+        <p className="text-xs font-medium uppercase tracking-wide text-text-secondary">You vs. critics</p>
+        <p className={critics.status === "no_data" ? "text-sm text-text-muted" : "text-sm font-medium text-text-primary"}>
+          {critics.headline}
+        </p>
+        {critics.status !== "no_data" && critics.disagreements.length > 0 && (
+          <div className="space-y-2">
+            {critics.disagreements.map((d) => (
+              <div key={d.game_id} className="flex items-center gap-3">
+                <span className="min-w-0 flex-1 truncate text-sm text-text-primary" title={d.name}>{d.name}</span>
+                <span className="shrink-0 text-xs tabular-nums text-text-muted">
+                  you {d.personal_rating}/10 · IGDB {Math.round(d.igdb_rating)}
+                </span>
+                <span className="w-10 shrink-0 text-right text-xs font-medium tabular-nums text-text-secondary">
+                  {d.delta > 0 ? "+" : ""}{Math.round(d.delta)}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="text-xs text-text-muted">{critics.note}</p>
+      </div>
+    </FindingCard>
+  )
+}
+
+function HoursVsLoveFinding({ data }: { data: PatternsRead["hours_vs_love"] }) {
+  return (
+    <FindingCard icon={HeartHandshake} title="Hours vs. love" status={data.status} headline={data.headline} note={data.note}>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {data.groups.map((g) => (
+          <div key={g.key} className="space-y-2 rounded-lg border border-bg-border p-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-xs font-medium uppercase tracking-wide text-text-secondary">{g.label}</span>
+              <span className="font-orbitron text-sm font-bold text-text-primary">{g.count}</span>
+            </div>
+            {g.examples.length === 0 ? (
+              <p className="text-xs text-text-muted">None yet.</p>
+            ) : (
+              g.examples.map((e) => (
+                <div key={e.game_id} className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-sm text-text-primary" title={e.name}>{e.name}</span>
+                  <span className="shrink-0 text-xs tabular-nums text-text-muted">
+                    {e.hours}h{e.personal_rating != null ? ` · ${e.personal_rating}/10` : ""}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        ))}
+      </div>
+      {data.run_based.length > 0 && (
+        <p className="text-xs text-text-muted">
+          Built to be replayed, so hours there aren&apos;t time sunk — not counted above:{" "}
+          <span className="text-text-secondary">{data.run_based.map((g) => g.name).join(", ")}</span>.
+        </p>
+      )}
+    </FindingCard>
+  )
+}
+
 export default function PatternsTab() {
   const [patterns, setPatterns] = useState<PatternsRead | null>(null)
   const [loading, setLoading] = useState(true)
@@ -166,7 +258,7 @@ export default function PatternsTab() {
   if (loading) {
     return (
       <div className="space-y-6">
-        {[...Array(3)].map((_, i) => (
+        {[...Array(5)].map((_, i) => (
           <div key={i} className="space-y-3">
             <Skeleton className="h-5 w-48" />
             <Skeleton className="h-36 rounded-xl" />
@@ -199,6 +291,8 @@ export default function PatternsTab() {
       <LengthVsFinishingFinding data={patterns.length_vs_finishing} />
       <ShelvedPlayingFinding data={patterns.shelved_playing} />
       <NeverPlayedFinding data={patterns.never_played} />
+      <RatingScaleFinding data={patterns.rating_scale} />
+      <HoursVsLoveFinding data={patterns.hours_vs_love} />
     </div>
   )
 }

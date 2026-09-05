@@ -56,6 +56,42 @@ function makePatterns(overrides: Partial<PatternsRead> = {}): PatternsRead {
         { genre: "Point-and-click", owned: 18, untouched: 12, untouched_pct: 67 },
       ],
     },
+    rating_scale: {
+      status: "found",
+      headline: "63% of your ratings are a 10 — a 9 from you is a real reservation.",
+      note: "Based on 49 personal ratings on a 1-10 scale.",
+      rated: 49,
+      modal_score: 10,
+      modal_share_pct: 63,
+      median: 10,
+      histogram: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((score) => ({ score, count: score === 10 ? 31 : score >= 8 ? 7 : 0 })),
+      vs_critics: {
+        status: "found",
+        headline: "You mostly agree with critics (correlation 0.69 across 39 games) — the biggest gaps are Forspoken (you 10/10, IGDB 59) and Overhyped (you 5/10, IGDB 90).",
+        note: "Your 1-10 rating scaled to 100 against IGDB's community score.",
+        pairs: 39,
+        correlation: 0.69,
+        disagreements: [
+          { game_id: 11, name: "Forspoken", personal_rating: 10, igdb_rating: 59, delta: 41 },
+          { game_id: 12, name: "Overhyped", personal_rating: 5, igdb_rating: 90, delta: -40 },
+        ],
+      },
+    },
+    hours_vs_love: {
+      status: "found",
+      headline: "Hours barely predict how much you love a game (correlation 0.23) — 12 of your top-rated games took under 15h.",
+      note: "Your rating against hours (log scale) over 49 rated games you've played.",
+      rated_played: 49,
+      correlation: 0.23,
+      median_rating: 10,
+      median_hours: 15,
+      groups: [
+        { key: "loved_and_played", label: "Loved and played", count: 3, examples: [{ game_id: 21, name: "NieR: Automata", hours: 94, personal_rating: 10 }] },
+        { key: "quick_loves", label: "Quick loves", count: 12, examples: [{ game_id: 22, name: "GRIS", hours: 6, personal_rating: 10 }] },
+        { key: "long_hours_cooler", label: "Long hours, cooler rating", count: 2, examples: [{ game_id: 23, name: "Biomutant", hours: 75, personal_rating: 8 }] },
+      ],
+      run_based: [{ game_id: 24, name: "Pesticide Not Required", hours: 41, personal_rating: 6 }],
+    },
     ...overrides,
   }
 }
@@ -64,6 +100,12 @@ const NO_DATA: PatternsRead = {
   length_vs_finishing: { status: "no_data", headline: "Not enough played games with a known length yet.", note: "Play at least 20 games that HowLongToBeat has a time for (3 so far).", buckets: [] },
   shelved_playing: { status: "no_data", headline: "Not enough games marked Playing yet.", note: "Mark at least 5 games as Playing (2 now).", total_playing: 2, buckets: [], top_shelved: [] },
   never_played: { status: "no_data", headline: "Your library is still small.", note: "With at least 20 games (4 now) the share that sits unopened becomes meaningful.", owned: 4, untouched: 2, untouched_pct: null, by_genre: [] },
+  rating_scale: {
+    status: "no_data", headline: "Not enough ratings yet to see how you use the scale.", note: "Rate at least 10 games (2 so far).",
+    rated: 2, modal_score: null, modal_share_pct: null, median: null, histogram: [],
+    vs_critics: { status: "no_data", headline: "Not enough rated games with an IGDB score yet.", note: "Rate at least 10 games that have an IGDB rating (2 so far).", pairs: 2, correlation: null, disagreements: [] },
+  },
+  hours_vs_love: { status: "no_data", headline: "Not enough rated games with playtime yet.", note: "Rate at least 10 games you've played (2 so far).", rated_played: 2, correlation: null, median_rating: null, median_hours: null, groups: [], run_based: [] },
 }
 
 describe("PatternsTab", () => {
@@ -118,6 +160,36 @@ describe("PatternsTab", () => {
     expect(screen.getByText("Visual Novel")).toBeInTheDocument()
   })
 
+  it("draws the rating histogram with every count as text and names critic disagreements with their direction", async () => {
+    render(<PatternsTab />)
+    await waitFor(() => {
+      expect(screen.getByText("Your rating scale")).toBeInTheDocument()
+    })
+    expect(screen.getByRole("img", { name: /Ratings given — 8: 7, 9: 7, 10: 31/ })).toBeInTheDocument()
+    expect(screen.getByTitle("31 rated 10/10")).toBeInTheDocument()
+    expect(screen.getByText("You vs. critics")).toBeInTheDocument()
+    expect(screen.getByText(/mostly agree with critics/)).toBeInTheDocument()
+    expect(screen.getByTitle("Forspoken")).toBeInTheDocument()
+    expect(screen.getByText("you 10/10 · IGDB 59")).toBeInTheDocument()
+    expect(screen.getByText("+41")).toBeInTheDocument()
+    expect(screen.getByText("-40")).toBeInTheDocument()
+  })
+
+  it("shows the three hours-vs-love groups with counts and lists run-based games as not counted", async () => {
+    render(<PatternsTab />)
+    await waitFor(() => {
+      expect(screen.getByText("Hours vs. love")).toBeInTheDocument()
+    })
+    expect(screen.getByText("Loved and played")).toBeInTheDocument()
+    expect(screen.getByText("Quick loves")).toBeInTheDocument()
+    expect(screen.getByText("Long hours, cooler rating")).toBeInTheDocument()
+    expect(screen.getByText("12")).toBeInTheDocument()
+    expect(screen.getByTitle("Biomutant")).toBeInTheDocument()
+    expect(screen.getByText("75h · 8/10")).toBeInTheDocument()
+    expect(screen.getByText(/not counted above/)).toBeInTheDocument()
+    expect(screen.getByText("Pesticide Not Required")).toBeInTheDocument()
+  })
+
   it("renders no_data findings as their note-style headline with no evidence bars", async () => {
     mockGetPatterns.mockResolvedValue(NO_DATA)
     render(<PatternsTab />)
@@ -126,7 +198,11 @@ describe("PatternsTab", () => {
     })
     expect(screen.getByText("Your library is still small.")).toBeInTheDocument()
     expect(screen.getByText(/Mark at least 5 games as Playing/)).toBeInTheDocument()
+    expect(screen.getByText("Not enough ratings yet to see how you use the scale.")).toBeInTheDocument()
+    expect(screen.getByText("Not enough rated games with playtime yet.")).toBeInTheDocument()
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument()
+    expect(screen.queryByRole("img")).not.toBeInTheDocument()
+    expect(screen.queryByText("You vs. critics")).not.toBeInTheDocument()
   })
 
   it("still shows evidence for a no_pattern finding — an honest null result is still a result", async () => {

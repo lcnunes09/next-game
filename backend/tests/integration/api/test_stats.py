@@ -286,7 +286,7 @@ async def test_patterns_returns_every_section_with_honest_no_data_for_a_fresh_ac
     response = await client.get("/api/stats/patterns")
     assert response.status_code == 200
     data = response.json()
-    assert set(data) == {"length_vs_finishing", "shelved_playing", "never_played"}
+    assert set(data) == {"length_vs_finishing", "shelved_playing", "never_played", "rating_scale", "hours_vs_love"}
     for section in data.values():
         assert section["status"] == "no_data"
         assert section["headline"] and section["note"]
@@ -311,6 +311,11 @@ async def test_patterns_served_from_redis_cache_when_available(client: AsyncClie
         "length_vs_finishing": {"status": "no_data", "headline": "CACHED", "note": "n", "buckets": []},
         "shelved_playing": {"status": "no_data", "headline": "CACHED", "note": "n", "total_playing": 0, "buckets": [], "top_shelved": []},
         "never_played": {"status": "no_data", "headline": "CACHED", "note": "n", "owned": 0, "untouched": 0, "untouched_pct": None, "by_genre": []},
+        "rating_scale": {
+            "status": "no_data", "headline": "CACHED", "note": "n", "rated": 0, "histogram": [],
+            "vs_critics": {"status": "no_data", "headline": "CACHED", "note": "n", "pairs": 0, "disagreements": []},
+        },
+        "hours_vs_love": {"status": "no_data", "headline": "CACHED", "note": "n", "rated_played": 0, "groups": [], "run_based": []},
     }
     mock_rc = MagicMock()
     mock_rc.get.return_value = json.dumps(cached)
@@ -328,7 +333,7 @@ async def test_patterns_writes_cache_after_compute(client: AsyncClient, db):
         response = await client.get("/api/stats/patterns")
     assert response.status_code == 200
     key, ttl, payload = mock_rc.setex.call_args.args
-    assert key.startswith("patterns:v1:")
+    assert key.startswith("patterns:v2:")
     assert ttl == 300
     assert "never_played" in payload
 
@@ -339,4 +344,4 @@ def test_invalidate_clears_the_patterns_key_alongside_stats():
     with patch("api.stats._get_redis", return_value=mock_rc):
         _invalidate(7)
     deleted = {call.args[0] for call in mock_rc.delete.call_args_list}
-    assert deleted == {"stats:v6:7", "patterns:v1:7"}
+    assert deleted == {"stats:v6:7", "patterns:v2:7"}
