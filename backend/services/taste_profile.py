@@ -56,9 +56,9 @@ _TOP_N = 8
 #: before it's shown as a driver of a like or dislike. A single
 #: co-occurrence says nothing about *why* a verdict happened — a game's
 #: genre/theme tags are incidental facts about it, not necessarily the
-#: reason for the reaction (confirmed live: a dislike driven by art style
-#: still tagged the game's genre as "disliked", and that same genre
-#: also showed up in several likes). A tag equally common on both sides
+#: reason for the reaction (a dislike driven by art style can still tag
+#: the game's genre as "disliked", while that same genre shows up in
+#: several likes too). A tag equally common on both sides
 #: is a driver of neither.
 MIN_TAG_DRIVER_COUNT = 2
 

@@ -156,8 +156,8 @@ class TestPopularityScore:
         must return a real 0.0, not None. Regression: returning None here
         made games_needing_steam_features's `popularity_score IS NULL`
         clause treat an igdb_rating_count=0 game as "never attempted"
-        forever, since 0.0 could never be computed to clear it — confirmed
-        live as an infinite-loop bug during the Phase 2 catalog backfill."""
+        forever, since 0.0 could never be computed to clear it — a real
+        infinite-loop bug during an early catalog backfill."""
         assert calculate_popularity_score(0) == 0.0
 
     def test_negative_review_count_returns_zero(self):
@@ -562,9 +562,9 @@ class TestEnrichGameFeaturesSentiment:
 
 
 class TestDescriptorTags:
-    """Round 3: store feature categories are stripped BEFORE the slice."""
+    """Store feature categories are stripped BEFORE the slice."""
 
-    def test_terraria_yields_its_real_descriptors_not_store_features(self):
+    def test_store_feature_categories_are_stripped_before_descriptor_slice(self):
         from services.game_features import descriptor_tags
 
         terraria = [

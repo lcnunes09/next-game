@@ -134,7 +134,7 @@ def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id
         .all()
     }
 
-    # Phase 4: Compute strength scores
+    # See specs/enhanced-recommendations.md Phase 4: compute strength scores
     # Get user's average playtime for length fit calculation
     user_avg_playtime_minutes = db.query(func.avg(UserGame.playtime_minutes)).filter(
         UserGame.user_id == user.id,
@@ -239,8 +239,8 @@ def refresh_discover(db: Session = Depends(get_db), steam_id: str = Depends(curr
 
 # Discover/New-Releases run the full hybrid pipeline (candidate query, TF-IDF,
 # per-candidate embedding/quality/learned-ranker scoring, MMR, diversity
-# badges) synchronously and uncached on every GET — confirmed live at
-# ~10-11s per call, the single most expensive request path in the app.
+# badges) synchronously and uncached on every GET — ~10-11s per call,
+# the single most expensive request path in the app.
 # Same Redis pattern as _continue_playing_redis/the stats cache; when Redis
 # is unreachable (tests, no-Redis local setups) every call stays live, as
 # before. 30-minute TTL — shorter than continue-playing's 24h since the
@@ -383,7 +383,8 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
     except Exception:
         logger.warning("Steam tags lazy-load for discover failed (non-fatal)")
     
-    # Phase 4: Compute strength scores for discover recommendations
+    # See specs/enhanced-recommendations.md Phase 4: compute strength
+    # scores for discover recommendations
     # Get user's average playtime for length fit calculation
     user_avg_playtime_minutes = db.query(func.avg(UserGame.playtime_minutes)).filter(
         UserGame.user_id == user.id,
@@ -896,10 +897,10 @@ def set_wishlist_platform(
 
 
 # The lane's current batch, per user — regenerated only on an explicit
-# refresh (or after the TTL). Confirmed live, right after rotation
-# shipped: every visit to the tab re-ranked and minted a new delivery
-# batch, so the list changed each time the user left the page and came
-# back — rotation is meant to answer the Refresh button, not navigation.
+# refresh (or after the TTL). Without this, every visit to the tab
+# re-ranks and mints a new delivery batch, so the list changes each time
+# the user leaves the page and comes back — rotation is meant to answer
+# the Refresh button, not navigation.
 # Same Redis pattern as the stats cache (api/stats.py); when Redis is
 # unreachable (tests, no-Redis local setups) every call is live, as before.
 _CONTINUE_PLAYING_CACHE_PREFIX = "continue_playing:v1:"
@@ -955,8 +956,8 @@ def get_continue_playing(
 
     # Log a RecommendationDelivered row per game, stamped with this lane's
     # own context — _repeat_delivery_penalties needs delivery history to
-    # rotate the lane at all (confirmed live: with none, the same ten games
-    # came back on every visit), and the context keeps that history out of
+    # rotate the lane at all (with none, the same ten games come back on
+    # every visit), and the context keeps that history out of
     # the other lanes' rotation window. Same shape as the discover block.
     delivered_id_by_game: dict[int, int] = {}
     if recs:
@@ -1127,7 +1128,8 @@ async def get_continue_playing_explanation(
         from llm.ollama_client import generate_continue_playing_nudge
         from recommender.nudge_inputs import build_reasons_for_user_game
 
-        # Round 3: the reasons are computed here, from real data, and the
+        # See specs/enhanced-recommendations.md Phase 7 Round 3: the
+        # reasons are computed here, from real data, and the
         # model only phrases them — see services/nudge_reasons.py. The
         # strong-comparison gate (the original non-sequitur fix) lives in
         # build_comparison_seeds now.
@@ -1532,8 +1534,8 @@ def give_feedback(
     submitting one replaces the other in place. dismiss ("don't show me
     this again") is a separate axis and coexists with either: liking a
     game and later dismissing a duplicate/wrong-edition listing of it
-    must not erase the like (confirmed live — it did, before the unique
-    constraint widened to (user_id, game_id, feedback_type) in 0049).
+    must not erase the like (it did, before the unique constraint widened
+    to (user_id, game_id, feedback_type) in 0049).
     """
     user = get_or_create_user_for_session(db, steam_id)
 
@@ -1676,12 +1678,13 @@ def get_feedback_history(
 @router.get("/quality-stats", response_model=RecommendationQualityStats)
 def get_quality_stats(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """
-    The app's own recommendation health, in one place — Phase 4 of the
-    Recommender Overhaul ("prove it with numbers"). Reads three stores
-    built up across Phase 4 PRs 1-3: RankerEvalRun (eval-gate history),
-    Recommendation.comparison_strength (weak-comparison rate on the
-    current batch), Recommendation.explanation_grounding_score (mean
-    grounding across already-generated explanations).
+    The app's own recommendation health, in one place — see
+    specs/enhanced-recommendations.md Phase 4 ("prove it with numbers").
+    Reads three stores built up across that phase's PRs: RankerEvalRun
+    (eval-gate history), Recommendation.comparison_strength (weak-
+    comparison rate on the current batch), Recommendation.
+    explanation_grounding_score (mean grounding across already-generated
+    explanations).
 
     Every section is independently sparse-data-safe: this account (like
     most) has near-zero real feedback volume, so most sections will

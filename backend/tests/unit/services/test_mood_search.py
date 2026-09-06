@@ -2,7 +2,7 @@
 services/mood_search.py — the grounded-retrieval rework of Mood Search.
 
 The regression this whole module exists to prevent: a played, favorited
-game (confirmed live as Hades II, 90+ hours) was being recommended back
+game (Hades II, 90+ hours) was being recommended back
 to the user as a fresh "cozy" discovery, because the old implementation
 had no candidate pool at all for its "suggest something to buy" branch.
 These tests prove a played game can never enter either candidate pool,
@@ -102,9 +102,8 @@ def fake_embed_text():
 
 class TestBuildMoodSearchResults:
     def test_a_played_favorited_game_never_enters_either_pool(self, db, fake_embed_text):
-        """Direct regression test for the live Hades II bug: a played,
-        favorited game must be structurally unreachable as a mood-search
-        result, not merely unlikely."""
+        """A played, favorited game must be structurally unreachable as a
+        mood-search result, not merely unlikely."""
         user = make_user(db)
         played_favorite = make_game(db, steam_appid=1, name="Hades II")
         make_user_game(db, user, played_favorite, playtime_minutes=5400, is_favorite=True, status="playing")

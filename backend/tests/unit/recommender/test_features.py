@@ -1,5 +1,5 @@
 """
-Unit tests for feature engineering module (Phase 2).
+Unit tests for feature engineering module (see specs/enhanced-recommendations.md Phase 2).
 """
 import pytest
 import json
@@ -70,9 +70,9 @@ def test_calculate_implicit_score_no_playtime():
 class TestConsolePlaytimeProxy:
     """PSN/Xbox both report zero minutes for some genuinely-played titles
     (PSN trophy-only imports, Xbox titles whose stats endpoint 404s) —
-    confirmed live via both platforms' own sync code. Real achievement
-    progress with zero reported playtime must not score identically to a
-    truly untouched game."""
+    both platforms' own sync code already treats this as real engagement.
+    Real achievement progress with zero reported playtime must not score
+    identically to a truly untouched game."""
 
     def test_zero_playtime_with_real_achievement_progress_is_not_zero(self):
         score = calculate_implicit_score(
@@ -114,10 +114,10 @@ class TestConsolePlaytimeProxy:
 
     def test_real_playtime_is_never_overridden_by_the_proxy(self):
         """The proxy only applies when playtime_minutes is genuinely 0 —
-        real reported playtime must not be second-guessed by achievement
-        progress/hltb_main. Same real playtime, wildly different hltb_main
-        (which would estimate ~270min if the proxy wrongly applied here)
-        must score identically."""
+        genuinely reported playtime must not be second-guessed by
+        achievement progress/hltb_main. Same real playtime, wildly
+        different hltb_main (which would estimate ~270min if the proxy
+        wrongly applied here) must score identically."""
         without_hltb = calculate_implicit_score(
             playtime_minutes=120, is_favorite=False, personal_rating=None,
             status="played", achievement_progress=0.9, hltb_main=None,

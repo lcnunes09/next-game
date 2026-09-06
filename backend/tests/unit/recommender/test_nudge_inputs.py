@@ -23,7 +23,7 @@ def _seeds_for(db, user, game, other, **ug_kwargs):
 
 class TestBuildComparisonSeeds:
     """A comparison is only a reason if it demonstrably worked for the
-    player. Confirmed live: Stardew Valley (90h) was pitched against
+    player: without this bar, Stardew Valley (90h) can be pitched against
     Prison Architect, a game with ONE hour on it."""
 
     def test_a_game_they_barely_touched_is_not_a_comparison(self, db: Session):

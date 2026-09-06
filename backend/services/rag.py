@@ -159,10 +159,10 @@ def format_reviews_for_prompt(reviews: list, game_name: str) -> str:
     """
     Format retrieved reviews into a readable block for the LLM prompt.
 
-    Confirmed live: a constraint stated only in the prompt's distant "Rules"
-    section — these quotes describe {game_name} alone, never another game
-    named elsewhere in the prompt — was not enough on its own for the local
-    model in use. It kept borrowing a descriptor from a {game_name} review
+    A constraint stated only in the prompt's distant "Rules" section —
+    these quotes describe {game_name} alone, never another game named
+    elsewhere in the prompt — was not enough on its own for the local
+    model in use: it kept borrowing a descriptor from a {game_name} review
     (e.g. "souls-like") and applying it to an unrelated game named in the
     player's profile instead. Repeating the constraint right here, adjacent
     to the quotes it governs, is what actually stopped it — proximity to

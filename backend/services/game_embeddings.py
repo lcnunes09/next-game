@@ -17,8 +17,8 @@ from services.game_features import descriptor_tags
 logger = logging.getLogger(__name__)
 
 # v2: build_game_metadata_text filters generic Steam store categories
-# (STEAM_FEATURE_TAGS) out of steam_tags before embedding — confirmed live,
-# a game's real descriptors were routinely pushed past the old raw [:10]
+# (STEAM_FEATURE_TAGS) out of steam_tags before embedding — without this,
+# a game's real descriptors are routinely pushed past the old raw [:10]
 # slice by "Single-player"/"Steam Achievements"/"Full controller support"
 # etc. Nothing reads this constant automatically (the hourly embedding task
 # gates on metadata_embedded_at, not this version) — it documents the
@@ -121,11 +121,11 @@ def enrich_game_embedding(game: Game, db: Session) -> bool:
 
     if embedding is None:
         # Attempt made, even though it didn't produce an embedding — mark
-        # it anyway. Confirmed live: leaving this untouched meant a game
-        # with permanently insufficient metadata (no genres/themes/tags/
-        # description at all) matched games_needing_embeddings' `metadata_
+        # it anyway. Leaving this untouched would mean a game with
+        # permanently insufficient metadata (no genres/themes/tags/
+        # description at all) matches games_needing_embeddings' `metadata_
         # embedding IS NULL` filter forever, so the task's limited batch
-        # kept re-selecting the exact same unresolvable games every run
+        # keeps re-selecting the exact same unresolvable games every run
         # instead of ever reaching new ones — the same "spins in place"
         # failure class already fixed for Steam tags (steam_tags = [] on
         # a failed lookup) and reviews (reviews_exhausted_at).

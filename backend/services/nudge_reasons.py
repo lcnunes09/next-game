@@ -4,8 +4,8 @@ Deterministic "reasons to pick this back up" for the Continue Playing nudge.
 Round 3 of the grounded-nudge work (specs/enhanced-recommendations.md,
 Phase 7). Until now the local 7B model was handed raw facts — genres,
 tags, a description snippet, a rating line, review quotes, the player's
-own taste_description — and asked to "argue why". Confirmed live, it
-produced filler ("rich narrative and endless possibilities") and parroted
+own taste_description — and asked to "argue why", it produced filler
+("rich narrative and endless possibilities") and parroted
 the taste_description's own adjectives back as if they described the
 game. The reasoning now happens here, in Python, against real data; the
 model's only job is to phrase the top few reasons in a friendly voice.
@@ -291,9 +291,9 @@ def _questionnaire_reason(questionnaire: Optional[dict], genres, themes, descrip
 def _length_reason(hltb_main, user_avg_playtime_hours, tier, playtime_minutes: int = 0) -> Optional[NudgeReason]:
     if not hltb_main or hltb_main <= 0:
         return None
-    # Confirmed live: Hollow Knight, 89h played against a ~27h main story,
-    # got "At ~27h, it's about the length of games you usually finish" —
-    # which the model turned into "plenty left to explore". Once they've
+    # 89h played against a ~27h main story once got "At ~27h, it's about
+    # the length of games you usually finish" — which the model turned
+    # into "plenty left to explore". Once they've
     # already played most of the main story's length, its length is no
     # longer a reason for anything.
     if (playtime_minutes or 0) / 60.0 >= hltb_main * LENGTH_ALREADY_PLAYED_RATIO:

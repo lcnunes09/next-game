@@ -34,21 +34,21 @@ from services.nudge_reasons import (
 
 logger = logging.getLogger(__name__)
 
-# Widened from the 2 the previous round used: the best HUMAN reason (a
-# favorite, a finished game) is often not the top-2 by blended score —
-# confirmed live: Momodora's Hades II (favorite, theme Jaccard 1.0) sat
-# third behind Bastion (1h played). Still gated to "strong" comparisons
-# only, so the non-sequitur fix holds.
+# Widened from the previous, narrower pool: the best HUMAN reason (a
+# favorite, a finished game) is often not the top-2 by blended score — a
+# real favorite with a perfect theme match can rank behind a game with
+# only an hour played. Still gated to "strong" comparisons only, so the
+# non-sequitur fix holds.
 COMPARISON_POOL = 5
 TOP_PLAYED_LIMIT = 8
 RATED_HIGHLY_MIN = 7
 # A comparison is only a reason if it's something that demonstrably worked
 # for the player — a favorite, a game they finished or rated highly, or one
-# they've put real time into. Confirmed live: Stardew Valley (90h) was
-# pitched against Prison Architect, a game with ONE hour on it, phrased as
-# "which you've already played" (and paraphrased to "enjoyed"). The seed
-# set (hybrid.MIN_PLAYTIME_SEED) is for taste similarity; this bar is for
-# citing a game to the user as evidence.
+# they've put real time into. Without this bar, Stardew Valley (90h) can
+# be pitched against Prison Architect, a game with ONE hour on it, phrased
+# as "which you've already played" (and paraphrased to "enjoyed"). The
+# seed set (hybrid.MIN_PLAYTIME_SEED) is for taste similarity; this bar is
+# for citing a game to the user as evidence.
 COMPARISON_MIN_PLAYTIME_MINUTES = 10 * 60
 
 

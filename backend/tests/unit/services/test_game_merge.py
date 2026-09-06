@@ -294,10 +294,10 @@ def test_merging_a_game_with_itself_is_a_no_op(db):
 def test_the_winner_can_take_a_steam_appid_the_loser_still_holds(db):
     """
     Both rows hold the appid for the length of one flush unless the loser lets
-    go first, and the partial unique index rejects that. Seen in production:
-    "Into the Breach" existed twice — your Steam copy and a catalog row — and
-    merging them raised UniqueViolation on ix_games_steam_appid, which poisoned
-    the session and killed the whole hourly enrichment batch.
+    go first, and the partial unique index rejects that: "Into the Breach"
+    existed twice — a Steam copy and a catalog row — and merging them can
+    raise UniqueViolation on ix_games_steam_appid, which poisons the
+    session and kills the whole hourly enrichment batch.
     """
     user = make_user(db)
     catalog = _catalog_game(db, igdb_id=27117, name="Into the Breach")

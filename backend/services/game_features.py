@@ -67,9 +67,9 @@ def extract_steam_tags(
 
 
 # Store feature categories that show up in the stored tag list for some
-# games — confirmed live: Terraria's first eight are "Single-player,
-# Multi-player, PvP, Online PvP, Co-op, Online Co-op, Steam Achievements,
-# Full controller support", with its real descriptors (Sandbox, Survival,
+# games — Terraria's first eight are "Single-player, Multi-player, PvP,
+# Online PvP, Co-op, Online Co-op, Steam Achievements, Full controller
+# support", with its real descriptors (Sandbox, Survival,
 # Crafting, Open World) sitting past the [:8] slice every prompt used to
 # take. Exactly the "generic store categories" the docstring above says
 # carry no mechanic/difficulty signal — filtered BEFORE slicing.
@@ -224,8 +224,8 @@ def calculate_popularity_score(review_count: Optional[int]) -> Optional[float]:
 
     None only means "no input to compute from" (review_count itself
     missing) — a review_count of exactly 0 is a real, known value (zero
-    ratings) and must return a real 0.0, not None. Confirmed live: a
-    catalog game with igdb_rating_count=0 kept returning None here forever
+    ratings) and must return a real 0.0, not None. A catalog game with
+    igdb_rating_count=0 would otherwise keep returning None here forever
     (a legitimate score, structurally unreachable), which games_needing_
     steam_features's `popularity_score IS NULL` clause read as "never
     attempted" — the same "spins in place instead of progressing" bug
