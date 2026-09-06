@@ -73,7 +73,7 @@ check "\"real/confirmed/live user report(s)\" narrative (narrower than the bare 
 # separate lines, so this checks a 2-line window (current + previous line),
 # not just the one line the number itself sits on. Can't use the
 # single-pattern check() helper above for that reason.
-phase_hits=$(grep -B1 -nE '\b(Phase|Round) [0-9]+\b' "${files[@]}" 2>/dev/null \
+phase_hits=$(grep -B1 -nHE '\b(Phase|Round) [0-9]+\b' "${files[@]}" 2>/dev/null \
   | grep -v 'comments-allow' \
   | awk -v RS='--\n' '{ if ($0 !~ /specs\//) printf "%s", $0 }' \
   | grep -E '^[^-].*:[0-9]+[-:]' || true)
