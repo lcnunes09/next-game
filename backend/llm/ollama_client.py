@@ -1074,8 +1074,10 @@ def _format_mood_candidates(items: list[dict]) -> str:
     lines = []
     for c in items:
         genres = f" [{c['genres']}]" if c.get("genres") else ""
+        themes = f" {{{c['themes']}}}" if c.get("themes") else ""
+        tags = f" tags: {c['tags']}" if c.get("tags") else ""
         rating = f" (rating: {c['rating']:.0f})" if c.get("rating") is not None else ""
-        lines.append(f"  {c['tag']}: {c['name']}{genres}{rating}")
+        lines.append(f"  {c['tag']}: {c['name']}{genres}{themes}{tags}{rating}")
     return "\n".join(lines)
 
 
@@ -1086,8 +1088,9 @@ def mood_search(
 ) -> list[dict]:
     """Pick 3-5 games for a mood query from a bounded, already-retrieved
     candidate list — never freeform generation. Each candidate dict is
-    {"tag": "B1"/"C1", "name": str, "genres": str, "rating": float|None} —
-    real games a caller (services/mood_search.py) already retrieved and
+    {"tag": "B1"/"C1", "name": str, "genres": str, "themes": str,
+    "tags": str, "rating": float|None} — real games a caller
+    (services/mood_search.py) already retrieved and
     filtered through the same exclusion rules every other recommendation
     lane uses. The model is never shown a game_id, and is never asked to
     invent a suggestion outside the given tags — unlike the old version of
@@ -1110,15 +1113,36 @@ def mood_search(
 Other games that could fit, not owned:
 {_format_mood_candidates(catalog_candidates)}
 
+Each game's line shows its genres in [brackets], its themes in {{braces}}, and
+real player-voted tags after "tags:" — themes and tags are what actually
+carry tone (Horror, Comedy, Relaxing, Difficult, Atmospheric, ...); a genre
+alone (e.g. "Strategy") does not tell you whether a game is tense or chill.
+
 Mood request: "{query}"
 
 Instructions:
-1. Pick 3-5 of the games listed above that genuinely fit the mood. Prefer a backlog (B) tag over a catalog (C) tag when they fit comparably well — the player already owns it.
-2. Picking fewer than 3 is fine if fewer genuinely fit. Never force a bad match.
-3. Never invent a tag, a game name, or a fact not given above. Only use the exact tags listed.
-4. Answer with exactly one line per pick, nothing else: TAG | one-sentence reason it fits the mood.
-   Example: B1 | Its slow platforming and quiet soundtrack make for an easy, low-stress session.
-5. No headers, no numbering, no markdown — just the tag lines."""
+1. Pick 3-5 of the games listed above that genuinely fit the mood, based on
+   their actual themes/tags, not just how their name or genre sounds.
+2. A backlog (B) game and a catalog (C) game that fit EQUALLY well: prefer
+   the backlog one, since the player already owns it. But if a catalog game
+   is a clearly better or more specific match for what was actually asked —
+   for example, the request names a specific genre or style and a catalog
+   game is a direct, well-known example of it while the best backlog game
+   is only a loose, generic fit — pick the catalog game instead. Owning a
+   game is a tie-breaker, never a reason to pick a worse fit.
+3. If a game's own themes or tags contradict the mood (e.g. Horror,
+   Psychological, or Difficult tags for a request for something cozy,
+   relaxing, or easygoing), do not pick it — even if nothing else in the
+   list is a great match either.
+4. Picking fewer than 3, or none at all, is correct when fewer genuinely
+   fit. Never force a bad match just to fill the list, and never invent a
+   reason a game fits when its actual genres/themes/tags don't support it.
+5. Never invent a tag, a game name, or a fact not given above. Only use the
+   exact tags listed.
+6. Answer with exactly one line per pick, nothing else: TAG | one-sentence
+   reason it fits the mood, grounded in its actual genres/themes/tags.
+   Example: B1 | Its Relaxing and Farming Sim tags make for an easy, low-stress session.
+7. No headers, no numbering, no markdown — just the tag lines."""
 
     try:
         client = _get_client()

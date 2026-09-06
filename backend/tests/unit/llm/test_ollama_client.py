@@ -1804,6 +1804,45 @@ class TestMoodSearch:
         assert "B2: B Game 2" in prompt
         assert "C1: C Game 1" in prompt
 
+    def test_prompt_shows_themes_and_tags_alongside_genres(self) -> None:
+        backlog = [{
+            "tag": "B1", "name": "Cozy Sim", "genres": "Simulator",
+            "themes": "Fantasy", "tags": "Relaxing, Cozy", "rating": 80.0,
+        }]
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "B1 | fits"}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                mood_search("something cozy", backlog, [])
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "[Simulator]" in prompt
+        assert "{Fantasy}" in prompt
+        assert "tags: Relaxing, Cozy" in prompt
+
+    def test_prompt_instructs_rejecting_a_tonally_contradictory_pick(self) -> None:
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "B1 | fits"}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                mood_search("something cozy", self._candidates("B", 1), [])
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "do not pick it" in prompt.lower()
+
+    def test_prompt_requires_a_catalog_pick_to_be_a_worse_fit_before_choosing_backlog(self) -> None:
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "B1 | fits"}}
+
+        with patch("llm.ollama_client._get_client", return_value=mock_client):
+            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
+                mood_search("something", self._candidates("B", 1), self._candidates("C", 1))
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "never a reason to pick a worse fit" in prompt.lower()
+
     def test_prompt_never_tells_the_model_to_invent_a_purchase_suggestion(self) -> None:
         mock_client = MagicMock()
         mock_client.chat.return_value = {"message": {"content": "B1 | fits"}}
