@@ -1428,7 +1428,8 @@ class TestGetContinuePlayingRecommendations:
         result_ids = [r["game_id"] for r in results]
         assert result_ids.index(stale_game.id) < result_ids.index(less_stale_game.id)
 
-    # ── Round 3: investment-led ranking, reserved slots, rotation, MMR ───
+    # ── See specs/enhanced-recommendations.md Phase 7 Round 3: investment-
+    # led ranking, reserved slots, rotation, MMR ─────────────────────────
 
     def _stale(self, db, user, game, *, playtime=300, days=60, unlocked=None, total=None, **ug_kwargs):
         ug = make_user_game(db, user, game, playtime_minutes=playtime, status="playing", **ug_kwargs)
@@ -1968,8 +1969,9 @@ class TestReplaceDislikedRecommendation:
         assert db.query(Recommendation).filter(Recommendation.user_id == user.id).all() == []
 
     def test_replacement_gets_a_comparison_strength_classification(self, db: Session):
-        """The replacement row deserves the same Phase 4 comparison-
-        strength classification as any row save_recommendations persists
+        """The replacement row deserves the same comparison-strength
+        classification (see specs/enhanced-recommendations.md Phase 4)
+        as any row save_recommendations persists
         — otherwise a live-replaced rec would silently never contribute
         to the weak-comparison rate."""
         from models import Recommendation, RecommendationFeedback
