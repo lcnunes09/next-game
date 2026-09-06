@@ -3,8 +3,8 @@ Unit tests for services/gamepass_sync.py.
 
 Network layer (catalog.gamepass.com, displaycatalog.mp.microsoft.com) is
 mocked via respx — nothing here makes a real call. See
-scripts/subscriptions-spike/gamepass.py for the confirmed-live shape these
-mocks are based on. Matching/upsert logic itself (find-or-create, dedup,
+scripts/subscriptions-spike/gamepass.py for the real shape these mocks
+are based on. Matching/upsert logic itself (find-or-create, dedup,
 sweep) is shared with ps_plus_sync.py and covered in
 test_subscription_matching.py — this file only covers what's specific to
 Game Pass: the two-endpoint fetch and its own catalog shape.
@@ -83,10 +83,10 @@ class TestSyncSource:
 
     @respx.mock
     async def test_links_to_an_owned_game_despite_the_catalogs_own_edition_suffix(self, db):
-        """The real reported bug: Microsoft's own catalog title carries an
-        edition suffix ("Avowed Standard Edition") the user's actual owned
-        Xbox library entry ("Avowed") never has — the sync must link to that
-        existing row, not silently create a second, never-owned one."""
+        """Microsoft's own catalog title can carry an edition suffix
+        ("Avowed Standard Edition") the user's actual owned Xbox library
+        entry ("Avowed") never has — the sync must link to that existing
+        row, not silently create a second, never-owned one."""
         owned = make_game(db, steam_appid=None, name="Avowed")
 
         respx.get(url__regex=r"https://catalog\.gamepass\.com/sigls/v2.*").mock(

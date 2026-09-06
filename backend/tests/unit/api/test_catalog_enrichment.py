@@ -174,12 +174,11 @@ class TestSteamAppidBackfill:
         self, mock_igdb_query, client, test_user, db_session
     ):
         """
-        Regression test for a real production incident: a game IGDB has no
-        Steam listing for (empty external_games result) never gets a
-        steam_appid, however many times it's asked — without its own
-        "checked" marker, that made this the one enrichment step that
-        retried forever. Confirmed live: 2,000+ real IGDB requests for a
-        single such game in a client-side loop.
+        A game IGDB has no Steam listing for (empty external_games result)
+        never gets a steam_appid, however many times it's asked — without
+        its own "checked" marker, this becomes the one enrichment step
+        that retries forever (a real client-side loop once sent 2,000+
+        IGDB requests for a single such game).
         """
         game = _make_game(db_session, steam_appid=None, steam_appid_checked_at=None)
         mock_igdb_query.return_value = [{"id": 999, "external_games": []}]
@@ -244,10 +243,9 @@ class TestIgdbEnrichment:
 
     @patch("api.igdb.enrich_game")
     def test_reports_no_match_when_igdb_has_nothing(self, mock_enrich, client, test_user, db_session):
-        """The exact case behind a real user report: opening a game shows no
-        visible change with no explanation — the frontend needs this
-        distinction (genuinely no IGDB match, not silently broken) to show
-        a toast instead of doing nothing."""
+        """Opening a game can show no visible change with no explanation —
+        the frontend needs this distinction (genuinely no IGDB match, not
+        silently broken) to show a toast instead of doing nothing."""
         game = _make_game(db_session, igdb_enriched_at=None)
 
         async def fake(g, db, **kwargs):
@@ -294,9 +292,9 @@ class TestHltbEnrichment:
 
     @patch("api.hltb.enrich_game_hltb")
     def test_reports_no_match_when_hltb_has_nothing(self, mock_enrich, client, test_user, db_session):
-        """The other half of a real user report: they specifically asked
-        for a visual "not found on HLTB" message, which needs this
-        distinction from "already had times" or "still pending"."""
+        """The other half of the same distinction: a visual "not found on
+        HLTB" message needs to be distinguishable from "already had
+        times" or "still pending"."""
         game = _make_game(db_session, hltb_main=None, hltb_extra=None,
                            hltb_completionist=None, hltb_enriched_at=None)
 
@@ -568,10 +566,10 @@ class TestRecheckHltb:
         self, mock_enrich, client, test_user, db_session
     ):
         """
-        Regression test for a real user report: "MUDANG: Two Hearts" IS
-        listed on HLTB (a confident title match) but has no submitted
-        completion times — reporting that identically to "no_match" told
-        the user Recheck found nothing, when HLTB actually has the game.
+        A game can be listed on HLTB (a confident title match) but have no
+        submitted completion times — reporting that identically to
+        "no_match" would tell the user Recheck found nothing, when HLTB
+        actually has the game.
         """
         game = _make_game(
             db_session, hltb_main=None, hltb_extra=None, hltb_completionist=None
@@ -730,8 +728,8 @@ class TestManualHltbMatch:
     howlongtobeat.com/game/<id> link a human found themselves, for a game
     the automatic search/scoring can't place safely (a genuine alternate
     title, e.g. "Sword and Fairy 7" listed on HLTB as "Sword and Fairy:
-    Together Forever" — a real user report). Trusts the pasted link at
-    full confidence, skipping fetch_hltb_times()'s search and scoring.
+    Together Forever"). Trusts the pasted link at full confidence,
+    skipping fetch_hltb_times()'s search and scoring.
     """
 
     def test_a_valid_link_matches_the_game(self, client, test_user, db_session):

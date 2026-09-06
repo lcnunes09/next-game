@@ -182,12 +182,13 @@ class TestUpdateUserGame:
         assert refetched.json()["status_locked"] is True
 
     async def test_status_change_invalidates_the_stats_cache(self, client: AsyncClient, db):
-        """Confirmed live: the stats header (status breakdown counts) kept
-        showing pre-edit numbers after a manual status change made from the
-        game detail modal — this endpoint never busted the 5-minute Redis
-        cache the way a full sync or "reset to auto" recalculation already
-        did. Without invalidation here, a paused-vs-playing count could
-        read wrong for up to 5 minutes after every single manual edit."""
+        """Without invalidation here, the stats header (status breakdown
+        counts) can keep showing pre-edit numbers after a manual status
+        change made from the game detail modal — this endpoint never
+        busted the 5-minute Redis cache the way a full sync or "reset to
+        auto" recalculation already did, so a paused-vs-playing count
+        could read wrong for up to 5 minutes after every single manual
+        edit."""
         user = make_user(db)
         game = make_game(db, steam_appid=570)
         make_user_game(db, user, game, status="backlog")
@@ -587,9 +588,9 @@ class TestAddSource:
     """
     POST /api/library/game/{game_id}/sources — records an additional copy
     of a game, creating the library entry itself (the UserGame row) if
-    this is the game's first recorded source. A real reported case for the
-    "additional copy" half: the same title owned three separate ways at
-    once (Steam digital, PS4 physical, PS4 digital) — none of the existing
+    this is the game's first recorded source. The "additional copy" half
+    covers a title owned three separate ways at once (Steam digital, PS4
+    physical, PS4 digital) — none of the existing
     update paths could create that third record; update_source_format
     above only edits an existing one. The create-on-demand half exists for
     a catalog-only game (found via search, or just added from a pasted
@@ -615,8 +616,8 @@ class TestAddSource:
         assert by_platform == {"steam": "digital", "ps4": "physical"}
 
     async def test_the_same_platform_can_be_added_twice_with_different_formats(self, client: AsyncClient, db):
-        """The exact real report this endpoint exists for: PS4 physical
-        *and* PS4 digital, both genuinely owned at once."""
+        """What this endpoint exists for: PS4 physical *and* PS4 digital,
+        both genuinely owned at once."""
         user = make_user(db)
         game = make_game(db, steam_appid=None)
         ug = make_user_game(db, user, game)

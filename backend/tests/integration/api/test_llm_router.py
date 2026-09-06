@@ -122,12 +122,11 @@ class TestMoodSearch:
             response = await client.post("/api/llm/mood", json={"message": "something relaxing"})
         assert response.status_code == 503
 
-    async def test_a_played_favorited_game_never_appears_in_the_live_response(self, client: AsyncClient, db):
-        """End-to-end regression test for the live-confirmed bug (a 90+
-        hour favorite recommended back as a fresh "cozy" discovery):
-        drives the real route -> real service -> real (patched-at-the-ML-
-        boundary) ranking, and asserts the played game's id is absent from
-        the response — structural, not a string match on generated text."""
+    async def test_a_played_favorited_game_is_excluded_from_the_endpoint_response(self, client: AsyncClient, db):
+        """End-to-end: drives the real route -> real service -> real
+        (patched-at-the-ML-boundary) ranking, and asserts a played,
+        favorited game's id is absent from the response — structural, not
+        a string match on generated text."""
         from unittest.mock import MagicMock
 
         user = make_user(db)

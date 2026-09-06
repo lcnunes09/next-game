@@ -56,9 +56,9 @@ class TestAchievementTierBoundaries:
 
 class TestPercentFlooringNeverRoundsUpToComplete:
     def test_199_of_200_floors_to_99_not_100(self):
-        """The exact bug a naive round() would introduce: 199/200 = 99.5%,
-        which must never present as "100%" — that would tell the user they
-        finished a game they didn't."""
+        """A naive round() would turn 199/200 = 99.5% into "100%" — which
+        must never happen, since that would tell the user they finished a
+        game they didn't."""
         sig = completion_signal(playtime_minutes=600, sources=[], achievement_count=200, achievement_unlocked=199, hltb_main=None)
         assert sig.percent == 99
         assert sig.tier == "edge_of_done"

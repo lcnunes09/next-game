@@ -806,10 +806,10 @@ class TestHLTBEnrichmentStatus:
 
     async def test_reports_when_blocked_by_the_shared_hltb_bucket(self, client: AsyncClient, db: Session):
         """
-        Regression test for a real reported bug: the routine HLTB task and
-        Recheck Unmatched's own HLTB phase draw from the identical
-        rate-limited bucket. When Recheck holds it, this status must say
-        so rather than silently sitting at "idle" with no explanation.
+        The routine HLTB task and Recheck Unmatched's own HLTB phase draw
+        from the identical rate-limited bucket. When Recheck holds it,
+        this status must say so rather than silently sitting at "idle"
+        with no explanation.
         """
         from tests.conftest import make_game
 

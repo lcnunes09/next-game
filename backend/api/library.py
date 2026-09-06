@@ -301,9 +301,9 @@ def add_source(
 ):
     """
     Record an additional copy of a game — same game, a different platform
-    and/or format. A real, reported case: the same title owned three
-    separate ways at once (Steam digital, PS4 physical, PS4 digital) —
-    each is its own ownership record, and none of the existing update
+    and/or format (e.g. a title owned three separate ways at once: Steam
+    digital, PS4 physical, PS4 digital) — each is its own ownership
+    record, and none of the existing update
     paths can create a new one: update_user_game only edits UserGame-level
     fields, and update_source_format above only flips an *existing*
     source's format, it can't add one.
