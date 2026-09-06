@@ -240,8 +240,8 @@ async def fetch_new_releases_batch(offset: int, limit: int, now: Optional[dateti
     accumulated post-launch ratings, but still separate a real release
     from asset-flip/mobile-port noise the way pure recency can't.
 
-    No `category = 0` filter — confirmed live against real IGDB data that
-    `category` is null for nearly every just-submitted entry (freshly
+    No `category = 0` filter — `category` is null for nearly every
+    just-submitted entry in real IGDB data (freshly
     listed titles haven't been classified yet), so requiring it here would
     filter out almost the entire pool this function exists to reach. Same
     precedent _fetch_master_batch already established for this exact
@@ -697,10 +697,10 @@ async def backfill_artwork_url(db: Session, game_ids: Optional[list[int]] = None
 
     Real cause behind this one: services.igdb_match.select_artwork_candidates
     used to reject any candidate below a fixed metadata-width floor —
-    confirmed live to be a real bug (IGDB's reported artworks.width/height
-    do not reliably match what the t_1080p CDN transform actually serves,
-    e.g. "Code Vein II: Mask of Idris" reports 1120x740 but serves a
-    genuinely sharp 1635x1080), since fixed to only filter on aspect ratio.
+    a real bug, not a fix (IGDB's reported artworks.width/height do not
+    reliably match what the t_1080p CDN transform actually serves, e.g.
+    "Code Vein II: Mask of Idris" reports 1120x740 but serves a genuinely
+    sharp 1635x1080), since fixed to only filter on aspect ratio.
     Every game this floor wrongly emptied stays igdb_artwork_url=None
     until either its next natural re-enrichment or this backfill runs —
     the fix alone doesn't retroactively repair rows it already touched.

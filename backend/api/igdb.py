@@ -242,8 +242,8 @@ def parse_igdb_data(igdb_data: dict) -> dict:
         # IGDB's portrait cover — its own field (igdb_cover_url), never
         # header_image. header_image is populated only by genuinely
         # landscape sources (Steam's own header banner, a platform tile as
-        # a gap-filler) — see _apply_igdb_match below. A confirmed-live
-        # regression happened when this data briefly lived in header_image:
+        # a gap-filler) — see _apply_igdb_match below. A regression
+        # happened when this data briefly lived in header_image:
         # every landscape consumer (DiscoverCard, GameDetailModal)
         # force-cropped it, while GameCard's portrait grid — which actually
         # needs a portrait image — was left with nothing once that got
@@ -379,10 +379,10 @@ async def enrich_game(
     earlier matching pass) — _apply_igdb_match() merges them via
     services.game_merge, and `game`'s own row is deleted. A caller that
     keeps using its original `game` reference instead of this return value
-    is operating on a row that may no longer exist. Confirmed live: a
-    Recheck-match request for a wrongly-matched game correctly found and
-    merged the right row, but the caller serialized its stale `game`
-    reference back to the client, silently making the fix invisible.
+    is operating on a row that may no longer exist — a Recheck-match
+    request for a wrongly-matched game can correctly find and merge the
+    right row, but a caller serializing its stale `game` reference back
+    to the client would silently make the fix invisible.
 
     A Steam app id is an exact lookup. Without one — an Xbox title, say — the
     only handle is the name, so candidates are scored and a weak best match is

@@ -86,9 +86,9 @@ def test_an_edition_suffix_still_matches():
 
 def test_a_remaster_prefers_its_own_dedicated_igdb_entry_over_the_base_game():
     """
-    IGDB sometimes catalogs a remaster as its own distinct entry rather than
-    folding it into the base game's — confirmed live: "Mystic Pillars:
-    Remastered" (igdb id 291150) is separate from base "Mystic Pillars" (id
+    IGDB sometimes catalogs a remaster as its own distinct entry rather
+    than folding it into the base game's: "Mystic Pillars: Remastered"
+    (igdb id 291150) is separate from base "Mystic Pillars" (id
     127589), linked only via parent_game. Stripping "remastered" as noise
     (as the other edition words below still are) made both the query and
     the exact-named remaster candidate collapse to the identical normalised
@@ -202,8 +202,9 @@ def test_the_suffix_strip_also_applies_to_normalise():
 
 
 def test_stripping_the_suffix_turns_a_fuzzy_match_into_an_exact_one():
-    """0.9 before this fix — comfortably over MIN_CONFIDENCE, but a guessed
-    match rather than a confident one."""
+    """Without stripping the suffix, similarity scores 0.9 — comfortably
+    over MIN_CONFIDENCE, but a guessed match rather than a confident
+    one."""
     assert similarity("It Takes Two  PS4™ & PS5™", "It Takes Two") == EXACT
 
 
@@ -245,8 +246,8 @@ def test_bare_windows_is_stripped_as_platform_noise():
 
 def test_standalone_suffix_is_stripped_as_store_listing_noise():
     """
-    Confirmed live: "Assassin's Creed Freedom Cry - Standalone" (the DLC sold
-    on its own) returned zero IGDB search candidates with the word present,
+    "Assassin's Creed Freedom Cry - Standalone" (the DLC sold on its own)
+    returns zero IGDB search candidates with the word present,
     one without it — same zero-results failure mode as the other noise
     phrases above, not a fuzzy-matching problem.
     """
@@ -299,8 +300,8 @@ class TestCoverImageUrl:
 
 class TestSelectArtworkCandidates:
     def test_picks_the_highest_resolution_landscape_entry_first(self):
-        """Replaces the old "first entry wins" rule — confirmed live as a
-        real bug: a low-resolution first-landscape pick renders blurry once
+        """Replaces the old "first entry wins" rule: a low-resolution
+        first-landscape pick renders blurry once
         stretched to fill a card. Resolution is a real quality proxy;
         position in the array is not."""
         from services.igdb_match import select_artwork_candidates
@@ -327,8 +328,8 @@ class TestSelectArtworkCandidates:
         assert select_artwork_candidates([{}]) == []
 
     def test_excludes_a_portrait_entry_even_when_listed_first(self):
-        """Confirmed live: "Assassin's Creed Odyssey"'s own first artwork
-        entry is an 835x1080 portrait key-art poster, which a fixed-
+        """"Assassin's Creed Odyssey"'s own first artwork entry is an
+        835x1080 portrait key-art poster, which a fixed-
         landscape thumbnail slot then crops into an unrecognizable close-up
         — IGDB's own featured-first ordering is a curation choice, not a
         shape guarantee."""
@@ -364,17 +365,17 @@ class TestSelectArtworkCandidates:
         assert select_artwork_candidates(artworks) == []
 
     def test_does_not_reject_a_landscape_entry_with_a_low_reported_metadata_width(self):
-        """Regression test for a real, confirmed-live bug: an earlier
-        version of this function rejected any candidate below a fixed
-        metadata-width floor, on the theory that a low-resolution pick
-        renders blurry once stretched to fill a card. That floor checked
-        IGDB's *reported* artworks.width, which does not reliably match
-        what the t_1080p CDN transform actually serves — "Code Vein II:
-        Mask of Idris" reports 1120x740 but serves a genuinely sharp
-        1635x1080 (confirmed live via a direct fetch-and-pixel-check), and
-        the floor discarded it entirely, leaving the game with no artwork
-        at all. Only the landscape check (width > height, which IS
-        reliably preserved between metadata and served size) still gates."""
+        """An earlier version of this function rejected any candidate
+        below a fixed metadata-width floor, on the theory that a
+        low-resolution pick renders blurry once stretched to fill a card.
+        That floor checked IGDB's *reported* artworks.width, which does
+        not reliably match what the t_1080p CDN transform actually
+        serves — "Code Vein II: Mask of Idris" reports 1120x740 but
+        serves a genuinely sharp 1635x1080 (confirmed via a direct
+        fetch-and-pixel-check), and the floor discarded it entirely,
+        leaving the game with no artwork at all. Only the landscape check
+        (width > height, which IS reliably preserved between metadata and
+        served size) still gates."""
         from services.igdb_match import select_artwork_candidates
 
         artworks = [{"url": "//images.igdb.com/igdb/image/upload/t_thumb/lowmeta.jpg", "width": 1120, "height": 740}]

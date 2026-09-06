@@ -85,9 +85,9 @@ class TestParseCatalogGame:
         assert "header_image" not in out
 
     def test_parses_igdb_status(self):
-        """Confirmed live: relying on first_release_date alone let a
-        wrong/early IGDB date mislabel an unreleased game as "Released N
-        days ago" — this is the cross-check field."""
+        """Relying on first_release_date alone can let a wrong/early IGDB
+        date mislabel an unreleased game as "Released N days ago" — this
+        is the cross-check field."""
         assert _parse_catalog_game({"id": 1, "name": "A", "status": 7})["igdb_status"] == 7
 
     def test_igdb_status_is_none_when_absent(self):
@@ -102,8 +102,8 @@ class TestParseCatalogGame:
         """header_image must never be sourced from IGDB's cover art — it's
         portrait box art, not a landscape banner, and every consumer of
         header_image renders it with a blind landscape object-cover crop.
-        Confirmed live: this was landing real portrait covers in landscape
-        hero slots across Library and Discover alike."""
+        Without this, a portrait cover lands in real landscape hero slots
+        across Library and Discover alike."""
         igdb = {"id": 300, "name": "With Cover", "cover": {"url": "//images.igdb.com/igdb/image/upload/t_thumb/abc.jpg"}}
         out = _parse_catalog_game(igdb)
         assert "header_image" not in out
@@ -249,8 +249,8 @@ class TestUpsertCatalogGame:
         assert game.igdb_dlc_ids == [333]
 
     def test_update_existing_never_clobbers_a_real_header_image(self, db):
-        """Regression test for a real, confirmed-live bug: a weekly catalog
-        re-ingest used to unconditionally overwrite header_image with
+        """A weekly catalog re-ingest used to unconditionally overwrite
+        header_image with
         parsed["header_image"] on every refresh — silently replacing a real
         Steam banner with IGDB's portrait cover on the very next ingest.
         Since _parse_catalog_game no longer produces a header_image key at
@@ -376,8 +376,8 @@ class TestBackfillVersionParent:
 
 @pytest.mark.asyncio
 class TestBackfillCoverUrl:
-    """Fixes a real, confirmed-live regression: GameCard's portrait grid
-    (Library/Catalog) needs igdb_cover_url for any non-Steam game, but the
+    """GameCard's portrait grid (Library/Catalog) needs igdb_cover_url for
+    any non-Steam game, but the
     column didn't exist until 0063 — no amount of past enrichment
     populated it, so every already-matched row needs this targeted
     re-fetch, not just future ones."""
@@ -437,8 +437,8 @@ class TestBackfillCoverUrl:
 
 @pytest.mark.asyncio
 class TestBackfillArtworkUrl:
-    """Fixes a real, confirmed-live regression: select_artwork_candidates
-    used to reject any candidate below a fixed metadata-width floor —
+    """select_artwork_candidates used to reject any candidate below a
+    fixed metadata-width floor —
     IGDB's reported artworks.width does not reliably match what the
     t_1080p CDN transform actually serves ("Code Vein II: Mask of Idris"
     reports 1120x740 but serves a genuinely sharp 1635x1080), so the floor

@@ -2,28 +2,26 @@
 Detects a corrupted or badly-composed IGDB image asset before it's ever
 shown to a user.
 
-Two distinct failure modes, confirmed live against real catalog rows —
-neither is a broken link (HTTP status, content-type, and dimensions are
-all fine on both):
+Two distinct failure modes against real catalog rows — neither is a
+broken link (HTTP status, content-type, and dimensions are all fine on
+both):
 
-1. Outright corruption — "Chaos Warrior"'s own igdb_artwork_url is a
-   genuine, valid-JPEG, 200-OK image that is nonetheless entirely solid
-   black. A real screenshot/cover/artwork's grayscale pixel standard
-   deviation is typically 30-90+ even for a predominantly dark image
-   (confirmed live: a legitimately mostly-black game cover still measured
-   ~78) — a near-uniform corrupted asset measures at or extremely close
-   to 0 (confirmed: exactly 0.0).
-2. Real content, badly composed — "Hitherto: School of Swordcery and
-   Shieldjuration"'s artwork crams its actual illustration into the left
-   ~20% of a 1920x620 frame, leaving ~80% blank notebook-paper
-   background. The image AS A WHOLE has real pixel variance (a genuine
-   illustration exists), so check #1 alone doesn't catch it — splitting
-   the frame into a grid and checking what fraction of cells are
-   themselves near-uniform does. Confirmed live: Hitherto's own artwork
-   measured 67% flat cells; a real, well-composed dark/atmospheric image
-   ("Penguin Fury", genuine fire and smoke covering much of the frame)
-   measured only 38% — comfortable margin on both sides of the threshold
-   below.
+1. Outright corruption — a genuine, valid-JPEG, 200-OK image that is
+   nonetheless entirely solid black. A real screenshot/cover/artwork's
+   grayscale pixel standard deviation is typically 30-90+ even for a
+   predominantly dark image (a legitimately mostly-black game cover can
+   still measure ~78) — a near-uniform corrupted asset measures at or
+   extremely close to 0 (0.0 in the observed worst case).
+2. Real content, badly composed — an illustration crammed into a small
+   fraction of a landscape frame (e.g. the left ~20% of a 1920x620
+   frame), leaving the rest blank background. The image AS A WHOLE has
+   real pixel variance (a genuine illustration exists), so check #1
+   alone doesn't catch it — splitting the frame into a grid and checking
+   what fraction of cells are themselves near-uniform does. A badly-
+   composed real case can measure 67% flat cells; a well-composed dark/
+   atmospheric image with genuine detail spread across the frame can
+   measure only 38% — a comfortable margin on both sides of the
+   threshold below.
 """
 import io
 import logging
@@ -38,12 +36,12 @@ logger = logging.getLogger(__name__)
 BLANK_IMAGE_STDDEV_THRESHOLD = 3.0
 
 #: A fixed (8, 3) grid was originally tuned for one assumed shape, IGDB's
-#: 1920x620 landscape crop. Confirmed live this was wrong: real
-#: igdb_artwork_url assets vary widely (1635x1080, 1920x1080, and 1920x620
-#: all seen on real catalog rows) — IGDB's t_1080p transform preserves the
-#: source's own aspect ratio, it doesn't normalize to one shape. A grid
-#: sized for 3.1:1 sliced into badly distorted tiles on a 1.5:1 or 1.78:1
-#: image. These targets reproduce the original (8, 3) grid exactly for a
+#: 1920x620 landscape crop — real igdb_artwork_url assets vary widely
+#: (1635x1080, 1920x1080, and 1920x620 all seen on real catalog rows),
+#: since IGDB's t_1080p transform preserves the source's own aspect
+#: ratio rather than normalizing to one shape. A grid sized for 3.1:1
+#: slices badly distorted tiles on a 1.5:1 or 1.78:1 image. These
+#: targets reproduce the original (8, 3) grid exactly for a
 #: 1920x620 image (1920/240=8, 620/207≈3) while scaling sensibly for any
 #: other real aspect ratio — see _dead_space_grid_for below.
 DEAD_SPACE_TARGET_TILE_WIDTH = 240
@@ -94,7 +92,7 @@ async def is_likely_unusable_artwork(url: str, *, timeout: float = IMAGE_VALIDAT
     Fetch and pixel-analyze an image URL. True when the image is either
     clearly near-uniform in color (corrupted) or mostly dead space (real
     content, badly composed for a landscape thumbnail) — see the module
-    docstring for both confirmed-live cases.
+    docstring for both cases.
 
     Fails safe: any fetch/decode error returns False — never treat "we
     couldn't check" as "it's unusable," which would silently null out a

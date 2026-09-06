@@ -1,15 +1,15 @@
 """
 Tests for services.image_validation.is_likely_unusable_artwork.
 
-Two distinct failure modes, both confirmed live against real catalog rows:
+Two distinct failure modes against real catalog rows:
 1. Corrupted — IGDB's own artworks field can hold a genuine, valid-JPEG,
-   200-OK image ("Chaos Warrior") that is nonetheless entirely solid
-   black. No existing signal (HTTP status, content-type, width/height)
-   catches this, only a pixel-level check does.
+   200-OK image that is nonetheless entirely solid black. No existing
+   signal (HTTP status, content-type, width/height) catches this, only a
+   pixel-level check does.
 2. Badly composed — real content crammed into a small corner of an
-   otherwise-blank 1920x620 frame ("Hitherto: School of Swordcery and
-   Shieldjuration"). The image as a whole has real variance, so the
-   corruption check alone misses it; a per-tile check catches it.
+   otherwise-blank 1920x620 frame. The image as a whole has real
+   variance, so the corruption check alone misses it; a per-tile check
+   catches it.
 """
 import io
 
@@ -57,8 +57,8 @@ def _checkerboard(img: Image.Image, box: tuple[int, int, int, int]) -> None:
 
 
 def _dead_space_image(width: int = WIDTH, height: int = HEIGHT) -> bytes:
-    """Mirrors the confirmed-live Hitherto case: real content (a
-    checkerboard, standing in for a real illustration) confined to a
+    """Real content (a checkerboard, standing in for a real illustration)
+    confined to a
     small corner of the frame, the rest a flat, near-uniform background —
     well past the dead-space ratio threshold regardless of the image's own
     aspect ratio (only the leftmost tile column is real content)."""
@@ -70,8 +70,8 @@ def _dead_space_image(width: int = WIDTH, height: int = HEIGHT) -> bytes:
 
 
 def _atmospheric_image() -> bytes:
-    """Mirrors the confirmed-live Penguin Fury case: a real, well-composed
-    image where roughly half the frame is legitimately textured (a subject
+    """A real, well-composed image where roughly half the frame is
+    legitimately textured (a subject
     and background detail) and half is a flatter background — 12 of 24
     grid cells flat (50%), under the threshold."""
     img = Image.new("RGB", (WIDTH, HEIGHT), color=(20, 10, 10))
@@ -80,12 +80,12 @@ def _atmospheric_image() -> bytes:
 
 
 class TestDeadSpaceGridFor:
-    """Regression coverage for a real, confirmed-live flaw: the grid used
-    to be a fixed (8, 3), tuned for one assumed shape (1920x620). Real
-    igdb_artwork_url assets vary widely — 1635x1080 and 1920x1080 were both
-    confirmed live this session, in addition to the original 1920x620."""
+    """The grid used to be a fixed (8, 3), tuned for one assumed shape
+    (1920x620). Real igdb_artwork_url assets vary widely — 1635x1080 and
+    1920x1080 are both real observed shapes, in addition to the original
+    1920x620."""
 
-    def test_reproduces_the_original_grid_for_1920x620(self):
+    def test_1920x620_grid_is_8_by_3(self):
         assert _dead_space_grid_for(1920, 620) == (8, 3)
 
     def test_scales_sensibly_for_a_1635x1080_image(self):
@@ -123,9 +123,8 @@ class TestIsLikelyUnusableArtwork:
             assert await is_likely_unusable_artwork(URL) is True
 
     async def test_flags_dead_space_on_a_non_1920x620_aspect_ratio(self):
-        """The actual regression this grid-derivation fix targets: a real
-        1635x1080 artwork (confirmed live this session) sliced by the OLD
-        fixed (8, 3) grid — tuned for a 3.1:1 image — would badly distort
+        """A real 1635x1080 artwork sliced by the OLD fixed (8, 3) grid —
+        tuned for a 3.1:1 image — would badly distort
         each tile on a 1.5:1 image. Confirms detection still works
         correctly once the grid is derived from the image's own shape."""
         with respx.mock:
