@@ -80,9 +80,9 @@ from models import RankerEvalRun
 
 
 class TestRankerIsDiscriminating:
-    """Confirmed live: the saturated ranker's real predict_proba spread
-    was ±0.003 for every candidate — this is the gate that catches that
-    specific failure mode instead of trusting any model file on disk."""
+    """The saturated ranker's real predict_proba spread measured ±0.003
+    for every candidate — this is the gate that catches that failure
+    mode instead of trusting any model file on disk."""
 
     def test_saturated_predictions_are_not_discriminating(self):
         predictions = [0.961, 0.958, 0.963, 0.960, 0.959, 0.962]
@@ -310,9 +310,9 @@ class TestBuildUserProfileDict:
         """UserGame.achievement_score is a 0-100 percentage (see
         library_rollup.recompute and compute_auto_status's own `== 100.0`
         check) — calculate_implicit_score's achievement_progress is
-        documented as 0-1. Confirmed live: passing the raw 0-100 value
-        meant any game above 0.8% completion got the full "nearly
-        completed" +2.0 bonus, every time."""
+        documented as 0-1. Passing the raw 0-100 value would make the
+        "nearly completed" +2.0 bonus fire for almost every game, since
+        0.8 on a 0-100 scale is almost never NOT exceeded."""
         user = make_user(db)
         game = make_game(db, steam_appid=1)
         ug = make_user_game(db, user, game, playtime_minutes=60)
@@ -331,8 +331,8 @@ class TestBuildUserProfileDict:
         History display — lets it trace a top genre/theme back to the
         real games behind it instead of showing a bare number. Purely
         additive: the tuples were already built for the taste-embedding
-        text above, just discarded before this change instead of
-        returned."""
+        text above and are only newly returned here, not newly
+        computed."""
         user = make_user(db)
         game = make_game(db, steam_appid=1, name="Hollow Knight", genres=["Metroidvania"])
         make_user_game(db, user, game, playtime_minutes=600)
@@ -348,12 +348,12 @@ class TestBuildUserProfileDict:
         assert returned_game.genres == ["Metroidvania"]
 
     def test_feedback_signals_are_included_in_the_inference_profile(self, db: Session):
-        """Confirmed live: feedback_genre_prefs/liked_developers/
-        disliked_developers were computed only inside retrain_models and
-        never inside build_user_profile_dict — the profile builder every
-        real recommendation request uses — so a like/dislike's four
-        learned-ranker features were structurally always 0.0 at scoring
-        time regardless of what the model had learned."""
+        """feedback_genre_prefs/liked_developers/disliked_developers must
+        be computed inside build_user_profile_dict too, not only inside
+        retrain_models — the profile builder every real recommendation
+        request uses. Without this, a like/dislike's four learned-ranker
+        features are structurally always 0.0 at scoring time regardless
+        of what the model learned."""
         from models import RecommendationFeedback
 
         user = make_user(db)
@@ -369,8 +369,8 @@ class TestBuildUserProfileDict:
         assert "Bombservice" in profile["liked_developers"]
 
     def test_taste_description_is_included_in_the_embedded_text(self, db: Session):
-        """Confirmed live: taste_description is written by the settings UI
-        and read back by nothing else in the entire backend — not the
+        """taste_description is written by the settings UI and, before
+        this, read back by nothing else in the backend — not the
         recommender, not the explanation prompt. This is the first thing
         that actually reads it."""
         from models import UserProfile
@@ -590,13 +590,10 @@ class TestMostSimilarSeedGamesBlended:
         assert result[0][0] == nier.id
 
     def test_prefers_a_richer_theme_overlap_when_blended_scores_are_close(self, db: Session):
-        """Confirmed live, recommending Grim Dawn (Action/Fantasy/Horror/
-        Open world): Terraria (adds Sci-fi/Survival/Sandbox, still shares
-        4 of Grim Dawn's own themes) and Stardew Valley (shares only
-        Fantasy, adds Business/Sandbox/Romance) blended to 0.663 vs 0.66 —
-        a meaningless margin — even though Terraria is clearly the far
-        closer real match. Real genre/theme data here, close TF-IDF/
-        semantic scores mocked to reproduce the near-tie."""
+        """Real genre/theme data (Grim Dawn vs Terraria/Stardew Valley),
+        close TF-IDF/semantic scores mocked to reproduce a near-tie
+        (0.663 vs 0.66) — theme overlap should still surface Terraria as
+        the far closer real match despite the near-tie blended score."""
         import numpy as np
 
         candidate = make_game(
@@ -670,12 +667,11 @@ class TestMostSimilarSeedGamesBlended:
         assert mock_tfidf.call_args[1]["top_n"] == 6
 
     def test_never_cites_the_candidates_own_base_game_as_a_similar_game(self, db: Session):
-        """Confirmed live: an explanation for 'Ghost of Yotei: Complete
-        Edition' cited the player's own owned 'Ghost of Yōtei' as 'games you
-        enjoy such as...' — the same underlying release, just a different
-        Game row/igdb_id with no version_parent link. That's a self-
-        reference, not a real comparison, and must never be returned even
-        when it's the strongest (or only) TF-IDF match."""
+        """An explanation must never cite the player's own owned game as a
+        'similar' comparison when it's actually the same underlying
+        release under a different Game row/igdb_id with no version_parent
+        link — that's a self-reference, not a real comparison, even when
+        it's the strongest (or only) TF-IDF match."""
         owned_base_game = make_game(db, steam_appid=1, name="Ghost of Yōtei")
         candidate = make_game(db, steam_appid=None, name="Ghost of Yotei: Complete Edition")
 
@@ -712,11 +708,10 @@ class TestMostSimilarSeedGamesBlended:
 
 
 class TestThemeJaccard:
-    """Confirmed live across three separate real recommendations: this
-    ratio cleanly separates a genuinely similar game from one that only
-    shares a couple of the catalog's most generic themes, in cases where
-    the blended TF-IDF/semantic score alone did not (see _theme_jaccard's
-    own docstring for the exact numbers)."""
+    """This ratio cleanly separates a genuinely similar game from one
+    that only shares a couple of the catalog's most generic themes, in
+    cases where the blended TF-IDF/semantic score alone does not — see
+    _theme_jaccard's own docstring for the numeric bands."""
 
     def test_identical_themes_score_1(self, db: Session):
         a = make_game(db, steam_appid=1, themes=["Action", "Fantasy"])
@@ -737,7 +732,7 @@ class TestThemeJaccard:
         b.themes = []
         assert _theme_jaccard(a, b) == 0.0
 
-    def test_real_case_dragon_age_ii_ranks_monster_hunter_above_undertale(self, db: Session):
+    def test_ranks_the_full_theme_overlap_above_the_partial_one(self, db: Session):
         dragon_age = make_game(db, steam_appid=1, themes=["Action", "Fantasy"])
         monster_hunter = make_game(db, steam_appid=2, themes=["Action", "Fantasy"])
         undertale = make_game(db, steam_appid=3, themes=["Fantasy", "Horror", "Comedy", "Drama"])
@@ -821,10 +816,10 @@ class TestGetSeedGameIds:
         assert rated_game.id in seeds
 
     def test_highly_rated_unplayed_backlog_game_is_not_a_seed(self, db: Session):
-        """Confirmed live: a 0-playtime backlog game rated highly became a
-        seed with no playtime filter here, and get_candidate_game_ids
-        excludes every seed from candidates — rating a backlog game made
-        it permanently unrecommendable instead of just informing taste."""
+        """A 0-playtime backlog game rated highly must not become a seed:
+        get_candidate_game_ids excludes every seed from candidates, so
+        with no playtime filter here, rating a backlog game would make it
+        permanently unrecommendable instead of just informing taste."""
         user = make_user(db)
         rated_game = make_game(db, steam_appid=4)
         make_user_game(db, user, rated_game, playtime_minutes=0, personal_rating=HIGH_RATING_THRESHOLD)
@@ -890,13 +885,11 @@ class TestGetSeedGameIds:
         assert seeds == []
 
     def test_a_well_played_game_beyond_the_old_30_cap_is_still_a_seed(self, db: Session):
-        """Confirmed live: a player with 136 games above MIN_PLAYTIME_SEED
-        had ENDER LILIES (36.6h) and ENDER MAGNOLIA (32h) — near-perfect
-        genre/theme matches for a recommended Metroidvania — silently
-        excluded from the seed pool by nothing but playtime rank (they
-        landed at #38/#40), so a much weaker match won the "most similar"
-        comparison by default. 40 games here, all above the threshold —
-        every single one must be a seed, not just the top 30."""
+        """A low seed cap can silently exclude a strong genre/theme match
+        by playtime rank alone, well outside the top of the list, letting
+        a much weaker match win the "most similar" comparison by default.
+        40 games here, all above the threshold — every single one must be
+        a seed, not just the top 30."""
         user = make_user(db)
         games = []
         for i in range(40):
@@ -972,10 +965,9 @@ class TestGetCandidateGameIds:
         assert game.id not in candidates
 
     def test_disliked_game_is_never_a_candidate(self, db: Session):
-        """Confirmed live: the UI says "Disliked. We'll recommend less
-        like this," but dislike was filtered from NO candidate pool at
-        all — a disliked game could reappear in the very next batch
-        unchanged."""
+        """The UI says "Disliked. We'll recommend less like this" — a
+        disliked game must be filtered from every candidate pool, or it
+        can reappear in the very next batch unchanged."""
         from models import RecommendationFeedback
 
         user = make_user(db)
@@ -988,9 +980,10 @@ class TestGetCandidateGameIds:
         assert game.id not in candidates
 
     def test_dismissed_game_is_never_a_candidate(self, db: Session):
-        """Confirmed live: dismiss was filtered from discover/subscription
-        candidates but not the library backlog pool, so a dismissed game
-        could keep re-persisting into "My Library" recommendations."""
+        """Dismiss must be filtered from every candidate pool, including
+        the library backlog pool — not just discover/subscription — or a
+        dismissed game keeps re-persisting into "My Library"
+        recommendations."""
         from models import RecommendationFeedback
 
         user = make_user(db)
@@ -2143,14 +2136,14 @@ class TestRetrainModels:
         assert rpg_entries[0]["implicit_score"] > 0
 
     def test_a_dismissed_zero_playtime_game_produces_no_training_example(self, db: Session):
-        """Confirmed live: a dismissed (e.g. duplicate/wrong-edition), 0-
-        playtime game fell through to the playtime<60 branch and became a
-        negative training LABEL, contradicting extract_feedback_genre_
-        preferences' own documented rule that dismiss carries no taste
-        signal and must not be treated as a dislike. It must be skipped
-        entirely, the same as a 0-playtime game with no feedback at all —
-        so with 4 other real played games, exactly 4 examples must reach
-        the ranker, not 5."""
+        """A dismissed (e.g. duplicate/wrong-edition), 0-playtime game
+        must not fall through to the playtime<60 branch and become a
+        negative training LABEL — extract_feedback_genre_preferences'
+        own documented rule is that dismiss carries no taste signal and
+        must not be treated as a dislike. It must be skipped entirely,
+        the same as a 0-playtime game with no feedback at all — so with 4
+        other real played games, exactly 4 examples must reach the
+        ranker, not 5."""
         from models import RecommendationFeedback
 
         user = make_user(db)
@@ -2535,11 +2528,9 @@ class TestColdStartWeakNegatives:
     zero negative training examples — train_logistic_ranker refuses
     single-class data outright, so the ranker never trains and every
     recommendation silently falls back to raw content similarity forever.
-    Confirmed live: an 8-game backlog of only played/high-playtime games hit
-    exactly this. retrain_models should borrow the account's own
-    bottom-quartile-playtime played games as weak negatives in exactly that
-    situation, and stay out of the way the moment real negative signal
-    exists.
+    retrain_models should borrow the account's own bottom-quartile-
+    playtime played games as weak negatives in exactly that situation,
+    and stay out of the way the moment real negative signal exists.
     """
 
     def _played_games(self, db, user, count, base_appid, playtimes=None):
@@ -2630,10 +2621,9 @@ class TestColdStartWeakNegatives:
 
 
 class TestIsEditionOfAnOwnedGame:
-    """Confirmed live: 'Ghost of Tsushima' (owned, igdb_id 75235) and 'Ghost
-    of Tsushima: Director's Cut' (recommended in discover, igdb_id 153700)
-    have NO version_parent link in IGDB's own data — the id-based exclusion
-    has nothing to match on, so this name-based fallback exists to catch it."""
+    """IGDB does not always connect a base game and its own edition via
+    version_parent — the id-based exclusion has nothing to match on in
+    that case, so this name-based fallback exists to catch it."""
 
     def test_catches_a_colon_separated_edition(self):
         assert _is_edition_of_an_owned_game(
@@ -2656,9 +2646,8 @@ class TestIsEditionOfAnOwnedGame:
         ) is True
 
     def test_catches_a_bare_space_edition_marker_word(self):
-        """Confirmed live: 'Crimson Desert Enhanced' recommended in New
-        Releases despite an owned 'Crimson Desert' — no colon/dash/paren,
-        just a bare space before a known marketing word."""
+        """IGDB can append a marketing word with a bare space, no
+        colon/dash/paren separator, after a base title."""
         assert _is_edition_of_an_owned_game(
             "Crimson Desert Enhanced", {"crimson desert"}
         ) is True
@@ -2676,10 +2665,10 @@ class TestIsEditionOfAnOwnedGame:
         ) is False
 
     def test_catches_a_diacritic_mismatched_edition(self):
-        """Confirmed live: the owned 'Ghost of Yōtei' (macron ō) vs. the
-        unowned 'Ghost of Yotei: Complete Edition' (plain o) — a plain
-        .lower() prefix match misses this entirely since they're different
-        Unicode characters, even though it's the same game."""
+        """A diacritic mismatch between an owned game and an unowned
+        edition (macron ō vs. plain o) — a plain .lower() prefix match
+        misses this entirely since they're different Unicode characters,
+        even though it's the same game."""
         assert _is_edition_of_an_owned_game(
             "Ghost of Yotei: Complete Edition", {_normalize_for_name_match("Ghost of Yōtei")}
         ) is True
@@ -2712,9 +2701,9 @@ class TestOwnedGameNames:
         assert _owned_game_names(user, db) == {"ghost of tsushima"}
 
     def test_strips_diacritics(self, db: Session):
-        """Confirmed live: 'Ghost of Yōtei' (macron ō) is stored with the
-        accented spelling — normalized here so a plain-'o' edition listing
-        can still match it as the same game."""
+        """IGDB can store a game with the accented spelling — normalized
+        here so a plain-'o' edition listing can still match it as the
+        same game."""
         user = make_user(db)
         game = make_game(db, steam_appid=1, name="Ghost of Yōtei")
         make_user_game(db, user, game, playtime_minutes=100)
@@ -2751,8 +2740,7 @@ class TestIsSameUnderlyingGame:
         assert _is_same_underlying_game(edition, base) is True
 
     def test_true_for_an_edition_name_with_no_version_parent_link(self, db: Session):
-        """The exact confirmed-live case: no version_parent connects them at
-        all, only the name."""
+        """No version_parent connects them at all — only the name does."""
         owned = make_game(db, steam_appid=1, igdb_id=317627, name="Ghost of Yōtei")
         candidate = make_game(
             db, steam_appid=None, igdb_id=413275, name="Ghost of Yotei: Complete Edition",
@@ -2786,10 +2774,10 @@ class TestDedupeEditions:
         assert deduped == [(base.id, 0.9)]
 
     def test_dedupes_an_exact_name_duplicate_with_no_version_parent_link(self, db: Session):
-        """Confirmed live: 'Crimson Desert Enhanced' ingested twice under
-        two different igdb_ids (125633 and 414979) with no version_parent
-        connecting them — the canonical-id check alone has nothing to unify
-        them on, so a second pass on exact normalized name is needed."""
+        """IGDB can list the exact same release twice under two different
+        igdb_ids with no version_parent connecting them — the canonical-id
+        check alone has nothing to unify them on, so a second pass on
+        exact normalized name is needed."""
         first = make_game(db, steam_appid=None, igdb_id=125633, name="Crimson Desert Enhanced")
         second = make_game(db, steam_appid=None, igdb_id=414979, name="Crimson Desert Enhanced")
         scored = [(first.id, 0.9), (second.id, 0.85)]
@@ -2898,12 +2886,11 @@ class TestGetDiscoverCandidateGameIds:
         assert ragnarok.id in candidates
 
     def test_excludes_an_edition_igdb_leaves_unlinked_by_version_parent(self, db: Session):
-        """The exact confirmed-live bug: 'Ghost of Tsushima' (owned) and
-        'Ghost of Tsushima: Director's Cut' (recommended) have no
-        version_parent connecting them in IGDB's own data — the id-based
-        exclusion in get_discover_candidate_game_ids has nothing to match
-        on, so _owned_game_names/_is_edition_of_an_owned_game is what
-        actually has to catch this."""
+        """An owned game and its own edition can have no version_parent
+        connecting them in IGDB's own data — the id-based exclusion in
+        get_discover_candidate_game_ids has nothing to match on, so
+        _owned_game_names/_is_edition_of_an_owned_game is what actually
+        has to catch this."""
         owned = make_game(
             db, steam_appid=1, igdb_id=75235, name="Ghost of Tsushima",
             igdb_version_parent=None,
@@ -2918,12 +2905,11 @@ class TestGetDiscoverCandidateGameIds:
         assert directors_cut.id not in candidates
 
     def test_excludes_an_exact_name_duplicate_igdb_lists_under_a_different_id(self, db: Session):
-        """The exact confirmed-live bug: the real dev account owns "Crimson
-        Desert Enhanced", and IGDB separately lists a catalog-side duplicate
-        of the SAME title under a different igdb_id with no version_parent
-        connecting them — neither the id-based exclusion nor
-        _is_edition_of_an_owned_game (which deliberately skips an exact-name
-        match) catches this on its own."""
+        """An owned game and a catalog-side duplicate of the SAME title
+        under a different igdb_id, with no version_parent connecting
+        them — neither the id-based exclusion nor
+        _is_edition_of_an_owned_game (which deliberately skips an
+        exact-name match) catches this on its own."""
         owned = make_game(db, steam_appid=1, igdb_id=125633, name="Crimson Desert Enhanced")
         user = make_user(db)
         make_user_game(db, user, owned, playtime_minutes=120)
@@ -3114,11 +3100,10 @@ class TestGetNewReleasesCandidateGameIds:
         return datetime.now(timezone.utc) + timedelta(days=days)
 
     def test_a_future_dated_release_is_excluded_regardless_of_status(self, db: Session):
-        """Confirmed live: 'Ghost of Yotei: Complete Edition' had a
-        first_release_date within the lane's own display window but in the
-        future — belt-and-suspenders against a wrong/early IGDB date, or
-        any other route that might attach a future date, independent of
-        whether igdb_status is known."""
+        """A first_release_date can fall within the lane's own display
+        window but still be in the future — belt-and-suspenders against a
+        wrong/early IGDB date, or any other route that might attach a
+        future date, independent of whether igdb_status is known."""
         game = make_game(
             db, steam_appid=None, igdb_id=1, name="Not Actually Out Yet",
             first_release_date=self._in_the_future(), igdb_status=0,
@@ -3210,10 +3195,8 @@ class TestGetNewReleasesCandidateGameIds:
         assert game.id not in get_new_releases_candidate_game_ids(user, db)
 
     def test_a_bare_space_edition_of_an_owned_game_is_excluded(self, db: Session):
-        """The exact confirmed-live bug: 'Crimson Desert Enhanced'
-        recommended in New Releases despite an owned 'Crimson Desert' —
-        no colon/dash/paren separator, just a bare space before a known
-        edition marketing word."""
+        """IGDB can append an edition marketing word with a bare space,
+        no colon/dash/paren separator, after an owned base title."""
         owned = make_game(db, steam_appid=1, igdb_id=1, name="Crimson Desert")
         user = make_user(db)
         make_user_game(db, user, owned, playtime_minutes=120)
@@ -3224,10 +3207,9 @@ class TestGetNewReleasesCandidateGameIds:
         assert edition.id not in get_new_releases_candidate_game_ids(user, db)
 
     def test_a_diacritic_mismatched_edition_of_an_owned_game_is_excluded(self, db: Session):
-        """The exact confirmed-live bug: the owned 'Ghost of Yōtei' (macron)
-        vs. the unowned 'Ghost of Yotei: Complete Edition' (plain o) — no
-        version_parent link, and the diacritic mismatch broke a plain
-        string-prefix match entirely."""
+        """A diacritic mismatch between an owned game and an unowned
+        edition, with no version_parent link — a plain string-prefix
+        match misses this entirely on the accent alone."""
         owned = make_game(db, steam_appid=1, igdb_id=1, name="Ghost of Yōtei")
         user = make_user(db)
         make_user_game(db, user, owned, playtime_minutes=120)
@@ -3238,13 +3220,12 @@ class TestGetNewReleasesCandidateGameIds:
         assert edition.id not in get_new_releases_candidate_game_ids(user, db)
 
     def test_an_exact_name_duplicate_of_an_owned_game_is_excluded(self, db: Session):
-        """The exact confirmed-live bug: the real dev account owns a game
-        named "Crimson Desert Enhanced", and IGDB separately lists a
-        catalog-side duplicate of the SAME title under a different igdb_id
-        (no version_parent connecting the two rows at all) — the id-based
-        canonical-id exclusion has nothing to unify them on, and
-        _is_edition_of_an_owned_game deliberately skips an exact-name match
-        on the (here, wrong) assumption that the id-based check owns it."""
+        """An owned game and a catalog-side duplicate of the SAME title
+        under a different igdb_id, with no version_parent connecting the
+        two rows at all — the id-based canonical-id exclusion has nothing
+        to unify them on, and _is_edition_of_an_owned_game deliberately
+        skips an exact-name match on the (here, wrong) assumption that
+        the id-based check owns it."""
         owned = make_game(db, steam_appid=1, igdb_id=125633, name="Crimson Desert Enhanced")
         user = make_user(db)
         make_user_game(db, user, owned, playtime_minutes=120)
