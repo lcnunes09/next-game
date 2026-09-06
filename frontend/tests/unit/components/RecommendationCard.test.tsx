@@ -633,8 +633,9 @@ describe("RecommendationCard layout contract", () => {
     render(<RecommendationCard rec={makeRecommendation({ name: longName })} />)
     const heading = screen.getByRole("heading", { name: longName })
     expect(heading).toHaveClass("truncate")
-    // The flex child wrapping the title must opt out of min-width:auto, or
-    // `truncate` never engages (confirmed live: 827px document at 390px).
+    // The flex child wrapping the title must opt out of min-width:auto,
+    // or `truncate` never engages and a long title can push the document
+    // past the viewport (measured at 390px).
     expect(heading.parentElement).toHaveClass("min-w-0")
   })
 })

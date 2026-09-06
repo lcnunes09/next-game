@@ -109,8 +109,8 @@ export default function CatalogPage() {
   // One-way flag: GameDetailModal (a code-split, ~1195-line chunk) is only
   // mounted once the user actually opens a game (a card click, or the "add
   // a game" flow's own openGameInLibraryModal), deferring the chunk fetch
-  // — but never unmounted again afterward, so a later close still gets the
-  // Dialog's own exit handling exactly as before this change.
+  // — but never unmounted again afterward, so a later close still gets
+  // Dialog's own exit handling normally.
   const [hasOpenedModal, setHasOpenedModal] = useState(false)
   const [loadTime, setLoadTime] = useState<number | null>(null)
   const [searchTime, setSearchTime] = useState<number | null>(null)

@@ -67,7 +67,7 @@ describe("HowItWorksTab", () => {
     expect(screen.getByText(/These aren't fixed point values/i)).toBeInTheDocument()
   })
 
-  it("lists the real 11 learned-ranker features, not the old wrong count of 7", async () => {
+  it("lists all 11 learned-ranker features", async () => {
     const user = userEvent.setup()
     render(<HowItWorksTab />)
 
