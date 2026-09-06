@@ -294,6 +294,7 @@ class PlayedGameEntry(BaseModel):
     steam_appid: Optional[int] = None  # Xbox/PSN games have no Steam appid at all
     playtime_minutes: int
     header_image: Optional[str] = None
+    igdb_cover_url: Optional[str] = None
 
 class LibraryStats(BaseModel):
     # Library

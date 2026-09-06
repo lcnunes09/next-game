@@ -137,6 +137,7 @@ export interface PlayedGameEntry {
   steam_appid: number | null  // null for Xbox/PSN games, which have no Steam appid at all
   playtime_minutes: number
   header_image: string | null
+  igdb_cover_url: string | null
 }
 
 export interface LibraryStats {

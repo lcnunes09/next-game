@@ -157,6 +157,7 @@ export function makeLibraryStats(overrides: Partial<LibraryStats> = {}): Library
         steam_appid: 570,
         playtime_minutes: 12000,
         header_image: "https://cdn.akamai.steamstatic.com/steam/apps/570/header.jpg",
+        igdb_cover_url: null,
       },
     ],
     top_played_this_year: [],

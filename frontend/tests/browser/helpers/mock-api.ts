@@ -130,7 +130,7 @@ const MOCK_STATS: LibraryStats = {
   games_no_achievement_system: 1,
   avg_achievement_completion: 75.0,
   avg_rarity_score: 0.5,
-  top_played: [{ game_id: 1, name: "Hollow Knight", steam_appid: 570, playtime_minutes: 360, header_image: null }],
+  top_played: [{ game_id: 1, name: "Hollow Knight", steam_appid: 570, playtime_minutes: 360, header_image: null, igdb_cover_url: null }],
   top_played_this_year: [],
   top_genres: [{ genre: "Platform", count: 2 }, { genre: "Adventure", count: 2 }],
 }

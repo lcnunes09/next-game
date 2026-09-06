@@ -12,7 +12,7 @@ import { ProgressRow } from "@/components/ui/progress-row"
 import { StatCard } from "@/components/StatCard"
 import { SectionHeader } from "@/components/ui/section-header"
 import { PageHeader } from "@/components/layout/PageHeader"
-import { cn, formatPlaytime } from "@/lib/utils"
+import { cn, formatPlaytime, steamLibraryCoverUrl } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
 import type { LibraryStats, PlayedGameEntry } from "@/types"
 import { getStats } from "@/lib/api"
@@ -36,20 +36,28 @@ function TopPlayedList({ entries }: { entries: PlayedGameEntry[] }) {
           )}
         >
           <span className="w-5 text-center text-xs font-orbitron text-text-muted">{i + 1}</span>
-          {entry.header_image ? (
-            <Image
-              src={entry.header_image}
-              alt={entry.name}
-              width={80}
-              height={38}
-              className="rounded object-cover shrink-0"
-              unoptimized
-            />
-          ) : (
-            <div className="w-20 h-10 rounded bg-bg-elevated shrink-0 flex items-center justify-center">
-              <Gamepad2 className="h-4 w-4 text-text-muted" />
-            </div>
-          )}
+          {(() => {
+            // Portrait only, matching every other cover in the app —
+            // header_image is a landscape banner and deliberately not a
+            // fallback source here, so a game with neither of these
+            // renders the same placeholder as one with no cover at all,
+            // never a horizontal image.
+            const coverSrc = steamLibraryCoverUrl(entry.steam_appid) || entry.igdb_cover_url
+            return coverSrc ? (
+              <Image
+                src={coverSrc}
+                alt={entry.name}
+                width={40}
+                height={53}
+                className="rounded object-cover shrink-0 aspect-3/4"
+                unoptimized
+              />
+            ) : (
+              <div className="w-10 aspect-3/4 rounded bg-bg-elevated shrink-0 flex items-center justify-center">
+                <Gamepad2 className="h-4 w-4 text-text-muted" />
+              </div>
+            )
+          })()}
           <span className="flex-1 text-sm text-text-primary truncate">{entry.name}</span>
           <span className="text-sm font-orbitron font-bold text-green-400 shrink-0">
             {formatPlaytime(entry.playtime_minutes)}
