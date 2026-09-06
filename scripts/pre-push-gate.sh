@@ -12,6 +12,9 @@ fi
 
 cd "$(git rev-parse --show-toplevel 2>/dev/null || echo .)"
 
+echo "── Comment/docstring style check ──"
+bash scripts/check-comments.sh
+
 echo "── Frontend lint ──"
 npm run lint
 

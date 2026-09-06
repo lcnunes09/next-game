@@ -42,6 +42,10 @@ jobs:
         run: npm ci
         working-directory: .
 
+      - name: Comment/docstring style check (backend + frontend)
+        run: bash scripts/check-comments.sh
+        working-directory: .
+
       - name: Lint and type-check
         run: npm run lint
 
