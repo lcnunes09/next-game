@@ -92,6 +92,19 @@ async def test_stats_returns_top_played_list(client: AsyncClient, db):
     assert len(top_played) <= 5
 
 
+async def test_stats_top_played_carries_the_portrait_cover_url(client: AsyncClient, db):
+    """The frontend list needs a real portrait source to render — a
+    landscape header_image alone isn't enough (see TopPlayedList)."""
+    user = make_user(db)
+    game = make_game(db, steam_appid=570, name="Portrait Game", igdb_cover_url="https://images.igdb.com/igdb/image/upload/t_cover_big/co1.jpg")
+    make_user_game(db, user, game, playtime_minutes=120)
+
+    response = await client.get(f"/api/stats")
+
+    top_played = response.json()["top_played"]
+    assert top_played[0]["igdb_cover_url"] == "https://images.igdb.com/igdb/image/upload/t_cover_big/co1.jpg"
+
+
 async def test_stats_includes_a_top_played_game_with_no_steam_appid(client: AsyncClient, db):
     """
     Xbox/PSN games have no Steam appid at all. PlayedGameEntry used to

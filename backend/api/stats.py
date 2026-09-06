@@ -173,6 +173,7 @@ def get_stats(user: User = Depends(current_user), db: Session = Depends(get_db))
             steam_appid=g.steam_appid,
             playtime_minutes=ug.playtime_minutes,
             header_image=g.header_image,
+            igdb_cover_url=g.igdb_cover_url,
         )
         for ug, g in top_rows
     ]
@@ -199,6 +200,7 @@ def get_stats(user: User = Depends(current_user), db: Session = Depends(get_db))
             steam_appid=g.steam_appid,
             playtime_minutes=ug.playtime_minutes,
             header_image=g.header_image,
+            igdb_cover_url=g.igdb_cover_url,
         )
         for ug, g in year_rows
     ]
