@@ -234,7 +234,7 @@ test("user can sign in with Steam", async ({ page }) => {
 1. **Test behaviour, not implementation** — verify what the user sees/experiences, not internal state
 2. **Arrange-Act-Assert** — set up data, perform action, verify result
 3. **One assertion per test** (when possible) — makes failures easier to diagnose
-4. **Use descriptive test names** — `it("shows error when API fails")` not `it("test 1")`
+4. **Name the behavior, not the incident** — `it("shows error when API fails")` not `it("test 1")` or `it("reproduces the live bug and confirms the fix")`
 5. **Mock external dependencies** — don't call real Steam/IGDB APIs in tests
 6. **Keep tests fast** — unit tests should run in milliseconds, full suite in seconds
 7. **Don't test framework code** — trust that React/FastAPI work, test your logic

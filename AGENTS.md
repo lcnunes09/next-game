@@ -385,6 +385,7 @@ Work through the list sequentially. Complete a task, commit it, get sign-off on 
 - **Quotes**: double quotes for JSX attributes and strings.
 - **Semicolons**: omitted (the codebase does not use them).
 - **Strict TypeScript**: `strict: true` — no `any`, no `@ts-ignore` without a comment explaining why.
+- **Comments**: same rule as the Python side below — state the invariant, not the incident.
 
 ### Naming
 
@@ -398,6 +399,7 @@ Work through the list sequentially. Complete a task, commit it, get sign-off on 
 | Constants | UPPER_SNAKE_CASE only for true module-level constants | `STATUS_CONFIG`, `PROXY_BASE` |
 | Files (components) | PascalCase | `GameCard.tsx` |
 | Files (utilities/routes) | camelCase or kebab-case | `api.ts`, `route.ts` |
+| Test names | name the behavior under test, not the incident or the game | `test_ranks_by_theme_overlap`, not `test_real_case_dragon_age_ii_ranks_monster_hunter_above_undertale` |
 
 ### Import order
 
@@ -474,7 +476,34 @@ try {
 - **Indentation**: 4 spaces.
 - **Type hints**: required on all function signatures — parameters and return types.
 - **Imports**: stdlib first, then third-party, then local.
-- **Docstrings**: top-level module docstring for non-trivial modules; function docstrings only when the purpose is not obvious from the name.
+### Comments and docstrings
+
+- Module docstring for non-trivial modules; function docstrings only
+  when the purpose is not obvious from the name.
+- A comment states the invariant the code upholds and, at most, the
+  one-clause failure mode it prevents. It does not tell the story of how
+  the bug was found: no "confirmed live", no dates, no quoted user
+  complaints, no game titles as evidence (game titles as fixture data are
+  fine), no bare Phase N / Round N as a point in time.
+- The story goes in the commit message, the PR description, or a spec.
+  Cite specs by path on one line: "see specs/enhanced-recommendations.md
+  Phase 8", never a bare phase number.
+- Keep any fact the reader cannot re-derive from the code: a measured
+  number, an external API quirk, a test-harness quirk.
+
+```python
+# ✅ GOOD — invariant + the one failure it prevents (backend/api/steam.py)
+# Steam's GetOwnedGames omits some titles the user owns (newer ones
+# especially); GetRecentlyPlayedGames is merged in to catch them.
+
+# ❌ BAD — incident narrative
+# Regression test for real, confirmed-live user reports of "cut/cropped"
+# images — the backend's own ingest filter only guarantees width > height.
+
+# ✅ GOOD — same kernel, distilled
+# Ingest only guarantees width > height; a wide card box needs a real
+# landscape ratio.
+```
 
 ### Naming
 
@@ -485,6 +514,7 @@ try {
 | Constants | `UPPER_SNAKE_CASE` | `MIN_PLAYTIME_SEED`, `FALLBACK_MODEL` |
 | Private helpers | leading underscore | `_refreshing`, `_resolve_model` |
 | Router files | one per feature domain | `api/library.py`, `api/recommendations.py` |
+| Test names | name the behavior under test, not the incident or the game | `test_excludes_store_boilerplate_tags`, not `test_reproduces_the_live_minishoot_bug_and_confirms_the_fix` |
 
 ### FastAPI router pattern
 
