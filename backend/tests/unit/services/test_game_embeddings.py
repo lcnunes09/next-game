@@ -26,10 +26,10 @@ from models import Game
 
 
 def test_embedding_version_fits_its_db_column():
-    """Confirmed live: a too-long EMBEDDING_VERSION broke every successful
-    re-embed with a StringDataRightTruncation error, only surfacing once
-    the one-time backfill actually tried to persist a row — models.py's
-    metadata_embedding_version is String(20)."""
+    """A too-long EMBEDDING_VERSION breaks every successful re-embed with
+    a StringDataRightTruncation error, only surfacing once a backfill
+    actually tries to persist a row — models.py's metadata_embedding_version
+    is String(20)."""
     assert len(EMBEDDING_VERSION) <= 20
 
 
@@ -57,11 +57,11 @@ class TestBuildGameMetadataText:
         assert "epic adventure" in text
 
     def test_filters_generic_store_categories_before_slicing(self):
-        # Confirmed live (Terraria, then Minishoot' Adventures): SteamSpy's
-        # vote-ranked tag list puts generic store categories ahead of real
-        # descriptors often enough that a raw slice loses the descriptors
-        # entirely — descriptor_tags (services/game_features.py) exists to
-        # strip these before any limit is applied.
+        # SteamSpy's vote-ranked tag list puts generic store categories
+        # ahead of real descriptors often enough that a raw slice loses
+        # the descriptors entirely — descriptor_tags
+        # (services/game_features.py) exists to strip these before any
+        # limit is applied.
         game = MagicMock(spec=Game)
         game.genres = []
         game.themes = []
@@ -82,7 +82,7 @@ class TestBuildGameMetadataText:
         assert "Steam Achievements" not in text
         assert "Full controller support" not in text
 
-    def test_reproduces_the_live_minishoot_bug_and_confirms_the_fix(self):
+    def test_excludes_store_boilerplate_tags(self):
         # The exact tag list stored for Minishoot' Adventures when "a cozy
         # game" recommended it — a twin-stick shooter — because none of
         # these real descriptors survived a raw [:10] slice.
@@ -246,11 +246,12 @@ class TestEnrichGameEmbedding:
             assert game.metadata_embedding is None
 
     def test_marks_metadata_embedded_at_even_on_failure(self, db: Session):
-        """Confirmed live: without this, a game with permanently
-        insufficient metadata matched games_needing_embeddings' filter
-        forever — the query kept re-selecting the exact same unresolvable
-        games every run (1.7M+ reprocessed, 151 genuinely new embeddings,
-        one real backfill attempt) instead of ever reaching new ones."""
+        """Without this, a game with permanently insufficient metadata
+        would match games_needing_embeddings' filter forever — the query
+        would keep re-selecting the exact same unresolvable games every
+        run (a real backfill attempt once reprocessed 1.7M+ rows for only
+        151 genuinely new embeddings) instead of ever reaching new
+        ones."""
         from tests.conftest import make_game
 
         game = make_game(db, steam_appid=570, name="Game")

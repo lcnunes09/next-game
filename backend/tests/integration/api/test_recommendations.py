@@ -208,8 +208,8 @@ class TestGetRecommendations:
 
     async def test_exposes_novelty_and_quality_prior_scores(self, client: AsyncClient, db):
         """These were computed per-candidate and folded into `score` but
-        never reached the persisted row or the API response at all
-        (Phase 1) — the display layer had no way to show what actually
+        never reached the persisted row or the API response at all —
+        the display layer had no way to show what actually
         contributed to the ranking."""
         user = make_user(db)
         game = make_game(db, steam_appid=570, name="Scored Game")
@@ -1050,7 +1050,8 @@ class TestContinuePlaying:
         response = await client.get(f"/api/recommendations/continue-playing")
         assert response.json()[0]["has_dlc"] is True
 
-    # ── Round 3: per-lane delivery logging + ranking fields ───────────────
+    # ── See specs/enhanced-recommendations.md Phase 7 Round 3: per-lane
+    # delivery logging + ranking fields ───────────────────────────────
 
     async def test_logs_delivered_rows_with_lane_context_and_returns_delivered_id(self, client: AsyncClient, db):
         from datetime import timedelta
@@ -2026,8 +2027,9 @@ class TestEmbeddingStats:
 @pytest.mark.asyncio
 class TestQualityStats:
     """GET /recommendations/quality-stats — the app's own recommendation
-    health (Phase 4). Every section must degrade to status="no_data" with
-    a real note instead of a misleading 0.0 on a fresh/sparse account."""
+    health (see specs/enhanced-recommendations.md Phase 4). Every section
+    must degrade to status="no_data" with a real note instead of a
+    misleading 0.0 on a fresh/sparse account."""
 
     async def test_reports_no_data_on_a_completely_fresh_account(self, client: AsyncClient, db):
         make_user(db)
@@ -2085,8 +2087,8 @@ class TestQualityStats:
 
     async def test_reports_no_data_when_batch_predates_comparison_tracking(self, client: AsyncClient, db):
         """A persisted batch exists, but none of its rows have a
-        comparison_strength (e.g. saved before Phase 4 PR 2) — must not
-        report a fake 0/0 rate."""
+        comparison_strength (e.g. saved before specs/enhanced-recommendations.md
+        Phase 4's PR 2) — must not report a fake 0/0 rate."""
         user = make_user(db)
         game = make_game(db, steam_appid=1, name="Old Rec")
         _make_recommendation(db, user, game)
@@ -2152,11 +2154,10 @@ async def test_get_recommendations_excludes_dismissed_games(client: AsyncClient,
 @pytest.mark.asyncio
 class TestFeedbackCoexistence:
     async def test_dismissing_a_liked_game_does_not_erase_the_like(self, client: AsyncClient, db):
-        """Confirmed live regression: like and dismiss share one row keyed
-        only on (user_id, game_id) before 0049 widened the unique
-        constraint to include feedback_type — dismissing a duplicate/
-        wrong-edition listing of an already-liked game silently overwrote
-        the like."""
+        """Before 0049 widened the unique constraint to include
+        feedback_type, like and dismiss shared one row keyed only on
+        (user_id, game_id) — dismissing a duplicate/wrong-edition listing
+        of an already-liked game would silently overwrite the like."""
         user = make_user(db)
         game = make_game(db, steam_appid=900, name="Liked Then Dismissed")
 

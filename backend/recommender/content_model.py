@@ -70,11 +70,11 @@ def save_content_model(vectorizer, tfidf_matrix, meta: dict):
     _loaded_content_model.clear()
 
 
-# One-entry cache keyed on the three files' (path, mtime_ns, size) — the
-# same trained model was being un-pickled once PER CALL. Confirmed live:
-# the Continue Playing lane calls similarity_scores_for_ids once per
+# One-entry cache keyed on the three files' (path, mtime_ns, size) —
+# without it, the same trained model gets un-pickled once PER CALL: the
+# Continue Playing lane calls similarity_scores_for_ids once per
 # candidate (a self-excluded seed set each time), so a 100-game pool
-# loaded the model 101 times — 3.2s of a 3.9s request. Keyed on the
+# loads the model 101 times — 3.2s of a 3.9s request. Keyed on the
 # current module-level paths (tests monkeypatch them per test) and on the
 # files' own identity, so a retrain/save or a swapped model dir is picked
 # up on the next call, never served stale.

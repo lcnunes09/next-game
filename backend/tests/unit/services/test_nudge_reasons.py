@@ -1,6 +1,7 @@
 """
 Unit tests for services/nudge_reasons.py — the deterministic "reasons to
-pick this back up" the Continue Playing nudge is built from (Round 3).
+pick this back up" the Continue Playing nudge is built from (see
+specs/enhanced-recommendations.md Phase 7 Round 3).
 """
 import pytest
 
@@ -92,8 +93,9 @@ class TestProgressReason:
 
 class TestTasteMatchReason:
     def test_favorite_beats_a_higher_blended_score(self):
-        """Confirmed live: Hades II (favorite, Jaccard 1.0) sat behind
-        Bastion (1h played) on blended score — the favorite is the reason."""
+        """Hades II (favorite, Jaccard 1.0) can sit behind Bastion (1h
+        played) on blended score — the favorite is the reason it should
+        still win."""
         bastion = ComparisonSeed(name="Bastion", shared_genres=("Adventure", "Indie", "Role-playing (RPG)"),
                                  shared_themes=("Action", "Fantasy"), blended_score=0.83)
         hades = ComparisonSeed(name="Hades II", shared_genres=("Adventure", "Indie", "Role-playing (RPG)"),
@@ -215,8 +217,8 @@ class TestLengthFitReason:
         assert "length_fit" not in _kinds(_build(hltb_main=80.0, user_avg_playtime_hours=25.0))
 
     def test_no_length_reason_once_most_of_the_story_length_is_already_played(self):
-        """Confirmed live: Hollow Knight, 89h played vs a ~27h main story,
-        got "about the length of games you usually finish"."""
+        """89h played vs a ~27h main story can get "about the length of
+        games you usually finish"."""
         assert "length_fit" not in _kinds(_build(hltb_main=27.0, user_avg_playtime_hours=25.0, playtime_minutes=89 * 60))
         assert "length_fit" not in _kinds(_build(hltb_main=27.0, user_avg_playtime_hours=25.0, playtime_minutes=21 * 60))
         assert "length_fit" in _kinds(_build(hltb_main=27.0, user_avg_playtime_hours=25.0, playtime_minutes=10 * 60))

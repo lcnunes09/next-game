@@ -6,10 +6,10 @@ Why this exists: the previous version of this feature (see git history —
 llm_router.py + ollama_client.py's old mood_search) handed the LLM a
 static, mood-blind top-30-by-rating slice of the user's backlog and, when
 that came up short, explicitly told it to invent a purchase suggestion
-with zero candidate list and zero grounding. Confirmed live: this
-recommended one of the user's own 90+-hour favorite games back to them as
-a fresh "cozy" discovery, and confidently answered a nonsense query with
-invented justifications.
+with zero candidate list and zero grounding — this could recommend one
+of the user's own 90+-hour favorite games back to them as a fresh "cozy"
+discovery, and confidently answer a nonsense query with invented
+justifications.
 
 This module retrieves two REAL candidate pools — the user's own unplayed
 backlog, and the catalog, filtered through the exact same exclusion rules

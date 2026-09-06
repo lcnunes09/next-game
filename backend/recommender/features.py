@@ -1,5 +1,5 @@
 """
-Feature engineering for learned ranker (Phase 2).
+Feature engineering for learned ranker (see specs/enhanced-recommendations.md Phase 2).
 Extracts user preferences and calculates game-level features for ranking.
 """
 import json
@@ -60,10 +60,10 @@ def calculate_implicit_score(
             return 0.0
         # Console playtime proxy: PSN/Xbox both report zero minutes for
         # some genuinely-played titles (PSN trophy-only imports, Xbox
-        # titles whose stats endpoint 404s) — confirmed live via both
-        # platforms' own sync code, which already treats trophy/
-        # achievement data as real engagement evidence, just never fed
-        # it into implicit scoring. Estimate hours actually spent as
+        # titles whose stats endpoint 404s) — both platforms' own sync
+        # code already treats trophy/achievement data as real engagement
+        # evidence, just never fed it into implicit scoring. Estimate
+        # hours actually spent as
         # achievement_progress × the game's own HLTB main-story length;
         # with no HLTB data, floor at ACHIEVEMENT_ENGAGEMENT_FLOOR_MINUTES
         # rather than treating a real, nonzero achievement_progress as

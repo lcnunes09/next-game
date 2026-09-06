@@ -261,9 +261,9 @@ def _merge_subscription_catalog(db: Session, loser: Game, winner: Game) -> None:
     `db.delete(loser)` below silently drops the loser's catalog membership
     instead of moving it, and a title that was correctly showing up under
     Game Pass disappears from it the moment it gets IGDB-matched and merged
-    into an existing row. Confirmed live: a title stuck unmatched (so never
-    reaching this merge path at all) started vanishing from Game Pass the
-    day a matching fix let it match and merge for the first time.
+    into an existing row: a title stuck unmatched (so never reaching this
+    merge path at all) would start vanishing from Game Pass the day a
+    matching fix lets it match and merge for the first time.
 
     Uniqueness is per (game_id, source) for global rows (user_id is null —
     Game Pass) and per (game_id, source, user_id) for account-scoped ones

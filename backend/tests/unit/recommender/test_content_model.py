@@ -355,8 +355,8 @@ class TestMostSimilarSeedGames:
 
 
 class TestLoadContentModelCache:
-    """One-entry cache keyed on the files' identity — confirmed live the
-    Continue Playing lane un-pickled the same model once per candidate."""
+    """One-entry cache keyed on the files' identity — without it, the
+    Continue Playing lane un-pickles the same model once per candidate."""
 
     def _point_at(self, monkeypatch, tmp_path):
         import recommender.content_model as cm

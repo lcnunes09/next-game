@@ -238,7 +238,7 @@ class TestNetDriverCounts:
 
 
 class TestComputeFeedbackStats:
-    def test_matches_the_original_feedback_stats_endpoint_shape(self, db):
+    def test_aggregates_genre_counts_for_likes_and_dislikes(self, db):
         user = make_user(db)
         liked_games = [make_game(db, steam_appid=i, name=f"Liked {i}", genres=["RPG"]) for i in range(1, 3)]
         disliked_games = [make_game(db, steam_appid=i, name=f"Disliked {i}", genres=["Sports"]) for i in range(3, 5)]
