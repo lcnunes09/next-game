@@ -30,10 +30,12 @@
   "lint-staged": {
     "frontend/**/*.{ts,tsx}": [
       "bash scripts/check-styles.sh",
+      "bash scripts/check-comments.sh",
       "bash -c 'cd frontend && npm run lint'",
       "bash -c 'cd frontend && npx vitest run --changed'"
     ],
     "backend/**/*.py": [
+      "bash scripts/check-comments.sh",
       "bash -c 'cd backend && PYTHONPATH=. ../.venv/bin/python -m pytest tests/ -x -q -n auto'"
     ]
   },
