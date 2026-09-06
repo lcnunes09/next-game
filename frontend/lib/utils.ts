@@ -57,22 +57,21 @@ export function steamLibraryCoverUrl(steamAppid: number | null | undefined): str
   // The _2x variant is a real 600x900px asset — 4x the pixels of the plain
   // 300x450px one, requested for every portrait GameCard (Library, Catalog)
   // at a rendered width of roughly 150-260px depending on column count.
-  // Confirmed live (Dota 2, appid 570): 600x900_2x.jpg is 126KB vs.
-  // 600x900.jpg's 46KB for the same cover — real, verified savings, not
-  // just a smaller number in the URL. Deliberately not the `unoptimized`
-  // next/image workaround (that's a separate, documented issue) — this is
-  // the source URL's own size.
+  // For appid 570 (Dota 2), 600x900_2x.jpg measures 126KB vs. 600x900.jpg's
+  // 46KB for the same cover — a real difference, not just a smaller
+  // number in the URL. Deliberately not the `unoptimized` next/image
+  // workaround (that's a separate, documented issue) — this is the
+  // source URL's own size.
   return steamAppid
     ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${steamAppid}/library_600x900.jpg`
     : null
 }
 
 /** Below this aspect ratio, igdb_artwork_url is treated as unusable for a
- * landscape hero slot — real, confirmed-live user reports of "cut/cropped"
- * images. The backend's own selection (services/igdb_match.py) already
- * filters to width > height at ingest time, but that alone still lets a
- * near-square or mildly-portrait pick through, which a wide box (CoverThumb
- * ~5:3, the detail modal ~2.8:1) then crops hard. This is a second,
+ * landscape hero slot — a near-square or mildly-portrait pick can still
+ * pass the backend's own width > height filter (services/igdb_match.py)
+ * at ingest time, which a wide box (CoverThumb ~5:3, the detail modal
+ * ~2.8:1) then crops hard, cutting off real content. This is a second,
  * render-time line of defense, not a replacement for the backend filter. */
 export const MIN_USABLE_ARTWORK_ASPECT_RATIO = 1.3
 
@@ -98,10 +97,10 @@ export function isUsableLandscapeArtwork(
  *
  * A real, curated box-art cover reads as the correct, complete image far
  * more often than IGDB's landscape "artwork" does, which is frequently a
- * secondary promotional banner rather than the game's actual key art
- * (confirmed live: a real user report showed a technically-correct crop
- * of a wide banner that nonetheless lost the title logo and full
- * character composition a portrait cover kept intact). Steam's own
+ * secondary promotional banner rather than the game's actual key art — a
+ * technically-correct crop of a wide banner can still lose the title
+ * logo and full character composition a portrait cover would have kept
+ * intact. Steam's own
  * portrait cover wins when available, then IGDB's; the landscape artwork
  * is only a last-resort fallback (still better than the placeholder),
  * gated by isUsableLandscapeArtwork — a known-bad aspect ratio skips it

@@ -21,11 +21,11 @@ import { toast } from "sonner"
  * Library's GameCard, and every other card's portrait slot post-refactor)
  * with a placeholder shown when there's no image, so the like/dislike
  * badge (rendered inside this same box, not the outer card) never has
- * nothing to sit on top of. A real, confirmed-live bug before this: the
- * badge was positioned relative to the *card*, and the image only
- * rendered conditionally on header_image existing — for any feedback row
- * whose game lacked one, the badge landed directly on the title text
- * instead ("🔵👍rizon Zero Dawn"). Also switches from raw header_image to
+ * nothing to sit on top of. Without this, positioning the badge relative
+ * to the *card* while the image only renders conditionally on
+ * header_image existing means any feedback row whose game lacks one
+ * gets the badge landing directly on the title text instead ("🔵👍rizon
+ * Zero Dawn"). Also switches from raw header_image to
  * the same portrait-cover-first priority chain every other card in the
  * app uses (Steam's cover → igdb_cover_url → a usable igdb_artwork_url →
  * header_image) — this was the one remaining card still reading

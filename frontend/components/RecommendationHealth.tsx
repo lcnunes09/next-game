@@ -5,8 +5,8 @@ import { StatCard } from "@/components/StatCard"
 import type { RecommendationQualityStats } from "@/types"
 
 /**
- * The app's own recommendation health (Phase 4 of the Recommender
- * Overhaul — "prove it with numbers"). Every field degrades to a dash +
+ * The app's own recommendation health (see specs/enhanced-recommendations.md
+ * Phase 4 — "prove it with numbers"). Every field degrades to a dash +
  * the backend's own note when a section reports no_data, rather than a
  * misleading 0%.
  */

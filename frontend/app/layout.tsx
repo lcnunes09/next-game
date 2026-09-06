@@ -36,7 +36,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           toast()/toast.error() calls throughout the app (Save/Hide failures,
           enrichment results, etc.) queue into sonner's internal store, but
           nothing ever rendered on screen without a Toaster mounted somewhere
-          in the tree — confirmed live: every one of them was a silent no-op.
+          in the tree — without it, every one of them is a silent no-op.
         */}
         <Toaster theme="dark" richColors />
       </body>

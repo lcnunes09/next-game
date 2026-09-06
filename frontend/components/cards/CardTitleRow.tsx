@@ -3,7 +3,7 @@
  * the right — the header every list card starts with. `min-w-0` on the
  * title column is load-bearing: a flex child defaults to `min-width: auto`,
  * so without it `truncate` on the heading never actually engages and a long
- * title pushes the card past the viewport (confirmed live at 390px).
+ * title can push the card past the viewport (measured at 390px).
  */
 export function CardTitleRow({
   name,
