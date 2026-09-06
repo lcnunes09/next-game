@@ -29,11 +29,11 @@ describe("CoverThumb", () => {
   })
 
   it("falls through to the next candidate live when one fails to load", () => {
-    // Regression test for a real, confirmed-live bug: Steam's deterministic
-    // portrait-cover URL genuinely 404s for an unreleased game (the asset
-    // isn't generated until closer to release) — with no live fallback,
-    // this rendered a permanently broken image instead of the perfectly
-    // good candidate sitting right behind it.
+    // Steam's deterministic portrait-cover URL genuinely 404s for an
+    // unreleased game (the asset isn't generated until closer to
+    // release) — without a live fallback, this would render a
+    // permanently broken image instead of the perfectly good candidate
+    // sitting right behind it.
     render(
       <CoverThumb
         srcs={["https://example.com/steam-404.jpg", "https://example.com/igdb-cover.jpg"]}

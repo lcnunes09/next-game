@@ -17,7 +17,7 @@ describe("Badge", () => {
     expect(el).not.toHaveClass("rounded-full")
   })
 
-  it("paused is warning-toned; yellow no longer exists", () => {
+  it("paused is warning-toned, not yellow or amber", () => {
     render(<Badge variant="paused">Paused</Badge>)
     const el = screen.getByText("Paused")
     expect(el.className).toMatch(/warning-500/)

@@ -179,9 +179,9 @@ describe("GameCard", () => {
   })
 
   it("falls back to Completionist time when Main Story is missing", () => {
-    // Regression test for a real report: a game with only one HLTB stat
-    // submitted (common for a niche or newly-listed title) showed nothing
-    // at all on the card, since the old gate only checked hltb_main.
+    // A game with only one HLTB stat submitted (common for a niche or
+    // newly-listed title) needs to show that stat — a gate that only
+    // checks hltb_main would show nothing at all.
     const ug = makeUserGame()
     ug.game.hltb_main = null
     ug.game.hltb_extra = null
@@ -192,9 +192,8 @@ describe("GameCard", () => {
   })
 
   it("falls back to Co-Op time for an MMO with no single-player HLTB fields", () => {
-    // Regression test for a real user report: "Project: Gorgon" (an MMO)
-    // has a real 56h under HLTB's "Co-Op" category, with every
-    // single-player field empty.
+    // A co-op/multiplayer game (an MMO, say) can have a real 56h under
+    // HLTB's "Co-Op" category, with every single-player field empty.
     const ug = makeUserGame()
     ug.game.hltb_main = null
     ug.game.hltb_extra = null
@@ -457,7 +456,7 @@ describe("GameCard", () => {
 })
 
 describe("GameCard - Catalog HLTB Enrichment Scenarios", () => {
-  it("handles game with hltb_enriched_at but no HLTB data (Dig Island scenario)", () => {
+  it("handles game with hltb_enriched_at but no HLTB data", () => {
     // This represents a game like "Dig Island" that was checked for HLTB data
     // but none was found (too obscure/new game). The game should:
     // 1. Render without errors

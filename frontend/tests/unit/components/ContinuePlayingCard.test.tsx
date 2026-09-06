@@ -194,7 +194,8 @@ describe("ContinuePlayingCard", () => {
     expect(screen.queryByText("Paused")).not.toBeInTheDocument()
   })
 
-  // ── Round 3: reason chips, "Barely started", viewport tracking ────────
+  // ── See specs/enhanced-recommendations.md Phase 7 Round 3: reason
+  // chips, "Barely started", viewport tracking ──────────────────────────
 
   it("renders the computed reason chips", () => {
     render(

@@ -132,8 +132,8 @@ export default function LibraryPage() {
   const [modalOpen, setModalOpen] = useState(false)
   // One-way flag: GameDetailModal (a code-split, ~1195-line chunk) is only
   // mounted once the user actually opens a card, deferring the chunk fetch
-  // — but never unmounted again afterward, so a later close still gets the
-  // Dialog's own exit handling exactly as before this change.
+  // — but never unmounted again afterward, so a later close still gets
+  // Dialog's own exit handling normally.
   const [hasOpenedModal, setHasOpenedModal] = useState(false)
   const [visibleStatuses, setVisibleStatuses] = useState<GameStatus[]>([])
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null)

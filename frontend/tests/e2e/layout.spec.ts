@@ -2,10 +2,7 @@
  * Layout contract E2E tests.
  *
  * Every authenticated route must render inside the viewport: no horizontal
- * scrolling on a phone. Confirmed live before this suite existed: at 390px
- * every page scrolled to 433px (the mobile nav row), /recommendations to
- * 827px (a card title that couldn't truncate) and /settings to 849px (an
- * eight-tab strip that neither wrapped nor scrolled).
+ * scrolling on a phone.
  *
  * Auth: the pre-seeded storageState from playwright.config.ts. API calls are
  * mocked; a last-resort proxy route (registered first, so the specific

@@ -193,8 +193,8 @@ describe("DiscoverCard", () => {
     it("prefers Steam's portrait cover over everything else when a steam_appid is present", () => {
       // The card's cover slot is portrait (matches Catalog/Library) —
       // Steam's own portrait cover is the most reliably curated box-art
-      // source, confirmed live to read as more "correct" than IGDB's
-      // landscape "artwork" (often a secondary banner, not real key art).
+      // source, reading as more "correct" than IGDB's landscape "artwork"
+      // (often a secondary banner, not real key art).
       const withArtwork = {
         ...mockItem,
         game: { ...mockItem.game!, igdb_cover_url: "https://images.igdb.com/igdb/image/upload/t_cover_big/cover.jpg", igdb_artwork_url: "https://images.igdb.com/igdb/image/upload/t_1080p/wide-art.jpg" },
@@ -237,9 +237,8 @@ describe("DiscoverCard", () => {
     })
 
     it("skips landscape artwork with a bad aspect ratio, still preferring header_image over it", () => {
-      // Regression test for real, confirmed-live user reports of "cut/
-      // cropped" images — a mismatched-aspect pick force-cropped hard by
-      // this card's box.
+      // Cut/cropped images: a mismatched-aspect pick would get
+      // force-cropped hard by this card's box.
       const artworkUrl = "https://images.igdb.com/igdb/image/upload/t_1080p/near-square.jpg"
       const headerImage = "https://cdn.example.com/header.jpg"
       const withBadArtwork = {

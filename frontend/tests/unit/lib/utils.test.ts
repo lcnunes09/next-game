@@ -52,8 +52,8 @@ describe("runBounded", () => {
 
 describe("steamLibraryCoverUrl", () => {
   it("builds the deterministic portrait cover URL from a Steam appid, at the smaller (non-_2x) size", () => {
-    // Confirmed live: library_600x900.jpg is a real 300x450px asset (46KB),
-    // vs. library_600x900_2x.jpg's real 600x900px (126KB) — 4x the pixels
+    // library_600x900.jpg is a real 300x450px asset (46KB), vs.
+    // library_600x900_2x.jpg's real 600x900px (126KB) — 4x the pixels
     // for a card rendered at ~150-260px wide.
     expect(steamLibraryCoverUrl(570)).toBe(
       "https://cdn.cloudflare.steamstatic.com/steam/apps/570/library_600x900.jpg"
@@ -76,9 +76,8 @@ describe("isUsableLandscapeArtwork", () => {
   })
 
   it("rejects a near-square aspect ratio just under the threshold", () => {
-    // Regression test for real, confirmed-live user reports of "cut/
-    // cropped" images — the backend's own ingest filter only guarantees
-    // width > height, not a usable landscape shape for a wide card box.
+    // Ingest only guarantees width > height; a wide card box needs a
+    // real landscape ratio.
     expect(isUsableLandscapeArtwork(1000, 900)).toBe(false)
   })
 

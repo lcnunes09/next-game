@@ -288,10 +288,10 @@ describe("FeedbackHistoryTab", () => {
       expect(screen.getByText("Game 1")).toBeInTheDocument()
     })
 
-    // A regression test for the exact bug this was built to fix: the badge
-    // used to be positioned relative to the card, landing directly on the
-    // title whenever no image rendered. It now lives inside the cover box,
-    // which always precedes the title in document order.
+    // The badge lives inside the cover box, which always precedes the
+    // title in document order — positioning it relative to the card
+    // instead would land it directly on the title whenever no image
+    // renders.
     const badge = screen.getByLabelText("Liked")
     const title = screen.getByText("Game 1")
     expect(badge.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -325,8 +325,8 @@ describe("FeedbackHistoryTab", () => {
   })
 
   it("does not claim a pattern below the feedback threshold — shows a running count instead", async () => {
-    // 2 likes: every genre would read "1 game" at exactly 50% — a sparse-data
-    // artifact, not a pattern. Confirmed live as the exact complaint.
+    // 2 likes: every genre would read "1 game" at exactly 50% — a
+    // sparse-data artifact, not a pattern.
     mockGetFeedbackStats.mockResolvedValue({
       liked_genres: [{ genre: "Shooter", count: 1 }, { genre: "RPG", count: 1 }],
       disliked_genres: [],
