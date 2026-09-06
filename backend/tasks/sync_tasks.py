@@ -461,6 +461,95 @@ def enrich_igdb_task(self, batch_size: int = IGDB_ENRICH_BATCH):
         db.close()
 
 
+#: How long a confidently-matched game's IGDB data is trusted before it's
+#: worth asking again — genres, ratings, and descriptions do occasionally
+#: get corrected or expanded upstream, but rarely enough that checking
+#: more often would just spend rate-limit budget re-confirming data that
+#: hasn't changed. Same "assume stale after 90 days" precedent as
+#: EVAL_GATE_PREVIOUS_MAX_AGE_DAYS (recommender/hybrid.py).
+IGDB_METADATA_STALENESS_DAYS = 90
+
+
+def refresh_stale_igdb_metadata(db, batch_size: int = IGDB_ENRICH_BATCH) -> dict:
+    """
+    Re-fetch IGDB data for games that were confidently matched a while ago.
+
+    enrich_pending_games only ever asks IGDB about a game once —
+    igdb_enriched_at gates it out of every future run the moment it's
+    set, even for a confident match. IGDB's own entries get edited and
+    expanded over time, and nothing else here ever asks again, so a
+    game's stored metadata can drift arbitrarily far out of date.
+    recheck_unmatched_task already covers "found nothing"; this is the
+    "found something, might be outdated by now" case it deliberately
+    leaves out — oldest-checked-first, owned games before catalog-only
+    ones.
+
+    Kept separate from the Celery task so it can be called and tested
+    directly, same as enrich_pending_games.
+    """
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import select
+
+    from models import Game, UserGame
+    from api.igdb import enrich_game
+    from services.rate_limiter import RateLimitTimeout
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=IGDB_METADATA_STALENESS_DAYS)
+    owned = select(UserGame.game_id).distinct().scalar_subquery()
+    games = (
+        db.query(Game)
+        .filter(
+            Game.igdb_enriched_at.isnot(None),
+            Game.igdb_enriched_at < cutoff,
+            # Not .notin_(["none", None]) — SQL's NOT IN treats a NULL in
+            # the list as "unknown" for every row, silently matching
+            # nothing at all. isnot(None) and != "none" separately avoid it.
+            Game.igdb_match_method.isnot(None),
+            Game.igdb_match_method != "none",
+        )
+        .order_by(Game.id.in_(owned).desc(), Game.igdb_enriched_at.asc())
+        .limit(batch_size)
+        .all()
+    )
+
+    refreshed = 0
+    failed = 0
+    processed = 0
+    for game in games:
+        name = game.name
+        try:
+            if run_async(enrich_game(game, db)):
+                refreshed += 1
+            processed += 1
+        except RateLimitTimeout:
+            # Budget exhausted, not just this game — see enrich_pending_games.
+            logger.info(
+                "IGDB metadata refresh stopping early — rate limit budget exhausted (%d/%d processed)",
+                processed, len(games),
+            )
+            break
+        except Exception:
+            db.rollback()
+            failed += 1
+            processed += 1
+            logger.exception("IGDB metadata refresh failed for %r", name)
+
+    return {"processed": processed, "refreshed": refreshed, "failed": failed}
+
+
+@celery_app.task(name="tasks.sync_tasks.refresh_stale_igdb_metadata_task", bind=True, max_retries=2)
+def refresh_stale_igdb_metadata_task(self, batch_size: int = IGDB_ENRICH_BATCH):
+    """Re-fetch IGDB data for games whose confident match is older than
+    IGDB_METADATA_STALENESS_DAYS."""
+    from database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        return refresh_stale_igdb_metadata(db, batch_size)
+    finally:
+        db.close()
+
+
 IMAGE_VALIDATION_BATCH = 200  # games per run
 IMAGE_VALIDATION_CONCURRENCY = 8  # concurrent image fetches within one run — a CDN, not a documented per-app rate limit like IGDB/Steam/HLTB, so this is local concurrency, not a services.rate_limiter bucket
 
