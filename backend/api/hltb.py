@@ -36,19 +36,19 @@ def _hltb_search_term(name: str) -> str:
     Reuses services.igdb_match.search_term() — the storefront noise it
     strips (trademark symbols, edition/bundle suffixes, bracketed asides,
     Unicode dashes/quotes) breaks HLTB's search the exact same all-or-
-    nothing way it breaks IGDB's. Confirmed live: "Dragon Age™ Inquisition"
-    (trademark symbol) and "DRAGON QUEST XI S: Echoes of an Elusive Age –
-    Definitive Edition" (en dash) both found 0 results verbatim, and a
-    confident match once cleaned.
+    nothing way it breaks IGDB's: "Dragon Age™ Inquisition" (trademark
+    symbol) and "DRAGON QUEST XI S: Echoes of an Elusive Age – Definitive
+    Edition" (en dash) both find 0 results verbatim, and a confident match
+    once cleaned.
 
     One further trim search_term() itself deliberately does NOT do: a noise
     phrase stripped from mid-name can leave a dangling separator behind
     ("Assassin's Creed IV Black Flag - Gold Edition" -> "... Black Flag -"),
     which IGDB's search tolerates fine (two of search_term()'s own tests
-    assert the dash survives) but HLTB's does not — confirmed live, that
-    trailing "-" won a wrong match ("... Black Flag - Aveline DLC", a 0.73h
-    DLC listing) over the correct base game, while trimming it off matched
-    the base game instead (23.4h, 0.98 similarity). A wrong match is worse
+    assert the dash survives) but HLTB's does not: that trailing "-" wins a
+    wrong match ("... Black Flag - Aveline DLC", a 0.73h DLC listing) over
+    the correct base game, while trimming it off matches the base game
+    instead (23.4h, 0.98 similarity). A wrong match is worse
     than no match: it silently attaches another game's completion times.
     """
     text = igdb_match.search_term(name)
@@ -82,10 +82,10 @@ _TRAILING_SEGMENT_RE = re.compile(r"^(.*\S)\s*[:\-]\s*[^:\-]+$")
 def _without_trailing_subtitle(name: str) -> Optional[str]:
     """
     Drop only the right-most colon/dash-introduced segment — "Slay the
-    Princess - The Pristine Cut" -> "Slay the Princess". Confirmed live:
-    the full name finds 0 results on HLTB, while "Slay the Princess" alone
-    finds the real listing at 1.0 similarity — HLTB tracks this re-release
-    under the base game's own entry, not a separate one.
+    Princess - The Pristine Cut" -> "Slay the Princess": the full name
+    finds 0 results on HLTB, while "Slay the Princess" alone finds the
+    real listing at 1.0 similarity — HLTB tracks this re-release under
+    the base game's own entry, not a separate one.
 
     Right-most segment only, never the first separator: a name can have a
     real subtitle *and* an edition tag ("Dragon Quest XI S: Echoes of an
@@ -102,8 +102,8 @@ def _without_trailing_subtitle(name: str) -> Optional[str]:
 
 def _fold(name: str) -> str:
     """Lowercase, accents stripped — "ŌKAMI" and "Okami" compare equal.
-    Confirmed live: HLTB lists the game as "ŌKAMI" (macron over the O);
-    "Okami HD" scores only 0.435 similarity against it, low enough that
+    HLTB lists the game as "ŌKAMI" (macron over the O); "Okami HD" scores
+    only 0.435 similarity against it, low enough that
     only the boundary-prefix fallback below can save the match, and a
     plain .lower() alone doesn't get there — "okami hd" does not start
     with "ōkami" as long as the two O's are different codepoints."""
@@ -137,30 +137,29 @@ async def fetch_hltb_times(
     a dict of hour fields (each possibly None) when there IS a confident
     title match: the game is listed on HLTB, though HLTB itself may not yet
     have any completion times submitted for it — a real, distinct state,
-    not the same as "not found" (confirmed live: "MUDANG: Two Hearts"
-    matches HLTB's own listing at 0.72 similarity, but every duration field
-    is 0). Collapsing that into "not found" told the user Recheck found
-    nothing, when HLTB actually does have the game.
+    not the same as "not found" ("MUDANG: Two Hearts" matches HLTB's own
+    listing at 0.72 similarity, but every duration field is 0). Collapsing
+    that into "not found" tells the user Recheck found nothing, when HLTB
+    actually does have the game.
 
     Deliberately does not catch exceptions from the search itself (a network
     timeout, a scraper break when HLTB changes their page format — the exact
     failure mode that made howlongtobeatpy 1.0.22 return nothing for every
     game, see requirements.txt). Those mean the search never actually
     happened, a different fact from "HLTB has nothing for this game" — the
-    caller must not record them the same way. Confirmed live: "007 First
-    Light" was stamped as checked with no data from one failed run, then
-    returned real hours (16h main) on the very next attempt with nothing
-    else changed — the swallowed failure had been permanently recorded as a
-    confirmed absence, with nothing left to ever retry it.
+    caller must not record them the same way: "007 First Light" was once
+    stamped as checked with no data from a failed run, then returned real
+    hours (16h main) on the very next attempt with nothing else changed —
+    a swallowed failure recorded as a permanent absence leaves nothing
+    left to ever retry it.
 
     ALL_CAPS_FALLBACK: a Steam name shouted in full caps ("SCUM", "CARRION",
     "CHRONO TRIGGER") finds 0 results verbatim, the same zero-or-nothing
-    failure noise/symbols cause — confirmed live for all three, each with a
-    1.0-similarity match once retried in Title Case. Retried, not sent
-    title-cased up front, because a genuine acronym title ("XCOM 2") is
-    also all-caps and already matches verbatim; title-casing it first would
-    have *weakened* that match (0.5 vs. 1.0, confirmed live) rather than
-    fixed anything.
+    failure noise/symbols cause — each matches at 1.0 similarity once
+    retried in Title Case. Retried, not sent title-cased up front, because
+    a genuine acronym title ("XCOM 2") is also all-caps and already
+    matches verbatim; title-casing it first would *weaken* that match
+    (0.5 vs. 1.0) rather than fix anything.
 
     TRAILING_SUBTITLE_FALLBACK: "Slay the Princess - The Pristine Cut"
     finds 0 results verbatim, while "Slay the Princess" alone finds the
@@ -204,9 +203,8 @@ def _times_from_entry(entry) -> dict:
     hltb_coop: a co-op/multiplayer game (HLTB's game_type "multi") has no
     main_story/main_extra/completionist at all — those are single-player
     categories — its real time sits under coop_time/mp_time instead.
-    Confirmed live: "Project: Gorgon" (an MMO) has all three single-player
-    fields at 0.0, but a real 56.13h under "Co-Op" — a user pointed at HLTB's
-    own page to report this after the game showed no data. coop_time is
+    "Project: Gorgon" (an MMO) has all three single-player fields at 0.0,
+    but a real 56.13h under "Co-Op". coop_time is
     preferred when both are present; this app tracks completion for a
     personal library, not competitive-vs-cooperative distinctions."""
     return {
@@ -271,8 +269,8 @@ async def apply_manual_hltb_match(
     A human found the real HLTB page themselves — the fallback for a game
     the automatic search/scoring can't place safely, most often a genuine
     alternate title HLTB uses that shares no real text with the storefront
-    name. Confirmed live: "Sword and Fairy 7" is listed on HLTB as "Sword
-    and Fairy: Together Forever" — a search for "Sword and Fairy 7" does
+    name. "Sword and Fairy 7" is listed on HLTB as "Sword and Fairy:
+    Together Forever" — a search for "Sword and Fairy 7" does
     surface it, but only at 0.667 similarity, below the confidence bar a
     numbered sequel needs to accept safely ("Sword and Fairy 6"/"4"/"2" are
     all separate, real games in the same series a looser bar would risk
