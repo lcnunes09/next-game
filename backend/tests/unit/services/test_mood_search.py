@@ -19,8 +19,11 @@ from services.mood_search import (
     _MAX_TOTAL_PICKS,
     _load_ranked_pool,
     _matches_calm_mood,
+    _matches_intense_mood,
     _rank_by_query_similarity,
     _requests_a_calm_mood,
+    _requests_an_intense_mood,
+    _requests_catalog_only,
     _to_candidate_dicts,
     build_mood_search_results,
 )
@@ -116,6 +119,30 @@ class TestCalmMoodFilter:
         calm_game = make_game(db, steam_appid=2, name="Calm Game", themes=["Fantasy"])
         assert _matches_calm_mood(horror_game) is False
         assert _matches_calm_mood(calm_game) is True
+
+
+class TestIntenseMoodFilter:
+    def test_recognizes_intense_mood_words(self):
+        assert _requests_an_intense_mood("something scary for horror night")
+        assert _requests_an_intense_mood("a spooky and creepy game")
+        assert not _requests_an_intense_mood("something cozy and relaxing")
+        assert not _requests_an_intense_mood("asdkjaslkdjaslkdj")
+
+    def test_a_game_needs_a_real_horror_signal_to_pass(self, db):
+        horror_themed = make_game(db, steam_appid=1, name="Horror Themed", themes=["Horror"])
+        horror_tagged = make_game(db, steam_appid=2, name="Horror Tagged", themes=["Drama"], steam_tags=["Psychological Horror"])
+        unrelated = make_game(db, steam_appid=3, name="Unrelated", themes=["Drama", "Historical"], steam_tags=["Story Rich"])
+        assert _matches_intense_mood(horror_themed) is True
+        assert _matches_intense_mood(horror_tagged) is True
+        assert _matches_intense_mood(unrelated) is False
+
+
+class TestCatalogOnlyFilter:
+    def test_recognizes_an_explicit_exclusion_phrase(self):
+        assert _requests_catalog_only("a souls game outside of my backlog")
+        assert _requests_catalog_only("something new, I don't already own it")
+        assert not _requests_catalog_only("a cozy game for a friday night")
+        assert not _requests_catalog_only("something intense and scary")
 
 
 @pytest.fixture
@@ -217,6 +244,45 @@ class TestBuildMoodSearchResults:
         names = {c["name"] for c in backlog_arg}
         assert "Horror Game" not in names
         assert "Calm Game" in names
+
+    def test_a_non_horror_game_never_reaches_the_llm_for_an_intense_query(self, db, fake_embed_text):
+        """The exact cross-contamination reported live: a game with
+        neither a Horror theme nor a horror-adjacent tag (so it correctly
+        passes the calm filter for a cozy query) has no business being
+        offered for a horror/scary request either — a requirement, not
+        just an exclusion, is needed on this side."""
+        user = make_user(db)
+        horror_game = make_game(db, steam_appid=1, name="Horror Game", themes=["Horror"])
+        make_user_game(db, user, horror_game, playtime_minutes=0)
+        neutral_game = make_game(db, steam_appid=2, name="Neutral Game", themes=["Drama", "Historical"])
+        make_user_game(db, user, neutral_game, playtime_minutes=0)
+
+        with patch("services.mood_search.candidate_embedding_for", return_value=vec(1.0, 0.0)):
+            with patch("services.mood_search.generate_mood_picks", return_value=[]) as mock_llm:
+                build_mood_search_results(user, db, "a scary horror game for a friday night")
+
+        backlog_arg = mock_llm.call_args[0][1]
+        names = {c["name"] for c in backlog_arg}
+        assert "Neutral Game" not in names
+        assert "Horror Game" in names
+
+    def test_an_explicit_exclusion_request_empties_the_backlog_pool(self, db, fake_embed_text):
+        """An explicit exclusion phrase must be honored deterministically —
+        not left to a soft LLM preference it can override (the LLM is also
+        told, in ollama_client.py's prompt, that owning a game is only a
+        tie-breaker, never a reason to pick a worse fit)."""
+        user = make_user(db)
+        backlog_game = make_game(db, steam_appid=1, name="Backlog Game")
+        make_user_game(db, user, backlog_game, playtime_minutes=0)
+        catalog_game = make_game(db, steam_appid=2, name="Catalog Game")
+
+        with patch("services.mood_search.candidate_embedding_for", return_value=vec(1.0, 0.0)):
+            with patch("services.mood_search.generate_mood_picks", return_value=[]) as mock_llm:
+                build_mood_search_results(user, db, "a souls game outside of my backlog")
+
+        backlog_arg, catalog_arg = mock_llm.call_args[0][1], mock_llm.call_args[0][2]
+        assert backlog_arg == []
+        assert {c["name"] for c in catalog_arg} == {"Catalog Game"}
 
     def test_a_validated_pick_maps_back_to_a_real_hydrated_game(self, db, fake_embed_text):
         user = make_user(db)

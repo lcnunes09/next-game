@@ -61,6 +61,35 @@ _CALM_MOOD_WORDS = frozenset({
 })
 _CALM_INCOMPATIBLE_THEMES = frozenset({"horror"})
 
+#: The reverse direction of the same mismatch: unlike "cozy" (no matching
+#: IGDB theme exists to require), "Horror" is a real IGDB theme, so an
+#: explicit request for something scary/intense can require it directly
+#: rather than only excluding its opposite — the same "The Forgotten
+#: City" game that correctly passed the calm filter (it carries no Horror
+#: theme) has no business being picked for a horror request either, and a
+#: requirement catches that where an exclusion-only rule can't.
+_INTENSE_MOOD_WORDS = frozenset({
+    "horror", "scary", "spooky", "terrifying", "frightening", "creepy",
+    "unsettling", "disturbing",
+})
+_INTENSE_REQUIRED_THEMES = frozenset({"horror", "thriller"})
+_INTENSE_REQUIRED_TAGS = frozenset({"psychological horror", "survival horror"})
+
+#: Phrases signaling the player explicitly wants something they don't
+#: already own — matched as substrings since this is phrase-shaped intent,
+#: not single mood words. The LLM is separately told to prefer a backlog
+#: pick only on genuinely comparable fit (see mood_search()'s prompt in
+#: ollama_client.py), but a soft preference like that is not a reliable
+#: way to honor an explicit exclusion request — this is the deterministic
+#: guard. Confirmed phrasings, not exhaustive.
+_CATALOG_ONLY_PHRASES = (
+    "outside of my backlog", "outside my backlog", "not in my backlog",
+    "not already in my backlog", "outside of my library", "outside my library",
+    "not in my library", "not already in my library", "don't already own",
+    "dont already own", "don't own", "dont own", "haven't played",
+    "havent played", "not owned", "i don't have", "i dont have",
+)
+
 
 def _requests_a_calm_mood(query: str) -> bool:
     words = set(re.findall(r"[a-z']+", query.lower()))
@@ -70,6 +99,22 @@ def _requests_a_calm_mood(query: str) -> bool:
 def _matches_calm_mood(game: Game) -> bool:
     themes = {t.lower() for t in (game.themes or [])}
     return not (themes & _CALM_INCOMPATIBLE_THEMES)
+
+
+def _requests_an_intense_mood(query: str) -> bool:
+    words = set(re.findall(r"[a-z']+", query.lower()))
+    return bool(words & _INTENSE_MOOD_WORDS)
+
+
+def _matches_intense_mood(game: Game) -> bool:
+    themes = {t.lower() for t in (game.themes or [])}
+    tags = {t.lower() for t in (game.steam_tags or [])}
+    return bool(themes & _INTENSE_REQUIRED_THEMES) or bool(tags & _INTENSE_REQUIRED_TAGS)
+
+
+def _requests_catalog_only(query: str) -> bool:
+    q = query.lower()
+    return any(phrase in q for phrase in _CATALOG_ONLY_PHRASES)
 
 
 def _load_ranked_pool(db: Session, game_ids: set[int]) -> list[Game]:
@@ -136,12 +181,15 @@ def build_mood_search_results(user: User, db: Session, query: str) -> MoodSearch
     backlog_ids = get_mood_search_backlog_candidate_ids(user, db)
     catalog_ids = get_discover_candidate_game_ids(user, db)
 
-    backlog_pool = _load_ranked_pool(db, backlog_ids)
+    backlog_pool = [] if _requests_catalog_only(query) else _load_ranked_pool(db, backlog_ids)
     catalog_pool = _load_ranked_pool(db, catalog_ids)
 
     if _requests_a_calm_mood(query):
         backlog_pool = [g for g in backlog_pool if _matches_calm_mood(g)]
         catalog_pool = [g for g in catalog_pool if _matches_calm_mood(g)]
+    if _requests_an_intense_mood(query):
+        backlog_pool = [g for g in backlog_pool if _matches_intense_mood(g)]
+        catalog_pool = [g for g in catalog_pool if _matches_intense_mood(g)]
 
     embedding_cache: dict = {}
     ranked_backlog = _rank_by_query_similarity(backlog_pool, query_embedding, embedding_cache, _TOP_K_PER_POOL)

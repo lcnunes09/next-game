@@ -1107,20 +1107,26 @@ Mood request: "{query}"
 Instructions:
 1. Pick 3-5 of the games listed above that genuinely fit the mood, based on
    their actual themes/tags, not just how their name or genre sounds.
-   Prefer a backlog (B) tag over a catalog (C) tag when they fit comparably
-   well — the player already owns it.
-2. If a game's own themes or tags contradict the mood (e.g. Horror,
+2. A backlog (B) game and a catalog (C) game that fit EQUALLY well: prefer
+   the backlog one, since the player already owns it. But if a catalog game
+   is a clearly better or more specific match for what was actually asked —
+   for example, the request names a specific genre or style and a catalog
+   game is a direct, well-known example of it while the best backlog game
+   is only a loose, generic fit — pick the catalog game instead. Owning a
+   game is a tie-breaker, never a reason to pick a worse fit.
+3. If a game's own themes or tags contradict the mood (e.g. Horror,
    Psychological, or Difficult tags for a request for something cozy,
    relaxing, or easygoing), do not pick it — even if nothing else in the
    list is a great match either.
-3. Picking fewer than 3, or none at all, is correct when fewer genuinely
-   fit. Never force a bad match just to fill the list.
-4. Never invent a tag, a game name, or a fact not given above. Only use the
+4. Picking fewer than 3, or none at all, is correct when fewer genuinely
+   fit. Never force a bad match just to fill the list, and never invent a
+   reason a game fits when its actual genres/themes/tags don't support it.
+5. Never invent a tag, a game name, or a fact not given above. Only use the
    exact tags listed.
-5. Answer with exactly one line per pick, nothing else: TAG | one-sentence
+6. Answer with exactly one line per pick, nothing else: TAG | one-sentence
    reason it fits the mood, grounded in its actual genres/themes/tags.
    Example: B1 | Its Relaxing and Farming Sim tags make for an easy, low-stress session.
-6. No headers, no numbering, no markdown — just the tag lines."""
+7. No headers, no numbering, no markdown — just the tag lines."""
 
     try:
         client = _get_client()
