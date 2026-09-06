@@ -12,22 +12,28 @@
 # deliberately a different marker from `styles-allow`, so a grep for either
 # tells you which gate it silenced.
 #
-# Not wired into lint-staged/pre-push/CI yet — see AGENTS.md for the
-# sequencing (it ships unwired first, wired last, once the whole tree is
-# already clean).
+# Covers backend/frontend source and tests, plus the other tracked places
+# this drift has actually shown up: scripts/*.py (one level of
+# subdirectory, matching the spike-folder layout), docker-compose*.yml,
+# and backend/requirements*.txt. Deliberately NOT specs/*.md, docs/*.md,
+# or backend/alembic/versions/* — those are this rule's own designated
+# home for narrative (see AGENTS.md), not a gap.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
 if [ $# -gt 0 ]; then
   candidates=("$@")
 else
-  mapfile -t candidates < <(git ls-files -- 'backend/*.py' 'frontend/*.ts' 'frontend/*.tsx')
+  mapfile -t candidates < <(git ls-files -- \
+    'backend/*.py' 'frontend/*.ts' 'frontend/*.tsx' \
+    'scripts/*.py' 'scripts/*/*.py' \
+    'docker-compose*.yml' 'backend/requirements*.txt')
 fi
 
 files=()
 for f in "${candidates[@]}"; do
   case "$f" in
-    *.py|*.ts|*.tsx) ;;
+    *.py|*.ts|*.tsx|*.yml|*.txt) ;;
     *) continue ;;
   esac
   # Migration docstrings are immutable history — the incident narrative IS

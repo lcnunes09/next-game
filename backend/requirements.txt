@@ -25,10 +25,9 @@ pillow>=11.0.0
 # HowLongToBeat scraper. Pinned at >=1.0.23, not just >=1.0.0: HLTB changed
 # their frontend build (script bundle filenames no longer contain "_app-",
 # which every version through 1.0.22 depends on to locate the search API),
-# and 1.0.23 is the first release that adapts to it. Confirmed live: 1.0.22
-# returned zero search results for every game, not just obscure ones —
-# "Portal 2" and "Elden Ring" included — silently, since the library
-# returns None on failure rather than raising.
+# and 1.0.23 is the first release that adapts to it. 1.0.22 returns zero
+# search results for every game, not just obscure ones, and does so
+# silently — the library returns None on failure rather than raising.
 howlongtobeatpy>=1.0.23
 
 # ML / Recommendations

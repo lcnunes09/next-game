@@ -490,6 +490,14 @@ try {
   Phase 8", never a bare phase number.
 - Keep any fact the reader cannot re-derive from the code: a measured
   number, an external API quirk, a test-harness quirk.
+- This rule applies to any tracked file, not just `backend/`/`frontend/`
+  source — a Dockerfile, `docker-compose.yml`, a `requirements.txt` pin
+  comment, or a `scripts/` helper narrates the incident just as easily as
+  application code does. The two designated homes for that narrative are
+  a spec (`specs/*.md`) and a migration docstring
+  (`backend/alembic/versions/*`) — nowhere else. `scripts/check-comments.sh`
+  enforces this across backend/frontend source and tests, `scripts/*.py`,
+  `docker-compose*.yml`, and `backend/requirements*.txt`.
 
 ```python
 # ✅ GOOD — invariant + the one failure it prevents (backend/api/steam.py)

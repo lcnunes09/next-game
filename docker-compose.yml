@@ -24,7 +24,7 @@ x-backend-env: &backend-env
   # file's co_filename — a container-compiled .pyc (root-owned, /app/...)
   # silently gets reused by a later HOST pytest run (breaking pytest-bdd's
   # feature-file path resolution with a bogus /app/... FileNotFoundError),
-  # and vice versa. Confirmed live, both directions, this session.
+  # and vice versa.
   PYTHONDONTWRITEBYTECODE: "1"
 
 x-backend-depends: &backend-depends
@@ -213,7 +213,7 @@ services:
     volumes:
       - ./backend:/app
     # Just the scheduler — no task execution happens in this process — so
-    # this is the lightest limit in the stack (confirmed live: ~50MB at rest).
+    # this is the lightest limit in the stack (~50MB at rest).
     deploy:
       resources:
         limits:

@@ -1,8 +1,8 @@
 """
 Xbox Game Pass catalog spike.
 
-Confirmed live on 2026-08-24: both endpoints are public and need no auth at
-all, unlike the Xbox library sync (xbox-webapi + XSTS handshake). The catalog
+Both endpoints are public and need no auth at all, unlike the Xbox library
+sync (xbox-webapi + XSTS handshake). The catalog
 id list comes from a Reddit post from years ago that's still accurate:
 https://www.reddit.com/r/XboxGamePass/comments/jt214y/
 
