@@ -1354,6 +1354,19 @@ def sync_gamepass_catalog_task(self):
         db.close()
 
 
+@celery_app.task(name="tasks.sync_tasks.warm_ollama_task")
+def warm_ollama_task():
+    """Keep the local Ollama model loaded so a real chat/mood-search request
+    never pays a cold-load cost. Scheduled more often than OLLAMA_KEEP_ALIVE
+    (docker-compose.yml) so the model never has a chance to idle out, and so
+    a container restart (recreate, host sleep/wake) gets reloaded on its own
+    within one interval instead of waiting for a user to hit it first. No
+    retry — a missed warmup just means the next scheduled run tries again."""
+    from llm.ollama_client import warm_model
+
+    return {"status": "warmed" if warm_model() else "failed"}
+
+
 @celery_app.task(name="tasks.sync_tasks.refresh_recommendations_task", bind=True, max_retries=3)
 def refresh_recommendations_task(self, steam_id: str):
     """Generate and save fresh recommendations for a user."""
