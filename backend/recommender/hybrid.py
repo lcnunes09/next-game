@@ -1221,30 +1221,19 @@ def blend_semantic_similarity(content_score: float, semantic_sim: Optional[float
 def _theme_jaccard(a: Game, b: Game) -> float:
     """
     Fraction of the two games' COMBINED themes that are actually shared
-    (intersection / union) — three real cases show this cleanly separates
-    a genuinely similar game from one that only shares a couple of the
-    most generic genre words:
+    (intersection / union). Genres aren't used here on purpose: the
+    catalog's genre vocabulary is small enough (RPG, Adventure, Indie,
+    Action, ...) that most broadly-similar games share most of it, so it
+    barely discriminates — themes (Horror, Historical, Romance, Business,
+    Sandbox, ...) are the signal that actually distinguishes "shallow tag
+    overlap" from "genuinely similar game."
 
-    - Grim Dawn (Action/Fantasy/Horror/Open world) vs Terraria (adds Sci-fi/
-      Survival/Sandbox): Jaccard 0.57, vs Stardew Valley (only Fantasy in
-      common, plus Business/Sandbox/Romance of its own): Jaccard 0.14 —
-      Terraria is clearly the better match, but the blended TF-IDF/semantic
-      score alone had them at 0.663 vs 0.66, an unusable margin.
-    - Dragon Age II (Action/Fantasy) vs Monster Hunter: World (exact same
-      two themes): Jaccard 1.0, vs Undertale (shares only Fantasy, adds
-      Horror/Comedy/Drama of its own): Jaccard 0.2 — yet the blended score
-      alone ranked Undertale ABOVE Monster Hunter (0.577 vs 0.539).
-    - Stellar Blade vs NieR:Automata (shares Action + Science fiction):
-      Jaccard 0.4, vs God of War (shares only Action, adds Historical):
-      Jaccard 0.25 — NieR:Automata is the closer real match, which the
-      blended score alone gets wrong.
-
-    Genres aren't used here on purpose: the catalog's genre vocabulary is
-    small enough (RPG, Adventure, Indie, Action, ...) that most broadly-
-    similar games share most of it, so it barely discriminates — themes
-    (Horror, Historical, Romance, Business, Sandbox, ...) are the signal
-    that actually distinguishes "shallow tag overlap" from "genuinely
-    similar game."
+    Real comparisons span roughly two bands: ~0.14-0.25 for a shallow,
+    single-generic-theme match, ~0.4-1.0 for a genuinely similar game (see
+    classify_comparison_strength, which uses this same split) — and the
+    blended TF-IDF/semantic score alone does not reliably separate them:
+    two real candidates 0.43 apart on this metric have landed within
+    0.003 of each other on the blended score.
     """
     a_themes = set(a.themes or [])
     b_themes = set(b.themes or [])
@@ -1364,11 +1353,12 @@ def most_similar_seed_games_blended(
 
     Pure genre-token overlap can rank a shallow tag match above a deeper
     thematic one that doesn't happen to share as many raw tokens — see
-    _theme_jaccard's own docstring for a worked example of the same shape.
-    Blending in semantic embedding similarity catches what tag overlap
-    can't: a shared premise or theme the description text captures but no
-    genre/theme tag does (now that the embedding correctly includes
-    description text — see the embed-game-description fix).
+    _theme_jaccard's own docstring for why themes, not genres, are the
+    signal that actually separates the two. Blending in semantic embedding
+    similarity catches what tag overlap can't: a shared premise or theme
+    the description text captures but no genre/theme tag does (now that
+    the embedding correctly includes description text — see the
+    embed-game-description fix).
 
     Widens the TF-IDF candidate pool before blending (top_n * 3, min 6) so
     a strong semantic match that would have ranked just outside pure-
@@ -1411,11 +1401,9 @@ def most_similar_seed_games_blended(
             if seed_embedding is not None:
                 semantic_sim = cosine_similarity_vectors(candidate_embedding, seed_embedding)
         score = blend_semantic_similarity(tfidf_score, semantic_sim)
-        # See _theme_jaccard's own docstring for three separate real cases
-        # where this score alone put a shallow, generic-tag-only match
-        # (e.g. Stardew Valley, sharing only "Fantasy") within a point or
-        # two of a genuinely similar game (e.g. Terraria, sharing four
-        # themes including Horror) — nowhere near a usable margin. Themes
+        # See _theme_jaccard's own docstring: this blended score alone can
+        # leave a shallow, generic-tag-only match within a point or two of
+        # a genuinely similar one — nowhere near a usable margin. Themes
         # discriminate far better than the blended score does on its own.
         if seed is not None:
             score = 0.6 * score + 0.4 * _theme_jaccard(candidate, seed)
