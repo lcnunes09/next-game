@@ -4,7 +4,7 @@ Catalog API endpoints - browse master game database.
 import logging
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, BackgroundTasks
 from fastapi.concurrency import run_in_threadpool
@@ -530,8 +530,26 @@ async def enrich_catalog_game(
             steam_status = "error"
             logger.error("Catalog enrich: Steam appid backfill failed for game_id=%s: %s", game_id, e)
 
-    # 2. Enrich IGDB genres/themes/developer/etc if missing
-    if game.igdb_enriched_at is None and _remaining() > 0:
+    # 2. Enrich IGDB genres/themes/developer/etc if missing, or re-check a
+    # confidently-matched game whose data is old enough that IGDB's own
+    # entry may have been edited/expanded since (see refresh_stale_igdb_
+    # metadata_task, tasks/sync_tasks.py, for the equivalent weekly sweep —
+    # this is the same staleness rule applied inline for a game a user is
+    # looking at right now, instead of waiting for that job's own schedule).
+    # A "none"/never-matched game is deliberately NOT re-tried here — that's
+    # recheck_unmatched_task's own scope, not this endpoint's.
+    from tasks.sync_tasks import IGDB_METADATA_STALENESS_DAYS
+    # igdb_enriched_at is a naive DateTime column (models.py) — comparing it
+    # directly against an aware datetime.now(timezone.utc) raises in Python
+    # even though the value itself is always written as UTC, so the cutoff
+    # is stripped to naive here to match.
+    staleness_cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=IGDB_METADATA_STALENESS_DAYS)
+    is_stale = (
+        game.igdb_enriched_at is not None
+        and game.igdb_match_method not in (None, "none")
+        and game.igdb_enriched_at < staleness_cutoff
+    )
+    if (game.igdb_enriched_at is None or is_stale) and _remaining() > 0:
         try:
             from api.igdb import enrich_game
             matched = await enrich_game(game, db, lane=Lane.INTERACTIVE, timeout=_remaining())
