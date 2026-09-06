@@ -221,10 +221,9 @@ class TestSearchIGDBCandidates:
 
     async def test_falls_back_to_a_wildcard_match_when_search_finds_nothing(self):
         """
-        Regression test for a real report: IGDB's `search` operator returns
-        zero results for a query ending in an incomplete word ("Star Wars
-        Zero Compa"), even though the very next keystroke ("...Company")
-        matches correctly. Verified live against the real IGDB API.
+        IGDB's `search` operator returns zero results for a query ending
+        in an incomplete word ("Star Wars Zero Compa"), even though the
+        very next keystroke ("...Company") matches correctly.
         `where name ~ *"..."*` is a substring filter IGDB also supports —
         it has no relevance ranking of its own, so this only kicks in once
         `search` has already come up empty.
@@ -386,9 +385,9 @@ class TestEnrichGameHeaderImage:
     Steam's header is a wide banner; IGDB's cover is a portrait box art —
     visually different shapes, not interchangeable. An earlier version of
     this enrichment path gap-filled a missing header_image with IGDB's
-    portrait cover anyway ("something is better than nothing") — confirmed
-    live this session to be actively wrong: every consumer renders
-    header_image with a blind landscape object-cover crop, so a portrait
+    portrait cover anyway ("something is better than nothing") — actively
+    wrong: every consumer renders header_image with a blind landscape
+    object-cover crop, so a portrait
     cover in that slot renders as a badly-cropped sliver, worse than the
     placeholder shown for a null header_image. IGDB's cover is never used
     to fill header_image at all now — only a genuinely landscape source
@@ -411,8 +410,8 @@ class TestEnrichGameHeaderImage:
         assert game.header_image is None
 
     async def test_a_confident_match_fills_igdb_cover_url_instead(self, db: Session):
-        """The actual fix for a real, confirmed-live regression: removing
-        IGDB's cover from header_image (the test above) broke GameCard's
+        """Removing IGDB's cover from header_image (the test above) broke
+        GameCard's
         portrait grid (Library/Catalog — every real caller renders it with
         usePortraitCover=true), which relied on header_image as its
         portrait fallback for a non-Steam game. igdb_cover_url gives that

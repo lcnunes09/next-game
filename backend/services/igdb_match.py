@@ -36,9 +36,9 @@ _SERIES_TOKEN = re.compile(r"^(?:\d+|[ivxlcdm]+)$")
 #: one entry either way, so stripping them (plus the whole-word-prefix bonus
 #: in similarity() below) is enough to match "Foo Ultimate Edition" to
 #: IGDB's plain "Foo". A remaster is different often enough to matter: IGDB
-#: sometimes catalogs it as its own distinct entry (confirmed live —
-#: "Mystic Pillars: Remastered", igdb id 291150, is a separate entry from
-#: base "Mystic Pillars", id 127589, linked only via parent_game). Stripping
+#: sometimes catalogs it as its own distinct entry ("Mystic Pillars:
+#: Remastered", igdb id 291150, is a separate entry from base "Mystic
+#: Pillars", id 127589, linked only via parent_game). Stripping
 #: "remastered" made both the query and that exact-named candidate collapse
 #: to the identical normalised string "mystic pillars" — the same as the
 #: base game's own name — so similarity() short-circuited to an EXACT tie
@@ -63,7 +63,7 @@ _NOISE = (
     # of them one of these markers rather than an actually-obscure game.
     "cross-gen bundle", "cross-gen edition", "digital version",
     "game preview", "windows version", "windows",
-    # Same failure mode, confirmed live: "Assassin's Creed Freedom Cry -
+    # Same failure mode: "Assassin's Creed Freedom Cry -
     # Standalone" (the DLC sold on its own, as opposed to bundled with the
     # base game) returned zero IGDB search candidates with the word present,
     # one without it — "standalone" is a store-listing distinction, not
@@ -131,8 +131,8 @@ def normalise(name: str) -> str:
 
 
 #: Curly quotes and en/em dashes a storefront uses that break a fuzzy title
-#: search the same all-or-nothing way the symbols below do — confirmed live
-#: for HowLongToBeat (the other consumer of this function): "... Elusive Age
+#: search the same all-or-nothing way the symbols below do — for
+#: HowLongToBeat (the other consumer of this function): "... Elusive Age
 #: – Definitive Edition" (en dash) finds 0 results, while the same string
 #: with a plain hyphen finds a confident match. Mapped to their ASCII
 #: equivalents rather than stripped, since the punctuation is still
@@ -156,8 +156,8 @@ def search_term(name: str) -> str:
     the same name without them finds 8. The same is true of edition/bundle
     noise and bracketed asides: "Avowed Standard Edition" finds 0 candidates
     while "Avowed" finds 2, and "Descenders Next (Game Preview)" finds 0
-    while "Descenders Next" finds 1 — confirmed live against 145 real
-    Xbox/PC library titles stuck with no IGDB match, almost all of them one
+    while "Descenders Next" finds 1 — measured against 145 real Xbox/PC
+    library titles stuck with no IGDB match, almost all of them one
     of these store-listing decorations. `normalise()` already knew to strip
     this noise for scoring; it just never reached the query text itself, so
     IGDB's search never got the chance to find the real game at all.
@@ -357,8 +357,8 @@ def select_artwork_candidates(artworks) -> list[dict]:
     thumbnails.
 
     IGDB orders `artworks` with its own featured piece first, but that
-    ordering is a curation choice, not a shape guarantee — confirmed live,
-    "Assassin's Creed Odyssey"'s own first artwork entry is an 835x1080
+    ordering is a curation choice, not a shape guarantee: "Assassin's
+    Creed Odyssey"'s own first artwork entry is an 835x1080
     *portrait* key-art poster, which a fixed-landscape thumbnail slot would
     crop into an unrecognizable close-up. So this filters to landscape
     entries only (width > height — a portrait poster is never a usable
@@ -367,19 +367,19 @@ def select_artwork_candidates(artworks) -> list[dict]:
 
     Deliberately does NOT reject a candidate for low absolute resolution.
     An earlier version of this function did (a fixed IGDB_ARTWORK_MIN_WIDTH
-    floor on the *reported metadata* width) — confirmed live to be a real
-    bug, not a fix: IGDB's reported artworks.width/height do not reliably
-    match what the t_1080p CDN transform actually serves. "Code Vein II:
-    Mask of Idris" reports 1120x740 in its artworks metadata but serves a
+    floor on the *reported metadata* width) — that was a real bug, not a
+    fix: IGDB's reported artworks.width/height do not reliably match what
+    the t_1080p CDN transform actually serves. "Code Vein II: Mask of
+    Idris" reports 1120x740 in its artworks metadata but serves a
     genuinely sharp 1635x1080 at the t_1080p URL — a real, high-quality
     image this filter wrongly discarded entirely, leaving the game with NO
-    artwork at all (confirmed live: a direct fetch-and-pixel-check of the
-    served image passed every real quality check). Aspect ratio IS reliably
-    preserved between metadata and served size (confirmed on the same
-    example: 1120/740 and 1635/1080 are the same ratio), which is why the
-    landscape filter above stays metadata-based — only an absolute-size
-    floor on metadata was the unreliable part. A genuine resolution/blur
-    problem, if one exists, needs to be checked against the actually-served
+    artwork at all (a direct fetch-and-pixel-check of the served image
+    passed every real quality check). Aspect ratio IS reliably preserved
+    between metadata and served size (1120/740 and 1635/1080 are the same
+    ratio), which is why the landscape filter above stays metadata-based —
+    only an absolute-size floor on metadata was the unreliable part. A
+    genuine resolution/blur problem, if one exists, needs to be checked
+    against the actually-served
     bytes (services/image_validation.py already does this for corruption/
     dead-space) — not guessed at from ingest-time metadata.
 
