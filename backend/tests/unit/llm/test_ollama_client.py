@@ -150,15 +150,13 @@ class TestResolveModelCaching:
 
 
 class TestStripCrossAttributedSentences:
-    """Deterministic backstop for the specific hallucination confirmed live
-    on Stellar Blade: even with an explicit prompt rule against it, the
-    model sometimes still wrote a sentence attributing a descriptor that
-    only ever describes the recommended game (from its own reviews/tags)
-    to a different game named in the player's profile — e.g. "the
-    souls-like gameplay you enjoyed in NieR:Automata". Roughly half of a
-    handful of live regenerations still had it in some form even after two
-    rounds of prompt tightening, so this doesn't rely on the model
-    complying — it drops any sentence caught making the claim."""
+    """Deterministic backstop for a hallucination where the model, even
+    with an explicit prompt rule against it, writes a sentence
+    attributing a descriptor that only ever describes the recommended
+    game (from its own reviews/tags) to a different game named in the
+    player's profile. Prompt tightening alone did not eliminate this
+    reliably, so this doesn't rely on the model complying — it drops any
+    sentence caught making the claim."""
 
     def test_drops_a_sentence_attributing_souls_like_to_another_named_game(self) -> None:
         god_of_war = MagicMock()
@@ -173,7 +171,8 @@ class TestStripCrossAttributedSentences:
         assert "post-apocalyptic setting" in result
         assert "great soundtrack" in result
         # 3 sentences total, exactly 1 dropped (the misattributed one) —
-        # Phase 4's grounding score reads directly off these counts.
+        # see specs/enhanced-recommendations.md Phase 4: the grounding
+        # score reads directly off these counts.
         assert strip_stats == {"sentences_total": 3, "sentences_dropped": 1, "drop_reasons": ["cross_attribution"]}
 
     def test_leaves_the_term_alone_when_only_the_recommended_game_is_named(self) -> None:
@@ -203,9 +202,9 @@ class TestStripCrossAttributedSentences:
         assert result == text
 
     def test_drops_a_sentence_attributing_co_op_to_another_named_game(self) -> None:
-        """Confirmed live, recommending Divinity: Original Sin (Classic):
-        "The co-op multiplayer mode in Divinity... allows you to team up
-        with a friend... similar to how you enjoy playing Assassin's Creed
+        """Recommending Divinity: Original Sin (Classic): "The co-op
+        multiplayer mode in Divinity... allows you to team up with a
+        friend... similar to how you enjoy playing Assassin's Creed
         Shadows" — a single-player-only game. Same underlying mistake as
         the souls-like/God of War case, different category of term."""
         ac_shadows = MagicMock()
@@ -222,11 +221,11 @@ class TestStripCrossAttributedSentences:
         assert "great soundtrack" in result
 
     def test_matches_a_game_name_despite_a_curly_apostrophe_mismatch(self) -> None:
-        """Confirmed live: the stored name is "Assassin’s Creed Shadows"
-        (curly U+2019 apostrophe), but the model's own generated text used
-        a plain ASCII apostrophe — the mismatch silently broke the name
-        match, letting the exact co-op misattribution above straight
-        through undetected in production."""
+        """The stored name is "Assassin’s Creed Shadows" (curly U+2019
+        apostrophe), but the model's own generated text used a plain
+        ASCII apostrophe — the mismatch silently breaks the name match,
+        letting the exact co-op misattribution above straight through
+        undetected."""
         ac_shadows = MagicMock()
         ac_shadows.name = "Assassin’s Creed Shadows"  # curly apostrophe, as stored
         text = (
@@ -240,11 +239,11 @@ class TestStripCrossAttributedSentences:
         assert "great soundtrack" in result
 
     def test_matches_a_dlc_named_game_by_its_base_game_alias(self) -> None:
-        """Confirmed live: the stored name is "Vampire Crawlers: The Turbo
-        Wildcard from Vampire Survivors", but the model referred to it as
-        just "Vampire Survivors" (the base game) — the mismatch silently
-        broke the name match, letting a fabricated "Souls-like" claim
-        through undetected in production."""
+        """The stored name is "Vampire Crawlers: The Turbo Wildcard from
+        Vampire Survivors", but the model referred to it as just "Vampire
+        Survivors" (the base game) — the mismatch silently breaks the
+        name match, letting a fabricated "Souls-like" claim through
+        undetected."""
         vampire_crawlers = MagicMock()
         vampire_crawlers.name = "Vampire Crawlers: The Turbo Wildcard from Vampire Survivors"
         text = (
@@ -257,13 +256,13 @@ class TestStripCrossAttributedSentences:
         assert "multiple endings" in result
 
     def test_drops_a_sentence_attributing_another_named_games_theme(self) -> None:
-        """Confirmed live, recommending Grim Dawn with two "most similar"
-        games named together: "action, fantasy, and horror themes just
-        like Stardew Valley" — Horror and Action are real shared themes
-        with Terraria (the other named game), not with Stardew Valley
-        (whose only real overlap is Fantasy). Generalizes the fixed-term
-        guard using the actual per-game overlap facts instead of a
-        hand-maintained word list."""
+        """Recommending Grim Dawn with two "most similar" games named
+        together: "action, fantasy, and horror themes just like Stardew
+        Valley" — Horror and Action are real shared themes with Terraria
+        (the other named game), not with Stardew Valley (whose only real
+        overlap is Fantasy). Generalizes the fixed-term guard using the
+        actual per-game overlap facts instead of a hand-maintained word
+        list."""
         terraria = MagicMock()
         terraria.name = "Terraria"
         stardew = MagicMock()
@@ -302,11 +301,11 @@ class TestStripCrossAttributedSentences:
         assert result == text
 
     def test_matches_a_hyphenated_variant_of_a_stated_theme(self) -> None:
-        """Confirmed live with Qwen2.5: "both of which ... open-world
-        exploration" attributed Open world (real for Terraria, NOT for
-        Stardew Valley) to the wrong game — the stated fact is "Open
-        world" (a space), the model wrote "open-world" (a hyphen), and the
-        mismatch silently broke the match."""
+        """"...both of which ... open-world exploration" attributed Open
+        world (real for Terraria, NOT for Stardew Valley) to the wrong
+        game — the stated fact is "Open world" (a space), the model wrote
+        "open-world" (a hyphen), and the mismatch silently breaks the
+        match."""
         terraria = MagicMock()
         terraria.name = "Terraria"
         stardew = MagicMock()
@@ -328,10 +327,10 @@ class TestStripCrossAttributedSentences:
 
 
 class TestNumericClaimGrounding:
-    """Phase 4 Tier B: a rating- or hours-shaped number the model states
-    that doesn't match a real figure actually given in this explanation's
-    own prompt is dropped — the class of claim that was previously
-    entirely unguarded."""
+    """See specs/enhanced-recommendations.md Phase 4, Tier B: a rating- or
+    hours-shaped number the model states that doesn't match a real figure
+    actually given in this explanation's own prompt is dropped — the
+    class of claim that was previously entirely unguarded."""
 
     def test_matching_hours_claim_is_kept(self) -> None:
         text = "You've put 45 hours into this kind of game before."
@@ -340,12 +339,13 @@ class TestNumericClaimGrounding:
         assert stats == {"sentences_total": 1, "sentences_dropped": 0, "drop_reasons": []}
 
     def test_bare_hour_shorthand_is_recognized(self) -> None:
-        """Confirmed live: the pattern required a literal "r" after "h"
-        ("hr"/"hrs"/"hour"/"hours") and missed bare "200h" entirely — the
-        exact shorthand this file's own prompts use to state hours (e.g.
+        """The pattern required a literal "r" after "h" ("hr"/"hrs"/
+        "hour"/"hours") and missed bare "200h" entirely — the exact
+        shorthand this file's own prompts use to state hours (e.g.
         generate_continue_playing_nudge's "They've played {hours}h
         total"), and therefore the shape a model most often echoes back.
-        A claim in this shape must still be checked, not silently ignored."""
+        A claim in this shape must still be checked, not silently
+        ignored."""
         text = "You've already put in 400h on this one. It's still a great pick."
         result, stats = _check_numeric_claims(text, known_percentages=set(), known_hours={45})
         assert "400h" not in result
@@ -383,12 +383,12 @@ class TestNumericClaimGrounding:
         assert stats == {"sentences_total": 2, "sentences_dropped": 1, "drop_reasons": ["unverified_number"]}
 
     def test_hours_claim_with_no_known_hours_at_all_is_dropped(self) -> None:
-        """Confirmed live: the model can and does state a specific length
-        ("around 40 hours") for a game with no length fact given anywhere
-        in the prompt — previously entirely unguarded. Text falls back to
-        the original (same never-returns-empty rule as Tier A) since it's
-        the only sentence, but the drop still shows up in stats — that's
-        what the grounding score actually reads."""
+        """The model can state a specific length ("around 40 hours") for
+        a game with no length fact given anywhere in the prompt —
+        previously entirely unguarded. Text falls back to the original
+        (same never-returns-empty rule as Tier A) since it's the only
+        sentence, but the drop still shows up in stats — that's what the
+        grounding score actually reads."""
         text = "This game runs about 40 hours long."
         result, stats = _check_numeric_claims(text, known_percentages=set(), known_hours=set())
         assert result == text
@@ -422,11 +422,11 @@ class TestNumericClaimGrounding:
         assert result == text  # falls back to the original when everything would be dropped
 
     def test_hallucinated_achievement_count_is_dropped(self) -> None:
-        """Confirmed live: grounding a real "Continue Playing" nudge for
-        Indiana Jones and the Great Circle with the real facts (81%, 10
-        remaining), the model still wrote "just 14 achievements away" —
-        neither the rating nor hours pattern ever checked a bare integer
-        next to the word "achievement(s)"."""
+        """Grounding a real "Continue Playing" nudge with real facts
+        (81%, 10 remaining), the model can still fabricate a bare integer
+        next to "achievements" ("just 14 achievements away") — neither
+        the rating nor hours pattern ever checks a bare integer next to
+        the word "achievement(s)"."""
         text = "You've unlocked 81% of the game. Just 14 achievements away from a full clear!"
         result, stats = _check_numeric_claims(
             text, known_percentages={81.0}, known_hours=set(), known_counts={45, 55, 10},
@@ -466,7 +466,8 @@ class TestNumericClaimGrounding:
 
 class TestGenerateGroundedExplanation:
     """generate_grounded_explanation is generate_explanation's real
-    implementation — it also grades how grounded the result is (Phase 4)."""
+    implementation — it also grades how grounded the result is (see
+    specs/enhanced-recommendations.md Phase 4)."""
 
     def test_grounding_score_is_perfect_with_no_drops(self) -> None:
         mock_game = MagicMock()
@@ -705,10 +706,10 @@ class TestGenerateExplanation:
         assert "Player tags:" not in prompt
 
     def test_includes_taste_description_in_the_prompt(self) -> None:
-        """Confirmed live: taste_description is written by the settings UI
-        and read by nothing else in the entire backend before this — the
-        one thing the player actually told the app about their own taste,
-        in their own words."""
+        """taste_description is written by the settings UI and read by
+        nothing else in the backend before this — the one thing the
+        player actually told the app about their own taste, in their own
+        words."""
         mock_game = MagicMock()
         mock_game.name = "Hollow Knight"
         mock_game.genres = ["Metroidvania"]
@@ -806,16 +807,15 @@ class TestGenerateExplanation:
         assert "Most similar to this specific pick: Ori and the Blind Forest (5h)" in prompt
 
     def test_most_similar_to_states_the_real_shared_genres_and_themes(self) -> None:
-        """Confirmed live: recommending Hero's Adventure: Road to Passion
-        (real genres: RPG, Simulator, Turn-based strategy, Adventure,
-        Indie) on the basis of its similarity to a game named only
-        "Vampire Survivors" in the prompt, the model called that game
-        "role-playing genre" to justify the comparison — its real genres
-        were Strategy/Turn-based strategy/Adventure/Indie/Card & Board
-        Game, no RPG at all. Nothing in the prompt had ever stated the
-        seed game's actual genres, so the model guessed from its own
-        training. Stating the real, computed overlap removes the need to
-        guess — and gives a specific, real reason instead of a vague one."""
+        """Recommending Hero's Adventure: Road to Passion on the basis of
+        its similarity to a game named only "Vampire Survivors" in the
+        prompt, the model can call that game "role-playing genre" to
+        justify the comparison — its real genres are Strategy/Turn-based
+        strategy/Adventure/Indie/Card & Board Game, no RPG at all —
+        because nothing in the prompt ever stated the seed game's actual
+        genres, leaving the model to guess from its own training. Stating
+        the real, computed overlap removes the need to guess — and gives
+        a specific, real reason instead of a vague one."""
         mock_game = MagicMock()
         mock_game.name = "Hero's Adventure: Road to Passion"
         mock_game.genres = ["Role-playing (RPG)", "Adventure", "Indie"]
@@ -969,9 +969,9 @@ class TestGenerateExplanation:
 
     def test_includes_story_premise_from_description(self) -> None:
         """Without this, an explanation had nothing but genre/theme labels
-        to draw from for a game with no reviews yet — real gap behind a
-        real complaint: an explanation reading as generic tag-matching
-        ("shares similar genres...") rather than about what the game is."""
+        to draw from for a game with no reviews yet, reading as generic
+        tag-matching ("shares similar genres...") rather than about what
+        the game actually is."""
         mock_game = MagicMock()
         mock_game.name = "Stellar Blade"
         mock_game.genres = ["Action"]
@@ -1057,14 +1057,12 @@ class TestGenerateExplanation:
         assert "Story/premise:" not in prompt
 
     def test_states_a_shared_developer_only_when_a_named_game_actually_has_one(self) -> None:
-        """Regression test for a real, confirmed hallucination: recommending
-        "Stellar Blade" (developed by SHIFT UP) grounded against the
-        player's own "God of War" (developed by Santa Monica Studio) — the
-        model claimed a shared developer that does not exist, apparently
-        from its own pretrained knowledge of God of War rather than
-        anything in the prompt (which never gave it God of War's developer
-        to compare against at all). The fact must be computed here, not
-        left for the model to infer, and must never fire when it isn't true."""
+        """The model can claim a shared developer that does not exist,
+        drawing on its own pretrained knowledge of a named game rather
+        than anything in the prompt (which never states that game's
+        developer to compare against at all). The fact must be computed
+        here, not left for the model to infer, and must never fire when
+        it isn't true."""
         mock_game = MagicMock()
         mock_game.name = "Stellar Blade"
         mock_game.genres = ["Action"]
@@ -1149,14 +1147,12 @@ class TestGenerateExplanation:
         assert "Goddess of Victory" not in prompt
 
     def test_review_and_profile_game_misattribution_are_explicitly_forbidden(self) -> None:
-        """Confirmed live, recommending Stellar Blade: the model correctly
-        pulled "souls-like" from Stellar Blade's own Steam reviews, then
-        rewrote it as "the 'Souls-like' gameplay they experienced in God of
-        War" (a profile game named only via its playtime, with no genre/tag/
-        review data of its own in the prompt) — and separately invented
-        "their reviews of God of War and NieR:Automata" outright, though no
-        such reviews exist anywhere in this pipeline. Both fabrications drew
-        on the SAME review_block, so both must be explicitly forbidden."""
+        """The model can pull a real descriptor from the recommended
+        game's own Steam reviews and reattribute it to a different named
+        game with no review data of its own in the prompt, and separately
+        invent review content for a named game outright when no such
+        reviews exist anywhere in this pipeline. Both fabrications draw on
+        the SAME review_block, so both must be explicitly forbidden."""
         mock_game = MagicMock()
         mock_game.name = "Stellar Blade"
         mock_game.genres = ["Action"]
@@ -1388,8 +1384,9 @@ def _nudge(mock_game, content="Nudge text.", **kwargs):
 
 
 class TestGenerateContinuePlayingNudge:
-    """Round 3: the model phrases reasons computed in Python (see
-    services/nudge_reasons.py) — it no longer argues from raw facts."""
+    """See specs/enhanced-recommendations.md Phase 7 Round 3: the model
+    phrases reasons computed in Python (see services/nudge_reasons.py) —
+    it no longer argues from raw facts."""
 
     # ── Prompt shape ─────────────────────────────────────────────────────
 
@@ -1438,9 +1435,8 @@ class TestGenerateContinuePlayingNudge:
         assert "No computed reasons were available" in prompt
 
     def test_fair_warning_rule_is_taught_only_when_a_warning_reason_exists(self):
-        """Confirmed live: with the rule always present, the model invented
-        a "Fair warning: it might take some getting used to" for Terraria,
-        which has no warning at all."""
+        """With the rule always present, the model can invent a "Fair
+        warning" for a game that has no warning at all."""
         warning = _reason(kind="quality_warning", priority=25,
                           text="Fair warning: reviews are mixed on it (45/100 on IGDB) — go in knowing that.",
                           known_percentages=frozenset({45.0}))
@@ -1450,8 +1446,8 @@ class TestGenerateContinuePlayingNudge:
         assert "Fair warning" not in without
 
     def test_a_warning_the_model_left_out_is_appended_verbatim(self):
-        """Confirmed live: Windbound (45/100) — the model omitted the
-        warning in two of two runs. Honesty isn't left to the model."""
+        """The model can simply omit the warning despite the rule.
+        Honesty isn't left to the model."""
         warning = _reason(kind="quality_warning", priority=25,
                           text="Fair warning: reviews are mixed on it (45/100 on IGDB) — go in knowing that.",
                           known_percentages=frozenset({45.0}))
@@ -1552,8 +1548,8 @@ class TestGenerateContinuePlayingNudge:
         assert "Indiana Jones" in nudge
 
     def test_output_that_never_names_the_game_falls_back_to_the_rendered_reasons(self):
-        """Confirmed live: a guard dropped sentence 1 and the reply shipped
-        as "With its blend of action-adventure elements..." — no game name."""
+        """A guard can drop sentence 1 and leave a reply like "With its
+        blend of action-adventure elements..." — no game name."""
         game = _game_mock("Indiana Jones and the Great Circle")
         reasons = [_reason(kind="quality", priority=20, text="It's a solid 88/100 on IGDB.", known_percentages=frozenset({88.0}))]
         nudge, _ = _nudge(game, reasons=reasons,

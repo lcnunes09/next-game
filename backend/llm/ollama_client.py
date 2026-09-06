@@ -31,46 +31,38 @@ class GroundedExplanation:
     sentences_dropped: int
     drop_reasons: list = field(default_factory=list)
 
-#: Confirmed live twice now, for two different categories of the same
-#: underlying mistake: recommending Stellar Blade, even with an explicit
-#: prompt rule forbidding it, the model wrote "the souls-like gameplay you
-#: enjoyed in NieR:Automata" — a gameplay-style descriptor from Stellar
-#: Blade's own reviews, reattributed to a profile game with no such data in
-#: the prompt. Recommending Divinity: Original Sin (Classic), it wrote "the
-#: co-op multiplayer mode... similar to how you enjoy playing Assassin's
-#: Creed Shadows" — Assassin's Creed Shadows is single-player only, and its
-#: game mode was never given in the prompt either (profile games are named
-#: with ONLY playtime/rating, same rule both times). Neither prompt fix
+#: Two categories of the same underlying mistake, both seen even with an
+#: explicit prompt rule forbidding it: a gameplay-style descriptor pulled
+#: from one game's own reviews and reattributed to a different named game
+#: with no such data in the prompt (e.g. "souls-like"), and a game-mode
+#: word applied to a game whose own mode was never given in the prompt
+#: (profile games are named with ONLY playtime/rating). A prompt-only fix
 #: (stated in the distant Rules section, then repeated right next to the
-#: source data) eliminated the first case reliably, so this is a
+#: source data) did not eliminate this reliably, so this is a
 #: deterministic backstop rather than a hope that the model complies: any
 #: sentence naming both one of these terms and a profile game other than
-#: the recommended one is dropped outright. Covers the two confirmed
-#: categories — gameplay-style descriptors and game-mode words — not
-#: every word that could theoretically be misattributed this way.
+#: the recommended one is dropped outright. Covers these two categories —
+#: gameplay-style descriptors and game-mode words — not every word that
+#: could theoretically be misattributed this way.
 _CROSS_ATTRIBUTION_TERMS = (
     "souls-like", "soulslike", "souls-lite",
     "co-op", "coop", "co-operative", "cooperative",
     "multiplayer", "single-player", "singleplayer",
 )
 
-#: Confirmed live: nudging Windbound, the model wrote "just like the
-#: Roguelike and open world games you love" — neither "Roguelike" nor
-#: "Open World" was anywhere in the Genres/Themes/Player tags actually
-#: given for Windbound (both are real Steam tags ON the game, but past
-#: the top-8 slice this prompt actually shows it). The model echoed the
-#: player's own general taste_description straight onto this specific
-#: game instead of only stating what was confirmed for it — the same
-#: mistake _CROSS_ATTRIBUTION_TERMS/_strip_cross_attributed_sentences
+#: The model can echo the player's own general taste_description straight
+#: onto a specific game even when that game's actual Genres/Themes/Player
+#: tags (only the top-8 tags reach the prompt) don't support it — the
+#: same mistake _CROSS_ATTRIBUTION_TERMS/_strip_cross_attributed_sentences
 #: guards against for a NAMED comparison game, but here the "wrong
 #: source" is the player's own stated taste, not another game's data.
-#: IGDB's controlled genre/theme vocabulary is small and stable
-#: (confirmed live: 23 genres, 21 themes cover the entire ~10k-game
-#: catalog) — hardcoded here the same way _CROSS_ATTRIBUTION_TERMS
-#: already hardcodes its own bounded term list, plus a short
-#: supplementary list of genre-shaped words that are common in both
-#: taste descriptions and Steam tags but aren't part of IGDB's own
-#: taxonomy at all (this exact bug's own two terms among them).
+#: IGDB's controlled genre/theme vocabulary is small and stable (23
+#: genres, 21 themes cover the entire ~10k-game catalog) — hardcoded here
+#: the same way _CROSS_ATTRIBUTION_TERMS already hardcodes its own
+#: bounded term list, plus a short supplementary list of genre-shaped
+#: words that are common in both taste descriptions and Steam tags but
+#: aren't part of IGDB's own taxonomy at all ("Roguelike"/"Open world"
+#: among them).
 _GENRE_THEME_VOCABULARY = (
     # IGDB genres (23)
     "adventure", "arcade", "card & board game", "fighting", "hack and slash",
@@ -89,11 +81,12 @@ _GENRE_THEME_VOCABULARY = (
     "roguelike", "rogue-like", "roguelite", "rogue-lite", "metroidvania",
 )
 
-#: Phase 4 grounding, Tier B: a sentence stating a rating- or hours-shaped
-#: number that doesn't match (within tolerance) a real number actually
-#: given in the prompt is dropped — the class of claim that was
-#: previously entirely unguarded (confirmed: the model can and does state
-#: "around 40 hours" for a game with no length fact given anywhere).
+#: See specs/enhanced-recommendations.md Phase 4 (grounding, Tier B): a
+#: sentence stating a rating- or hours-shaped number that doesn't match
+#: (within tolerance) a real number actually given in the prompt is
+#: dropped — the class of claim that was previously entirely unguarded
+#: (the model can and does state "around 40 hours" for a game with no
+#: length fact given anywhere).
 #: Ratings on a 0-100 scale ("84/100", "84%") — the recommended game's
 #: real IGDB rating is never actually stated as a fact in this prompt
 #: today, so in practice ANY rating-shaped claim gets dropped; the check
@@ -106,24 +99,20 @@ _RATING_CLAIM_PATTERN = re.compile(r"\b(\d{1,3}(?:\.\d+)?)\s*(?:/\s*100|%)")
 # therefore the shape the model most often echoes back. The optional "r"
 # group now covers "h" alone too.
 _HOURS_CLAIM_PATTERN = re.compile(r"\b(\d{1,4}(?:\.\d+)?)\s*\+?\s*h(?:(?:ou)?rs?)?\b", re.IGNORECASE)
-# Confirmed live: grounding a real "Continue Playing" nudge for Indiana
-# Jones and the Great Circle with real facts (81%, 10 remaining), the
-# model still wrote "just 14 achievements away" — a bare integer next to
-# the word "achievement(s)" isn't rating- or hours-shaped, so neither
-# pattern above ever checked it. Achievement counts need exact matching,
-# not a tolerance band — unlike hours (an inherent range, HLTB) or a
+# A bare integer next to the word "achievement(s)" isn't rating- or
+# hours-shaped, so neither pattern above catches a fabricated
+# achievement count. Achievement counts need exact matching, not a
+# tolerance band — unlike hours (an inherent range, HLTB) or a
 # percentage (rounding), an achievement count is a specific whole number
 # with one correct value.
 _ACHIEVEMENT_COUNT_CLAIM_PATTERN = re.compile(r"\b(\d{1,4})\s*achievements?\b", re.IGNORECASE)
-# Confirmed live AGAIN, a second variant of the same mistake the pattern
-# above was built for: re-verifying Indiana Jones and the Great Circle
-# with the real remaining count (10) given, the model wrote "you've
-# unlocked 81% of [...] achievements, leaving just 14 more!" — the word
-# "achievement(s)" appears in the sentence, just not immediately next to
-# the fabricated number this time ("14 more", not "14 achievements"), so
-# the pattern above never checked it either. Any bare "N more/left/
-# remaining/away/short" in a sentence that mentions achievements at all
-# is a claimed achievement count in the same way, gated on the word
+# The word "achievement(s)" can appear in a sentence without sitting
+# immediately next to the fabricated number (e.g. "unlocked 81% [...]
+# achievements, leaving just 14 more!" — "14 more", not "14
+# achievements"), so the pattern above alone misses it. Any bare "N
+# more/left/remaining/away/short" in a sentence that mentions
+# achievements at all is a claimed achievement count in the same way,
+# gated on the word
 # actually being present so this doesn't fire on an unrelated "N more"
 # (e.g. hours) elsewhere in the same file's other prompts.
 _ACHIEVEMENT_REMAINING_CLAIM_PATTERN = re.compile(
@@ -143,18 +132,16 @@ HOURS_CLAIM_TOLERANCE_FLOOR = 2.0  # ...or +/- 2h, whichever is larger (HLTB is 
 def _normalize_apostrophes(text: str) -> str:
     # A stored game name can carry a curly apostrophe ("Assassin’s Creed
     # Shadows", U+2019) while the model's own generated text almost always
-    # uses a plain ASCII one — confirmed live: this silently broke the name
-    # match below, letting a co-op/Assassin's Creed Shadows misattribution
-    # straight through undetected because the two strings never lined up.
+    # uses a plain ASCII one — without normalizing, the mismatch silently
+    # breaks the name match below, letting a misattribution through
+    # undetected because the two strings never line up.
     return text.replace("’", "'").replace("‘", "'")
 
 
 def _normalize_for_matching(text: str) -> str:
     # A stored theme/genre word like "Open world" can be written by the
-    # model as "open-world" — confirmed live: a Qwen2.5 response claimed
-    # "open-world exploration" applied to a game that only shares "Open
-    # world" via a DIFFERENT named game, and the hyphen-vs-space mismatch
-    # silently broke the match, letting the misattribution through
+    # model as "open-world" — without normalizing, the hyphen-vs-space
+    # mismatch silently breaks the match, letting a misattribution through
     # undetected. Hyphens are collapsed to spaces on both sides of every
     # comparison in this module, so "co-op" and "co op" (etc.) also match
     # each other consistently — safe here since only substring containment
@@ -165,11 +152,10 @@ def _normalize_for_matching(text: str) -> str:
 
 def _name_aliases(name: str) -> list[str]:
     """A DLC/expansion is sometimes catalogued as "X from Y" (the base
-    game) — confirmed live: "Vampire Crawlers: The Turbo Wildcard from
-    Vampire Survivors" was mentioned by the model as just "Vampire
-    Survivors", which never matched the full stored name and let a
-    cross-attributed sentence through undetected. The trailing " from X"
-    segment is a real, recognizable alias worth matching on too."""
+    game), and the model can mention just "Y" — which then never matches
+    the full stored "X from Y" name, letting a cross-attributed sentence
+    through undetected. The trailing " from X" segment is a real,
+    recognizable alias worth matching on too."""
     aliases = [name]
     marker = " from "
     idx = name.rfind(marker)
@@ -200,7 +186,8 @@ def _strip_cross_attributed_sentences(
 
     Returns (text, stats) — stats carries sentences_total/sentences_
     dropped/drop_reasons so a caller can fold this into a measurable
-    grounding score (Phase 4) instead of only ever seeing the cleaned
+    grounding score (see specs/enhanced-recommendations.md Phase 4)
+    instead of only ever seeing the cleaned
     text. sentences_total is 0 when there's nothing to check against (no
     other named games at all) — the caller treats a zero-total tier as
     "nothing to verify," not as ungrounded.
@@ -260,8 +247,7 @@ def _strip_taste_only_trait_claims(
     NAMED comparison game, this catches one borrowed from the player's
     own general taste_description and credited to the game being
     nudged as if it were confirmed — see _GENRE_THEME_VOCABULARY's own
-    comment for the confirmed live case (Windbound/"Roguelike and open
-    world").
+    comment for the mechanism this guards against.
 
     given_terms: normalized genre/theme/Player-tags words actually
     placed into THIS game's own game_info block — the same "only what
@@ -317,7 +303,7 @@ def _sentence_has_unverified_number(
             return True
     # "achievement(s)" appearing anywhere in the sentence, not just
     # adjacent to the number — see _ACHIEVEMENT_REMAINING_CLAIM_PATTERN's
-    # own comment for the confirmed live "14 more" case this covers.
+    # own comment for the shape this covers.
     if re.search(r"achievements?", sentence, re.IGNORECASE):
         for match in _ACHIEVEMENT_REMAINING_CLAIM_PATTERN.finditer(sentence):
             claimed = int(match.group(1))
@@ -344,10 +330,8 @@ def _check_numeric_claims(
     percentage, or the real unlocked/total/remaining counts) — not just
     "any real number in the database" — so this catches genuine
     hallucination (a figure with no basis in what the model was given at
-    all — confirmed live: grounding a real nudge with "81%, 10 remaining",
-    the model still wrote "14 achievements away"), not necessarily
-    misattribution (a real figure attached to the wrong game), which this
-    doesn't attempt to catch.
+    all), not necessarily misattribution (a real figure attached to the
+    wrong game), which this doesn't attempt to catch.
     """
     sentences = re.split(r"(?<=[.!?])\s+", text)
     kept = []
@@ -456,15 +440,16 @@ def generate_grounded_explanation(
                                      # recommendation and was producing near-identical explanations
                                      # for different games.
     taste_description: str = None,  # UserProfile.taste_description — the player's own written
-                                     # words about their taste. Confirmed live: stored and read by
-                                     # nothing else in the entire backend before this. Distinct
-                                     # from every other profile_lines entry below (all inferred
-                                     # from play history) — this is the one thing the player
-                                     # actually told the app about themselves in their own words.
+                                     # words about their taste, stored and read by nothing else
+                                     # in the backend before this. Distinct from every other
+                                     # profile_lines entry below (all inferred from play
+                                     # history) — this is the one thing the player actually told
+                                     # the app about themselves in their own words.
 ) -> GroundedExplanation:
     """
     Generate a deeply personalized 'why you'd like this' explanation, and
-    grade how grounded it actually is (Phase 4) — every generated sentence
+    grade how grounded it actually is (see specs/enhanced-recommendations.md
+    Phase 4) — every generated sentence
     checked against the real facts embedded in this exact prompt, not
     just cleaned silently. Two tiers, run in sequence, each producing its
     own (sentences_total, sentences_dropped) that this function sums into
@@ -516,14 +501,10 @@ def generate_grounded_explanation(
             # The actual reason similarity scored this pair highly can be
             # semantic (embedding closeness) with no genre/theme overlap at
             # all — so this is stated as a fact when it exists, never
-            # invented when it doesn't. Confirmed live: recommending
-            # Hero's Adventure: Road to Passion (a wuxia RPG) on this
-            # basis, the model called "Vampire Survivors" a "role-playing
-            # genre" game to justify the comparison — its real genres are
-            # Strategy/Turn-based strategy/Adventure/Indie/Card & Board
-            # Game, no RPG at all, and nothing in the prompt had ever said
-            # otherwise. Without this game's own genre/theme data here,
-            # the model had nothing to draw on but its own (wrong) guess.
+            # invented when it doesn't. Without this game's own genre/
+            # theme data here, the model has nothing to draw on but its
+            # own (possibly wrong) guess at what genre or theme the two
+            # games actually share.
             if recommended_game:
                 shared_genres = sorted(set(recommended_game.genres or []) & set(g.genres or []))
                 shared_themes = sorted(set(recommended_game.themes or []) & set(g.themes or []))
@@ -585,13 +566,12 @@ def generate_grounded_explanation(
 
     # A shared developer is only ever mentioned as a fact this function
     # computes and states outright — never left for the model to infer.
-    # Confirmed live: invited to compare on "developers" with no actual
-    # developer data for the profile games in the prompt, it fabricated one
-    # (claimed Stellar Blade, developed by SHIFT UP, shared God of War's
-    # real developer Santa Monica Studio — a plausible-sounding but false
-    # cross-reference from its own pretrained knowledge, not from anything
-    # given here). Restricted to named_games — the games the player
-    # actually sees mentioned above — so this never cites a developer
+    # Without a real "Same developer" fact given, an invitation to compare
+    # on "developers" with no actual developer data for the profile games
+    # in the prompt can produce a plausible-sounding but false
+    # cross-reference from the model's own pretrained knowledge, not from
+    # anything given here. Restricted to named_games — the games the
+    # player actually sees mentioned above — so this never cites a developer
     # overlap with a game that isn't otherwise part of the explanation.
     shared_developer_line = ""
     if recommended_game and recommended_game.developer:
@@ -636,15 +616,14 @@ def generate_grounded_explanation(
     # Include semantically retrieved player reviews as grounding context.
     # These are OTHER Steam players' words about the recommended game only —
     # never the profile player's own, and never about any other game named
-    # above. Confirmed live: recommending Stellar Blade, the model correctly
-    # pulled "souls-like" from these Stellar Blade reviews, then rewrote it
-    # as "the 'Souls-like' gameplay they experienced in God of War" (a game
-    # named only via its playtime, with no genre/tag/review data of its own
-    # in the prompt) and separately invented "their reviews of God of War
-    # and NieR:Automata" outright — no such reviews exist anywhere in this
-    # pipeline. Two distinct fabrications from the same review_block, each
-    # now blocked by an explicit rule below rather than left to the model's
-    # judgment about what the labeled block does and doesn't say.
+    # above. The model can pull a real descriptor from these reviews (e.g.
+    # "souls-like") and reattribute it as something a different named
+    # game's own reviews said, when that game has no genre/tag/review data
+    # of its own in the prompt — or separately invent review content for a
+    # named game outright, when no such reviews exist anywhere in this
+    # pipeline. Both fabrications are blocked by an explicit rule below
+    # rather than left to the model's judgment about what the labeled
+    # block does and doesn't say.
     review_block = ""
     if game_reviews:
         try:
@@ -675,13 +654,13 @@ Rules:
 - If a line beginning "In their own words, the player describes their taste as" is present, that is the player's own real statement about themselves — safe to reference directly (e.g. "since you're drawn to X, this game's Y..."), but only for what it actually says; do not expand it into claims about specific genres/mechanics it doesn't mention
 - If a "Most similar to this specific pick" line is present, that is the ONLY game you may name from the player's library — do not mention any other title, even one you know the player owns or likes. It's the actual, computed reason this title was picked.
 - Find SPECIFIC shared elements between the recommended game and the player's favorites (same genres, themes, or gameplay modes)
-- Do NOT claim the recommended game shares a developer with anything in the player's profile UNLESS a "Same developer" line explicitly states it above — you do not reliably know who developed any of these games from your own training, and guessing has produced false claims before (a real one: claiming a game shared a AAA studio's real games' developer that it was not actually made by)
+- Do NOT claim the recommended game shares a developer with anything in the player's profile UNLESS a "Same developer" line explicitly states it above — you do not reliably know who developed any of these games from your own training, and guessing produces false claims (e.g. claiming a game shared a AAA studio's real games' developer that it was not actually made by)
 - If "Story/premise" is present, use it — setting, premise, tone are as real a basis for "this fits you" as genre tags are, and make the explanation about what the game actually is, not just its label
 - If "Player tags" is present, it's real player-voted descriptors (e.g. "Souls-like", "Roguelike", "Difficult") — use it to compare how this game actually plays or how hard it is, not just its genre bucket
 - ONLY reference games listed in the player profile — do not invent or mention any other titles
 - The player-profile games above are named with ONLY the playtime/rating shown, plus — for a "Most similar to this specific pick" entry only — a "shares genres/themes ..." fact when one is stated right after its name. That is the ENTIRE extent of what you know about any of them; do not add to it. Every OTHER genre/theme/tag/mechanic word anywhere in this prompt (including "souls-like" or any other Player tag, and anything in a review quote) describes {game_name} and {game_name} alone. Writing a sentence like "the [X] gameplay you enjoyed in [profile game]" is exactly the mistake to avoid unless [X] was stated about that exact profile game above
-- If a "Most similar to this specific pick" game has a "shares genres/themes ..." fact, that is the specific, real reason to cite — name the actual shared genre or theme word, not a vague "similar genres." If it has NO such fact, do not guess or invent its genre/theme from your own knowledge (a real, confirmed mistake: calling a game "role-playing genre" to justify a comparison when its real genres were Strategy/Adventure/Indie, nothing RPG about it) — ground the fit in {game_name}'s own Story/premise, Player tags, or reviews instead, or say plainly that the connection is more about overall feel than a specific shared trait
-- When TWO "Most similar to" games are both present, each one's "shares genres/themes ..." fact belongs to that game alone — do NOT merge them into one blended claim like "shares X, Y, Z with both of them." A real, confirmed mistake: two games were each stated to share different themes, and the model wrote a single sentence claiming both shared all of them, wrongly crediting one game with a theme that was really only the other's
+- If a "Most similar to this specific pick" game has a "shares genres/themes ..." fact, that is the specific, real reason to cite — name the actual shared genre or theme word, not a vague "similar genres." If it has NO such fact, do not guess or invent its genre/theme from your own knowledge (e.g. calling a game "role-playing genre" when its real genres were Strategy/Adventure/Indie, nothing RPG about it) — ground the fit in {game_name}'s own Story/premise, Player tags, or reviews instead, or say plainly that the connection is more about overall feel than a specific shared trait
+- When TWO "Most similar to" games are both present, each one's "shares genres/themes ..." fact belongs to that game alone — do NOT merge them into one blended claim like "shares X, Y, Z with both of them" (e.g. two games each sharing a different theme, wrongly merged into one sentence crediting both with all of them)
 - "What players actually say about {game_name}" quotes are OTHER Steam reviewers' words about {game_name} ONLY — never the profile player's own words, and never about any other game. Do not say the player "reviewed", "wrote about", or "mentioned" any game, and do not attribute a quote's content to a different game named above
 - Do NOT make generic statements like "you enjoy RPGs" without showing HOW this game's RPG elements match their specific favorites
 - Be direct and specific — no filler phrases like "you might find" or "I think you'll enjoy"
@@ -699,10 +678,9 @@ Rules:
             # num_predict was 280 — enough for the original "2-3 sentences"
             # target, too little once Story/premise and a computed "Same
             # developer" fact gave the model real material for a second
-            # paragraph. Confirmed live: a real explanation for "Kaku
-            # Ancient Seal" was cut off mid-sentence ("In summary, Kaku
-            # Ancient Se"), not finished short — the token budget ran out,
-            # the model didn't choose to stop there.
+            # paragraph: a real explanation was once cut off mid-sentence,
+            # not finished short — the token budget ran out, the model
+            # didn't choose to stop there.
             options={"temperature": 0.7, "num_predict": 450},
         )
         raw = response["message"]["content"].strip()
@@ -810,9 +788,9 @@ def _nudge_status_line(status: str) -> str:
 
 
 # Below this, what survives the grounding guards isn't a nudge — it's an
-# orphaned clause. Confirmed live: a guard dropped sentence 1 and the
-# response shipped as "With its blend of action-adventure elements..." with
-# no game name anywhere.
+# orphaned clause (a guard can drop sentence 1 and leave a fragment like
+# "With its blend of action-adventure elements..." with no game name
+# anywhere).
 MIN_NUDGE_CHARS = 60
 
 
@@ -843,15 +821,17 @@ def generate_continue_playing_nudge(
     stopped touching — distinct from generate_explanation, which pitches a
     game they haven't tried.
 
-    Round 3: the reasoning is no longer the model's job. services/
+    See specs/enhanced-recommendations.md Phase 7 Round 3: the reasoning
+    is no longer the model's job. services/
     nudge_reasons.py computes the strongest few reasons from real data
     (a genuinely similar favorite, real progress, the rating, a stated
     preference the game's own tags confirm, a reviewer's words) and this
     prompt asks the model to phrase them, in order, and nothing else.
-    Confirmed live before this: handed raw facts and asked to "argue why",
-    the model produced filler and parroted the player's taste_description
-    adjectives back as if they described the game — so that line is no
-    longer in the prompt at all (it's only used by the Tier A2 guard).
+    Handed raw facts and asked to "argue why" (the prior shape of this
+    prompt), the model produced filler and parroted the player's
+    taste_description adjectives back as if they described the game — so
+    that line is no longer in the prompt at all (it's only used by the
+    Tier A2 guard).
 
     Every number and trait word the model may state is one a reason
     licensed; anything else is dropped by the existing guards, and if what
@@ -880,9 +860,9 @@ def generate_continue_playing_nudge(
 
     fallback = render_nudge_fallback(game_name, reasons, status=status, staleness_label=staleness)
     warning = next((r for r in reasons if r.kind == "quality_warning"), None)
-    # Only taught when there IS a warning — confirmed live: with the rule
-    # present unconditionally, the model invented a "Fair warning: it might
-    # take some getting used to" for a game with no warning at all.
+    # Only taught when there IS a warning — with the rule present
+    # unconditionally, the model can invent a "Fair warning" for a game
+    # with no warning at all.
     warning_rule = (
         '- A "Fair warning" reason stays a warning — state it as written, do not soften it into praise.\n'
         if warning is not None else ""
@@ -968,9 +948,9 @@ Rules:
             fallback_reason = "too_short"
 
         if fallback_reason is None and warning is not None and "fair warning" not in after_tier_b.lower():
-            # Confirmed live: Windbound (45/100) — the model simply left
-            # the warning out in two of two runs. Honesty isn't optional:
-            # append it verbatim rather than trust the rule.
+            # The model can simply leave the warning out despite the rule.
+            # Honesty isn't optional: append it verbatim rather than trust
+            # the rule to fire.
             after_tier_b = f"{after_tier_b.rstrip()} {warning.text}"
             fallback_reason = "warning_appended"
 
