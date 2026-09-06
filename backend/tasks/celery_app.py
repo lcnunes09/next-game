@@ -108,6 +108,12 @@ celery_app.conf.beat_schedule = {
         "task": "tasks.sync_tasks.sync_gamepass_catalog_task",
         "schedule": crontab(hour=5, minute=0, day_of_week=0),
     },
+    # A different day/hour from the other weekly jobs above so this
+    # doesn't compete with them for the same IGDB rate-limit budget.
+    "refresh-stale-igdb-metadata-weekly": {
+        "task": "tasks.sync_tasks.refresh_stale_igdb_metadata_task",
+        "schedule": crontab(hour=3, minute=30, day_of_week=3),
+    },
     # Every 10 minutes — well under OLLAMA_KEEP_ALIVE's 30m (docker-
     # compose.yml), so the model never idles out between real requests, and
     # a container restart is caught within one interval instead of a user's
