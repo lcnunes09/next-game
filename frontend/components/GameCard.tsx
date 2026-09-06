@@ -330,10 +330,10 @@ function GameCardImpl({
   )
 }
 
-// Confirmed live: typing in Recommendations' Mood Search re-rendered every
-// visible card on the page (zero React.memo usage anywhere before this) —
-// this and the other three card components below fix that. Memoization
-// alone doesn't help if a parent hands this a new onClick/onWishlistToggle/
+// Without memoization, typing in Recommendations' Mood Search re-renders
+// every visible card on the page (zero React.memo usage anywhere before
+// this) — this and the other three card components below fix that.
+// Memoization alone doesn't help if a parent hands this a new onClick/onWishlistToggle/
 // onFeedbackChange closure on every render — see GameCard's own prop
 // contract comments above, and the useCallback usage at each of this
 // component's callers (Library, Catalog).

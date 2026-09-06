@@ -335,11 +335,9 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   }
 
   // The escape hatch for a game HLTB lists under a genuinely different
-  // title Recheck can never bridge safely (confirmed live: "Sword and
-  // Fairy 7" is listed as "Sword and Fairy: Together Forever" — a search
-  // does surface it, but only at 0.667 similarity, below the bar needed to
-  // accept it automatically without risking a match to a different game in
-  // the same numbered series).
+  // title Recheck can never bridge safely — a search can surface the
+  // real listing at too low a similarity to accept automatically without
+  // risking a match to a different game in the same numbered series.
   const handleManualHltbMatch = async () => {
     if (submittingHltbLink || !hltbLinkInput.trim()) return
     const gameId = game.id
@@ -359,21 +357,21 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   }
 
   // No rating shown doesn't distinguish "genuinely unrated" from "matched
-  // to the wrong IGDB entry" (confirmed live: "NieR:Automata™" matched via
-  // steam_appid to an IGDB placeholder entry with no rating data, while the
-  // real "NieR: Automata" entry — which IGDB's own external_games mapping
-  // for that Steam appid now correctly points to — has one). Recheck is
-  // phrased neutrally rather than as a "not found" claim for the same
-  // reason: a small, unrated indie game is a common, entirely correct case
-  // this would otherwise misdiagnose.
+  // to the wrong IGDB entry" — a game can match via steam_appid to an
+  // IGDB placeholder entry with no rating data, while the real entry
+  // (which IGDB's own external_games mapping for that Steam appid may
+  // now correctly point to) has one. Recheck is phrased neutrally rather
+  // than as a "not found" claim for the same reason: a small, unrated
+  // indie game is a common, entirely correct case this would otherwise
+  // misdiagnose.
   const igdbRating = displayIgdbRating(game)
   const igdbNoRating = !!game.igdb_enriched_at && !igdbRating
 
   // Hero — IGDB's widescreen artwork is the only genuinely banner-shaped
   // image across all three platforms (Steam's header_image is a real
   // banner too, but Xbox/PlayStation sync a tile/icon into that same
-  // field). A known-bad aspect ratio (real user reports of cut/cropped
-  // images) skips it, same guard as the card thumbnails.
+  // field). A known-bad aspect ratio (cut/cropped images) skips it, same
+  // guard as the card thumbnails.
   const heroArtworkIsUsable = isUsableLandscapeArtwork(game.igdb_artwork_width, game.igdb_artwork_height)
   const heroImage = (heroArtworkIsUsable && game.igdb_artwork_url) || game.header_image || null
 
@@ -766,10 +764,10 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                         // "Playing here" is the highlight that matters — digital
                         // vs physical is real information but shouldn't compete
                         // for attention, so it's a muted text tint on the word
-                        // itself (below) rather than a colored pill background.
-                        // Confirmed live as confusing the other way around: a
-                        // physical-only copy always looked "highlighted" even
-                        // when it wasn't the one being played.
+                        // itself (below) rather than a colored pill background:
+                        // a colored pill background would make a physical-only
+                        // copy always look "highlighted" even when it isn't
+                        // the one being played.
                         isCurrent
                           ? "bg-purple-500/20 text-purple-100 border-purple-500/50"
                           : "bg-bg-elevated text-text-secondary border-bg-border"
@@ -791,10 +789,10 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                       {/* Generic "playstation" is PSN sync's own fallback
                           when a title's trophy data had nothing console-
                           specific (see backend platforms.py's PS_CONSOLES
-                          docstring) — a real report, not a hypothetical:
-                          a synced source with real playtime/trophies
-                          landed here and had no way to be corrected to a
-                          specific console without losing that data. */}
+                          docstring) — a synced source with real playtime/
+                          trophies can land here with no way to be
+                          corrected to a specific console without losing
+                          that data. */}
                       {isGenericPlaystation && (
                         <button
                           type="button"
@@ -812,8 +810,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                           a single manually recorded copy has no
                           last_played either, so it's just as unable to be
                           auto-detected as "playing here" as any one pill
-                          in a multi-source game — a real report (a
-                          physical-only PS5 copy, one source total). */}
+                          in a multi-source game (e.g. a physical-only
+                          copy, one source total). */}
                       <button
                         type="button"
                         onClick={() => handleSetCurrent(source)}

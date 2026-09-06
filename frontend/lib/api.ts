@@ -568,7 +568,7 @@ export const addCatalogGameFromIgdb = (igdbId: number): Promise<Game> =>
     body: JSON.stringify({ igdb_id: igdbId }),
   })
 
-// ── Profile & Reviews (Phase 1) ───────────────────────────────────────────────
+// ── Profile & Reviews (see specs/enhanced-recommendations.md Phase 1) ─────────
 
 export interface UserProfile {
   id: number

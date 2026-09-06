@@ -118,7 +118,7 @@ export default function RecommendationsPage() {
   const [enrichingDiscoverHltb, setEnrichingDiscoverHltb] = useState(false)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
   
-  // Phase 1: Onboarding state
+  // See specs/enhanced-recommendations.md Phase 1: onboarding state
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [userGames, setUserGames] = useState<UserGame[]>([])
   

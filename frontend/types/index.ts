@@ -203,7 +203,7 @@ export interface ExplanationQualityStats {
   note: string
 }
 
-/** The app's own recommendation health (Phase 4 of the Recommender Overhaul). */
+/** The app's own recommendation health (see specs/enhanced-recommendations.md Phase 4). */
 export interface RecommendationQualityStats {
   ranker: RankerQualityStats
   comparisons: ComparisonQualityStats
