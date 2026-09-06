@@ -1,5 +1,5 @@
 """
-Unit tests for logistic regression ranker (Phase 2).
+Unit tests for logistic regression ranker (see specs/enhanced-recommendations.md Phase 2).
 """
 import pytest
 import numpy as np

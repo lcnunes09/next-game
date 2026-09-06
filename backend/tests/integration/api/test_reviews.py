@@ -1,5 +1,5 @@
 """
-Integration tests for review API (Phase 1).
+Integration tests for review API (see specs/enhanced-recommendations.md Phase 1).
 """
 
 from unittest.mock import patch

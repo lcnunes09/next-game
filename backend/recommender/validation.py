@@ -1,5 +1,5 @@
 """
-Recommendation validation metrics (Phase 2).
+Recommendation validation metrics (see specs/enhanced-recommendations.md Phase 2).
 Temporal split, nDCG, MRR, diversity, genre coverage.
 """
 import logging

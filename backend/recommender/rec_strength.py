@@ -5,8 +5,8 @@ Computes an uncalibrated "strength" score (0-100) for each recommendation
 based on transparent factor breakdown. This is NOT a calibrated confidence —
 it's a relative strength indicator showing why a game was recommended.
 
-Phase 5 will add outcome tracking and calibration to convert this into
-a true confidence score.
+See specs/enhanced-recommendations.md Phase 5, which will add outcome
+tracking and calibration to convert this into a true confidence score.
 """
 
 from dataclasses import dataclass
@@ -19,7 +19,7 @@ class StrengthFactors:
 
     # Base signal (0-1 normalized) — the only taste-adjacent input this
     # score carries. learned_score/content_score/popularity_score were
-    # removed (Phase 1 follow-up): the first two are exactly what "Taste
+    # removed: the first two are exactly what "Taste
     # fit" (rec.score) already shows to the user, duplicated into a row
     # whose own tooltip promises to be pure quality; popularity fights
     # novelty_score the same way it does in quality_prior_score (hybrid.py).

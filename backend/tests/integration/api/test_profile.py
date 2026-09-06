@@ -1,5 +1,5 @@
 """
-Integration tests for profile API (Phase 1).
+Integration tests for profile API (see specs/enhanced-recommendations.md Phase 1).
 """
 
 import pytest

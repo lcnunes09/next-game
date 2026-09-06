@@ -1,5 +1,5 @@
 """
-Review API endpoints (Phase 1).
+Review API endpoints (see specs/enhanced-recommendations.md Phase 1).
 
 Allows users to write and manage reviews for games.
 """

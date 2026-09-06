@@ -1,5 +1,5 @@
 """
-Unit tests for recommendation validation metrics (Phase 2).
+Unit tests for recommendation validation metrics (see specs/enhanced-recommendations.md Phase 2).
 """
 import pytest
 import numpy as np

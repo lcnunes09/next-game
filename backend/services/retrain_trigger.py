@@ -33,8 +33,8 @@ from services.redis_client import safe_redis_from_url
 logger = logging.getLogger(__name__)
 
 #: Deliberately conservative given this app's near-zero baseline of real
-#: feedback/interaction signal as of Phase 3 — easy to tune down once real
-#: usage volume is known. "Whichever crosses first" fires.
+#: feedback/interaction signal at the time this was tuned — easy to tune
+#: down once real usage volume is known. "Whichever crosses first" fires.
 FEEDBACK_THRESHOLD = 20
 INTERACTION_THRESHOLD = 100
 
