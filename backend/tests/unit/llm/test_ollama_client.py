@@ -24,6 +24,7 @@ from llm.ollama_client import (
     mood_search,
     _parse_and_validate_mood_picks,
     improve_review_text,
+    warm_model,
     FALLBACK_MODEL,
     SYSTEM_PROMPT,
 )
@@ -85,6 +86,25 @@ class TestResolveModel:
             with patch("llm.ollama_client.settings.ollama_model", "openhermes:latest"):
                 model = _resolve_model()
                 assert model == "openhermes:latest"
+
+
+class TestWarmModel:
+    def test_calls_generate_with_resolved_model(self) -> None:
+        mock_client = MagicMock()
+        with (
+            patch("llm.ollama_client._get_client", return_value=mock_client),
+            patch("llm.ollama_client._resolve_model", return_value="qwen2.5:7b-instruct"),
+        ):
+            assert warm_model() is True
+            mock_client.generate.assert_called_once_with(
+                model="qwen2.5:7b-instruct", prompt="", options={"num_predict": 1}
+            )
+
+    def test_returns_false_and_logs_on_failure(self, caplog) -> None:
+        with patch("llm.ollama_client._get_client", side_effect=Exception("connection refused")):
+            with caplog.at_level("WARNING"):
+                assert warm_model() is False
+            assert "ollama_warmup_failed" in caplog.text
 
 
 class TestResolveModelCaching:

@@ -427,6 +427,22 @@ def _get_client():
     return ollama.Client(host=settings.ollama_base_url, timeout=90.0)
 
 
+def warm_model() -> bool:
+    """Force the configured model to load into Ollama now, off the request
+    path. OLLAMA_KEEP_ALIVE (docker-compose.yml) only stops an already-loaded
+    model from being evicted — it does nothing for a server that just
+    restarted (container recreate, host sleep/wake) and is sitting with
+    nothing loaded. Without this, that ~60s load cost lands on whichever
+    real chat/mood-search request happens to be first. Called only by
+    warm_ollama_task's periodic schedule."""
+    try:
+        _get_client().generate(model=_resolve_model(), prompt="", options={"num_predict": 1})
+        return True
+    except Exception as exc:
+        logger.warning("[llm] ollama_warmup_failed error=%s", exc)
+        return False
+
+
 def generate_grounded_explanation(
     recommended_game,
     top_played: list,               # list of (game, playtime_minutes) tuples

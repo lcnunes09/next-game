@@ -116,6 +116,13 @@ services:
       # Host 11434 may already be taken by another local Ollama; in-compose
       # traffic uses http://ollama:11434 regardless of this host mapping.
       - "${OLLAMA_HOST_PORT:-11435}:11434"
+    environment:
+      # Default unload-after-idle is 5m — chat/mood requests more than 5m
+      # apart each pay a ~15-48s cold reload of the 7B model before any
+      # actual generation starts. Single-user app, no other GPU consumer
+      # (the embedding model runs on CPU), so keeping it warm longer costs
+      # nothing but idle VRAM.
+      OLLAMA_KEEP_ALIVE: "30m"
     volumes:
       - ollama_data:/root/.ollama
 

@@ -108,4 +108,12 @@ celery_app.conf.beat_schedule = {
         "task": "tasks.sync_tasks.sync_gamepass_catalog_task",
         "schedule": crontab(hour=5, minute=0, day_of_week=0),
     },
+    # Every 10 minutes — well under OLLAMA_KEEP_ALIVE's 30m (docker-
+    # compose.yml), so the model never idles out between real requests, and
+    # a container restart is caught within one interval instead of a user's
+    # next chat/mood-search request paying the ~60s cold-load cost.
+    "warm-ollama-frequently": {
+        "task": "tasks.sync_tasks.warm_ollama_task",
+        "schedule": crontab(minute="*/10"),
+    },
 }
