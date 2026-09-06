@@ -188,6 +188,7 @@ const res = await fetch("/api/proxy/library/...")
 - **Type hints**: required on all function signatures — parameters and return types
 - **Imports**: stdlib first, then third-party, then local
 - **Docstrings**: top-level module docstring for non-trivial modules; function docstrings only when the purpose is not obvious from the name
+- **Comments**: state the invariant the code upholds and, at most, the one-clause failure mode it prevents — not the story of how the bug was found (no "confirmed live", no dates, no quoted user complaints, no game titles as evidence, no bare Phase N / Round N). The story belongs in the commit message, the PR description, or a spec citation by path. Keep any fact the reader can't re-derive from the code: a measured number, an external API quirk, a test-harness quirk. See `AGENTS.md` → Comments and docstrings for worked examples.
 
 #### Naming Conventions
 
