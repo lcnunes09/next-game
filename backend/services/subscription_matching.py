@@ -12,8 +12,8 @@ A plain case-insensitive exact match was tried first and found to miss most
 real matches: Microsoft's own Game Pass catalog titles almost always carry
 an edition suffix the user's owned copy never does ("Avowed" is listed as
 "Avowed Standard Edition", "Forza Horizon 5" as "Forza Horizon 5 Standard
-Edition") — confirmed live against a real account, where only 12 of 24
-owned Xbox games matched under exact comparison despite most of the rest
+Edition") — on a real account, only 12 of 24 owned Xbox games matched
+under exact comparison despite most of the rest
 genuinely being on Game Pass. normalise() already strips exactly this noise
 ("standard edition", "legendary edition", trademark symbols, ...) since it
 was built to solve the identical problem for Xbox/PSN → IGDB matching.

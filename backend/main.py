@@ -12,9 +12,10 @@ settings = get_settings()
 
 # Uvicorn only installs handlers for its own loggers ("uvicorn",
 # "uvicorn.access"); the root logger gets none, so an INFO record from
-# api.*/tasks.*/llm.* had nowhere to go — confirmed live: `docker compose
-# logs backend` never showed a single api./llm. line despite the setLevel
-# calls below. basicConfig is a no-op if a root handler already exists.
+# api.*/tasks.*/llm.* has nowhere to go without this — `docker compose
+# logs backend` would never show a single api./llm. line despite the
+# setLevel calls below. basicConfig is a no-op if a root handler already
+# exists.
 logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
 logging.getLogger("api").setLevel(logging.INFO)
 logging.getLogger("tasks").setLevel(logging.INFO)

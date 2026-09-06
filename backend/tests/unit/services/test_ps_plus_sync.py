@@ -4,8 +4,8 @@ Unit tests for services/ps_plus_sync.py.
 PSNAWP itself is faked by patching `_make_client` — same discipline as
 test_psn.py, nothing here reaches psnawp's internals or a real server. The
 raw GraphQL calls (getPurchasedGameList — not a psnawp-native method, hand-
-rolled the same way scripts/subscriptions-spike/psplus.py confirmed live)
-are mocked via respx. Matching/upsert logic itself is shared with
+rolled the same way scripts/subscriptions-spike/psplus.py does) are
+mocked via respx. Matching/upsert logic itself is shared with
 gamepass_sync.py and covered in test_subscription_matching.py — this file
 covers what's specific to PS Plus: the GraphQL pagination, the GamePlatformRef
 short-circuit, and per-account scoping.

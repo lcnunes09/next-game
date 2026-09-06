@@ -5,7 +5,7 @@ Confirmed via scripts/subscriptions-spike/psplus.py, by reading psn-api's
 (github.com/achievements-app/psn-api) own persisted-query hash table rather
 than guessing: getPurchasedGameList / purchasedTitlesRetrieve with
 membership="PS_PLUS" returns exactly the titles this account has *because of*
-the subscription — confirmed live: 210 titles, correctly excluding titles the
+the subscription — measured at 210 titles, correctly excluding titles the
 account owns outright.
 
 Unlike Game Pass, this needs the account's own npsso and is account-scoped,
@@ -20,8 +20,8 @@ stays manual (see tasks/sync_tasks.py's sync_psn_library_task docstring).
 Every raw HTTP call this module makes is counted against that same budget
 explicitly. The shared rate-limit hook (psn._make_client) only sees
 calls that go through psnawp's own client methods — these paginated GraphQL
-calls are hand-rolled, exactly like the confirmed-live spike, so they'd
-otherwise bypass the budget entirely.
+calls are hand-rolled, exactly like the spike script referenced above, so
+they'd otherwise bypass the budget entirely.
 """
 import json
 import logging

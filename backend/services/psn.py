@@ -348,10 +348,10 @@ def fetch_library(npsso: str, limit: Optional[int] = None) -> dict:
 #: Deliberately excludes "PSPC": PSNAWP's own docstring defines
 #: title_platform as "platforms this title belongs to" — metadata about
 #: the trophy list itself, not confirmed evidence of which platform the
-#: account actually played on. Confirmed live and wrong: Ghost of Tsushima,
-#: Marvel's Spider-Man 2, and God of War Ragnarök all reported "PSPC"
-#: purely because Sony unifies the PS5 and PC versions under one shared
-#: trophy list — not because the account has ever touched the PC release.
+#: account actually played on. Ghost of Tsushima, Marvel's Spider-Man 2,
+#: and God of War Ragnarök can all report "PSPC" purely because Sony
+#: unifies the PS5 and PC versions under one shared trophy list — not
+#: because the account has ever touched the PC release.
 #: A PC copy can still be recorded manually (see GameDetailModal's "+ Add
 #: another copy"), which is real user-confirmed evidence; PSN sync just
 #: can't derive it from this field.
