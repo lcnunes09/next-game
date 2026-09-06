@@ -27,7 +27,7 @@ plain HTTP GET is enough. Run:
 python3 scripts/subscriptions-spike/gamepass.py
 ```
 
-Confirmed live on 2026-08-24:
+Titles per catalog, measured against the live endpoint:
 
 | Catalog | Titles |
 |---|---|
@@ -62,7 +62,7 @@ filter is real). `pageInfo.totalCount` paginates cleanly.
 PSN_NPSSO=your-npsso-value python3 scripts/subscriptions-spike/psplus.py
 ```
 
-Confirmed live on 2026-08-24 against a real account: **210 titles**, split
+Measured against a real account: **210 titles**, split
 106 PS4 / 104 PS5 — Baldur's Gate 3, Assassin's Creed III Remastered, Call of
 Duty Modern Warfare 3, Celeste, and so on. Correctly excludes titles the
 account owns outright (Elden Ring, God of War — those only show up under the
