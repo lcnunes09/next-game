@@ -1,12 +1,11 @@
 """
 The hourly artwork-validation batch.
 
-Confirmed live: IGDB's own artworks field can hold a genuine, valid-JPEG,
-200-OK image ("Chaos Warrior") that is nonetheless entirely solid black,
-or real content crammed into a small corner of an otherwise-blank frame
-("Hitherto: School of Swordcery and Shieldjuration") — no existing signal
-(HTTP status, content-type, width/height) catches either, only a
-pixel-level check does (services/image_validation.py).
+IGDB's own artworks field can hold a genuine, valid-JPEG, 200-OK image
+("Chaos Warrior") that is nonetheless entirely solid black, or real
+content crammed into a small corner of an otherwise-blank frame — no
+existing signal (HTTP status, content-type, width/height) catches
+either, only a pixel-level check does (services/image_validation.py).
 """
 import pytest
 
