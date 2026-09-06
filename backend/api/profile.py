@@ -1,5 +1,5 @@
 """
-User Profile API endpoints (Phase 1).
+User Profile API endpoints (see specs/enhanced-recommendations.md Phase 1).
 
 Manages user taste profile and questionnaire responses. Feedback on
 recommendations lives separately, under /api/recommendations/feedback

@@ -1,5 +1,5 @@
 """
-Logistic regression baseline ranker (Phase 2).
+Logistic regression baseline ranker (see specs/enhanced-recommendations.md Phase 2).
 Learns from implicit feedback signals to rank candidate games.
 """
 import logging

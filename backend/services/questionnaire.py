@@ -1,5 +1,5 @@
 """
-Taste questionnaire definition and validation (Phase 1).
+Taste questionnaire definition and validation (see specs/enhanced-recommendations.md Phase 1).
 
 8-question questionnaire to capture user gaming preferences.
 """

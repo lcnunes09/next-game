@@ -246,7 +246,8 @@ class ContinuePlayingItemRead(BaseModel):
     score: float = 0.0
     taste_fit_score: float = 0.0
     staleness_score: float = 0.0
-    # Round 3 ranking terms (see hybrid.CONTINUE_PLAYING_WEIGHT_*): how much
+    # See specs/enhanced-recommendations.md Phase 7 Round 3 ranking terms
+    # (see hybrid.CONTINUE_PLAYING_WEIGHT_*): how much
     # is already invested (completion tier + favorite + own rating) and the
     # game's own quality prior — surfaced so the card can show why a game
     # ranks where it does.
@@ -381,7 +382,7 @@ class RecommendationInteractedRead(BaseModel):
     interacted_at: datetime
 
 
-# ── User Preferences (Phase 1) ────────────────────────────────────
+# ── User Preferences (see specs/enhanced-recommendations.md Phase 1) ──
 
 class UserProfileCreate(BaseModel):
     questionnaire_responses: Optional[str] = None
@@ -554,8 +555,9 @@ class ExplanationQualityStats(BaseModel):
 
 
 class RecommendationQualityStats(BaseModel):
-    """The app's own recommendation health — Phase 4 of the Recommender
-    Overhaul ("prove it with numbers"). Every section is independently
+    """The app's own recommendation health — see
+    specs/enhanced-recommendations.md Phase 4 ("prove it with numbers").
+    Every section is independently
     sparse-data-safe; see each section's own docstring."""
     ranker: RankerQualityStats
     comparisons: ComparisonQualityStats
