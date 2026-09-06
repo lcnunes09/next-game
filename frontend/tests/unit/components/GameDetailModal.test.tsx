@@ -154,9 +154,8 @@ describe("GameDetailModal", () => {
     })
 
     it("skips igdb_artwork_url and falls back to header_image when its known dimensions are too close to square", () => {
-      // Regression test for real, confirmed-live user reports of "cut/
-      // cropped" images — this hero box (~2.8:1) crops a mismatched-aspect
-      // pick hard.
+      // Cut/cropped images: this hero box (~2.8:1) crops a
+      // mismatched-aspect pick hard.
       const artworkUrl = "https://images.igdb.com/igdb/image/upload/t_1080p/near-square.jpg"
       const headerImage = "https://cdn.example.com/header.jpg"
       const userGame = makeUserGame({
@@ -743,10 +742,10 @@ describe("GameDetailModal", () => {
     })
 
     it("shows a distinct message when HLTB has the game but no submitted times", () => {
-      // Regression test for a real user report: "MUDANG: Two Hearts" IS
-      // listed on HLTB (a confident title match), just with no completion
-      // times submitted yet — "Not found on HowLongToBeat" reads as "this
-      // game isn't on HLTB at all", which is wrong here.
+      // A game can be listed on HLTB (a confident title match) with no
+      // completion times submitted yet — "Not found on HowLongToBeat"
+      // reads as "this game isn't on HLTB at all", which would be wrong
+      // here.
       renderModal(
         makeUserGame({
           game: {
@@ -766,9 +765,9 @@ describe("GameDetailModal", () => {
   })
 
   describe("Co-Op HLTB stat", () => {
-    // Regression tests for a real user report: "Project: Gorgon" (an MMO)
-    // has a real 56h under HLTB's "Co-Op" category, with every
-    // single-player field (Main Story, Main + Extra, Completionist) empty.
+    // A co-op/multiplayer game (an MMO, say) can have a real 56h under
+    // HLTB's "Co-Op" category, with every single-player field (Main
+    // Story, Main + Extra, Completionist) empty.
     it("shows the Co-Op time in the Main Story slot when there's no single-player time", () => {
       renderModal(
         makeUserGame({
@@ -926,9 +925,9 @@ describe("GameDetailModal", () => {
     })
 
     it("shows a distinct toast and caption when a recheck finds the game listed but with no times", async () => {
-      // Regression test for a real user report: a "listed_no_data" result
-      // must not be told to the user the same way as a genuine no_match —
-      // HLTB does have "MUDANG: Two Hearts", just nothing submitted yet.
+      // A "listed_no_data" result must not be told to the user the same
+      // way as a genuine no_match — HLTB can have the game listed, just
+      // nothing submitted yet.
       const { recheckHltb } = await import("@/lib/api")
       const { toast } = await import("sonner")
       ;(recheckHltb as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -996,11 +995,10 @@ describe("GameDetailModal", () => {
     })
 
     it("submitting a link calls manualHltbMatch and updates the stat boxes on success", async () => {
-      // Regression test for a real user report: "Sword and Fairy 7" is
-      // listed on HLTB as "Sword and Fairy: Together Forever" — a search
-      // finds it, but only at 0.667 similarity, too low to accept
-      // automatically without risking a match to a different numbered
-      // entry in the same series ("Sword and Fairy 6", etc.).
+      // The escape hatch for a game HLTB lists under a genuinely
+      // different title: a search can find the real listing, but only at
+      // too low a similarity to accept automatically without risking a
+      // match to a different numbered entry in the same series.
       const { manualHltbMatch } = await import("@/lib/api")
       ;(manualHltbMatch as ReturnType<typeof vi.fn>).mockResolvedValue({
         game: { ...makeStuckGame().game, hltb_main: 21.36, hltb_extra: 28.34, hltb_completionist: 35.96 },
@@ -1127,11 +1125,11 @@ describe("GameDetailModal", () => {
     })
 
     it("does not claim success when the recheck confirms the same match and it's still unrated", async () => {
-      // Real user report: "Asleep: Act 1" was confidently matched
-      // (igdb_id present, genres/tags/developer all correct) but IGDB
-      // simply has no rating for it — clicking Recheck re-confirmed the
-      // exact same match, yet the old wording ("Refreshed IGDB match")
-      // implied something had been fixed, when nothing had changed at all.
+      // A game can be confidently matched (igdb_id present, genres/tags/
+      // developer all correct) but IGDB simply has no rating for it —
+      // clicking Recheck re-confirms the exact same match, so wording
+      // like "Refreshed IGDB match" would wrongly imply something had
+      // been fixed, when nothing had changed at all.
       const { recheckIgdb } = await import("@/lib/api")
       const { toast } = await import("sonner")
       ;(recheckIgdb as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -1150,10 +1148,10 @@ describe("GameDetailModal", () => {
     })
 
     it("propagates a successful recheck to the parent's list via onUpdate", async () => {
-      // Regression test for a real user report: "NieR:Automata™" was
-      // matched via steam_appid to an IGDB placeholder entry with no rating
-      // — the same "update never reaches the library list" gap the HLTB
-      // Recheck link had (see the applyGameUpdate tests above).
+      // A game can match via steam_appid to an IGDB placeholder entry
+      // with no rating — the same "update never reaches the library
+      // list" gap the HLTB Recheck link had (see the applyGameUpdate
+      // tests above).
       const { recheckIgdb } = await import("@/lib/api")
       ;(recheckIgdb as ReturnType<typeof vi.fn>).mockResolvedValue({
         status: "matched",
@@ -1309,10 +1307,9 @@ describe("GameDetailModal", () => {
   })
 
   describe("Add another copy", () => {
-    // Regression coverage for a real report: the same title genuinely
-    // owned three separate ways at once (Steam digital, PS4 physical, PS4
-    // digital) — the format toggle alone can only flip an existing pill,
-    // it can't create a new one.
+    // A title can genuinely be owned three separate ways at once (Steam
+    // digital, PS4 physical, PS4 digital) — the format toggle alone can
+    // only flip an existing pill, it can't create a new one.
     it("shows an Add another copy button for a library game", () => {
       renderModal(makeUserGame({ sources: [{ id: 11, platform: "steam", format: "digital" }] }))
 
@@ -1438,10 +1435,10 @@ describe("GameDetailModal", () => {
   })
 
   describe("Remove a copy", () => {
-    // Regression coverage for a real report: toggling a source's format
-    // (PATCH) fails with a collision error when the target format already
-    // exists as its own source — the user's actual intent was to remove
-    // the copy they no longer have, which nothing supported until now.
+    // Toggling a source's format (PATCH) fails with a collision error
+    // when the target format already exists as its own source — the
+    // actual intent can be to remove the copy no longer owned, which
+    // nothing supported until now.
     it("does not show a remove control when it is the game's only source", () => {
       renderModal(makeUserGame({ sources: [{ id: 11, platform: "steam", format: "digital" }] }))
 
@@ -1580,10 +1577,10 @@ describe("GameDetailModal", () => {
   })
 
   describe("Pill highlighting", () => {
-    // Regression coverage for a real report: the physical/digital pill
-    // background made every physical copy look "highlighted" regardless
-    // of whether it was actually being played, which read as confusing —
-    // the prominent highlight should track "playing here", not format.
+    // A physical/digital pill background would make every physical copy
+    // look "highlighted" regardless of whether it was actually being
+    // played — the prominent highlight should track "playing here", not
+    // format.
     it("highlights the current pill, not the physical one, when they differ", () => {
       renderModal(makeUserGame({
         sources: [
@@ -1649,10 +1646,10 @@ describe("GameDetailModal", () => {
   })
 
   describe("Manually marking a source as playing here", () => {
-    // Regression coverage for a real report: a physical-only copy has no
-    // last_played at all (nothing synced it), so auto-detection alone
-    // could never mark it as being played — there was no way to say
-    // "I'm playing this one" for a manually recorded copy.
+    // A physical-only copy has no last_played at all (nothing synced
+    // it), so auto-detection alone can never mark it as being played —
+    // there needs to be a way to say "I'm playing this one" for a
+    // manually recorded copy.
     it("is_current overrides which pill auto-detection would have picked", () => {
       renderModal(makeUserGame({
         sources: [
@@ -1666,11 +1663,11 @@ describe("GameDetailModal", () => {
     })
 
     it("shows the marker even for a game with only one source", async () => {
-      // The exact real report: a physical-only PS5 copy — one source
-      // total — had no way to be marked as being played, because the
-      // marker used to be gated behind having 2+ sources, the same as
-      // the remove control and the breakdown info icon. Unlike those two,
-      // marking "playing here" is meaningful even with a single source.
+      // A physical-only copy — one source total — needs a way to be
+      // marked as being played, even though the remove control and the
+      // breakdown info icon are both correctly gated behind having 2+
+      // sources. Unlike those two, marking "playing here" is meaningful
+      // even with a single source.
       const { setSourceCurrent } = await import("@/lib/api")
       renderModal(makeUserGame({
         sources: [{ id: 11, platform: "ps5", format: "physical" }],
@@ -1764,11 +1761,11 @@ describe("GameDetailModal", () => {
   })
 
   describe("Correcting a generic PlayStation source", () => {
-    // Regression coverage for a real report: a real PSN-synced source
-    // (Ghost of Tsushima, with real playtime/trophies attached) landed on
-    // generic "playstation" because its trophy data had nothing console-
-    // specific — there was no way to fix it to a specific console without
-    // deleting it and losing everything already synced onto it.
+    // A real PSN-synced source, with real playtime/trophies attached,
+    // can land on generic "playstation" because its trophy data had
+    // nothing console-specific — there needs to be a way to fix it to a
+    // specific console without deleting it and losing everything already
+    // synced onto it.
     it("shows the fix-console control only on a generic playstation pill", () => {
       renderModal(makeUserGame({
         sources: [
