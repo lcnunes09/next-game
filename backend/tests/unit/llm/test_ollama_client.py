@@ -512,6 +512,27 @@ class TestGenerateGroundedExplanation:
         assert result.grounding_score == 1.0
         assert result.sentences_dropped == 0
 
+    def test_prompt_includes_every_genre_not_just_the_first_few(self) -> None:
+        mock_game = MagicMock()
+        mock_game.name = "Mewgenics"
+        mock_game.genres = ["Role-playing (RPG)", "Simulator", "Strategy", "Turn-based strategy (TBS)", "Adventure", "Indie"]
+        mock_game.themes = []
+        mock_game.game_modes = []
+        mock_game.developer = None
+        mock_game.description = None
+
+        mock_client = MagicMock()
+        mock_client.chat.return_value = {"message": {"content": "A great fit for you."}}
+
+        with (
+            patch("llm.ollama_client._get_client", return_value=mock_client),
+            patch("llm.ollama_client._resolve_model", return_value="openhermes"),
+        ):
+            generate_grounded_explanation(mock_game, [], [], [])
+
+        prompt = mock_client.chat.call_args[1]["messages"][1]["content"]
+        assert "Indie" in prompt
+
     def test_grounding_score_reflects_a_cross_attribution_drop(self) -> None:
         mock_game = MagicMock()
         mock_game.name = "Stellar Blade"
