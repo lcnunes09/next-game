@@ -108,9 +108,9 @@ class TestFetchHltbTimes:
 
     async def test_accepts_a_prefix_match_below_the_similarity_bar(self):
         """
-        Regression test for a real user report: "Wagotabi" only scores
-        ~0.44 similarity against HLTB's actual listing, "Wagotabi: A
-        Japanese Journey" — SequenceMatcher's char-overlap ratio penalizes
+        "Wagotabi" only scores ~0.44 similarity against HLTB's actual
+        listing, "Wagotabi: A Japanese Journey" — SequenceMatcher's
+        char-overlap ratio penalizes
         the subtitle HLTB lists that the game's own storefront name omits,
         even though it's obviously the same game to a human.
         """
@@ -137,8 +137,8 @@ class TestFetchHltbTimes:
 
     async def test_accepts_a_prefix_match_across_a_diacritic_HLTB_uses_but_steam_does_not(self):
         """
-        Regression test for a real user report: HLTB lists the game as
-        "ŌKAMI" (macron over the O); Steam's own name, "Okami HD", scores
+        HLTB lists the game as "ŌKAMI" (macron over the O); Steam's own
+        name, "Okami HD", scores
         only 0.435 similarity against it — low enough that only the
         boundary-prefix fallback can save the match, and a plain .lower()
         alone doesn't get there, since "okami hd" does not start with
@@ -270,8 +270,8 @@ class TestFetchHltbTimes:
 
     async def test_a_confident_match_with_zero_hours_everywhere_still_returns_the_match(self):
         """
-        Regression test for a real user report: "MUDANG: Two Hearts" matches
-        HLTB's own listing at 0.72 similarity (a confident match), but every
+        "MUDANG: Two Hearts" matches HLTB's own listing at 0.72 similarity
+        (a confident match), but every
         duration field is 0 — nobody has submitted a completion time for it
         yet. This is a distinct outcome from "no match at all" (None,
         asserted elsewhere in this file): the game IS listed, it just has no
@@ -325,8 +325,8 @@ class TestFetchHltbTimes:
 
     async def test_a_multiplayer_game_with_no_single_player_time_still_returns_its_coop_time(self):
         """
-        Regression test for a real user report: "Project: Gorgon" (an MMO)
-        matches HLTB confidently, but main_story/main_extra/completionist
+        "Project: Gorgon" (an MMO) matches HLTB confidently, but
+        main_story/main_extra/completionist
         are all 0 — those are single-player categories, and this game has
         none. The real number sits under coop_time (56.13h, shown on HLTB's
         own page as "Co-Op"), which nothing here read before this field
@@ -378,10 +378,9 @@ class TestFetchHltbTimes:
 
     async def test_normalizes_unicode_dashes_before_searching(self):
         """
-        Regression test for a real user report: HLTB's search returns *zero*
-        results for a name containing an en dash ("... Elusive Age –
-        Definitive Edition"), while the same string with a plain hyphen
-        finds a confident match — confirmed live against howlongtobeatpy.
+        HLTB's search returns *zero* results for a name containing an en
+        dash ("... Elusive Age – Definitive Edition"), while the same
+        string with a plain hyphen finds a confident match.
         """
         from unittest.mock import MagicMock
         from api.hltb import fetch_hltb_times
@@ -414,11 +413,10 @@ class TestFetchHltbTimes:
 
     async def test_strips_a_trademark_symbol_that_returns_nothing(self):
         """
-        Regression test for a real user report: "Dragon Age™ Inquisition"
-        found 0 results verbatim (confirmed live), the same all-or-nothing
-        failure trademark symbols cause for IGDB — HLTB now reuses IGDB's
-        search_term() rather than needing this discovered and fixed one
-        symbol/game at a time.
+        "Dragon Age™ Inquisition" found 0 results verbatim, the same
+        all-or-nothing failure trademark symbols cause for IGDB — HLTB
+        now reuses IGDB's search_term() rather than needing this
+        discovered and fixed one symbol/game at a time.
         """
         from unittest.mock import MagicMock
         from api.hltb import fetch_hltb_times
@@ -436,10 +434,10 @@ class TestFetchHltbTimes:
         """
         search_term() strips "Gold Edition" but deliberately leaves the
         dash in front of it ("... Black Flag -") — IGDB's search tolerates
-        that fine. HLTB's does not: confirmed live, that trailing dash won
-        a wrong match (a DLC listing that also carries a "- <something>"
-        suffix) over the correct base game, while trimming it off matched
-        the base game correctly. A wrong match is worse than no match, so
+        that fine. HLTB's does not: that trailing dash can win a wrong
+        match (a DLC listing that also carries a "- <something>" suffix)
+        over the correct base game, while trimming it off matches the
+        base game correctly. A wrong match is worse than no match, so
         this trim is load-bearing, not cosmetic.
         """
         from unittest.mock import MagicMock
@@ -456,9 +454,9 @@ class TestFetchHltbTimes:
 
     async def test_retries_an_all_caps_name_in_title_case_when_the_first_search_finds_nothing(self):
         """
-        Regression test for a real user report: "SCUM" (Steam's all-caps
-        name) finds 0 results verbatim, while "Scum" finds a 1.0-similarity
-        match — confirmed live, same for "CARRION" and "CHRONO TRIGGER".
+        "SCUM" (Steam's all-caps name) finds 0 results verbatim, while
+        "Scum" finds a 1.0-similarity match — same for "CARRION" and
+        "CHRONO TRIGGER".
         """
         from unittest.mock import MagicMock
         from api.hltb import fetch_hltb_times
@@ -486,7 +484,7 @@ class TestFetchHltbTimes:
         """The fallback must not overcorrect: a genuine acronym title
         ("XCOM 2") is also all-caps but already matches verbatim — retrying
         it title-cased would only spend a second HLTB request for nothing
-        (confirmed live: "Xcom 2" scores a *weaker* 0.5 than "XCOM 2"'s 1.0)."""
+        ("Xcom 2" scores a *weaker* 0.5 than "XCOM 2"'s 1.0)."""
         from unittest.mock import MagicMock
         from api.hltb import fetch_hltb_times
 
@@ -526,8 +524,8 @@ class TestFetchHltbTimes:
 
     async def test_retries_without_a_trailing_subtitle_when_the_full_name_finds_nothing(self):
         """
-        Regression test for a real user report: "Slay the Princess - The
-        Pristine Cut" finds 0 results verbatim, while "Slay the Princess"
+        "Slay the Princess - The Pristine Cut" finds 0 results verbatim,
+        while "Slay the Princess"
         alone finds the real listing at 1.0 similarity — HLTB tracks this
         re-release under the base game's own entry, not a separate one.
         """
@@ -638,8 +636,8 @@ class TestEnrichGameHltb:
 
     async def test_a_coop_only_match_is_saved_and_not_marked_listed_no_data(self, db):
         """
-        Regression test for a real user report: "Project: Gorgon" (an MMO)
-        has real hours only under hltb_coop — enrich_game_hltb must save
+        "Project: Gorgon" (an MMO) has real hours only under hltb_coop —
+        enrich_game_hltb must save
         that and report a real match, not "listed, no data" (which would
         be wrong: there IS data, just not in the single-player fields).
         """
@@ -660,8 +658,8 @@ class TestEnrichGameHltb:
 
     async def test_a_confident_match_with_zero_hours_is_marked_listed_no_data(self, db):
         """
-        Regression test for a real user report: "MUDANG: Two Hearts" is
-        listed on HLTB (a confident title match) but has no submitted
+        "MUDANG: Two Hearts" is listed on HLTB (a confident title match)
+        but has no submitted
         completion times — enrich_game_hltb must record that distinction
         (hltb_listed_no_data=True) rather than leave it indistinguishable
         from a game HLTB has no match for at all.

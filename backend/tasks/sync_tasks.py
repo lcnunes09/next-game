@@ -379,7 +379,7 @@ def sync_psn_library_task(self, user_id: int = None):
             pass
 
 
-# Confirmed live: enrich_game makes ~2 igdb_query calls per Steam-appid game
+# enrich_game makes ~2 igdb_query calls per Steam-appid game
 # (find_igdb_id_by_steam + fetch_igdb_game) and 1 per non-Steam game
 # (search_igdb_candidates) — against the "igdb" rate bucket's 3.5 req/s
 # (services/rate_limiter.py, ~12,600 req/hour budget, shared with on-demand
@@ -469,9 +469,9 @@ async def validate_pending_artwork(db, batch_size: int = IMAGE_VALIDATION_BATCH)
     """
     Pixel-check the next batch of unvalidated igdb_artwork_url values.
     A corrupted or badly composed pick (see services/image_validation.py
-    — confirmed live: IGDB's own artworks field can hold a genuine, valid,
-    200-OK image that's nonetheless entirely solid black, or real content
-    crammed into a small corner of an otherwise-blank frame) is no longer
+    — IGDB's own artworks field can hold a genuine, valid, 200-OK image
+    that's nonetheless entirely solid black, or real content crammed into
+    a small corner of an otherwise-blank frame) is no longer
     just nulled out — igdb_artwork_candidates (services/igdb_match.py's
     resolution-floor-filtered runner-ups) gives this a real next option to
     try first. Falling straight to None used to fall through to
@@ -574,9 +574,9 @@ def games_needing_steam_features(db, limit: int) -> list:
     already had tags fetched once was never selected again, even though
     review_sentiment_score/popularity_score can genuinely still be missing
     (e.g. enrich_reviews_task ingests a game's real reviews well after this
-    task first tagged it). Confirmed live: 10,115/10,290 games had
-    steam_tags set but no review_sentiment_score at all, including library
-    games with real ingested reviews sitting unused.
+    task first tagged it) — 10,115/10,290 games had steam_tags set but no
+    review_sentiment_score at all, including library games with real
+    ingested reviews sitting unused.
 
     The sentiment/popularity clauses require the specific input
     enrich_game_features actually needs to be present, not just the output
@@ -633,8 +633,8 @@ def games_needing_steam_features(db, limit: int) -> list:
     # time — nothing here excluded already-owned games — and the real
     # catalog game was never reached).
     #
-    # No `steam_appid.isnot(None)` filter here — confirmed live, this
-    # excluded exactly the games that need enrich_game_features' name-
+    # No `steam_appid.isnot(None)` filter here — that filter would exclude
+    # exactly the games that need enrich_game_features' name-
     # resolution fallback (the library tier deliberately has no such
     # filter for the same reason). Of 9,993 catalog games, only 34 had a
     # steam_appid at all; this filter meant the other 9,959 — the entire
@@ -708,10 +708,10 @@ def games_needing_embeddings(db, limit: int) -> dict:
     Filters on `metadata_embedded_at IS NULL` — an "attempt made" marker
     enrich_game_embedding now sets even when embedding fails (insufficient
     metadata), not `metadata_embedding IS NULL` (the actual embedding
-    itself, which genuinely stays unset on failure). Confirmed live: with
-    the embedding-column filter, a game with permanently insufficient
-    metadata matched forever and the query kept re-selecting the exact
-    same unresolvable games every run instead of ever reaching new ones —
+    itself, which genuinely stays unset on failure). Filtering on the
+    embedding column instead would match a game with permanently
+    insufficient metadata forever, re-selecting the exact same
+    unresolvable games every run instead of ever reaching new ones —
     the same "spins in place" class already fixed for Steam tags
     (steam_tags = [] on a failed lookup) and reviews (reviews_exhausted_at).
 
@@ -941,8 +941,8 @@ def enrich_reviews_task(self):
 #: time" doesn't enrich any faster (the bucket still only yields ~0.5
 #: req/s combined), it just makes both progress bars crawl and makes it
 #: look like two things are happening when really one is queued behind
-#: the other. Confirmed live: the hourly Beat schedule fired this while a
-#: manually-triggered recheck was still mid-run. Whichever acquires this
+#: the other — e.g. the hourly Beat schedule firing this while a
+#: manually-triggered recheck is still mid-run. Whichever acquires this
 #: lock first keeps it until its own HLTB work is done; the other skips
 #: its HLTB phase for this run rather than contending for the same tokens.
 HLTB_BUCKET_LOCK_KEY = "hltb_bucket_active"
@@ -951,12 +951,12 @@ HLTB_BUCKET_LOCK_TTL = 3600
 #: Guards recheck_unmatched_task against itself — a second run queued while
 #: one is still in progress (a double-click, two browser tabs, anything
 #: without a network delay between them) shares this task's single Redis
-#: progress key with the first. Confirmed live: two runs a second apart, the
-#: second lost the race for HLTB_BUCKET_LOCK_KEY and finished in ~2s doing
-#: nothing, but its cleanup deleted the shared progress key the FIRST run
-#: was still actively updating — the UI read that as "nothing is running"
-#: and showed the stale pre-run counts, even though the first run kept
-#: working correctly in the background the whole time.
+#: progress key with the first — e.g. two runs a second apart: the second
+#: loses the race for HLTB_BUCKET_LOCK_KEY and finishes in ~2s doing
+#: nothing, but without this its cleanup would delete the shared progress
+#: key the FIRST run is still actively updating — the UI would read that
+#: as "nothing is running" and show the stale pre-run counts, even though
+#: the first run keeps working correctly in the background the whole time.
 RECHECK_UNMATCHED_LOCK_KEY = "recheck_unmatched_active"
 RECHECK_UNMATCHED_LOCK_TTL = 3600
 
@@ -1229,7 +1229,7 @@ def recheck_unmatched_task(self, batch_size: int = RECHECK_BATCH):
 @celery_app.task(name="tasks.sync_tasks.retrain_models_task", bind=True, max_retries=2)
 def retrain_models_task(self, trigger: str = "cron"):
     """Retrain ALS and content-based models. `trigger` defaults to "cron"
-    since the weekly beat schedule calls this with no args — the Phase 3
+    since the weekly beat schedule calls this with no args — the
     feedback/interaction-threshold trigger passes trigger="feedback_signal"
     explicitly, recorded on each RankerEvalRun row (see hybrid.py)."""
     from database import SessionLocal

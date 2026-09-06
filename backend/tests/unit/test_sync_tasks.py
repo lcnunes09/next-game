@@ -58,9 +58,9 @@ class TestGamesNeedingReviews:
         """Steam genuinely has fewer than REVIEWS_PER_GAME_TARGET reviews
         for some real, small/niche owned titles — without this exclusion,
         such a game's count can never reach the target, so it gets
-        re-selected by every single future run forever. Confirmed live: a
-        backfill spun on the same ~21 such games for hundreds of
-        consecutive attempts without ever reaching the rest of the library."""
+        re-selected by every single future run forever: a backfill can
+        spin on the same ~21 such games for hundreds of consecutive
+        attempts without ever reaching the rest of the library."""
         from datetime import datetime, timezone
 
         user = make_user(db)
@@ -99,10 +99,10 @@ class TestGamesNeedingReviews:
         assert game.id not in {g.id for g in result}
 
     def test_library_games_are_prioritized_over_catalog_games(self, db):
-        """Confirmed live: at 12 games/hour against a ~10k-game catalog, an
-        undifferentiated order left a title the user actually asked about
-        with zero reviews weeks after it was added — nothing but ordering
-        stood between it and real review coverage."""
+        """At 12 games/hour against a ~10k-game catalog, an
+        undifferentiated order can leave a title the user actually asked
+        about with zero reviews weeks after it was added — nothing but
+        ordering stands between it and real review coverage."""
         user = make_user(db)
         library_game = make_game(db, steam_appid=1, name="Owned")
         make_user_game(db, user, library_game, playtime_minutes=60)
@@ -152,14 +152,14 @@ class TestGamesNeedingReviews:
 class TestGamesNeedingSteamFeatures:
     """games_needing_steam_features: steam_tags, review_sentiment_score, and
     popularity_score are all computed by enrich_game_features in one pass,
-    but the original query only ever checked steam_tags — confirmed live,
-    10,115/10,290 games had tags set but no review_sentiment_score at all,
-    permanently excluded from ever being reconsidered. The sentiment/
-    popularity clauses are deliberately narrower than "field is None" —
-    they also require the specific input enrich_game_features needs to
-    actually resolve it, so a game that can never get a value doesn't spin
-    in place every run (the same failure class already fixed once this
-    session for review coverage, see reviews_exhausted_at)."""
+    but checking steam_tags alone would miss 10,115/10,290 games that had
+    tags set but no review_sentiment_score at all, permanently excluding
+    them from ever being reconsidered. The sentiment/popularity clauses are
+    deliberately narrower than "field is None" — they also require the
+    specific input enrich_game_features needs to actually resolve it, so a
+    game that can never get a value doesn't spin in place every run (the
+    same failure class already fixed for review coverage, see
+    reviews_exhausted_at)."""
 
     def test_a_never_tagged_game_is_included_regardless_of_other_fields(self, db):
         user = make_user(db)
@@ -307,13 +307,12 @@ class TestGamesNeedingSteamFeatures:
         assert {g.id for g in result} == {library_game.id, catalog_game.id}
 
     def test_catalog_game_without_a_steam_appid_is_still_included(self, db):
-        """Confirmed live: of 9,993 catalog games, only 34 had a steam_appid
-        at all — the catalog tier used to require one, which meant the
-        other 9,959 (the entire point of a catalog tag backfill) could
-        never be selected, forever, regardless of how many times this task
-        ran. enrich_game_features' name-resolution fallback (the same one
-        the library tier already relies on for console-only entries) needs
-        this game to actually reach it.
+        """Of 9,993 catalog games, only 34 have a steam_appid at all —
+        requiring one would mean the other 9,959 (the entire point of a
+        catalog tag backfill) could never be selected, regardless of how
+        many times this task ran. enrich_game_features' name-resolution
+        fallback (the same one the library tier already relies on for
+        console-only entries) needs this game to actually reach it.
 
         steam_tags is deliberately left unspecified here rather than
         passed as `steam_tags=None` — SQLite's JSON polyfill for the
@@ -378,13 +377,13 @@ class TestGamesNeedingEmbeddings:
         assert game.id not in all_ids
 
     def test_a_game_with_a_failed_but_attempted_embedding_is_excluded(self, db):
-        """Confirmed live: enrich_game_embedding returning False (insufficient
-        metadata) with no marker set meant games_needing_embeddings' filter
-        on metadata_embedding alone kept re-selecting the exact same
-        unresolvable games every run, forever — 1.7M+ re-processed with
-        only 151 genuinely new embeddings in one real backfill attempt.
-        metadata_embedded_at is now set on failure too, and this is what
-        the query filters on."""
+        """enrich_game_embedding returning False (insufficient metadata)
+        with no marker set would mean games_needing_embeddings' filter on
+        metadata_embedding alone keeps re-selecting the exact same
+        unresolvable games every run, forever — a real backfill attempt
+        once re-processed 1.7M+ rows for only 151 genuinely new
+        embeddings. metadata_embedded_at is now set on failure too, and
+        this is what the query filters on."""
         from datetime import datetime, timezone
 
         user = make_user(db)
