@@ -55,11 +55,12 @@ RANKER_MODEL_PATH = Path(settings.models_dir) / "logistic_ranker_v1.pkl"
 class RankingWeights:
     """
     Versioned ranking weights for hybrid scoring. Defaults match the v2.0.0
-    RankingConfig row (see the 0051 migration): the learned ranker's
-    50% share is retired to 0.0 (confirmed live: outputs ~0.96±0.003 for
-    every candidate, discriminating nothing) and replaced by `quality` —
-    IGDB rating (vote-count shrunk), review sentiment, and length-fit,
-    promoted from the display-only "Strength %" into actual ranking.
+    RankingConfig row (see the 0051 migration): the learned ranker's 50%
+    share is retired to 0.0 — its predict_proba output measures
+    ~0.96±0.003 for every candidate, discriminating nothing — and replaced
+    by `quality`: IGDB rating (vote-count shrunk), review sentiment, and
+    length-fit, promoted from the display-only "Strength %" into actual
+    ranking.
     """
     content: float = 0.60
     learned: float = 0.0
@@ -69,14 +70,12 @@ class RankingWeights:
 MIN_PLAYTIME_SEED = 30        # minutes — games with at least this much are seeds
 HIGH_RATING_THRESHOLD = 6     # personal_rating >= this means "liked it" even if not finished
 #: A cap on how many top-played games can seed the taste profile / "most
-#: similar to" comparisons. Confirmed live: at the old cap of 30, a player
-#: with 136 games above MIN_PLAYTIME_SEED had ENDER LILIES (36.6h) and
-#: ENDER MAGNOLIA (32h) — near-perfect genre/theme matches for a
-#: recommended Metroidvania — silently excluded from the seed pool by
-#: nothing but raw playtime rank, so a weaker match (Kena: Bridge of
-#: Spirits, missing the actual "Platform" genre marker) won by default.
-#: 300 is generous enough that only an exceptionally large library would
-#: ever hit it — TF-IDF/embedding similarity over a few hundred games is
+#: similar to" comparisons. Sized so a strong genre/theme match with
+#: middling playtime isn't excluded from the seed pool by raw playtime
+#: rank alone — a low cap's failure mode is a weaker but higher-ranked-
+#: by-hours match winning where a much closer one was available. 300 is
+#: generous enough that only an exceptionally large library would ever
+#: hit it — TF-IDF/embedding similarity over a few hundred games is
 #: still fast for a single-user app.
 MAX_SEED_GAMES = 300
 #: How many candidates the content-similarity/IGDB-fallback retrieval
@@ -125,7 +124,9 @@ def get_active_ranking_config(db: Session) -> RankingWeights:
         novelty_weight=0.10,
         is_active=True,
         created_by="system",
-        notes="Default ranking weights for Phase 1 (learned ranker retired by weight).",
+        # Runtime notes= value, not a comment; this "Phase 1" predates
+        # specs/enhanced-recommendations.md and has no section to cite.
+        notes="Default ranking weights for Phase 1 (learned ranker retired by weight).",  # comments-allow
     )
     db.add(default_config)
     db.commit()
@@ -175,12 +176,11 @@ def _feedback_signals(user: User, db: Session) -> dict:
     affinity — the learned ranker's liked_genre_overlap/disliked_genre_
     overlap/liked_same_dev/disliked_same_dev features (features.py).
 
-    Confirmed live: this was computed only inside retrain_models and never
-    inside build_user_profile_dict, so at inference every candidate got
-    liked_genre_overlap = disliked_genre_overlap = liked_same_dev =
-    disliked_same_dev = 0.0 regardless of what the model had learned —
-    pressing like/dislike changed nothing about the next batch. Shared
-    here so training and inference use the exact same computation.
+    Without this shared helper, liked_genre_overlap/disliked_genre_overlap/
+    liked_same_dev/disliked_same_dev are 0.0 at inference regardless of
+    what the model learned — a like/dislike would change nothing about
+    the next batch. Shared here so training and inference use the exact
+    same computation.
     """
     from models import RecommendationFeedback
     from recommender.features import extract_feedback_genre_preferences
@@ -271,9 +271,9 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
             # UserGame.achievement_score is a 0-100 percentage (see
             # library_rollup.recompute and compute_auto_status's own
             # `== 100.0` check) — calculate_implicit_score's thresholds
-            # are documented as 0-1. Confirmed live: any game above 0.8%
-            # completion was getting the full "nearly completed" +2.0
-            # bonus every time, since 0.8 on a 0-100 scale is almost
+            # are documented as 0-1. Divide by 100 here: passing the raw
+            # value would make the "nearly completed" +2.0 bonus fire for
+            # almost every game, since 0.8 on a 0-100 scale is almost
             # never NOT exceeded by real achievement progress.
             achievement_progress=(ug.achievement_score or 0.0) / 100.0,
             would_recommend=would_recommend_by_game.get(ug.game_id),
@@ -419,12 +419,11 @@ def get_seed_game_ids(user: User, db: Session) -> list[int]:
     seed_ids = {ug.game_id for ug in played_rows}
 
     # Also pull in any highly-rated games not yet in the seed set — but
-    # only ones with real playtime behind the rating. Confirmed live: an
-    # unplayed backlog game rated highly (playtime==0) became a seed here
-    # with no playtime filter, and get_candidate_game_ids excludes every
-    # seed from candidates — rating a backlog game made it permanently
-    # unrecommendable instead of just informing taste, the opposite of
-    # what rating something is supposed to do.
+    # only ones with real playtime behind the rating. A 0-playtime backlog
+    # game rated highly must NOT qualify: get_candidate_game_ids excludes
+    # every seed from candidates, so an unplayed game becoming a seed here
+    # would make it permanently unrecommendable — the opposite of what
+    # rating something is supposed to do.
     rated_rows = (
         db.query(UserGame)
         .filter(
@@ -469,10 +468,10 @@ def get_seed_weights(user: User, db: Session, seed_ids: set[int]) -> dict[int, f
     (only accumulates into a flat list), so this is a small, separately-
     scoped query rather than a reuse of its output.
 
-    Confirmed live: an unweighted mean over up to 300 seeds converges
-    toward the catalog average, diluting a genuinely strong match (e.g. a
-    500-hour favorite) down to the same influence as a 30-minute session
-    that barely cleared the seed threshold.
+    An unweighted mean over up to 300 seeds converges toward the catalog
+    average, diluting a genuinely strong match (e.g. a 500-hour favorite)
+    down to the same influence as a 30-minute session that barely cleared
+    the seed threshold.
     """
     if not seed_ids:
         return {}
@@ -558,11 +557,10 @@ def _disliked_game_ids(user: User, db: Session) -> set[int]:
 def _excluded_feedback_game_ids(user: User, db: Session) -> set[int]:
     """Dismissed OR disliked — neither should ever be recommended again.
 
-    Confirmed live: dismiss was filtered from discover/subscription
-    candidates but not the library backlog pool (so a dismissed game could
-    keep re-persisting into "My Library" recs), and dislike was filtered
-    from NOWHERE — the UI says "Disliked. We'll recommend less like this,"
-    but a disliked game could reappear in the very next batch unchanged.
+    Applied uniformly across every candidate pool (discover, subscription,
+    library backlog) — a pool missing either exclusion lets a dismissed or
+    disliked game keep reappearing, contradicting the UI's own "Disliked.
+    We'll recommend less like this."
     """
     return _dismissed_game_ids(user, db) | _disliked_game_ids(user, db)
 
@@ -597,11 +595,10 @@ def _owned_canonical_igdb_ids(user: User, db: Session) -> set[int]:
 def _owned_game_names(user: User, db: Session) -> set[str]:
     """Every owned game's own name, normalized — a name-based fallback for
     catching a same-game edition IGDB's own version_parent field leaves
-    unlinked. Confirmed live: 'Ghost of Tsushima' (igdb_id 75235, owned) and
-    'Ghost of Tsushima: Director's Cut' (igdb_id 153700, recommended in
-    discover) have NO version_parent connecting them in IGDB's own data at
-    all — _owned_canonical_igdb_ids has nothing to match on for this case,
-    so the id-based exclusion silently lets the Director's Cut through.
+    unlinked. IGDB does not always connect a base game and one of its own
+    editions (e.g. a "Director's Cut") via version_parent at all, so
+    _owned_canonical_igdb_ids has nothing to match on in that case and the
+    id-based exclusion alone lets the edition through.
     """
     rows = (
         db.query(Game.name)
@@ -621,11 +618,10 @@ _EDITION_SUFFIX_SEPARATORS = (":", " -", " (")
 
 #: Marketing words/phrases IGDB sometimes appends directly after a base
 #: title with a bare space rather than one of _EDITION_SUFFIX_SEPARATORS
-#: above (confirmed live: "Crimson Desert Enhanced" recommended in
-#: New Releases despite an owned "Crimson Desert" — no colon/dash/paren, so
-#: the separator check alone missed it). A curated word list, not "any bare
-#: space" — that would also misclassify a genuine sequel's own title
-#: (excluding "Doom Eternal" from someone who owns "Doom"). Checked as a
+#: above — the separator check alone misses that shape entirely. A curated
+#: word list, not "any bare space" — that would also misclassify a
+#: genuine sequel's own title (excluding "Doom Eternal" from someone who
+#: owns "Doom"). Checked as a
 #: whole-word/phrase prefix of the remaining suffix, so "Enhancement"
 #: (a different word) does not falsely match "Enhanced".
 _EDITION_MARKER_PHRASES = (
@@ -640,10 +636,9 @@ _EDITION_MARKER_PHRASES = (
 def _normalize_for_name_match(name: str) -> str:
     """Strip diacritics before any name-based game-identity comparison —
     IGDB is not internally consistent about which of a game's own listings
-    carries the accented spelling. Confirmed live: the owned "Ghost of
-    Yōtei" vs. the unowned "Ghost of Yotei: Complete Edition" — a plain 'o'
-    vs. 'ō' broke a plain .lower() prefix match completely, even though
-    these are the same game."""
+    carries the accented spelling, so a plain .lower() prefix match can
+    treat the same game as two different ones over an accent alone (e.g.
+    'ō' vs. 'o')."""
     decomposed = unicodedata.normalize("NFKD", name)
     return "".join(c for c in decomposed if not unicodedata.combining(c)).strip().lower()
 
@@ -710,13 +705,12 @@ def _passes_candidate_filters(
     Python rather than SQL.
 
     The exact-name check exists because _is_edition_of_an_owned_game
-    deliberately skips an exact match — its own comment assumes the id-based
-    canonical-id exclusion already owns that case. Confirmed live it does
-    NOT always: the owned "Crimson Desert Enhanced" and a New Releases
-    candidate also named "Crimson Desert Enhanced" are two entirely
-    separate, unlinked igdb_ids (a real IGDB-side duplicate listing, no
-    version_parent connecting them at all) — the id-based check has nothing
-    to unify them on either, so this candidate slipped through both layers.
+    deliberately skips an exact match — its own comment assumes the id-
+    based canonical-id exclusion already owns that case. It does not
+    always: IGDB can list the exact same release twice under two entirely
+    separate, unlinked igdb_ids with no version_parent connecting them, so
+    the id-based check has nothing to unify them on and an identically-
+    named candidate slips through both layers.
     """
     owned = owned_names or set()
     is_exact_owned_duplicate = bool(game.name and _normalize_for_name_match(game.name) in owned)
@@ -832,10 +826,9 @@ def get_new_releases_candidate_game_ids(user: User, db: Session) -> set[int]:
     a brand-new release hasn't had time to earn critical acclaim yet, so
     gating on it here would defeat the whole point of the lane.
 
-    Two extra guards, both confirmed live against a real bug: "Ghost of
-    Yotei: Complete Edition" showed up here labeled "Released 22 days ago"
-    despite not actually being out yet — a wrong/early first_release_date
-    in IGDB's own data for a bundle/edition listing.
+    Two extra guards, both defending against IGDB attaching a wrong or
+    early first_release_date to a bundle/edition listing — one that would
+    otherwise read as already released when it isn't.
     - first_release_date <= now: the ingest query (fetch_new_releases_batch)
       already enforces this at write time, but nothing re-checked it here —
       belt-and-suspenders against a future-dated row reaching this pool by
@@ -988,7 +981,7 @@ def _predict_learned_scores(
 #: insufficient evidence, same spirit as MIN_TRAINING_SAMPLES gating
 #: whether training runs at all.
 RANKER_MIN_DISCRIMINATION_POOL = 5
-#: Confirmed live: the saturated ranker's real spread was ±0.003 — this
+#: The saturated ranker's real predict_proba spread measured ±0.003 — this
 #: threshold sits well above that noise floor while still well below what
 #: a genuinely discriminating model produces.
 RANKER_MIN_DISCRIMINATION_STD = 0.05
@@ -1002,10 +995,10 @@ def _ranker_is_discriminating(
     """
     Whether the loaded learned ranker's predictions over THIS request's
     actual candidate pool spread out enough to mean anything, rather than
-    collapsing to a near-constant value regardless of input — the
-    confirmed live failure mode (predict_proba outputting ~0.96±0.003 for
-    every candidate). A model file existing on disk was previously the
-    only gate (`using_learned_ranker = ranker_model is not None`); this
+    collapsing to a near-constant value regardless of input — the failure
+    mode that measures as predict_proba outputting ~0.96±0.003 for every
+    candidate. A model file existing on disk was previously the only gate
+    (`using_learned_ranker = ranker_model is not None`); this
     lets a future retrain that actually works re-enable itself without a
     manual weight flip, while a saturated one stays silently excluded.
     """
@@ -1032,8 +1025,8 @@ def quality_prior_score(
       toward the mean, while an 85/100 from 5,000 votes barely moves.
       Without this, a handful of enthusiast ratings could outrank a
       broadly-validated one.
-    - Review sentiment (already on [-1, 1] since Phase 0's normalize_
-      features fix), rescaled to [0, 1] the same way.
+    - Review sentiment (already on [-1, 1] since the normalize_features
+      fix), rescaled to [0, 1] the same way.
     - Length-fit vs. the user's own average playtime, using the same
       ratio bands rec_strength.py's hltb_fit_boost/length_mismatch_penalty
       encode (±30% = full credit, ±50% = partial, beyond that none) —
@@ -1178,10 +1171,9 @@ def _dedupe_editions(scored: list[tuple], games_by_id: dict) -> list[tuple]:
 
     Also catches a second, distinct case with no version_parent link at
     all: two Game rows for the exact same release under two different
-    igdb_ids. Confirmed live: "Crimson Desert Enhanced" ingested twice
-    (igdb_id 125633 and 414979, presumably a real IGDB-side re-listing) —
-    the canonical-id check above has nothing to unify them on, since
-    neither row points at the other. A second pass on normalized exact
+    igdb_ids (a real IGDB-side re-listing) — the canonical-id check above
+    has nothing to unify them on, since neither row points at the other.
+    A second pass on normalized exact
     name catches this the same way _is_edition_of_an_owned_game already
     treats an exact name match as "the same game," not just "an edition
     of" it. Gated to games with a real igdb_id on both sides — two
@@ -1229,9 +1221,9 @@ def blend_semantic_similarity(content_score: float, semantic_sim: Optional[float
 def _theme_jaccard(a: Game, b: Game) -> float:
     """
     Fraction of the two games' COMBINED themes that are actually shared
-    (intersection / union) — confirmed live, three separate real cases,
-    that this cleanly separates a genuinely similar game from one that
-    only shares a couple of the most generic genre words:
+    (intersection / union) — three real cases show this cleanly separates
+    a genuinely similar game from one that only shares a couple of the
+    most generic genre words:
 
     - Grim Dawn (Action/Fantasy/Horror/Open world) vs Terraria (adds Sci-fi/
       Survival/Sandbox): Jaccard 0.57, vs Stardew Valley (only Fantasy in
@@ -1244,8 +1236,8 @@ def _theme_jaccard(a: Game, b: Game) -> float:
       alone ranked Undertale ABOVE Monster Hunter (0.577 vs 0.539).
     - Stellar Blade vs NieR:Automata (shares Action + Science fiction):
       Jaccard 0.4, vs God of War (shares only Action, adds Historical):
-      Jaccard 0.25 — matches this session's own earlier, separately-
-      confirmed conclusion that NieR:Automata was the closer real match.
+      Jaccard 0.25 — NieR:Automata is the closer real match, which the
+      blended score alone gets wrong.
 
     Genres aren't used here on purpose: the catalog's genre vocabulary is
     small enough (RPG, Adventure, Indie, Action, ...) that most broadly-
@@ -1370,16 +1362,13 @@ def most_similar_seed_games_blended(
     tag match above a deeper thematic one that just doesn't happen to share
     as many exact tag words.
 
-    Confirmed live: recommending "Stellar Blade" (Action; Sci-fi) against a
-    player's owned "God of War" (RPG/Hack and slash/Adventure; Fantasy) and
-    "NieR:Automata" (RPG/Hack and slash; Sci-fi, Fantasy, Drama) — TF-IDF
-    alone ranked God of War first purely because it matches one more raw
-    genre token (3/3 vs NieR's 2/3), even though NieR's theme match
-    ("Science fiction") and actual premise (androids reclaiming a
-    machine-dystopia on a ravaged Earth) are the far closer real
-    comparison. The embedding (now correctly including description text —
-    see the embed-game-description fix) captures that meaning-level
-    closeness TF-IDF's bag-of-words weighting can't.
+    Pure genre-token overlap can rank a shallow tag match above a deeper
+    thematic one that doesn't happen to share as many raw tokens — see
+    _theme_jaccard's own docstring for a worked example of the same shape.
+    Blending in semantic embedding similarity catches what tag overlap
+    can't: a shared premise or theme the description text captures but no
+    genre/theme tag does (now that the embedding correctly includes
+    description text — see the embed-game-description fix).
 
     Widens the TF-IDF candidate pool before blending (top_n * 3, min 6) so
     a strong semantic match that would have ranked just outside pure-
@@ -1934,13 +1923,14 @@ CONTINUE_PLAYING_MIN_STALENESS_DAYS = 14
 #: RecommendationDelivered.context for this lane — see _repeat_delivery_penalties.
 CONTINUE_PLAYING_CONTEXT = "continue_playing"
 
-# Round 3 ranking. Confirmed live before this: the lane was a pure TF-IDF
-# taste_fit sort (staleness saturated at exactly 1.0 for anything untouched
-# ≥457 days, and the top-10 taste_fit spread was only 0.43-0.48), so the same
-# ten barely-started games came back on every visit while genuinely
-# in-progress ones (midway/deep/edge-of-done, favorites) ranked below them.
-# Investment now dominates the ordering (tier ladder spread 0.65 × 0.35 =
-# 0.23 vs taste_fit's 0.02), taste and quality break ties, staleness nudges.
+# See specs/enhanced-recommendations.md Phase 7 Round 3. Before this, the
+# lane was a pure TF-IDF taste_fit sort (staleness saturated at exactly
+# 1.0 for anything untouched ≥457 days, and the top-10 taste_fit spread
+# was only 0.43-0.48), so the same ten barely-started games came back on
+# every visit while genuinely in-progress ones (midway/deep/edge-of-done,
+# favorites) ranked below them. Investment now dominates the ordering
+# (tier ladder spread 0.65 × 0.35 = 0.23 vs taste_fit's 0.02), taste and
+# quality break ties, staleness nudges.
 CONTINUE_PLAYING_WEIGHT_TASTE = 0.35
 CONTINUE_PLAYING_WEIGHT_INVESTMENT = 0.35
 CONTINUE_PLAYING_WEIGHT_QUALITY = 0.20
@@ -2334,10 +2324,11 @@ def save_recommendations(user: User, db: Session, recs: list[dict]):
     # comment in models.py for why GET /recommendations needs it.
     generation_batch_id = str(_uuid.uuid4())
 
-    # Phase 4: which seed game each rec's "why you'd like this" would
-    # cite, and how strong that specific comparison actually is — computed
-    # once here (not at explanation-request time) so a "weak comparison
-    # rate" can be read straight off the persisted batch later.
+    # See specs/enhanced-recommendations.md Phase 4: which seed game each
+    # rec's "why you'd like this" would cite, and how strong that specific
+    # comparison actually is — computed once here (not at explanation-
+    # request time) so a "weak comparison rate" can be read straight off
+    # the persisted batch later.
     seed_ids = get_seed_game_ids(user, db)
 
     for rec in recs:
@@ -2495,11 +2486,11 @@ def _evaluate_ranker_candidate(training_examples: list[dict], previous_ndcg: Opt
     baseline_scores = [ex["features"].get("genre_match", 0.0) for ex in test_split]
 
     # calculate_ndcg/calculate_mrr return numpy floats (round() on a numpy
-    # scalar stays numpy) — psycopg2 can't bind those (confirmed live:
-    # "schema np does not exist", psycopg2 misreading the numpy repr as a
-    # schema-qualified SQL identifier), and SQLite's test driver is
-    # permissive enough to hide the bug entirely. Coerce to real Python
-    # floats before these ever reach a RankerEvalRun row.
+    # scalar stays numpy) — psycopg2 can't bind those: it raises "schema
+    # np does not exist", misreading the numpy repr as a schema-qualified
+    # SQL identifier. SQLite's test driver is permissive enough to hide
+    # this entirely. Coerce to real Python floats before these ever reach
+    # a RankerEvalRun row.
     candidate_ndcg = float(calculate_ndcg(y_true, candidate_scores, k=10))
     baseline_ndcg = float(calculate_ndcg(y_true, baseline_scores, k=10))
     candidate_mrr = float(calculate_mrr(y_true, candidate_scores))
@@ -2692,9 +2683,9 @@ def retrain_models(db: Session, trigger: str = "unknown"):
 
                 # Skip games with no meaningful taste signal. A "dismiss"
                 # (e.g. suppressing a duplicate/wrong edition) is deliberately
-                # excluded here too — confirmed live: a dismissed, 0-playtime
-                # game fell through to the playtime<60 branch below and
-                # became a negative training LABEL, contradicting this
+                # excluded here too: without this, a dismissed 0-playtime
+                # game falls through to the playtime<60 branch below and
+                # becomes a negative training LABEL, contradicting this
                 # file's own documented rule (see extract_feedback_genre_
                 # preferences' docstring) that dismiss carries no taste signal.
                 if ug.playtime_minutes == 0 and feedback_type not in ("like", "dislike"):
