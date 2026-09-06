@@ -16,10 +16,10 @@ class TestJsonColumn:
 
     def test_compiles_to_plain_json_on_sqlite(self):
         """The portable fallback the test suite actually runs against —
-        confirmed live that a bare `postgresql.JSONB` column type can't
-        even be rendered by SQLite's DDL compiler at all (CompileError),
-        which is why this needs the with_variant form rather than a
-        straight JSONB import."""
+        a bare `postgresql.JSONB` column type can't even be rendered by
+        SQLite's DDL compiler at all (CompileError), which is why this
+        needs the with_variant form rather than a straight JSONB
+        import."""
         assert str(json_column().compile(dialect=sqlite.dialect())) == "JSON"
 
     def test_game_igdb_artwork_candidates_uses_json_column(self):

@@ -9,14 +9,13 @@ from datetime import datetime, timezone
 
 def json_column():
     """
-    Plain JSON on every dialect except Postgres, where it becomes JSONB —
-    a real, confirmed-live bug otherwise: plain Postgres `json` has no
-    equality operator, so any query doing `SELECT DISTINCT` over a row
-    that includes a plain-JSON column fails outright
-    (psycopg2.errors.UndefinedFunction). Confirmed live this silently
-    broke three separate hourly Celery tasks' tiered-priority queries
+    Plain JSON on every dialect except Postgres, where it becomes JSONB:
+    plain Postgres `json` has no equality operator, so any query doing
+    `SELECT DISTINCT` over a row that includes a plain-JSON column fails
+    outright (psycopg2.errors.UndefinedFunction) — this silently breaks
+    three separate hourly Celery tasks' tiered-priority queries
     (games_needing_embeddings, games_needing_steam_features,
-    games_needing_reviews) — never caught by the test suite, which runs
+    games_needing_reviews). Never caught by the test suite, which runs
     entirely against SQLite, whose JSON compiler is unaffected either
     way but can't render `postgresql.JSONB` directly (hence needing the
     portable with_variant form here, not a bare JSONB import).
@@ -79,10 +78,10 @@ class Game(Base):
     # GameCard's portrait grid (Library/Catalog, every real caller renders
     # it with usePortraitCover=true) when a game has no steam_appid to
     # derive steamLibraryCoverUrl from. Deliberately its own field, never
-    # header_image: a real, confirmed-live regression happened when this
-    # data briefly lived in header_image (a landscape-shaped field) and
-    # every landscape consumer force-cropped it — see igdb_artwork_url's
-    # own comment below for that history. Populated by
+    # header_image: this data briefly living in header_image (a landscape-
+    # shaped field) once made every landscape consumer force-crop it —
+    # see igdb_artwork_url's own comment below for that history.
+    # Populated by
     # services.igdb_match.cover_image_url.
     igdb_cover_url = Column(String(500), nullable=True)
     # IGDB's widescreen artwork (~16:9) — Steam's own header_image is already
@@ -112,10 +111,10 @@ class Game(Base):
     igdb_artwork_candidates = Column(json_column(), nullable=True)
     # When igdb_artwork_url was last pixel-checked for being a corrupted/
     # blank asset (services/image_validation.py) — null until the first
-    # check. Confirmed live: IGDB's own artworks field can contain a
-    # genuine, valid-JPEG, 200-OK image that is nonetheless entirely solid
-    # black (e.g. "Chaos Warrior") — no existing signal (HTTP status,
-    # content-type, width/height) catches this, only the actual pixels do.
+    # check. IGDB's own artworks field can contain a genuine, valid-JPEG,
+    # 200-OK image that is nonetheless entirely solid black — no existing
+    # signal (HTTP status, content-type, width/height) catches this, only
+    # the actual pixels do.
     # Lets validate_artwork_task converge over the catalog once instead of
     # re-checking an already-validated URL on every run.
     igdb_artwork_validated_at = Column(DateTime, nullable=True)
@@ -136,10 +135,9 @@ class Game(Base):
     # 4=early_access, 5=offline, 6=cancelled, 7=rumored, 8=delisted. Not
     # backfilled onto existing rows — NULL means "never checked," treated
     # permissively (same reasoning as first_release_date's own migration).
-    # Confirmed live: relying on first_release_date alone let a wrong/early
-    # IGDB date ("Ghost of Yotei: Complete Edition") mislabel an unreleased
-    # game as "Released N days ago" in New Releases — this is the real
-    # cross-check that catches it.
+    # Relying on first_release_date alone can let a wrong/early IGDB date
+    # mislabel an unreleased game as "Released N days ago" in New
+    # Releases — this is the real cross-check that catches it.
     igdb_status = Column(Integer, nullable=True)
     # IGDB's first_release_date, in full — release_year above is a derived
     # display scalar truncated from this at ingest time. Populated only by
@@ -169,8 +167,8 @@ class Game(Base):
     hltb_extra = Column(Float)
     hltb_completionist = Column(Float)
     # A co-op/multiplayer game's time, separate from the single-player
-    # fields above — confirmed live: "Project: Gorgon" (an MMO) has
-    # main_story/main_extra/completionist all 0 on HLTB, but a real 56h
+    # fields above — a co-op/multiplayer game (an MMO, say) can have
+    # main_story/main_extra/completionist all 0 on HLTB, but real hours
     # under "Co-Op" (howlongtobeatpy's coop_time/mp_time), which nothing
     # here read before this column existed (see 0041_game_hltb_coop.py).
     hltb_coop = Column(Float)
@@ -201,10 +199,10 @@ class Game(Base):
     # Set once a Steam review fetch returns fewer than
     # REVIEWS_PER_GAME_TARGET reviews — Steam genuinely has fewer than the
     # target for this game, not "hasn't been enriched enough yet". Same
-    # class of gap as steam_appid_checked_at above, confirmed live: a batch
-    # of small/niche owned titles (a handful of real reviews on Steam,
-    # nowhere near 25) kept being re-selected by every single enrichment
-    # run forever, since a count that can never reach the target never
+    # class of gap as steam_appid_checked_at above: a batch of small/niche
+    # owned titles (a handful of real reviews on Steam, nowhere near 25)
+    # can keep being re-selected by every single enrichment run forever,
+    # since a count that can never reach the target never
     # satisfies "has enough reviews" — starving every other game in the
     # library that hadn't been reached at all yet.
     reviews_exhausted_at = Column(DateTime, nullable=True)
@@ -214,7 +212,7 @@ class Game(Base):
     popularity_score = Column(Float, nullable=True)
     review_sentiment_score = Column(Float, nullable=True)
     
-    # Semantic embeddings for similarity matching (Phase 3.5)
+    # Semantic embeddings for similarity matching
     metadata_embedding = Column(LargeBinary, nullable=True)  # 384-dim float32 vector
     metadata_embedding_version = Column(String(20), nullable=True)  # e.g., "v1_minilm"
     metadata_embedded_at = Column(DateTime, nullable=True)
@@ -248,11 +246,10 @@ class UserGame(Base):
     # Σ(completion_pct_i * total_i) / Σ(total_i) across a game's sources,
     # and since completion_pct is itself plain unlocked/total*100 per
     # source, this reduces to the plain aggregate completion percentage —
-    # confirmed live while grounding continue-playing nudges in real
-    # per-game completion (see services/completion.py, which deliberately
-    # uses achievement_unlocked/achievement_count directly instead of this
-    # field, for a second reason: it's summed across sources, so a game
-    # owned on two platforms double-counts here).
+    # see services/completion.py, which deliberately grounds continue-
+    # playing nudges by using achievement_unlocked/achievement_count
+    # directly instead of this field, for a second reason: it's summed
+    # across sources, so a game owned on two platforms double-counts here.
     achievement_score = Column(Float, default=0.0)
 
     # backlog | playing | played (auto-assigned by sync)
@@ -346,10 +343,10 @@ class Recommendation(Base):
     als_score = Column(Float, default=0.0)
     content_score = Column(Float, default=0.0)
     learned_score = Column(Float, nullable=True)
-    # Computed but discarded before Phase 1 — novelty fed into `score` but
+    # Computed but previously discarded — novelty fed into `score` but
     # never reached the persisted row, so the display layer had no way to
-    # show it. quality_prior_score is Phase 1's replacement for the
-    # saturated learned ranker's share of the blend (see hybrid.py's
+    # show it. quality_prior_score replaced the saturated learned
+    # ranker's share of the blend (see hybrid.py's
     # RankingWeights). Nullable: existing rows predate both.
     novelty_score = Column(Float, nullable=True)
     quality_prior_score = Column(Float, nullable=True)
@@ -357,24 +354,26 @@ class Recommendation(Base):
     diversity_badge = Column(String(50), nullable=True)
     diversity_score = Column(Float, nullable=True)  # Semantic similarity score (0-1)
     explanation_text = Column(Text, nullable=True)
-    # Phase 4: fraction of explanation_text's own sentences that survived
-    # both grounding checks (llm.ollama_client.generate_grounded_
-    # explanation — cross-attribution + unverified numeric claims)
-    # unmodified. Nullable: existing rows predate this, and only set when
+    # See specs/enhanced-recommendations.md Phase 4: fraction of
+    # explanation_text's own sentences that survived both grounding
+    # checks (llm.ollama_client.generate_grounded_explanation —
+    # cross-attribution + unverified numeric claims) unmodified.
+    # Nullable: existing rows predate this, and only set when
     # an explanation is actually (re)generated, not backfilled.
     explanation_grounding_score = Column(Float, nullable=True)
     generated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     # Shared by every row from one save_recommendations() call — lets
     # GET /recommendations log a RecommendationDelivered batch once per
-    # actual regeneration instead of once per page load. Confirmed live:
-    # minting a fresh batch_id on every GET meant five browser refreshes
-    # of an unchanged list gave every game the exact same delivery_count,
-    # so _repeat_delivery_penalties' uniform subtraction changed no
-    # relative ordering at all — the rotation mechanism was inert
+    # actual regeneration instead of once per page load. Minting a fresh
+    # batch_id on every GET would give every game the exact same
+    # delivery_count across repeated refreshes of an unchanged list, so
+    # _repeat_delivery_penalties' uniform subtraction would change no
+    # relative ordering at all — the rotation mechanism would be inert
     # precisely when it mattered. Nullable: existing rows predate this.
     generation_batch_id = Column(String(36), nullable=True)
-    # Phase 4: how good the "most similar to X" comparison this rec would
-    # cite actually is — strong / weak / ungrounded, graded on raw theme
+    # See specs/enhanced-recommendations.md Phase 4: how good the "most
+    # similar to X" comparison this rec would cite actually is — strong /
+    # weak / ungrounded, graded on raw theme
     # Jaccard overlap (see hybrid.classify_comparison_strength's own
     # docstring for why raw Jaccard, not the blended TF-IDF+semantic score
     # most_similar_seed_games_blended returns). Nullable: existing rows
@@ -484,7 +483,7 @@ class RecommendationInteracted(Base):
 
 class UserProfile(Base):
     """
-    User taste profile and preferences (Phase 1).
+    User taste profile and preferences (see specs/enhanced-recommendations.md Phase 1).
     Stores questionnaire responses as raw JSON and optional taste description.
     """
     __tablename__ = "user_profile"
@@ -518,7 +517,7 @@ class UserProfile(Base):
 
 class UserReview(Base):
     """
-    User-written reviews for games (Phase 1).
+    User-written reviews for games (see specs/enhanced-recommendations.md Phase 1).
     Explicit feedback for recommendation learning.
     """
     __tablename__ = "user_review"
@@ -581,7 +580,7 @@ class RecommendationFeedback(Base):
 
 class RankingConfig(Base):
     """
-    Versioned ranking weight configurations (Phase 2).
+    Versioned ranking weight configurations (see specs/enhanced-recommendations.md Phase 2).
     Allows A/B testing and rollback of ranking parameters.
     """
     __tablename__ = "ranking_config"
@@ -594,7 +593,7 @@ class RankingConfig(Base):
     version = Column(String(32), nullable=False, unique=True)
     content_weight = Column(Float, nullable=False)
     learned_weight = Column(Float, nullable=False)
-    # The learned ranker's replacement share (Phase 1) — IGDB rating
+    # The learned ranker's replacement share — IGDB rating
     # (vote-count shrunk), review sentiment, and length-fit, promoted from
     # the display-only "Strength %" into actual ranking. Deliberately
     # excludes popularity/niche, which novelty_weight already covers from
@@ -613,7 +612,8 @@ class RankingConfig(Base):
 class RankerEvalRun(Base):
     """
     One row per retrain_models() attempt at training a user's learned
-    ranker (Phase 4) — whether or not the candidate was actually accepted.
+    ranker (see specs/enhanced-recommendations.md Phase 4) — whether or
+    not the candidate was actually accepted.
     RANKER_MODEL_PATH is a single fixed path overwritten in place, so this
     table is the only history of what happened at each retrain: a
     rejected candidate never writes a pickle at all, and even an accepted

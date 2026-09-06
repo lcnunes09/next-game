@@ -29,9 +29,9 @@ def _find_game(db: Session, title: PSNTitle) -> Game | None:
     # played-titles entry by name) has only the latter. Without this
     # fallback, every sync re-ran _find_game with title_id="" and always
     # missed, so upsert_game always created a brand new Game for the same
-    # real trophy-only title on every single sync — confirmed live: a title
-    # whose trophy-list name shares no words with its playtime-list name
-    # (so the name-join in psn.py never connects them) kept spawning a
+    # real trophy-only title on every single sync: a title whose
+    # trophy-list name shares no words with its playtime-list name (so
+    # the name-join in psn.py never connects them) would keep spawning a
     # fresh duplicate row each time, not just the same duplicate twice.
     for identifier in (title.title_id, title.np_communication_id):
         if not identifier:

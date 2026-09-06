@@ -34,8 +34,8 @@ settings = get_settings()
 
 ACHIEVEMENTS_URL = "https://achievements.xboxlive.com"
 
-#: Comfortably above the largest achievement list seen in the wild (Forza
-#: Horizon 5 has 164). Responses are still checked against pagingInfo.
+#: Comfortably above the largest observed real achievement list (164).
+#: Responses are still checked against pagingInfo.
 ACHIEVEMENT_PAGE_SIZE = 500
 
 #: Titles the Xbox app detected running on Windows rather than Xbox titles the

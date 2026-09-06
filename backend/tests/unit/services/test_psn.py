@@ -165,12 +165,13 @@ class TestConsoleMapping:
         assert title.consoles == frozenset()
 
     def test_pspc_is_dropped_even_though_psnawp_reports_it(self):
-        """Real reported bug: PSNAWP's title_platform describes "platforms
-        this title belongs to" (its own docstring) — trophy-list metadata,
-        not confirmed account evidence. Ghost of Tsushima, Spider-Man 2, and
-        God of War Ragnarök all reported PSPC purely because Sony unifies
-        the PS5 and PC trophy lists, on a real account that never touched
-        the PC release. Must never be treated as ownership evidence."""
+        """PSNAWP's title_platform describes "platforms this title
+        belongs to" (its own docstring) — trophy-list metadata, not
+        confirmed account evidence. Ghost of Tsushima, Spider-Man 2, and
+        God of War Ragnarök can all report PSPC purely because Sony
+        unifies the PS5 and PC trophy lists, even on an account that
+        never touched the PC release. Must never be treated as ownership
+        evidence."""
         title = psn.PSNTitle(title_id="1", name="Ghost of Tsushima")
         psn._apply_trophies(title, _trophy_title(title_platform=frozenset({"PSPC"})))
         assert title.consoles == frozenset()
