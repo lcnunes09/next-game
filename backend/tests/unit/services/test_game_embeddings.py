@@ -25,6 +25,14 @@ from services.game_embeddings import (
 from models import Game
 
 
+def test_embedding_version_fits_its_db_column():
+    """Confirmed live: a too-long EMBEDDING_VERSION broke every successful
+    re-embed with a StringDataRightTruncation error, only surfacing once
+    the one-time backfill actually tried to persist a row — models.py's
+    metadata_embedding_version is String(20)."""
+    assert len(EMBEDDING_VERSION) <= 20
+
+
 class TestBuildGameMetadataText:
     def test_combines_genres_themes_tags_and_description(self):
         game = MagicMock(spec=Game)
