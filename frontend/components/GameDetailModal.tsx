@@ -16,6 +16,9 @@ import type { UserGame, UserGameSource, GameStatus } from "@/types"
 import { updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
 import { toast } from "sonner"
 
+// Mirrors IGDB_METADATA_STALENESS_DAYS in tasks/sync_tasks.py.
+const IGDB_METADATA_STALENESS_DAYS = 90
+
 interface GameDetailModalProps {
   userGame?: UserGame | null  // Optional - for library games
   game?: import("@/types").Game | null  // Optional - for recommendation games
@@ -128,7 +131,14 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   }, [userGame?.id, open, userGame, gameOnly])
 
   // Trigger enrichment when the modal opens for a game still missing IGDB
-  // data, HLTB times, or community tags. Steam appid backfill deliberately
+  // data, HLTB times, or community tags — or whose IGDB data is stale (see
+  // IGDB_METADATA_STALENESS_DAYS below: same rule the backend's own
+  // periodic refresh uses, tasks/sync_tasks.py — a game that already has
+  // IGDB data isn't exempt from this trigger forever, since IGDB's own
+  // entry can be edited/expanded after the game was first enriched; the
+  // backend re-checks match confidence before actually re-fetching
+  // anything, so this is only a coarse "is it worth asking" gate here).
+  // Steam appid backfill deliberately
   // is NOT part of this gate, even though the endpoint still attempts it as
   // a bonus: some games genuinely have no Steam listing IGDB can map to, so
   // steam_appid would never become truthy. Gating on it caused a confirmed
@@ -141,8 +151,11 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   // must not re-trigger a refetch every time the modal opens.
   useEffect(() => {
     if (!open || !game || !game.id) return
+    const igdbIsStale =
+      !!game.igdb_enriched_at &&
+      Date.now() - new Date(game.igdb_enriched_at).getTime() > IGDB_METADATA_STALENESS_DAYS * 24 * 60 * 60 * 1000
     const needsEnrichment =
-      !game.igdb_enriched_at || !game.hltb_enriched_at || game.steam_tags == null
+      !game.igdb_enriched_at || !game.hltb_enriched_at || game.steam_tags == null || igdbIsStale
     if (!needsEnrichment) return
 
     let cancelled = false

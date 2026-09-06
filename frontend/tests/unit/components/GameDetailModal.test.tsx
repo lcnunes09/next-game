@@ -485,15 +485,15 @@ describe("GameDetailModal", () => {
       })
     })
 
-    it("does not fire once all four signals are already populated", async () => {
+    it("does not fire once all four signals are already populated and fresh", async () => {
       const { apiFetch } = await import("@/lib/api")
       renderModal(
         makeUserGame({
           game: {
             ...makeUserGame().game,
             steam_appid: 570,
-            igdb_enriched_at: "2026-01-01T00:00:00Z",
-            hltb_enriched_at: "2026-01-01T00:00:00Z",
+            igdb_enriched_at: new Date().toISOString(),
+            hltb_enriched_at: new Date().toISOString(),
             steam_tags: ["Souls-like"],
           },
         })
@@ -511,8 +511,8 @@ describe("GameDetailModal", () => {
           game: {
             ...makeUserGame().game,
             steam_appid: 570,
-            igdb_enriched_at: "2026-01-01T00:00:00Z",
-            hltb_enriched_at: "2026-01-01T00:00:00Z",
+            igdb_enriched_at: new Date().toISOString(),
+            hltb_enriched_at: new Date().toISOString(),
             steam_tags: [],
           },
         })
@@ -520,6 +520,31 @@ describe("GameDetailModal", () => {
 
       await new Promise((r) => setTimeout(r, 0))
       expect(apiFetch).not.toHaveBeenCalled()
+    })
+
+    it("fires again once igdb_enriched_at is older than IGDB_METADATA_STALENESS_DAYS, even with everything else populated", async () => {
+      // Mirrors the backend's own periodic refresh (IGDB_METADATA_
+      // STALENESS_DAYS, tasks/sync_tasks.py) — a game already fully
+      // enriched isn't exempt from this trigger forever, since IGDB's own
+      // entry can be edited/expanded after the game was first checked.
+      const { apiFetch } = await import("@/lib/api")
+      const staleDate = new Date()
+      staleDate.setDate(staleDate.getDate() - 91)
+      renderModal(
+        makeUserGame({
+          game: {
+            ...makeUserGame().game,
+            steam_appid: 570,
+            igdb_enriched_at: staleDate.toISOString(),
+            hltb_enriched_at: new Date().toISOString(),
+            steam_tags: ["Souls-like"],
+          },
+        })
+      )
+
+      await waitFor(() => {
+        expect(apiFetch).toHaveBeenCalledWith("/api/catalog/enrich/1", { method: "POST" })
+      })
     })
 
     it("merges the whole returned game into state, not just steam_appid", async () => {
@@ -576,8 +601,8 @@ describe("GameDetailModal", () => {
             ...makeUserGame().game,
             steam_appid: null,
             igdb_id: 220508,
-            igdb_enriched_at: "2026-01-01T00:00:00Z",
-            hltb_enriched_at: "2026-01-01T00:00:00Z",
+            igdb_enriched_at: new Date().toISOString(),
+            hltb_enriched_at: new Date().toISOString(),
             steam_tags: [],
           },
         })
@@ -596,8 +621,8 @@ describe("GameDetailModal", () => {
       ;(apiFetch as ReturnType<typeof vi.fn>).mockResolvedValue({
         game: {
           ...makeUserGame().game,
-          igdb_enriched_at: "2026-01-01T00:00:00Z",
-          hltb_enriched_at: "2026-01-01T00:00:00Z",
+          igdb_enriched_at: new Date().toISOString(),
+          hltb_enriched_at: new Date().toISOString(),
           steam_tags: [], // a fresh [] instance every time this mock resolves
         },
       })

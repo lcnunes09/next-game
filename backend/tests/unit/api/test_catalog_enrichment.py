@@ -267,6 +267,63 @@ class TestIgdbEnrichment:
         assert response.json()["igdb_status"] == "skipped"
         mock_enrich.assert_not_called()
 
+    @patch("api.igdb.enrich_game")
+    def test_re_checks_a_confidently_matched_game_once_its_data_is_stale(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        """A game opened right now shouldn't have to wait for the weekly
+        refresh_stale_igdb_metadata_task (tasks/sync_tasks.py) — IGDB's own
+        entry can be edited after the initial match, and a user looking at
+        the game right now is exactly when it's worth checking again."""
+        from datetime import timedelta
+        from tasks.sync_tasks import IGDB_METADATA_STALENESS_DAYS
+
+        stale_at = datetime.now(timezone.utc) - timedelta(days=IGDB_METADATA_STALENESS_DAYS + 1)
+        game = _make_game(db_session, igdb_enriched_at=stale_at, igdb_match_method="steam_appid")
+
+        async def fake(g, db, **kwargs):
+            g.genres = ["Action", "Arcade"]
+            g.igdb_enriched_at = datetime.now(timezone.utc)
+            db.commit()
+            return g
+        mock_enrich.side_effect = fake
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        assert response.json()["igdb_status"] == "matched"
+        mock_enrich.assert_called_once()
+
+    @patch("api.igdb.enrich_game")
+    def test_a_recently_matched_game_is_not_re_checked(self, mock_enrich, client, test_user, db_session):
+        from datetime import timedelta
+        from tasks.sync_tasks import IGDB_METADATA_STALENESS_DAYS
+
+        recent_at = datetime.now(timezone.utc) - timedelta(days=IGDB_METADATA_STALENESS_DAYS - 1)
+        game = _make_game(db_session, igdb_enriched_at=recent_at, igdb_match_method="steam_appid")
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        assert response.json()["igdb_status"] == "skipped"
+        mock_enrich.assert_not_called()
+
+    @patch("api.igdb.enrich_game")
+    def test_a_stale_but_never_matched_game_is_left_to_recheck_unmatched_task(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        """method="none" is recheck_unmatched_task's own scope, not this
+        endpoint's — see that task's docstring on why re-verifying an
+        existing match is treated differently from filling in a miss."""
+        from datetime import timedelta
+        from tasks.sync_tasks import IGDB_METADATA_STALENESS_DAYS
+
+        stale_at = datetime.now(timezone.utc) - timedelta(days=IGDB_METADATA_STALENESS_DAYS + 1)
+        game = _make_game(db_session, igdb_enriched_at=stale_at, igdb_match_method="none")
+
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+
+        assert response.json()["igdb_status"] == "skipped"
+        mock_enrich.assert_not_called()
+
 
 class TestHltbEnrichment:
     @patch("api.hltb.enrich_game_hltb")
