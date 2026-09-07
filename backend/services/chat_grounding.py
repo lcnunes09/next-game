@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session, joinedload
 
 import platforms as platform_defs
 import subscriptions
-from models import SubscriptionCatalogEntry, User, UserGame, UserWishlist
+from models import Game, SubscriptionCatalogEntry, User, UserGame, UserWishlist
 from services.completion import completion_signal
 from services.igdb_match import MIN_CONFIDENCE, normalise, similarity
 
@@ -46,6 +46,15 @@ LIST_CAP = 5
 FILTER_LIST_CAP = 15
 #: How many titles named in one question get a fact card.
 MAX_TITLE_HITS = 3
+#: How many catalog rows an ILIKE prefilter is allowed to pull back before
+#: scoring — the catalog is far too large (~10k rows) to load and score
+#: every name the way the library (a few hundred rows at most) already
+#: does, so this bounds the one query that replaces that, matching
+#: api/catalog.py's own search endpoint's existing ilike pattern.
+CATALOG_LOOKUP_CANDIDATE_CAP = 200
+#: A description is a fact card ingredient, not the whole thing — capped
+#: so one game's blurb can't dominate the token budget.
+CATALOG_DESCRIPTION_CHARS = 200
 
 #: A question is about this player's own data when it carries one of these
 #: cues. The strict number validator applies only then — a general gaming
@@ -465,15 +474,56 @@ def filtered_library(rows: list[UserGame], *, genre: Optional[GenreMatch],
     return sorted(out, key=lambda ug: ug.playtime_minutes or 0, reverse=True)
 
 
+def _score_name_against_message(name: str, msg: str, msg_words: list[str], msg_tokens: set[str]) -> Optional[float]:
+    """1.0 for an exact word-boundary containment match ("Elden Ring" is
+    literally in the question); else the best n-gram similarity score if
+    it clears MIN_CONFIDENCE (igdb_match's own confidence bar, including
+    its series-number guard — "Hades" never matches "Hades II"); else
+    None. Shared by every title resolver below, library and catalog
+    alike, so "does this candidate name match this question" is answered
+    exactly one way."""
+    norm = normalise(name)
+    if len(norm) < 4:
+        return None
+    if re.search(rf"(?<![a-z0-9]){re.escape(norm)}(?![a-z0-9])", msg):
+        return 1.0
+    name_words = norm.split()
+    if not (msg_tokens & {w for w in name_words if len(w) >= 4}):
+        return None
+    best = 0.0
+    for n in {max(1, len(name_words) - 1), len(name_words), len(name_words) + 1}:
+        for i in range(0, max(0, len(msg_words) - n) + 1):
+            best = max(best, similarity(norm, " ".join(msg_words[i:i + n])))
+    return best if best >= MIN_CONFIDENCE else None
+
+
+def _rank_and_dedupe(hits: list[tuple[str, str, int, float]], max_hits: int) -> list[tuple[str, float]]:
+    """hits: (normalised_name, sort_key_extra_true_first, game_id, score).
+    Only another EXACT hit outranks a shorter contained name ("Hades"
+    inside a matched "Hades II"); a fuzzy longer hit never displaces an
+    exact shorter one ("Elden Ring" when "Elden Ring Nightreign" merely
+    scores above the bar). Returns (game_id_str, score) pairs — callers
+    map back to their own richer type; game_id is stringified only so
+    this helper stays type-agnostic between UserGame ids and Game ids."""
+    exact_norms = [norm for norm, _, _, score in hits if score == 1.0]
+    hits = [h for h in hits if not any(other != h[0] and h[0] in other for other in exact_norms)]
+    hits.sort(key=lambda h: (h[3], h[1]), reverse=True)
+    out: list[tuple[str, float]] = []
+    taken: set[int] = set()
+    for _, _, game_id, score in hits:
+        if game_id in taken:
+            continue
+        taken.add(game_id)
+        out.append((game_id, score))
+        if len(out) >= max_hits:
+            break
+    return out
+
+
 def resolve_library_games(message: str, rows: list[UserGame], wishlist: dict[int, str],
                           max_hits: int = MAX_TITLE_HITS) -> list[ResolvedTitle]:
     """Titles the question names, resolved against the library and the
-    wishlist. Pass 1 is whole-name containment; pass 2 scores n-grams of
-    the question against names that share a token, accepting the same
-    confidence bar IGDB matching uses. igdb_match.similarity's series-
-    number guard keeps "Hades" from matching "Hades II", and a shorter
-    name contained in a longer matched one is the weaker reading and is
-    dropped. Library hits outrank wishlist hits."""
+    wishlist. Library hits outrank wishlist hits at an equal score."""
     msg = normalise(message)
     if not msg:
         return []
@@ -486,42 +536,78 @@ def resolve_library_games(message: str, rows: list[UserGame], wishlist: dict[int
     seen_ids = {c[0] for c in candidates}
     candidates.extend((gid, name, None, True) for gid, name in wishlist.items() if gid not in seen_ids)
 
-    hits: list[tuple[str, ResolvedTitle]] = []
-    for game_id, name, ug, on_wishlist in candidates:
-        norm = normalise(name)
-        if len(norm) < 4:
-            continue
-        if re.search(rf"(?<![a-z0-9]){re.escape(norm)}(?![a-z0-9])", msg):
-            hits.append((norm, ResolvedTitle(game_id, name, ug, on_wishlist, 1.0)))
-            continue
-        name_words = norm.split()
-        if not (msg_tokens & {w for w in name_words if len(w) >= 4}):
-            continue
-        best = 0.0
-        for n in {max(1, len(name_words) - 1), len(name_words), len(name_words) + 1}:
-            for i in range(0, max(0, len(msg_words) - n) + 1):
-                best = max(best, similarity(norm, " ".join(msg_words[i:i + n])))
-        if best >= MIN_CONFIDENCE:
-            hits.append((norm, ResolvedTitle(game_id, name, ug, on_wishlist, best)))
+    by_id = {c[0]: c for c in candidates}
+    hits = []
+    for game_id, name, ug, _on_wishlist in candidates:
+        score = _score_name_against_message(name, msg, msg_words, msg_tokens)
+        if score is not None:
+            hits.append((normalise(name), ug is not None, game_id, score))
 
-    # Only another EXACT hit outranks a shorter contained name ("Hades"
-    # inside a matched "Hades II"); a fuzzy longer hit never displaces an
-    # exact shorter one ("Elden Ring" when "Elden Ring Nightreign" merely
-    # scores above the bar).
-    exact_norms = [norm for norm, rt in hits if rt.score == 1.0]
-    hits = [(norm, rt) for norm, rt in hits if not any(other != norm and norm in other for other in exact_norms)]
-    hits.sort(key=lambda h: (h[1].score, h[1].user_game is not None), reverse=True)
+    ranked = _rank_and_dedupe(hits, max_hits)
+    return [
+        ResolvedTitle(game_id, by_id[game_id][1], by_id[game_id][2], by_id[game_id][3], score)
+        for game_id, score in ranked
+    ]
 
-    out: list[ResolvedTitle] = []
-    taken: set[int] = set()
-    for _, rt in hits:
-        if rt.game_id in taken:
-            continue
-        taken.add(rt.game_id)
-        out.append(rt)
-        if len(out) >= max_hits:
-            break
-    return out
+
+def resolve_catalog_game(message: str, db: Session, *, exclude_ids: frozenset[int] = frozenset(),
+                         max_hits: int = 1) -> list[Game]:
+    """A game named in the question that is not already in the library or
+    wishlist — resolved against the whole catalog, not just the small set
+    resolve_library_games already covers. Only worth calling once that
+    resolver (and resolve_referent) have both come up empty: the catalog
+    is orders of magnitude larger than a library, so this trades an exact
+    in-memory pass for a bounded SQL prefilter (the same Game.name.ilike
+    pattern api/catalog.py's own search already uses) before applying the
+    identical scoring _score_name_against_message uses everywhere else."""
+    msg = normalise(message)
+    if not msg:
+        return []
+    msg_words = msg.split()
+    msg_tokens = {w for w in msg_words if len(w) >= 4}
+    if not msg_tokens:
+        return []
+
+    query = db.query(Game).filter(or_(*[Game.name.ilike(f"%{t}%") for t in msg_tokens]))
+    if exclude_ids:
+        query = query.filter(~Game.id.in_(exclude_ids))
+    candidates = query.limit(CATALOG_LOOKUP_CANDIDATE_CAP).all()
+
+    by_id = {g.id: g for g in candidates}
+    hits = []
+    for game in candidates:
+        score = _score_name_against_message(game.name, msg, msg_words, msg_tokens)
+        if score is not None:
+            hits.append((normalise(game.name), True, game.id, score))
+
+    ranked = _rank_and_dedupe(hits, max_hits)
+    return [by_id[game_id] for game_id, _score in ranked]
+
+
+def catalog_game_fact_lines(game: Game, on_wishlist: bool) -> str:
+    """A catalog game's real facts for a player who does not own it —
+    genre/rating/length/where it's released, from the same IGDB/HLTB data
+    already shown elsewhere in this app, never anything personal (no
+    status/hours/rating-by-you, since there is none)."""
+    parts = [f"{game.name} — owned: no"]
+    if game.genres:
+        parts.append(f"genres: {', '.join(game.genres)}")
+    if game.themes:
+        parts.append(f"themes: {', '.join(game.themes)}")
+    if game.developer:
+        parts.append(f"developer: {game.developer}")
+    if game.release_year:
+        parts.append(f"released: {game.release_year}")
+    if game.igdb_rating is not None:
+        parts.append(f"IGDB rating: {round(game.igdb_rating)}/100")
+    if game.hltb_main:
+        parts.append(f"main story length: ~{round(game.hltb_main)}h")
+    if game.igdb_platforms:
+        parts.append(f"available on: {', '.join(game.igdb_platforms)}")
+    parts.append(f"on wishlist: {'yes' if on_wishlist else 'no'}")
+    if game.description:
+        parts.append(f"description: {game.description[:CATALOG_DESCRIPTION_CHARS]}")
+    return "; ".join(parts)
 
 
 # ── Assembly ───────────────────────────────────────────────────────────────
@@ -585,12 +671,26 @@ def build_grounding(
     elif genre is None and status is None:
         # A genre/status question ("any RPGs in my backlog?") is answered by
         # the filtered block below, never reported as a title that wasn't found.
-        asked = detect_ownership_question(message)
-        if asked:
-            line = f"No game matching '{asked}' found in your library or wishlist."
-            blocks.append("Lookup for games named in the question:\n- " + line)
-            direct.append(line)
-            fired.append("title_not_found")
+        # A title named in the question but absent from the library/wishlist
+        # may still be a real catalog game — checked before reporting it as
+        # not found at all, so "what do you know about X" gets a real answer.
+        exclude_ids = frozenset(ug.game_id for ug in rows if ug.game is not None) | frozenset(wishlist.keys())
+        catalog_hits = resolve_catalog_game(message, db, exclude_ids=exclude_ids)
+        if catalog_hits:
+            cards = [catalog_game_fact_lines(g, on_wishlist=False) for g in catalog_hits]
+            blocks.append(
+                "Catalog lookup for games named in the question (not in your library or wishlist):\n"
+                + "\n".join(f"- {c}" for c in cards)
+            )
+            names.extend(g.name for g in catalog_hits)
+            fired.append("catalog_lookup")
+        else:
+            asked = detect_ownership_question(message)
+            if asked:
+                line = f"No game matching '{asked}' found in your library or wishlist."
+                blocks.append("Lookup for games named in the question:\n- " + line)
+                direct.append(line)
+                fired.append("title_not_found")
 
     platform = detect_platforms(message)
     recency = requests_recency(message)
