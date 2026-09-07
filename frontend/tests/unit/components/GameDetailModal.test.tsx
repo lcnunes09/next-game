@@ -214,6 +214,34 @@ describe("GameDetailModal", () => {
     expect(screen.queryByText("Souls-like")).not.toBeInTheDocument()
   })
 
+  describe("Available On", () => {
+    it("renders nothing when igdb_platforms is null or empty", () => {
+      const game = makeUserGame({ game: { ...makeUserGame().game, igdb_platforms: null } })
+      renderModal(game)
+      expect(screen.queryByText("Available On")).not.toBeInTheDocument()
+    })
+
+    it("shows a family badge per distinct platform family", () => {
+      const game = makeUserGame({
+        game: { ...makeUserGame().game, igdb_platforms: ["PC (Microsoft Windows)", "PlayStation 5", "Xbox Series X|S"] },
+      })
+      renderModal(game)
+      expect(screen.getByText("Available On")).toBeInTheDocument()
+      expect(screen.getByTitle("Available on PC")).toBeInTheDocument()
+      expect(screen.getByTitle("Available on PlayStation")).toBeInTheDocument()
+      expect(screen.getByTitle("Available on Xbox")).toBeInTheDocument()
+    })
+
+    it("shows an exclusive badge, not a family list, when only one family is present", () => {
+      const game = makeUserGame({
+        game: { ...makeUserGame().game, igdb_platforms: ["PlayStation 4", "PlayStation 5"] },
+      })
+      renderModal(game)
+      expect(screen.getByText("PlayStation Exclusive")).toBeInTheDocument()
+      expect(screen.queryByTitle("Available on PlayStation")).not.toBeInTheDocument()
+    })
+  })
+
   it("renders all five status selector buttons", () => {
     renderModal(makeUserGame())
     for (const label of ["Backlog", "Playing", "Played", "Paused", "Abandoned"]) {

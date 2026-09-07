@@ -44,6 +44,8 @@ export interface Game {
   hltb_enriched_at: string | null
   /** Real player-voted community tags (Souls-like, Roguelike, Difficult, ...) — distinct from genres/themes above, which are IGDB's own categorization. */
   steam_tags: string[] | null
+  /** IGDB's own "where can I get this" — catalog-wide platform availability, not this user's ownership (see UserGame.platforms for that). Null on rows never re-checked since this field existed. */
+  igdb_platforms?: string[] | null
 }
 
 /** One live IGDB search hit — not yet a catalog Game, just a pick candidate. */

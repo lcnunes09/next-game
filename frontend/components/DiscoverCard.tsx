@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button"
 import { getDiscoverExplanation, giveFeedback, addToWishlist, removeFromWishlist, setWishlistPlatform } from "@/lib/api"
 import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating, formatDaysAgo, daysSince, isFutureDate, formatDaysUntil, daysUntil, coverThumbSrcs } from "@/lib/utils"
 import { ADDABLE_PLATFORM_CONFIG } from "@/lib/platforms"
+import { availabilityFamilies, familyMeta } from "@/lib/igdbPlatforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import type { DiscoverItem as DiscoverItemType } from "@/types"
 import { toast } from "sonner"
@@ -81,6 +82,10 @@ function DiscoverCardImpl({
   const igdbId = game?.igdb_id ?? null
   const igdbRating = displayIgdbRating(game)
   const subscriptionBadges = dedupedSubscriptionBadges(item.subscription_sources)
+  // Where IGDB says this is actually available — matters most on Wishlist
+  // (deciding where to get it) and to flag a platform exclusive.
+  const availableOn = availabilityFamilies(game?.igdb_platforms)
+  const isPlatformExclusiveGame = availableOn.length === 1
   // Only ever populated for games ingested via the new-releases or
   // upcoming-releases lanes — every other discover item has a null
   // first_release_date, so this label shows up exactly where it's
@@ -298,6 +303,31 @@ function DiscoverCardImpl({
               </div>
             )}
           </div>
+
+          {/* Available on — IGDB's own release-platform list. */}
+          {availableOn.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1 text-xs">
+              <span className="text-text-muted">Available on</span>
+              {isPlatformExclusiveGame ? (
+                <span
+                  title={`Only released on ${familyMeta(availableOn[0]).label}`}
+                  className={cn("rounded-full border px-2 py-0.5 text-xs font-medium", familyMeta(availableOn[0]).badgeClass)}
+                >
+                  {familyMeta(availableOn[0]).label} Exclusive
+                </span>
+              ) : (
+                availableOn.map((family) => (
+                  <span
+                    key={family}
+                    title={`Available on ${familyMeta(family).label}`}
+                    className={cn("rounded-full border px-2 py-0.5 text-xs", familyMeta(family).badgeClass)}
+                  >
+                    {familyMeta(family).label}
+                  </span>
+                ))
+              )}
+            </div>
+          )}
 
           {/* Intended platform — wishlist tab only */}
           {showPlatformPicker && (
