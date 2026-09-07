@@ -132,6 +132,18 @@ _OWNERSHIP_RES = (
 )
 
 
+#: "Have I finished it?" — a question that names no title but points back
+#: at one from an earlier turn. The referent is resolved from the previous
+#: turns deterministically rather than left to the model, which otherwise
+#: answers about whichever game happens to top a list in the sheet.
+_ANAPHORA_RE = re.compile(
+    r"\b(it|that|this|those|them|that one|this one|the first one|the second one|the last one)\b",
+    re.IGNORECASE,
+)
+#: How many previous turns are searched for the referent, most recent first.
+REFERENT_HISTORY_TURNS = 4
+
+
 @dataclass
 class GroundingContext:
     facts_text: str
@@ -457,11 +469,26 @@ def resolve_library_games(message: str, rows: list[UserGame], wishlist: dict[int
 
 # ── Assembly ───────────────────────────────────────────────────────────────
 
+def resolve_referent(message: str, history: Optional[list], rows: list[UserGame],
+                     wishlist: dict[int, str]) -> list[ResolvedTitle]:
+    """The game(s) a pronoun in the question points back at, from the most
+    recent turn that names any — empty when the question has no pronoun
+    or nothing earlier names a game."""
+    if not history or not _ANAPHORA_RE.search(message or ""):
+        return []
+    for turn in reversed(history[-REFERENT_HISTORY_TURNS:]):
+        found = resolve_library_games(turn.get("content") or "", rows, wishlist)
+        if found:
+            return found
+    return []
+
+
 def build_grounding(
     user: User,
     db: Session,
     message: str,
     context_game_ids: Optional[list[int]] = None,
+    history: Optional[list] = None,
 ) -> GroundingContext:
     rows = load_library_snapshot(user, db)
     wishlist = load_wishlist_names(user, db)
@@ -475,6 +502,12 @@ def build_grounding(
     status = detect_status(message)
 
     resolved = resolve_library_games(message, rows, wishlist)
+    header = "Lookup for games named in the question:"
+    if not resolved:
+        resolved = resolve_referent(message, history, rows, wishlist)
+        if resolved:
+            header = "Games referred to earlier in this conversation (what \"it\"/\"that\" means here):"
+            fired.append("history_referent")
     if resolved:
         owned_ids = [r.game_id for r in resolved if r.user_game is not None]
         sub_sources = load_subscription_sources(db, user, owned_ids)
@@ -483,9 +516,15 @@ def build_grounding(
             if r.user_game is not None else f"{r.name} — owned: no; on wishlist: yes"
             for r in resolved
         ]
-        blocks.append("Lookup for games named in the question:\n" + "\n".join(f"- {c}" for c in cards))
+        blocks.append(header + "\n" + "\n".join(f"- {c}" for c in cards))
         names.extend(r.name for r in resolved)
-        fired.append("title_lookup")
+        if "history_referent" not in fired:
+            fired.append("title_lookup")
+        # A question about one specific game ("have I finished it?") is not
+        # a request for every game with that status — the card answers it,
+        # and a status list would only offer the model other games to pick.
+        if genre is None:
+            status = None
     elif genre is None and status is None:
         # A genre/status question ("any RPGs in my backlog?") is answered by
         # the filtered block below, never reported as a title that wasn't found.

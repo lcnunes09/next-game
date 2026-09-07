@@ -123,3 +123,4 @@ prompts; the synthetic error message is never sent back as history.
 |---|---|---|
 | 2026-09-07 | Initial draft, Phase 1 implemented | Claude Fable 5.1 |
 | 2026-09-07 | Phase 2 implemented: title lookup, genre x status, subscription, not-found line | Claude Fable 5.1 |
+| 2026-09-07 | Phase 3 implemented (frontend history); follow-up: a pronoun ("have I finished it?") resolves to the game named in the previous turn, and a question about one game no longer injects a status list | Claude Fable 5.1 |

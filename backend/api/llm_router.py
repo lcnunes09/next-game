@@ -36,8 +36,8 @@ def gaming_chat(body: ChatMessage, db: Session = Depends(get_db), user: User = D
     _acquire_ollama_or_503()
     # The facts the answer may cite are computed here, from the user's own
     # rows, before the model sees the question — see services/chat_grounding.
-    grounding = build_grounding(user, db, body.message, body.context_game_ids)
     history = [turn.model_dump() for turn in (body.history or [])]
+    grounding = build_grounding(user, db, body.message, body.context_game_ids, history=history)
     logger.info(
         "[llm] chat_grounding selectors=%s personal=%s history_turns=%d",
         grounding.selectors_fired, grounding.is_personal, len(history),
