@@ -461,23 +461,33 @@ describe("GameCard", () => {
       expect(screen.queryByText(/Exclusive/)).not.toBeInTheDocument()
     })
 
-    it("shows a family badge per distinct platform family", () => {
+    it("shows a badge per raw IGDB platform name, verbatim", () => {
       const ug = makeUserGame({
         game: { ...makeUserGame().game, igdb_platforms: ["PC (Microsoft Windows)", "PlayStation 5", "Xbox Series X|S"] },
       })
       render(<GameCard userGame={ug} />)
-      expect(screen.getByTitle("Available on PC")).toBeInTheDocument()
-      expect(screen.getByTitle("Available on PlayStation")).toBeInTheDocument()
-      expect(screen.getByTitle("Available on Xbox")).toBeInTheDocument()
+      expect(screen.getByTitle("Available on PC (Microsoft Windows)")).toBeInTheDocument()
+      expect(screen.getByTitle("Available on PlayStation 5")).toBeInTheDocument()
+      expect(screen.getByTitle("Available on Xbox Series X|S")).toBeInTheDocument()
     })
 
-    it("shows an exclusive badge, not a family list, when only one family is present", () => {
+    it("shows an exclusive badge, not a list, when only one platform is present", () => {
+      const ug = makeUserGame({
+        game: { ...makeUserGame().game, igdb_platforms: ["PC (Microsoft Windows)"] },
+      })
+      render(<GameCard userGame={ug} />)
+      expect(screen.getByText("PC (Microsoft Windows) Exclusive")).toBeInTheDocument()
+      expect(screen.queryByTitle("Available on PC (Microsoft Windows)")).not.toBeInTheDocument()
+    })
+
+    it("shows a plain list, not an exclusive badge, when the same platform family has multiple entries", () => {
       const ug = makeUserGame({
         game: { ...makeUserGame().game, igdb_platforms: ["PlayStation 4", "PlayStation 5"] },
       })
       render(<GameCard userGame={ug} />)
-      expect(screen.getByText("PlayStation Exclusive")).toBeInTheDocument()
-      expect(screen.queryByTitle("Available on PlayStation")).not.toBeInTheDocument()
+      expect(screen.queryByText(/Exclusive/)).not.toBeInTheDocument()
+      expect(screen.getByTitle("Available on PlayStation 4")).toBeInTheDocument()
+      expect(screen.getByTitle("Available on PlayStation 5")).toBeInTheDocument()
     })
   })
 })

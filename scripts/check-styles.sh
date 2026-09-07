@@ -26,7 +26,7 @@ for f in "${candidates[@]}"; do
   esac
   case "$f" in
     # Brand colours and token definitions are allowed to name raw colours.
-    *frontend/lib/platforms.ts|*frontend/lib/subscriptions.ts|*frontend/lib/igdbPlatforms.ts|*frontend/app/globals.css) continue ;;
+    *frontend/lib/platforms.ts|*frontend/lib/subscriptions.ts|*frontend/app/globals.css) continue ;;
   esac
   [ -f "$f" ] && files+=("$f")
 done

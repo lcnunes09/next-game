@@ -24,7 +24,7 @@ import { Button } from "@/components/ui/button"
 import { getDiscoverExplanation, giveFeedback, addToWishlist, removeFromWishlist, setWishlistPlatform } from "@/lib/api"
 import { cn, formatHltb, scoreToPercent, genreColors, displayIgdbRating, formatDaysAgo, daysSince, isFutureDate, formatDaysUntil, daysUntil, coverThumbSrcs } from "@/lib/utils"
 import { ADDABLE_PLATFORM_CONFIG } from "@/lib/platforms"
-import { availabilityFamilies, familyMeta } from "@/lib/igdbPlatforms"
+import { isPlatformExclusive } from "@/lib/igdbPlatforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import type { DiscoverItem as DiscoverItemType } from "@/types"
 import { toast } from "sonner"
@@ -82,10 +82,10 @@ function DiscoverCardImpl({
   const igdbId = game?.igdb_id ?? null
   const igdbRating = displayIgdbRating(game)
   const subscriptionBadges = dedupedSubscriptionBadges(item.subscription_sources)
-  // Where IGDB says this is actually available — matters most on Wishlist
-  // (deciding where to get it) and to flag a platform exclusive.
-  const availableOn = availabilityFamilies(game?.igdb_platforms)
-  const isPlatformExclusiveGame = availableOn.length === 1
+  // Where IGDB says this is actually available, verbatim — matters most on
+  // Wishlist (deciding where to get it) and to flag a platform exclusive.
+  const availableOn = game?.igdb_platforms ?? []
+  const isPlatformExclusiveGame = isPlatformExclusive(game?.igdb_platforms)
   // Only ever populated for games ingested via the new-releases or
   // upcoming-releases lanes — every other discover item has a null
   // first_release_date, so this label shows up exactly where it's
@@ -304,25 +304,25 @@ function DiscoverCardImpl({
             )}
           </div>
 
-          {/* Available on — IGDB's own release-platform list. */}
+          {/* Available on — IGDB's own release-platform list, verbatim. */}
           {availableOn.length > 0 && (
             <div className="flex flex-wrap items-center gap-1 text-xs">
               <span className="text-text-muted">Available on</span>
               {isPlatformExclusiveGame ? (
                 <span
-                  title={`Only released on ${familyMeta(availableOn[0]).label}`}
-                  className={cn("rounded-full border px-2 py-0.5 text-xs font-medium", familyMeta(availableOn[0]).badgeClass)}
+                  title={`Only released on ${availableOn[0]}`}
+                  className="rounded-full border border-bg-border bg-bg-elevated px-2 py-0.5 text-xs font-medium text-text-secondary"
                 >
-                  {familyMeta(availableOn[0]).label} Exclusive
+                  {availableOn[0]} Exclusive
                 </span>
               ) : (
-                availableOn.map((family) => (
+                availableOn.map((platform) => (
                   <span
-                    key={family}
-                    title={`Available on ${familyMeta(family).label}`}
-                    className={cn("rounded-full border px-2 py-0.5 text-xs", familyMeta(family).badgeClass)}
+                    key={platform}
+                    title={`Available on ${platform}`}
+                    className="rounded-full border border-bg-border px-2 py-0.5 text-xs text-text-secondary"
                   >
-                    {familyMeta(family).label}
+                    {platform}
                   </span>
                 ))
               )}
