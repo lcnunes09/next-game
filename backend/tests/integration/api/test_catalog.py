@@ -727,3 +727,15 @@ class TestCatalogGameImageFields:
         assert row["game"]["igdb_artwork_url"] == "https://images.igdb.com/igdb/image/upload/t_1080p/wide.jpg"
         assert row["game"]["igdb_artwork_width"] == 1920
         assert row["game"]["igdb_artwork_height"] == 1080
+
+    async def test_includes_igdb_platforms(self, client: AsyncClient, db):
+        make_user(db)
+        make_game(
+            db, steam_appid=None, name="Has Platforms", igdb_id=557,
+            igdb_platforms=["PC (Microsoft Windows)", "PlayStation 5"],
+        )
+
+        response = await client.get("/api/catalog", params={"search": "Has Platforms"})
+
+        row = next(r for r in response.json() if r["game"]["name"] == "Has Platforms")
+        assert row["game"]["igdb_platforms"] == ["PC (Microsoft Windows)", "PlayStation 5"]
