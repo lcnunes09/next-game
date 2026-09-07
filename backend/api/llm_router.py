@@ -1,14 +1,19 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+import logging
+
 from config import get_settings
 from database import get_db
 from api.deps import current_user
-from models import User, UserGame, Game
+from models import User
 from schemas import ChatMessage, ChatResponse, MoodSearchRead
 from llm.ollama_client import chat
+from services.chat_grounding import build_grounding
 from services.mood_search import build_mood_search_results
 from services.rate_limiter import acquire, Lane, RateLimitTimeout
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 settings = get_settings()
@@ -29,23 +34,15 @@ def _acquire_ollama_or_503() -> None:
 @router.post("/chat", response_model=ChatResponse)
 def gaming_chat(body: ChatMessage, db: Session = Depends(get_db), user: User = Depends(current_user)):
     _acquire_ollama_or_503()
-    context_games = None
-    if user and body.context_game_ids:
-        context_games = (
-            db.query(Game)
-            .filter(Game.id.in_(body.context_game_ids))
-            .all()
-        )
-    elif user:
-        context_games = (
-            db.query(Game)
-            .join(UserGame)
-            .filter(UserGame.user_id == user.id)
-            .order_by(UserGame.playtime_minutes.desc())
-            .limit(10)
-            .all()
-        )
-    response = chat(body.message, context_games)
+    # The facts the answer may cite are computed here, from the user's own
+    # rows, before the model sees the question — see services/chat_grounding.
+    grounding = build_grounding(user, db, body.message, body.context_game_ids)
+    history = [turn.model_dump() for turn in (body.history or [])]
+    logger.info(
+        "[llm] chat_grounding selectors=%s personal=%s history_turns=%d",
+        grounding.selectors_fired, grounding.is_personal, len(history),
+    )
+    response = chat(body.message, grounding=grounding, history=history)
     return ChatResponse(response=response)
 
 

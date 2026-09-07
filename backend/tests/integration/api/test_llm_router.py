@@ -58,6 +58,141 @@ class TestGamingChat:
             )
         assert response.status_code == 200
 
+    async def test_history_is_forwarded_in_order(self, client: AsyncClient, db):
+        make_user(db)
+        history = [
+            {"role": "user", "content": "What's my most played game?"},
+            {"role": "assistant", "content": "Dota 2."},
+        ]
+        with patch("api.llm_router.chat", return_value="ok") as mock_chat:
+            response = await client.post(
+                "/api/llm/chat", json={"message": "Have I finished it?", "history": history},
+            )
+        assert response.status_code == 200
+        assert mock_chat.call_args.kwargs["history"] == history
+
+    async def test_history_is_capped_by_the_schema(self, client: AsyncClient, db):
+        make_user(db)
+        history = [{"role": "user", "content": f"q{i}"} for i in range(11)]
+        response = await client.post("/api/llm/chat", json={"message": "hi", "history": history})
+        assert response.status_code == 422
+
+
+def _fabricating_ollama(reply: str):
+    """An Ollama client that answers with a fabricated reply, so a test can
+    show both what the endpoint actually sent and what survived validation."""
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    client.chat.return_value = {"message": {"content": reply}}
+    return client
+
+
+def _seed_library(db, user):
+    from datetime import datetime
+
+    games = [
+        ("Assassin's Creed Shadows", 13542, "playing", 10, datetime(2026, 9, 6)),
+        ("Ghost of Tsushima", 12168, "played", None, datetime(2026, 2, 25)),
+        ("DRAGON QUEST III HD-2D Remake", 7287, "played", 10, None),
+        ("NieR:Automata", 5615, "played", 10, None),
+        ("Hades II", 5456, "played", 10, None),
+        ("Windbound", 60, "abandoned", 9, None),
+        ("ELDEN RING", 330, "paused", None, None),
+        ("Crime Scene Cleaner", 920, "playing", None, datetime(2026, 9, 7)),
+        ("The Forgotten City", 0, "backlog", None, None),
+        ("Disco Elysium", 0, "backlog", None, None),
+        ("Persona 5 Royal", 0, "backlog", None, None),
+        ("Baldur's Gate 3", 0, "backlog", None, None),
+    ]
+    for i, (name, minutes, status, rating, last_played) in enumerate(games):
+        game = make_game(db, steam_appid=5000 + i, name=name)
+        make_user_game(
+            db, user, game, playtime_minutes=minutes, status=status,
+            personal_rating=rating, last_played=last_played,
+        )
+
+
+@pytest.mark.asyncio
+class TestGroundedChatRegression:
+    """Each case pairs a real data question with the fabricated answer the
+    ungrounded chat used to give it, and checks two things: the true fact
+    reached the model, and the fabrication did not reach the user."""
+
+    async def _ask(self, client, message, reply):
+        ollama = _fabricating_ollama(reply)
+        with patch("llm.ollama_client._get_client", return_value=ollama), \
+             patch("llm.ollama_client._resolve_model", return_value="m"):
+            response = await client.post("/api/llm/chat", json={"message": message})
+        assert response.status_code == 200
+        sent = ollama.chat.call_args.kwargs["messages"][-1]["content"]
+        return sent, response.json()["response"]
+
+    async def test_games_owned(self, client: AsyncClient, db):
+        _seed_library(db, make_user(db))
+        sent, answer = await self._ask(
+            client, "How many games do I own in my library?",
+            "Based on the list provided, you have 10 games in your library. You own 12 games.",
+        )
+        assert "Games owned: 12" in sent
+        assert "10 games" not in answer
+        assert "You own 12 games." in answer
+
+    async def test_most_played_hours(self, client: AsyncClient, db):
+        _seed_library(db, make_user(db))
+        sent, answer = await self._ask(
+            client, "What is my most played game and how many hours do I have in it?",
+            "Your most played game is Assassin's Creed Shadows with over 50 hours. "
+            "Assassin's Creed Shadows has 225.7 hours.",
+        )
+        assert "- Assassin's Creed Shadows: 225.7h (playing)" in sent
+        assert "over 50 hours" not in answer
+        assert "225.7 hours" in answer
+
+    async def test_total_hours(self, client: AsyncClient, db):
+        _seed_library(db, make_user(db))
+        sent, answer = await self._ask(
+            client, "How many hours have I played in total?",
+            "You have likely accumulated approximately 200-250 hours of gameplay.",
+        )
+        assert "Total hours played: 756.3h" in sent
+        assert "200-250" not in answer
+
+    async def test_backlog_count(self, client: AsyncClient, db):
+        _seed_library(db, make_user(db))
+        sent, answer = await self._ask(
+            client, "How many games are in my backlog?",
+            "You have a total of 9 games in your backlog.",
+        )
+        assert "backlog 4" in sent
+        assert "9 games" not in answer
+
+    async def test_recently_played(self, client: AsyncClient, db):
+        _seed_library(db, make_user(db))
+        sent, _ = await self._ask(client, "Which games did I play most recently?", "Probably NieR.")
+        recent = sent.split("Most recently played, most recent first:")[1]
+        assert recent.index("Crime Scene Cleaner") < recent.index("Assassin's Creed Shadows")
+        assert "last played 2026-09-07" in recent
+
+    async def test_highest_rated(self, client: AsyncClient, db):
+        _seed_library(db, make_user(db))
+        sent, answer = await self._ask(
+            client, "What is my highest rated game?",
+            "Your highest rated game is Ghost of Tsushima with a rating of 9.5/10. "
+            "DRAGON QUEST III HD-2D Remake is rated 10/10.",
+        )
+        assert "- DRAGON QUEST III HD-2D Remake: 10/10 (played)" in sent
+        assert "9.5/10" not in answer
+        assert "10/10" in answer
+
+    async def test_general_question_is_left_alone(self, client: AsyncClient, db):
+        _seed_library(db, make_user(db))
+        _, answer = await self._ask(
+            client, "What makes From Software games special?",
+            "Their 3 Souls games share deliberate combat.",
+        )
+        assert answer == "Their 3 Souls games share deliberate combat."
+
 
 @pytest.mark.asyncio
 class TestMoodSearch:

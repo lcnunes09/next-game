@@ -332,6 +332,7 @@ def make_user_game(
     is_favorite: bool = False,
     hidden: bool = False,
     status_locked: bool = False,
+    last_played=None,
 ):
     from models import UserGame
     ug = UserGame(
@@ -343,6 +344,7 @@ def make_user_game(
         is_favorite=is_favorite,
         hidden=hidden,
         status_locked=status_locked,
+        last_played=last_played,
     )
     db.add(ug)
     db.commit()
