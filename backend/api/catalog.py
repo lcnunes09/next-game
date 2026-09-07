@@ -279,6 +279,7 @@ def _catalog_entry(
             "hltb_listed_no_data": game.hltb_listed_no_data,
             "hltb_enriched_at": game.hltb_enriched_at.isoformat() if game.hltb_enriched_at else None,
             "steam_tags": game.steam_tags,
+            "igdb_platforms": game.igdb_platforms,
         },
     }
 
