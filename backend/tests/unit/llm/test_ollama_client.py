@@ -21,6 +21,7 @@ from llm.ollama_client import (
     GroundedExplanation,
     generate_continue_playing_nudge,
     chat,
+    _check_chat_names,
     _check_chat_numbers,
     _trim_history,
     CHAT_SYSTEM_PROMPT,
@@ -1764,6 +1765,22 @@ class TestChat:
         assert "10 games" not in response
         assert "You own 304 games." in response
 
+    def test_a_name_violation_discards_the_whole_answer_not_just_that_sentence(self) -> None:
+        # A sentence that survives a name violation unscathed (no game name,
+        # no fabricated number — e.g. a pronoun whose antecedent was just
+        # dropped) is not trustworthy on its own either.
+        client = _mock_ollama(
+            "You recently played Clair Obscur: Expedition 33 on PlayStation. "
+            "Both were last played on September 6."
+        )
+        with patch("llm.ollama_client._get_client", return_value=client), \
+             patch("llm.ollama_client._resolve_model", return_value="m"):
+            response = chat(
+                "What did I play recently on PlayStation?",
+                grounding=_grounding(restricted_names=frozenset({"ELDEN RING"})),
+            )
+        assert response == "I couldn't answer that reliably from your library data."
+
     def test_general_question_is_not_validated(self) -> None:
         client = _mock_ollama("Hollow Knight has 4 DLC packs.")
         with patch("llm.ollama_client._get_client", return_value=client), \
@@ -1855,6 +1872,53 @@ class TestCheckChatNumbers:
         # repeated: only the current sheet's numbers count.
         text, _ = _check_chat_numbers("As I said, you have 10 games.", _grounding())
         assert "10 games" not in text
+
+
+class TestCheckChatNames:
+    def test_no_restriction_on_a_broad_question(self) -> None:
+        text, stats = _check_chat_names(
+            "Assassin's Creed Shadows is your most played game.", _grounding(restricted_names=None),
+        )
+        assert text == "Assassin's Creed Shadows is your most played game."
+        assert stats == {"sentences_total": 0, "sentences_dropped": 0}
+
+    def test_a_real_game_outside_the_restricted_set_is_dropped(self) -> None:
+        # A real game with genuinely correct hours is still not a valid
+        # answer to a platform-scoped question when it's the wrong platform.
+        text, stats = _check_chat_names(
+            "You recently played Clair Obscur: Expedition 33 on PlayStation. "
+            "DRAGON QUEST III HD-2D Remake is also on PlayStation.",
+            _grounding(restricted_names=frozenset({"DRAGON QUEST III HD-2D Remake"})),
+        )
+        assert "Clair Obscur" not in text
+        assert "DRAGON QUEST III HD-2D Remake is also on PlayStation." in text
+        assert stats["sentences_dropped"] == 1
+
+    def test_an_empty_restricted_set_means_no_name_is_a_legitimate_answer(self) -> None:
+        text, _ = _check_chat_names(
+            "You've played Assassin's Creed Shadows on that platform.",
+            _grounding(restricted_names=frozenset()),
+        )
+        assert text == ""
+
+    def test_a_longer_name_is_consumed_before_a_shorter_one_that_contains_it(self) -> None:
+        # "Hades" is a real substring of "Hades II" — matching the longer
+        # name first and removing it keeps the shorter one from being
+        # separately (and wrongly) tested against the same mention.
+        grounding = _grounding(
+            injected_names=["Hades", "Hades II"],
+            restricted_names=frozenset({"Hades II"}),
+        )
+        text, stats = _check_chat_names("You recently played Hades II.", grounding)
+        assert text == "You recently played Hades II."
+        assert stats["sentences_dropped"] == 0
+
+    def test_a_restricted_name_survives(self) -> None:
+        text, stats = _check_chat_names(
+            "ELDEN RING is paused.", _grounding(restricted_names=frozenset({"ELDEN RING"})),
+        )
+        assert text == "ELDEN RING is paused."
+        assert stats["sentences_dropped"] == 0
 
 
 class TestParseAndValidateMoodPicks:

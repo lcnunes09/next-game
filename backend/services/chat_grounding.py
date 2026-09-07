@@ -22,11 +22,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
+import platforms as platform_defs
 import subscriptions
 from models import SubscriptionCatalogEntry, User, UserGame, UserWishlist
 from services.completion import completion_signal
@@ -122,6 +124,31 @@ _STATUS_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
 _SUBSCRIPTION_PHRASES = ("game pass", "gamepass", "xbox pass", "ps plus", "playstation plus",
                          "ps+", "ea play", "subscription")
 
+#: A platform word in the question, mapped to the real per-source values it
+#: means (models.UserGame.platforms, sourced from platforms.py) plus a
+#: human label. Checked longest phrase first so "playstation 5" doesn't
+#: fall through to the broader "playstation" family. Bare "ps" is
+#: deliberately absent — it collides with "P.S." in ordinary writing.
+_PLATFORM_GROUPS: tuple[tuple[str, tuple[str, ...], str], ...] = (
+    ("playstation 5", (platform_defs.PS5,), "PS5"),
+    ("playstation 4", (platform_defs.PS4,), "PS4"),
+    ("playstation 3", (platform_defs.PS3,), "PS3"),
+    ("ps5", (platform_defs.PS5,), "PS5"),
+    ("ps4", (platform_defs.PS4,), "PS4"),
+    ("ps3", (platform_defs.PS3,), "PS3"),
+    ("ps2", (platform_defs.PS2,), "PS2"),
+    ("ps1", (platform_defs.PS1,), "PS1"),
+    ("ps vita", (platform_defs.PS_VITA,), "PS Vita"),
+    ("vita", (platform_defs.PS_VITA,), "PS Vita"),
+    ("playstation", (platform_defs.PLAYSTATION,) + platform_defs.PS_CONSOLES, "PlayStation"),
+    ("xbox", (platform_defs.XBOX,), "Xbox"),
+    ("steam", (platform_defs.STEAM,), "Steam"),
+    ("pc", (platform_defs.STEAM,), "PC"),
+)
+_PLATFORM_GROUPS_LONGEST_FIRST = sorted(_PLATFORM_GROUPS, key=lambda g: len(g[0]), reverse=True)
+
+_RECENCY_RE = re.compile(r"\b(recently|recent|lately)\b", re.IGNORECASE)
+
 #: "Do I own X" / "have I played X" / "is X in my library" — the title the
 #: player is asking about, so a lookup that finds nothing can say so
 #: instead of leaving the model to guess.
@@ -154,6 +181,14 @@ class GroundingContext:
     direct_answers: list[str] = field(default_factory=list)
     selectors_fired: list[str] = field(default_factory=list)
     is_personal: bool = False
+    # None: no restriction — a broad question may cite any name in
+    # facts_text. A frozenset: the question was scoped (a genre/status/
+    # platform filter fired), so a game named in the answer must be one of
+    # these — a real game elsewhere in the sheet (correct hours, wrong
+    # genre/status/platform) is not a valid answer to a scoped question.
+    # An empty frozenset is a real, meaningful answer too: the filter
+    # matched nothing, so no name may be mentioned at all.
+    restricted_names: Optional[frozenset[str]] = None
 
 
 @dataclass(frozen=True)
@@ -374,6 +409,20 @@ def detect_subscription(message: str) -> bool:
     return any(p in text for p in _SUBSCRIPTION_PHRASES)
 
 
+def detect_platforms(message: str) -> Optional[tuple[tuple[str, ...], str]]:
+    """(the real per-source values this question's platform word covers,
+    its human label), or None when no platform is named."""
+    text = _norm_term(message)
+    for phrase, values, label in _PLATFORM_GROUPS_LONGEST_FIRST:
+        if re.search(rf"\b{re.escape(phrase)}\b", text):
+            return values, label
+    return None
+
+
+def requests_recency(message: str) -> bool:
+    return bool(_RECENCY_RE.search(message or ""))
+
+
 #: "Do I have any RPGs in my backlog" is a genre/status question, not a
 #: title lookup — a captured object that starts like this is not a name.
 _NOT_A_TITLE_RE = re.compile(r"^(in|on|any|a|an|the|some|more|many|games?)\b", re.IGNORECASE)
@@ -396,15 +445,23 @@ def _game_matches(game, needles: tuple[str, ...]) -> bool:
 
 
 def filtered_library(rows: list[UserGame], *, genre: Optional[GenreMatch],
-                     status: Optional[str]) -> list[UserGame]:
-    """Rows matching the genre and/or status asked about, most played
-    first so the examples are the ones the player would recognise."""
+                     status: Optional[str], platform_values: Optional[tuple[str, ...]] = None,
+                     sort_by_recency: bool = False) -> list[UserGame]:
+    """Rows matching the genre, status and/or platform asked about. Sorted
+    most played first by default; by most recently played first when the
+    question itself asked "recently"/"lately" — the two are different
+    questions ("what have I played most on PlayStation" vs. "what did I
+    play recently on PlayStation") and only one has a real answer for the
+    other's sort order."""
     out = [
         ug for ug in rows
         if ug.game is not None
         and (status is None or ug.status == status)
         and (genre is None or _game_matches(ug.game, genre.needles))
+        and (platform_values is None or set(ug.platforms) & set(platform_values))
     ]
+    if sort_by_recency:
+        return sorted(out, key=lambda ug: ug.last_played or datetime.min, reverse=True)
     return sorted(out, key=lambda ug: ug.playtime_minutes or 0, reverse=True)
 
 
@@ -535,16 +592,68 @@ def build_grounding(
             direct.append(line)
             fired.append("title_not_found")
 
-    if genre is not None or status is not None:
-        matches = filtered_library(rows, genre=genre, status=status)
-        label = f"Games matching '{genre.label}'" if genre else "Games"
-        label += f" with status {status}" if status else " you own"
+    platform = detect_platforms(message)
+    recency = requests_recency(message)
+    # None: the question is broad, so any real name in facts_text is fair
+    # game. Set below the moment a genre/status/platform filter scopes the
+    # question to a subset — from then on, a name outside that subset is
+    # not a legitimate answer, however real the game is elsewhere in the
+    # sheet.
+    restricted: Optional[set[str]] = None
+    # Built now but appended to blocks last (see below, after subscription/
+    # context_game_ids) — right next to the question, since this is the
+    # single most relevant block for a scoped question and a small local
+    # model follows the facts closest to the question far more reliably
+    # than ones separated from it by the general, whole-library lists.
+    filtered_block: Optional[str] = None
+    if genre is not None or status is not None or platform is not None:
+        restricted = {r.name for r in resolved}
+        platform_values, platform_label = platform if platform is not None else (None, None)
+        matches = filtered_library(
+            rows, genre=genre, status=status, platform_values=platform_values, sort_by_recency=recency,
+        )
+        label = "Games"
+        if genre is not None:
+            label += f" matching '{genre.label}'"
+        if platform_label is not None:
+            label += f" on {platform_label}"
+        label += f" with status {status}" if status is not None else " you own"
         lines = [f"{label}: {len(matches)}" + (" (examples, not all):" if matches else "")]
-        for ug in matches[:FILTER_LIST_CAP]:
-            lines.append(f"- {ug.game.name} ({ug.status}, {_fmt_hours(ug.playtime_minutes)})")
+        # A platform or "recently" question is answered by when it was last
+        # played as much as by how much was played — shown for those
+        # questions only, so a plain genre/status list's format (and its
+        # existing test coverage) stays unchanged.
+        show_date = platform_values is not None or recency
+        # A "recently" question wants a short, ordered list read back
+        # faithfully — the same LIST_CAP the always-on recent-played list
+        # already uses. A longer list leaves the model to pick its own
+        # subset, which is not reliably the true most-recent entries.
+        cap = LIST_CAP if recency else FILTER_LIST_CAP
+        for ug in matches[:cap]:
+            line = f"- {ug.game.name} ({ug.status}, {_fmt_hours(ug.playtime_minutes)}"
+            if show_date:
+                line += f", last played {_fmt_date(ug.last_played)}"
+            line += ")"
+            lines.append(line)
             names.append(ug.game.name)
-        blocks.append("\n".join(lines))
+            restricted.add(ug.game.name)
+        filtered_block = "\n".join(lines)
         fired.append("filtered_library")
+        # Built straight from the same matches, not from anything the model
+        # says — the fallback this app actually gives when its own answer
+        # gets fully discarded (see llm.ollama_client.chat), so a scoped
+        # question still gets a real, correct answer rather than only an
+        # apology when the model reaches for the wrong block anyway.
+        if matches:
+            detail = (
+                (lambda ug: f"last played {_fmt_date(ug.last_played)}") if show_date
+                else (lambda ug: _fmt_hours(ug.playtime_minutes))
+            )
+            items = "; ".join(f"{ug.game.name} ({detail(ug)})" for ug in matches[:cap])
+            more = f", and {len(matches) - cap} more" if len(matches) > cap else ""
+            direct.append(f"{label} ({len(matches)} total): {items}{more}.")
+        else:
+            direct.append(f"{label}: none.")
 
     if detect_subscription(message):
         sub_sources = load_subscription_sources(db, user, [ug.game_id for ug in rows])
@@ -556,6 +665,8 @@ def build_grounding(
             labels = ", ".join(subscriptions.LABELS.get(s, s) for s in sub_sources[ug.game_id])
             lines.append(f"- {ug.game.name} ({labels}; {ug.status})")
             names.append(ug.game.name)
+            if restricted is not None:
+                restricted.add(ug.game.name)
         blocks.append("\n".join(lines))
         fired.append("subscription")
 
@@ -567,6 +678,9 @@ def build_grounding(
             names.extend(ug.game.name for ug in selected)
             fired.append("context_game_ids")
 
+    if filtered_block is not None:
+        blocks.append(filtered_block)
+
     facts_text = "\n\n".join(blocks)
     counts, hours_, ratings = numbers_in(facts_text, names)
     return GroundingContext(
@@ -577,5 +691,6 @@ def build_grounding(
         injected_names=list(dict.fromkeys(names)),
         direct_answers=direct,
         selectors_fired=fired,
+        restricted_names=frozenset(restricted) if restricted is not None else None,
         is_personal=is_personal_data_question(message),
     )
