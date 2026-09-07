@@ -12,6 +12,7 @@ from services.chat_grounding import (
     build_grounding,
     detect_genre,
     detect_ownership_question,
+    detect_platforms,
     detect_status,
     detect_subscription,
     filtered_library,
@@ -20,9 +21,10 @@ from services.chat_grounding import (
     load_subscription_sources,
     numbers_in,
     render_fact_sheet,
+    requests_recency,
     resolve_library_games,
 )
-from tests.conftest import make_game, make_user, make_user_game, make_wishlist
+from tests.conftest import make_game, make_user, make_user_game, make_user_game_source, make_wishlist
 
 _RPG = ["Role-playing (RPG)"]
 
@@ -301,6 +303,83 @@ class TestBuildGrounding:
         assert "- ELDEN RING (Xbox Game Pass (Console); paused)" in ctx.facts_text
         assert "subscription" in ctx.selectors_fired
 
+    def test_platform_and_recency_together_answer_what_was_played_recently_there(self, db):
+        from datetime import datetime
+
+        user = make_user(db)
+        on_ps = make_game(db, steam_appid=101, name="Ghost of Tsushima")
+        ug_ps_old = make_user_game(
+            db, user, on_ps, status="played", playtime_minutes=6000, last_played=datetime(2025, 1, 1),
+        )
+        make_user_game_source(db, ug_ps_old, "playstation")
+        recent_ps = make_game(db, steam_appid=102, name="Astro Bot")
+        ug_ps_recent = make_user_game(
+            db, user, recent_ps, status="playing", playtime_minutes=120, last_played=datetime(2026, 9, 1),
+        )
+        make_user_game_source(db, ug_ps_recent, "playstation")
+        on_xbox = make_game(db, steam_appid=103, name="Forza")
+        ug_xbox = make_user_game(
+            db, user, on_xbox, status="playing", playtime_minutes=900, last_played=datetime(2026, 9, 5),
+        )
+        make_user_game_source(db, ug_xbox, "xbox")
+
+        ctx = build_grounding(user, db, "What did I play recently on PlayStation?")
+        assert "Games on PlayStation you own: 2 (examples, not all):" in ctx.facts_text
+        block = ctx.facts_text.split("Games on PlayStation you own:")[1]
+        assert block.index("Astro Bot") < block.index("Ghost of Tsushima")
+        assert "- Astro Bot (playing, 2.0h, last played 2026-09-01)" in ctx.facts_text
+        # Forza is Xbox-only — it may legitimately still appear in the
+        # always-on "most played"/"recent" lists elsewhere in the sheet,
+        # but never in the PlayStation-filtered block itself.
+        assert "Forza" not in block
+        assert "filtered_library" in ctx.selectors_fired
+
+    def test_a_recency_question_caps_the_list_to_five_not_fifteen(self, db):
+        from datetime import datetime, timedelta
+
+        user = make_user(db)
+        for i in range(8):
+            game = make_game(db, steam_appid=300 + i, name=f"PS Game {i}")
+            ug = make_user_game(
+                db, user, game, status="played", playtime_minutes=60,
+                last_played=datetime(2026, 1, 1) - timedelta(days=i),
+            )
+            make_user_game_source(db, ug, "playstation")
+        ctx = build_grounding(user, db, "What did I play recently on PlayStation?")
+        block = ctx.facts_text.split("Games on PlayStation you own:")[1]
+        # A short, faithfully-orderable list — LIST_CAP, the same size the
+        # always-on "Most recently played" block already uses — not the
+        # wider FILTER_LIST_CAP a plain genre/status list gets.
+        assert sum(1 for line in block.splitlines() if line.startswith("- PS Game")) == LIST_CAP
+        assert "PS Game 0" in block and "PS Game 4" in block
+        assert "PS Game 5" not in block
+
+    def test_filtered_block_is_last_in_facts_text_closest_to_the_question(self, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=500, name="Portal 2")
+        ug = make_user_game(db, user, game, status="played", playtime_minutes=300)
+        make_user_game_source(db, ug, "steam")
+        ctx = build_grounding(user, db, "What have I played most on Steam?")
+        # A scoped question's own block sits right before the model reads
+        # the question — the position a small local model actually follows
+        # most reliably, ahead of the general whole-library lists.
+        last_block = ctx.facts_text.split("\n\n")[-1]
+        assert last_block.startswith("Games on Steam you own:")
+
+    def test_a_direct_answer_is_built_from_the_filtered_matches(self, db):
+        user = make_user(db)
+        _library(db, user)
+        ctx = build_grounding(user, db, "How many RPGs are in my backlog?")
+        assert ctx.direct_answers == [
+            "Games matching 'rpgs' with status backlog (1 total): The Forgotten City (0.0h)."
+        ]
+
+    def test_a_direct_answer_for_zero_matches_says_none(self, db):
+        user = make_user(db)
+        _library(db, user)
+        ctx = build_grounding(user, db, "Do I own any horror games?")
+        assert ctx.direct_answers == ["Games matching 'horror' you own: none."]
+
 
 class TestDetectGenre:
     @pytest.mark.parametrize("message,label", [
@@ -338,6 +417,45 @@ class TestDetectSubscription:
         assert detect_subscription("Which of my games are on Game Pass?") is True
         assert detect_subscription("Is Elden Ring on PS Plus?") is True
         assert detect_subscription("How many games do I own?") is False
+
+
+class TestDetectPlatforms:
+    def test_specific_console_beats_the_broader_family(self):
+        from platforms import PS4, PS5
+
+        values, label = detect_platforms("What did I play on PS5 recently?")
+        assert values == (PS5,) and label == "PS5"
+        values, label = detect_platforms("What did I play on PlayStation 4 recently?")
+        assert values == (PS4,) and label == "PS4"
+
+    def test_generic_playstation_covers_every_console(self):
+        from platforms import PLAYSTATION, PS_CONSOLES
+
+        values, label = detect_platforms("What have I played on PlayStation?")
+        assert set(values) == {PLAYSTATION, *PS_CONSOLES}
+        assert label == "PlayStation"
+
+    def test_xbox_steam_and_pc(self):
+        from platforms import STEAM, XBOX
+
+        assert detect_platforms("games on Xbox")[0] == (XBOX,)
+        assert detect_platforms("games on Steam")[0] == (STEAM,)
+        assert detect_platforms("what have I played on PC")[0] == (STEAM,)
+
+    def test_no_platform_named(self):
+        assert detect_platforms("What's my most played game?") is None
+
+    def test_bare_ps_is_not_treated_as_playstation(self):
+        # "ps" alone collides with "P.S." in ordinary writing — only real
+        # platform phrases are recognised.
+        assert detect_platforms("ps, thanks for the recommendation") is None
+
+
+class TestRequestsRecency:
+    def test_recency_words(self):
+        assert requests_recency("What did I play recently?") is True
+        assert requests_recency("What have I played lately?") is True
+        assert requests_recency("What's my most played game?") is False
 
 
 class TestDetectOwnershipQuestion:
@@ -433,6 +551,49 @@ class TestFilteredLibrary:
         rows = _library(db, user)
         out = filtered_library(rows, genre=detect_genre("rpgs"), status=None)
         assert [ug.game.name for ug in out] == ["Assassin's Creed Shadows", "ELDEN RING", "The Forgotten City"]
+
+    def test_platform_filter_only_counts_real_ownership_evidence(self, db):
+        from datetime import datetime
+
+        user = make_user(db)
+        on_ps = make_game(db, steam_appid=1, name="Ghost of Tsushima")
+        ug_ps = make_user_game(db, user, on_ps, status="played", playtime_minutes=60)
+        make_user_game_source(db, ug_ps, "playstation")
+        on_steam = make_game(db, steam_appid=2, name="Dota 2")
+        ug_steam = make_user_game(db, user, on_steam, status="playing", playtime_minutes=600)
+        make_user_game_source(db, ug_steam, "steam")
+
+        values, _ = detect_platforms("on playstation")
+        out = filtered_library([ug_ps, ug_steam], genre=None, status=None, platform_values=values)
+        assert [ug.game.name for ug in out] == ["Ghost of Tsushima"]
+
+    def test_recency_sorts_by_last_played_not_playtime(self, db):
+        from datetime import datetime
+
+        user = make_user(db)
+        played_more = make_game(db, steam_appid=3, name="Played More, Long Ago")
+        ug_more = make_user_game(
+            db, user, played_more, playtime_minutes=1000, status="played",
+            last_played=datetime(2025, 1, 1),
+        )
+        played_less = make_game(db, steam_appid=4, name="Played Less, Recently")
+        ug_less = make_user_game(
+            db, user, played_less, playtime_minutes=10, status="playing",
+            last_played=datetime(2026, 9, 1),
+        )
+        out = filtered_library([ug_more, ug_less], genre=None, status=None, sort_by_recency=True)
+        assert [ug.game.name for ug in out] == ["Played Less, Recently", "Played More, Long Ago"]
+
+    def test_a_row_with_no_last_played_sorts_last_under_recency(self, db):
+        from datetime import datetime
+
+        user = make_user(db)
+        dated = make_game(db, steam_appid=5, name="Dated")
+        ug_dated = make_user_game(db, user, dated, playtime_minutes=5, last_played=datetime(2020, 1, 1))
+        undated = make_game(db, steam_appid=6, name="Undated")
+        ug_undated = make_user_game(db, user, undated, playtime_minutes=5000, last_played=None)
+        out = filtered_library([ug_dated, ug_undated], genre=None, status=None, sort_by_recency=True)
+        assert [ug.game.name for ug in out] == ["Dated", "Undated"]
 
 
 class TestGameFactLinesDetail:

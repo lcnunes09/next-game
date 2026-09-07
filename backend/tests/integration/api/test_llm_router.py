@@ -9,7 +9,14 @@ import pytest
 from unittest.mock import patch
 from httpx import AsyncClient
 
-from tests.conftest import UNKNOWN_STEAM_ID, as_platform_user, make_user, make_game, make_user_game
+from tests.conftest import (
+    UNKNOWN_STEAM_ID,
+    as_platform_user,
+    make_user,
+    make_game,
+    make_user_game,
+    make_user_game_source,
+)
 
 
 STEAM_ID = "76561198000000001"
@@ -245,6 +252,74 @@ class TestGroundedChatRegression:
         assert "- Disco Elysium (backlog, 0.0h)" in sent
         assert "two RPGs" not in answer
         assert "You have 3 RPGs in your backlog." in answer
+
+    async def test_recently_played_on_a_named_platform(self, client: AsyncClient, db):
+        from datetime import datetime
+
+        user = make_user(db)
+        on_ps = make_game(db, steam_appid=201, name="Ghost of Tsushima")
+        ug_ps_old = make_user_game(
+            db, user, on_ps, status="played", playtime_minutes=6000, last_played=datetime(2025, 1, 1),
+        )
+        make_user_game_source(db, ug_ps_old, "playstation")
+        recent_ps = make_game(db, steam_appid=202, name="Astro Bot")
+        ug_ps_recent = make_user_game(
+            db, user, recent_ps, status="playing", playtime_minutes=120, last_played=datetime(2026, 9, 1),
+        )
+        make_user_game_source(db, ug_ps_recent, "playstation")
+        on_xbox = make_game(db, steam_appid=203, name="Forza")
+        ug_xbox = make_user_game(
+            db, user, on_xbox, status="playing", playtime_minutes=900, last_played=datetime(2026, 9, 5),
+        )
+        make_user_game_source(db, ug_xbox, "xbox")
+
+        sent, answer = await self._ask(
+            client, "What did I play recently on PlayStation?",
+            "You recently played Astro Bot on PlayStation for 50 hours. You played Astro Bot for 2.0 hours.",
+        )
+        assert "Games on PlayStation you own: 2 (examples, not all):" in sent
+        block = sent.split("Games on PlayStation you own:")[1]
+        assert "- Astro Bot (playing, 2.0h, last played 2026-09-01)" in block
+        # Forza is Xbox-only — it may legitimately still appear in the
+        # always-on "most played"/"recent" lists elsewhere in the prompt,
+        # but never in the PlayStation-filtered block itself.
+        assert "Forza" not in block
+        assert "50 hours" not in answer
+        assert "2.0 hours" in answer
+
+    async def test_a_real_game_from_the_general_sheet_is_not_misattributed_to_the_wrong_platform(
+        self, client: AsyncClient, db,
+    ):
+        # A real game with genuinely correct hours, but on the wrong
+        # platform — the number check alone can't catch this, since the
+        # number really is one the sheet stated.
+        from datetime import datetime
+
+        user = make_user(db)
+        on_ps = make_game(db, steam_appid=211, name="Ghost of Tsushima")
+        ug_ps = make_user_game(
+            db, user, on_ps, status="played", playtime_minutes=6000, last_played=datetime(2025, 1, 1),
+        )
+        make_user_game_source(db, ug_ps, "playstation")
+        on_xbox = make_game(db, steam_appid=212, name="Forza")
+        ug_xbox = make_user_game(
+            db, user, on_xbox, status="playing", playtime_minutes=900, last_played=datetime(2026, 9, 5),
+        )
+        make_user_game_source(db, ug_xbox, "xbox")
+
+        sent, answer = await self._ask(
+            client, "What did I play recently on PlayStation?",
+            "You recently played Forza on PlayStation for 15.0 hours.",
+        )
+        # Forza is real and its hours are real — it genuinely is the most
+        # recently played game overall, just not on PlayStation.
+        assert "- Forza: last played 2026-09-05, 15.0h total (playing)" in sent
+        assert "Games on PlayStation you own: 1 (examples, not all):" in sent
+        assert "- Ghost of Tsushima (played, 100.0h, last played 2025-01-01)" in sent
+        # The model's own answer is fully discarded (it named the wrong-
+        # platform game), so the fallback is the real filtered list itself,
+        # not a generic apology.
+        assert answer == "Games on PlayStation you own (1 total): Ghost of Tsushima (last played 2025-01-01)."
 
 
 @pytest.mark.asyncio

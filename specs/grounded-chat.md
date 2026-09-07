@@ -124,3 +124,5 @@ prompts; the synthetic error message is never sent back as history.
 | 2026-09-07 | Initial draft, Phase 1 implemented | Claude Fable 5.1 |
 | 2026-09-07 | Phase 2 implemented: title lookup, genre x status, subscription, not-found line | Claude Fable 5.1 |
 | 2026-09-07 | Phase 3 implemented (frontend history); follow-up: a pronoun ("have I finished it?") resolves to the game named in the previous turn, and a question about one game no longer injects a status list | Claude Fable 5.1 |
+| 2026-09-07 | Follow-up: a platform word ("PlayStation", "PS5", "Xbox", "Steam") filters the library like genre/status already did, and "recently"/"lately" sorts that filtered list by last played instead of playtime | Claude Fable 5.1 |
+| 2026-09-07 | Follow-up: a scoped question (genre/status/platform) now restricts which game names the answer may use, since the model was found citing a real but out-of-scope game's real numbers; a deterministic answer built from the actual matches is the fallback when the model's own answer is fully discarded | Claude Fable 5.1 |

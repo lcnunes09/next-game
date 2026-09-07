@@ -1025,6 +1025,7 @@ Rules:
 - For any question about this player's games, hours, backlog, ratings, wishlist or play history, answer ONLY from the "Player library facts" given in the message. Copy every number exactly as written. Never estimate, round, add up, or count list items yourself.
 - The lists in the facts are partial examples. The counts stated above them are the real totals.
 - If a fact needed for the answer is not given, say you don't have that data. Never guess it.
+- A block titled "Games matching …", "Games on …", or "Games with status …" is the answer to a question scoped that way (a genre, a platform, a status). Answer from THAT block, not from the general "Most played" / "Highest rated" / "Most recently played" lists above it — those cover the whole library, not the scope actually asked about.
 - A general gaming-knowledge question may be answered from general knowledge, but never invent a fact about this player's library.
 - Reply in complete, natural sentences addressed to the player — never echo a fact line verbatim.
 - Be concise: no filler openers, no disclaimers, under 3 short paragraphs."""
@@ -1117,6 +1118,52 @@ def _sentence_has_unknown_number(sentence: str, grounding: "GroundingContext") -
     return False
 
 
+def _check_chat_names(text: str, grounding: "GroundingContext") -> tuple[str, dict]:
+    """Drop every sentence that names a real game outside grounding.
+    restricted_names, when the question scoped itself to a subset (a
+    genre/status/platform filter). A scoped question ("what did I play
+    recently on PlayStation?") has no legitimate source for a game name
+    beyond the matching filtered block — a real game from the always-on,
+    unscoped sheet (correct hours, wrong platform) is not a valid answer
+    to it, and the numeric-only check above cannot catch that case since
+    the number stated really is real. restricted_names is None for a
+    broad question (no restriction) or, when a filter matched nothing, an
+    empty set (any name at all is then a violation). Longest name first
+    and consumed from the sentence once matched, so "Hades" inside a
+    checked "Hades II" is never tested a second time as its own, shorter
+    claim."""
+    if grounding.restricted_names is None:
+        return text, {"sentences_total": 0, "sentences_dropped": 0}
+    restricted = {_normalize_apostrophes(n).lower() for n in grounding.restricted_names}
+    names_longest_first = sorted(
+        {_normalize_apostrophes(n) for n in grounding.injected_names}, key=len, reverse=True,
+    )
+    kept_lines = []
+    total = dropped = 0
+    for line in text.split("\n"):
+        kept = []
+        for sentence in re.split(r"(?<=[.!?])\s+", line):
+            if not sentence.strip():
+                continue
+            total += 1
+            working = _normalize_apostrophes(sentence)
+            violates = False
+            for name in names_longest_first:
+                pattern = re.compile(re.escape(name), re.IGNORECASE)
+                if pattern.search(working):
+                    if name.lower() not in restricted:
+                        violates = True
+                    working = pattern.sub(" ", working, count=1)
+            if violates:
+                dropped += 1
+                continue
+            kept.append(sentence)
+        if kept:
+            kept_lines.append(" ".join(kept))
+    result = "\n".join(kept_lines).strip()
+    return result, {"sentences_total": total, "sentences_dropped": dropped}
+
+
 def _check_chat_numbers(text: str, grounding: "GroundingContext") -> tuple[str, dict]:
     """Drop every sentence whose numbers are not all numbers the fact sheet
     actually stated. Stricter than _check_numeric_claims on purpose: a
@@ -1175,10 +1222,17 @@ def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
         return f"Sorry, I couldn't process that request. Is Ollama running at {settings.ollama_base_url}?"
 
     if grounding is not None and grounding.is_personal:
+        text, name_stats = _check_chat_names(text, grounding)
+        if name_stats["sentences_dropped"] > 0:
+            # A dropped name means the model's whole understanding of which
+            # game(s) this answer is about is unreliable — a sentence that
+            # survived unscathed (a pronoun with its antecedent now gone) is
+            # not safe to keep either, so nothing here is trusted further.
+            text = ""
         text, stats = _check_chat_numbers(text, grounding)
         logger.info(
-            "[llm] chat_number_check sentences_total=%d sentences_dropped=%d",
-            stats["sentences_total"], stats["sentences_dropped"],
+            "[llm] chat_number_check sentences_total=%d sentences_dropped=%d name_drops=%d",
+            stats["sentences_total"], stats["sentences_dropped"], name_stats["sentences_dropped"],
         )
     return text
 
