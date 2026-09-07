@@ -251,6 +251,43 @@ class TestBuildGrounding:
         ctx = build_grounding(user, db, "Which RPGs do I own?")
         assert "Games matching 'rpgs' you own: 3 (examples, not all):" in ctx.facts_text
 
+    def test_a_pronoun_resolves_to_the_game_named_in_the_previous_turn(self, db):
+        user = make_user(db)
+        _library(db, user)
+        history = [
+            {"role": "user", "content": "What's my most played game?"},
+            {"role": "assistant", "content": "Your most played game is Assassin's Creed Shadows, with 225.7 hours."},
+        ]
+        ctx = build_grounding(user, db, "Have I finished it?", history=history)
+        assert 'Games referred to earlier in this conversation (what "it"/"that" means here):' in ctx.facts_text
+        assert "- Assassin's Creed Shadows — owned: yes; status: playing; played: 225.7h" in ctx.facts_text
+        assert "history_referent" in ctx.selectors_fired
+        # "finished" is a status word, but the question is about one game —
+        # no list of every played game to pick a wrong answer from.
+        assert "filtered_library" not in ctx.selectors_fired
+        assert "with status played" not in ctx.facts_text
+
+    def test_a_pronoun_with_no_history_or_no_named_game_adds_nothing(self, db):
+        user = make_user(db)
+        _library(db, user)
+        assert "history_referent" not in build_grounding(user, db, "Have I finished it?").selectors_fired
+        history = [{"role": "assistant", "content": "I don't have that data."}]
+        assert "history_referent" not in build_grounding(user, db, "Have I finished it?", history=history).selectors_fired
+
+    def test_a_named_game_question_skips_the_status_list_too(self, db):
+        user = make_user(db)
+        _library(db, user)
+        ctx = build_grounding(user, db, "Have I finished Elden Ring?")
+        assert "title_lookup" in ctx.selectors_fired
+        assert "filtered_library" not in ctx.selectors_fired
+
+    def test_a_genre_question_about_a_named_game_keeps_the_filtered_list(self, db):
+        user = make_user(db)
+        _library(db, user)
+        ctx = build_grounding(user, db, "Do I own other RPGs like Elden Ring?")
+        assert "title_lookup" in ctx.selectors_fired
+        assert "filtered_library" in ctx.selectors_fired
+
     def test_subscription_question_lists_owned_games_in_a_catalog(self, db):
         from models import SubscriptionCatalogEntry
 

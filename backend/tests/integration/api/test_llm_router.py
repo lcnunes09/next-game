@@ -216,6 +216,25 @@ class TestGroundedChatRegression:
         assert line in sent
         assert answer == line
 
+    async def test_follow_up_pronoun_points_at_the_previous_turns_game(self, client: AsyncClient, db):
+        _seed_library(db, make_user(db))
+        ollama = _fabricating_ollama("Yes, you have finished DRAGON QUEST III HD-2D Remake.")
+        history = [
+            {"role": "user", "content": "What's my most played game?"},
+            {"role": "assistant", "content": "Your most played game is Assassin's Creed Shadows, with 225.7 hours."},
+        ]
+        with patch("llm.ollama_client._get_client", return_value=ollama), \
+             patch("llm.ollama_client._resolve_model", return_value="m"):
+            response = await client.post(
+                "/api/llm/chat", json={"message": "Have I finished it?", "history": history},
+            )
+        assert response.status_code == 200
+        sent = ollama.chat.call_args.kwargs["messages"][-1]["content"]
+        assert "- Assassin's Creed Shadows — owned: yes; status: playing; played: 225.7h" in sent
+        # The status word "finished" must not hand the model a list of every
+        # played game to answer about instead.
+        assert "with status played" not in sent
+
     async def test_rpgs_in_backlog(self, client: AsyncClient, db):
         _seed_library(db, make_user(db))
         sent, answer = await self._ask(
