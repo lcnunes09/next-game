@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { cn, formatPlaytime, formatHltb, getStatusLabel, steamLibraryCoverUrl, displayIgdbRating } from "@/lib/utils"
 import { platformConfig, platformsOf } from "@/lib/platforms"
+import { availabilityFamilies, familyMeta } from "@/lib/igdbPlatforms"
 import type { UserGame } from "@/types"
 import { toast } from "sonner"
 
@@ -45,6 +46,10 @@ function GameCardImpl({
 }: GameCardProps) {
   const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite, in_library, is_wishlisted, feedback_type } = userGame
   const platforms = platformsOf(userGame)
+  // Where IGDB says this game is released at all — distinct from `platforms`
+  // above, which is only where THIS USER owns it.
+  const availableOn = availabilityFamilies(game.igdb_platforms)
+  const isPlatformExclusiveGame = availableOn.length === 1
 
   // header_image is a landscape banner (460x215) — fine for the default
   // landscape frame, but cropped into portrait it loses almost everything
@@ -285,6 +290,34 @@ function GameCardImpl({
                 {g}
               </Badge>
             ))}
+          </div>
+        )}
+
+        {/* Available on — IGDB's own release-platform list, shown even for an
+            owned game (this user's copy is only one of possibly several). */}
+        {availableOn.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1">
+            {isPlatformExclusiveGame ? (
+              <Badge
+                variant="none"
+                size="sm"
+                title={`Only released on ${familyMeta(availableOn[0]).label}`}
+                className={familyMeta(availableOn[0]).badgeClass}
+              >
+                {familyMeta(availableOn[0]).label} Exclusive
+              </Badge>
+            ) : (
+              availableOn.map((family) => (
+                <Badge
+                  key={family}
+                  variant="outline"
+                  size="sm"
+                  title={`Available on ${familyMeta(family).label}`}
+                >
+                  {familyMeta(family).label}
+                </Badge>
+              ))
+            )}
           </div>
         )}
 

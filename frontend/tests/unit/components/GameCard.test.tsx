@@ -453,6 +453,33 @@ describe("GameCard", () => {
       expect(onFeedbackChange).not.toHaveBeenCalled()
     })
   })
+
+  describe("Available on", () => {
+    it("shows nothing when igdb_platforms is null or empty", () => {
+      const ug = makeUserGame({ game: { ...makeUserGame().game, igdb_platforms: null } })
+      render(<GameCard userGame={ug} />)
+      expect(screen.queryByText(/Exclusive/)).not.toBeInTheDocument()
+    })
+
+    it("shows a family badge per distinct platform family", () => {
+      const ug = makeUserGame({
+        game: { ...makeUserGame().game, igdb_platforms: ["PC (Microsoft Windows)", "PlayStation 5", "Xbox Series X|S"] },
+      })
+      render(<GameCard userGame={ug} />)
+      expect(screen.getByTitle("Available on PC")).toBeInTheDocument()
+      expect(screen.getByTitle("Available on PlayStation")).toBeInTheDocument()
+      expect(screen.getByTitle("Available on Xbox")).toBeInTheDocument()
+    })
+
+    it("shows an exclusive badge, not a family list, when only one family is present", () => {
+      const ug = makeUserGame({
+        game: { ...makeUserGame().game, igdb_platforms: ["PlayStation 4", "PlayStation 5"] },
+      })
+      render(<GameCard userGame={ug} />)
+      expect(screen.getByText("PlayStation Exclusive")).toBeInTheDocument()
+      expect(screen.queryByTitle("Available on PlayStation")).not.toBeInTheDocument()
+    })
+  })
 })
 
 describe("GameCard - Catalog HLTB Enrichment Scenarios", () => {

@@ -2,7 +2,7 @@
 
 import Image from "next/image"
 import { useState, useEffect, useRef } from "react"
-import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play, Wrench, Check, Loader2 } from "lucide-react"
+import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play, Wrench, Check, Loader2, Joystick } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { ReviewForm } from "@/components/ReviewForm"
@@ -12,6 +12,7 @@ import { InfoTooltip } from "@/components/InfoTooltip"
 import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreColors, displayIgdbRating, isUsableLandscapeArtwork } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
 import { ADDABLE_PLATFORM_CONFIG, PS_CONSOLE_CONFIG, platformConfig } from "@/lib/platforms"
+import { availabilityFamilies, familyMeta } from "@/lib/igdbPlatforms"
 import type { UserGame, UserGameSource, GameStatus } from "@/types"
 import { updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
 import { toast } from "sonner"
@@ -40,7 +41,11 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   // an unowned row at all, so it's always genuinely owned there.
   const isLibraryGame = !!userGame
   const inLibrary = isLibraryGame && userGame.in_library !== false
-  
+  // IGDB's own release-platform list — distinct from the Ownership section
+  // below, which is only where THIS USER owns a copy.
+  const availableOn = availabilityFamilies(game?.igdb_platforms)
+  const isPlatformExclusiveGame = availableOn.length === 1
+
   const [saving, setSaving] = useState(false)
   const [recheckingHltb, setRecheckingHltb] = useState(false)
   const [showHltbLinkInput, setShowHltbLinkInput] = useState(false)
@@ -962,6 +967,37 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
               </span>
             )}
           </div>
+
+          {/* Available on — IGDB's own release-platform list. Distinct from
+              the Ownership section below (this user's own copies). */}
+          {availableOn.length > 0 && (
+            <div className="mb-4">
+              <div className="flex items-center gap-2 mb-2">
+                <Joystick className="h-4 w-4 text-text-muted" />
+                <span className="text-xs text-text-muted font-medium uppercase tracking-wide">Available On</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {isPlatformExclusiveGame ? (
+                  <span
+                    title={`Only released on ${familyMeta(availableOn[0]).label}`}
+                    className={cn("rounded-full border px-2.5 py-0.5 text-xs font-medium", familyMeta(availableOn[0]).badgeClass)}
+                  >
+                    {familyMeta(availableOn[0]).label} Exclusive
+                  </span>
+                ) : (
+                  availableOn.map((family) => (
+                    <span
+                      key={family}
+                      title={`Available on ${familyMeta(family).label}`}
+                      className={cn("rounded-full border px-2.5 py-0.5 text-xs", familyMeta(family).badgeClass)}
+                    >
+                      {familyMeta(family).label}
+                    </span>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
 
           {game.description && (
             <p className="mb-4 text-sm text-text-secondary leading-relaxed">

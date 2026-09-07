@@ -130,6 +130,16 @@ const mockItemWithLearnedRanker: DiscoverItem = {
   learned_score: 0.88,
 }
 
+const mockItemMultiPlatform: DiscoverItem = {
+  ...mockItem,
+  game: { ...mockItem.game!, igdb_platforms: ["PC (Microsoft Windows)", "PlayStation 5", "Xbox Series X|S"] },
+}
+
+const mockItemExclusive: DiscoverItem = {
+  ...mockItem,
+  game: { ...mockItem.game!, igdb_platforms: ["PlayStation 4", "PlayStation 5"] },
+}
+
 const mockFeedback: RecommendationFeedback = {
   id: 1,
   user_id: 1,
@@ -1177,6 +1187,27 @@ describe("DiscoverCard", () => {
 
       // Button should still be in the document and focusable
       expect(likeButton).toBeInTheDocument()
+    })
+  })
+
+  describe("Available on", () => {
+    it("shows nothing when igdb_platforms is null or empty", () => {
+      render(<DiscoverCard item={mockItem} />)
+      expect(screen.queryByText(/Available on/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/Exclusive/)).not.toBeInTheDocument()
+    })
+
+    it("shows a family badge per distinct platform family", () => {
+      render(<DiscoverCard item={mockItemMultiPlatform} />)
+      expect(screen.getByTitle("Available on PC")).toBeInTheDocument()
+      expect(screen.getByTitle("Available on PlayStation")).toBeInTheDocument()
+      expect(screen.getByTitle("Available on Xbox")).toBeInTheDocument()
+    })
+
+    it("shows an exclusive badge, not a family list, when only one family is present", () => {
+      render(<DiscoverCard item={mockItemExclusive} />)
+      expect(screen.getByText("PlayStation Exclusive")).toBeInTheDocument()
+      expect(screen.queryByTitle("Available on PlayStation")).not.toBeInTheDocument()
     })
   })
 })
