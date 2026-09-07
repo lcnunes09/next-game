@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useMemo, useCallback } from "react"
 import dynamic from "next/dynamic"
+import Link from "next/link"
 import { useWindowVirtualizer } from "@tanstack/react-virtual"
 import { toast } from "sonner"
 import { RefreshCw, Loader2, AlertCircle, Gamepad2, RotateCcw } from "lucide-react"
@@ -13,7 +14,10 @@ import { StatsOverview } from "@/components/StatsOverview"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { UserGame, LibraryStats, GameStatus } from "@/types"
-import { getLibrary, getCatalogGames, getStats, triggerSync, getSyncStatus, recalculateStatuses, ApiError } from "@/lib/api"
+import {
+  getLibrary, getCatalogGames, getStats, triggerSync, getSyncStatus, recalculateStatuses, ApiError,
+  getPlatforms, getPlatformSyncStatus, syncPlatform, type PlatformAccount,
+} from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
 import { loadVisibleStatuses } from "@/lib/statuses"
 import { availablePlatforms, platformsOf } from "@/lib/platforms"
@@ -139,6 +143,16 @@ export default function LibraryPage() {
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null)
   /** Shown when POST /sync fails or GET /sync-status reports a background sync error */
   const [syncFailureMessage, setSyncFailureMessage] = useState<string | null>(null)
+  // Xbox/PSN — linked, available accounts only (steam is handled separately
+  // above; an unlinked or "not_configured" platform has nothing to sync).
+  const [otherPlatforms, setOtherPlatforms] = useState<PlatformAccount[]>([])
+  // Keyed by platform id ("xbox"/"playstation") — a platform-specific
+  // failure (most importantly an expired token) must surface on its own,
+  // not get hidden behind Steam's own sync state or overwritten by another
+  // platform's result.
+  const [platformSyncErrors, setPlatformSyncErrors] = useState<Record<string, string>>({})
+  const [syncingPlatforms, setSyncingPlatforms] = useState<Set<string>>(new Set())
+  const platformPollRefs = useRef<Record<string, ReturnType<typeof setInterval>>>({})
 
   // ── Tab-switch fade ──────────────────────────────────────────────────────
   const [gridFading, setGridFading] = useState(false)
@@ -260,17 +274,69 @@ export default function LibraryPage() {
 
   useEffect(() => {
     loadLibrary()
+    loadOtherPlatforms()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => () => {
     stopPolling()
+    stopAllPlatformPolling()
     if (fadeRef.current) clearTimeout(fadeRef.current)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // ── Sync helpers ──────────────────────────────────────────────────────────
   function stopPolling() {
     if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null }
+  }
+
+  function stopPlatformPolling(platform: string) {
+    const handle = platformPollRefs.current[platform]
+    if (handle) { clearInterval(handle); delete platformPollRefs.current[platform] }
+  }
+
+  function stopAllPlatformPolling() {
+    Object.keys(platformPollRefs.current).forEach(stopPlatformPolling)
+  }
+
+  /** Linked, available non-Steam accounts and their last known error, if
+   * any — so an expired Xbox/PSN token shows up on page load, not only
+   * after the next manual sync attempt happens to fail again. */
+  async function loadOtherPlatforms() {
+    const list = await getPlatforms().catch(() => null)
+    if (!list) return
+    const linked = list.filter((p) => p.platform !== "steam" && p.linked && p.available)
+    setOtherPlatforms(linked)
+    const errors: Record<string, string> = {}
+    for (const p of linked) {
+      if (p.sync_last_error) errors[p.platform] = p.sync_last_error
+    }
+    if (Object.keys(errors).length > 0) setPlatformSyncErrors(errors)
+  }
+
+  function pollPlatformSync(platform: string) {
+    stopPlatformPolling(platform)
+    setSyncingPlatforms((prev) => new Set(prev).add(platform))
+    platformPollRefs.current[platform] = setInterval(async () => {
+      try {
+        const s = await getPlatformSyncStatus(platform)
+        if (s.status === "error" && s.error) {
+          stopPlatformPolling(platform)
+          setSyncingPlatforms((prev) => { const next = new Set(prev); next.delete(platform); return next })
+          setPlatformSyncErrors((prev) => ({ ...prev, [platform]: s.error! }))
+        } else if (s.status === "complete") {
+          stopPlatformPolling(platform)
+          setSyncingPlatforms((prev) => { const next = new Set(prev); next.delete(platform); return next })
+          setPlatformSyncErrors((prev) => {
+            if (!(platform in prev)) return prev
+            const next = { ...prev }
+            delete next[platform]
+            return next
+          })
+          await loadLibrary()
+        }
+      } catch { /* ignore transient errors */ }
+    }, 5000)
   }
 
   function startPolling() {
@@ -334,6 +400,7 @@ export default function LibraryPage() {
     if (!steamId) return
     setManualSyncing(true)
     setSyncFailureMessage(null)
+    setPlatformSyncErrors({})
     try {
       await triggerSync({ force: true })
       setPageState("syncing")
@@ -348,6 +415,21 @@ export default function LibraryPage() {
       }
     } finally {
       setManualSyncing(false)
+    }
+
+    // Xbox/PSN run on their own dedicated single-worker queue (never
+    // concurrently with each other) — triggering them alongside Steam's
+    // own background sync is safe, and each one's own status/error is
+    // tracked independently so one platform's expired token never gets
+    // hidden behind another platform's success.
+    for (const p of otherPlatforms) {
+      try {
+        await syncPlatform(p.platform)
+        pollPlatformSync(p.platform)
+      } catch (err) {
+        const message = err instanceof ApiError ? err.message : `Could not start ${p.label} sync.`
+        setPlatformSyncErrors((prev) => ({ ...prev, [p.platform]: message }))
+      }
     }
   }
 
@@ -421,13 +503,15 @@ export default function LibraryPage() {
               </Button>
               <Button
                 onClick={handleManualSync}
-                disabled={manualSyncing || pageState === "syncing"}
+                disabled={manualSyncing || pageState === "syncing" || syncingPlatforms.size > 0}
                 variant="secondary"
                 size="sm"
                 className="gap-2"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${manualSyncing || pageState === "syncing" ? "animate-spin" : ""}`} />
-                {manualSyncing || pageState === "syncing" ? "Syncing…" : "Sync Steam"}
+                <RefreshCw className={`h-3.5 w-3.5 ${manualSyncing || pageState === "syncing" || syncingPlatforms.size > 0 ? "animate-spin" : ""}`} />
+                {manualSyncing || pageState === "syncing" || syncingPlatforms.size > 0
+                  ? "Syncing…"
+                  : otherPlatforms.length > 0 ? "Sync All" : "Sync Steam"}
               </Button>
             </div>
             {lastSyncAt && (
@@ -460,6 +544,42 @@ export default function LibraryPage() {
             </div>
           </div>
         )}
+
+        {Object.entries(platformSyncErrors).map(([platform, message]) => {
+          const label = otherPlatforms.find((p) => p.platform === platform)?.label ?? platform
+          return (
+            <div
+              key={platform}
+              role="alert"
+              className="flex items-start gap-3 rounded-lg border border-danger-500/40 bg-danger-950/30 px-4 py-3 text-sm text-text-primary"
+            >
+              <AlertCircle className="h-5 w-5 text-danger-400 shrink-0 mt-0.5" aria-hidden />
+              <div className="min-w-0 flex-1 space-y-2">
+                <p className="font-medium text-danger-200">{label} sync issue</p>
+                <p className="text-text-muted wrap-break-word">{message}</p>
+                <div className="flex items-center gap-3">
+                  <Link
+                    href="/settings?tab=platforms"
+                    className="text-xs text-text-secondary underline hover:text-text-primary"
+                  >
+                    Fix in Settings
+                  </Link>
+                  <button
+                    type="button"
+                    className="text-xs text-text-secondary underline hover:text-text-primary"
+                    onClick={() => setPlatformSyncErrors((prev) => {
+                      const next = { ...prev }
+                      delete next[platform]
+                      return next
+                    })}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            </div>
+          )
+        })}
 
         {/* ── Loading skeleton ── */}
         {pageState === "loading" && (
