@@ -284,13 +284,21 @@ export function getDiscoverExplanation(
 
 // ── LLM ───────────────────────────────────────────────────────────────────────
 
+export interface ChatTurn {
+  role: "user" | "assistant"
+  content: string
+}
+
+/** `history` is the thread's prior turns, oldest first — without them a
+ *  follow-up ("which of those have I started?") has nothing to resolve
+ *  against, since the backend keeps no conversation state of its own. */
 export function sendChat(
-    message: string,
-  context_game_ids?: number[]
+  message: string,
+  opts: { history?: ChatTurn[]; context_game_ids?: number[] } = {}
 ): Promise<{ response: string }> {
   return apiFetch(`/api/llm/chat`, {
     method: "POST",
-    body: JSON.stringify({ message, context_game_ids }),
+    body: JSON.stringify({ message, history: opts.history, context_game_ids: opts.context_game_ids }),
   })
 }
 

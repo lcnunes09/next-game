@@ -403,6 +403,22 @@ describe("sendChat", () => {
     const result = await sendChat("What should I play?")
     expect(result.response).toBe("Try Hollow Knight!")
   })
+
+  it("forwards the thread's prior turns as history", async () => {
+    let body: Record<string, unknown> | null = null
+    server.use(
+      mswPost(`llm/chat`, async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ response: "ok" })
+      })
+    )
+    const history = [
+      { role: "user" as const, content: "Most played?" },
+      { role: "assistant" as const, content: "Dota 2." },
+    ]
+    await sendChat("Have I finished it?", { history })
+    expect(body).toMatchObject({ message: "Have I finished it?", history })
+  })
 })
 
 describe("loadChatSessions", () => {
