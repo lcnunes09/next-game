@@ -5,13 +5,20 @@ import { Send, Sparkles, Plus, Trash2, MessageSquare, CloudOff, PanelLeft, X } f
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
-import { sendChat, loadChatSessions, saveChatSession, deleteChatSession } from "@/lib/api"
+import { sendChat, loadChatSessions, saveChatSession, deleteChatSession, type ChatTurn } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
 
 interface Message {
   role: "user" | "assistant"
   content: string
+  /** A synthetic "assistant is unavailable" message — shown in the thread
+   *  and persisted, but never sent back to the backend as history. */
+  error?: true
 }
+
+//: How many prior turns go back with each message. The backend trims
+//: further; this only bounds the request.
+const HISTORY_TURNS = 6
 
 interface ChatSession {
   id: string
@@ -41,11 +48,15 @@ function newSession(): ChatSession {
   return { id: makeId(), title: "New chat", messages: [], createdAt: now, updatedAt: now }
 }
 
+// Mostly questions about the player's own library — the answers the
+// assistant is actually grounded in — with one general one.
 const SUGGESTED_PROMPTS = [
-  "What games are similar to Hollow Knight?",
-  "Recommend a short RPG I can finish in a weekend",
+  "What's my most played game?",
+  "How many games are in my backlog?",
+  "What RPGs do I have in my backlog?",
+  "What have I played recently?",
+  "Which of my games are on Game Pass?",
   "What makes From Software games special?",
-  "Best co-op games to play with a friend?",
 ]
 
 export default function ChatPage() {
@@ -202,13 +213,22 @@ export default function ChatPage() {
     updateSession(activeId, newMessages, title)
     setLoading(true)
 
+    const history: ChatTurn[] = activeMessages
+      .filter((m) => !m.error)
+      .slice(-HISTORY_TURNS)
+      .map(({ role, content }) => ({ role, content }))
+
     try {
-      const { response } = await sendChat(text)
+      const { response } = await sendChat(text, { history })
       updateSession(activeId, [...newMessages, { role: "assistant", content: response }])
     } catch {
       updateSession(activeId, [
         ...newMessages,
-        { role: "assistant", content: "Our AI assistant is taking a break right now. Please try again in a moment." },
+        {
+          role: "assistant",
+          content: "Our AI assistant is taking a break right now. Please try again in a moment.",
+          error: true,
+        },
       ])
     } finally {
       setLoading(false)
