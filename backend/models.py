@@ -161,6 +161,13 @@ class Game(Base):
     # — this only answers "does DLC exist for this game at all", used to
     # soften a completion-based nudge into an honest hedge, never a claim.
     igdb_dlc_ids = Column(ARRAY(Integer), nullable=True)
+    # IGDB's `platforms.name` for this release — "where can I get this" /
+    # "is this a platform exclusive". A different question from
+    # UserGame.platforms (which platform THIS USER already owns it on) —
+    # this is catalog-wide availability, not ownership. Nullable, no
+    # backfill by the column's own migration; see
+    # services/igdb_catalog.backfill_platforms for the one-time catch-up.
+    igdb_platforms = Column(ARRAY(String), nullable=True)
 
     # HowLongToBeat
     hltb_main = Column(Float)
