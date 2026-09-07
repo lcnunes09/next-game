@@ -604,7 +604,7 @@ def generate_grounded_explanation(
     game_info = []
     if recommended_game:
         if recommended_game.genres:
-            game_info.append(f"Genres: {', '.join(recommended_game.genres[:4])}")
+            game_info.append(f"Genres: {', '.join(recommended_game.genres)}")
         if recommended_game.themes:
             game_info.append(f"Themes: {', '.join(recommended_game.themes[:3])}")
         if recommended_game.game_modes:
@@ -864,7 +864,7 @@ def generate_continue_playing_nudge(
     reasons = list(reasons or [])
     named_games = list(named_games or [])
 
-    genres = list((game.genres or [])[:4]) if game else []
+    genres = list(game.genres or []) if game else []
     themes = list((game.themes or [])[:3]) if game else []
     tags = descriptor_tags(game.steam_tags if game else None)
     # Everything the model was actually told about THIS game — the only
