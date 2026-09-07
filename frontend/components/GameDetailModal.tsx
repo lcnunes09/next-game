@@ -12,7 +12,7 @@ import { InfoTooltip } from "@/components/InfoTooltip"
 import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreColors, displayIgdbRating, isUsableLandscapeArtwork } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
 import { ADDABLE_PLATFORM_CONFIG, PS_CONSOLE_CONFIG, platformConfig } from "@/lib/platforms"
-import { availabilityFamilies, familyMeta } from "@/lib/igdbPlatforms"
+import { isPlatformExclusive } from "@/lib/igdbPlatforms"
 import type { UserGame, UserGameSource, GameStatus } from "@/types"
 import { updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
 import { toast } from "sonner"
@@ -41,10 +41,10 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   // an unowned row at all, so it's always genuinely owned there.
   const isLibraryGame = !!userGame
   const inLibrary = isLibraryGame && userGame.in_library !== false
-  // IGDB's own release-platform list — distinct from the Ownership section
-  // below, which is only where THIS USER owns a copy.
-  const availableOn = availabilityFamilies(game?.igdb_platforms)
-  const isPlatformExclusiveGame = availableOn.length === 1
+  // IGDB's own release-platform list, verbatim — distinct from the
+  // Ownership section below, which is only where THIS USER owns a copy.
+  const availableOn = game?.igdb_platforms ?? []
+  const isPlatformExclusiveGame = isPlatformExclusive(game?.igdb_platforms)
 
   const [saving, setSaving] = useState(false)
   const [recheckingHltb, setRecheckingHltb] = useState(false)
@@ -968,8 +968,9 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             )}
           </div>
 
-          {/* Available on — IGDB's own release-platform list. Distinct from
-              the Ownership section below (this user's own copies). */}
+          {/* Available on — IGDB's own release-platform list, verbatim.
+              Distinct from the Ownership section below (this user's own
+              copies). */}
           {availableOn.length > 0 && (
             <div className="mb-4">
               <div className="flex items-center gap-2 mb-2">
@@ -978,21 +979,14 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {isPlatformExclusiveGame ? (
-                  <span
-                    title={`Only released on ${familyMeta(availableOn[0]).label}`}
-                    className={cn("rounded-full border px-2.5 py-0.5 text-xs font-medium", familyMeta(availableOn[0]).badgeClass)}
-                  >
-                    {familyMeta(availableOn[0]).label} Exclusive
-                  </span>
+                  <Badge variant="secondary" className="text-xs font-medium" title={`Only released on ${availableOn[0]}`}>
+                    {availableOn[0]} Exclusive
+                  </Badge>
                 ) : (
-                  availableOn.map((family) => (
-                    <span
-                      key={family}
-                      title={`Available on ${familyMeta(family).label}`}
-                      className={cn("rounded-full border px-2.5 py-0.5 text-xs", familyMeta(family).badgeClass)}
-                    >
-                      {familyMeta(family).label}
-                    </span>
+                  availableOn.map((platform) => (
+                    <Badge key={platform} variant="outline" className="text-xs" title={`Available on ${platform}`}>
+                      {platform}
+                    </Badge>
                   ))
                 )}
               </div>

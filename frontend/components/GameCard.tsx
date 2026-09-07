@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { cn, formatPlaytime, formatHltb, getStatusLabel, steamLibraryCoverUrl, displayIgdbRating } from "@/lib/utils"
 import { platformConfig, platformsOf } from "@/lib/platforms"
-import { availabilityFamilies, familyMeta } from "@/lib/igdbPlatforms"
+import { isPlatformExclusive } from "@/lib/igdbPlatforms"
 import type { UserGame } from "@/types"
 import { toast } from "sonner"
 
@@ -47,9 +47,10 @@ function GameCardImpl({
   const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite, in_library, is_wishlisted, feedback_type } = userGame
   const platforms = platformsOf(userGame)
   // Where IGDB says this game is released at all — distinct from `platforms`
-  // above, which is only where THIS USER owns it.
-  const availableOn = availabilityFamilies(game.igdb_platforms)
-  const isPlatformExclusiveGame = availableOn.length === 1
+  // above, which is only where THIS USER owns it. Shown as IGDB reports it,
+  // no bucketing into a smaller set of families.
+  const availableOn = game.igdb_platforms ?? []
+  const isPlatformExclusiveGame = isPlatformExclusive(game.igdb_platforms)
 
   // header_image is a landscape banner (460x215) — fine for the default
   // landscape frame, but cropped into portrait it loses almost everything
@@ -293,28 +294,19 @@ function GameCardImpl({
           </div>
         )}
 
-        {/* Available on — IGDB's own release-platform list, shown even for an
-            owned game (this user's copy is only one of possibly several). */}
+        {/* Available on — IGDB's own release-platform list, verbatim, shown
+            even for an owned game (this user's copy is only one of
+            possibly several). */}
         {availableOn.length > 0 && (
           <div className="flex flex-wrap items-center gap-1">
             {isPlatformExclusiveGame ? (
-              <Badge
-                variant="none"
-                size="sm"
-                title={`Only released on ${familyMeta(availableOn[0]).label}`}
-                className={familyMeta(availableOn[0]).badgeClass}
-              >
-                {familyMeta(availableOn[0]).label} Exclusive
+              <Badge variant="secondary" size="sm" title={`Only released on ${availableOn[0]}`}>
+                {availableOn[0]} Exclusive
               </Badge>
             ) : (
-              availableOn.map((family) => (
-                <Badge
-                  key={family}
-                  variant="outline"
-                  size="sm"
-                  title={`Available on ${familyMeta(family).label}`}
-                >
-                  {familyMeta(family).label}
+              availableOn.map((platform) => (
+                <Badge key={platform} variant="outline" size="sm" title={`Available on ${platform}`}>
+                  {platform}
                 </Badge>
               ))
             )}
