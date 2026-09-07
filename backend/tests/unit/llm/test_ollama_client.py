@@ -21,6 +21,10 @@ from llm.ollama_client import (
     GroundedExplanation,
     generate_continue_playing_nudge,
     chat,
+    _check_chat_numbers,
+    _trim_history,
+    CHAT_SYSTEM_PROMPT,
+    CHAT_NUM_CTX,
     mood_search,
     _parse_and_validate_mood_picks,
     improve_review_text,
@@ -28,6 +32,7 @@ from llm.ollama_client import (
     FALLBACK_MODEL,
     SYSTEM_PROMPT,
 )
+from services.chat_grounding import GroundingContext
 from services.completion import CompletionSignal
 
 
@@ -1685,67 +1690,171 @@ class TestStripTasteOnlyTraitClaims:
         assert stats["sentences_total"] == 0
 
 
+def _grounding(**overrides) -> GroundingContext:
+    base = dict(
+        facts_text="Player library facts:\nGames owned: 304\nTotal hours played: 4005.5h\n"
+                   "- Assassin's Creed Shadows: 225.7h (playing)\n"
+                   "- Clair Obscur: Expedition 33: last played 2026-09-06, 114.9h total (playing)\n"
+                   "- DRAGON QUEST III HD-2D Remake: 10/10 (played)",
+        known_counts={304.0},
+        known_hours={4005.5, 225.7, 114.9},
+        known_ratings={10.0},
+        injected_names=["Assassin's Creed Shadows", "Clair Obscur: Expedition 33", "DRAGON QUEST III HD-2D Remake"],
+        direct_answers=[],
+        selectors_fired=["fact_sheet"],
+        is_personal=True,
+    )
+    base.update(overrides)
+    return GroundingContext(**base)
+
+
+def _mock_ollama(reply: str) -> MagicMock:
+    client = MagicMock()
+    client.chat.return_value = {"message": {"content": reply}}
+    return client
+
+
 class TestChat:
-    def test_sends_message_to_ollama(self) -> None:
-        mock_client = MagicMock()
-        mock_client.chat.return_value = {
-            "message": {"content": "The Witcher 3 is an open-world RPG."}
-        }
-        
-        with patch("llm.ollama_client._get_client", return_value=mock_client):
-            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
-                response = chat("Tell me about The Witcher 3")
-                
-                assert "Witcher 3" in response or "RPG" in response
-                mock_client.chat.assert_called_once()
+    def test_facts_and_question_share_the_last_user_message(self) -> None:
+        client = _mock_ollama("You own 304 games.")
+        with patch("llm.ollama_client._get_client", return_value=client), \
+             patch("llm.ollama_client._resolve_model", return_value="m"):
+            chat("How many games do I own?", grounding=_grounding())
+        messages = client.chat.call_args[1]["messages"]
+        assert messages[0] == {"role": "system", "content": CHAT_SYSTEM_PROMPT}
+        assert messages[-1]["role"] == "user"
+        assert "Games owned: 304" in messages[-1]["content"]
+        assert messages[-1]["content"].endswith("Question: How many games do I own?")
+        assert "Games owned" not in messages[0]["content"]
 
-    def test_includes_context_games_in_system_prompt(self) -> None:
-        mock_game1 = MagicMock()
-        mock_game1.name = "Portal 2"
-        mock_game2 = MagicMock()
-        mock_game2.name = "Half-Life 2"
-        context_games = [mock_game1, mock_game2]
-        
-        mock_client = MagicMock()
-        mock_client.chat.return_value = {
-            "message": {"content": "Both are Valve classics."}
-        }
-        
-        with patch("llm.ollama_client._get_client", return_value=mock_client):
-            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
-                response = chat("What do these games have in common?", context_games)
-                
-                # Verify context was included
-                call_args = mock_client.chat.call_args
-                system_message = call_args[1]["messages"][0]["content"]
-                assert "Portal 2" in system_message
-                assert "Half-Life 2" in system_message
+    def test_history_sits_between_system_and_the_question(self) -> None:
+        client = _mock_ollama("Yes.")
+        history = [
+            {"role": "user", "content": "What's my most played game?"},
+            {"role": "assistant", "content": "Assassin's Creed Shadows, 225.7h."},
+        ]
+        with patch("llm.ollama_client._get_client", return_value=client), \
+             patch("llm.ollama_client._resolve_model", return_value="m"):
+            chat("Have I finished it?", grounding=_grounding(), history=history)
+        messages = client.chat.call_args[1]["messages"]
+        assert [m["role"] for m in messages] == ["system", "user", "assistant", "user"]
+        assert messages[1]["content"] == "What's my most played game?"
 
-    def test_returns_error_message_on_failure(self) -> None:
+    def test_generation_options(self) -> None:
+        client = _mock_ollama("ok")
+        with patch("llm.ollama_client._get_client", return_value=client), \
+             patch("llm.ollama_client._resolve_model", return_value="m"):
+            chat("hi", grounding=_grounding())
+        options = client.chat.call_args[1]["options"]
+        assert options["num_ctx"] == CHAT_NUM_CTX
+        assert options["temperature"] == 0.2
+
+    def test_no_grounding_sends_the_bare_question(self) -> None:
+        client = _mock_ollama("ok")
+        with patch("llm.ollama_client._get_client", return_value=client), \
+             patch("llm.ollama_client._resolve_model", return_value="m"):
+            chat("Tell me about The Witcher 3")
+        assert client.chat.call_args[1]["messages"][-1]["content"] == "Tell me about The Witcher 3"
+
+    def test_personal_question_drops_a_fabricated_number(self) -> None:
+        client = _mock_ollama("Based on the list provided, you have 10 games in your library. You own 304 games.")
+        with patch("llm.ollama_client._get_client", return_value=client), \
+             patch("llm.ollama_client._resolve_model", return_value="m"):
+            response = chat("How many games do I own?", grounding=_grounding())
+        assert "10 games" not in response
+        assert "You own 304 games." in response
+
+    def test_general_question_is_not_validated(self) -> None:
+        client = _mock_ollama("Hollow Knight has 4 DLC packs.")
+        with patch("llm.ollama_client._get_client", return_value=client), \
+             patch("llm.ollama_client._resolve_model", return_value="m"):
+            response = chat("Tell me about Hollow Knight", grounding=_grounding(is_personal=False))
+        assert response == "Hollow Knight has 4 DLC packs."
+
+    def test_failure_logs_and_returns_fallback(self, caplog) -> None:
         with patch("llm.ollama_client._get_client", side_effect=Exception("Connection failed")):
-            response = chat("Test message")
-            
-            assert "couldn't process" in response
-            assert "Ollama" in response
+            with caplog.at_level("WARNING", logger="llm.ollama_client"):
+                response = chat("Test message", grounding=_grounding())
+        assert "couldn't process" in response
+        assert "Ollama" in response
+        assert "chat_failed" in caplog.text
 
-    def test_limits_context_games_to_10(self) -> None:
-        context_games = [type("Game", (), {"name": f"Game {i}"})() for i in range(20)]
-        
-        mock_client = MagicMock()
-        mock_client.chat.return_value = {
-            "message": {"content": "Test response"}
-        }
-        
-        with patch("llm.ollama_client._get_client", return_value=mock_client):
-            with patch("llm.ollama_client._resolve_model", return_value="openhermes"):
-                chat("Test", context_games)
-                
-                call_args = mock_client.chat.call_args
-                system_message = call_args[1]["messages"][0]["content"]
-                # Should only include first 10
-                assert "Game 0" in system_message
-                assert "Game 9" in system_message
-                assert "Game 10" not in system_message
+
+class TestTrimHistory:
+    def test_keeps_only_the_last_turns(self) -> None:
+        history = [{"role": "user", "content": f"q{i}"} for i in range(10)]
+        assert [t["content"] for t in _trim_history(history, max_turns=6)] == ["q4", "q5", "q6", "q7", "q8", "q9"]
+
+    def test_drops_oldest_until_within_char_budget(self) -> None:
+        history = [{"role": "user", "content": "a" * 1000}, {"role": "assistant", "content": "b" * 1000},
+                   {"role": "user", "content": "c" * 1000}]
+        trimmed = _trim_history(history, max_chars=2400)
+        assert [t["content"][0] for t in trimmed] == ["b", "c"]
+
+    def test_skips_empty_and_unknown_roles(self) -> None:
+        history = [{"role": "system", "content": "x"}, {"role": "user", "content": "   "},
+                   {"role": "assistant", "content": "ok"}]
+        assert _trim_history(history) == [{"role": "assistant", "content": "ok"}]
+
+    def test_none_is_empty(self) -> None:
+        assert _trim_history(None) == []
+
+
+class TestCheckChatNumbers:
+    def test_number_words_are_checked(self) -> None:
+        text, stats = _check_chat_numbers("You have two RPGs in your backlog. One of your favorites is Hades.", _grounding())
+        assert "two RPGs" not in text
+        assert "One of your favorites is Hades." in text
+        assert stats == {"sentences_total": 2, "sentences_dropped": 1}
+
+    def test_thousands_separator_and_hours_tolerance(self) -> None:
+        text, _ = _check_chat_numbers("You've played 4,005.5 hours in total. That's about 4006 hours.", _grounding())
+        assert "4,005.5 hours" in text
+        assert "4006 hours" in text
+
+    def test_fabricated_hours_are_dropped(self) -> None:
+        text, _ = _check_chat_numbers("Your most played game is Assassin's Creed Shadows with over 50 hours.", _grounding())
+        assert text == "I couldn't answer that reliably from your library data."
+
+    def test_ratings(self) -> None:
+        text, _ = _check_chat_numbers("Ghost of Tsushima is rated 9.5/10. DRAGON QUEST III HD-2D Remake is 10/10.", _grounding())
+        assert "9.5/10" not in text
+        assert "10/10" in text
+
+    def test_numerals_inside_an_injected_name_are_not_claims(self) -> None:
+        text, stats = _check_chat_numbers("You recently played Clair Obscur: Expedition 33.", _grounding())
+        assert "Expedition 33" in text
+        assert stats["sentences_dropped"] == 0
+
+    def test_years_are_exempt(self) -> None:
+        text, stats = _check_chat_numbers("Hollow Knight was released in 2017.", _grounding())
+        assert "2017" in text
+        assert stats["sentences_dropped"] == 0
+
+    def test_iso_dates_are_exempt(self) -> None:
+        text, stats = _check_chat_numbers("You last played it on 2026-09-06.", _grounding())
+        assert "2026-09-06" in text
+        assert stats["sentences_dropped"] == 0
+
+    def test_list_lines_are_dropped_individually(self) -> None:
+        text, _ = _check_chat_numbers(
+            "Your top games:\n- Assassin's Creed Shadows: 225.7h\n- Ghost of Tsushima: 80h", _grounding(),
+        )
+        assert "- Assassin's Creed Shadows: 225.7h" in text
+        assert "Ghost of Tsushima" not in text
+
+    def test_all_dropped_falls_back_to_direct_answers(self) -> None:
+        text, _ = _check_chat_numbers(
+            "You do not have Elden Ring, you own 10 games.",
+            _grounding(direct_answers=["ELDEN RING — owned: yes; status: paused; played: 5.5h"]),
+        )
+        assert text == "ELDEN RING — owned: yes; status: paused; played: 5.5h"
+
+    def test_history_numbers_are_not_known(self) -> None:
+        # A fabricated figure from a pre-fix turn is not laundered by being
+        # repeated: only the current sheet's numbers count.
+        text, _ = _check_chat_numbers("As I said, you have 10 games.", _grounding())
+        assert "10 games" not in text
 
 
 class TestParseAndValidateMoodPicks:
@@ -1943,11 +2052,12 @@ class TestMoodSearch:
                 
                 mock_client.reset_mock()
                 
-                # Test chat
-                chat("test", None)
+                # Test chat — a paraphraser of given facts, so cold
+                chat("test")
                 call_args = mock_client.chat.call_args
-                assert call_args[1]["options"]["temperature"] == 0.8
-                assert call_args[1]["options"]["num_predict"] == 500
+                assert call_args[1]["options"]["temperature"] == 0.2
+                assert call_args[1]["options"]["num_predict"] == 400
+                assert call_args[1]["options"]["num_ctx"] == CHAT_NUM_CTX
 
 
 class TestImproveReviewText:

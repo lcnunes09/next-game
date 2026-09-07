@@ -9,8 +9,12 @@ import re
 import time
 import ollama
 from dataclasses import dataclass, field
-from typing import Optional
+from datetime import date
+from typing import Optional, TYPE_CHECKING
 from config import get_settings
+
+if TYPE_CHECKING:  # services imports llm, never the reverse at runtime
+    from services.chat_grounding import GroundingContext
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -1016,26 +1020,167 @@ Rules:
     return response["message"]["content"].strip()
 
 
-def chat(message: str, context_games: Optional[list] = None) -> str:
-    """General gaming Q&A with optional game context."""
-    context_str = ""
-    if context_games:
-        game_names = [g.name for g in context_games if g]
-        context_str = f"\nPlayer's top games for context: {', '.join(game_names[:10])}"
+CHAT_SYSTEM_PROMPT = """You are NextGame AI — a precise gaming assistant for one player's own game library.
+Rules:
+- For any question about this player's games, hours, backlog, ratings, wishlist or play history, answer ONLY from the "Player library facts" given in the message. Copy every number exactly as written. Never estimate, round, add up, or count list items yourself.
+- The lists in the facts are partial examples. The counts stated above them are the real totals.
+- If a fact needed for the answer is not given, say you don't have that data. Never guess it.
+- A general gaming-knowledge question may be answered from general knowledge, but never invent a fact about this player's library.
+- Reply in complete, natural sentences addressed to the player — never echo a fact line verbatim.
+- Be concise: no filler openers, no disclaimers, under 3 short paragraphs."""
+
+#: Prior turns are context, not facts: the last few are enough to resolve a
+#: follow-up, and the char cap keeps the whole prompt inside num_ctx below
+#: with the fact sheet still in front of it.
+CHAT_HISTORY_MAX_TURNS = 6
+CHAT_HISTORY_MAX_CHARS = 2400
+#: The fact sheet must never be what Ollama's default 2048-token window
+#: silently truncates from the FRONT of the prompt.
+CHAT_NUM_CTX = 4096
+
+_NUMBER_WORDS = {
+    "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+    "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+    "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+    "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20,
+}
+_NUMBER_WORD_RE = re.compile(r"\b(" + "|".join(_NUMBER_WORDS) + r")\b", re.IGNORECASE)
+_CHAT_NUMERAL_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_CHAT_HOURS_SUFFIX_RE = re.compile(r"\s*\+?\s*(?:h|hr|hrs|hour|hours)\b", re.IGNORECASE)
+_CHAT_ISO_DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+_CHAT_YEAR_MIN = 1970
+
+
+def _trim_history(history: Optional[list], max_turns: int = CHAT_HISTORY_MAX_TURNS,
+                  max_chars: int = CHAT_HISTORY_MAX_CHARS) -> list[dict]:
+    """The last max_turns well-formed turns, then the oldest dropped until
+    the total fits max_chars."""
+    turns = []
+    for turn in history or []:
+        role = turn.get("role")
+        content = (turn.get("content") or "").strip()
+        if role in ("user", "assistant") and content:
+            turns.append({"role": role, "content": content})
+    turns = turns[-max_turns:]
+    total = sum(len(t["content"]) for t in turns)
+    while turns and total > max_chars:
+        total -= len(turns.pop(0)["content"])
+    return turns
+
+
+def _is_year(token: str, value: float) -> bool:
+    return "." not in token and "," not in token and float(value).is_integer() \
+        and _CHAT_YEAR_MIN <= value <= date.today().year + 1
+
+
+def _hours_within_tolerance(value: float, known_hours: set) -> bool:
+    for known in known_hours:
+        tolerance = max(known * HOURS_CLAIM_TOLERANCE_RATIO, HOURS_CLAIM_TOLERANCE_FLOOR)
+        if abs(value - known) <= tolerance:
+            return True
+    return False
+
+
+_CHAT_RATING_SUFFIX_RE = re.compile(r"\s*/\s*10\b")
+
+
+def _sentence_has_unknown_number(sentence: str, grounding: "GroundingContext") -> bool:
+    """A number is only known for the kind it was given as: "10/10" is a
+    rating, "225.7h" is an hours figure, everything else is a count. So a
+    game rated 10/10 never makes "you own 10 games" pass."""
+    text = _normalize_apostrophes(sentence)
+    # A numeral inside a game name the sheet itself wrote ("Expedition 33")
+    # is not a claim about the player.
+    for name in grounding.injected_names:
+        text = re.sub(re.escape(_normalize_apostrophes(name)), " ", text, flags=re.IGNORECASE)
+    text = _CHAT_ISO_DATE_RE.sub(" ", text)
+    text = _NUMBER_WORD_RE.sub(lambda m: str(_NUMBER_WORDS[m.group(1).lower()]), text)
+    for match in _CHAT_NUMERAL_RE.finditer(text):
+        start, end = match.span()
+        if start > 0 and text[start - 1] == "/":
+            continue  # the "/10" denominator of a rating, not a number of its own
+        token = match.group(0)
+        value = float(token.replace(",", ""))
+        if _CHAT_RATING_SUFFIX_RE.match(text, end):
+            if value in grounding.known_ratings:
+                continue
+            return True
+        if _CHAT_HOURS_SUFFIX_RE.match(text, end):
+            if value in grounding.known_hours or _hours_within_tolerance(value, grounding.known_hours):
+                continue
+            return True
+        if value in grounding.known_counts or value in grounding.known_hours:
+            continue
+        if _is_year(token, value):
+            continue
+        return True
+    return False
+
+
+def _check_chat_numbers(text: str, grounding: "GroundingContext") -> tuple[str, dict]:
+    """Drop every sentence whose numbers are not all numbers the fact sheet
+    actually stated. Stricter than _check_numeric_claims on purpose: a
+    library answer has no legitimate source of numbers other than the
+    facts it was given. Line-aware so a dropped list item doesn't take the
+    rest of the list with it. When nothing survives, the deterministic
+    fact lines are returned — never the original text, which is exactly
+    the fabrication being caught."""
+    kept_lines = []
+    total = dropped = 0
+    for line in text.split("\n"):
+        kept = []
+        for sentence in re.split(r"(?<=[.!?])\s+", line):
+            if not sentence.strip():
+                continue
+            total += 1
+            if _sentence_has_unknown_number(sentence, grounding):
+                dropped += 1
+                continue
+            kept.append(sentence)
+        if kept:
+            kept_lines.append(" ".join(kept))
+    result = "\n".join(kept_lines).strip()
+    stats = {"sentences_total": total, "sentences_dropped": dropped}
+    if result:
+        return result, stats
+    fallback = "\n".join(grounding.direct_answers) if grounding.direct_answers \
+        else "I couldn't answer that reliably from your library data."
+    return fallback, stats
+
+
+def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
+         history: Optional[list] = None) -> str:
+    """Gaming Q&A grounded in the player's own library. `grounding` carries
+    the facts the answer may cite (services/chat_grounding); they go in
+    the same final user message as the question, not the system prompt —
+    Ollama's Mistral template folds the system prompt into the FIRST user
+    turn, which with history is several turns away from the question."""
+    user_content = message
+    if grounding is not None and grounding.facts_text:
+        user_content = f"{grounding.facts_text}\n\nQuestion: {message}"
+    messages = [{"role": "system", "content": CHAT_SYSTEM_PROMPT}]
+    messages.extend(_trim_history(history))
+    messages.append({"role": "user", "content": user_content})
 
     try:
         client = _get_client()
         response = client.chat(
             model=_resolve_model(),
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT + context_str},
-                {"role": "user", "content": message},
-            ],
-            options={"temperature": 0.8, "num_predict": 500},
+            messages=messages,
+            options={"temperature": 0.2, "num_predict": 400, "num_ctx": CHAT_NUM_CTX},
         )
-        return response["message"]["content"].strip()
-    except Exception as e:
+        text = response["message"]["content"].strip()
+    except Exception as exc:
+        logger.warning("[llm] chat_failed error=%s", exc, exc_info=True)
         return f"Sorry, I couldn't process that request. Is Ollama running at {settings.ollama_base_url}?"
+
+    if grounding is not None and grounding.is_personal:
+        text, stats = _check_chat_numbers(text, grounding)
+        logger.info(
+            "[llm] chat_number_check sentences_total=%d sentences_dropped=%d",
+            stats["sentences_total"], stats["sentences_dropped"],
+        )
+    return text
 
 
 #: One pick line: a tag ("B1"/"C12"), a separator, then the reason. Matched

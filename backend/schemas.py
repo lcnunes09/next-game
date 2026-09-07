@@ -1,5 +1,5 @@
 from pydantic import BaseModel, ConfigDict, Field
-from typing import Optional, List
+from typing import Optional, List, Literal
 from datetime import datetime
 
 
@@ -334,9 +334,18 @@ class LibraryStats(BaseModel):
 
 # ── LLM ───────────────────────────────────────────────────────
 
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
 class ChatMessage(BaseModel):
     message: str = Field(min_length=1, max_length=500)
     context_game_ids: Optional[List[int]] = None
+    # Prior turns of the same thread, oldest first, so a follow-up ("which
+    # of those have I started?") has something to resolve against. The
+    # server trims further (see llm.ollama_client._trim_history); this cap
+    # only bounds the request body.
+    history: Optional[List[ChatTurn]] = Field(default=None, max_length=10)
 
 class ChatResponse(BaseModel):
     response: str

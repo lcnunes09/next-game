@@ -1,0 +1,124 @@
+# Spec: Grounded Chat
+
+> **Status**: `in-progress`
+> **Area**: `full-stack`
+> **Last updated**: 2026-09-07
+
+---
+
+## 1. Problem / motivation
+
+The AI chat (`POST /api/llm/chat`, the Chat page) answers questions about
+the player's own library wrongly, and always in the same way. Against a
+real 304-game account it said the player owns "10 games", has "over 50
+hours" in a game with 225.7h, has played "approximately 200-250 hours"
+in total (real: 4005.5h), does not own a game sitting paused in the
+library at 5.5h, has "9 games" in a 132-game backlog, and rates a game
+"9.5/10" that carries no rating at all.
+
+Root cause: the endpoint hands the model ONE line of context — the bare
+titles of the ten most-played games, with no hours, status, ratings, or
+totals — and no conversation history, then returns the model's text
+unvalidated. Every number the model states about the library is
+therefore a guess. The two sibling LLM features already learned this
+lesson (`generate_grounded_explanation`'s numeric/attribution guards,
+`mood_search`'s tagged candidates + deterministic validation); chat
+never got any of it.
+
+This spec makes the model a paraphraser of facts the backend computed,
+never a source of them.
+
+---
+
+## 2. Requirements
+
+### Must-have
+- [ ] A library question is answered from real, deterministically
+      computed facts: totals (games owned, hours, status counts, rated,
+      wishlist), most played, highest rated, most recently played.
+- [ ] A specific title the player asks about is looked up in their
+      library/wishlist and its real status, hours, rating and last-played
+      date are given to the model (Phase 2).
+- [ ] A genre x status question ("RPGs in my backlog") is answered with a
+      real count and real examples (Phase 2).
+- [ ] The answer to a personal-data question never states a number that
+      was not in the facts given — such a sentence is dropped, and an
+      all-dropped answer falls back to the deterministic fact lines, never
+      to the fabricated text.
+- [ ] Follow-up questions use the thread's prior turns.
+- [ ] General gaming questions still work, unvalidated.
+
+### Nice-to-have
+- [ ] Structured `referenced_games` in the response, rendered as real
+      cards in chat (the `MoodResultCard` pattern).
+- [ ] A direct, LLM-free answer for pure aggregate questions.
+
+### Out of scope
+- A second LLM round-trip per message (intent classification or tool
+  calling by the model). The model is a local 7B; the design must not
+  depend on it being reliable at JSON or function-calling.
+- Per-user rate limiting (the shared "ollama" bucket stays).
+
+---
+
+## 3. Architectural considerations
+
+| Decision | Alternative | Chosen | Reason |
+|---|---|---|---|
+| Fact source | `GET /stats` (`api/stats.py`) | One `UserGame` snapshot per turn (`services/chat_grounding.load_library_snapshot`) | `get_stats` returns a dict on a cache hit and a model on a miss, carries only top-5-played, and title/genre selectors need the full row set anyway; arithmetic is kept identical (`round(minutes/60, 1)`) with a parity test |
+| Where facts go | System prompt | The final user message, above the question | Ollama's Mistral template folds the system prompt into the first user turn; with history, system-prompt facts would sit six turns away from the question |
+| Question routing | An intent classifier / LLM router | Deterministic fact selectors that each append a block (the `mood_search._requests_catalog_only` shape) | Several may fire, none is exclusive, one LLM call; no dependence on the model |
+| Counting failure ("you have 5 games") | Prompt rule only | Totals as digits before any list; a list's length is never written as a digit; a prompt rule; the validator | A counted-up number is not a known number, so the validator drops it |
+| Output validation | Reuse `_check_numeric_claims` | New `_check_chat_numbers`: every numeral must appear in the rendered facts | The existing check only covers hours/percent/achievement shapes and returns the original text when everything is dropped, which would re-emit the fabrication |
+| Validator scope | Every answer | Only personal-data questions (my/I/backlog/library/wishlist cues) | A general question's correct "3 DLC packs" must not be censored |
+| Hidden games | Exclude (Library grid) | Include (matches `GET /stats` and the Library page's Total Games) | One number the player already sees |
+| Context window | Ollama default (2048) | `num_ctx` 4096 set explicitly | The default would silently truncate the FRONT of the prompt — the facts |
+
+Validator exemptions are designed in, not discovered live: number words
+two…twenty are mapped ("one" is exempt, it is almost always a pronoun);
+thousands separators; numerals inside game names the sheet itself wrote;
+4-digit years; ISO dates. Numbers in history turns are never "known", so
+a pre-fix session containing "you have 10 games" cannot launder itself
+through a follow-up.
+
+Budget: sheet ~300-450 tokens, each selector block <=120, rules ~120,
+history <=6 turns / 2400 chars, output 400.
+
+---
+
+## 4. Implementation plan
+
+### Phase 1 — Always-on fact sheet, validator, history (PR1, backend)
+`services/chat_grounding.py` (snapshot, `render_fact_sheet`,
+`build_grounding` -> `GroundingContext`); `ChatTurn` + optional
+`ChatMessage.history`; `gaming_chat` builds the grounding and passes
+history; `ollama_client.chat` puts facts + question in the last user
+message, sets temperature 0.2 / `num_ctx` 4096, logs failures, and runs
+`_check_chat_numbers` on personal-data questions.
+
+### Phase 2 — Fact selectors (PR2, backend)
+Title lookup against library + wishlist (`igdb_match.normalise` /
+`similarity`), genre x status filtered lists, owned-on-subscription
+lists, a deterministic "not found" line for an ownership question that
+resolves to nothing.
+
+### Phase 3 — Frontend (PR3)
+Send the last six non-error turns as `history`; data-aware suggested
+prompts; the synthetic error message is never sent back as history.
+
+---
+
+## 5. Open questions
+
+- [ ] Should pure aggregate questions bypass the model entirely once live
+      usage shows how the paraphrase behaves?
+- [ ] Latency: does the ~1.8k-token prefill on this hardware stay well
+      inside the 90s client timeout?
+
+---
+
+## 6. Change log
+
+| Date | Change | Author |
+|---|---|---|
+| 2026-09-07 | Initial draft, Phase 1 implemented | Claude Fable 5.1 |
