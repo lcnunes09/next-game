@@ -36,10 +36,10 @@ never a source of them.
 - [ ] A library question is answered from real, deterministically
       computed facts: totals (games owned, hours, status counts, rated,
       wishlist), most played, highest rated, most recently played.
-- [ ] A specific title the player asks about is looked up in their
+- [x] A specific title the player asks about is looked up in their
       library/wishlist and its real status, hours, rating and last-played
       date are given to the model (Phase 2).
-- [ ] A genre x status question ("RPGs in my backlog") is answered with a
+- [x] A genre x status question ("RPGs in my backlog") is answered with a
       real count and real examples (Phase 2).
 - [ ] The answer to a personal-data question never states a number that
       was not in the facts given — such a sentence is dropped, and an
@@ -122,3 +122,4 @@ prompts; the synthetic error message is never sent back as history.
 | Date | Change | Author |
 |---|---|---|
 | 2026-09-07 | Initial draft, Phase 1 implemented | Claude Fable 5.1 |
+| 2026-09-07 | Phase 2 implemented: title lookup, genre x status, subscription, not-found line | Claude Fable 5.1 |
