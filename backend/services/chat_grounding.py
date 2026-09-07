@@ -8,10 +8,15 @@ validation last), applied to library questions instead of mood picks.
 Everything here is computed from one in-memory snapshot of the user's
 UserGame rows rather than from GET /stats: that endpoint returns a plain
 dict on a cache hit and a LibraryStats model on a miss, carries only the
-top-5-played, and later selectors (title lookup, genre x status filters)
+top-5-played, and the selectors (title lookup, genre x status filters)
 need the full row set anyway. Genre matching is done in Python because
 Game.genres is a Postgres ARRAY patched to JSON under the SQLite test
 suite, so a SQL-side filter would not be testable.
+
+Selectors are cheap keyword detectors that each append a block of facts
+to the same single prompt — several may fire, none is exclusive, and no
+second LLM round-trip is ever needed (the mood_search._requests_catalog_only
+shape).
 """
 from __future__ import annotations
 
@@ -19,9 +24,13 @@ import re
 from dataclasses import dataclass, field
 from typing import Optional
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
-from models import User, UserGame, UserWishlist
+import subscriptions
+from models import SubscriptionCatalogEntry, User, UserGame, UserWishlist
+from services.completion import completion_signal
+from services.igdb_match import MIN_CONFIDENCE, normalise, similarity
 
 #: Every list in the fact sheet is a partial example, never the population,
 #: so the sheet stays a few hundred tokens regardless of library size. The
@@ -29,6 +38,12 @@ from models import User, UserGame, UserWishlist
 #: list's own length as a digit, so a model that counts list items produces
 #: a number the validator cannot find among the facts.
 LIST_CAP = 5
+#: A filtered list ("RPGs in your backlog") is answering "which", so it can
+#: afford more examples than the always-on sheet; its true count is still
+#: stated first.
+FILTER_LIST_CAP = 15
+#: How many titles named in one question get a fact card.
+MAX_TITLE_HITS = 3
 
 #: A question is about this player's own data when it carries one of these
 #: cues. The strict number validator applies only then — a general gaming
@@ -49,6 +64,73 @@ _HOURS_TOKEN_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)h\b")
 _RATING_TOKEN_RE = re.compile(r"(\d{1,2}(?:\.\d+)?)/10\b")
 _ISO_DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
+#: What a player might call a genre/theme/tag, mapped to the substrings that
+#: identify it in a game's own IGDB genres/themes or Steam tags, both sides
+#: normalised by _norm_term. Longest phrase wins, so "turn based strategy"
+#: is not read as bare "strategy". Confirmed vocabulary, not exhaustive.
+_GENRE_TERMS: dict[str, tuple[str, ...]] = {
+    "rpg": ("role playing",), "rpgs": ("role playing",),
+    "role playing": ("role playing",), "role playing game": ("role playing",),
+    "role playing games": ("role playing",),
+    "shooter": ("shooter",), "shooters": ("shooter",), "fps": ("shooter",),
+    "platformer": ("platform",), "platformers": ("platform",),
+    "puzzle": ("puzzle",), "puzzles": ("puzzle",),
+    "puzzle game": ("puzzle",), "puzzle games": ("puzzle",),
+    "turn based strategy": ("turn based",), "turn based": ("turn based",), "tbs": ("turn based",),
+    "real time strategy": ("real time strategy",), "rts": ("real time strategy",),
+    "strategy": ("strategy",), "strategy game": ("strategy",), "strategy games": ("strategy",),
+    "simulator": ("simulator",), "simulators": ("simulator",), "simulation": ("simulator",),
+    "sim": ("simulator",), "sims": ("simulator",),
+    "racing": ("racing",), "sport": ("sport",), "sports": ("sport",),
+    "fighting": ("fighting",), "fighting game": ("fighting",), "fighting games": ("fighting",),
+    "adventure": ("adventure",), "indie": ("indie",), "arcade": ("arcade",),
+    "music": ("music",), "rhythm": ("music",),
+    "visual novel": ("visual novel",), "visual novels": ("visual novel",),
+    "point and click": ("point and click",),
+    "card game": ("card & board",), "card games": ("card & board",),
+    "board game": ("card & board",), "board games": ("card & board",),
+    "hack and slash": ("hack and slash",), "beat em up": ("beat em up",),
+    "tactical": ("tactical",), "tactics": ("tactical",), "moba": ("moba",),
+    "horror": ("horror",), "fantasy": ("fantasy",),
+    "sci fi": ("science fiction",), "scifi": ("science fiction",), "science fiction": ("science fiction",),
+    "open world": ("open world",), "survival": ("survival",), "stealth": ("stealth",),
+    "historical": ("historical",), "mystery": ("mystery",), "comedy": ("comedy",),
+    "thriller": ("thriller",), "sandbox": ("sandbox",), "warfare": ("warfare",),
+    "romance": ("romance",), "drama": ("drama",),
+    "roguelike": ("roguelike", "rogue like"), "roguelikes": ("roguelike", "rogue like"),
+    "roguelite": ("roguelite", "rogue lite"), "roguelites": ("roguelite", "rogue lite"),
+    "metroidvania": ("metroidvania",), "metroidvanias": ("metroidvania",),
+    "souls like": ("souls like", "soulslike"), "soulslike": ("souls like", "soulslike"),
+    "souls likes": ("souls like", "soulslike"),
+    "co op": ("co op", "coop"), "coop": ("co op", "coop"), "multiplayer": ("multiplayer",),
+}
+_GENRE_PHRASES_LONGEST_FIRST = sorted(_GENRE_TERMS, key=len, reverse=True)
+
+#: A status word in the question, in the order checked. Bare "played" is
+#: deliberately absent: "what have I played most" is not a request for
+#: finished games.
+_STATUS_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("backlog", ("backlog", "unplayed", "havent played", "never played", "havent started",
+                 "not started", "still to play", "yet to play")),
+    ("played", ("finished", "completed", "beaten", "done with")),
+    ("playing", ("currently playing", "in progress", "playing right now", "am i playing",
+                 "am playing", "playing now")),
+    ("paused", ("paused", "on hold", "set aside", "shelved")),
+    ("abandoned", ("abandoned", "dropped", "gave up", "quit")),
+)
+
+_SUBSCRIPTION_PHRASES = ("game pass", "gamepass", "xbox pass", "ps plus", "playstation plus",
+                         "ps+", "ea play", "subscription")
+
+#: "Do I own X" / "have I played X" / "is X in my library" — the title the
+#: player is asking about, so a lookup that finds nothing can say so
+#: instead of leaving the model to guess.
+_OWNERSHIP_RES = (
+    re.compile(r"\b(?:do|did) i (?:already |still )?(?:own|have|got)\s+(.+)", re.IGNORECASE),
+    re.compile(r"\bhave i (?:ever )?(?:played|finished|started|beaten|completed|tried)\s+(.+)", re.IGNORECASE),
+    re.compile(r"\bis\s+(.+?)\s+(?:in|on) my (?:library|backlog|wishlist|collection)", re.IGNORECASE),
+)
+
 
 @dataclass
 class GroundingContext:
@@ -62,9 +144,26 @@ class GroundingContext:
     is_personal: bool = False
 
 
+@dataclass(frozen=True)
+class GenreMatch:
+    label: str
+    needles: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ResolvedTitle:
+    game_id: int
+    name: str
+    user_game: Optional[UserGame]
+    on_wishlist: bool
+    score: float
+
+
 def is_personal_data_question(message: str) -> bool:
     return bool(_PERSONAL_CUES.search(message or ""))
 
+
+# ── Loaders (the only functions here that touch the database) ──────────────
 
 def load_library_snapshot(user: User, db: Session) -> list[UserGame]:
     """Every UserGame row for the user, hidden included — the same
@@ -88,6 +187,26 @@ def load_wishlist_names(user: User, db: Session) -> dict[int, str]:
     return {w.game_id: w.game.name for w in rows if w.game is not None}
 
 
+def load_subscription_sources(db: Session, user: User, game_ids: list[int]) -> dict[int, list[str]]:
+    """Which subscription catalogs each game is in right now — the same
+    join api/library.py uses for the card badges, returned as a dict."""
+    if not game_ids:
+        return {}
+    by_game: dict[int, list[str]] = {}
+    for entry in (
+        db.query(SubscriptionCatalogEntry)
+        .filter(
+            SubscriptionCatalogEntry.game_id.in_(game_ids),
+            or_(SubscriptionCatalogEntry.user_id.is_(None), SubscriptionCatalogEntry.user_id == user.id),
+        )
+        .all()
+    ):
+        by_game.setdefault(entry.game_id, []).append(entry.source)
+    return by_game
+
+
+# ── Rendering ──────────────────────────────────────────────────────────────
+
 def hours(minutes: Optional[int]) -> float:
     # Same arithmetic as GET /stats' total_playtime_hours — the chat and the
     # Stats page must never disagree on a number.
@@ -102,7 +221,8 @@ def _fmt_date(dt) -> str:
     return dt.date().isoformat() if dt is not None else "unknown"
 
 
-def game_fact_lines(ug: UserGame) -> str:
+def game_fact_lines(ug: UserGame, subscription_sources: Optional[list[str]] = None,
+                    on_wishlist: bool = False) -> str:
     """One owned game's real facts, for a per-game card in the sheet."""
     game = ug.game
     parts = [
@@ -112,9 +232,26 @@ def game_fact_lines(ug: UserGame) -> str:
         f"rating: {ug.personal_rating}/10" if ug.personal_rating is not None else "rating: not rated",
         f"last played: {_fmt_date(ug.last_played)}",
     ]
+    signal = completion_signal(
+        playtime_minutes=ug.playtime_minutes,
+        sources=ug.sources,
+        achievement_count=ug.achievement_count or 0,
+        achievement_unlocked=ug.achievement_unlocked or 0,
+        hltb_main=game.hltb_main,
+    )
+    if signal.kind == "achievements":
+        parts.append(f"achievements: {signal.unlocked} of {signal.total} ({signal.percent}%)")
+    elif signal.kind == "hltb" and signal.hltb_main_hours:
+        parts.append(f"main story length: {signal.hltb_main_hours}h")
     platforms = ug.platforms
     if platforms:
         parts.append(f"owned on: {', '.join(platforms)}")
+    if game.igdb_platforms:
+        parts.append(f"released on: {', '.join(game.igdb_platforms)}")
+    if subscription_sources:
+        parts.append("in subscription: " + ", ".join(subscriptions.LABELS.get(s, s) for s in subscription_sources))
+    if on_wishlist:
+        parts.append("on wishlist: yes")
     if ug.is_favorite:
         parts.append("favorite: yes")
     return "; ".join(parts)
@@ -178,12 +315,17 @@ def render_fact_sheet(rows: list[UserGame], wishlist: dict[int, str]) -> tuple[s
     return "\n".join(lines), names
 
 
-def numbers_in(text: str) -> tuple[set[float], set[float], set[float]]:
-    """(counts, hours, ratings) written in the text. ISO dates are removed
-    first so a day-of-month never becomes a "known" small integer; rating
-    and hour tokens are removed before the plain counts are collected so
-    each number is known only for the kind it was given as."""
-    stripped = _ISO_DATE_RE.sub(" ", text)
+def numbers_in(text: str, names: tuple[str, ...] | list[str] = ()) -> tuple[set[float], set[float], set[float]]:
+    """(counts, hours, ratings) written in the text. Game names are removed
+    first — a "2" inside "HD-2D Remake" is not a count the model may
+    state — then ISO dates, so a day-of-month never becomes a "known"
+    small integer; rating and hour tokens are removed before the plain
+    counts are collected so each number is known only for the kind it was
+    given as."""
+    stripped = text
+    for name in sorted(names, key=len, reverse=True):
+        stripped = re.sub(re.escape(name), " ", stripped, flags=re.IGNORECASE)
+    stripped = _ISO_DATE_RE.sub(" ", stripped)
     ratings = {float(m.group(1)) for m in _RATING_TOKEN_RE.finditer(stripped)}
     stripped = _RATING_TOKEN_RE.sub(" ", stripped)
     hours_ = {float(m.group(1).replace(",", "")) for m in _HOURS_TOKEN_RE.finditer(stripped)}
@@ -191,6 +333,129 @@ def numbers_in(text: str) -> tuple[set[float], set[float], set[float]]:
     counts = {float(m.group(0).replace(",", "")) for m in _NUMERAL_RE.finditer(stripped)}
     return counts, hours_, ratings
 
+
+# ── Selectors ──────────────────────────────────────────────────────────────
+
+def _norm_term(text: str) -> str:
+    text = (text or "").lower().replace("’", "").replace("'", "").replace("-", " ")
+    return " ".join(text.split())
+
+
+def detect_genre(message: str) -> Optional[GenreMatch]:
+    text = _norm_term(message)
+    for phrase in _GENRE_PHRASES_LONGEST_FIRST:
+        if re.search(rf"\b{re.escape(phrase)}\b", text):
+            return GenreMatch(label=phrase, needles=_GENRE_TERMS[phrase])
+    return None
+
+
+def detect_status(message: str) -> Optional[str]:
+    text = _norm_term(message)
+    for status, phrases in _STATUS_PHRASES:
+        if any(re.search(rf"\b{re.escape(p)}\b", text) for p in phrases):
+            return status
+    return None
+
+
+def detect_subscription(message: str) -> bool:
+    text = _norm_term(message)
+    return any(p in text for p in _SUBSCRIPTION_PHRASES)
+
+
+#: "Do I have any RPGs in my backlog" is a genre/status question, not a
+#: title lookup — a captured object that starts like this is not a name.
+_NOT_A_TITLE_RE = re.compile(r"^(in|on|any|a|an|the|some|more|many|games?)\b", re.IGNORECASE)
+
+
+def detect_ownership_question(message: str) -> Optional[str]:
+    for pattern in _OWNERSHIP_RES:
+        match = pattern.search(message or "")
+        if match:
+            phrase = re.split(r"[?.!,]| and | or ", match.group(1))[0].strip(" \"'“”‘’")
+            if not phrase or _NOT_A_TITLE_RE.match(phrase):
+                return None
+            return phrase
+    return None
+
+
+def _game_matches(game, needles: tuple[str, ...]) -> bool:
+    haystack = [_norm_term(x) for x in (game.genres or []) + (game.themes or []) + (game.steam_tags or [])]
+    return any(needle in h for needle in needles for h in haystack)
+
+
+def filtered_library(rows: list[UserGame], *, genre: Optional[GenreMatch],
+                     status: Optional[str]) -> list[UserGame]:
+    """Rows matching the genre and/or status asked about, most played
+    first so the examples are the ones the player would recognise."""
+    out = [
+        ug for ug in rows
+        if ug.game is not None
+        and (status is None or ug.status == status)
+        and (genre is None or _game_matches(ug.game, genre.needles))
+    ]
+    return sorted(out, key=lambda ug: ug.playtime_minutes or 0, reverse=True)
+
+
+def resolve_library_games(message: str, rows: list[UserGame], wishlist: dict[int, str],
+                          max_hits: int = MAX_TITLE_HITS) -> list[ResolvedTitle]:
+    """Titles the question names, resolved against the library and the
+    wishlist. Pass 1 is whole-name containment; pass 2 scores n-grams of
+    the question against names that share a token, accepting the same
+    confidence bar IGDB matching uses. igdb_match.similarity's series-
+    number guard keeps "Hades" from matching "Hades II", and a shorter
+    name contained in a longer matched one is the weaker reading and is
+    dropped. Library hits outrank wishlist hits."""
+    msg = normalise(message)
+    if not msg:
+        return []
+    msg_words = msg.split()
+    msg_tokens = {w for w in msg_words if len(w) >= 4}
+
+    candidates: list[tuple[int, str, Optional[UserGame], bool]] = [
+        (ug.game_id, ug.game.name, ug, ug.game_id in wishlist) for ug in rows if ug.game is not None
+    ]
+    seen_ids = {c[0] for c in candidates}
+    candidates.extend((gid, name, None, True) for gid, name in wishlist.items() if gid not in seen_ids)
+
+    hits: list[tuple[str, ResolvedTitle]] = []
+    for game_id, name, ug, on_wishlist in candidates:
+        norm = normalise(name)
+        if len(norm) < 4:
+            continue
+        if re.search(rf"(?<![a-z0-9]){re.escape(norm)}(?![a-z0-9])", msg):
+            hits.append((norm, ResolvedTitle(game_id, name, ug, on_wishlist, 1.0)))
+            continue
+        name_words = norm.split()
+        if not (msg_tokens & {w for w in name_words if len(w) >= 4}):
+            continue
+        best = 0.0
+        for n in {max(1, len(name_words) - 1), len(name_words), len(name_words) + 1}:
+            for i in range(0, max(0, len(msg_words) - n) + 1):
+                best = max(best, similarity(norm, " ".join(msg_words[i:i + n])))
+        if best >= MIN_CONFIDENCE:
+            hits.append((norm, ResolvedTitle(game_id, name, ug, on_wishlist, best)))
+
+    # Only another EXACT hit outranks a shorter contained name ("Hades"
+    # inside a matched "Hades II"); a fuzzy longer hit never displaces an
+    # exact shorter one ("Elden Ring" when "Elden Ring Nightreign" merely
+    # scores above the bar).
+    exact_norms = [norm for norm, rt in hits if rt.score == 1.0]
+    hits = [(norm, rt) for norm, rt in hits if not any(other != norm and norm in other for other in exact_norms)]
+    hits.sort(key=lambda h: (h[1].score, h[1].user_game is not None), reverse=True)
+
+    out: list[ResolvedTitle] = []
+    taken: set[int] = set()
+    for _, rt in hits:
+        if rt.game_id in taken:
+            continue
+        taken.add(rt.game_id)
+        out.append(rt)
+        if len(out) >= max_hits:
+            break
+    return out
+
+
+# ── Assembly ───────────────────────────────────────────────────────────────
 
 def build_grounding(
     user: User,
@@ -204,23 +469,74 @@ def build_grounding(
     sheet, names = render_fact_sheet(rows, wishlist)
     blocks = [sheet]
     fired = ["fact_sheet"]
+    direct: list[str] = []
+
+    genre = detect_genre(message)
+    status = detect_status(message)
+
+    resolved = resolve_library_games(message, rows, wishlist)
+    if resolved:
+        owned_ids = [r.game_id for r in resolved if r.user_game is not None]
+        sub_sources = load_subscription_sources(db, user, owned_ids)
+        cards = [
+            game_fact_lines(r.user_game, sub_sources.get(r.game_id), on_wishlist=r.on_wishlist)
+            if r.user_game is not None else f"{r.name} — owned: no; on wishlist: yes"
+            for r in resolved
+        ]
+        blocks.append("Lookup for games named in the question:\n" + "\n".join(f"- {c}" for c in cards))
+        names.extend(r.name for r in resolved)
+        fired.append("title_lookup")
+    elif genre is None and status is None:
+        # A genre/status question ("any RPGs in my backlog?") is answered by
+        # the filtered block below, never reported as a title that wasn't found.
+        asked = detect_ownership_question(message)
+        if asked:
+            line = f"No game matching '{asked}' found in your library or wishlist."
+            blocks.append("Lookup for games named in the question:\n- " + line)
+            direct.append(line)
+            fired.append("title_not_found")
+
+    if genre is not None or status is not None:
+        matches = filtered_library(rows, genre=genre, status=status)
+        label = f"Games matching '{genre.label}'" if genre else "Games"
+        label += f" with status {status}" if status else " you own"
+        lines = [f"{label}: {len(matches)}" + (" (examples, not all):" if matches else "")]
+        for ug in matches[:FILTER_LIST_CAP]:
+            lines.append(f"- {ug.game.name} ({ug.status}, {_fmt_hours(ug.playtime_minutes)})")
+            names.append(ug.game.name)
+        blocks.append("\n".join(lines))
+        fired.append("filtered_library")
+
+    if detect_subscription(message):
+        sub_sources = load_subscription_sources(db, user, [ug.game_id for ug in rows])
+        in_sub = [ug for ug in rows if ug.game is not None and ug.game_id in sub_sources]
+        in_sub.sort(key=lambda ug: ug.playtime_minutes or 0, reverse=True)
+        lines = [f"Owned games currently in a subscription catalog: {len(in_sub)}"
+                 + (" (examples, not all):" if in_sub else "")]
+        for ug in in_sub[:FILTER_LIST_CAP]:
+            labels = ", ".join(subscriptions.LABELS.get(s, s) for s in sub_sources[ug.game_id])
+            lines.append(f"- {ug.game.name} ({labels}; {ug.status})")
+            names.append(ug.game.name)
+        blocks.append("\n".join(lines))
+        fired.append("subscription")
 
     if context_game_ids:
         wanted = set(context_game_ids)
-        cards = [game_fact_lines(ug) for ug in rows if ug.game_id in wanted and ug.game is not None]
-        if cards:
-            blocks.append("Selected games:\n" + "\n".join(f"- {c}" for c in cards))
-            names.extend(ug.game.name for ug in rows if ug.game_id in wanted and ug.game is not None)
+        selected = [ug for ug in rows if ug.game_id in wanted and ug.game is not None]
+        if selected:
+            blocks.append("Selected games:\n" + "\n".join(f"- {game_fact_lines(ug)}" for ug in selected))
+            names.extend(ug.game.name for ug in selected)
             fired.append("context_game_ids")
 
     facts_text = "\n\n".join(blocks)
-    counts, hours_, ratings = numbers_in(facts_text)
+    counts, hours_, ratings = numbers_in(facts_text, names)
     return GroundingContext(
         facts_text=facts_text,
         known_counts=counts,
         known_hours=hours_,
         known_ratings=ratings,
         injected_names=list(dict.fromkeys(names)),
+        direct_answers=direct,
         selectors_fired=fired,
         is_personal=is_personal_data_question(message),
     )

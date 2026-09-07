@@ -7,29 +7,39 @@ from datetime import datetime
 import pytest
 
 from services.chat_grounding import (
+    FILTER_LIST_CAP,
     LIST_CAP,
     build_grounding,
+    detect_genre,
+    detect_ownership_question,
+    detect_status,
+    detect_subscription,
+    filtered_library,
     game_fact_lines,
     is_personal_data_question,
+    load_subscription_sources,
     numbers_in,
     render_fact_sheet,
+    resolve_library_games,
 )
 from tests.conftest import make_game, make_user, make_user_game, make_wishlist
+
+_RPG = ["Role-playing (RPG)"]
 
 
 def _library(db, user):
     """Six rows covering every status, one hidden, one rated, two dated."""
     rows = []
     specs = [
-        ("Assassin's Creed Shadows", 13542, "playing", 10, datetime(2026, 9, 6, 21, 6)),
-        ("Ghost of Tsushima", 12168, "played", 10, datetime(2026, 2, 25, 3, 37)),
-        ("ELDEN RING", 330, "paused", None, None),
-        ("The Forgotten City", 0, "backlog", None, None),
-        ("Windbound", 60, "abandoned", 4, None),
-        ("Hidden One", 600, "played", None, None),
+        ("Assassin's Creed Shadows", 13542, "playing", 10, datetime(2026, 9, 6, 21, 6), _RPG),
+        ("Ghost of Tsushima", 12168, "played", 10, datetime(2026, 2, 25, 3, 37), ["Adventure"]),
+        ("ELDEN RING", 330, "paused", None, None, _RPG),
+        ("The Forgotten City", 0, "backlog", None, None, _RPG),
+        ("Windbound", 60, "abandoned", 4, None, ["Adventure"]),
+        ("Hidden One", 600, "played", None, None, ["Adventure"]),
     ]
-    for i, (name, minutes, status, rating, last_played) in enumerate(specs):
-        game = make_game(db, steam_appid=1000 + i, name=name, genres=["Adventure"])
+    for i, (name, minutes, status, rating, last_played, genres) in enumerate(specs):
+        game = make_game(db, steam_appid=1000 + i, name=name, genres=genres)
         rows.append(make_user_game(
             db, user, game, playtime_minutes=minutes, status=status,
             personal_rating=rating, hidden=(name == "Hidden One"), last_played=last_played,
@@ -151,6 +161,12 @@ class TestNumbersIn:
         assert counts == set()
         assert hours_ == {15.4}
 
+    def test_numerals_inside_game_names_do_not_become_known_counts(self):
+        text = "Games owned: 12\n- DRAGON QUEST III HD-2D Remake: 121.5h (played)\n- Persona 5 Royal (backlog, 0.0h)"
+        counts, hours_, _ = numbers_in(text, ["DRAGON QUEST III HD-2D Remake", "Persona 5 Royal"])
+        assert counts == {12.0}
+        assert hours_ == {121.5, 0.0}
+
 
 class TestGameFactLines:
     def test_paused_game_card(self, db):
@@ -199,3 +215,214 @@ class TestBuildGrounding:
         ctx = build_grounding(user, db, "How many games do I own?")
         assert "Games owned: 0" in ctx.facts_text
         assert "Most played" not in ctx.facts_text
+
+    def test_a_named_owned_game_gets_a_fact_card(self, db):
+        user = make_user(db)
+        _library(db, user)
+        ctx = build_grounding(user, db, "Do I own Elden Ring? Have I played it?")
+        assert "Lookup for games named in the question:" in ctx.facts_text
+        assert "- ELDEN RING — owned: yes; status: paused; played: 5.5h" in ctx.facts_text
+        assert "title_lookup" in ctx.selectors_fired
+        assert 5.5 in ctx.known_hours
+        assert ctx.direct_answers == []
+
+    def test_an_unknown_title_gets_a_not_found_line(self, db):
+        user = make_user(db)
+        _library(db, user)
+        ctx = build_grounding(user, db, "Do I own Bloodborne?")
+        line = "No game matching 'Bloodborne' found in your library or wishlist."
+        assert line in ctx.facts_text
+        assert ctx.direct_answers == [line]
+        assert "title_not_found" in ctx.selectors_fired
+
+    def test_genre_and_status_add_a_filtered_block(self, db):
+        user = make_user(db)
+        _library(db, user)
+        ctx = build_grounding(user, db, "How many RPGs are in my backlog?")
+        assert "Games matching 'rpgs' with status backlog: 1 (examples, not all):" in ctx.facts_text
+        assert "- The Forgotten City (backlog, 0.0h)" in ctx.facts_text
+        assert 1.0 in ctx.known_counts
+        assert "The Forgotten City" in ctx.injected_names
+        assert "filtered_library" in ctx.selectors_fired
+
+    def test_genre_alone_counts_everything_owned(self, db):
+        user = make_user(db)
+        _library(db, user)
+        ctx = build_grounding(user, db, "Which RPGs do I own?")
+        assert "Games matching 'rpgs' you own: 3 (examples, not all):" in ctx.facts_text
+
+    def test_subscription_question_lists_owned_games_in_a_catalog(self, db):
+        from models import SubscriptionCatalogEntry
+
+        user = make_user(db)
+        rows = _library(db, user)
+        elden = next(ug for ug in rows if ug.game.name == "ELDEN RING")
+        db.add(SubscriptionCatalogEntry(game_id=elden.game_id, source="gamepass_console", user_id=None))
+        db.commit()
+        ctx = build_grounding(user, db, "Which of my games are on Game Pass?")
+        assert "Owned games currently in a subscription catalog: 1 (examples, not all):" in ctx.facts_text
+        assert "- ELDEN RING (Xbox Game Pass (Console); paused)" in ctx.facts_text
+        assert "subscription" in ctx.selectors_fired
+
+
+class TestDetectGenre:
+    @pytest.mark.parametrize("message,label", [
+        ("How many RPGs do I have in my backlog?", "rpgs"),
+        ("Which sci-fi games do I own?", "sci fi"),
+        ("What turn-based strategy games are in my library?", "turn based strategy"),
+        ("Any roguelikes I haven't played?", "roguelikes"),
+        ("Do I have any co-op games?", "co op"),
+    ])
+    def test_longest_phrase_wins(self, message, label):
+        assert detect_genre(message).label == label
+
+    def test_no_genre(self):
+        assert detect_genre("How many games do I own?") is None
+
+
+class TestDetectStatus:
+    @pytest.mark.parametrize("message,status", [
+        ("What RPGs are in my backlog?", "backlog"),
+        ("Which games have I finished?", "played"),
+        ("What am I currently playing?", "playing"),
+        ("Which games did I put on hold?", "paused"),
+        ("Which games have I abandoned?", "abandoned"),
+        ("Games I haven't played yet?", "backlog"),
+    ])
+    def test_status_phrases(self, message, status):
+        assert detect_status(message) == status
+
+    def test_bare_played_is_not_a_status_filter(self):
+        assert detect_status("What have I played most?") is None
+
+
+class TestDetectSubscription:
+    def test_phrases(self):
+        assert detect_subscription("Which of my games are on Game Pass?") is True
+        assert detect_subscription("Is Elden Ring on PS Plus?") is True
+        assert detect_subscription("How many games do I own?") is False
+
+
+class TestDetectOwnershipQuestion:
+    @pytest.mark.parametrize("message,title", [
+        ("Do I own Elden Ring?", "Elden Ring"),
+        ("Have I played Hades II?", "Hades II"),
+        ("Is Bloodborne in my library?", "Bloodborne"),
+        ("Do I own Elden Ring? Have I played it?", "Elden Ring"),
+        ("do i have 'Stray'", "Stray"),
+    ])
+    def test_captures_the_title(self, message, title):
+        assert detect_ownership_question(message) == title
+
+    def test_not_an_ownership_question(self):
+        assert detect_ownership_question("What's my most played game?") is None
+
+    @pytest.mark.parametrize("message", [
+        "How many RPGs do I have in my backlog?",
+        "Do I have any co-op games?",
+        "Do I own the games on Game Pass?",
+    ])
+    def test_a_genre_or_status_question_is_not_a_title(self, message):
+        assert detect_ownership_question(message) is None
+
+
+class TestResolveLibraryGames:
+    def _own(self, db, user, name, **kwargs):
+        game = make_game(db, steam_appid=abs(hash(name)) % 10_000_000, name=name)
+        return make_user_game(db, user, game, **kwargs)
+
+    def test_exact_name_case_insensitive(self, db):
+        user = make_user(db)
+        ug = self._own(db, user, "ELDEN RING", status="paused", playtime_minutes=330)
+        hits = resolve_library_games("Do I own Elden Ring?", [ug], {})
+        assert [h.name for h in hits] == ["ELDEN RING"]
+        assert hits[0].user_game is ug and hits[0].score == 1.0
+
+    def test_curly_apostrophe_in_the_stored_name(self, db):
+        user = make_user(db)
+        ug = self._own(db, user, "Assassin’s Creed Shadows")
+        hits = resolve_library_games("how far am I in assassin's creed shadows", [ug], {})
+        assert [h.name for h in hits] == ["Assassin’s Creed Shadows"]
+
+    def test_edition_suffix_is_ignored(self, db):
+        user = make_user(db)
+        ug = self._own(db, user, "The Witcher 3: Wild Hunt - Complete Edition")
+        hits = resolve_library_games("do I own the witcher 3?", [ug], {})
+        assert [h.name for h in hits] == ["The Witcher 3: Wild Hunt - Complete Edition"]
+
+    def test_series_numeral_separates_sequels(self, db):
+        user = make_user(db)
+        hades = self._own(db, user, "Hades")
+        hades2 = self._own(db, user, "Hades II")
+        assert [h.name for h in resolve_library_games("Do I own Hades II?", [hades, hades2], {})] == ["Hades II"]
+        assert [h.name for h in resolve_library_games("Do I own Hades?", [hades, hades2], {})] == ["Hades"]
+
+    def test_a_short_name_never_matches_by_accident(self, db):
+        user = make_user(db)
+        ug = self._own(db, user, "Go")
+        assert resolve_library_games("let's go, what should I play?", [ug], {}) == []
+
+    def test_wishlist_only_title(self, db):
+        user = make_user(db)
+        wanted = make_game(db, steam_appid=777, name="Elden Ring Nightreign")
+        hits = resolve_library_games("Do I own Elden Ring Nightreign?", [], {wanted.id: wanted.name})
+        assert len(hits) == 1
+        assert hits[0].user_game is None and hits[0].on_wishlist is True
+
+    def test_exact_owned_hit_is_not_displaced_by_a_longer_fuzzy_one(self, db):
+        user = make_user(db)
+        ug = self._own(db, user, "ELDEN RING")
+        wanted = make_game(db, steam_appid=777, name="Elden Ring Nightreign")
+        hits = resolve_library_games("Do I own Elden Ring?", [ug], {wanted.id: wanted.name})
+        assert hits[0].name == "ELDEN RING" and hits[0].score == 1.0
+
+
+class TestFilteredLibrary:
+    def test_genre_and_status_on_json_backed_genres(self, db):
+        user = make_user(db)
+        rows = _library(db, user)
+        out = filtered_library(rows, genre=detect_genre("rpgs"), status="backlog")
+        assert [ug.game.name for ug in out] == ["The Forgotten City"]
+
+    def test_steam_tags_count_as_genre_evidence(self, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=4242, name="Dead Cells", genres=["Platform"], steam_tags=["Rogue-like"])
+        ug = make_user_game(db, user, game, status="playing", playtime_minutes=120)
+        out = filtered_library([ug], genre=detect_genre("any roguelikes?"), status=None)
+        assert [x.game.name for x in out] == ["Dead Cells"]
+
+    def test_most_played_first(self, db):
+        user = make_user(db)
+        rows = _library(db, user)
+        out = filtered_library(rows, genre=detect_genre("rpgs"), status=None)
+        assert [ug.game.name for ug in out] == ["Assassin's Creed Shadows", "ELDEN RING", "The Forgotten City"]
+
+
+class TestGameFactLinesDetail:
+    def test_achievements_platforms_subscription_and_wishlist(self, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1245620, name="ELDEN RING", igdb_platforms=["PC (Microsoft Windows)", "PlayStation 5"])
+        ug = make_user_game(db, user, game, playtime_minutes=330, status="paused")
+        ug.achievement_count = 42
+        ug.achievement_unlocked = 21
+        db.commit()
+        line = game_fact_lines(ug, ["gamepass_pc"], on_wishlist=True)
+        assert "achievements: 21 of 42 (50%)" in line
+        assert "released on: PC (Microsoft Windows), PlayStation 5" in line
+        assert "in subscription: PC Game Pass" in line
+        assert "on wishlist: yes" in line
+
+
+class TestLoadSubscriptionSources:
+    def test_global_and_user_scoped_entries(self, db):
+        from models import SubscriptionCatalogEntry
+
+        user = make_user(db)
+        other = make_user(db, steam_id="76561198000000123", name="Other")
+        game = make_game(db, steam_appid=1, name="Shared")
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source="gamepass_pc", user_id=None))
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source="ps_plus", user_id=user.id))
+        db.add(SubscriptionCatalogEntry(game_id=game.id, source="gamepass_ea_play", user_id=other.id))
+        db.commit()
+        assert sorted(load_subscription_sources(db, user, [game.id])[game.id]) == ["gamepass_pc", "ps_plus"]
+        assert load_subscription_sources(db, user, []) == {}

@@ -91,22 +91,25 @@ def _fabricating_ollama(reply: str):
 def _seed_library(db, user):
     from datetime import datetime
 
+    rpg, adv = ["Role-playing (RPG)"], ["Adventure"]
+    # No status count is 2, so the fabricated "two RPGs" below has nothing
+    # in the sheet to hide behind.
     games = [
-        ("Assassin's Creed Shadows", 13542, "playing", 10, datetime(2026, 9, 6)),
-        ("Ghost of Tsushima", 12168, "played", None, datetime(2026, 2, 25)),
-        ("DRAGON QUEST III HD-2D Remake", 7287, "played", 10, None),
-        ("NieR:Automata", 5615, "played", 10, None),
-        ("Hades II", 5456, "played", 10, None),
-        ("Windbound", 60, "abandoned", 9, None),
-        ("ELDEN RING", 330, "paused", None, None),
-        ("Crime Scene Cleaner", 920, "playing", None, datetime(2026, 9, 7)),
-        ("The Forgotten City", 0, "backlog", None, None),
-        ("Disco Elysium", 0, "backlog", None, None),
-        ("Persona 5 Royal", 0, "backlog", None, None),
-        ("Baldur's Gate 3", 0, "backlog", None, None),
+        ("Assassin's Creed Shadows", 13542, "playing", 10, datetime(2026, 9, 6), rpg),
+        ("Ghost of Tsushima", 12168, "played", None, datetime(2026, 2, 25), adv),
+        ("DRAGON QUEST III HD-2D Remake", 7287, "played", 10, None, rpg),
+        ("NieR:Automata", 5615, "played", 10, None, rpg),
+        ("Hades II", 5456, "played", 10, None, adv),
+        ("Windbound", 60, "abandoned", 9, None, adv),
+        ("ELDEN RING", 330, "paused", None, None, rpg),
+        ("Crime Scene Cleaner", 920, "played", None, datetime(2026, 9, 7), adv),
+        ("The Forgotten City", 0, "backlog", None, None, adv),
+        ("Disco Elysium", 0, "backlog", None, None, rpg),
+        ("Persona 5 Royal", 0, "backlog", None, None, rpg),
+        ("Baldur's Gate 3", 0, "backlog", None, None, rpg),
     ]
-    for i, (name, minutes, status, rating, last_played) in enumerate(games):
-        game = make_game(db, steam_appid=5000 + i, name=name)
+    for i, (name, minutes, status, rating, last_played, genres) in enumerate(games):
+        game = make_game(db, steam_appid=5000 + i, name=name, genres=genres)
         make_user_game(
             db, user, game, playtime_minutes=minutes, status=status,
             personal_rating=rating, last_played=last_played,
@@ -192,6 +195,37 @@ class TestGroundedChatRegression:
             "Their 3 Souls games share deliberate combat.",
         )
         assert answer == "Their 3 Souls games share deliberate combat."
+
+    async def test_owned_title_lookup(self, client: AsyncClient, db):
+        _seed_library(db, make_user(db))
+        sent, answer = await self._ask(
+            client, "Do I own Elden Ring? Have I played it?",
+            "You own ELDEN RING; it is paused at 5.5h. It has 300 hours in it.",
+        )
+        assert "- ELDEN RING — owned: yes; status: paused; played: 5.5h" in sent
+        assert "paused at 5.5h" in answer
+        assert "300 hours" not in answer
+
+    async def test_unowned_title_gets_a_not_found_line(self, client: AsyncClient, db):
+        _seed_library(db, make_user(db))
+        line = "No game matching 'Bloodborne' found in your library or wishlist."
+        sent, answer = await self._ask(
+            client, "Do I own Bloodborne?",
+            "You own Bloodborne and have played it for 40 hours.",
+        )
+        assert line in sent
+        assert answer == line
+
+    async def test_rpgs_in_backlog(self, client: AsyncClient, db):
+        _seed_library(db, make_user(db))
+        sent, answer = await self._ask(
+            client, "How many RPGs do I have in my backlog?",
+            "You have two RPGs in your backlog. You have 3 RPGs in your backlog.",
+        )
+        assert "Games matching 'rpgs' with status backlog: 3 (examples, not all):" in sent
+        assert "- Disco Elysium (backlog, 0.0h)" in sent
+        assert "two RPGs" not in answer
+        assert "You have 3 RPGs in your backlog." in answer
 
 
 @pytest.mark.asyncio
