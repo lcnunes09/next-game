@@ -82,6 +82,7 @@ def _parse_catalog_game(igdb_game: dict) -> dict:
     themes = [t["name"] for t in igdb_game.get("themes") or []]
     game_modes = [m["name"] for m in igdb_game.get("game_modes") or []]
     perspectives = [p["name"] for p in igdb_game.get("player_perspectives") or []]
+    platform_names = [p["name"] for p in igdb_game.get("platforms") or []]
 
     developer = None
     publisher = None
@@ -114,6 +115,7 @@ def _parse_catalog_game(igdb_game: dict) -> dict:
         "themes": themes,
         "game_modes": game_modes,
         "player_perspectives": perspectives,
+        "igdb_platforms": platform_names,
         "developer": developer,
         "publisher": publisher,
         "release_year": release_year,
@@ -182,6 +184,7 @@ def _upsert_catalog_game(db: Session, parsed: dict) -> Game:
         themes=parsed.get("themes") or [],
         game_modes=parsed.get("game_modes") or [],
         player_perspectives=parsed.get("player_perspectives") or [],
+        igdb_platforms=parsed.get("igdb_platforms") or [],
         developer=parsed.get("developer"),
         publisher=parsed.get("publisher"),
         release_year=parsed.get("release_year"),
@@ -207,7 +210,7 @@ async def fetch_catalog_batch(offset: int, limit: int) -> list[dict]:
     from api.igdb import igdb_query
 
     query = (
-        "fields id,name,summary,cover.url,artworks.url,artworks.width,artworks.height,genres.name,themes.name,game_modes.name,"
+        "fields id,name,summary,cover.url,artworks.url,artworks.width,artworks.height,genres.name,themes.name,game_modes.name,platforms.name,"
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,"
         "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent,dlcs,expansions; "
@@ -256,7 +259,7 @@ async def fetch_new_releases_batch(offset: int, limit: int, now: Optional[dateti
     platform_ids = ",".join(str(p) for p in NEW_RELEASE_PLATFORM_IDS)
 
     query = (
-        "fields id,name,summary,cover.url,artworks.url,artworks.width,artworks.height,genres.name,themes.name,game_modes.name,"
+        "fields id,name,summary,cover.url,artworks.url,artworks.width,artworks.height,genres.name,themes.name,game_modes.name,platforms.name,"
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,status,"
         "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent,dlcs,expansions; "
@@ -333,7 +336,7 @@ async def fetch_upcoming_releases_batch(offset: int, limit: int, now: Optional[d
     platform_ids = ",".join(str(p) for p in NEW_RELEASE_PLATFORM_IDS)
 
     query = (
-        "fields id,name,summary,cover.url,artworks.url,artworks.width,artworks.height,genres.name,themes.name,game_modes.name,"
+        "fields id,name,summary,cover.url,artworks.url,artworks.width,artworks.height,genres.name,themes.name,game_modes.name,platforms.name,"
         "player_perspectives.name,involved_companies.company.name,involved_companies.developer,"
         "involved_companies.publisher,rating,rating_count,aggregated_rating,first_release_date,status,"
         "external_games.uid,external_games.external_game_source,category,age_ratings.rating,version_parent,dlcs,expansions; "
@@ -739,4 +742,48 @@ async def backfill_artwork_url(db: Session, game_ids: Optional[list[int]] = None
 
     db.commit()
     logger.info("IGDB artwork_url backfill: %d/%d games updated", updated, len(games))
+    return updated
+
+
+async def backfill_platforms(db: Session, game_ids: Optional[list[int]] = None) -> int:
+    """
+    One-time targeted backfill: fetch IGDB's `platforms.name` for
+    IGDB-matched games with no igdb_platforms yet (the field didn't exist
+    on any past enrichment/ingest call, so no prior run ever populated it —
+    see 0065_game_igdb_platforms). Same shape as backfill_cover_url/
+    backfill_artwork_url above — a scoped re-fetch of just `id,
+    platforms.name` per batch, through the same rate-limited igdb_query
+    chokepoint, not a full re-enrichment.
+    """
+    from api.igdb import igdb_query
+
+    query = db.query(Game).filter(
+        Game.igdb_id.isnot(None), Game.igdb_enriched_at.isnot(None), Game.igdb_platforms.is_(None)
+    )
+    if game_ids is not None:
+        query = query.filter(Game.id.in_(game_ids))
+    games = query.all()
+    if not games:
+        return 0
+
+    by_igdb_id = {g.igdb_id: g for g in games}
+    igdb_ids = list(by_igdb_id.keys())
+
+    updated = 0
+    for i in range(0, len(igdb_ids), BATCH_SIZE):
+        chunk = igdb_ids[i:i + BATCH_SIZE]
+        ids_str = ",".join(str(x) for x in chunk)
+        results = await igdb_query(
+            "games",
+            f"fields id,platforms.name; where id = ({ids_str}); limit {BATCH_SIZE};",
+        )
+        for row in results or []:
+            game = by_igdb_id.get(row.get("id"))
+            platform_names = [p["name"] for p in row.get("platforms") or []]
+            if game is not None:
+                game.igdb_platforms = platform_names
+                updated += 1
+
+    db.commit()
+    logger.info("IGDB platforms backfill: %d/%d games updated", updated, len(games))
     return updated

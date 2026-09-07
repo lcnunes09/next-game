@@ -308,6 +308,7 @@ class TestParseIGDBData:
             "themes": [{"name": "Science"}],
             "game_modes": [{"name": "Single player"}],
             "player_perspectives": [{"name": "First person"}],
+            "platforms": [{"id": 6, "name": "PC (Microsoft Windows)"}, {"id": 167, "name": "PlayStation 5"}],
             "involved_companies": [
                 {"developer": True, "company": {"name": "Valve"}},
                 {"publisher": True, "company": {"name": "Valve"}},
@@ -329,6 +330,7 @@ class TestParseIGDBData:
         assert parsed["themes"] == ["Science"]
         assert parsed["game_modes"] == ["Single player"]
         assert parsed["player_perspectives"] == ["First person"]
+        assert parsed["igdb_platforms"] == ["PC (Microsoft Windows)", "PlayStation 5"]
         assert parsed["developer"] == "Valve"
         assert parsed["publisher"] == "Valve"
         assert parsed["release_year"] == 2011
@@ -349,6 +351,7 @@ class TestParseIGDBData:
         assert parsed["igdb_id"] == 1234
         assert parsed["genres"] == []
         assert parsed["themes"] == []
+        assert parsed["igdb_platforms"] == []
         assert parsed["developer"] is None
         assert parsed["publisher"] is None
         assert parsed["release_year"] is None

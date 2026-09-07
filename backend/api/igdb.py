@@ -112,6 +112,7 @@ _GAME_DETAIL_FIELDS = """
   themes.name,
   game_modes.name,
   player_perspectives.name,
+  platforms.name,
   involved_companies.company.name,
   involved_companies.developer,
   involved_companies.publisher,
@@ -214,6 +215,7 @@ def parse_igdb_data(igdb_data: dict) -> dict:
     themes = [t["name"] for t in igdb_data.get("themes") or []]
     game_modes = [m["name"] for m in igdb_data.get("game_modes") or []]
     perspectives = [p["name"] for p in igdb_data.get("player_perspectives") or []]
+    platform_names = [p["name"] for p in igdb_data.get("platforms") or []]
 
     developer = None
     publisher = None
@@ -255,6 +257,7 @@ def parse_igdb_data(igdb_data: dict) -> dict:
         "themes": themes,
         "game_modes": game_modes,
         "player_perspectives": perspectives,
+        "igdb_platforms": platform_names,
         "developer": developer,
         "publisher": publisher,
         "release_year": release_year,

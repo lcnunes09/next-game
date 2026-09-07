@@ -13,6 +13,7 @@ from services.igdb_catalog import (
     _upsert_catalog_game,
     backfill_artwork_url,
     backfill_cover_url,
+    backfill_platforms,
     backfill_version_parent,
     fetch_catalog_batch,
     fetch_new_releases_batch,
@@ -157,6 +158,19 @@ class TestParseCatalogGame:
         out = _parse_catalog_game(igdb)
         assert out.get("igdb_dlc_ids") is None
 
+    def test_platforms_are_flattened_to_names(self):
+        igdb = {
+            "id": 308, "name": "Multi-Platform",
+            "platforms": [{"id": 6, "name": "PC (Microsoft Windows)"}, {"id": 167, "name": "PlayStation 5"}],
+        }
+        out = _parse_catalog_game(igdb)
+        assert out["igdb_platforms"] == ["PC (Microsoft Windows)", "PlayStation 5"]
+
+    def test_no_platforms_is_empty_list(self):
+        igdb = {"id": 310, "name": "No Platforms Listed"}
+        out = _parse_catalog_game(igdb)
+        assert out["igdb_platforms"] == []
+
 
 class TestUpsertCatalogGame:
     def test_insert_new_by_igdb_id(self, db):
@@ -247,6 +261,52 @@ class TestUpsertCatalogGame:
         }
         game = _upsert_catalog_game(db, parsed)
         assert game.igdb_dlc_ids == [333]
+
+    def test_insert_new_persists_igdb_platforms(self, db):
+        parsed = {
+            "igdb_id": 99996,
+            "name": "Multi-Platform Game",
+            "steam_appid": None,
+            "genres": ["RPG"],
+            "themes": [],
+            "game_modes": [],
+            "player_perspectives": [],
+            "developer": None,
+            "publisher": None,
+            "release_year": 2022,
+            "igdb_rating": None,
+            "igdb_rating_count": None,
+            "igdb_aggregated_rating": None,
+            "igdb_platforms": ["PC (Microsoft Windows)", "Xbox Series X|S"],
+        }
+        game = _upsert_catalog_game(db, parsed)
+        assert game.igdb_platforms == ["PC (Microsoft Windows)", "Xbox Series X|S"]
+
+    def test_update_existing_sets_igdb_platforms(self, db):
+        from models import Game
+        existing = Game(steam_appid=None, igdb_id=77775, name="Old Name", igdb_platforms=None)
+        db.add(existing)
+        db.commit()
+        db.refresh(existing)
+
+        parsed = {
+            "igdb_id": 77775,
+            "name": "Old Name",
+            "steam_appid": None,
+            "genres": ["RPG"],
+            "themes": [],
+            "game_modes": [],
+            "player_perspectives": [],
+            "developer": None,
+            "publisher": None,
+            "release_year": 2022,
+            "igdb_rating": None,
+            "igdb_rating_count": None,
+            "igdb_aggregated_rating": None,
+            "igdb_platforms": ["PlayStation 5"],
+        }
+        game = _upsert_catalog_game(db, parsed)
+        assert game.igdb_platforms == ["PlayStation 5"]
 
     def test_update_existing_never_clobbers_a_real_header_image(self, db):
         """A weekly catalog re-ingest used to unconditionally overwrite
@@ -504,6 +564,68 @@ class TestBackfillArtworkUrl:
 
 
 @pytest.mark.asyncio
+class TestBackfillPlatforms:
+    """igdb_platforms didn't exist on any past enrichment/ingest call — no
+    amount of prior matching populated it, so every already-matched row
+    needs this targeted re-fetch, same shape as backfill_cover_url."""
+
+    async def test_populates_platforms_for_a_matched_game(self, db):
+        game = make_game(db, steam_appid=None, igdb_id=113345, name="Hollow Knight")
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = [{
+                "id": 113345,
+                "platforms": [{"id": 6, "name": "PC (Microsoft Windows)"}, {"id": 130, "name": "Nintendo Switch"}],
+            }]
+            updated = await backfill_platforms(db, game_ids=[game.id])
+
+        assert updated == 1
+        db.refresh(game)
+        assert game.igdb_platforms == ["PC (Microsoft Windows)", "Nintendo Switch"]
+
+    async def test_ignores_unenriched_unmatched_and_already_populated_games(self, db):
+        unmatched = make_game(db, steam_appid=2, igdb_id=None, name="Not Yet Matched")
+        unenriched = make_game(db, steam_appid=3, igdb_id=555, name="Not Enriched", igdb_enriched_at=None)
+        already_has_one = make_game(
+            db, steam_appid=4, igdb_id=556, name="Already Has Platforms",
+            igdb_platforms=["PC (Microsoft Windows)"],
+        )
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            updated = await backfill_platforms(
+                db, game_ids=[unmatched.id, unenriched.id, already_has_one.id],
+            )
+
+        assert updated == 0
+        mock_query.assert_not_called()
+
+    async def test_a_game_igdb_has_no_platforms_for_gets_an_empty_list_not_left_null(self, db):
+        game = make_game(db, steam_appid=None, igdb_id=999, name="No Platforms On IGDB")
+        with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.return_value = [{"id": 999}]  # no "platforms" key at all
+            updated = await backfill_platforms(db, game_ids=[game.id])
+
+        assert updated == 1
+        db.refresh(game)
+        assert game.igdb_platforms == []
+
+    async def test_batches_requests_past_the_igdb_page_size(self, db):
+        games = [
+            make_game(db, steam_appid=100 + i, igdb_id=4000 + i, name=f"Game {i}")
+            for i in range(3)
+        ]
+        with patch("services.igdb_catalog.BATCH_SIZE", 2), \
+             patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
+            mock_query.side_effect = [
+                [{"id": 4000, "platforms": [{"id": 6, "name": "PC (Microsoft Windows)"}]},
+                 {"id": 4001, "platforms": [{"id": 167, "name": "PlayStation 5"}]}],
+                [{"id": 4002, "platforms": [{"id": 169, "name": "Xbox Series X|S"}]}],
+            ]
+            updated = await backfill_platforms(db, game_ids=[g.id for g in games])
+
+        assert mock_query.call_count == 2
+        assert updated == 3
+
+
+@pytest.mark.asyncio
 class TestFetchCatalogBatch:
     async def test_calls_igdb_query_with_offset_limit(self):
         with patch("api.igdb.igdb_query", new_callable=AsyncMock) as mock_query:
@@ -513,6 +635,7 @@ class TestFetchCatalogBatch:
             call_args = mock_query.call_args
             assert call_args[0][0] == "games"
             assert "cover" in call_args[0][1]
+            assert "platforms.name" in call_args[0][1]
             assert "offset 100" in call_args[0][1]
             assert "limit 50" in call_args[0][1]
 
@@ -551,6 +674,7 @@ class TestFetchNewReleasesBatch:
             assert result == [{"id": 1, "name": "A"}]
             call_args = mock_query.call_args
             assert call_args[0][0] == "games"
+            assert "platforms.name" in call_args[0][1]
             assert "offset 0" in call_args[0][1]
             assert "limit 50" in call_args[0][1]
 
@@ -666,6 +790,7 @@ class TestFetchUpcomingReleasesBatch:
             assert result == [{"id": 1, "name": "A"}]
             call_args = mock_query.call_args
             assert call_args[0][0] == "games"
+            assert "platforms.name" in call_args[0][1]
             assert "offset 0" in call_args[0][1]
             assert "limit 50" in call_args[0][1]
 
