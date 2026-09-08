@@ -10,6 +10,7 @@ from services.chat_grounding import (
     FILTER_LIST_CAP,
     LIST_CAP,
     build_grounding,
+    catalog_game_fact_lines,
     detect_genre,
     detect_ownership_question,
     detect_platforms,
@@ -22,6 +23,7 @@ from services.chat_grounding import (
     numbers_in,
     render_fact_sheet,
     requests_recency,
+    resolve_catalog_game,
     resolve_library_games,
 )
 from tests.conftest import make_game, make_user, make_user_game, make_user_game_source, make_wishlist
@@ -235,6 +237,39 @@ class TestBuildGrounding:
         line = "No game matching 'Bloodborne' found in your library or wishlist."
         assert line in ctx.facts_text
         assert ctx.direct_answers == [line]
+        assert "title_not_found" in ctx.selectors_fired
+
+    def test_a_catalog_only_game_gets_a_fact_card(self, db):
+        user = make_user(db)
+        _library(db, user)
+        make_game(db, steam_appid=9001, name="Hollow Knight", genres=["Metroidvania"], igdb_rating=90.4)
+        ctx = build_grounding(user, db, "What do you know about Hollow Knight?")
+        assert "Catalog lookup for games named in the question (not in your library or wishlist):" in ctx.facts_text
+        assert "Hollow Knight — owned: no" in ctx.facts_text
+        assert "catalog_lookup" in ctx.selectors_fired
+        assert "title_not_found" not in ctx.selectors_fired
+        assert "Hollow Knight" in ctx.injected_names
+
+    def test_an_owned_game_is_answered_from_the_library_not_the_catalog(self, db):
+        user = make_user(db)
+        _library(db, user)
+        ctx = build_grounding(user, db, "Do I own Elden Ring? Have I played it?")
+        assert "catalog_lookup" not in ctx.selectors_fired
+
+    def test_a_wishlisted_game_is_answered_from_the_wishlist_not_the_catalog(self, db):
+        user = make_user(db)
+        _library(db, user)
+        game = make_game(db, steam_appid=9002, name="Silksong")
+        make_wishlist(db, user, game)
+        ctx = build_grounding(user, db, "What do you know about Silksong?")
+        assert "catalog_lookup" not in ctx.selectors_fired
+        assert "title_lookup" in ctx.selectors_fired
+
+    def test_a_catalog_game_with_no_name_match_still_gets_the_not_found_line(self, db):
+        user = make_user(db)
+        _library(db, user)
+        ctx = build_grounding(user, db, "Do I own Bloodborne?")
+        assert "catalog_lookup" not in ctx.selectors_fired
         assert "title_not_found" in ctx.selectors_fired
 
     def test_genre_and_status_add_a_filtered_block(self, db):
@@ -530,6 +565,64 @@ class TestResolveLibraryGames:
         wanted = make_game(db, steam_appid=777, name="Elden Ring Nightreign")
         hits = resolve_library_games("Do I own Elden Ring?", [ug], {wanted.id: wanted.name})
         assert hits[0].name == "ELDEN RING" and hits[0].score == 1.0
+
+
+class TestResolveCatalogGame:
+    def test_exact_name_match(self, db):
+        make_game(db, steam_appid=1, name="Hollow Knight")
+        hits = resolve_catalog_game("What do you know about Hollow Knight?", db)
+        assert [g.name for g in hits] == ["Hollow Knight"]
+
+    def test_excluded_ids_are_never_returned(self, db):
+        game = make_game(db, steam_appid=1, name="Hollow Knight")
+        hits = resolve_catalog_game(
+            "What do you know about Hollow Knight?", db, exclude_ids=frozenset([game.id]),
+        )
+        assert hits == []
+
+    def test_no_match_returns_an_empty_list(self, db):
+        make_game(db, steam_appid=1, name="Hollow Knight")
+        assert resolve_catalog_game("What do you know about Celeste?", db) == []
+
+    def test_empty_message_returns_an_empty_list(self, db):
+        make_game(db, steam_appid=1, name="Hollow Knight")
+        assert resolve_catalog_game("", db) == []
+
+    def test_series_numeral_guard_still_applies(self, db):
+        make_game(db, steam_appid=1, name="Hades")
+        make_game(db, steam_appid=2, name="Hades II")
+        hits = resolve_catalog_game("What do you know about Hades II?", db)
+        assert [g.name for g in hits] == ["Hades II"]
+
+
+class TestCatalogGameFactLines:
+    def test_renders_the_available_fields(self, db):
+        game = make_game(
+            db, steam_appid=1, name="Hollow Knight", genres=["Metroidvania"], themes=["Action"],
+            igdb_rating=90.4, hltb_main=27.5, igdb_platforms=["PC (Microsoft Windows)", "Nintendo Switch"],
+            release_year=2017, description="A vast ruined kingdom of insects and heroes.",
+        )
+        line = catalog_game_fact_lines(game, on_wishlist=False)
+        assert line.startswith("Hollow Knight — owned: no")
+        assert "genres: Metroidvania" in line
+        assert "themes: Action" in line
+        assert "developer: Valve" in line
+        assert "released: 2017" in line
+        assert "IGDB rating: 90/100" in line
+        assert "main story length: ~28h" in line
+        assert "available on: PC (Microsoft Windows), Nintendo Switch" in line
+        assert "on wishlist: no" in line
+        assert "description: A vast ruined kingdom of insects and heroes." in line
+
+    def test_missing_optional_fields_are_omitted_not_fabricated(self, db):
+        game = make_game(db, steam_appid=1, name="Mystery Game", igdb_rating=None)
+        line = catalog_game_fact_lines(game, on_wishlist=True)
+        assert "IGDB rating:" not in line
+        assert "main story length:" not in line
+        assert "released:" not in line
+        assert "available on:" not in line
+        assert "description:" not in line
+        assert "on wishlist: yes" in line
 
 
 class TestFilteredLibrary:
