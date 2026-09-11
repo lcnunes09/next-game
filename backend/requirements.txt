@@ -50,7 +50,7 @@ python-jose[cryptography]>=3.3.0
 xbox-webapi>=2.1.0
 
 # PlayStation Network (optional platform) — unofficial, npsso-based auth
-psnawp>=3.0.0
+psnawp>=3.0.3
 
 # Utils
 python-dotenv>=1.0.0
