@@ -276,6 +276,44 @@ def parse_igdb_data(igdb_data: dict) -> dict:
     }
 
 
+def _find_edition_relative(db: Session, game: Game, igdb_data: dict) -> Optional[tuple[Game, Game]]:
+    """
+    (loser, winner) for a base game and one of its editions, found through
+    IGDB's own `version_parent` relationship rather than an equal `igdb_id`.
+
+    A platform sync has no notion of "edition" — it reports whatever name
+    the store lists, which for many platforms is the base game even when
+    what was actually bought (and is sitting in the library, added by hand)
+    is a specific edition. IGDB itself resolves the synced row to the base
+    game's own, genuinely different id, so an exact-igdb_id lookup finds
+    nothing and a second row for the same real purchase survives forever.
+    `version_parent` is the one signal that still ties them together.
+
+    The edition always wins the merge: it is strictly more specific than
+    the base game it (or the sync) resolved to, and is normally the row a
+    person picked for themselves, while the base row exists only because a
+    sync had nothing more precise to go on.
+    """
+    new_id = igdb_data.get("id")
+    new_parent = igdb_data.get("version_parent")
+
+    if new_parent:
+        base = db.query(Game).filter(Game.igdb_id == new_parent, Game.id != game.id).first()
+        if base is not None:
+            return base, game
+
+    if new_id:
+        edition = (
+            db.query(Game)
+            .filter(Game.igdb_version_parent == new_id, Game.id != game.id)
+            .first()
+        )
+        if edition is not None:
+            return game, edition
+
+    return None
+
+
 def _apply_igdb_match(game: Game, db: Session, igdb_data: dict, confidence: float, method: str) -> Game:
     """
     Fold a resolved IGDB record into `game` and commit. Shared by the
@@ -287,10 +325,13 @@ def _apply_igdb_match(game: Game, db: Session, igdb_data: dict, confidence: floa
     """
     game.igdb_match_confidence = confidence
     game.igdb_match_method = method
+    original = game
 
     # The match may point at a game we already hold — an Xbox title that is
-    # also sitting in the discover catalog. Two rows for one game means the
-    # catalog keeps offering you something you own, so fold them together.
+    # also sitting in the discover catalog, or a different edition of a game
+    # already owned under a separate listing (see _find_edition_relative).
+    # Two rows for one game means the catalog keeps offering you something
+    # you own, so fold them together.
     existing = (
         db.query(Game)
         .filter(Game.igdb_id == igdb_data.get("id"), Game.id != game.id)
@@ -298,24 +339,29 @@ def _apply_igdb_match(game: Game, db: Session, igdb_data: dict, confidence: floa
         if igdb_data.get("id")
         else None
     )
+    via_exact_id = existing is not None
+    if existing is not None:
+        loser, winner = game, existing
+    else:
+        loser, winner = _find_edition_relative(db, game, igdb_data) or (None, None)
 
     # ...unless the platform says they are two games. Merging then deletes a
     # library entry for something you own, which is worse than holding a
     # duplicate: "Ori and the Blind Forest" and its Definitive Edition are two
     # Steam purchases whose names are identical once edition noise is stripped.
-    blocked = game_merge.conflicts(db, loser=game, winner=existing) if existing else None
+    blocked = game_merge.conflicts(db, loser=loser, winner=winner) if winner is not None else None
 
-    if existing is not None and blocked is None:
+    if winner is not None and blocked is None:
         logger.info(
-            "IGDB: %r already exists as game %s — merging", game.name, existing.id
+            "IGDB: %r already exists as game %s — merging", original.name, winner.id
         )
-        game = game_merge.merge(db, loser=game, winner=existing)
+        game = game_merge.merge(db, loser=loser, winner=winner)
 
     parsed = parse_igdb_data(igdb_data)
     if blocked is not None:
         logger.warning(
             "IGDB: %r matches game %s but %s — keeping both, metadata only",
-            game.name, existing.id, blocked,
+            original.name, winner.id, blocked,
         )
         # The id belongs to the row that already holds it; taking it here would
         # violate the unique index and lose the whole batch to a poisoned
@@ -324,11 +370,18 @@ def _apply_igdb_match(game: Game, db: Session, igdb_data: dict, confidence: floa
         method = "conflict"
         game.igdb_match_method = method
 
-    for key, value in parsed.items():
-        # Never overwrite good data with nothing: a fuzzy match that omits
-        # genres should not strip the ones the platform supplied.
-        if value or getattr(game, key, None) in (None, [], ""):
-            setattr(game, key, value)
+    # This record describes `original`'s own IGDB identity. When the merge
+    # kept the OTHER, pre-existing row as the survivor because it is a more
+    # specific edition (winner is not original, and it wasn't the exact-id
+    # case where that other row's id is this very record's id anyway),
+    # applying it here would overwrite that row's own real metadata with a
+    # description of the coarser game it was resolved from.
+    if winner is None or winner is original or via_exact_id or blocked is not None:
+        for key, value in parsed.items():
+            # Never overwrite good data with nothing: a fuzzy match that omits
+            # genres should not strip the ones the platform supplied.
+            if value or getattr(game, key, None) in (None, [], ""):
+                setattr(game, key, value)
     game.igdb_enriched_at = datetime.now(timezone.utc)
     db.commit()
     logger.info("IGDB: matched %r via %s (%.2f)", game.name, method, confidence)
