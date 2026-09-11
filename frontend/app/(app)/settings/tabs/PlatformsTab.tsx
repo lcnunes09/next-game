@@ -9,7 +9,8 @@ import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 import {
-  getPlatforms, getXboxLinkUrl, getPlatformSyncStatus, linkPlaystation, syncPlatform, unlinkPlatform,
+  getNintendoLinkUrl, getPlatforms, getXboxLinkUrl, getPlatformSyncStatus, linkNintendo, linkPlaystation,
+  syncPlatform, unlinkPlatform,
   type PlatformAccount, type PlatformSyncStatus,
 } from "@/lib/api"
 import { toast } from "sonner"
@@ -26,7 +27,7 @@ const LINK_RESULTS: Record<string, { ok: boolean; message: string }> = {
 
 /** Platforms with a sync/unlink flow through /api/platforms/{platform}/... —
  * Steam is linked implicitly by signing in and has no equivalent here. */
-const TOKEN_LINKED_PLATFORMS = new Set(["xbox", "playstation"])
+const TOKEN_LINKED_PLATFORMS = new Set(["xbox", "playstation", "switch"])
 
 const POLL_SYNCING_MS = 2000
 const POLL_IDLE_MS = 15000
@@ -48,6 +49,14 @@ export function PlatformsTab() {
   const [busyPlatform, setBusyPlatform] = useState<string | null>(null)
   const [psnNpsso, setPsnNpsso] = useState("")
   const [psnLinking, setPsnLinking] = useState(false)
+  // Tracks "the user has pressed Link" rather than deriving from server
+  // state — unlike PlayStation's reconnect form, there is no prior
+  // "invalid" response to key the paste form's visibility off before the
+  // very first attempt.
+  const [nintendoLinkStarted, setNintendoLinkStarted] = useState(false)
+  const [nintendoStarting, setNintendoStarting] = useState(false)
+  const [nintendoRedirectUrl, setNintendoRedirectUrl] = useState("")
+  const [nintendoLinking, setNintendoLinking] = useState(false)
   const syncingRef = useRef(false)
 
   const load = useCallback(async () => {
@@ -119,6 +128,41 @@ export function PlatformsTab() {
     }
   }
 
+  async function handleNintendoStartLink() {
+    setNintendoStarting(true)
+    try {
+      const { authorization_url } = await getNintendoLinkUrl()
+      // A new tab, not a navigation of this one — the user has to come back
+      // to this same Settings tab afterward to paste the result in, unlike
+      // Xbox's redirect where this tab is where the flow ends.
+      window.open(authorization_url, "_blank", "noopener,noreferrer")
+      setNintendoLinkStarted(true)
+    } catch {
+      toast.error("Couldn't start the Nintendo link. Check the server logs.")
+    } finally {
+      setNintendoStarting(false)
+    }
+  }
+
+  async function handleNintendoPasteSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!nintendoRedirectUrl.trim()) return
+    setNintendoLinking(true)
+    try {
+      const result = await linkNintendo(nintendoRedirectUrl.trim())
+      setNintendoRedirectUrl("")
+      setNintendoLinkStarted(false)
+      toast.success(
+        result.display_name ? `Nintendo Switch linked as ${result.display_name}.` : "Nintendo Switch account linked."
+      )
+      await load()
+    } catch {
+      toast.error("That link didn't work — make sure you copied the whole address, then try again.")
+    } finally {
+      setNintendoLinking(false)
+    }
+  }
+
   async function handleSync(platform: string) {
     setBusyPlatform(platform)
     try {
@@ -170,6 +214,8 @@ export function PlatformsTab() {
           // unlinking first.
           const psnNeedsReconnect =
             platform.platform === "playstation" && platform.linked && Boolean(platform.sync_last_error)
+          const nintendoNeedsReconnect =
+            platform.platform === "switch" && platform.linked && Boolean(platform.sync_last_error)
 
           return (
             <div key={platform.platform} className="flex items-start justify-between gap-4 px-5 py-4">
@@ -254,6 +300,56 @@ export function PlatformsTab() {
                     </p>
                   </form>
                 )}
+
+                {/* Nintendo is a genuine hybrid: a real authorization URL is
+                    built server-side (the Link button, on the right), but
+                    the redirect target is a custom app URL scheme no
+                    browser can hand back to this app automatically — the
+                    user pastes the resulting address in here instead,
+                    exactly like PlayStation's code above. */}
+                {platform.platform === "switch" && platform.available && !platform.linked && (
+                  <p className="mt-1 text-xs text-text-muted">
+                    Before you begin: your Switch console needs to already be paired to this
+                    Nintendo Account through the official{" "}
+                    <a
+                      href="https://www.nintendo.com/us/mobile-apps/parental-controls/"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline"
+                    >
+                      Nintendo Switch Parental Controls
+                    </a>{" "}
+                    app — this app can&apos;t do that pairing for you. No achievements or
+                    trophies either — the Switch doesn&apos;t have them.
+                  </p>
+                )}
+                {platform.platform === "switch" && platform.available && (nintendoLinkStarted || nintendoNeedsReconnect) && (
+                  <form onSubmit={handleNintendoPasteSubmit} className="mt-3 flex flex-col gap-1.5 max-w-md">
+                    <div className="flex gap-2">
+                      <Input
+                        value={nintendoRedirectUrl}
+                        onChange={(e) => setNintendoRedirectUrl(e.target.value)}
+                        placeholder="Paste the address Nintendo sent you back to"
+                        disabled={nintendoLinking}
+                        className="text-sm"
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={nintendoLinking || !nintendoRedirectUrl.trim()}
+                        className="shrink-0 gap-1.5"
+                      >
+                        {nintendoLinking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Link2 className="h-3.5 w-3.5" />}
+                        {nintendoNeedsReconnect ? "Reconnect" : "Link"}
+                      </Button>
+                    </div>
+                    <p className="text-xs text-text-muted">
+                      After signing in, your browser will fail to open the page it redirects
+                      to — copy that address from the address bar (or a &quot;Couldn&apos;t open
+                      page&quot; screen) and paste it above.
+                    </p>
+                  </form>
+                )}
               </div>
 
               <div className="flex shrink-0 gap-2">
@@ -261,6 +357,17 @@ export function PlatformsTab() {
                   <Button size="sm" onClick={handleXboxLink} disabled={busy} className="gap-1.5">
                     <Link2 className="h-3.5 w-3.5" />
                     Link
+                  </Button>
+                )}
+                {platform.platform === "switch" && platform.available && !platform.linked && (
+                  <Button
+                    size="sm"
+                    onClick={handleNintendoStartLink}
+                    disabled={nintendoStarting}
+                    className="gap-1.5"
+                  >
+                    {nintendoStarting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Link2 className="h-3.5 w-3.5" />}
+                    Link Nintendo Account
                   </Button>
                 )}
                 {isTokenLinked && platform.linked && (
@@ -299,7 +406,7 @@ export function PlatformsTab() {
       <p className="text-xs text-text-muted">
         Unlinking keeps the games already imported — only the connection and its
         authorisation are removed. Syncing only ever happens when you press Sync —
-        nothing runs on a schedule for Xbox or PlayStation.
+        nothing runs on a schedule for Xbox, PlayStation, or Nintendo Switch.
       </p>
     </section>
   )

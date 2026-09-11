@@ -196,7 +196,46 @@ before they're recognised as one and folded together.
 
 ---
 
-### 7. Build Your Discover Catalog (Optional)
+### 7. Connect Your Nintendo Switch Account (Optional)
+
+NextGame runs fully on Steam alone. Linking Nintendo Switch brings in the
+games you've played there, with playtime, alongside your other libraries.
+
+**Before you begin:** your Switch console needs to already be paired to the
+Nintendo Account you're about to link, through the official [Nintendo
+Switch Parental Controls](https://www.nintendo.com/us/mobile-apps/parental-controls/)
+app (a QR code shown on your console, a 6-digit code entered in the app).
+NextGame can't do that pairing for you — without it, there's nothing to sync.
+
+Like Xbox, there's a real sign-in step; like PlayStation, there's no
+`.env` entry to add (Nintendo's own app registration is public and fixed,
+the same for every install):
+
+1. Go to **Settings → Platforms → Link Nintendo Account** — this opens a
+   new tab to sign in with your Nintendo Account
+2. After signing in, your browser will fail to open the page it redirects
+   to (a page only Nintendo's own apps can open) — copy that address from
+   the address bar, or from a "Couldn't open page" screen
+3. Paste it back into the field that appeared in Settings, and press **Link**
+
+Then press **Sync** to import your library. Sync is manual only — nothing
+runs on a schedule for Nintendo Switch, so it never touches Nintendo's
+servers unless you press the button.
+
+**No achievements or trophies** — the Switch doesn't have a platform-wide
+system for either (confirmed true for Switch 2 as well), so only playtime
+comes across for these titles.
+
+> This uses an unofficial API — Nintendo offers no consumer API at all.
+> Community tools built on the same access (`stat.ink` and its predecessors)
+> have run for years without incident; the one confirmed enforcement action
+> tied to it was against a different, unrelated app accessing a different
+> service (SplatNet 3), not this one. The underlying risk is Nintendo's to
+> decide, not something this app can eliminate.
+
+---
+
+### 8. Build Your Discover Catalog (Optional)
 
 To get game recommendations outside your library:
 
@@ -205,7 +244,7 @@ To get game recommendations outside your library:
 docker compose exec celery celery -A tasks.celery_app call tasks.sync_tasks.ingest_catalog_task
 ```
 
-### 8. Enable AI Explanations (Optional)
+### 9. Enable AI Explanations (Optional)
 
 For personalized AI-powered recommendation explanations:
 
@@ -240,8 +279,9 @@ All configuration is in the `.env` file at the root of the project.
 
 ### Privacy & Data
 
-- **All data stays on your machine** — nothing is sent to external servers except API calls to Steam, IGDB, and (if you link them) Xbox and PlayStation
-- **PlayStation sync is manual only** — nothing runs on a schedule, so it never contacts Sony's servers unless you press Sync
+- **All data stays on your machine** — nothing is sent to external servers except API calls to Steam, IGDB, and (if you link them) Xbox, PlayStation, and Nintendo Switch
+- **PlayStation and Nintendo Switch sync are manual only** — nothing runs on a schedule for either, so neither ever contacts Sony's or Nintendo's servers unless you press Sync
+- **No `.env` entry for Nintendo Switch** — unlike Xbox, its app registration is public and fixed, the same for every install
 - **Single-user only** — designed for your personal use, not multi-user
 - **Your Steam profile must be public** for the initial sync (you can make it private afterwards)
 

@@ -1,6 +1,7 @@
 import type { UserGame } from "@/types"
 
-export type Platform = "steam" | "xbox" | "playstation" | "ps5" | "ps4" | "ps3" | "ps2" | "ps1" | "ps_vita" | "pspc"
+export type Platform =
+  | "steam" | "xbox" | "playstation" | "ps5" | "ps4" | "ps3" | "ps2" | "ps1" | "ps_vita" | "pspc" | "switch"
 
 export interface PlatformConfig {
   value: Platform
@@ -96,6 +97,13 @@ export const PLATFORM_CONFIG: PlatformConfig[] = [
     short: "PS PC",
     activeClass: "bg-cyan-500/15 text-cyan-300 border border-cyan-500/25",
     badgeClass: "bg-cyan-500/25 text-cyan-100 border-cyan-400/30",
+  },
+  {
+    value: "switch",
+    label: "Nintendo Switch",
+    short: "Switch",
+    activeClass: "bg-red-500/15 text-red-300 border border-red-500/25",
+    badgeClass: "bg-red-500/25 text-red-100 border-red-400/30",
   },
 ]
 
