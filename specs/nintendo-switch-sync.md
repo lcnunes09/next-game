@@ -53,19 +53,21 @@ Steam's own no-achievement titles already do — reaches every one of
       the official Parental Controls app at least once — this app
       cannot do that step on the user's behalf, and without it
       `devices` returns empty and there is nothing to sync.
-- [ ] Sync per-title, per-day playtime (summed from `daily_summaries`)
+- [x] Sync per-title, per-day playtime (summed from `daily_summaries`)
       into `UserGameSource`, matched/merged through the existing IGDB
       pipeline exactly like Xbox/PSN titles are.
 - [x] Automatic, no-further-user-interaction token refresh for as long
       as the stored `session_token` remains valid (unlike PSN's ~10-day
       npsso, which needs a fresh manual paste every time).
-- [ ] Nintendo titles flow through `compute_auto_status` /
+- [x] Nintendo titles flow through `compute_auto_status` /
       `calculate_implicit_score` / the Continue Playing nudge with no
-      code fork — confirmed structurally possible in §3.
+      code fork — confirmed structurally possible in §3, and confirmed
+      with a real assertion in PR2's tests
+      (`test_a_heavily_played_game_never_reaches_played_via_achievement_logic`).
 - [x] Every real Moon API call rate-limited through a shared,
       conservative bucket, cross-process (Redis-backed, same mechanism
       Steam/IGDB/HLTB already use).
-- [ ] A linked-but-unpaired account (zero devices) fails with an
+- [x] A linked-but-unpaired account (zero devices) fails with an
       actionable message, not a silent empty sync.
 - [ ] Settings → Platforms gets a fourth row with the same shape
       (link/sync/unlink, sync status polling, last-synced, error
@@ -319,3 +321,4 @@ re-running sync updates rather than duplicates.
 | Date | Change | Author |
 |---|---|---|
 | 2026-09-10 | Initial draft; PR1 (platforms.py groundwork, services/nintendo.py auth + read, nintendo_moon rate-limit bucket) implemented | Claude Sonnet 5 |
+| 2026-09-11 | PR2 implemented: services/nintendo_sync.py (matching/import), sync_switch_library_task (excluded from beat_schedule, routed onto the dedicated sync queue), api/platforms.py's GET/POST /nintendo/link hybrid flow with a verifier-carrying signed state | Claude Sonnet 5 |

@@ -130,6 +130,34 @@ class TestFetchIdentity:
         assert identity == {"na_id": "na-123", "nickname": "Player One"}
 
 
+class TestLinkAccount:
+    def test_chains_all_three_exchanges_into_one_result(self):
+        with respx.mock:
+            respx.post(f"{nintendo.NA_API_BASE}/api/session_token").mock(
+                return_value=httpx.Response(200, json={"session_token": "real-token", "code": "abc"})
+            )
+            respx.post(f"{nintendo.NA_API_BASE}/api/token").mock(
+                return_value=httpx.Response(200, json={"access_token": "moon-access-token", "expires_in": 900})
+            )
+            respx.get(f"{nintendo.NA_ACCOUNT_API_BASE}/users/me").mock(
+                return_value=httpx.Response(200, json={"id": "na-123", "nickname": "Player One"})
+            )
+            identity = nintendo.link_account("code", "verifier")
+
+        assert identity["session_token"] == "real-token"
+        assert identity["na_id"] == "na-123"
+        assert identity["nickname"] == "Player One"
+
+    def test_a_failure_partway_through_raises_authentication_error(self):
+        with respx.mock:
+            respx.post(f"{nintendo.NA_API_BASE}/api/session_token").mock(
+                return_value=httpx.Response(200, json={"session_token": "real-token", "code": "abc"})
+            )
+            respx.post(f"{nintendo.NA_API_BASE}/api/token").mock(return_value=httpx.Response(401))
+            with pytest.raises(nintendo.NintendoAuthenticationError):
+                nintendo.link_account("code", "verifier")
+
+
 def _daily_summary(date: str, entries: list[tuple[str, int, str, str]]) -> dict:
     """entries: (application_id, minutes, title, image_url)."""
     return {

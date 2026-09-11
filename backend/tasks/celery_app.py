@@ -41,6 +41,7 @@ celery_app.conf.task_routes = {
     "tasks.sync_tasks.sync_library_task": {"queue": CELERY_SYNC_QUEUE},
     "tasks.sync_tasks.sync_xbox_library_task": {"queue": CELERY_SYNC_QUEUE},
     "tasks.sync_tasks.sync_psn_library_task": {"queue": CELERY_SYNC_QUEUE},
+    "tasks.sync_tasks.sync_switch_library_task": {"queue": CELERY_SYNC_QUEUE},
     "tasks.sync_tasks.refresh_recommendations_task": {"queue": CELERY_SYNC_QUEUE},
 }
 

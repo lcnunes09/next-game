@@ -113,6 +113,127 @@ class TestLinkPlaystation:
 
 
 @pytest.mark.asyncio
+class TestLinkNintendo:
+    """
+    Unlike PlayStation's single paste step, Nintendo is a genuine hybrid:
+    GET builds a real authorization URL server-side (like Xbox), and POST
+    takes a pasted-back redirect instead of a callback (like PlayStation) —
+    see api/platforms.py's own module docstring and
+    specs/nintendo-switch-sync.md.
+    """
+
+    async def test_start_link_returns_a_real_authorization_url(self, client: AsyncClient, db):
+        make_user(db)
+
+        response = await client.get("/api/platforms/nintendo/link")
+
+        assert response.status_code == 200
+        url = response.json()["authorization_url"]
+        assert url.startswith("https://accounts.nintendo.com/connect/1.0.0/authorize?")
+        assert "response_type=session_token_code" in url
+        assert "state=" in url
+
+    async def _redirect_url_from(self, client: AsyncClient, *, code: str = "fake-code") -> str:
+        """Round-trips through the real GET endpoint, exactly as a browser
+        would, so the embedded `state` is one this session's secret key
+        actually signed — not hand-constructed to match it."""
+        from urllib.parse import parse_qs, urlparse
+
+        start = await client.get("/api/platforms/nintendo/link")
+        query = parse_qs(urlparse(start.json()["authorization_url"]).query)
+        state = query["state"][0]
+        return f"npf54789befb391a838://auth?session_token_code={code}&state={state}"
+
+    async def test_a_working_redirect_links_the_account(self, client: AsyncClient, db):
+        make_user(db)
+        redirect_url = await self._redirect_url_from(client)
+
+        with patch(
+            "api.platforms.nintendo.link_account",
+            return_value={"session_token": "real-token", "expires_at": None, "na_id": "na-123", "nickname": "Player One"},
+        ):
+            response = await client.post("/api/platforms/nintendo/link", json={"redirect_url": redirect_url})
+
+        assert response.status_code == 200
+        assert response.json()["display_name"] == "Player One"
+
+    async def test_it_actually_creates_the_platform_account(self, client: AsyncClient, db):
+        from models import PlatformAccount
+
+        make_user(db)
+        redirect_url = await self._redirect_url_from(client)
+
+        with patch(
+            "api.platforms.nintendo.link_account",
+            return_value={"session_token": "real-token", "expires_at": None, "na_id": "na-123", "nickname": "Player One"},
+        ):
+            await client.post("/api/platforms/nintendo/link", json={"redirect_url": redirect_url})
+
+        account = db.query(PlatformAccount).filter_by(platform=platforms.SWITCH).one()
+        assert account.oauth_token == "real-token"
+        assert account.platform_user_id == "na-123"
+
+    async def test_a_url_that_is_not_the_pasted_redirect_is_rejected(self, client: AsyncClient, db):
+        make_user(db)
+
+        response = await client.post(
+            "/api/platforms/nintendo/link", json={"redirect_url": "https://example.com/not-it"}
+        )
+
+        assert response.status_code == 400
+
+    async def test_a_tampered_state_is_rejected(self, client: AsyncClient, db):
+        make_user(db)
+        redirect_url = await self._redirect_url_from(client)
+        tampered = redirect_url[:-1] + ("0" if redirect_url[-1] != "0" else "1")
+
+        response = await client.post("/api/platforms/nintendo/link", json={"redirect_url": tampered})
+
+        assert response.status_code == 400
+
+    async def test_a_state_signed_for_a_different_user_is_rejected(self, client: AsyncClient, db):
+        from api.platforms import _sign_nintendo_state
+        from services.nintendo import generate_pkce
+
+        make_user(db)
+        _, verifier = generate_pkce()
+        foreign_state = _sign_nintendo_state(999999, verifier)
+        redirect_url = f"npf54789befb391a838://auth?session_token_code=fake-code&state={foreign_state}"
+
+        response = await client.post("/api/platforms/nintendo/link", json={"redirect_url": redirect_url})
+
+        assert response.status_code == 400
+        assert "different session" in response.json()["detail"]
+
+    async def test_a_link_account_failure_is_surfaced_not_a_500(self, client: AsyncClient, db):
+        from services.nintendo import NintendoAuthenticationError
+
+        make_user(db)
+        redirect_url = await self._redirect_url_from(client)
+
+        with patch(
+            "api.platforms.nintendo.link_account",
+            side_effect=NintendoAuthenticationError("That Nintendo link didn't work."),
+        ):
+            response = await client.post("/api/platforms/nintendo/link", json={"redirect_url": redirect_url})
+
+        assert response.status_code == 400
+        assert "didn't work" in response.json()["detail"]
+
+    async def test_the_session_token_never_reaches_a_response_body(self, client: AsyncClient, db):
+        make_user(db)
+        redirect_url = await self._redirect_url_from(client)
+
+        with patch(
+            "api.platforms.nintendo.link_account",
+            return_value={"session_token": "super-secret-session-token", "expires_at": None, "na_id": "na-123", "nickname": "X"},
+        ):
+            response = await client.post("/api/platforms/nintendo/link", json={"redirect_url": redirect_url})
+
+        assert "super-secret-session-token" not in response.text
+
+
+@pytest.mark.asyncio
 class TestSyncPsPlusCatalog:
     """
     A deliberately separate endpoint from the generalised /{platform}/sync
@@ -235,7 +356,9 @@ class TestGeneralisedSyncStatus:
     """Same assertions run against both platforms through the identical route
     — the whole point of generalising it."""
 
-    @pytest.mark.parametrize("platform,label", [(platforms.XBOX, "Xbox"), (platforms.PLAYSTATION, "PlayStation")])
+    @pytest.mark.parametrize("platform,label", [
+        (platforms.XBOX, "Xbox"), (platforms.PLAYSTATION, "PlayStation"), (platforms.SWITCH, "Nintendo Switch"),
+    ])
     async def test_no_linked_account_reports_not_linked(self, client: AsyncClient, db, platform, label):
         make_user(db)
 
@@ -243,7 +366,7 @@ class TestGeneralisedSyncStatus:
 
         assert response.json() == {"status": "not_linked"}
 
-    @pytest.mark.parametrize("platform", [platforms.XBOX, platforms.PLAYSTATION])
+    @pytest.mark.parametrize("platform", [platforms.XBOX, platforms.PLAYSTATION, platforms.SWITCH])
     async def test_a_linked_never_synced_account_reports_correctly(self, client: AsyncClient, db, platform):
         user = make_user(db)
         sync_state.ensure_account(db, user, platform, "id-1")
@@ -253,7 +376,7 @@ class TestGeneralisedSyncStatus:
 
         assert response.json()["status"] == "never_synced"
 
-    @pytest.mark.parametrize("platform", [platforms.XBOX, platforms.PLAYSTATION])
+    @pytest.mark.parametrize("platform", [platforms.XBOX, platforms.PLAYSTATION, platforms.SWITCH])
     async def test_a_stale_in_progress_flag_is_cleared_on_read(self, client: AsyncClient, db, platform):
         from datetime import datetime, timedelta, timezone
 
@@ -371,7 +494,7 @@ class TestGeneralisedSyncTrigger:
 
 @pytest.mark.asyncio
 class TestGeneralisedUnlink:
-    @pytest.mark.parametrize("platform", [platforms.XBOX, platforms.PLAYSTATION])
+    @pytest.mark.parametrize("platform", [platforms.XBOX, platforms.PLAYSTATION, platforms.SWITCH])
     async def test_unlinking_removes_the_account(self, client: AsyncClient, db, platform):
         from models import PlatformAccount
 
@@ -384,7 +507,7 @@ class TestGeneralisedUnlink:
         assert response.status_code == 204
         assert db.query(PlatformAccount).filter_by(platform=platform).count() == 0
 
-    @pytest.mark.parametrize("platform", [platforms.XBOX, platforms.PLAYSTATION])
+    @pytest.mark.parametrize("platform", [platforms.XBOX, platforms.PLAYSTATION, platforms.SWITCH])
     async def test_unlinking_keeps_the_imported_games(self, client: AsyncClient, db, platform):
         from models import Game, UserGame
 
