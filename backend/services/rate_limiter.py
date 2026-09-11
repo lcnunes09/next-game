@@ -85,6 +85,13 @@ BUCKETS: dict[str, Bucket] = {
     # a shared resource limit, not a per-user quota. Both routes only ever
     # acquire at Lane.INTERACTIVE, so reserve is never actually tested.
     "ollama": Bucket("ollama", rate=0.5, capacity=2, reserve=1),
+    # Nintendo's Parental Controls (Moon) API is unofficial with no published
+    # rate limit — by analogy to psn_rate_limit.py's own self-imposed ceiling
+    # (100 req/15min ≈ 0.11 req/s), the only other precedent this app has for
+    # "unofficial API, no documented limit". Unlike PSN, there is no
+    # third-party SDK with its own client-reset limiter to fight, so a plain
+    # shared bucket (not a dedicated fail-closed module) is sufficient here.
+    "nintendo_moon": Bucket("nintendo_moon", rate=0.11, capacity=2, reserve=1),
 }
 
 

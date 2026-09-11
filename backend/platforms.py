@@ -11,26 +11,30 @@ from typing import Final
 STEAM: Final = "steam"
 XBOX: Final = "xbox"
 PLAYSTATION: Final = "playstation"
+SWITCH: Final = "switch"
 
-ALL: Final[tuple[str, ...]] = (STEAM, XBOX, PLAYSTATION)
+ALL: Final[tuple[str, ...]] = (STEAM, XBOX, PLAYSTATION, SWITCH)
 
 #: Platforms with a working provider behind them.
-IMPLEMENTED: Final[tuple[str, ...]] = (STEAM, XBOX, PLAYSTATION)
+IMPLEMENTED: Final[tuple[str, ...]] = (STEAM, XBOX, PLAYSTATION, SWITCH)
 
 #: Human-readable labels for the UI.
 LABELS: Final[dict[str, str]] = {
     STEAM: "Steam",
     XBOX: "Xbox",
     PLAYSTATION: "PlayStation",
+    SWITCH: "Nintendo Switch",
 }
 
 #: What each platform calls its own scoring system, for
 #: ``UserGameSource.points_earned`` / ``points_total``. Steam has no equivalent,
-#: so those columns stay null for it.
+#: so those columns stay null for it — Switch has no achievement/trophy system
+#: at all, ever (confirmed true for Switch 2 too), so it stays null the same way.
 POINTS_LABELS: Final[dict[str, str | None]] = {
     STEAM: None,
     XBOX: "Gamerscore",
     PLAYSTATION: "Trophy points",
+    SWITCH: None,
 }
 
 

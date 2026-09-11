@@ -23,6 +23,7 @@ def test_label_still_covers_the_account_level_platforms():
     assert platforms.label(platforms.STEAM) == "Steam"
     assert platforms.label(platforms.XBOX) == "Xbox"
     assert platforms.label(platforms.PLAYSTATION) == "PlayStation"
+    assert platforms.label(platforms.SWITCH) == "Nintendo Switch"
 
 
 def test_label_falls_back_to_title_case_for_an_unknown_value():
@@ -48,3 +49,15 @@ def test_ps1_and_ps2_are_never_produced_by_psn_sync():
 
     assert platforms.PS1 not in _PSN_CONSOLE_MAP.values()
     assert platforms.PS2 not in _PSN_CONSOLE_MAP.values()
+
+
+def test_switch_is_a_valid_source_and_implemented_platform():
+    assert platforms.is_valid_source(platforms.SWITCH)
+    assert platforms.is_valid(platforms.SWITCH)
+    assert platforms.SWITCH in platforms.IMPLEMENTED
+
+
+def test_switch_has_no_points_system():
+    """Nintendo Switch has no achievement/trophy system at all — the same
+    null-points precedent Steam already has, not a gap."""
+    assert platforms.POINTS_LABELS[platforms.SWITCH] is None
