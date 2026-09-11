@@ -664,6 +664,186 @@ class TestEnrichmentRefusesToDestroyLibraryEntries:
 
 
 @pytest.mark.asyncio
+class TestEnrichmentMergesEditionsViaVersionParent:
+    """
+    A platform sync has no notion of "edition" — it reports whatever name the
+    store lists, which for some platforms is the base game even when what a
+    person actually owns, and already added by hand, is a specific edition.
+    IGDB then resolves the synced row to the base game's own, genuinely
+    different id, so the exact-igdb_id merge in
+    TestEnrichmentRefusesToDestroyLibraryEntries finds nothing and a second
+    row for the same real purchase survives forever. `igdb_version_parent`
+    is the one signal that still ties the two together.
+    """
+
+    async def _owned_game(self, db, user, name, *, platform, platform_id, steam_appid=None, **kwargs):
+        from models import Game, UserGame
+        from services import library_rollup
+
+        game = Game(name=name, steam_appid=steam_appid, **kwargs)
+        db.add(game)
+        db.flush()
+        entry = UserGame(user_id=user.id, game_id=game.id)
+        db.add(entry)
+        db.flush()
+        library_rollup.upsert_source(
+            db, entry, platform, platform_game_id=platform_id, playtime_minutes=60,
+        )
+        db.commit()
+        return game
+
+    async def test_a_synced_base_game_merges_into_an_already_owned_edition(self, db: Session):
+        import platforms
+        from api.igdb import enrich_game
+        from models import Game, UserGame
+        from tests.conftest import make_user
+
+        user = make_user(db)
+        edition = await self._owned_game(
+            db, user, "Example Game: Deluxe Edition",
+            platform=platforms.STEAM, platform_id="111", steam_appid=111,
+            igdb_id=222, igdb_version_parent=100,
+        )
+        # Not owned on Steam — this is what a *different* platform's sync
+        # produced, unable to see the edition already added by hand.
+        base = await self._owned_game(
+            db, user, "Example Game", platform=platforms.PLAYSTATION, platform_id="abc",
+        )
+
+        # IGDB resolves the base-titled row to the base game's own record —
+        # a real, different id, related to the edition only through
+        # version_parent.
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
+            with patch("api.igdb.search_igdb_candidates", return_value=[{
+                "id": 100, "name": "Example Game", "genres": [{"name": "Adventure"}],
+            }]):
+                result = await enrich_game(base, db)
+
+        assert db.query(Game).count() == 1
+        assert db.query(UserGame).count() == 1
+        assert result.id == edition.id
+
+    async def test_the_edition_keeps_its_own_name_and_id_not_the_base_games(self, db: Session):
+        import platforms
+        from api.igdb import enrich_game
+        from tests.conftest import make_user
+
+        user = make_user(db)
+        edition = await self._owned_game(
+            db, user, "Example Game: Deluxe Edition",
+            platform=platforms.STEAM, platform_id="111", steam_appid=111,
+            igdb_id=222, igdb_version_parent=100,
+        )
+        base = await self._owned_game(
+            db, user, "Example Game", platform=platforms.PLAYSTATION, platform_id="abc",
+        )
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
+            with patch("api.igdb.search_igdb_candidates", return_value=[{
+                "id": 100, "name": "Example Game", "genres": [{"name": "Adventure"}],
+            }]):
+                result = await enrich_game(base, db)
+
+        # The survivor is the edition someone actually owns — a record
+        # describing the coarser base game it was resolved from must not
+        # overwrite the identity of the row that won.
+        assert result.igdb_id == 222
+        assert result.name == "Example Game: Deluxe Edition"
+
+    async def test_both_platform_ownership_records_land_on_one_library_entry(self, db: Session):
+        import platforms
+        from models import UserGame, UserGameSource
+        from api.igdb import enrich_game
+        from tests.conftest import make_user
+
+        user = make_user(db)
+        await self._owned_game(
+            db, user, "Example Game: Deluxe Edition",
+            platform=platforms.STEAM, platform_id="111", steam_appid=111,
+            igdb_id=222, igdb_version_parent=100,
+        )
+        base = await self._owned_game(
+            db, user, "Example Game", platform=platforms.PLAYSTATION, platform_id="abc",
+        )
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
+            with patch("api.igdb.search_igdb_candidates", return_value=[{"id": 100, "name": "Example Game"}]):
+                await enrich_game(base, db)
+
+        surviving = db.query(UserGame).one()
+        sources = {
+            (s.platform, s.platform_game_id)
+            for s in db.query(UserGameSource).filter_by(user_game_id=surviving.id).all()
+        }
+        assert sources == {(platforms.STEAM, "111"), (platforms.PLAYSTATION, "abc")}
+
+    async def test_a_freshly_matched_edition_absorbs_an_already_matched_base_game(self, db: Session):
+        """The relationship works in either direction: an edition can be the
+        row currently being resolved, with the base game already sitting in
+        the library under its own id."""
+        import platforms
+        from api.igdb import enrich_game
+        from models import Game, UserGame
+        from tests.conftest import make_user
+
+        user = make_user(db)
+        base = await self._owned_game(
+            db, user, "Example Game", platform=platforms.STEAM, platform_id="333",
+            steam_appid=333, igdb_id=100,
+        )
+        edition = await self._owned_game(
+            db, user, "Example Game: Deluxe Edition",
+            platform=platforms.PLAYSTATION, platform_id="abc",
+        )
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
+            with patch("api.igdb.search_igdb_candidates", return_value=[{
+                "id": 222, "name": "Example Game: Deluxe Edition",
+                "genres": [{"name": "Adventure"}], "version_parent": 100,
+            }]):
+                result = await enrich_game(edition, db)
+
+        assert db.query(Game).count() == 1
+        assert db.query(UserGame).count() == 1
+        assert result.id == edition.id
+        assert result.igdb_id == 222
+        assert result.genres == ["Adventure"]
+
+    async def test_owned_separately_on_the_same_platform_still_blocks_the_merge(self, db: Session):
+        """The existing same-platform-different-ids guard applies here too —
+        a base game and an edition bought as two separate real purchases on
+        one platform must not lose a library entry to this either."""
+        import platforms
+        from api.igdb import enrich_game
+        from models import Game
+        from tests.conftest import make_user
+
+        user = make_user(db)
+        edition = await self._owned_game(
+            db, user, "Example Game: Deluxe Edition",
+            platform=platforms.STEAM, platform_id="111", steam_appid=111,
+            igdb_id=222, igdb_version_parent=100,
+        )
+        # Owned on the SAME platform as the edition, under a different id —
+        # two real purchases, not one game reported two ways.
+        base = await self._owned_game(
+            db, user, "Example Game", platform=platforms.STEAM, platform_id="333", steam_appid=333,
+        )
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
+            with patch("api.igdb.search_igdb_candidates", return_value=[{
+                "id": 100, "name": "Example Game", "genres": [{"name": "Adventure"}],
+            }]):
+                await enrich_game(base, db)
+
+        assert db.query(Game).count() == 2
+        assert base.igdb_match_method == "conflict"
+        assert base.igdb_id is None
+        assert base.genres == ["Adventure"]
+        assert edition.igdb_id == 222
+
+
+@pytest.mark.asyncio
 class TestEnrichGameEndpoint:
     async def test_enriches_game_successfully(self, client: AsyncClient, db: Session):
         from tests.conftest import make_game
