@@ -20,7 +20,7 @@ httpx>=0.28.1
 
 # Image decoding — used to detect a corrupted/blank IGDB image asset
 # (services/image_validation.py) before it's ever shown to a user.
-pillow>=11.0.0
+pillow>=12.3.0
 
 # HowLongToBeat scraper. Pinned at >=1.0.23, not just >=1.0.0: HLTB changed
 # their frontend build (script bundle filenames no longer contain "_app-",
