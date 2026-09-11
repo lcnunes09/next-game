@@ -379,6 +379,102 @@ def sync_psn_library_task(self, user_id: int = None):
             pass
 
 
+def run_switch_sync(db, account) -> dict:
+    """
+    The actual Nintendo Switch sync logic, kept separate from the Celery task
+    wrapper so it can be called and tested directly — the same split
+    run_psn_sync uses, for the same reason.
+
+    `account` is an already-resolved PlatformAccount row (or None, meaning no
+    Switch account is linked for whoever the caller looked up). A zero-device
+    result is a real, distinct outcome — pairing was never completed — not
+    folded into the generic sync_failed branch.
+    """
+    from datetime import datetime, timezone
+
+    from services import nintendo, nintendo_sync, sync_state
+
+    if account is None:
+        return {"skipped": "no_switch_account_linked"}
+    if not account.oauth_token:
+        return {"skipped": "switch_account_has_no_token"}
+
+    now = datetime.now(timezone.utc)
+    if account.sync_started_at is not None and not sync_state.is_stale(account, now):
+        return {"skipped": "sync_already_in_progress"}
+    account.sync_started_at = now
+    db.commit()
+
+    try:
+        snapshot = nintendo.fetch_library(account.oauth_token, account.platform_user_id)
+        if snapshot["device_count"] == 0:
+            account.sync_last_error = (
+                "No paired Nintendo Switch console found. Pair your console to "
+                "this Nintendo Account first, using the official Nintendo "
+                "Switch Parental Controls app, then sync again."
+            )
+            return {"error": "no_paired_device"}
+        result = nintendo_sync.import_library(db, account.user, snapshot["titles"])
+        account.last_sync_at = datetime.now(timezone.utc)
+        account.sync_last_error = None
+        return result
+    except nintendo.NintendoAuthenticationError as exc:
+        account.sync_last_error = str(exc)
+        logger.warning("Switch sync: authorisation expired for user %s", account.user_id)
+        return {"error": "auth_expired"}
+    except Exception as exc:  # noqa: BLE001
+        account.sync_last_error = f"Switch sync failed: {exc}"[:500]
+        logger.exception("Switch sync failed for user %s", account.user_id)
+        return {"error": "sync_failed"}
+    finally:
+        account.sync_started_at = None
+        db.commit()
+
+
+@celery_app.task(name="tasks.sync_tasks.sync_switch_library_task", bind=True, max_retries=2)
+def sync_switch_library_task(self, user_id: int = None):
+    """
+    Sync the linked Nintendo Switch library.
+
+    Deliberately absent from celery_app.py's beat_schedule, mirroring PSN's
+    own exclusion — Nintendo's session_token is comparatively long-lived, but
+    its real-world lifetime has not been measured against a live account yet
+    (see specs/nintendo-switch-sync.md's open questions), so committing to an
+    unattended schedule now would risk the same "routinely finds nothing to
+    do" failure PSN's own docstring warns against, on an unmeasured premise.
+
+    services/nintendo.py is synchronous, like psn.py and unlike xbox-webapi —
+    no run_async needed here.
+    """
+    from database import SessionLocal
+    from models import PlatformAccount
+    import platforms
+
+    db = SessionLocal()
+    account = None
+    try:
+        query = db.query(PlatformAccount).filter(PlatformAccount.platform == platforms.SWITCH)
+        if user_id is not None:
+            query = query.filter(PlatformAccount.user_id == user_id)
+        account = query.first()
+        return run_switch_sync(db, account)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Switch sync crashed before it could report a failure")
+        if account is not None:
+            try:
+                account.sync_started_at = None
+                account.sync_last_error = f"Switch sync failed unexpectedly: {exc}"[:500]
+                db.commit()
+            except Exception:
+                db.rollback()
+        return {"error": "unexpected"}
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass
+
+
 # enrich_game makes ~2 igdb_query calls per Steam-appid game
 # (find_igdb_id_by_steam + fetch_igdb_game) and 1 per non-Steam game
 # (search_igdb_candidates) — against the "igdb" rate bucket's 3.5 req/s

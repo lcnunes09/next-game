@@ -261,6 +261,24 @@ def fetch_identity(
     return {"na_id": data.get("id"), "nickname": data.get("nickname")}
 
 
+def link_account(code: str, verifier: str) -> dict:
+    """
+    The whole link-time exchange in one call: authorization code -> a
+    long-lived session_token -> a fresh access_token -> that account's
+    identity. Mirrors `psn.exchange_npsso`'s shape — one cohesive
+    "validate and identify" operation for api/platforms.py to call,
+    rather than orchestrating the individual exchange steps itself.
+
+    Returns `{"session_token", "expires_at", "na_id", "nickname"}` — the
+    caller stores `session_token` as PlatformAccount.oauth_token, exactly
+    like PlayStation's npsso is what survives past its own link request.
+    """
+    session_token, expires_at = exchange_session_token_code(code, verifier)
+    access_token = _mint_access_token(session_token, lane=Lane.INTERACTIVE, timeout=30.0)
+    identity = fetch_identity(access_token)
+    return {"session_token": session_token, "expires_at": expires_at, **identity}
+
+
 def _moon_get(access_token: str, path: str, *, lane: Lane, timeout: float) -> dict:
     acquire(settings.redis_url, "nintendo_moon", lane=lane, timeout=timeout)
     response = httpx.get(

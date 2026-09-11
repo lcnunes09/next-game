@@ -33,7 +33,7 @@ from config import get_settings
 from database import get_db
 from models import User
 from models import PlatformAccount, UserGame, UserGameSource
-from services import ps_plus_sync, psn, sync_state, xbox
+from services import nintendo, ps_plus_sync, psn, sync_state, xbox
 
 router = APIRouter()
 
@@ -53,7 +53,7 @@ STATE_TTL = timedelta(minutes=15)
 #: Steam is deliberately excluded — it has no PlatformAccount-based OAuth
 #: token, its sync lives entirely in api/library.py, and it's linked by
 #: signing in rather than by anything this router does.
-_TOKEN_LINKED_PLATFORMS = (platforms.XBOX, platforms.PLAYSTATION)
+_TOKEN_LINKED_PLATFORMS = (platforms.XBOX, platforms.PLAYSTATION, platforms.SWITCH)
 
 
 def _sign_state(user_id: int) -> str:
@@ -99,12 +99,57 @@ def _require_token_linked_platform(platform: str) -> None:
 
 
 def _sync_task_for(platform: str):
-    from tasks.sync_tasks import sync_psn_library_task, sync_xbox_library_task
+    from tasks.sync_tasks import (
+        sync_psn_library_task,
+        sync_switch_library_task,
+        sync_xbox_library_task,
+    )
 
     return {
         platforms.XBOX: sync_xbox_library_task,
         platforms.PLAYSTATION: sync_psn_library_task,
+        platforms.SWITCH: sync_switch_library_task,
     }[platform]
+
+
+def _sign_nintendo_state(user_id: int, verifier: str) -> str:
+    """
+    Like `_sign_state`, but also carries the PKCE verifier.
+
+    Nintendo's authorization redirect target is a custom app URL scheme no
+    server can receive (see services/nintendo.py's module docstring), so
+    unlike Xbox there is no callback of our own to hand the verifier back to
+    — it has to survive in the one thing that *does* round-trip through the
+    user's browser and back into the paste-back form: the `state` value
+    Nintendo echoes verbatim. `verifier` is server-generated via
+    `nintendo.generate_pkce()`, which is dot-free by construction, so
+    `state.split(".")` below reliably yields exactly 4 fields.
+    """
+    expires = int((datetime.now(timezone.utc) + STATE_TTL).timestamp())
+    payload = f"{user_id}.{verifier}.{expires}"
+    signature = hmac.new(
+        settings.api_secret_key.encode(), payload.encode(), hashlib.sha256
+    ).hexdigest()[:32]
+    return f"{payload}.{signature}"
+
+
+def _verify_nintendo_state(state: str) -> Optional[tuple[int, str]]:
+    """(user_id, verifier) a Nintendo state token vouches for, or None if it
+    is bad, tampered with, or expired."""
+    try:
+        user_id_raw, verifier, expires_raw, signature = state.split(".")
+        payload = f"{user_id_raw}.{verifier}.{expires_raw}"
+    except ValueError:
+        return None
+
+    expected = hmac.new(
+        settings.api_secret_key.encode(), payload.encode(), hashlib.sha256
+    ).hexdigest()[:32]
+    if not hmac.compare_digest(signature, expected):
+        return None
+    if int(expires_raw) < datetime.now(timezone.utc).timestamp():
+        return None
+    return int(user_id_raw), verifier
 
 
 @router.get("")
@@ -297,6 +342,78 @@ def ps_plus_catalog_status(user: User = Depends(current_user), db: Session = Dep
     )
     last_synced_at = max((e.last_seen_at for e in entries), default=None)
     return {"game_count": len(entries), "last_synced_at": last_synced_at.isoformat() if last_synced_at else None}
+
+
+# ── Nintendo Switch — OAuth2 + PKCE, but pasted back like PlayStation ──────
+#
+# A genuine hybrid of the two patterns above: like Xbox, NextGame builds a
+# real authorization URL server-side; like PlayStation, there is no callback
+# of our own to receive the result — Nintendo's redirect target is a custom
+# app URL scheme (npf<client_id>://auth) only Nintendo's own native apps
+# register, so the user's browser fails to open it and they copy the
+# resulting URL back in by hand. See services/nintendo.py's module docstring
+# for the full flow, and specs/nintendo-switch-sync.md for why.
+
+
+@router.get("/nintendo/link")
+def start_nintendo_link(user: User = Depends(current_user)):
+    """
+    Where to send the user to authorise NextGame against their Nintendo
+    Account, and what they'll need to paste back afterward.
+
+    No XboxNotConfigured-style guard here — Nintendo's client id is public
+    and fixed, the same for every install, so there is no per-operator app
+    registration step that could be missing.
+    """
+    verifier, challenge = nintendo.generate_pkce()
+    state = _sign_nintendo_state(user.id, verifier)
+    return {"authorization_url": nintendo.authorization_url(challenge, state)}
+
+
+@router.post("/nintendo/link")
+def link_nintendo(
+    redirect_url: str = Body(..., embed=True),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Exchange the pasted-back redirect for a working Nintendo Switch link.
+
+    The redirect URL itself is never stored — only the session_token it's
+    exchanged for, exactly like PlayStation's npsso is what survives past
+    its own link request, not the raw pasted value's original form.
+    """
+    try:
+        code, state = nintendo.parse_redirect(redirect_url)
+    except nintendo.NintendoAuthenticationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    verified = _verify_nintendo_state(state)
+    if verified is None:
+        raise HTTPException(
+            status_code=400,
+            detail="This Nintendo link has expired or was already used. Start the link again.",
+        )
+    state_user_id, verifier = verified
+    if state_user_id != user.id:
+        raise HTTPException(status_code=400, detail="This Nintendo link belongs to a different session.")
+
+    try:
+        identity = nintendo.link_account(code, verifier)
+    except nintendo.NintendoAuthenticationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    account = sync_state.ensure_account(
+        db, user, platforms.SWITCH,
+        identity["na_id"], display_name=identity.get("nickname"),
+    )
+    account.oauth_token = identity["session_token"]
+    account.oauth_expires_at = identity["expires_at"]
+    account.sync_last_error = None
+    db.commit()
+
+    logger.info("Nintendo Switch account linked for user %s (%s)", user.id, identity.get("nickname"))
+    return {"status": "linked", "display_name": identity.get("nickname")}
 
 
 # ── Generalised: sync / sync-status / unlink ────────────────────────────────
