@@ -1,3 +1,5 @@
+/// <reference types="vitest/globals" />
+
 import * as dotenv from "dotenv"
 import * as path from "path"
 
@@ -6,7 +8,7 @@ import * as path from "path"
 // the matching note in vitest.config.ts for why this runs once per file.
 dotenv.config({ path: path.resolve(__dirname, "../.env"), quiet: true })
 
-import "@testing-library/jest-dom"
+import "@testing-library/jest-dom/vitest"
 import React from "react"
 import { vi } from "vitest"
 import { setupServer } from "msw/node"
