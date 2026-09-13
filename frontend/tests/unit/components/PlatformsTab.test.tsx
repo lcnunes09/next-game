@@ -220,8 +220,135 @@ describe("PlatformsTab", () => {
     })
   })
 
+  describe("Nintendo Switch — hybrid: server-built URL, pasted-back result", () => {
+    beforeEach(() => {
+      vi.spyOn(window, "open").mockImplementation(() => null)
+    })
+
+    it("shows a Link button, not a form, when unlinked", async () => {
+      vi.mocked(api.getPlatforms).mockResolvedValue([platform({ platform: "switch", label: "Nintendo Switch" })])
+
+      render(<PlatformsTab />)
+
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: /link nintendo account/i })).toBeInTheDocument()
+      })
+      expect(screen.queryByPlaceholderText(/paste the address/i)).not.toBeInTheDocument()
+    })
+
+    it("explains the pairing prerequisite before linking", async () => {
+      vi.mocked(api.getPlatforms).mockResolvedValue([platform({ platform: "switch", label: "Nintendo Switch" })])
+
+      render(<PlatformsTab />)
+
+      await waitFor(() => expect(screen.getByText(/parental controls/i)).toBeInTheDocument())
+      expect(screen.getByText(/doesn't have them/i)).toBeInTheDocument()
+    })
+
+    it("fetches the authorization URL and opens it in a new tab when Link is clicked", async () => {
+      const user = userEvent.setup()
+      vi.mocked(api.getPlatforms).mockResolvedValue([platform({ platform: "switch", label: "Nintendo Switch" })])
+      vi.mocked(api.getNintendoLinkUrl).mockResolvedValue({ authorization_url: "https://accounts.nintendo.com/authorize?x=1" })
+
+      render(<PlatformsTab />)
+      await user.click(await screen.findByRole("button", { name: /link nintendo account/i }))
+
+      expect(api.getNintendoLinkUrl).toHaveBeenCalledOnce()
+      expect(window.open).toHaveBeenCalledWith(
+        "https://accounts.nintendo.com/authorize?x=1", "_blank", "noopener,noreferrer"
+      )
+    })
+
+    it("reveals the paste-back form only after Link has been clicked", async () => {
+      const user = userEvent.setup()
+      vi.mocked(api.getPlatforms).mockResolvedValue([platform({ platform: "switch", label: "Nintendo Switch" })])
+      vi.mocked(api.getNintendoLinkUrl).mockResolvedValue({ authorization_url: "https://accounts.nintendo.com/authorize" })
+
+      render(<PlatformsTab />)
+      expect(screen.queryByPlaceholderText(/paste the address/i)).not.toBeInTheDocument()
+
+      await user.click(await screen.findByRole("button", { name: /link nintendo account/i }))
+
+      await waitFor(() => expect(screen.getByPlaceholderText(/paste the address/i)).toBeInTheDocument())
+    })
+
+    it("submits the pasted redirect and reports the linked identity", async () => {
+      const user = userEvent.setup()
+      vi.mocked(api.getPlatforms).mockResolvedValue([platform({ platform: "switch", label: "Nintendo Switch" })])
+      vi.mocked(api.getNintendoLinkUrl).mockResolvedValue({ authorization_url: "https://accounts.nintendo.com/authorize" })
+      vi.mocked(api.linkNintendo).mockResolvedValue({ status: "linked", display_name: "Player One" })
+      const { toast } = await import("sonner")
+
+      render(<PlatformsTab />)
+      await user.click(await screen.findByRole("button", { name: /link nintendo account/i }))
+      const input = await screen.findByPlaceholderText(/paste the address/i)
+      await user.type(input, "npf54789befb391a838://auth?session_token_code=abc&state=xyz")
+      await user.click(screen.getByRole("button", { name: /^link$/i }))
+
+      await waitFor(() =>
+        expect(api.linkNintendo).toHaveBeenCalledWith("npf54789befb391a838://auth?session_token_code=abc&state=xyz")
+      )
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("Player One")))
+    })
+
+    it("does not submit an empty paste", async () => {
+      const user = userEvent.setup()
+      vi.mocked(api.getPlatforms).mockResolvedValue([platform({ platform: "switch", label: "Nintendo Switch" })])
+      vi.mocked(api.getNintendoLinkUrl).mockResolvedValue({ authorization_url: "https://accounts.nintendo.com/authorize" })
+
+      render(<PlatformsTab />)
+      await user.click(await screen.findByRole("button", { name: /link nintendo account/i }))
+      await screen.findByPlaceholderText(/paste the address/i)
+
+      expect(screen.getByRole("button", { name: /^link$/i })).toBeDisabled()
+      expect(api.linkNintendo).not.toHaveBeenCalled()
+    })
+
+    it("reports a clear error when the pasted redirect doesn't work", async () => {
+      const user = userEvent.setup()
+      vi.mocked(api.getPlatforms).mockResolvedValue([platform({ platform: "switch", label: "Nintendo Switch" })])
+      vi.mocked(api.getNintendoLinkUrl).mockResolvedValue({ authorization_url: "https://accounts.nintendo.com/authorize" })
+      vi.mocked(api.linkNintendo).mockRejectedValue(new api.ApiError(400, "bad redirect"))
+      const { toast } = await import("sonner")
+
+      render(<PlatformsTab />)
+      await user.click(await screen.findByRole("button", { name: /link nintendo account/i }))
+      const input = await screen.findByPlaceholderText(/paste the address/i)
+      await user.type(input, "not-the-right-thing")
+      await user.click(screen.getByRole("button", { name: /^link$/i }))
+
+      await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    })
+
+    it("brings the paste form back, as Reconnect, when a linked account's last sync failed", async () => {
+      vi.mocked(api.getPlatforms).mockResolvedValue([
+        platform({
+          platform: "switch", label: "Nintendo Switch", linked: true,
+          sync_last_error: "This Nintendo Switch link has stopped working — link it again from Settings.",
+        }),
+      ])
+
+      render(<PlatformsTab />)
+
+      await waitFor(() => expect(screen.getByPlaceholderText(/paste the address/i)).toBeInTheDocument())
+      expect(screen.getByRole("button", { name: /reconnect/i })).toBeInTheDocument()
+    })
+
+    it("does not show the pairing note or a Link button once linked", async () => {
+      vi.mocked(api.getPlatforms).mockResolvedValue([
+        platform({ platform: "switch", label: "Nintendo Switch", linked: true, sync_last_error: null }),
+      ])
+
+      render(<PlatformsTab />)
+
+      await waitFor(() => expect(screen.getByRole("button", { name: /sync/i })).toBeInTheDocument())
+      expect(screen.queryByRole("button", { name: /link nintendo account/i })).not.toBeInTheDocument()
+      expect(screen.queryByText(/parental controls/i)).not.toBeInTheDocument()
+    })
+  })
+
   describe("a linked token-based platform, generalised across Xbox and PlayStation", () => {
-    it.each(["xbox", "playstation"] as const)("shows Sync and Unlink for a linked %s account", async (name) => {
+    it.each(["xbox", "playstation", "switch"] as const)("shows Sync and Unlink for a linked %s account", async (name) => {
       vi.mocked(api.getPlatforms).mockResolvedValue([platform({ platform: name, label: name, linked: true })])
 
       render(<PlatformsTab />)
@@ -232,7 +359,7 @@ describe("PlatformsTab", () => {
       })
     })
 
-    it.each(["xbox", "playstation"] as const)("triggers a sync of the right platform for %s", async (name) => {
+    it.each(["xbox", "playstation", "switch"] as const)("triggers a sync of the right platform for %s", async (name) => {
       const user = userEvent.setup()
       vi.mocked(api.getPlatforms).mockResolvedValue([platform({ platform: name, label: name, linked: true })])
       vi.mocked(api.syncPlatform).mockResolvedValue({ status: "syncing" })
@@ -243,7 +370,7 @@ describe("PlatformsTab", () => {
       expect(api.syncPlatform).toHaveBeenCalledWith(name)
     })
 
-    it.each(["xbox", "playstation"] as const)("unlinks the right platform for %s", async (name) => {
+    it.each(["xbox", "playstation", "switch"] as const)("unlinks the right platform for %s", async (name) => {
       const user = userEvent.setup()
       vi.mocked(api.getPlatforms).mockResolvedValue([platform({ platform: name, label: name, linked: true })])
       vi.mocked(api.unlinkPlatform).mockResolvedValue(undefined)

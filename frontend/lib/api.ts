@@ -783,6 +783,26 @@ export const linkPlaystation = (npsso: string): Promise<{ status: string; displa
     body: JSON.stringify({ npsso }),
   })
 
+export const getNintendoLinkUrl = (): Promise<{ authorization_url: string }> =>
+  apiFetch("/api/platforms/nintendo/link")
+
+/**
+ * Exchange the URL the user pasted back after authorising on
+ * accounts.nintendo.com for a working Nintendo Switch link.
+ *
+ * A genuine hybrid of the two functions above: like getXboxLinkUrl, a real
+ * authorization URL was built server-side first — but Nintendo's redirect
+ * target is a custom app URL scheme no browser can hand back to this app
+ * automatically, so the user copies the resulting (failed) address and
+ * pastes it here, the same paste-once, never-stored-client-side shape
+ * linkPlaystation already has.
+ */
+export const linkNintendo = (redirectUrl: string): Promise<{ status: string; display_name: string | null }> =>
+  apiFetch("/api/platforms/nintendo/link", {
+    method: "POST",
+    body: JSON.stringify({ redirect_url: redirectUrl }),
+  })
+
 export const getPlatformSyncStatus = (platform: string): Promise<PlatformSyncStatus> =>
   apiFetch(`/api/platforms/${platform}/sync-status`)
 

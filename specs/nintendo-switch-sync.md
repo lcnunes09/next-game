@@ -69,7 +69,7 @@ Steam's own no-achievement titles already do — reaches every one of
       Steam/IGDB/HLTB already use).
 - [x] A linked-but-unpaired account (zero devices) fails with an
       actionable message, not a silent empty sync.
-- [ ] Settings → Platforms gets a fourth row with the same shape
+- [x] Settings → Platforms gets a fourth row with the same shape
       (link/sync/unlink, sync status polling, last-synced, error
       surfacing) the existing three already have.
 
@@ -322,3 +322,4 @@ re-running sync updates rather than duplicates.
 |---|---|---|
 | 2026-09-10 | Initial draft; PR1 (platforms.py groundwork, services/nintendo.py auth + read, nintendo_moon rate-limit bucket) implemented | Claude Sonnet 5 |
 | 2026-09-11 | PR2 implemented: services/nintendo_sync.py (matching/import), sync_switch_library_task (excluded from beat_schedule, routed onto the dedicated sync queue), api/platforms.py's GET/POST /nintendo/link hybrid flow with a verifier-carrying signed state | Claude Sonnet 5 |
+| 2026-09-11 | PR3 implemented: Settings → Platforms' fourth row (pairing-prerequisite note, Link button opening a new tab, paste-back form), lib/platforms.ts + lib/api.ts wiring, README setup section. All must-haves now shipped — live verification (the one step requiring a human to actually pair a console and complete the browser login) still pending | Claude Sonnet 5 |

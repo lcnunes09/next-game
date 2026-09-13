@@ -16,6 +16,7 @@ describe("platformConfig", () => {
     expect(platformConfig("steam")?.label).toBe("Steam")
     expect(platformConfig("xbox")?.label).toBe("Xbox")
     expect(platformConfig("playstation")?.label).toBe("PlayStation")
+    expect(platformConfig("switch")?.label).toBe("Nintendo Switch")
   })
 
   it("returns nothing for a platform it has no config for", () => {
