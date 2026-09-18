@@ -5,7 +5,7 @@ uvicorn[standard]>=0.32.0
 # Database
 sqlalchemy>=2.0.52
 alembic>=1.13.0
-psycopg2-binary>=2.9.12
+psycopg2-binary>=2.9.13
 
 # Validation & settings
 pydantic>=2.9.0
