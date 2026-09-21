@@ -6,6 +6,8 @@ own docstring) — the same platform can hold a digital row and a physical
 row side by side, and each must update in place on a repeat call rather
 than creating duplicates or colliding with the other format.
 """
+from datetime import datetime, timezone
+
 from models import UserGame, UserGameSource
 from services import library_rollup
 from tests.conftest import make_game, make_user, make_user_game
@@ -143,3 +145,48 @@ class TestExternalIdTakesPriorityOverFormat:
 
         sources = db.query(UserGameSource).filter(UserGameSource.user_game_id == user_game.id).all()
         assert len(sources) == 2
+
+
+class TestLatestLastPlayed:
+    """
+    A source touched earlier in the same sync session can still carry an
+    in-memory tz-aware last_played (e.g. Steam's own
+    datetime.fromtimestamp(..., tz=timezone.utc)) alongside a sibling
+    source's already-persisted, naive one (Postgres TIMESTAMP WITHOUT TIME
+    ZONE strips tzinfo on write, so the mix only ever exists in-memory,
+    within one recompute() call). Plain max() on a mixed list raises
+    TypeError; this picks the correct value regardless of awareness.
+    """
+
+    def test_the_tz_aware_value_wins_when_it_is_later(self):
+        naive = datetime(2025, 1, 1)
+        aware = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+        assert library_rollup._latest_last_played([naive, aware]) == aware
+
+    def test_the_naive_value_wins_when_it_is_later(self):
+        naive = datetime(2026, 6, 1)
+        aware = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+        assert library_rollup._latest_last_played([naive, aware]) == naive
+
+    def test_empty_list_returns_none(self):
+        assert library_rollup._latest_last_played([]) is None
+
+    def test_a_single_value_is_returned_unchanged(self):
+        aware = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+        assert library_rollup._latest_last_played([aware]) == aware
+
+
+class TestRecomputeUsesLatestLastPlayed:
+    def test_the_later_of_two_sources_wins(self, db):
+        user_game = _user_game(db)
+        library_rollup.upsert_source(db, user_game, "ps5", last_played=datetime(2025, 1, 1))
+        library_rollup.upsert_source(
+            db, user_game, "steam", format="digital", last_played=datetime(2026, 1, 1),
+        )
+
+        library_rollup.recompute(db, user_game)
+
+        assert user_game.last_played == datetime(2026, 1, 1)
