@@ -24,6 +24,14 @@ def _complete_source(db: Session, ug, platform: str, **kwargs) -> "UserGameSourc
     return source
 
 
+def _mark_ug_complete(db: Session, ug) -> None:
+    """backfill_completion_dates scopes on UserGame.achievement_score, the
+    aggregate recompute() would normally set — set it directly here since
+    these tests build the source's own counts by hand."""
+    ug.achievement_score = 100.0
+    db.commit()
+
+
 class TestCaptureCompletionDateSync:
     def test_xbox_needs_no_fetch_and_reads_already_persisted_rows(self, db: Session):
         user = make_user(db)
@@ -221,3 +229,108 @@ class TestCaptureCompletionDateAsync:
         date = await completion_capture.capture_completion_date_async(db, ug, source, steam_id=None)
 
         assert date is None
+
+
+@pytest.mark.asyncio
+class TestBackfillCompletionDates:
+    async def test_resolves_an_already_100_percent_xbox_game(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=None, igdb_id=1)
+        ug = make_user_game(db, user, game)
+        source = _complete_source(db, ug, platforms.XBOX)
+        achievement_detail.upsert_achievements(db, source, [
+            {"external_key": "1", "unlocked": True, "unlocked_at": datetime(2026, 3, 5)},
+        ])
+        _mark_ug_complete(db, ug)
+
+        resolved = await completion_capture.backfill_completion_dates(db)
+
+        assert resolved == 1
+        db.refresh(ug)
+        assert ug.completed_at == datetime(2026, 3, 5)
+
+    async def test_ignores_games_not_at_100_percent(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=None, igdb_id=1)
+        ug = make_user_game(db, user, game)
+        source = make_user_game_source(db, ug, platforms.XBOX, platform_game_id="1")
+        source.achievements_unlocked = 3
+        source.achievements_total = 10
+        db.commit()
+
+        resolved = await completion_capture.backfill_completion_dates(db)
+
+        assert resolved == 0
+        assert ug.completed_at is None
+
+    async def test_ignores_games_that_already_have_a_completed_at(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=None, igdb_id=1)
+        ug = make_user_game(db, user, game)
+        ug.completed_at = datetime(2025, 1, 1)
+        db.commit()
+        source = _complete_source(db, ug, platforms.XBOX)
+        achievement_detail.upsert_achievements(db, source, [
+            {"external_key": "1", "unlocked": True, "unlocked_at": datetime(2026, 3, 5)},
+        ])
+        _mark_ug_complete(db, ug)
+
+        resolved = await completion_capture.backfill_completion_dates(db)
+
+        assert resolved == 0
+        assert ug.completed_at == datetime(2025, 1, 1)
+
+    async def test_respects_an_optional_id_scope(self, db: Session):
+        user = make_user(db)
+        game1 = make_game(db, steam_appid=None, igdb_id=1)
+        game2 = make_game(db, steam_appid=None, igdb_id=2)
+        ug1 = make_user_game(db, user, game1)
+        ug2 = make_user_game(db, user, game2)
+        for ug in (ug1, ug2):
+            source = _complete_source(db, ug, platforms.XBOX)
+            achievement_detail.upsert_achievements(db, source, [
+                {"external_key": "1", "unlocked": True, "unlocked_at": datetime(2026, 3, 5)},
+            ])
+            _mark_ug_complete(db, ug)
+
+        resolved = await completion_capture.backfill_completion_dates(db, user_game_ids=[ug1.id])
+
+        assert resolved == 1
+        db.refresh(ug1)
+        db.refresh(ug2)
+        assert ug1.completed_at is not None
+        assert ug2.completed_at is None
+
+    async def test_a_fetch_that_resolves_nothing_for_one_game_does_not_block_the_rest(self, db: Session):
+        user = make_user(db)
+        from services import sync_state
+        sync_state.ensure_account(db, user, platforms.PLAYSTATION, "psn-account-1")
+        from models import PlatformAccount
+        account = db.query(PlatformAccount).filter(
+            PlatformAccount.user_id == user.id, PlatformAccount.platform == platforms.PLAYSTATION,
+        ).first()
+        account.oauth_token = "fake-npsso"
+        db.commit()
+
+        game1 = make_game(db, steam_appid=None, igdb_id=1)
+        game2 = make_game(db, steam_appid=None, igdb_id=2)
+        ug1 = make_user_game(db, user, game1)
+        ug2 = make_user_game(db, user, game2)
+        _complete_source(db, ug1, platforms.PS5, platform_extra={"np_communication_id": "NPWR00001_00"})
+        _complete_source(db, ug2, platforms.PS5, platform_extra={"np_communication_id": "NPWR00002_00"})
+        _mark_ug_complete(db, ug1)
+        _mark_ug_complete(db, ug2)
+
+        with patch("services.psn.fetch_trophy_detail") as mock_fetch:
+            mock_fetch.side_effect = [
+                None,  # simulates a rate-limited/failed fetch for the first game
+                [{"external_key": "1", "unlocked": True, "trophy_type": "platinum",
+                  "unlocked_at": datetime(2026, 3, 5)}],
+            ]
+            resolved = await completion_capture.backfill_completion_dates(db)
+
+        assert resolved == 1
+        db.refresh(ug1)
+        db.refresh(ug2)
+        assert ug1.completed_at is None
+        assert ug2.completed_at == datetime(2026, 3, 5)

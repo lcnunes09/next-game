@@ -18,10 +18,10 @@ import logging
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 import platforms
-from models import UserGame, UserGameSource
+from models import PlatformAccount, UserGame, UserGameSource
 from services import achievement_detail
 
 logger = logging.getLogger(__name__)
@@ -93,3 +93,59 @@ async def capture_completion_date_async(
 
     await achievement_detail.fetch_and_persist_achievement_detail(db, source, steam_id=steam_id)
     return _apply(user_game, source, db)
+
+
+def _steam_id_for(db: Session, user_id: int) -> Optional[str]:
+    account = (
+        db.query(PlatformAccount)
+        .filter(PlatformAccount.user_id == user_id, PlatformAccount.platform == platforms.STEAM)
+        .first()
+    )
+    return account.platform_user_id if account else None
+
+
+async def backfill_completion_dates(db: Session, user_game_ids: Optional[list[int]] = None) -> int:
+    """
+    One-time catch-up for games already at 100% before completion capture
+    existed — same shape as igdb_catalog.py's backfill_* family (a plain
+    function, not a Celery task, invoked manually once via
+    docker compose exec). Every future 100% completion is captured
+    automatically by the sync paths themselves; this only clears the
+    pre-existing backlog.
+
+    Pass `user_game_ids` to backfill exactly those rows; omit to sweep the
+    whole already-100% population. Commits per game so a run interrupted
+    partway (e.g. PSN's own rate ceiling) keeps whatever it already
+    resolved instead of losing it.
+    """
+    query = (
+        db.query(UserGame)
+        .options(joinedload(UserGame.sources))
+        .filter(UserGame.achievement_score == 100.0, UserGame.completed_at.is_(None))
+    )
+    if user_game_ids is not None:
+        query = query.filter(UserGame.id.in_(user_game_ids))
+    user_games = query.all()
+
+    resolved = 0
+    for user_game in user_games:
+        steam_id: Optional[str] = None
+        for source in user_game.sources:
+            if user_game.completed_at is not None:
+                break  # an earlier source this same pass already resolved it
+            if not _is_source_complete(source):
+                continue
+            if source.platform == platforms.STEAM:
+                if steam_id is None:
+                    steam_id = _steam_id_for(db, user_game.user_id)
+                date = await capture_completion_date_async(db, user_game, source, steam_id=steam_id)
+            else:
+                date = capture_completion_date_sync(db, user_game, source)
+            if date is not None:
+                resolved += 1
+        db.commit()
+
+    logger.info(
+        "Completion-date backfill: resolved %d of %d already-100%% games", resolved, len(user_games),
+    )
+    return resolved
