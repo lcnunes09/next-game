@@ -1,10 +1,15 @@
 """
-upsert_source's format-aware find-or-create behavior.
+library_rollup's find-or-create and aggregation behavior.
 
-format is an independent axis from platform (see UserGameSource.format's
-own docstring) — the same platform can hold a digital row and a physical
-row side by side, and each must update in place on a repeat call rather
-than creating duplicates or colliding with the other format.
+upsert_source: format is an independent axis from platform (see
+UserGameSource.format's own docstring) — the same platform can hold a
+digital row and a physical row side by side, and each must update in
+place on a repeat call rather than creating duplicates or colliding with
+the other format.
+
+recompute: aggregates must tolerate a source list where values differ in
+shape (e.g. timezone-awareness) even though they describe the same kind
+of fact.
 """
 from datetime import datetime, timezone
 
@@ -19,36 +24,35 @@ def _user_game(db):
     return make_user_game(db, user, game)
 
 
-def test_defaults_to_digital_when_format_is_not_passed(db):
-    user_game = _user_game(db)
+class TestUpsertSourceFormat:
+    def test_defaults_to_digital_when_format_is_not_passed(self, db):
+        user_game = _user_game(db)
 
-    library_rollup.upsert_source(db, user_game, "ps5", playtime_minutes=10)
+        library_rollup.upsert_source(db, user_game, "ps5", playtime_minutes=10)
 
-    source = db.query(UserGameSource).one()
-    assert source.platform == "ps5"
-    assert source.format == "digital"
+        source = db.query(UserGameSource).one()
+        assert source.platform == "ps5"
+        assert source.format == "digital"
 
+    def test_a_physical_and_digital_copy_on_the_same_platform_are_two_rows(self, db):
+        user_game = _user_game(db)
 
-def test_a_physical_and_digital_copy_on_the_same_platform_are_two_rows(db):
-    user_game = _user_game(db)
+        library_rollup.upsert_source(db, user_game, "ps4", format="digital", playtime_minutes=5)
+        library_rollup.upsert_source(db, user_game, "ps4", format="physical", playtime_minutes=20)
 
-    library_rollup.upsert_source(db, user_game, "ps4", format="digital", playtime_minutes=5)
-    library_rollup.upsert_source(db, user_game, "ps4", format="physical", playtime_minutes=20)
+        sources = db.query(UserGameSource).filter(UserGameSource.user_game_id == user_game.id).all()
+        assert len(sources) == 2
+        by_format = {s.format: s.playtime_minutes for s in sources}
+        assert by_format == {"digital": 5, "physical": 20}
 
-    sources = db.query(UserGameSource).filter(UserGameSource.user_game_id == user_game.id).all()
-    assert len(sources) == 2
-    by_format = {s.format: s.playtime_minutes for s in sources}
-    assert by_format == {"digital": 5, "physical": 20}
+    def test_a_repeat_call_with_the_same_platform_and_format_updates_in_place(self, db):
+        user_game = _user_game(db)
 
+        library_rollup.upsert_source(db, user_game, "ps5", format="physical", playtime_minutes=5)
+        library_rollup.upsert_source(db, user_game, "ps5", format="physical", playtime_minutes=15)
 
-def test_a_repeat_call_with_the_same_platform_and_format_updates_in_place(db):
-    user_game = _user_game(db)
-
-    library_rollup.upsert_source(db, user_game, "ps5", format="physical", playtime_minutes=5)
-    library_rollup.upsert_source(db, user_game, "ps5", format="physical", playtime_minutes=15)
-
-    source = db.query(UserGameSource).filter(UserGameSource.user_game_id == user_game.id).one()
-    assert source.playtime_minutes == 15
+        source = db.query(UserGameSource).filter(UserGameSource.user_game_id == user_game.id).one()
+        assert source.playtime_minutes == 15
 
 
 class TestExternalIdTakesPriorityOverFormat:
@@ -177,6 +181,14 @@ class TestLatestLastPlayed:
         aware = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
         assert library_rollup._latest_last_played([aware]) == aware
+
+    def test_a_naive_and_an_aware_value_at_the_same_instant_do_not_raise(self):
+        naive = datetime(2026, 1, 1)
+        aware = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+        result = library_rollup._latest_last_played([naive, aware])
+
+        assert result.replace(tzinfo=None) == naive
 
 
 class TestRecomputeUsesLatestLastPlayed:
