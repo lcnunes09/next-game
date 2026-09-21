@@ -163,6 +163,21 @@ def _has_played_evidence(sources) -> bool:
     return False
 
 
+def _latest_last_played(values: list[datetime]) -> Optional[datetime]:
+    """
+    The column is naive (Postgres TIMESTAMP WITHOUT TIME ZONE; every value
+    here is really UTC regardless), but a source touched earlier in this
+    same session can still carry an in-memory tz-aware value (e.g. Steam's
+    datetime.fromtimestamp(..., tz=timezone.utc)) alongside a sibling
+    source's already-persisted, naive one — plain max() on a mixed list
+    raises TypeError. Compares on a naive key; returns the real value
+    unchanged.
+    """
+    if not values:
+        return None
+    return max(values, key=lambda d: d.replace(tzinfo=None) if d.tzinfo else d)
+
+
 def recompute(db: Session, user_game: UserGame) -> UserGame:
     """
     Rebuild a library entry's aggregates from its sources.
@@ -188,7 +203,7 @@ def recompute(db: Session, user_game: UserGame) -> UserGame:
     )
 
     last_played = [s.last_played for s in sources if s.last_played is not None]
-    user_game.last_played = max(last_played) if last_played else user_game.last_played
+    user_game.last_played = _latest_last_played(last_played) or user_game.last_played
 
     user_game.achievement_count = sum(s.achievements_total or 0 for s in sources)
     user_game.achievement_unlocked = sum(s.achievements_unlocked or 0 for s in sources)
