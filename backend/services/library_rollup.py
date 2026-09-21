@@ -67,19 +67,49 @@ def upsert_source(
     format defaults to "digital" because no sync provider can report
     anything else on its own — a caller only ever passes "physical" for a
     manually-added or manually-corrected entry (see UserGameSource.format's
-    own docstring). Part of the lookup/create key alongside platform, so a
-    physical and a digital copy on the same platform land in two rows, not
-    one overwriting the other.
+    own docstring). Without real external evidence, `(platform, format)` is
+    the only key available, so that's what a manual add is matched on — a
+    physical and a digital copy recorded by hand land in two rows, not one
+    overwriting the other.
+
+    A real `platform_game_id` is stronger evidence than that and takes
+    priority when given: the same id on the same platform is the same
+    real save/achievement list regardless of which format label it's
+    filed under, so a sync is matched to whichever row already carries
+    that id first, before falling back to `(platform, format)`. Without
+    this, correcting a synced row's format by hand (there is no evidence
+    a sync itself can correct it from) orphans it from that id — the next
+    sync, still reporting the format it always defaults to, finds no row
+    at the old `(platform, format)` key and creates a second one instead
+    of updating the first. Both then carry the same id and the same real
+    progress, and recompute()'s sum below silently doubles it.
     """
-    source = (
-        db.query(UserGameSource)
-        .filter(
-            UserGameSource.user_game_id == user_game.id,
-            UserGameSource.platform == platform,
-            UserGameSource.format == format,
+    source = None
+    if platform_game_id is not None:
+        source = (
+            db.query(UserGameSource)
+            .filter(
+                UserGameSource.user_game_id == user_game.id,
+                UserGameSource.platform == platform,
+                UserGameSource.platform_game_id == platform_game_id,
+            )
+            .first()
         )
-        .first()
-    )
+    if source is None:
+        # (user_game_id, platform, format) is itself unique at the database
+        # level (uq_user_game_source_platform_format) — this slot can only
+        # ever hold one row, so an id that doesn't match the row already
+        # there updates it (see the loop below), the same as any other
+        # field a fresh sync reports differently from what's stored.
+        source = (
+            db.query(UserGameSource)
+            .filter(
+                UserGameSource.user_game_id == user_game.id,
+                UserGameSource.platform == platform,
+                UserGameSource.format == format,
+            )
+            .first()
+        )
     if source is None:
         source = UserGameSource(user_game_id=user_game.id, platform=platform, format=format)
         db.add(source)
