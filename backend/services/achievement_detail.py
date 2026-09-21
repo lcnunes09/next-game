@@ -59,6 +59,7 @@ def upsert_achievements(db: Session, user_game_source: UserGameSource, entries: 
         row.unlocked = bool(entry.get("unlocked"))
         row.unlocked_at = entry.get("unlocked_at")
         row.trophy_group_id = entry.get("trophy_group_id")
+        row.trophy_type = entry.get("trophy_type")
         row.fetched_at = now
         result.append(row)
     db.flush()
@@ -100,7 +101,7 @@ async def fetch_and_persist_achievement_detail(
             # opens one explanation, not on every request, and the whole
             # endpoint is already synchronous DB work + a blocking Ollama
             # call regardless.
-            entries = _fetch_psn_entries(db, user_game_source)
+            entries = fetch_psn_entries(db, user_game_source)
         else:
             # Xbox is persisted during the normal sync path (see
             # services/xbox_sync.py); the generic platforms.PLAYSTATION
@@ -131,7 +132,13 @@ async def _fetch_steam_entries(source: UserGameSource, *, steam_id: Optional[str
     return await fetch_achievement_detail(steam_id, appid) or []
 
 
-def _fetch_psn_entries(db: Session, source: UserGameSource) -> list[dict]:
+def fetch_psn_entries(db: Session, source: UserGameSource) -> list[dict]:
+    """
+    Public (not just this module's own dispatcher): services/completion_capture.py
+    reuses this directly for its synchronous capture path — PSN's underlying
+    fetch is synchronous regardless, so that path never needs the async
+    dispatcher above at all.
+    """
     from services.psn import fetch_trophy_detail
 
     np_communication_id = (source.platform_extra or {}).get("np_communication_id")

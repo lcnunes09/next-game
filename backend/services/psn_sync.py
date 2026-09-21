@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 import platforms
 from models import Game, GamePlatformRef, User, UserGame, UserGameSource
-from services import library_rollup
+from services import completion_capture, library_rollup
 from services.psn import PSNTitle
 
 logger = logging.getLogger(__name__)
@@ -111,8 +111,9 @@ def upsert_title(db: Session, user: User, title: PSNTitle) -> UserGame:
     # back to the generic PLAYSTATION bucket when trophy data had nothing
     # console-specific — better than silently dropping the ownership record.
     consoles = title.consoles or frozenset({platforms.PLAYSTATION})
+    sources = []
     for console in consoles:
-        library_rollup.upsert_source(
+        source = library_rollup.upsert_source(
             db,
             user_game,
             console,
@@ -137,6 +138,7 @@ def upsert_title(db: Session, user: User, title: PSNTitle) -> UserGame:
                 if title.np_communication_id else None
             ),
         )
+        sources.append(source)
 
     if consoles != {platforms.PLAYSTATION}:
         # A sync from before per-console tracking existed may have left a
@@ -155,6 +157,8 @@ def upsert_title(db: Session, user: User, title: PSNTitle) -> UserGame:
         db.flush()
 
     library_rollup.recompute(db, user_game)
+    for source in sources:
+        completion_capture.capture_completion_date_sync(db, user_game, source)
     return user_game
 
 

@@ -195,6 +195,7 @@ def fetch_trophy_detail(npsso: str, np_communication_id: str, console: str) -> l
             trophy_id = getattr(t, "trophy_id", None)
             if trophy_id is None:
                 continue
+            trophy_type = getattr(t, "trophy_type", None)
             entries.append({
                 "external_key": str(trophy_id),
                 "name": getattr(t, "trophy_name", None),
@@ -202,6 +203,11 @@ def fetch_trophy_detail(npsso: str, np_communication_id: str, console: str) -> l
                 "unlocked": bool(getattr(t, "earned", False)),
                 "unlocked_at": getattr(t, "earned_date_time", None),
                 "trophy_group_id": getattr(t, "trophy_group_id", None),
+                # trophy_type is PSNAWP's own TrophyType enum (bronze/silver/
+                # gold/platinum) — stored as its plain string value so a
+                # Platinum row can be identified later without importing
+                # PSNAWP's enum outside this module.
+                "trophy_type": getattr(trophy_type, "value", None),
             })
         return entries
     except Exception:  # noqa: BLE001 — any of PSNAWP's several failure modes

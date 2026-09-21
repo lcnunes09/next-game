@@ -272,6 +272,16 @@ class UserGame(Base):
     personal_rating = Column(Integer, nullable=True)  # 1-10
     notes = Column(Text, nullable=True)
     last_played = Column(DateTime, nullable=True)
+    # The real date this game first reached 100% achievement/trophy
+    # completion, derived from the platform's own per-achievement unlock
+    # timestamps — never a fabricated "today" date. Set once by
+    # services/completion_capture.py and never overwritten afterward, so it
+    # always reflects the true first completion, not the most recent sync.
+    # Null both for a game that hasn't reached 100% and for one that has but
+    # whose real date couldn't be derived (e.g. a PSN fetch blocked by rate
+    # limits) — the two are distinguished by achievement_score, not by this
+    # field alone.
+    completed_at = Column(DateTime, nullable=True)
 
     user = relationship("User", back_populates="user_games")
     game = relationship("Game", back_populates="user_games")
@@ -883,6 +893,10 @@ class UserGameAchievement(Base):
     # the one platform whose API actually tells us which content an
     # achievement belongs to (Steam/Xbox schemas carry no such link at all).
     trophy_group_id = Column(String(20), nullable=True)
+    # PSN only — bronze | silver | gold | platinum. Lets completion capture
+    # (services/completion_capture.py) read the Platinum trophy's own earned
+    # date directly instead of approximating with the latest of everything.
+    trophy_type = Column(String(20), nullable=True)
     fetched_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     user_game_source = relationship("UserGameSource", back_populates="achievements")
