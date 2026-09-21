@@ -176,19 +176,19 @@ class TestComputeAutoStatus:
 # ── upsert_user_game ──────────────────────────────────────────────────────────
 
 class TestUpsertUserGame:
-    def test_creates_new_user_game(self, db):
+    async def test_creates_new_user_game(self, db):
         from models import UserGame
         user = make_user(db)
         game = make_game(db, steam_appid=570)
         steam_game = {"appid": 570, "playtime_forever": 0, "playtime_2weeks": 0}
         achievements = {"total": 0, "unlocked": 0, "score": 0.0}
 
-        ug = upsert_user_game(db, user, game, steam_game, achievements)
+        ug = await upsert_user_game(db, user, game, steam_game, achievements)
         assert ug.user_id == user.id
         assert ug.game_id == game.id
         assert db.query(UserGame).filter(UserGame.user_id == user.id).count() == 1
 
-    def test_does_not_commit_the_transaction(self, db):
+    async def test_does_not_commit_the_transaction(self, db):
         """Same reasoning as upsert_game's own version of this test — the
         sync loop that calls this now owns committing, in batches."""
         user = make_user(db)
@@ -197,7 +197,7 @@ class TestUpsertUserGame:
         achievements = {"total": 0, "unlocked": 0, "score": 0.0}
 
         with patch.object(db, "commit") as mock_commit:
-            ug = upsert_user_game(db, user, game, steam_game, achievements)
+            ug = await upsert_user_game(db, user, game, steam_game, achievements)
         mock_commit.assert_not_called()
         assert ug.id is not None
 
@@ -222,36 +222,36 @@ class TestUpsertUserGame:
         ],
         ids=["no_playtime_no_signal", "rtime_only", "zero_playtime_achievements"],
     )
-    def test_status_matches_compute_auto_status(
+    async def test_status_matches_compute_auto_status(
         self, db, steam_game: dict, achievements: dict, expected_status: str
     ):
         """Wiring: GetOwnedGames row + achievement payload → same outcome as compute_auto_status."""
         user = make_user(db)
         game = make_game(db, steam_appid=steam_game["appid"])
-        ug = upsert_user_game(db, user, game, steam_game, achievements)
+        ug = await upsert_user_game(db, user, game, steam_game, achievements)
         assert ug.status == expected_status
 
-    def test_locked_status_not_overwritten(self, db):
+    async def test_locked_status_not_overwritten(self, db):
         user = make_user(db)
         game = make_game(db, steam_appid=570)
         existing_ug = make_user_game(db, user, game, status="abandoned", status_locked=True)
 
         steam_game = {"appid": 570, "playtime_forever": 0}
         achievements = {"total": 0, "unlocked": 0, "score": 0.0}
-        ug = upsert_user_game(db, user, game, steam_game, achievements)
+        ug = await upsert_user_game(db, user, game, steam_game, achievements)
         assert ug.status == "abandoned"
 
-    def test_sets_last_played_from_rtime(self, db):
+    async def test_sets_last_played_from_rtime(self, db):
         from datetime import datetime
         user = make_user(db)
         game = make_game(db, steam_appid=570)
         steam_game = {"appid": 570, "playtime_forever": 60, "rtime_last_played": 1700000000}
         achievements = {"total": 0, "unlocked": 0, "score": 0.0}
 
-        ug = upsert_user_game(db, user, game, steam_game, achievements)
+        ug = await upsert_user_game(db, user, game, steam_game, achievements)
         assert ug.last_played is not None
 
-    def test_preserves_achievements_when_none(self, db):
+    async def test_preserves_achievements_when_none(self, db):
         """API failure / ambiguous Steam response must not zero out existing stats.
 
         Achievements live on the platform source now, so this seeds them the way
@@ -260,14 +260,14 @@ class TestUpsertUserGame:
         user = make_user(db)
         game = make_game(db, steam_appid=570)
 
-        upsert_user_game(
+        await upsert_user_game(
             db, user, game,
             {"appid": 570, "playtime_forever": 60},
             {"total": 40, "unlocked": 10, "score": 25.0},
         )
 
         steam_game = {"appid": 570, "playtime_forever": 90}
-        ug = upsert_user_game(db, user, game, steam_game, None)
+        ug = await upsert_user_game(db, user, game, steam_game, None)
         db.refresh(ug)
         assert ug.achievement_count == 40
         assert ug.achievement_unlocked == 10

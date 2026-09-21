@@ -167,7 +167,7 @@ def sync_library_task(self, steam_id: str = None):
                     ach_fetched += 1
                 else:
                     ach_skipped += 1
-                upsert_user_game(db, user, game, sg, ach)
+                run_async(upsert_user_game(db, user, game, sg, ach, steam_id=target_steam_id))
 
                 # Commit every 50 games instead of once per game (upsert_game/
                 # upsert_user_game only flush now) — bounds how long any one

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 import platforms
 from models import Game, GamePlatformRef, User, UserGame
-from services import achievement_detail, library_rollup
+from services import achievement_detail, completion_capture, library_rollup
 from services.xbox import XboxTitle
 
 logger = logging.getLogger(__name__)
@@ -109,6 +109,7 @@ def upsert_title(db: Session, user: User, title: XboxTitle) -> UserGame:
     if title.achievement_entries:
         achievement_detail.upsert_achievements(db, source, title.achievement_entries)
     library_rollup.recompute(db, user_game)
+    completion_capture.capture_completion_date_sync(db, user_game, source)
     return user_game
 
 

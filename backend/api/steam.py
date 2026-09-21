@@ -20,7 +20,7 @@ from typing import Optional
 
 from models import User, Game, GamePlatformRef, UserGame
 import platforms
-from services import sync_state
+from services import completion_capture, sync_state
 from services.library_rollup import compute_auto_status, recompute, upsert_source
 from config import get_settings
 
@@ -370,12 +370,14 @@ def upsert_game(db: Session, steam_game: dict) -> Game:
     return game
 
 
-def upsert_user_game(
+async def upsert_user_game(
     db: Session,
     user: User,
     game: Game,
     steam_game: dict,
     achievements: dict | None,
+    *,
+    steam_id: Optional[str] = None,
 ) -> UserGame:
     ug = (
         db.query(UserGame)
@@ -397,7 +399,7 @@ def upsert_user_game(
     else:
         last_played = None
 
-    upsert_source(
+    source = upsert_source(
         db,
         ug,
         platforms.STEAM,
@@ -413,5 +415,6 @@ def upsert_user_game(
     # See upsert_game's matching comment: the caller commits periodically
     # across the whole sync batch instead of once per game.
     recompute(db, ug)
+    await completion_capture.capture_completion_date_async(db, ug, source, steam_id=steam_id)
     return ug
 
