@@ -15,6 +15,10 @@ export default defineConfig({
     environment: "jsdom",
     env: process.env.BASE_URL ? { BASE_URL: process.env.BASE_URL } : {},
     globals: true,
+    // One jsdom worker per core saturates the CPU under coverage, pushing
+    // interaction-heavy tests past the 5s timeout. Measured on 16 cores:
+    // half the workers ran the suite in ~52s vs ~82s, with no timeouts.
+    maxWorkers: "50%",
     // "verbose": lists every individual test by name (one line each) as it
     // finishes, without the default reporter's live-redrawing progress
     // tree (the repeated "[queued]" / "3/16" blocks) — still prints full
