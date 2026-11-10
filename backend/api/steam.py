@@ -2,19 +2,22 @@
 Steam Web API client.
 Pure-Python helpers for fetching Steam data and upserting it into the DB.
 
-Steam API rate limits are not publicly documented but community experience
-puts the practical limit at ~200 requests / 5 minutes per API key.
-We mitigate this by:
-  - Fetching achievements for every owned game (Steam often reports playtime_forever=0
-    while achievements still exist — e.g. offline or sync lag).
-  - Inserting a 150 ms pause every 10 achievement calls.
-  - Retrying 429 a few times; on persistent failure returning None so callers
-    do not overwrite existing achievement stats with zeros.
+Steam documents a quota of 100,000 Web API calls per day per key; per-second
+limits are undocumented. Every api.steampowered.com request here draws a
+token from the shared `steam_web` bucket (services/rate_limiter.py), so the
+library sync, the Celery sync and on-demand achievement detail share one
+budget across processes. Achievements are fetched for every owned game
+(Steam often reports playtime_forever=0 while achievements still exist —
+e.g. offline or sync lag), which makes a sync take roughly one second per
+owned game. A 429 penalizes the shared bucket for Steam's Retry-After, so
+every process backs off; on persistent failure the fetch returns None so
+callers do not overwrite existing achievement stats with zeros.
 """
 import asyncio
 import logging
 import httpx
 from sqlalchemy.orm import Session
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -22,12 +25,58 @@ from models import User, Game, GamePlatformRef, UserGame
 import platforms
 from services import completion_capture, sync_state
 from services.library_rollup import compute_auto_status, recompute, upsert_source
+from services.rate_limiter import Lane, RateLimitTimeout, acquire_async, penalize
 from config import get_settings
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
 
 STEAM_API_BASE = "https://api.steampowered.com"
+STEAM_WEB_BUCKET = "steam_web"
+
+#: Longest a single 429 may stall the shared bucket, whatever Retry-After says.
+MAX_RETRY_AFTER_SECONDS = 60.0
+
+#: How long a call waits for a steam_web token. The background value must
+#: exceed MAX_RETRY_AFTER_SECONDS plus the reserve's refill time, or a single
+#: maximal 429 penalty would turn the rest of a sync into budget timeouts.
+_TOKEN_TIMEOUT = {Lane.BACKGROUND: 90.0, Lane.INTERACTIVE: 15.0}
+
+
+@dataclass
+class SteamCallStats:
+    """Per-sync counters for GetPlayerAchievements calls, for the summary log line."""
+    requests: int = 0
+    rate_limited: int = 0
+    budget_timeouts: int = 0
+
+
+def log_sync_summary(
+    steam_id: str, games: int, fetched: int, skipped: int, stats: SteamCallStats, elapsed: float
+) -> None:
+    """One line per Steam library sync, from either sync path."""
+    logger.info(
+        "Steam sync summary for %s: games=%d achievements_fetched=%d achievements_skipped=%d "
+        "requests=%d rate_limited=%d budget_timeouts=%d elapsed=%.0fs",
+        steam_id, games, fetched, skipped,
+        stats.requests, stats.rate_limited, stats.budget_timeouts, elapsed,
+    )
+
+
+async def _acquire_steam_web(lane: Lane = Lane.BACKGROUND) -> None:
+    await acquire_async(settings.redis_url, STEAM_WEB_BUCKET, lane=lane, timeout=_TOKEN_TIMEOUT[lane])
+
+
+def _retry_after_seconds(resp: httpx.Response, attempt: int) -> float:
+    """Steam's Retry-After in seconds when usable, else 0.6·2^attempt; capped."""
+    raw = resp.headers.get("Retry-After")
+    try:
+        seconds = float(raw) if raw is not None else -1.0
+    except ValueError:
+        seconds = -1.0
+    if seconds < 0:
+        seconds = 0.6 * (2**attempt)
+    return min(seconds, MAX_RETRY_AFTER_SECONDS)
 
 
 def _achievement_is_unlocked(ach: dict) -> bool:
@@ -59,6 +108,7 @@ async def fetch_owned_games(steam_id: str) -> list[dict]:
         "include_played_free_games": 1,
         "format": "json",
     }
+    await _acquire_steam_web()
     async with httpx.AsyncClient(timeout=30) as client:
         resp = await client.get(url, params=params)
         resp.raise_for_status()
@@ -74,6 +124,7 @@ async def fetch_owned_games(steam_id: str) -> list[dict]:
         "format": "json",
     }
     try:
+        await _acquire_steam_web()
         async with httpx.AsyncClient(timeout=30) as client:
             resp = await client.get(recent_url, params=recent_params)
             resp.raise_for_status()
@@ -106,6 +157,7 @@ async def fetch_player_summary(steam_id: str) -> Optional[dict]:
         "steamids": steam_id,
         "format": "json",
     }
+    await _acquire_steam_web()
     async with httpx.AsyncClient(timeout=15) as client:
         resp = await client.get(url, params=params)
         resp.raise_for_status()
@@ -115,7 +167,12 @@ async def fetch_player_summary(steam_id: str) -> Optional[dict]:
 
 
 async def _fetch_player_achievements_raw(
-    steam_id: str, appid: int, client: Optional[httpx.AsyncClient] = None
+    steam_id: str,
+    appid: int,
+    client: Optional[httpx.AsyncClient] = None,
+    *,
+    lane: Lane = Lane.BACKGROUND,
+    stats: Optional[SteamCallStats] = None,
 ) -> list[dict] | None:
     """
     The raw GetPlayerAchievements achievements[] list (apiname/achieved/
@@ -126,13 +183,17 @@ async def _fetch_player_achievements_raw(
     retry/429 handling lives in exactly one place.
 
     Returns None when the response is unusable (HTTP error, exhausted 429
-    retries, transport error, success=false, or missing achievements list).
+    retries, no steam_web token in time, transport error, success=false, or
+    missing achievements list).
 
     `client`: an already-open AsyncClient to reuse (keep-alive connection
     pooling) — the library sync calls this once per owned game and opens
     its own client for the whole run rather than paying a fresh TCP/TLS
     handshake ~300 times. Omit it for a one-off call; a client is opened
     and closed for just that call, same as before.
+
+    `lane`: BACKGROUND for the sync, INTERACTIVE when a user is waiting.
+    Every HTTP attempt, retries included, costs one steam_web token.
     """
     url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
     params = {
@@ -145,9 +206,23 @@ async def _fetch_player_achievements_raw(
     async def _do_fetch(c: httpx.AsyncClient) -> dict | None:
         for attempt in range(4):
             try:
+                await _acquire_steam_web(lane)
+            except RateLimitTimeout:
+                if stats is not None:
+                    stats.budget_timeouts += 1
+                logger.warning("GetPlayerAchievements: no steam_web token in time (appid=%s)", appid)
+                return None
+            try:
                 resp = await c.get(url, params=params)
+                if stats is not None:
+                    stats.requests += 1
                 if resp.status_code == 429:
-                    await asyncio.sleep(0.6 * (2**attempt))
+                    if stats is not None:
+                        stats.rate_limited += 1
+                    # The next attempt's acquire does the waiting, in every process.
+                    await asyncio.to_thread(
+                        penalize, settings.redis_url, STEAM_WEB_BUCKET, _retry_after_seconds(resp, attempt)
+                    )
                     continue
                 if resp.status_code != 200:
                     return None
@@ -187,7 +262,10 @@ async def _fetch_player_achievements_raw(
 
 
 async def fetch_achievements(
-    steam_id: str, appid: int, client: Optional[httpx.AsyncClient] = None
+    steam_id: str,
+    appid: int,
+    client: Optional[httpx.AsyncClient] = None,
+    stats: Optional[SteamCallStats] = None,
 ) -> dict | None:
     """
     Returns {total, unlocked, score} when Steam returns success + an achievements list.
@@ -197,9 +275,9 @@ async def fetch_achievements(
 
     `client`: see _fetch_player_achievements_raw — pass one already-open
     AsyncClient when calling this in a loop (a library sync), omit it for a
-    one-off call.
+    one-off call. `stats`: one SteamCallStats shared across a sync's calls.
     """
-    achievements = await _fetch_player_achievements_raw(steam_id, appid, client=client)
+    achievements = await _fetch_player_achievements_raw(steam_id, appid, client=client, stats=stats)
     if achievements is None:
         return None
     total = len(achievements)
@@ -216,17 +294,13 @@ async def fetch_achievement_schema(appid: int) -> dict[str, dict] | None:
     ...}}, or None on any failure — callers should proceed without detail
     rather than treat this as fatal, same discipline as fetch_achievements.
 
-    Goes through the dedicated "steam_achievements" rate bucket, not the ad
-    hoc retry loop the per-user endpoint above uses — this is a genuinely
-    separate call fired lazily (see services/achievement_detail.py), not
-    part of the regular library sync's own pacing.
+    Fired lazily when a user opens a game (see services/achievement_detail.py),
+    so it draws from steam_web on the interactive lane.
     """
-    from services.rate_limiter import acquire_async, Lane, RateLimitTimeout
-
     url = f"{STEAM_API_BASE}/ISteamUserStats/GetSchemaForGame/v2/"
     params = {"key": settings.steam_api_key, "appid": appid, "format": "json"}
     try:
-        await acquire_async(settings.redis_url, "steam_achievements", lane=Lane.INTERACTIVE, timeout=15)
+        await _acquire_steam_web(Lane.INTERACTIVE)
     except RateLimitTimeout:
         return None
 
@@ -273,7 +347,7 @@ async def fetch_achievement_detail(steam_id: str, appid: int) -> list[dict] | No
     None name/description rather than dropping it, since "unlocked or not"
     is still real, useful signal even without the label.
     """
-    achievements = await _fetch_player_achievements_raw(steam_id, appid)
+    achievements = await _fetch_player_achievements_raw(steam_id, appid, lane=Lane.INTERACTIVE)
     if achievements is None:
         return None
     schema = await fetch_achievement_schema(appid) or {}

@@ -244,3 +244,28 @@ class TestReset:
         rl.reset("redis://fake", TEST_BUCKET)
 
         assert rl.try_acquire("redis://fake", TEST_BUCKET, lane=rl.Lane.INTERACTIVE) == 0.0
+
+
+class TestBucketTable:
+    """One bucket per external host; see specs/enrichment-rate-limiting.md."""
+
+    def test_steam_web_cannot_exceed_the_daily_web_api_quota(self):
+        b = rl.BUCKETS["steam_web"]
+        assert (b.rate, b.capacity, b.reserve) == (1.0, 5, 2)
+        assert b.rate * 86_400 <= 100_000
+
+    def test_steam_web_is_the_only_api_steampowered_com_bucket(self):
+        assert "steam_achievements" not in rl.BUCKETS
+
+    def test_steam_store_stays_under_200_requests_per_5_minutes(self):
+        assert rl.BUCKETS["steam_store"].rate * 300 <= 200
+
+    def test_a_steam_web_429_penalty_drains_every_process(self, fake_server, monkeypatch, clock):
+        a = fakeredis.FakeStrictRedis(server=fake_server)
+        b = fakeredis.FakeStrictRedis(server=fake_server)
+        clients = iter([a, b])
+        monkeypatch.setattr(rl, "safe_redis_from_url", lambda url: next(clients))
+
+        rl.penalize("redis://fake", "steam_web", 7.0)
+
+        assert rl.try_acquire("redis://fake", "steam_web", lane=rl.Lane.INTERACTIVE) > 0.0

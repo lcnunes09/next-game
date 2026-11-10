@@ -1225,6 +1225,70 @@ class TestSyncLibraryBackground:
 
         mock_invalidate.assert_called_once()
 
+    async def test_bg_sync_paces_steam_through_the_shared_budget_not_a_local_pause(self, db):
+        """Pacing is the steam_web bucket's job (api/steam.py); the loop
+        itself must not sleep between games."""
+        from unittest.mock import AsyncMock, patch
+        from api.library import _sync_library_bg
+
+        profile = {"personaname": "Gamer", "avatarfull": "", "profileurl": ""}
+        games_raw = [{"appid": 1000 + i, "name": f"Game {i}", "playtime_forever": 0} for i in range(25)]
+
+        with (
+            patch("api.steam.fetch_player_summary", new=AsyncMock(return_value=profile)),
+            patch("api.steam.fetch_owned_games", new=AsyncMock(return_value=games_raw)),
+            patch("api.steam.fetch_achievements", new=AsyncMock(return_value=None)) as fetch,
+            patch("api.library._enrich_batch", new=AsyncMock()),
+            patch("api.stats._invalidate"),
+            patch("asyncio.sleep", new=AsyncMock()) as local_sleep,
+        ):
+            await _sync_library_bg(STEAM_ID)
+
+        assert fetch.await_count == 25
+        local_sleep.assert_not_awaited()
+
+    async def test_bg_sync_shares_one_call_stats_and_logs_a_summary(self, db, caplog):
+        import logging
+        from unittest.mock import AsyncMock, patch
+        from api.library import _sync_library_bg
+        from api.steam import SteamCallStats
+
+        profile = {"personaname": "Gamer", "avatarfull": "", "profileurl": ""}
+        games_raw = [
+            {"appid": 570, "name": "Dota 2", "playtime_forever": 120},
+            {"appid": 730, "name": "CS2", "playtime_forever": 0},
+            {"appid": 440, "name": "TF2", "playtime_forever": 0},
+        ]
+
+        async def fake_fetch(steam_id, appid, client=None, stats=None):
+            stats.requests += 1
+            if appid == 440:
+                stats.rate_limited += 1
+                return None
+            return {"total": 5, "unlocked": 3, "score": 60.0}
+
+        with (
+            caplog.at_level(logging.INFO, logger="api.steam"),
+            patch("api.steam.fetch_player_summary", new=AsyncMock(return_value=profile)),
+            patch("api.steam.fetch_owned_games", new=AsyncMock(return_value=games_raw)),
+            patch("api.steam.fetch_achievements", new=AsyncMock(side_effect=fake_fetch)) as fetch,
+            patch("api.library._enrich_batch", new=AsyncMock()),
+            patch("api.stats._invalidate"),
+        ):
+            await _sync_library_bg(STEAM_ID)
+
+        shared = {id(c.kwargs["stats"]) for c in fetch.await_args_list}
+        assert len(shared) == 1
+        assert isinstance(fetch.await_args_list[0].kwargs["stats"], SteamCallStats)
+        summary = [r.getMessage() for r in caplog.records if "Steam sync summary" in r.getMessage()]
+        assert len(summary) == 1
+        assert "games=3" in summary[0]
+        assert "achievements_fetched=2" in summary[0]
+        assert "achievements_skipped=1" in summary[0]
+        assert "requests=3" in summary[0]
+        assert "rate_limited=1" in summary[0]
+        assert "budget_timeouts=0" in summary[0]
+
     async def test_bg_sync_commits_in_batches_not_once_per_game(self, db):
         """Regression guard: upsert_game/upsert_user_game used to each
         commit per call — ~2 round-trip commits per owned game. A 60-game

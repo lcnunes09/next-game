@@ -78,10 +78,11 @@ def sync_library_task(self, steam_id: str = None):
     import platforms
     from api.steam import (
         fetch_owned_games, fetch_player_summary, fetch_achievements,
-        upsert_user, upsert_game, upsert_user_game,
+        upsert_user, upsert_game, upsert_user_game, SteamCallStats, log_sync_summary,
     )
     from datetime import datetime, timezone
 
+    started = time.monotonic()
     target_steam_id = steam_id or resolve_scheduled_steam_id()
     if not target_steam_id:
         logger.error(
@@ -150,19 +151,21 @@ def sync_library_task(self, steam_id: str = None):
 
         ach_fetched = 0
         ach_skipped = 0
+        call_stats = SteamCallStats()
         # One client for every achievement call in this sync, same reasoning
         # as the interactive sync path (api/library.py) — a fresh client per
         # game paid a TCP/TLS handshake ~300 times. AsyncClient() itself is
         # a plain constructor (no coroutine needed); only aclose() is async,
         # so it's opened/closed manually here instead of `async with`, which
-        # would need this whole loop to be one coroutine.
+        # would need this whole loop to be one coroutine. Pacing is the
+        # steam_web bucket's job, inside fetch_achievements.
         steam_client = httpx.AsyncClient(timeout=15)
         try:
             for i, sg in enumerate(games_for_achievements):
                 game = upsert_game(db, sg)
-                if i > 0 and i % 10 == 0:
-                    time.sleep(0.15)
-                ach = run_async(fetch_achievements(target_steam_id, sg["appid"], client=steam_client))
+                ach = run_async(fetch_achievements(
+                    target_steam_id, sg["appid"], client=steam_client, stats=call_stats,
+                ))
                 if ach is not None:
                     ach_fetched += 1
                 else:
@@ -181,13 +184,9 @@ def sync_library_task(self, steam_id: str = None):
         account.last_sync_at = datetime.now(timezone.utc)
         account.sync_last_error = None
         db.commit()
-        logger.info(
-            "Celery sync complete for %s — %d games; achievement API: %d ok, %d skipped (fetches: %d)",
-            target_steam_id,
-            len(games_raw),
-            ach_fetched,
-            ach_skipped,
-            len(games_for_achievements),
+        log_sync_summary(
+            target_steam_id, len(games_raw), ach_fetched, ach_skipped, call_stats,
+            time.monotonic() - started,
         )
         result = {"synced": len(games_raw), "steam_id": target_steam_id}
         enrich_reviews_task.delay()

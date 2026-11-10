@@ -9,6 +9,7 @@ Tests cover:
 - fetch_owned_games:    HTTP client mocked via respx
 - fetch_player_summary: HTTP client mocked via respx
 - fetch_achievements:   HTTP client mocked via respx (success, rate-limit 429, network error)
+- steam_web rate budget: bucket/lane per call, shared 429 back-off, call stats
 """
 import pytest
 import respx
@@ -16,6 +17,7 @@ import httpx
 from unittest.mock import patch, AsyncMock
 
 from services import sync_state
+from services.rate_limiter import Lane, RateLimitTimeout
 from tests.conftest import make_user, make_game, make_user_game
 from api.steam import (
     upsert_user,
@@ -27,6 +29,7 @@ from api.steam import (
     fetch_achievements,
     fetch_achievement_schema,
     fetch_achievement_detail,
+    SteamCallStats,
     STEAM_API_BASE,
 )
 
@@ -470,6 +473,138 @@ class TestFetchAchievements:
         }))
         result = await fetch_achievements(STEAM_ID, 570)
         assert result["total"] == 0
+
+
+# ── steam_web rate budget ────────────────────────────────────────────────────
+
+ACH_URL = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
+SCHEMA_URL = f"{STEAM_API_BASE}/ISteamUserStats/GetSchemaForGame/v2/"
+ACH_OK = httpx.Response(200, json={
+    "playerstats": {"success": True, "achievements": [{"achieved": 1, "apiname": "A"}]}
+})
+
+
+def _buckets(acquire_mock: AsyncMock) -> list[tuple[str, Lane]]:
+    return [(c.args[1], c.kwargs["lane"]) for c in acquire_mock.await_args_list]
+
+
+class TestSteamWebRateBudget:
+    """Every api.steampowered.com call draws from the shared steam_web bucket
+    (services/rate_limiter.py); see specs/enrichment-rate-limiting.md Phase 6."""
+
+    @respx.mock
+    async def test_sync_achievement_fetch_acquires_steam_web_on_the_background_lane(self):
+        respx.get(ACH_URL).mock(return_value=ACH_OK)
+        with patch("api.steam.acquire_async", new=AsyncMock()) as acquire:
+            await fetch_achievements(STEAM_ID, 570)
+        assert _buckets(acquire) == [("steam_web", Lane.BACKGROUND)]
+
+    @respx.mock
+    async def test_achievement_detail_acquires_steam_web_on_the_interactive_lane(self):
+        respx.get(ACH_URL).mock(return_value=httpx.Response(200, json={
+            "playerstats": {"success": True, "achievements": [{"apiname": "A", "achieved": 1}]}
+        }))
+        respx.get(SCHEMA_URL).mock(return_value=httpx.Response(200, json={
+            "game": {"availableGameStats": {"achievements": [{"name": "A", "displayName": "Alpha"}]}}
+        }))
+        with patch("api.steam.acquire_async", new=AsyncMock()) as acquire:
+            await fetch_achievement_detail(STEAM_ID, 570)
+        assert _buckets(acquire) == [("steam_web", Lane.INTERACTIVE), ("steam_web", Lane.INTERACTIVE)]
+
+    @respx.mock
+    async def test_owned_games_and_profile_acquire_steam_web(self):
+        respx.get(f"{STEAM_API_BASE}/IPlayerService/GetOwnedGames/v0001/").mock(
+            return_value=httpx.Response(200, json={"response": {"games": []}}))
+        respx.get(f"{STEAM_API_BASE}/IPlayerService/GetRecentlyPlayedGames/v0001/").mock(
+            return_value=httpx.Response(200, json={"response": {"games": []}}))
+        respx.get(f"{STEAM_API_BASE}/ISteamUser/GetPlayerSummaries/v0002/").mock(
+            return_value=httpx.Response(200, json={"response": {"players": []}}))
+        with patch("api.steam.acquire_async", new=AsyncMock()) as acquire:
+            await fetch_owned_games(STEAM_ID)
+            await fetch_player_summary(STEAM_ID)
+        assert [b for b, _ in _buckets(acquire)] == ["steam_web"] * 3
+
+    @respx.mock
+    async def test_each_http_attempt_costs_a_token_including_retries(self):
+        respx.get(ACH_URL).mock(side_effect=[httpx.Response(429), ACH_OK])
+        with (
+            patch("api.steam.acquire_async", new=AsyncMock()) as acquire,
+            patch("api.steam.penalize"),
+        ):
+            result = await fetch_achievements(STEAM_ID, 570)
+        assert result is not None
+        assert acquire.await_count == 2
+
+    @respx.mock
+    async def test_a_429_penalizes_the_shared_bucket_for_its_retry_after(self):
+        respx.get(ACH_URL).mock(side_effect=[
+            httpx.Response(429, headers={"Retry-After": "7"}), ACH_OK,
+        ])
+        with (
+            patch("api.steam.acquire_async", new=AsyncMock()),
+            patch("api.steam.penalize") as penalize,
+            patch("api.steam.asyncio.sleep", new=AsyncMock()) as local_sleep,
+        ):
+            await fetch_achievements(STEAM_ID, 570)
+        penalize.assert_called_once()
+        assert penalize.call_args.args[1:] == ("steam_web", 7.0)
+        local_sleep.assert_not_awaited()
+
+    @respx.mock
+    async def test_a_429_without_retry_after_backs_off_exponentially(self):
+        respx.get(ACH_URL).mock(side_effect=[httpx.Response(429), httpx.Response(429), ACH_OK])
+        with (
+            patch("api.steam.acquire_async", new=AsyncMock()),
+            patch("api.steam.penalize") as penalize,
+        ):
+            await fetch_achievements(STEAM_ID, 570)
+        assert [c.args[2] for c in penalize.call_args_list] == [0.6, 1.2]
+
+    @respx.mock
+    async def test_an_http_date_retry_after_falls_back_to_exponential(self):
+        respx.get(ACH_URL).mock(side_effect=[
+            httpx.Response(429, headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}), ACH_OK,
+        ])
+        with (
+            patch("api.steam.acquire_async", new=AsyncMock()),
+            patch("api.steam.penalize") as penalize,
+        ):
+            await fetch_achievements(STEAM_ID, 570)
+        assert penalize.call_args.args[2] == 0.6
+
+    @respx.mock
+    async def test_retry_after_is_capped(self):
+        respx.get(ACH_URL).mock(side_effect=[
+            httpx.Response(429, headers={"Retry-After": "3600"}), ACH_OK,
+        ])
+        with (
+            patch("api.steam.acquire_async", new=AsyncMock()),
+            patch("api.steam.penalize") as penalize,
+        ):
+            await fetch_achievements(STEAM_ID, 570)
+        assert penalize.call_args.args[2] == 60.0
+
+    @respx.mock
+    async def test_an_exhausted_budget_returns_none_without_calling_steam(self):
+        route = respx.get(ACH_URL).mock(return_value=ACH_OK)
+        stats = SteamCallStats()
+        with patch("api.steam.acquire_async", new=AsyncMock(side_effect=RateLimitTimeout("empty"))):
+            result = await fetch_achievements(STEAM_ID, 570, stats=stats)
+        assert result is None
+        assert not route.called
+        assert stats.budget_timeouts == 1
+
+    @respx.mock
+    async def test_stats_count_requests_and_429s(self):
+        respx.get(ACH_URL).mock(side_effect=[httpx.Response(429), ACH_OK, ACH_OK])
+        stats = SteamCallStats()
+        with (
+            patch("api.steam.acquire_async", new=AsyncMock()),
+            patch("api.steam.penalize"),
+        ):
+            await fetch_achievements(STEAM_ID, 570, stats=stats)
+            await fetch_achievements(STEAM_ID, 730, stats=stats)
+        assert (stats.requests, stats.rate_limited, stats.budget_timeouts) == (3, 1, 0)
 
 
 # ── fetch_achievement_schema ────────────────────────────────────────────────
