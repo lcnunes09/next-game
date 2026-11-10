@@ -14,4 +14,4 @@ fakeredis[lua]>=2.38.0
 # Silences starlette.testclient's deprecation warning ("install httpx2
 # instead") — TestClient itself still works fine on plain httpx, this
 # just satisfies the newer import path it now prefers.
-httpx2>=2.12.0
+httpx2>=2.13.0
