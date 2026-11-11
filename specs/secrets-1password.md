@@ -196,17 +196,30 @@ approve the prompt. `op run` masks secret values in the child's stdout/stderr.
 
 ## 5. Open questions
 
-- [ ] 1. Vault is `NextGame`; all seven variables are stored there. Still
-      needed: the item title(s) and field names that complete each
-      `op://NextGame/<item>/<field>` reference (copy one with 1Password's
-      "Copy Secret Reference" — a reference is not a secret).
+- [x] 1. References are `op://NextGame/env/<VARIABLE_NAME>` for all seven.
 - [x] 2. Compose missing-secret behaviour: `${VAR:-}`. Failing at startup
       when not run through `op` is expected.
 - [x] 3. Xbox credentials are in the vault; all seven references go in
       `.env.tpl`.
 - [x] 4. `op whoami` works from a WSL shell.
-- [ ] 5. Agent-access check (§3.3) — see the test below. Must pass before
-      Phase 2 merges.
+- [x] 5. Agent-access check (§3.3) — passed: a fresh shell with an empty
+      environment is not signed in.
+- [ ] 6. Agents and the pre-push gate. E2E needs `AUTH_SECRET`, so a push from
+      an agent's shell (never signed in) fails the gate. Options: pushes are
+      always made from your signed-in terminal; or E2E runs against a
+      separate dev instance started with throwaway test-only secrets. Proposed:
+      the first now, the second as a follow-up spec if it gets in the way.
+
+### Running app: the remaining exposure
+
+The vault is safe at rest, but once the app is running, its secrets sit in
+process and container environments readable by any process running as you:
+`docker compose exec backend printenv`, `docker exec … env`, and
+`/proc/<pid>/environ` of a dev server. Phase 1 adds deny rules for these
+(`Bash(docker exec*)`, `Bash(docker compose exec*)`, `Read(/proc/**)`,
+`Bash(*/proc/*/environ*)`); like the `op` rules, they are a guardrail. A hard
+boundary for a running app needs the agent to run as another OS user or inside
+Claude Code's sandbox, which is out of scope here.
 
 ### Agent-access check
 
@@ -240,3 +253,4 @@ child process.
 |---|---|---|
 | 2026-11-10 | Initial draft (follows PR #266, the git/Docker/CI half of secret hardening) | Claude |
 | 2026-11-10 | Resolved open questions 2–4; added agent-access check as a merge gate | Claude |
+| 2026-11-10 | References confirmed; agent-access check passed; added running-app exposure and the agent/pre-push question | Claude |
