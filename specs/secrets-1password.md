@@ -148,6 +148,9 @@ approve the prompt. `op run` masks secret values in the child's stdout/stderr.
 - `AGENTS.md` — a "Secrets" bullet in "What not to do": agents never run `op`
   directly and never approve-by-proxy; starting the app goes through the npm
   wrappers.
+- `AGENTS.md` — "Before opening a PR" / pre-push sections: agents do not run
+  `git push`; they give the owner the exact command to copy and run from a
+  signed-in terminal (the pre-push E2E step needs `op`).
 
 **Test plan**:
 - Manual: in a Claude Code session, `op whoami`, `/usr/bin/op vault list`,
@@ -204,11 +207,10 @@ approve the prompt. `op run` masks secret values in the child's stdout/stderr.
 - [x] 4. `op whoami` works from a WSL shell.
 - [x] 5. Agent-access check (§3.3) — passed: a fresh shell with an empty
       environment is not signed in.
-- [ ] 6. Agents and the pre-push gate. E2E needs `AUTH_SECRET`, so a push from
-      an agent's shell (never signed in) fails the gate. Options: pushes are
-      always made from your signed-in terminal; or E2E runs against a
-      separate dev instance started with throwaway test-only secrets. Proposed:
-      the first now, the second as a follow-up spec if it gets in the way.
+- [x] 6. Agents and the pre-push gate. E2E needs `AUTH_SECRET`, so a push from
+      an agent's shell (never signed in) fails the gate. Decision: agents
+      never run `git push`; they print the exact push command and the owner
+      runs it from a signed-in terminal. Phase 1 adds this rule to AGENTS.md.
 
 ### Running app: the remaining exposure
 
@@ -254,3 +256,4 @@ child process.
 | 2026-11-10 | Initial draft (follows PR #266, the git/Docker/CI half of secret hardening) | Claude |
 | 2026-11-10 | Resolved open questions 2–4; added agent-access check as a merge gate | Claude |
 | 2026-11-10 | References confirmed; agent-access check passed; added running-app exposure and the agent/pre-push question | Claude |
+| 2026-11-10 | Closed question 6: agents hand over the push command instead of pushing | Claude |
