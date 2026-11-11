@@ -1,9 +1,12 @@
 # ─────────────────────────────────────────────────────────────
 # SECRETS — never commit these
 # ─────────────────────────────────────────────────────────────
-.env
-.env.local
-.env.*.local
+# Every .env variant in any directory (.env.production, .env.backup, …);
+# only the template is tracked.
+**/.env
+**/.env.*
+**/*.env
+!.env.example
 
 # ─────────────────────────────────────────────────────────────
 # Frontend — Next.js
