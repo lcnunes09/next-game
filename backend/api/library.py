@@ -1,5 +1,5 @@
-import asyncio
 import logging
+import time
 import httpx
 from datetime import datetime, timedelta, timezone
 
@@ -564,9 +564,10 @@ async def _sync_library_bg(steam_id: str) -> None:
     from database import SessionLocal
     from api.steam import (
         fetch_owned_games, fetch_player_summary, fetch_achievements,
-        upsert_user, upsert_game, upsert_user_game,
+        upsert_user, upsert_game, upsert_user_game, SteamCallStats, log_sync_summary,
     )
 
+    started = time.monotonic()
     db = SessionLocal()
     try:
         profile = await fetch_player_summary(steam_id)
@@ -624,15 +625,15 @@ async def _sync_library_bg(steam_id: str) -> None:
         ach_call_count = 0
         ach_fetched = 0
         ach_skipped = 0
+        call_stats = SteamCallStats()
         # One client for every achievement call in this sync — a fresh
         # AsyncClient per game paid a TCP/TLS handshake ~300 times; a shared
-        # client keeps the connection alive across the whole run.
+        # client keeps the connection alive across the whole run. Pacing is
+        # the steam_web bucket's job, inside fetch_achievements.
         async with httpx.AsyncClient(timeout=15) as steam_client:
             for sg in games_for_achievements:
                 game = upsert_game(db, sg)
-                if ach_call_count > 0 and ach_call_count % 10 == 0:
-                    await asyncio.sleep(0.15)
-                ach = await fetch_achievements(steam_id, sg["appid"], client=steam_client)
+                ach = await fetch_achievements(steam_id, sg["appid"], client=steam_client, stats=call_stats)
                 ach_call_count += 1
                 if ach is not None:
                     ach_fetched += 1
@@ -651,13 +652,8 @@ async def _sync_library_bg(steam_id: str) -> None:
         account.last_sync_at = datetime.now(timezone.utc)
         account.sync_last_error = None
         db.commit()
-        logger.info(
-            "Sync complete for %s — %d games; achievement API: %d ok, %d skipped (fetches: %d)",
-            steam_id,
-            len(games_raw),
-            ach_fetched,
-            ach_skipped,
-            len(games_for_achievements),
+        log_sync_summary(
+            steam_id, len(games_raw), ach_fetched, ach_skipped, call_stats, time.monotonic() - started
         )
 
         # Bust the stats cache so the next page load reflects fresh data

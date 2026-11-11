@@ -1,8 +1,8 @@
 # Spec: Shared rate-limited enrichment
 
-> **Status**: `approved`
+> **Status**: `evolving`
 > **Area**: `full-stack`
-> **Last updated**: 2026-08-25
+> **Last updated**: 2026-11-10
 
 ---
 
@@ -115,8 +115,9 @@ actually enforced across processes instead of per-process):
 |---|---|---|---|---|---|
 | `igdb` | `api.igdb.com` | 3.5 | 4 | 1 | Documented 4 req/s; `rate < capacity` so no 1s window exceeds it |
 | `hltb` | `howlongtobeat.com` | 0.5 | 2 | 1 | Matches today's `time.sleep(2)` in the hourly task |
-| `steam_store` | `store.steampowered.com` | 0.7 | 2 | 1 | Roughly today's combined reviews+storesearch rate, now enforced as one shared budget instead of two independent ones |
+| `steam_store` | `store.steampowered.com` | 0.6 | 2 | 1 | Commonly cited community limit is ~200 req / 5 min; 0.6/s = 180 per 5 min. Was 0.7 (210 per 5 min, over that figure) until Phase 6 |
 | `steamspy` | `steamspy.com` | 1.0 | 2 | 1 | Matches today's `_MIN_REQUEST_INTERVAL_SECONDS`, now cross-process |
+| `steam_web` | `api.steampowered.com` | 1.0 | 5 | 2 | Added in Phase 6. Steam's Web API terms cap a key at 100,000 calls/day; 1.0/s run flat out all day is 86,400, so the bucket can never exceed the daily quota. Per-second burst limits are undocumented |
 
 **Async vs. sync**: `igdb_query`, `fetch_hltb_times`, `fetch_reviews`,
 `enrich_game`, `enrich_game_hltb` are `async def`, called from FastAPI request
@@ -281,6 +282,62 @@ reflects the result without a page reload.
 - Does not fire once all four signals are populated.
 - Does not fire when `steam_tags === []`.
 
+### Phase 6 — Steam Web API (`api.steampowered.com`) joins the shared budget
+
+**Problem**: the library sync — the highest-volume external traffic this app
+generates, one `GetPlayerAchievements` call per owned game — never went
+through the limiter. Both sync loops (`api/library.py` `_sync_library_bg`,
+`tasks/sync_tasks.py` `sync_library_task`) call Steam back-to-back, paced
+only by response latency (~3-10 req/s); the "150 ms pause every 10 calls"
+slows a run by ~1-2%. 429s retry with a local 0.6/1.2/2.4/4.8 s backoff that
+ignores `Retry-After` and doesn't slow any other process. Separately,
+`GetSchemaForGame` (same host) uses its own `steam_achievements` bucket,
+which violates this spec's per-host rule.
+
+**Changes**:
+- `backend/services/rate_limiter.py` — add the `steam_web` bucket (table
+  above); remove `steam_achievements` (replaced by `steam_web`, same host);
+  `steam_store` 0.7 → 0.6.
+- `backend/api/steam.py`:
+  - `_fetch_player_achievements_raw` takes `lane: Lane = Lane.BACKGROUND`
+    and acquires `steam_web` before every HTTP attempt, retries included.
+  - On 429: `penalize("steam_web", wait)` so every process backs off, where
+    `wait` is `Retry-After` (seconds, capped at 60) when present, else the
+    existing 0.6·2^attempt. The next attempt's acquire does the waiting — no
+    local `asyncio.sleep`.
+  - `RateLimitTimeout` → return `None` (same as an exhausted 429: callers
+    keep the last known stats).
+  - Optional `stats: SteamCallStats | None` param counting `requests`,
+    `rate_limited` (429s) and `budget_timeouts`, for the sync summary.
+  - `fetch_achievement_detail` passes `Lane.INTERACTIVE` (user opened a game).
+  - `fetch_achievement_schema` acquires `steam_web` (was `steam_achievements`).
+  - `fetch_owned_games` / `fetch_player_summary` acquire `steam_web`
+    (background lane; 3 calls per sync).
+  - Module docstring: drop the "~200 req / 5 min" claim (that figure is the
+    store's, not the Web API's) and the pause description.
+- Both sync loops — delete the `% 10` pause; pass one `SteamCallStats`; log
+  one summary line at the end: games, achievements fetched/skipped, 429s,
+  budget timeouts, elapsed seconds.
+
+**Expected effect**: achievement fetching runs at ≤1 req/s, so a first sync
+takes roughly one second per owned game (1,000 games ≈ 17 min), in the
+background. Opening a game's achievement detail stays near-instant (the
+2-token reserve).
+
+**Test plan** (`tests/unit/api/test_steam.py`):
+- Each Steam Web API helper acquires the `steam_web` bucket; the sync
+  fetch uses the background lane, `fetch_achievement_detail` the
+  interactive lane.
+- A 429 penalizes `steam_web` — with `Retry-After` when present, the
+  exponential fallback otherwise, capped — and does not `asyncio.sleep`.
+- A retry re-acquires a token (every HTTP attempt costs one).
+- `RateLimitTimeout` returns `None` without making the request.
+- `SteamCallStats` counts requests, 429s and budget timeouts.
+- `tests/unit/services/test_rate_limiter.py`: `steam_web` exists with the
+  documented numbers; `steam_achievements` is gone.
+- Sync loops (`tests/unit/test_sync_tasks.py`, library sync tests): no
+  local pause between games; the summary line is logged with the counts.
+
 ---
 
 ## 5. Open questions
@@ -294,6 +351,12 @@ reflects the result without a page reload.
       — expect some modals to show genres/tags but not playtime yet, with
       HLTB catching up on the next hourly batch run. Treated as correct
       degradation, not a bug, but flagged here in case real usage disagrees.
+- [ ] Phase 6 couples sync duration to library size (~1 s per owned game).
+      `sync_state.STALE_SYNC_MAX_AGE` is 90 min, so a library above ~5,000
+      games could outlive its lock and let a second sync start. Not
+      addressed in Phase 6; revisit (lock heartbeat, or fetching
+      achievements only for games whose playtime changed) if a real library
+      gets near it.
 
 ---
 
@@ -302,3 +365,4 @@ reflects the result without a page reload.
 | Date | Change | Author |
 |---|---|---|
 | 2026-08-25 | Initial draft, written up from an approved Plan Mode design; status set directly to `approved` per that prior approval | Luciana Nunes / Claude |
+| 2026-11-10 | Status → `evolving`. Added Phase 6: Steam Web API (`api.steampowered.com`) joins the shared budget as `steam_web` (replacing `steam_achievements`); `steam_store` 0.7 → 0.6; sync-duration open question | Luciana Nunes / Claude |

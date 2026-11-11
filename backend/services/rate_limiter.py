@@ -1,7 +1,7 @@
 """
 A request budget shared across every process that calls an external API.
 
-IGDB, HowLongToBeat, and Steam's own store/SteamSpy endpoints each have a real
+IGDB, HowLongToBeat, Steam's Web API, and Steam's store/SteamSpy endpoints each have a real
 (or assumed) rate limit, but nothing enforced it across processes: the
 FastAPI backend and each Celery worker child are separate processes, and a
 Python-global throttle in one of them does nothing to slow the others down.
@@ -64,23 +64,22 @@ class Bucket:
     reserve: float   # floor BACKGROUND must leave behind
 
 
-#: Only IGDB's rate is a documented fact (4 req/s; 3.5 keeps every 1s window
-#: under it). The rest are conservative numbers matching each host's current
-#: known-working pacing, now actually enforced across processes instead of
-#: per-process.
+#: Documented limits: IGDB 4 req/s (3.5 keeps every 1s window under it);
+#: Steam Web API 100,000 calls/day per key. The rest are conservative
+#: numbers; see specs/enrichment-rate-limiting.md for each one's basis.
 BUCKETS: dict[str, Bucket] = {
     "igdb": Bucket("igdb", rate=3.5, capacity=4, reserve=1),
     "hltb": Bucket("hltb", rate=0.5, capacity=2, reserve=1),
-    "steam_store": Bucket("steam_store", rate=0.7, capacity=2, reserve=1),
+    # store.steampowered.com: ~200 req / 5 min is the commonly cited limit;
+    # 0.6/s is 180.
+    "steam_store": Bucket("steam_store", rate=0.6, capacity=2, reserve=1),
     "steamspy": Bucket("steamspy", rate=1.0, capacity=2, reserve=1),
-    # api.steampowered.com's per-user achievement-unlock endpoint already has
-    # its own ad hoc retry/sleep loop (see api/steam.py's module docstring);
-    # this bucket is specifically for the new per-game achievement *schema*
-    # call (GetSchemaForGame — names/descriptions, not unlock state), fetched
-    # lazily on demand rather than during a full-library sync, so a
-    # conservative rate matching steam_store's own pacing is more than
-    # sufficient for how rarely it actually fires.
-    "steam_achievements": Bucket("steam_achievements", rate=0.7, capacity=2, reserve=1),
+    # api.steampowered.com — every per-user and per-game Web API call,
+    # including the library sync's one GetPlayerAchievements per owned game.
+    # 1.0/s sustained all day is 86,400, under the 100,000/day key quota.
+    # The reserve of 2 covers an opened game's achievement detail (unlocks +
+    # schema) without waiting behind a running sync.
+    "steam_web": Bucket("steam_web", rate=1.0, capacity=5, reserve=2),
     # Protects the single local Ollama process /chat and /mood both call —
     # a shared resource limit, not a per-user quota. Both routes only ever
     # acquire at Lane.INTERACTIVE, so reserve is never actually tested.
