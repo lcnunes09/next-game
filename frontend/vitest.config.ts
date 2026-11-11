@@ -19,6 +19,11 @@ export default defineConfig({
     // interaction-heavy tests past the 5s timeout. Measured on 16 cores:
     // half the workers ran the suite in ~52s vs ~82s, with no timeouts.
     maxWorkers: "50%",
+    // Files share a worker's jsdom and module cache instead of rebuilding
+    // jsdom per file, which was ~43% of run time (~40s → ~20s). Per-file
+    // state is reset in vitest.setup.ts; MSW is one server per worker
+    // (tests/mocks/server.ts).
+    isolate: false,
     // "verbose": lists every individual test by name (one line each) as it
     // finishes, without the default reporter's live-redrawing progress
     // tree (the repeated "[queued]" / "3/16" blocks) — still prints full
