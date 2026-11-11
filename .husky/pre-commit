@@ -1,3 +1,19 @@
 #!/usr/bin/env sh
 cd "$(git rev-parse --show-toplevel)" || exit 1
+
+# Secret scan of the staged changes. CI (.github/workflows/secret-scan.yml)
+# scans the full history on every PR regardless, so a machine without
+# gitleaks still cannot merge a secret.
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --pre-commit --staged --redact --no-banner || {
+    echo ""
+    echo "gitleaks found a possible secret in the staged changes (values redacted above)."
+    echo "Unstage it, move it to .env or 1Password, and commit again."
+    exit 1
+  }
+else
+  echo "gitleaks not installed — skipping the local secret scan (CI still runs it)."
+  echo "Install: https://github.com/gitleaks/gitleaks#installing"
+fi
+
 npx lint-staged
