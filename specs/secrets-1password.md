@@ -1,6 +1,6 @@
 # Spec: Secrets in 1Password, injected at runtime
 
-> **Status**: `review`
+> **Status**: `in-progress`
 > **Area**: `full-stack` (tooling: env files, Docker Compose, git hooks, agent guardrails)
 > **Last updated**: 2026-11-10
 
