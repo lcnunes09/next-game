@@ -196,18 +196,41 @@ approve the prompt. `op run` masks secret values in the child's stdout/stderr.
 
 ## 5. Open questions
 
-- [ ] 1. Vault / item / field names. Default assumed:
-      `op://NextGame/env/<VARIABLE_NAME>`. Confirm or give the real names
-      (names only — no values).
-- [ ] 2. Compose missing-secret behaviour: `${VAR:-}` (other compose commands
-      keep working, `up` fails at app startup) vs `${VAR:?}` (fails loudly
-      before anything starts, but breaks `ps`/`logs`/`down` outside `op`).
-      Proposed: `:-`.
-- [ ] 3. Are `XBOX_CLIENT_ID` / `XBOX_CLIENT_SECRET` in the vault? If not, the
-      references must be left out of `.env.tpl` — `op run` fails on a
-      reference that does not resolve.
-- [ ] 4. Is `op` on your WSL `PATH` the Linux CLI with desktop integration
-      working (`op whoami` succeeds from a WSL shell)? `/usr/bin/op` exists.
+- [ ] 1. Vault is `NextGame`; all seven variables are stored there. Still
+      needed: the item title(s) and field names that complete each
+      `op://NextGame/<item>/<field>` reference (copy one with 1Password's
+      "Copy Secret Reference" — a reference is not a secret).
+- [x] 2. Compose missing-secret behaviour: `${VAR:-}`. Failing at startup
+      when not run through `op` is expected.
+- [x] 3. Xbox credentials are in the vault; all seven references go in
+      `.env.tpl`.
+- [x] 4. `op whoami` works from a WSL shell.
+- [ ] 5. Agent-access check (§3.3) — see the test below. Must pass before
+      Phase 2 merges.
+
+### Agent-access check
+
+The deny rules are a guardrail; the requirement "no agent can read the
+vault" holds only if `op` in a process that did not go through your sign-in
+cannot authenticate on its own. Findings so far from inside a Claude Code
+session: no `OP_*` variables in the agent's environment, no 1Password desktop
+app on the Linux side, an `op-daemon.sock` session cache in
+`/run/user/1000/`, and Claude Code's auto-mode classifier refused an
+`op whoami` call. The decisive test is run by you, not an agent:
+
+```bash
+# In a NEW terminal where you have not signed in — simulates a fresh agent shell
+env -i HOME="$HOME" PATH="$PATH" op whoami
+```
+
+- "not currently signed in" / an auth prompt you can deny → pass.
+- Prints your account with no prompt → fail: any process running as your
+  user can read the vault, and the fix (desktop-app integration with
+  per-session approval, or shorter session lifetime) becomes Phase 1 scope.
+
+Also: never start VS Code or an agent from a terminal where
+`eval $(op signin)` ran — the `OP_SESSION_*` token is inherited by every
+child process.
 
 ---
 
@@ -216,3 +239,4 @@ approve the prompt. `op run` masks secret values in the child's stdout/stderr.
 | Date | Change | Author |
 |---|---|---|
 | 2026-11-10 | Initial draft (follows PR #266, the git/Docker/CI half of secret hardening) | Claude |
+| 2026-11-10 | Resolved open questions 2–4; added agent-access check as a merge gate | Claude |
