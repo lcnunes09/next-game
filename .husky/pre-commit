@@ -5,7 +5,7 @@ cd "$(git rev-parse --show-toplevel)" || exit 1
 # scans the full history on every PR regardless, so a machine without
 # gitleaks still cannot merge a secret.
 if command -v gitleaks >/dev/null 2>&1; then
-  gitleaks git --pre-commit --staged --redact --no-banner || {
+  gitleaks git --pre-commit --staged --config .gitleaks.toml --redact --no-banner || {
     echo ""
     echo "gitleaks found a possible secret in the staged changes (values redacted above)."
     echo "Unstage it, move it to .env or 1Password, and commit again."

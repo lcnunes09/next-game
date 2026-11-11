@@ -1,0 +1,14 @@
+# gitleaks config: the default rule set, plus an allowlist of exact
+# fixture values. Allowlist exact strings, never paths or whole rules,
+# so a real secret in the same file is still caught.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fixed 32-char hex fixtures in frontend/tests/unit/lib/secret.test.ts"
+regexTarget = "secret"
+regexes = [
+  '''^0123456789abcdef0123456789abcdef$''',
+  '''^fedcba9876543210fedcba9876543210$''',
+]
