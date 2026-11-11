@@ -14,9 +14,9 @@
  * - ApiError thrown on non-OK responses
  * - 204 returns undefined
  */
-import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest"
+import { describe, it, expect } from "vitest"
 import { http, HttpResponse } from "msw"
-import { setupServer } from "msw/node"
+import { server, withFileHandlers } from "../../mocks/server"
 import {
   getLibrary,
   updateUserGame,
@@ -83,7 +83,7 @@ function mockGame(overrides = {}): UserGame {
   }
 }
 
-const server = setupServer(
+withFileHandlers(
   // Library
   mswGet(`library`, () =>
     HttpResponse.json([mockGame()])
@@ -319,9 +319,6 @@ const server = setupServer(
   ),
 )
 
-beforeAll(() => server.listen())
-afterEach(() => server.resetHandlers())
-afterAll(() => server.close())
 
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

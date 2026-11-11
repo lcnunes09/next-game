@@ -1,9 +1,9 @@
 /**
  * Unit tests for feedback API functions (Phase 0A-v2).
  */
-import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest"
+import { describe, it, expect } from "vitest"
 import { HttpResponse } from "msw"
-import { setupServer } from "msw/node"
+import { server } from "../../mocks/server"
 import { giveFeedback, removeFeedback, getFeedbackHistory, getFeedbackStats } from "@/lib/api"
 import {
   deleteRecommendationsFeedback,
@@ -12,11 +12,7 @@ import {
   postRecommendationsFeedback,
 } from "../../mocks/msw-handlers"
 
-const server = setupServer()
 
-beforeAll(() => server.listen())
-afterEach(() => server.resetHandlers())
-afterAll(() => server.close())
 
 describe("giveFeedback", () => {
   it("should send like feedback", async () => {

@@ -27,7 +27,6 @@ vi.mock("@/lib/auth", () => ({
 }))
 
 const mockFetch = vi.fn()
-global.fetch = mockFetch
 
 function makeCallbackUrl(claimed_id: string, mode = "id_res") {
   const params = new URLSearchParams({
@@ -62,7 +61,7 @@ describe("Steam auth callback", () => {
     // resetAllMocks would clear the sessionCookieOptions return value, causing it to
     // return undefined and crashing the route handler on every test after the first.
     vi.clearAllMocks()
-    global.fetch = mockFetch
+    vi.stubGlobal("fetch", mockFetch)
     process.env.STEAM_API_KEY = "test-steam-key"
     process.env.BACKEND_URL = "http://test-backend:8000"
     process.env.API_SECRET_KEY = "test-steam-callback-api-secret-32chars!!"

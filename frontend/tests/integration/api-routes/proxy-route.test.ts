@@ -49,7 +49,7 @@ describe("Proxy route (app/api/proxy/[...path]/route.ts)", () => {
     // the vi.mock factory above, and every request after the first would
     // send "Bearer undefined".
     vi.clearAllMocks()
-    global.fetch = mockFetch
+    vi.stubGlobal("fetch", mockFetch)
     errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
   })
   afterEach(() => {
