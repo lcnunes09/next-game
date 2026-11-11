@@ -1,0 +1,22 @@
+# Build context for any image built from the repo root (frontend/Dockerfile).
+# Secrets must never reach the builder, even when no COPY line references them.
+**/.env
+**/.env.*
+**/*.env
+!.env.example
+
+# Local tooling and build output the images rebuild themselves.
+.git
+**/node_modules
+**/.next
+**/.next-build
+**/.venv
+**/venv
+**/__pycache__
+**/*.pyc
+**/coverage
+playwright-report
+test-results
+backend/model_artifacts
+llm-training
+.claude
