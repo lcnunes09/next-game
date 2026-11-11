@@ -179,6 +179,13 @@ approve the prompt. `op run` masks secret values in the child's stdout/stderr.
 - `frontend/playwright.config.ts` — comment updated: `AUTH_SECRET` comes from
   the environment (dotenv already does not override existing vars).
 - README + AGENTS.md "Running the project" / "Environment variables".
+- README "1Password sign-in" section: one-time `op account add` (sign-in
+  address, email, Secret Key, password); per session `eval $(op signin)` in
+  your own terminal only; sessions expire after 30 min idle / 12 h max; which
+  commands need a session (`npm run up`, `dev:*`, `git push`) and which do not
+  (`docker compose ps/logs/down`, tests). Desktop-app (Windows Hello)
+  integration is deliberately not used: it turns an agent's `op` call into a
+  one-tap approval instead of a password the agent cannot supply.
 - You (manually, since agents cannot open `.env`): delete the seven secret
   lines from your local `.env`.
 
