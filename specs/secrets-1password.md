@@ -1,0 +1,218 @@
+# Spec: Secrets in 1Password, injected at runtime
+
+> **Status**: `review`
+> **Area**: `full-stack` (tooling: env files, Docker Compose, git hooks, agent guardrails)
+> **Last updated**: 2026-11-10
+
+---
+
+## 1. Problem / motivation
+
+Every real credential (Steam, IGDB, Xbox, `AUTH_SECRET`, `API_SECRET_KEY`)
+lives in plaintext in the root `.env`. PR #266 stopped that file from being
+committed, sent to the Docker builder, or read by Claude Code through the
+obvious paths, but the file itself is still a plaintext copy of every secret
+on disk, readable by any process or tool running as the user.
+
+The secrets now live in a 1Password vault (already rotated). The repo should
+treat 1Password as the only store: `.env` keeps non-secret config only, a
+tracked `.env.tpl` maps each secret variable to an `op://` reference, and the
+app is started through `op run` so the values exist only in the environment of
+the processes that need them.
+
+---
+
+## 2. Requirements
+
+### Must-have
+- [ ] No secret value in any file in the working tree: `.env` holds only
+      non-secret config.
+- [ ] A tracked `.env.tpl` holding only `op://` references (no values), one per
+      secret, each with the instructions for obtaining / rotating that
+      credential (the instructions currently in `.env.example` are kept, not
+      lost).
+- [ ] `.env.example` describes the non-secret config only and points to
+      `.env.tpl` for secrets.
+- [ ] One command each to start the stack and the local dev servers through
+      `op run`: Docker Compose, frontend dev, backend dev.
+- [ ] `docker compose` services receive secrets from the `op run` environment,
+      not from `env_file: .env`.
+- [ ] The pre-push gate's E2E and a11y steps get `AUTH_SECRET` from `op run`;
+      no other gate step sees a secret.
+- [ ] Unit/integration tests (Vitest, pytest) and CI keep working with no
+      1Password access (they already use fakes / GitHub secrets).
+- [ ] Agent guardrails cover every way an agent shell could call the CLI
+      (see §3.3), in both the project and user-level Claude Code settings.
+- [ ] Plain-language docs in README / AGENTS.md "Running the project".
+
+### Nice-to-have
+- [ ] A `scripts/check-env-plaintext.sh` that fails if `.env` contains any of
+      the secret variable names (run in pre-commit).
+
+### Out of scope
+- 1Password service accounts / Connect server (CI keeps GitHub secrets).
+- Docker secrets (`/run/secrets` files) — would need app code to read files
+  instead of env vars.
+- Encrypting Docker's own container state (see §3.4).
+- Rotation automation.
+
+---
+
+## 3. Architectural considerations
+
+### 3.1 Decisions
+
+| Decision | Option A | Option B | Chosen | Reason |
+|---|---|---|---|---|
+| Injection | `op run --env-file=.env.tpl -- <cmd>` | `op inject -i .env.tpl -o .env` | A | B writes a plaintext `.env` again, undoing the goal. A keeps values in the child process environment only, and masks them in its stdout. |
+| How Compose gets secrets | Keep `env_file: .env` | `environment:` entries interpolated from the shell, e.g. `STEAM_API_KEY: ${STEAM_API_KEY:-}` | B | `op run` sets env vars, it does not fill `.env`. `environment:` overrides `env_file:`, so non-secret config can stay in `.env`. The frontend service already works this way. |
+| Missing-secret behaviour in Compose | `${VAR:?msg}` | `${VAR:-}` | B (see open question 2) | `:?` aborts *every* compose command (`ps`, `logs`, `down`) when run outside `op run`. With `:-` those keep working, and `up` without `op` fails at backend startup with the pydantic "field required" error. |
+| Where rotation instructions live | `.env.example` | `.env.tpl`, beside each reference | B | The instructions belong next to the secret they describe; `.env.example` now only covers config. |
+| Wrapper | Raw `op run …` in docs | npm scripts at the repo root (`up`, `dev:frontend`, `dev:backend`) | B | One spelling, so the template path and flags never drift. |
+| Pre-push scope | Wrap the whole gate in `op run` | Wrap only E2E + a11y | B | Lint, Vitest, pytest need no secrets; least exposure. |
+
+### 3.2 File layout after this spec
+
+```
+.env.example   tracked   non-secret config template (copy to .env)
+.env           ignored   non-secret config, per machine
+.env.tpl       tracked   op:// references + how to obtain/rotate each secret
+```
+
+Secret variables moved to `.env.tpl`:
+`STEAM_API_KEY`, `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`, `XBOX_CLIENT_ID`,
+`XBOX_CLIENT_SECRET`, `AUTH_SECRET`, `API_SECRET_KEY`.
+
+Reference shape: `op://<vault>/<item>/<field>` — names per open question 1.
+
+`.gitignore` and `.dockerignore` gain `!.env.tpl`. It holds no values, so
+shipping it into a build context is harmless, but the frontend image does not
+need it — `.dockerignore` keeps excluding it.
+
+### 3.3 Can an agent read the vault?
+
+Claude Code deny rules already exist in both `~/.claude/settings.json` and
+`.claude/settings.json`: `op read*`, `op item get*`, `op run*`, `op inject*`.
+They are a guardrail, not a boundary. Known gaps:
+
+- Other subcommands that print values: `op item list --format json` with
+  `--fields`, `op document get`, `op plugin run`, `op signin --raw`.
+- Other spellings: `/usr/bin/op …`, `op.exe …` (WSL), `bash -c "op …"`,
+  `env X=1 op …`.
+- Indirection: an npm script or the pre-push hook that calls `op run`.
+- Agents other than Claude Code (Cursor, Codex, …) do not read these files.
+
+Phase 1 widens the rules to `Bash(op *)`, `Bash(*/op *)`, `Bash(op.exe *)`,
+`Bash(*op.exe *)` in both settings files. Wrapped calls (`bash -c "op …"`)
+cannot be matched without also blocking unrelated commands that contain the
+word "op", so they stay a known gap, covered by the boundary below.
+
+**The real boundary is 1Password's desktop-app authorization.** With
+"Integrate with 1Password CLI" on, every new `op` session pops a system
+authentication prompt that only you can approve. An agent that reaches `op` by
+any route still triggers that prompt. Rules for you:
+
+- Never approve a 1Password prompt you did not cause (e.g. one that appears
+  while an agent is working and you did not ask it to start the app).
+- Never export `OP_SERVICE_ACCOUNT_TOKEN` or an `OP_SESSION_*` token in your
+  shell profile — either skips the prompt for every process.
+- Keep the app's vault separate from `Private` so a mistaken approval exposes
+  only this project.
+
+Agents may still *start* the app through the npm wrappers (Phase 2) — you
+approve the prompt. `op run` masks secret values in the child's stdout/stderr.
+
+### 3.4 What "only exist while the process runs" means here
+
+- **Local dev servers** (`npm run dev:*`): true — the values live in the dev
+  server's environment and vanish when it exits.
+- **Docker Compose**: the values are passed to the containers and stored in
+  Docker's container config (`/var/lib/docker/…`, root-only, visible through
+  `docker inspect`) until the containers are removed. `restart: unless-stopped`
+  restarts them with the same values without asking 1Password again.
+  `docker compose down` removes them. This is accepted; it is not in the repo,
+  not in a build context, and not readable without Docker/root access.
+
+---
+
+## 4. Implementation plan
+
+### Phase 1 — Agent guardrails
+
+**Goal**: close the `op` deny-rule gaps in §3.3.
+
+**Changes**:
+- `.claude/settings.json` — widen `op` deny patterns.
+- `~/.claude/settings.json` — same (user file, outside the repo; applied
+  locally, noted in the PR).
+- `AGENTS.md` — a "Secrets" bullet in "What not to do": agents never run `op`
+  directly and never approve-by-proxy; starting the app goes through the npm
+  wrappers.
+
+**Test plan**:
+- Manual: in a Claude Code session, `op whoami`, `/usr/bin/op vault list`,
+  `bash -c "op read x"` are each refused by the permission layer.
+
+### Phase 2 — `.env.tpl`, Compose interpolation, `op run` wrappers
+
+**Goal**: secrets come only from 1Password at runtime.
+
+**Changes**:
+- `.env.tpl` (new, tracked) — `op://` references with obtain/rotate
+  instructions per secret (Steam key page, Twitch console, Azure app
+  registration incl. "copy the Value, not the Secret ID", `openssl rand -hex 32`
+  for the two generated secrets, and that `API_SECRET_KEY` rotation needs both
+  frontend and backend restarted).
+- `.env.example` — non-secret config only, pointer to `.env.tpl`.
+- `.gitignore` / `.dockerignore` — `!.env.tpl` (git); keep it out of Docker.
+- `docker-compose.yml` — `x-backend-secrets` anchor with `${VAR:-}` entries,
+  merged into backend, celery, celery-sync, celery-beat `environment:`;
+  frontend's existing `${AUTH_SECRET}` etc. become `${…:-}`.
+- `package.json` (root) — `up`, `dev:frontend`, `dev:backend` scripts:
+  `op run --env-file=.env.tpl -- …`.
+- `scripts/pre-push-gate.sh` — E2E + a11y run under
+  `op run --env-file=.env.tpl --`; if `op` is missing, the gate fails with the
+  setup hint (same as today when the app is not running).
+- `frontend/playwright.config.ts` — comment updated: `AUTH_SECRET` comes from
+  the environment (dotenv already does not override existing vars).
+- README + AGENTS.md "Running the project" / "Environment variables".
+- You (manually, since agents cannot open `.env`): delete the seven secret
+  lines from your local `.env`.
+
+**Test plan**:
+- `git check-ignore .env.tpl` matches nothing; `.env` still ignored.
+- `gitleaks dir .` over the working tree: clean.
+- `npm run up` → one 1Password prompt → all services healthy; sign in works;
+  sync hits Steam.
+- `docker compose ps` / `logs` work in a plain shell.
+- Plain `docker compose up -d` (no `op`) after removing the secret lines: the
+  backend fails fast with the missing-field error, nothing silently runs with
+  empty keys.
+- `npm run pre-push` with the app running: green; Vitest and pytest steps run
+  with no `op` prompt.
+- CI fast suite: green, unchanged.
+
+---
+
+## 5. Open questions
+
+- [ ] 1. Vault / item / field names. Default assumed:
+      `op://NextGame/env/<VARIABLE_NAME>`. Confirm or give the real names
+      (names only — no values).
+- [ ] 2. Compose missing-secret behaviour: `${VAR:-}` (other compose commands
+      keep working, `up` fails at app startup) vs `${VAR:?}` (fails loudly
+      before anything starts, but breaks `ps`/`logs`/`down` outside `op`).
+      Proposed: `:-`.
+- [ ] 3. Are `XBOX_CLIENT_ID` / `XBOX_CLIENT_SECRET` in the vault? If not, the
+      references must be left out of `.env.tpl` — `op run` fails on a
+      reference that does not resolve.
+- [ ] 4. Is `op` on your WSL `PATH` the Linux CLI with desktop integration
+      working (`op whoami` succeeds from a WSL shell)? `/usr/bin/op` exists.
+
+---
+
+## 6. Change log
+
+| Date | Change | Author |
+|---|---|---|
+| 2026-11-10 | Initial draft (follows PR #266, the git/Docker/CI half of secret hardening) | Claude |
