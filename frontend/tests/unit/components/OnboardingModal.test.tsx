@@ -1,8 +1,8 @@
-import { describe, it, expect, vi, beforeAll, afterEach, afterAll } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { HttpResponse } from "msw"
-import { setupServer } from "msw/node"
+import { server, withFileHandlers } from "../../mocks/server"
 import { mswGet } from "../../mocks/msw-handlers"
 import { OnboardingModal } from "@/components/OnboardingModal"
 import type { UserGame } from "@/types"
@@ -89,7 +89,7 @@ const mockQuestionnaire = {
 
 const emptyTastePreview = { genres: [], themes: [], has_play_history: false }
 
-const server = setupServer(
+withFileHandlers(
   mswGet("profile/questionnaire", () => {
     return HttpResponse.json(mockQuestionnaire)
   }),
@@ -98,9 +98,6 @@ const server = setupServer(
   })
 )
 
-beforeAll(() => server.listen())
-afterEach(() => server.resetHandlers())
-afterAll(() => server.close())
 
 describe("OnboardingModal", () => {
 

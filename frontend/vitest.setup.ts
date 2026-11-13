@@ -11,7 +11,8 @@ dotenv.config({ path: path.resolve(__dirname, "../.env"), quiet: true })
 import "@testing-library/jest-dom/vitest"
 import React from "react"
 import { vi } from "vitest"
-import { setupServer } from "msw/node"
+import { cleanup } from "@testing-library/react"
+import { listenOnce, server } from "./tests/mocks/server"
 
 // Required by lib/secret.ts (no fallbacks in app code) — CI may inject longer values.
 process.env.AUTH_SECRET =
@@ -124,12 +125,40 @@ vi.mock("@/components/ui/tooltip", () => ({
   TooltipProvider: ({ children }: { children: React.ReactNode }) => children,
 }))
 
-// Global MSW server for API mocking
-export const server = setupServer()
+// Global MSW server for API mocking — one per worker, see tests/mocks/server.ts
+export { server }
+listenOnce()
 
-beforeAll(() => server.listen({ onUnhandledRequest: "bypass" }))
-afterEach(() => server.resetHandlers())
-afterAll(() => server.close())
+// Per-file isolation for state that a shared worker would otherwise carry
+// from one test file to the next:
+// - app modules: a module an earlier file imported is cached with that
+//   file's mocks (or none), so this file's vi.mock() would never reach it;
+// - process.env: tests assign it directly;
+// - globals: a vi.stubGlobal() left in place (e.g. fetch) would route a
+//   later file's requests around MSW. Unstubbed per file, not per test,
+//   because some files stub once in beforeAll.
+vi.resetModules()
+const globalForEnv = globalThis as unknown as { __baseEnv?: NodeJS.ProcessEnv }
+globalForEnv.__baseEnv ??= { ...process.env }
+afterAll(() => {
+  const base = globalForEnv.__baseEnv ?? {}
+  for (const key of Object.keys(process.env)) {
+    if (!(key in base)) delete process.env[key]
+  }
+  Object.assign(process.env, base)
+  vi.unstubAllGlobals()
+})
+
+// Testing Library only registers its automatic cleanup on first import, so
+// with a shared module cache later files would inherit the previous file's
+// DOM. Every file therefore resets the shared browser state explicitly.
+afterEach(() => {
+  cleanup()
+  server.resetHandlers()
+  localStorage.clear()
+  sessionStorage.clear()
+  vi.useRealTimers()
+})
 
 // Suppress console.error noise from React in tests (e.g. act() warnings)
 const originalError = console.error

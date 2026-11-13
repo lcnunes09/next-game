@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeAll, afterEach, afterAll } from "vitest"
+import { describe, it, expect } from "vitest"
 import { HttpResponse } from "msw"
-import { setupServer } from "msw/node"
+import { server } from "../../mocks/server"
 import {
   getProfile,
   updateProfile,
@@ -14,11 +14,7 @@ import {
 import { mswDelete, mswGet, mswPatch, mswPost } from "../../mocks/msw-handlers"
 
 
-const server = setupServer()
 
-beforeAll(() => server.listen())
-afterEach(() => server.resetHandlers())
-afterAll(() => server.close())
 
 describe("Profile API", () => {
   it("getProfile calls correct endpoint", async () => {

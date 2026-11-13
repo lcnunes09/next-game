@@ -1,18 +1,14 @@
-import { describe, it, expect, vi, beforeAll, afterEach, afterAll, beforeEach } from "vitest"
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest"
 import { render, screen, waitFor, cleanup } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { HttpResponse } from "msw"
-import { setupServer } from "msw/node"
+import { server } from "../../mocks/server"
 import { ReviewForm } from "@/components/ReviewForm"
 import { mswGet, mswPost, mswPatch } from "../../mocks/msw-handlers"
 
 const GAME_ID = 570
 
-const server = setupServer()
 
-beforeAll(() => server.listen())
-afterEach(() => server.resetHandlers())
-afterAll(() => server.close())
 
 describe("ReviewForm", () => {
   it("renders form for new review", async () => {
