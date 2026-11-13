@@ -31,7 +31,18 @@
       "Bash(op read*)",
       "Bash(op item get*)",
       "Bash(op run*)",
-      "Bash(op inject*)"
+      "Bash(op inject*)",
+      "Bash(op *)",
+      "Bash(*/op *)",
+      "Bash(op.exe *)",
+      "Bash(*op.exe *)",
+      "Bash(docker exec*)",
+      "Bash(docker container exec*)",
+      "Bash(docker compose exec*)",
+      "Bash(docker container inspect*)",
+      "Read(//proc/**)",
+      "Bash(*/proc/*/environ*)",
+      "Bash(git push*)"
     ]
   }
 }
