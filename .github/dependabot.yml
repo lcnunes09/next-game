@@ -26,3 +26,9 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    ignore:
+      # SQLAlchemy 2.1 maps a bare postgresql:// URL to psycopg (v3); the
+      # backend ships psycopg2-binary, so 2.1 fails at startup (tests run on
+      # SQLite and stay green). Lift alongside a driver switch.
+      - dependency-name: "sqlalchemy"
+        versions: [">=2.1"]
