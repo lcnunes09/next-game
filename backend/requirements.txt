@@ -11,7 +11,7 @@ psycopg2-binary>=2.9.13
 
 # Validation & settings
 pydantic>=2.9.0
-pydantic-settings>=2.15.0
+pydantic-settings>=2.16.3
 
 # Cache & task queue
 # Ceiling matches celery[redis]'s own transitive constraint (kombu 5.6.2
