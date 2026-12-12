@@ -129,4 +129,42 @@ describe("useSyncStatus", () => {
     expect(done).toBe(true)
     expect(result.current.status).toEqual(IDLE)
   })
+
+  it("keeps polling while the caller says a sync is running, even if the status looks idle", async () => {
+    vi.mocked(api.getSyncStatus).mockResolvedValue(IDLE)
+    const { rerender } = renderHook(({ active }) => useSyncStatus(5000, { active }), {
+      initialProps: { active: false },
+    })
+    await act(async () => {})
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+    expect(api.getSyncStatus).toHaveBeenCalledTimes(1)
+
+    rerender({ active: true })
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+    expect(api.getSyncStatus).toHaveBeenCalledTimes(3)
+  })
+
+  it("calls onSourceSettled once when a syncing source stops syncing", async () => {
+    vi.mocked(api.getSyncStatus)
+      .mockResolvedValueOnce(BUSY)
+      .mockResolvedValue(IDLE)
+    const onSourceSettled = vi.fn()
+    renderHook(() => useSyncStatus(5000, { onSourceSettled }))
+    await act(async () => {})
+    expect(onSourceSettled).not.toHaveBeenCalled()
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(onSourceSettled).toHaveBeenCalledTimes(1)
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(20000) })
+    expect(onSourceSettled).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not call onSourceSettled when the first status is already idle", async () => {
+    vi.mocked(api.getSyncStatus).mockResolvedValue(IDLE)
+    const onSourceSettled = vi.fn()
+    renderHook(() => useSyncStatus(5000, { onSourceSettled }))
+    await act(async () => {})
+    expect(onSourceSettled).not.toHaveBeenCalled()
+  })
 })
