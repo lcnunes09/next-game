@@ -37,8 +37,9 @@ the processes that need them.
       `op run`: Docker Compose, frontend dev, backend dev.
 - [ ] `docker compose` services receive secrets from the `op run` environment,
       not from `env_file: .env`.
-- [ ] The pre-push gate's E2E and a11y steps get `AUTH_SECRET` from `op run`;
-      no other gate step sees a secret.
+- [x] ~~The pre-push gate's E2E and a11y steps get `AUTH_SECRET` from `op run`~~
+      — superseded: they use a throwaway secret generated per run
+      (`specs/agent-push-workflow.md` Phase 1); no gate step sees a real secret.
 - [ ] Unit/integration tests (Vitest, pytest) and CI keep working with no
       1Password access (they already use fakes / GitHub secrets).
 - [ ] Agent guardrails cover every way an agent shell could call the CLI
@@ -264,3 +265,4 @@ child process.
 | 2026-11-10 | Resolved open questions 2–4; added agent-access check as a merge gate | Claude |
 | 2026-11-10 | References confirmed; agent-access check passed; added running-app exposure and the agent/pre-push question | Claude |
 | 2026-11-10 | Closed question 6: agents hand over the push command instead of pushing | Claude |
+| 2026-12-11 | The pre-push gate no longer needs `op run` for E2E/a11y: Playwright starts its own app with throwaway secrets (see `specs/agent-push-workflow.md` Phase 1). The `op run` wrapping of those steps in Phase 2 is dropped. | Claude |

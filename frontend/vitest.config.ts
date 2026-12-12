@@ -1,13 +1,10 @@
 import { defineConfig } from "vitest/config"
 import react from "@vitejs/plugin-react"
 import path from "path"
-import { config as loadEnv } from "dotenv"
 
-// Load .env (single source of truth). Pass BASE_URL to workers — no fallback.
-// quiet: true suppresses dotenv's own "injecting env... tip:" banner, which
-// otherwise reprints (with a different random tip) once per test file, since
-// each worker re-runs this config/setup in its own context.
-loadEnv({ path: path.resolve(__dirname, "../.env"), quiet: true })
+// Tests run with fixed, non-secret URLs and never read the root .env.
+process.env.BASE_URL ??= "http://localhost:3000"
+process.env.BACKEND_URL ??= "http://localhost:8000"
 
 export default defineConfig({
   plugins: [react()],

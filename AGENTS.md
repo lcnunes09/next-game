@@ -187,7 +187,7 @@ cd frontend && npm run test:coverage
 
 ### E2E tests
 
-E2E and accessibility tests require the app to be running on `:3000`:
+E2E and accessibility tests start their own app on port `3100` with throwaway secrets (no `.env`, no running server needed):
 
 ```bash
 cd frontend
@@ -246,7 +246,7 @@ The Husky `pre-push` hook runs the same checks as CI so PRs don't fail after ope
 4. **E2E** — Playwright (Chromium)  
 5. **Accessibility** — axe WCAG 2.1 AA  
 
-**E2E and a11y require the app running.** Start it in one terminal (`cd frontend && npm run dev`), then push from another. If the hook fails on E2E or a11y with a connection error, start the app and push again. **Never use `--no-verify` or `HUSKY=0`** to skip the hook — fix failing hooks or tests instead.
+**E2E and a11y start their own app** on port `3100` with a per-run random `AUTH_SECRET`; nothing needs to be running first and no secret is read. If the hook fails on E2E or a11y with a connection error, check that port `3100` is free. **Never use `--no-verify` or `HUSKY=0`** to skip the hook — fix failing hooks or tests instead.
 
 You can run the full gate manually: `npm run pre-push`.
 
@@ -304,8 +304,8 @@ Each PR must correspond to **one phase** from a spec. Never bundle multiple spec
 
 **Everything must pass locally before you submit or update a PR.** Do not push with `--no-verify` or `HUSKY=0`; fix any failing hook or test instead.
 
-1. Run the full gate: start the app (`cd frontend && npm run dev`), then push your branch — the **pre-push** hook runs lint, unit, backend, E2E, and a11y. Or run `npm run pre-push` yourself first and fix any failure before pushing.
-   **Agents never run `git push`** (it is denied in `.claude/settings.json`). Commit locally, then give the owner the exact command to copy and run from their own terminal, e.g. `git push -u origin <branch>` (plus the `gh pr create …` command when a PR is due). The pre-push E2E step needs a 1Password session, which agent shells never have — see `specs/secrets-1password.md`.
+1. Run the full gate: push your branch and the **pre-push** hook runs lint, unit, backend, E2E, and a11y. Or run `npm run pre-push` yourself first and fix any failure before pushing.
+   **Agents never run `git push`** (it is denied in `.claude/settings.json`). Commit locally, then give the owner the exact command to copy and run from their own terminal, e.g. `git push -u origin <branch>` (plus the `gh pr create …` command when a PR is due). See `specs/agent-push-workflow.md` Phase 3 for the planned change that lets agents push feature branches.
 2. Check that coverage has not dropped below the 80% gate.
 3. Confirm the spec status is updated (`in-progress` → `done` for the completed phase, or `evolving` if the spec changed during implementation).
 4. Verify the commit history for the branch is clean — no "wip", "fix", or "temp" commits. Squash if needed.
@@ -775,7 +775,7 @@ cd frontend
 npm test                      # unit + integration (single run)
 npm run test:watch            # watch mode — re-runs on save (TDD inner loop)
 npm run test:coverage         # with coverage report (must hit 80% gates)
-npm run test:e2e              # Playwright E2E (requires app running on :3000)
+npm run test:e2e              # Playwright E2E (starts its own app on :3100)
 npm run test:e2e:headed       # E2E with browser visible
 npm run test:e2e:ui           # Playwright UI mode (interactive)
 npm run test:a11y             # axe-core WCAG 2.1 AA accessibility scans only
