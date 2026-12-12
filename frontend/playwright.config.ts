@@ -1,17 +1,7 @@
 import "./playwright-env.cjs"
 import { defineConfig, devices } from "@playwright/test"
-import * as dotenv from "dotenv"
 import * as path from "path"
-
-/**
- * Load the root .env so process.env.AUTH_SECRET matches the running dev server.
- * Without this, createTestJWT signs with the fallback string and every request
- * is rejected as unauthorised.
- */
-dotenv.config({
-  path: path.resolve(__dirname, "../.env"),
-  quiet: true,
-})
+import { E2E_PORT, prepareE2eEnv } from "./tests/helpers/e2e-env"
 
 /**
  * Playwright configuration for E2E and accessibility testing.
@@ -26,6 +16,10 @@ dotenv.config({
 
 const isBrowserStack = !!process.env.BROWSERSTACK
 const isCI = !!process.env.CI
+
+// Local runs get throwaway secrets and their own app on a dedicated port; no
+// root .env is read. CI and BrowserStack keep the environment they are given.
+prepareE2eEnv(process.env, { ci: isCI || isBrowserStack })
 
 /** Monorepo root — so `npx playwright show-report` from repo root finds the HTML report */
 const PLAYWRIGHT_REPORT_DIR = path.resolve(__dirname, "../playwright-report")
@@ -71,7 +65,7 @@ export default defineConfig({
 
   use: {
     /** Base URL — override with BASE_URL env var for staging/prod */
-    baseURL: process.env.BASE_URL ?? "http://localhost:3000",
+    baseURL: process.env.BASE_URL ?? `http://localhost:${E2E_PORT}`,
 
     /**
      * Shared auth state created by globalSetup.
@@ -215,18 +209,18 @@ export default defineConfig({
       : []),
   ],
 
-  // Start Next.js dev server when running E2E locally.
-  // In CI, the server is started by the workflow before Playwright runs.
-  // reuseExistingServer: true — pre-start with `npm run dev` for faster iteration.
+  // Local runs start their own Next.js dev server with the throwaway secrets
+  // prepared above. It must not reuse a server already on the port (that one
+  // would hold a different AUTH_SECRET). In CI the workflow starts the server.
   webServer: isCI
     ? undefined
     : {
-        command: "npm run dev -- --port 3000",
-        url: "http://localhost:3000",
-        reuseExistingServer: true,
+        command: `node ../node_modules/.bin/next dev --webpack --port ${E2E_PORT}`,
+        url: `http://localhost:${E2E_PORT}`,
+        reuseExistingServer: false,
         timeout: 120_000,
-        // Playwright sets NODE_OPTIONS for the test runner (e.g. playwright-env.cjs).
-        // The Next dev server inherits it and breaks `node --require dotenv/config`.
-        env: { ...process.env, NODE_OPTIONS: "" },
+        // Playwright sets NODE_OPTIONS for the test runner (e.g. playwright-env.cjs);
+        // the Next dev server must not inherit it.
+        env: { ...process.env, NODE_OPTIONS: "", NODE_ENV: "development" },
       },
 })

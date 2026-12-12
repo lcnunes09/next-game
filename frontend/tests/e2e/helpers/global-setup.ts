@@ -7,7 +7,7 @@ import "../../../playwright-env.cjs"
  * browser context starts pre-authenticated without each test having to set
  * the cookie individually.
  *
- * AUTH_SECRET and BASE_URL must be set in .env (loaded by playwright.config.ts).
+ * AUTH_SECRET and BASE_URL are prepared by playwright.config.ts (tests/helpers/e2e-env.ts).
  */
 import * as fs from "fs"
 import * as path from "path"
