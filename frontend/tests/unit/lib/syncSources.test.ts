@@ -9,6 +9,7 @@ import {
   loadSourcesCollapsed,
   saveSourcesCollapsed,
   isExpanded,
+  errorSignature,
   summaryFor,
   syncMilestone,
 } from "@/lib/syncSources"
@@ -189,13 +190,34 @@ describe("collapse memory", () => {
     expect(loadSourcesCollapsed()).toBeNull()
   })
 
-  it("defaults to expanded when nothing is remembered, whatever is syncing or failing", () => {
-    expect(isExpanded(null)).toBe(true)
+  const failingStatus = status([source({ status: "needs_attention", error_code: "sync_failed" })])
+  const syncingStatus = status([source({ status: "syncing" })])
+  const okStatus = status([source()])
+
+  it.each([
+    ["nothing stored, ok", null, okStatus, true],
+    ["nothing stored, syncing", null, syncingStatus, true],
+    ["nothing stored, failing", null, failingStatus, true],
+    ["stored expanded, failing", false, failingStatus, true],
+    ["stored collapsed, ok", true, okStatus, false],
+    ["stored collapsed, syncing", true, syncingStatus, false],
+    ["stored collapsed, details loading", true, status([source()], details()), false],
+    ["stored collapsed, needs attention", true, failingStatus, true],
+  ])("%s", (_name, stored, s, expected) => {
+    expect(isExpanded(stored, s, null)).toBe(expected)
   })
 
-  it("honours a remembered choice", () => {
-    expect(isExpanded(true)).toBe(false)
-    expect(isExpanded(false)).toBe(true)
+  it("stays collapsed for an error the owner already collapsed, until the errors change", () => {
+    const acked = errorSignature(failingStatus)
+    expect(acked).toBeTruthy()
+    expect(isExpanded(true, failingStatus, acked)).toBe(false)
+    const other = status([source({ status: "needs_attention", error_code: "steam_profile_private" })])
+    expect(isExpanded(true, other, acked)).toBe(true)
+  })
+
+  it("has no error signature when nothing needs attention", () => {
+    expect(errorSignature(okStatus)).toBeNull()
+    expect(errorSignature(null)).toBeNull()
   })
 })
 

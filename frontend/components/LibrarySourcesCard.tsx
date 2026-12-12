@@ -17,6 +17,7 @@ import {
   chipFor,
   detailsLineFor,
   errorCopyFor,
+  errorSignature,
   isExpanded,
   loadSourcesCollapsed,
   saveSourcesCollapsed,
@@ -55,6 +56,8 @@ export function LibrarySourcesCard({ status, onAction }: LibrarySourcesCardProps
   const bodyId = useId()
   const detailsLabelId = useId()
   const [collapsed, setCollapsed] = useState<boolean | null>(null)
+  // The error set the owner collapsed the card over; see isExpanded.
+  const [acknowledged, setAcknowledged] = useState<string | null>(null)
   const [pending, setPending] = useState<string | null>(null)
   const [announcement, setAnnouncement] = useState("")
   const previous = useRef<SyncStatus | null>(null)
@@ -68,12 +71,13 @@ export function LibrarySourcesCard({ status, onAction }: LibrarySourcesCardProps
     const message = syncMilestone(previous.current, status)
     if (message) setAnnouncement(message)
     previous.current = status
+    if (errorSignature(status) === null) setAcknowledged(null)
   }, [status])
 
   if (!status) return null
 
   const sources = status.sources ?? []
-  const expanded = isExpanded(collapsed)
+  const expanded = isExpanded(collapsed, status, acknowledged)
   const errors = sources.filter((s) => s.status === "needs_attention")
   const syncing = sources.find((s) => s.status === "syncing")
   const detailsLine = detailsLineFor(status.details)
@@ -85,9 +89,10 @@ export function LibrarySourcesCard({ status, onAction }: LibrarySourcesCardProps
       : undefined
 
   function toggle() {
-    const next = expanded
-    setCollapsed(next)
-    saveSourcesCollapsed(next)
+    const collapse = expanded
+    setCollapsed(collapse)
+    setAcknowledged(collapse ? errorSignature(status) : null)
+    saveSourcesCollapsed(collapse)
   }
 
   async function run(source: SyncSource) {

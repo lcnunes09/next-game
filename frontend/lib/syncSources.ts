@@ -165,14 +165,30 @@ export function saveSourcesCollapsed(collapsed: boolean): void {
   }
 }
 
+/** Identifies the current set of failing sources, or null when none fail. */
+export function errorSignature(status: SyncStatus | null): string | null {
+  if (!status) return null
+  const failed = failing(status).map((s) => `${s.platform}:${s.error_code ?? ""}`).sort()
+  return failed.length > 0 ? failed.join(",") : null
+}
+
 /**
- * Whether the card body shows. A remembered choice always wins; with none
- * stored the card is expanded, including while syncing or failing. Letting
- * busy or failing states override a stored choice is planned in
- * specs/sync-visibility.md Phase 2.
+ * Whether the card body shows. Nothing stored, or an expanded choice: expanded.
+ * A remembered collapse holds while syncing or loading details, but a source
+ * that needs attention opens the card by itself, without storing anything, so
+ * the remembered collapse applies again once the problem clears. Pressing
+ * Collapse while an error shows acknowledges that set of errors
+ * (`acknowledgedErrors`); the card stays collapsed until the set changes or the
+ * page reloads.
  */
-export function isExpanded(stored: boolean | null): boolean {
-  return stored === null ? true : !stored
+export function isExpanded(
+  stored: boolean | null,
+  status: SyncStatus | null,
+  acknowledgedErrors: string | null = null
+): boolean {
+  if (stored !== true) return true
+  const errors = errorSignature(status)
+  return errors !== null && errors !== acknowledgedErrors
 }
 
 function failureAnnouncement(source: SyncSource): string {

@@ -121,6 +121,25 @@ describe("LibrarySourcesCard", () => {
       expect(screen.getByRole("region", { name: "Library sources" })).toHaveAttribute("data-tone", "danger")
     })
 
+    it("opens the Steam privacy page safely in a new tab", () => {
+      renderCard(build({ steam: privateSteam }))
+      const link = screen.getByRole("link", { name: /Open Steam privacy settings/ })
+      expect(link).toHaveAttribute("href", "https://steamcommunity.com/my/edit/settings")
+      expect(link).toHaveAttribute("target", "_blank")
+      expect(link.getAttribute("rel")).toContain("noopener")
+      expect(within(link).getByText("(opens in a new tab)")).toHaveClass("sr-only")
+    })
+
+    it("passes the right source to the action for a non-Steam source", async () => {
+      const onAction = renderCard(build({
+        steam: SYNCED,
+        xbox: { linked: true, status: "needs_attention", error_code: "not_synced_yet", action: "retry" },
+      }))
+      await userEvent.click(screen.getByRole("button", { name: "Sync now" }))
+      expect(onAction).toHaveBeenCalledTimes(1)
+      expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ platform: "xbox", error_code: "not_synced_yet" }))
+    })
+
     it("disables the action while it runs", async () => {
       let finish: () => void = () => {}
       const onAction = vi.fn(() => new Promise<void>((r) => { finish = r }))
@@ -195,11 +214,49 @@ describe("LibrarySourcesCard", () => {
       expect(screen.getByText("All sources synced")).toBeVisible()
     })
 
-    it("still shows an error while collapsed", () => {
+    const failing = {
+      linked: true, status: "needs_attention", error_code: "steam_profile_private", action: "retry",
+    } as const
+
+    it("opens by itself for an error although collapsed was remembered, storing nothing", () => {
       localStorage.setItem("ng_sources_collapsed", "1")
-      renderCard(build({ steam: { linked: true, status: "needs_attention", error_code: "steam_profile_private", action: "retry" } }))
+      renderCard(build({ steam: failing }))
+      expect(screen.getByRole("button", { name: "Collapse" })).toHaveAttribute("aria-expanded", "true")
+      expect(screen.getByRole("list", { name: "Sources" })).toBeVisible()
+      expect(localStorage.getItem("ng_sources_collapsed")).toBe("1")
+    })
+
+    it("does not open for a normal sync when collapsed was remembered", () => {
+      localStorage.setItem("ng_sources_collapsed", "1")
+      renderCard(build({ steam: { linked: true, status: "syncing" } }, PARTLY))
+      expect(screen.getByRole("button", { name: "Show sources" })).toHaveAttribute("aria-expanded", "false")
+    })
+
+    it("applies the remembered collapse again once the problem clears", () => {
+      localStorage.setItem("ng_sources_collapsed", "1")
+      const { rerender } = render(<LibrarySourcesCard status={build({ steam: failing })} onAction={vi.fn()} />)
+      expect(screen.getByRole("button", { name: "Collapse" })).toBeInTheDocument()
+      rerender(<LibrarySourcesCard status={build({ steam: SYNCED })} onAction={vi.fn()} />)
+      expect(screen.getByRole("button", { name: "Show sources" })).toBeInTheDocument()
+    })
+
+    it("lets Collapse work while an error shows, keeping the summary and the error", async () => {
+      renderCard(build({ steam: failing }))
+      await userEvent.click(screen.getByRole("button", { name: "Collapse" }))
+      expect(screen.getByRole("button", { name: "Show sources" })).toHaveAttribute("aria-expanded", "false")
+      expect(screen.getByText("1 source needs attention")).toBeVisible()
       expect(screen.getByText("Steam can't see your games.")).toBeVisible()
       expect(screen.getByRole("button", { name: "Try again" })).toBeVisible()
+    })
+
+    it("re-opens a collapsed card when a different error appears", async () => {
+      const { rerender } = render(<LibrarySourcesCard status={build({ steam: failing })} onAction={vi.fn()} />)
+      await userEvent.click(screen.getByRole("button", { name: "Collapse" }))
+      rerender(<LibrarySourcesCard
+        status={build({ steam: failing, xbox: { linked: true, status: "needs_attention", error_code: "token_expired", action: "reconnect" } })}
+        onAction={vi.fn()}
+      />)
+      expect(screen.getByRole("button", { name: "Collapse" })).toHaveAttribute("aria-expanded", "true")
     })
 
     it("is expanded by default", () => {

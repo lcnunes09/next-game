@@ -104,6 +104,17 @@ test.describe("Library sources card", () => {
     await expect(page.getByText("All sources synced")).toBeVisible()
   })
 
+  test("a remembered collapse opens by itself for an error, but not for a normal sync", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("ng_sources_collapsed", "1"))
+    await openLibrary(page, STATES["private profile"])
+    await expect(page.getByRole("button", { name: "Collapse", exact: true })).toHaveAttribute("aria-expanded", "true")
+    expect(await page.evaluate(() => localStorage.getItem("ng_sources_collapsed"))).toBe("1")
+    await page.unroute("**/api/proxy/library/sync-status")
+    await page.route("**/api/proxy/library/sync-status", (route) => route.fulfill({ status: 200, json: STATES["partly loaded"] }))
+    await page.reload()
+    await expect(page.getByRole("button", { name: "Show sources" })).toHaveAttribute("aria-expanded", "false")
+  })
+
   test("keyboard reaches Manage accounts, Collapse and the error action in order", async ({ page }) => {
     await openLibrary(page, STATES["private profile"])
     const card = page.getByRole("region", { name: "Library sources" })
