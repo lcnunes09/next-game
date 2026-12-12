@@ -1,6 +1,6 @@
 # Spec: Agent push workflow and CI minute budget
 
-> **Status**: `in-progress` — Phase 1 implemented; browser-dependent verification pending
+> **Status**: `in-progress` — Phases 1 and 2 implemented (Phase 1 verified: 55/55 E2E+a11y locally); Phase 3 next
 > **Area**: `full-stack` (git hooks, Playwright config, GitHub Actions, agent permissions)
 > **Last updated**: 2026-12-11
 
@@ -143,6 +143,27 @@ Constraints:
   backend-only) before and after, from the Actions run timings.
 - A docs-only PR triggers no test jobs; a draft PR triggers none until ready.
 
+**As implemented** (Phase 2):
+- `test.yml`: a one-minute `changes` job reads the PR's file list from the API
+  (no checkout) and decides which of the two real jobs run. Skipped jobs count
+  as passing for branch protection, which is why filtering is done per job and
+  not with a workflow-level `paths-ignore` (that would leave required checks
+  pending forever). Drafts skip everything; `ready_for_review` triggers the run.
+  `frontend-lint`, `frontend-unit` and `frontend-env-scope` became one job.
+  The real `AUTH_SECRET`/`API_SECRET_KEY` GitHub secrets are no longer passed to
+  the Fast suite; neither suite reads them.
+- `secret-scan.yml`: PR event scans only `base..head`; the push-to-`main`
+  trigger is replaced by a weekly full-history scan and `workflow_dispatch`.
+  Drafts are still scanned (a pushed secret is exposed either way).
+- `test-full.yml`: Playwright browser cache. The `run-full` label trigger is
+  left for later.
+- `dependabot.yml`: monthly, grouped minor/patch updates, limit 3.
+- Required-check job names for Phase 3 branch protection:
+  `Frontend — Lint, Unit & Integration`, `Backend — Unit & Integration (pytest)`,
+  `gitleaks`.
+- Measuring the saving needs real PR runs; the first three PRs after merge are
+  the before/after sample.
+
 ### Phase 3 — Agent push permission and server-side enforcement
 
 **Goal**: agents can push a feature branch and open a PR; nothing reaches `main`
@@ -190,6 +211,7 @@ without CI and the owner.
 
 | Date | Change | Author |
 |---|---|---|
+| 2026-12-11 | Phase 2 implemented (job-level filtering, merged frontend job, PR-scoped secret scan with weekly full scan, Dependabot monthly/grouped, Playwright cache) | Claude |
 | 2026-12-11 | Tried a separate `distDir` for the gate; dropped it because Next rewrites tracked `tsconfig.json`/`next-env.d.ts` for a custom dist dir. The gate shares `.next`, so a running `npm run dev` must be stopped first. |
 | 2026-12-11 | Owner answers: reviewer agent required, branch prefixes confirmed, billing unknown. Phase 1 implemented. |
 | 2026-12-11 | Initial draft. Verified E2E/a11y need no real backend and only a matching `AUTH_SECRET`; measured CI cost drivers from recent runs | Claude |

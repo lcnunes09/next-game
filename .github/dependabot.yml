@@ -10,8 +10,14 @@ updates:
   - package-ecosystem: "npm"
     directory: "/frontend"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+    open-pull-requests-limit: 3
+    # One PR per month for minor/patch bumps instead of one per package: each
+    # Dependabot run and each PR it opens costs Actions minutes on a private repo.
+    # Majors stay separate so a breaking change is reviewed on its own.
+    groups:
+      npm-minor-patch:
+        update-types: ["minor", "patch"]
     ignore:
       # Deprecated: @testing-library/jest-dom ships its own types; do not add this back
       - dependency-name: "@types/testing-library__jest-dom"
@@ -24,5 +30,8 @@ updates:
   - package-ecosystem: "pip"
     directory: "/backend"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+    open-pull-requests-limit: 3
+    groups:
+      pip-minor-patch:
+        update-types: ["minor", "patch"]
