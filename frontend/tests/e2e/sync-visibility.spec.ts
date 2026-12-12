@@ -101,7 +101,7 @@ test.describe("Library sources card", () => {
     await page.getByRole("button", { name: "Collapse", exact: true }).click()
     await page.reload()
     await expect(page.getByRole("button", { name: "Show sources" })).toBeVisible()
-    await expect(page.getByText("All sources synced")).toBeVisible()
+    await expect(page.getByRole("list", { name: "Sources" })).toBeVisible()
   })
 
   test("a remembered collapse opens by itself for an error, but not for a normal sync", async ({ page }) => {

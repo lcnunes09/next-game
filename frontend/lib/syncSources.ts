@@ -135,15 +135,10 @@ function failing(status: SyncStatus): SyncSource[] {
   return (status.sources ?? []).filter((s) => s.status === "needs_attention")
 }
 
-export function summaryFor(status: SyncStatus): string {
-  const sources = status.sources ?? []
-  if (sources.some((s) => s.status === "syncing")) return "Syncing your library"
-  const bad = failing(status).length
-  if (bad > 0) return bad === 1 ? "1 source needs attention" : `${bad} sources need attention`
+/** A progress note for the collapsed card; sources and errors already show as chips and panels. */
+export function collapsedNoteFor(status: SyncStatus): string | null {
   const line = detailsLineFor(status.details)
-  if (line && !line.paused) return line.text
-  if (!sources.some((s) => s.status === "synced")) return "No sources synced yet"
-  return "All sources synced"
+  return line && !line.paused ? line.text : null
 }
 
 /** The remembered choice, or null when the owner never made one. */
