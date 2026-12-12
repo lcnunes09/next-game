@@ -147,7 +147,7 @@ export function detailsLineFor(details: SyncDetails | undefined): DetailsLine | 
   if (!details || (details.state !== "running" && details.state !== "blocked")) return null
   if (details.state === "blocked") {
     return {
-      text: "Loading game details is paused for now. It continues on its own.",
+      text: "Some game details are still waiting. They fill in on their own.",
       helper: "You can keep browsing.",
       percent: 0,
       paused: true,

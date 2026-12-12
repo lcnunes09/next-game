@@ -64,6 +64,33 @@ class TestSkipConditions:
         assert "skipped" not in result
 
 
+class TestDetailsEnrichment:
+    def test_a_successful_sync_starts_game_details_loading(self, db, monkeypatch):
+        user = make_user(db)
+        account = _account(db, user)
+        kicks = []
+        monkeypatch.setattr("services.nintendo.fetch_library", lambda token, na_id: {"titles": [], "device_count": 1})
+        monkeypatch.setattr("services.nintendo_sync.import_library", lambda db_, user_, titles: {"imported": 0})
+        # Patched in the imported function's own globals: other tests reload tasks.sync_tasks.
+        monkeypatch.setitem(run_switch_sync.__globals__, "kick_details_enrichment", lambda: kicks.append(1))
+
+        run_switch_sync(db, account)
+
+        assert kicks == [1]
+
+    def test_no_paired_console_does_not(self, db, monkeypatch):
+        user = make_user(db)
+        account = _account(db, user)
+        kicks = []
+        monkeypatch.setattr("services.nintendo.fetch_library", lambda token, na_id: {"titles": [], "device_count": 0})
+        # Patched in the imported function's own globals: other tests reload tasks.sync_tasks.
+        monkeypatch.setitem(run_switch_sync.__globals__, "kick_details_enrichment", lambda: kicks.append(1))
+
+        run_switch_sync(db, account)
+
+        assert kicks == []
+
+
 class TestSuccessfulSync:
     def test_imports_and_records_last_sync_at(self, db, monkeypatch):
         user = make_user(db)

@@ -210,6 +210,19 @@ def sync_library_task(self, steam_id: str = None):
             pass
 
 
+def kick_details_enrichment() -> None:
+    """
+    Start the IGDB and HowLongToBeat jobs now instead of at their next hourly
+    run, so newly imported games get their details within minutes. A queue
+    outage is logged and ignored; the hourly schedule still picks them up.
+    """
+    try:
+        enrich_igdb_task.delay()
+        enrich_hltb_task.delay()
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not queue game details loading after a sync", exc_info=True)
+
+
 @celery_app.task(name="tasks.sync_tasks.sync_xbox_library_task", bind=True, max_retries=2)
 def sync_xbox_library_task(self, user_id: int = None):
     """
@@ -258,6 +271,7 @@ def sync_xbox_library_task(self, user_id: int = None):
             result = xbox_sync.import_library(db, account.user, snapshot["titles"])
             account.last_sync_at = datetime.now(timezone.utc)
             account.sync_last_error = None
+            kick_details_enrichment()
             return result
         except xbox.XboxAuthExpired as exc:
             account.sync_last_error = sync_state.sanitize_error(str(exc))
@@ -320,6 +334,7 @@ def run_psn_sync(db, account) -> dict:
         result = psn_sync.import_library(db, account.user, snapshot["titles"])
         account.last_sync_at = datetime.now(timezone.utc)
         account.sync_last_error = None
+        kick_details_enrichment()
         return result
     except psn.PSNAuthenticationError as exc:
         account.sync_last_error = sync_state.sanitize_error(str(exc))
@@ -416,6 +431,7 @@ def run_switch_sync(db, account) -> dict:
         result = nintendo_sync.import_library(db, account.user, snapshot["titles"])
         account.last_sync_at = datetime.now(timezone.utc)
         account.sync_last_error = None
+        kick_details_enrichment()
         return result
     except nintendo.NintendoAuthenticationError as exc:
         account.sync_last_error = sync_state.sanitize_error(str(exc))
