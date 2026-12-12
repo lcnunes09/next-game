@@ -1,6 +1,6 @@
 # Spec: Agent push workflow and CI minute budget
 
-> **Status**: `in-progress` — Phases 1–3 implemented; Phase 1 verified (55/55 E2E+a11y locally); branch protection is the owner's remaining step
+> **Status**: `in-progress` — Phases 1–3 implemented and verified locally; branch protection on GitHub is the owner's remaining step
 > **Area**: `full-stack` (git hooks, Playwright config, GitHub Actions, agent permissions)
 > **Last updated**: 2026-12-11
 
@@ -211,7 +211,7 @@ without CI and the owner.
 
 | Date | Change | Author |
 |---|---|---|
-| 2026-12-11 | Phase 3 implemented: narrow push allow, bypass/merge/protection denies, self-protection of hook and settings files; owner steps documented in `docs/development.md`. Denials are NOT yet verified: dry-run refusals cannot tell the rules from the permission layer's automatic classifier, and a `branch:main` dry run was not refused (the `git push*:*` pattern is treated as prefix syntax). Fix: deny by substring on `main`/`master`, applied by the owner (agents cannot edit `.claude/settings.json`) | Claude |
+| 2026-12-11 | Phase 3 implemented: narrow push allow, bypass/merge/protection denies, self-protection of hook and settings files; owner steps documented in `docs/development.md`. A first version used `git push*:*`, which Claude Code reads as prefix syntax and never matched a refspec; replaced by substring denies on `main`/`master`, applied by the owner (agents cannot edit `.claude/settings.json`). Verified: a `branch:main` dry run that ran before the fix is refused after it, as is `branch:master`; a real push of a `chore/` branch is allowed | Claude |
 | 2026-12-11 | Phase 2 implemented (job-level filtering, merged frontend job, PR-scoped secret scan with weekly full scan, Dependabot monthly/grouped, Playwright cache) | Claude |
 | 2026-12-11 | Tried a separate `distDir` for the gate; dropped it because Next rewrites tracked `tsconfig.json`/`next-env.d.ts` for a custom dist dir. The gate shares `.next`, so a running `npm run dev` must be stopped first. |
 | 2026-12-11 | Owner answers: reviewer agent required, branch prefixes confirmed, billing unknown. Phase 1 implemented. |
