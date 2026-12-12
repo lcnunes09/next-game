@@ -2,7 +2,7 @@
 
 > **Status**: `in-progress` — Phase 1 being built; Phase 2 starts after Phase 1 merges
 > **Area**: `full-stack`
-> **Last updated**: 2026-12-12
+> **Last updated**: 2026-12-12 (Phase 1b added)
 
 ---
 
@@ -220,6 +220,45 @@ not jump when details arrive.
 
 ---
 
+### Phase 1b — Hide the card, freshness, details message (owner feedback; PRs 1b-1 to 1b-3)
+
+Owner feedback after Phase 1 shipped. Items already shipped: live refresh of
+the card and list (#296), chips stay visible when collapsed and the "All
+sources synced" line is removed (#297).
+
+**1b-1 — Hide the whole card.**
+- The card moves directly under the page header, above the stats.
+- An icon-only toggle (chevron, tooltip "Hide sync details" / "Show sync
+  details", `aria-expanded`, `aria-controls`) sits right after Sync All and
+  replaces the "Collapse" / "Show sources" text button. It hides the whole
+  card, chips included; the choice is remembered per browser.
+- A hidden card cannot hide a problem: the icon shows a dot while any source
+  needs attention or is outdated, and the card reopens by itself on an error
+  (owner decision B; the existing acknowledgement logic still applies).
+  Syncing and progress never reopen it.
+- With no remembered choice the card is hidden once every connected source is
+  fresh and nothing is loading, and shown otherwise. A remembered choice wins,
+  except for the error rule above.
+
+**1b-2 — Freshness.**
+- Each chip shows when its source last synced ("7h ago").
+- A source is *outdated* when its last sync is older than 2 days for Steam
+  (it syncs nightly, so a miss means something is wrong) or 14 days for Xbox,
+  PlayStation and Nintendo Switch (synced by hand only). Never-synced linked
+  sources keep their existing `needs_attention` state.
+- Outdated is a soft amber state with a "Sync now" action, not an error; it
+  counts for the toggle's dot but does not force the card open.
+- Thresholds are constants in one place and are computed from the existing
+  `last_sync_at` per source (no schema change, no migration).
+
+**1b-3 — "Loading game details is paused" message.**
+- Cause: details are filled by hourly jobs (IGDB at :00, HowLongToBeat at :30,
+  small batches), but `blocked` fires after 30 minutes without progress, so
+  newly synced games show "paused" until the next run.
+- Raise `DETAILS_BLOCKED_AFTER` to 3 hours (about two missed runs); start the
+  IGDB and HowLongToBeat jobs right after an Xbox, PlayStation or Switch sync;
+  reword the paused copy so it never reads as a failure.
+
 ## 5. Open questions
 
 - [x] Assumed: show all four sources always, not-connected ones as neutral
@@ -250,3 +289,4 @@ not jump when details arrive.
 | 2026-12-12 | Owner decision B: a source that needs attention opens a collapsed card automatically (nothing stored; the remembered collapse returns when the problem clears); syncing or details loading do not override a remembered collapse; pressing Collapse during an error collapses until the failing set changes or reload | Builder |
 | 2026-12-12 | Owner feedback after Phase 1: (1) a started sync must show in the card and the list must reload when a source finishes, without a page refresh; (2) collapsed card lists every platform; (3) hide/show becomes an icon near Sync All and the card moves under it; (4) drop "All sources synced"; (5) the "details paused" message must not show after a finished sync. Item 1 shipped as `fix/library-sync-live-refresh`; the rest follow as separate PRs | Claude |
 | 2026-12-12 | Owner feedback items 2 and 4 shipped as `feat/sync-sources-collapsed-chips`: the source chips stay visible when the card is collapsed (collapsing hides only the progress detail), and the "All sources synced" / "No sources synced yet" / "N sources need attention" summary line is removed because it misled when only some accounts are connected | Claude |
+| 2026-12-12 | Owner decisions: the toggle hides the whole card (not just collapses); freshness added with outdated limits of 2 days (Steam) and 14 days (Xbox, PlayStation, Switch); toggle shows a dot for attention/outdated; card hidden by default when everything is fresh. Added Phase 1b with three PRs | Claude |
