@@ -1,6 +1,6 @@
 # Spec: Sync visibility
 
-> **Status**: `draft`
+> **Status**: `approved` — Phase 1 may start; Phase 2 starts after Phase 1 merges
 > **Area**: `full-stack`
 > **Last updated**: 2026-12-12
 
@@ -217,13 +217,13 @@ not jump when details arrive.
 
 ## 5. Open questions
 
-- [ ] Assumed: show all four sources always, not-connected ones as neutral
-      chips, not only connected ones. Confirm.
-- [ ] Assumed: "ready notice dismissed" is stored in `localStorage` (this
+- [x] Assumed: show all four sources always, not-connected ones as neutral
+      chips, not only connected ones. Confirmed by the owner.
+- [x] Assumed: "ready notice dismissed" is stored in `localStorage` (this
       browser only); move to the database for the multi-user beta
-      (`specs/multi-user.md`). Confirm.
-- [ ] Assumed: the private Steam profile error links to Steam's privacy
-      settings and also explains the steps in words. Confirm.
+      (`specs/multi-user.md`). Confirmed by the owner.
+- [x] Assumed: the private Steam profile error links to Steam's privacy
+      settings and also explains the steps in words. Confirmed by the owner.
 - [ ] Does `details_state` need a migration, or can it be derived from the
       existing enrichment timestamps? (Settle at the start of PR 2.)
 - [ ] How long without progress before `details.state` becomes `blocked`
@@ -237,3 +237,4 @@ not jump when details arrive.
 | Date | Change | Author |
 |---|---|---|
 | 2026-12-12 | Initial draft from the approved UX design; added Manage accounts link and collapsible, remembered card as owner requirements | Spec writer |
+| 2026-12-12 | Owner confirmed the three assumed defaults and approved the spec; Phase 1 may start | Claude |
