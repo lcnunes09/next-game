@@ -205,7 +205,18 @@ export async function mockApiRoutes(page: Page, options?: MockApiRoutesOptions):
   // Sync (POST — kick off a sync) and sync-status (GET — poll it) are
   // separate endpoints, not one URL split by method.
   await page.route("**/api/proxy/library/sync-status", (route) =>
-    mockJsonOk(route, { status: "complete", last_sync_at: "2026-01-01T00:00:00Z", game_count: 3 })
+    mockJsonOk(route, {
+      status: "complete",
+      last_sync_at: "2026-01-01T00:00:00Z",
+      game_count: 3,
+      sources: [
+        { platform: "steam", label: "Steam", linked: true, status: "synced", game_count: 3, last_sync_at: "2026-01-01T00:00:00Z", error_code: null, error_detail: null, action: null },
+        ...[["xbox", "Xbox"], ["playstation", "PlayStation"], ["switch", "Nintendo Switch"]].map(([platform, label]) => ({
+          platform, label, linked: false, status: "not_connected", game_count: 0, last_sync_at: null, error_code: null, error_detail: null, action: null,
+        })),
+      ],
+      details: { total_games: 3, details_done: 3, hltb_done: 3, state: "done", blocked_reason: null, last_progress_at: null },
+    })
   )
   await page.route("**/api/proxy/library/sync**", (route) => mockJson(route, 202, { status: "syncing" }))
 
