@@ -13,7 +13,8 @@ import * as fs from "fs"
 import * as path from "path"
 import type { FullConfig } from "@playwright/test"
 import { createTestJWT } from "./auth"
-import { getCookieDomain } from "../../helpers/base-url"
+import { getBaseUrl, getCookieDomain } from "../../helpers/base-url"
+import { warmUpRoutes } from "../../helpers/e2e-warmup"
 
 /** Steam ID used by tests. When E2E_ENABLED=1, must match seeded user (76561198000000000). */
 const E2E_STEAM_ID = process.env.E2E_ENABLED === "1" ? "76561198000000000" : "76561198000000001"
@@ -45,4 +46,6 @@ export default async function globalSetup(_config: FullConfig): Promise<void> {
 
   const outPath = path.resolve(process.cwd(), "e2e-auth-state.json")
   fs.writeFileSync(outPath, JSON.stringify(storageState, null, 2))
+
+  await warmUpRoutes(getBaseUrl(), token)
 }
