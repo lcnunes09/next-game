@@ -16,4 +16,9 @@ describe("SectionHeader", () => {
     const { container } = render(<SectionHeader title="Plain" />)
     expect(container.querySelector("svg")).toBeNull()
   })
+
+  it("puts titleId on the heading", () => {
+    render(<SectionHeader title="Library sources" titleId="sources-heading" />)
+    expect(screen.getByRole("heading", { name: "Library sources" })).toHaveAttribute("id", "sources-heading")
+  })
 })
