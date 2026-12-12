@@ -337,6 +337,8 @@ The project uses Husky for Git hooks:
 - **Frontend** (when `frontend/**/*.{ts,tsx}` is staged): `npm run lint` then `vitest run --changed`
 - **Backend** (when `backend/**/*.py` is staged): `pytest tests/ -x -q`
 
+**Commit-msg** (runs on every `git commit`): the first line must follow Conventional Commits 1.0.0 (`scripts/check-commit-msg.sh`). Merge, revert and `fixup!`/`squash!` subjects are let through.
+
 **Pre-push** (runs on `git push`):
 1. Frontend lint — ESLint + type check
 2. Frontend unit + integration — Vitest with coverage
@@ -364,9 +366,11 @@ Each PR must correspond to **one phase** from a spec. Never bundle multiple spec
 ### PR Title and Body Format
 
 ```
-Title: [area] Short description
-       e.g.  [recommendations] Add HLTB times to recommendation cards
-             [backend] Add chat session CRUD endpoints
+Title: <type>(<scope>): <short description>      — Conventional Commits 1.0.0,
+       the same format as commit messages; with squash-merge the PR title
+       becomes the commit on main.
+       e.g.  feat(recommendations): add HLTB times to recommendation cards
+             feat(backend): add chat session CRUD endpoints
 
 Body:
 - What changed and why (reference the spec phase)

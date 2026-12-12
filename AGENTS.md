@@ -262,7 +262,7 @@ Local **pre-push** still runs the full gate (lint, unit, backend, E2E, a11y) so 
 
 ### Commit message format
 
-Use conventional commits with a scope:
+Use conventional commits with a scope (enforced by the `commit-msg` hook, which runs `scripts/check-commit-msg.sh`):
 
 ```
 <type>(<scope>): <short description>
@@ -325,10 +325,12 @@ This prevents a chain of dependent, unreviewed PRs that are hard to untangle.
 GitHub loads `.github/PULL_REQUEST_TEMPLATE.md` when you open a PR — **always fill it in** (summary, verify steps, migration/retraining). Never open or leave a PR with an empty description.
 
 ```
-Title: [area] Short description
-       e.g.  [recommendations] Add HLTB times to recommendation cards
-             [backend] Add chat session CRUD endpoints
-             [rag] Wire taste-profile retrieval into explanation prompt
+Title: <type>(<scope>): <short description>      — Conventional Commits 1.0.0,
+       the same format as commit messages; with squash-merge the PR title
+       becomes the commit on main.
+       e.g.  feat(recommendations): add HLTB times to recommendation cards
+             feat(backend): add chat session CRUD endpoints
+             fix(rag): wire taste-profile retrieval into explanation prompt
 
 Body:
 - What changed and why (reference the spec phase)
