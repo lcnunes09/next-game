@@ -1,8 +1,8 @@
 # Spec: Security hardening and cloud readiness
 
-> **Status**: `in-progress` — Phase 1 implemented, awaiting review; Phases 2–3 open
+> **Status**: `evolving` — Phase 1 merged (#283), pending the owner's first-sign-in check; Phases 2–3 open until the cloud target is chosen
 > **Area**: `full-stack` (auth, proxy, Docker Compose, containers)
-> **Last updated**: 2026-12-11
+> **Last updated**: 2026-12-12
 
 ---
 
@@ -94,6 +94,8 @@ Constraints:
 
 ### Phase 1 — Local exposure and sign-in correctness
 
+**Status**: merged (#283). The unit tests pass; the manual checks below have not been run on a real sign-in yet.
+
 **Goal**: nothing is reachable off-machine, only the owner can sign in, and
 the first sync starts.
 
@@ -174,4 +176,5 @@ Scoped when Phase 2 is merged.
 | Date | Change | Author |
 |---|---|---|
 | 2026-12-11 | Initial draft from a read-through of the sign-in flow, Compose file and Celery schedule | Claude |
+| 2026-12-12 | Phase 1 merged (#283). Unit-tested; the manual verification (loopback ports, allowed sign-in lands on `/library`, sync run appears) is still the owner's. Status set to `evolving`; Phases 2–3 wait on open question 1 | Claude |
 | 2026-12-11 | Phase 1 implemented (allowlist, sync route fix, Steam timeouts, log hygiene, loopback ports); frontend login page messages for `not_allowed` / `allowlist_missing` | Claude |
