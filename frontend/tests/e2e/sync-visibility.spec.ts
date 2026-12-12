@@ -18,7 +18,10 @@ function source(platform: string, label: string, over: Partial<Source> = {}): So
   }
 }
 
-const SYNCED = { linked: true, status: "synced", game_count: 940, last_sync_at: "2026-12-12T10:00:00Z" }
+const DAY_MS = 24 * 3_600_000
+// Relative to the run, because the app compares last_sync_at with the real clock.
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
+const SYNCED = { linked: true, status: "synced", game_count: 940, last_sync_at: ago(3_600_000) }
 
 function statusBody(
   steam: Partial<Source>,
@@ -55,6 +58,7 @@ const STATES: Record<string, ReturnType<typeof statusBody>> = {
     { details_done: 312, state: "running" }
   ),
   ready: statusBody(SYNCED, {}, {}),
+  outdated: statusBody(SYNCED, { ...SYNCED, game_count: 31, last_sync_at: ago(30 * DAY_MS) }, {}),
 }
 
 async function openLibrary(page: Page, body: unknown) {
@@ -118,6 +122,18 @@ test.describe("Library sources card", () => {
     await page.route("**/api/proxy/library/sync-status", (route) => route.fulfill({ status: 200, json: STATES["partly loaded"] }))
     await page.reload()
     await expect(page.getByRole("button", { name: "Sync details" })).toHaveAttribute("aria-expanded", "false")
+  })
+
+  test("an outdated source shows an amber chip with Sync now, and an amber dot once hidden", async ({ page }) => {
+    await openLibrary(page, STATES.outdated)
+    const toggle = page.getByRole("button", { name: "Sync details" })
+    await expect(toggle).toHaveAttribute("aria-expanded", "true")
+    const chip = page.getByRole("list", { name: "Sources" }).getByRole("listitem").filter({ hasText: "Xbox" })
+    await expect(chip).toContainText("30d ago · Outdated")
+    await expect(chip.getByRole("button", { name: /Sync now/ })).toBeVisible()
+    await toggle.click()
+    await expect(toggle.locator('[data-dot="warning"]')).toBeVisible()
+    await expect(toggle.getByText("1 source outdated")).toBeAttached()
   })
 
   test("a hidden card with a failing source shows a dot with the reason", async ({ page }) => {

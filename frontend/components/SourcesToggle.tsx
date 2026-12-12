@@ -43,7 +43,7 @@ export function SourcesToggle({ visible, controls, dot, onToggle }: SourcesToggl
                   data-dot={dot.level}
                   className={cn(
                     "absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full ring-2 ring-bg-base",
-                    dot.level === "danger" && "bg-danger-500"
+                    dot.level === "danger" ? "bg-danger-500" : "bg-warning-500"
                   )}
                 />
                 <span className="sr-only">{dot.reason}</span>

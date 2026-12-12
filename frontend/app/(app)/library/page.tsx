@@ -24,6 +24,7 @@ import { availablePlatforms, platformsOf, STEAM_PLATFORM } from "@/lib/platforms
 import { availableSubscriptionFilters, gameMatchesSubscriptionFilter, isSubscriptionFilterValue } from "@/lib/subscriptions"
 import { useSyncStatus } from "@/lib/hooks/useSyncStatus"
 import { useSourcesVisibility } from "@/lib/hooks/useSourcesVisibility"
+import { useNow } from "@/lib/hooks/useNow"
 import { SourcesToggle } from "@/components/SourcesToggle"
 
 // 1195 lines, only ever needed after a click — code-split it out of this
@@ -157,7 +158,8 @@ export default function LibraryPage() {
     onSourceSettled: () => { if (pageState !== "syncing") void loadLibrary({ silent: true }) },
   })
   const sourcesCardId = useId()
-  const sourcesCard = useSourcesVisibility(syncStatus)
+  const now = useNow()
+  const sourcesCard = useSourcesVisibility(syncStatus, now)
 
   // ── Tab-switch fade ──────────────────────────────────────────────────────
   const [gridFading, setGridFading] = useState(false)
@@ -518,6 +520,7 @@ export default function LibraryPage() {
         status={syncStatus}
         id={sourcesCardId}
         visible={sourcesCard.visible}
+        now={now}
         onAction={handleSourceAction}
       />
 

@@ -11,9 +11,14 @@ import {
   isCardVisible,
   isQuiet,
   attentionDotFor,
+  ageText,
+  isOutdated,
   errorSignature,
   syncMilestone,
 } from "@/lib/syncSources"
+
+const NOW = Date.parse("2026-12-12T12:00:00Z")
+const DAY = 24 * 3_600_000
 
 function source(overrides: Partial<SyncSource> = {}): SyncSource {
   return {
@@ -38,23 +43,29 @@ const NEVER_SHOWN = /igdb|howlongtobeat|hltb/i
 
 describe("chipFor", () => {
   it.each([
-    [{ status: "synced", game_count: 940 }, "Synced, 940 games", "check"],
-    [{ status: "synced", game_count: 1 }, "Synced, 1 game", "check"],
+    [{ status: "synced", game_count: 940 }, "940 games · 2h ago", "check"],
+    [{ status: "synced", game_count: 1 }, "1 game · 2h ago", "check"],
+    [{ status: "synced", game_count: 5, last_sync_at: null }, "5 games", "check"],
     [{ status: "syncing", game_count: 470 }, "Syncing, 470 games so far", "spinner"],
     [{ status: "syncing", game_count: 0 }, "Syncing", "spinner"],
     [{ status: "needs_attention", game_count: 0 }, "Needs attention", "alert"],
     [{ status: "not_connected", game_count: 0, linked: false }, "Not connected", "dash"],
   ] as const)("%j says %s with the %s icon", (over, text, icon) => {
-    const chip = chipFor(source(over))
+    const chip = chipFor(source(over), NOW)
     expect(chip.text).toBe(text)
     expect(chip.icon).toBe(icon)
     expect(chip.label).toBe("Steam")
     expect(chip.text).not.toMatch(NEVER_SHOWN)
   })
 
+  it("marks an outdated source with a clock, its age and the word Outdated", () => {
+    const chip = chipFor(source({ last_sync_at: new Date(NOW - 3 * DAY).toISOString() }), NOW)
+    expect(chip).toMatchObject({ text: "940 games · 3d ago · Outdated", icon: "clock", outdated: true })
+  })
+
   it("only a not-connected chip links to the accounts page", () => {
-    expect(chipFor(source({ status: "not_connected", linked: false })).href).toBe(ACCOUNTS_HREF)
-    expect(chipFor(source()).href).toBeNull()
+    expect(chipFor(source({ status: "not_connected", linked: false }), NOW).href).toBe(ACCOUNTS_HREF)
+    expect(chipFor(source(), NOW).href).toBeNull()
     expect(ACCOUNTS_HREF).toBe("/settings?tab=platforms")
   })
 })
@@ -188,34 +199,59 @@ describe("hidden memory", () => {
     ["stored hidden, details loading: hidden", true, status([source()], details()), false],
     ["stored hidden, needs attention: shown", true, failingStatus, true],
   ])("%s", (_name, stored, s, expected) => {
-    expect(isCardVisible(stored, s, null)).toBe(expected)
+    expect(isCardVisible(stored, s, NOW, null)).toBe(expected)
   })
 
   it("stays hidden for an error the owner already hid, until the errors change", () => {
     const acked = errorSignature(failingStatus)
     expect(acked).toBeTruthy()
-    expect(isCardVisible(true, failingStatus, acked)).toBe(false)
+    expect(isCardVisible(true, failingStatus, NOW, acked)).toBe(false)
     const other = status([source({ status: "needs_attention", error_code: "steam_profile_private" })])
-    expect(isCardVisible(true, other, acked)).toBe(true)
+    expect(isCardVisible(true, other, NOW, acked)).toBe(true)
   })
 
   it("is quiet only once something synced and nothing moves or fails", () => {
-    expect(isQuiet(okStatus)).toBe(true)
-    expect(isQuiet(idleStatus)).toBe(false)
-    expect(isQuiet(syncingStatus)).toBe(false)
-    expect(isQuiet(failingStatus)).toBe(false)
-    expect(isQuiet(null)).toBe(false)
+    expect(isQuiet(okStatus, NOW)).toBe(true)
+    expect(isQuiet(idleStatus, NOW)).toBe(false)
+    expect(isQuiet(syncingStatus, NOW)).toBe(false)
+    expect(isQuiet(failingStatus, NOW)).toBe(false)
+    expect(isQuiet(null, NOW)).toBe(false)
+  })
+
+  const staleSteam = status([source({ last_sync_at: new Date(NOW - 3 * DAY).toISOString() })])
+
+  it("is not quiet and shows the card by default when a source is outdated", () => {
+    expect(isQuiet(staleSteam, NOW)).toBe(false)
+    expect(isCardVisible(null, staleSteam, NOW)).toBe(true)
+  })
+
+  it("does not force the card open for an outdated source when the owner hid it", () => {
+    expect(isCardVisible(true, staleSteam, NOW)).toBe(false)
+  })
+
+  it("has an amber dot for outdated sources, and red wins over amber", () => {
+    expect(attentionDotFor(staleSteam, NOW)).toEqual({ level: "warning", reason: "1 source outdated" })
+    const both = status([
+      source({ last_sync_at: new Date(NOW - 3 * DAY).toISOString() }),
+      source({ platform: "xbox", status: "needs_attention" }),
+    ])
+    expect(attentionDotFor(both, NOW)?.level).toBe("danger")
+    const two = status([
+      source({ last_sync_at: new Date(NOW - 3 * DAY).toISOString() }),
+      source({ platform: "xbox", last_sync_at: new Date(NOW - 15 * DAY).toISOString() }),
+    ])
+    expect(attentionDotFor(two, NOW)?.reason).toBe("2 sources outdated")
   })
 
   it("has no attention dot when nothing fails", () => {
-    expect(attentionDotFor(okStatus)).toBeNull()
-    expect(attentionDotFor(null)).toBeNull()
+    expect(attentionDotFor(okStatus, NOW)).toBeNull()
+    expect(attentionDotFor(null, NOW)).toBeNull()
   })
 
   it("has a danger dot that counts failing sources", () => {
-    expect(attentionDotFor(failingStatus)).toEqual({ level: "danger", reason: "1 source needs attention" })
+    expect(attentionDotFor(failingStatus, NOW)).toEqual({ level: "danger", reason: "1 source needs attention" })
     const two = status([source({ status: "needs_attention" }), source({ platform: "xbox", status: "needs_attention" })])
-    expect(attentionDotFor(two)?.reason).toBe("2 sources need attention")
+    expect(attentionDotFor(two, NOW)?.reason).toBe("2 sources need attention")
   })
 
   it("has no error signature when nothing needs attention", () => {
@@ -261,5 +297,41 @@ describe("syncMilestone", () => {
   it("stays silent when a failure is merely still there", () => {
     const failed = status([source({ status: "needs_attention", error_code: "sync_failed" })])
     expect(syncMilestone(failed, failed)).toBeNull()
+  })
+})
+
+describe("freshness", () => {
+  it.each([
+    [30_000, "just now"],
+    [5 * 60_000, "5m ago"],
+    [7 * 3_600_000, "7h ago"],
+    [3 * DAY, "3d ago"],
+  ])("says how old %d ms is", (age, text) => {
+    expect(ageText(new Date(NOW - age).toISOString(), NOW)).toBe(text)
+  })
+
+  it("has no age without a usable time", () => {
+    expect(ageText(null, NOW)).toBeNull()
+    expect(ageText("not a date", NOW)).toBeNull()
+  })
+
+  it.each([
+    ["steam", 2 * DAY - 1000, false],
+    ["steam", 2 * DAY + 1000, true],
+    ["xbox", 13 * DAY, false],
+    ["xbox", 14 * DAY + 1000, true],
+    ["playstation", 14 * DAY + 1000, true],
+    ["switch", 3 * DAY, false],
+  ])("%s synced %d ms ago is outdated: %s", (platform, age, expected) => {
+    const s = source({ platform, last_sync_at: new Date(NOW - age).toISOString() })
+    expect(isOutdated(s, NOW)).toBe(expected)
+  })
+
+  it("never calls a source outdated unless it is synced with a time", () => {
+    const old = new Date(NOW - 30 * DAY).toISOString()
+    expect(isOutdated(source({ status: "syncing", last_sync_at: old }), NOW)).toBe(false)
+    expect(isOutdated(source({ status: "needs_attention", last_sync_at: old }), NOW)).toBe(false)
+    expect(isOutdated(source({ last_sync_at: null }), NOW)).toBe(false)
+    expect(isOutdated(source({ last_sync_at: "garbage" }), NOW)).toBe(false)
   })
 })
