@@ -6,7 +6,7 @@
  * 1. Generating a real JWT with the test AUTH_SECRET
  * 2. Setting it as the ng_session cookie before navigating
  *
- * AUTH_SECRET and BASE_URL must be set in .env (loaded by playwright.config.ts).
+ * AUTH_SECRET and BASE_URL are prepared by playwright.config.ts (tests/helpers/e2e-env.ts).
  */
 import { BrowserContext, Page } from "@playwright/test"
 import { SignJWT } from "jose"
@@ -15,7 +15,7 @@ import { getCookieDomain } from "../../helpers/base-url"
 function getAuthSecret(): string {
   const secret = process.env.AUTH_SECRET
   if (!secret) {
-    throw new Error("AUTH_SECRET is required for E2E. Set it in .env.")
+    throw new Error("AUTH_SECRET is required for E2E. It is prepared by playwright.config.ts.")
   }
   return secret
 }

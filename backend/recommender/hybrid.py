@@ -2522,7 +2522,7 @@ def _previous_accepted_ndcg(user: User, db: Session) -> Optional[float]:
             RankerEvalRun.outcome == "accepted",
             RankerEvalRun.created_at >= cutoff,
         )
-        .order_by(RankerEvalRun.created_at.desc())
+        .order_by(RankerEvalRun.created_at.desc(), RankerEvalRun.id.desc())
         .first()
     )
     return run.candidate_ndcg_10 if run else None

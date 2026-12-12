@@ -1,10 +1,18 @@
-# Fast CI: lint + unit/integration only. Runs on every PR to main.
-# Use "Test Suite (Full)" workflow for E2E, a11y, Docker, audit (manual or weekly).
+# Fast CI: lint + unit/integration only. Runs on every non-draft PR to main.
+# Use "Test Suite (Full)" workflow for E2E, a11y, Docker, audit (manual).
+# E2E and a11y are enforced by the local pre-push gate, not here (Actions minutes).
+#
+# Billing is per job, rounded up to the minute, so the shape is:
+#   - one cheap "changes" job decides which of the two real jobs are needed;
+#   - skipped jobs count as passing for branch protection, so docs-only and
+#     draft PRs cost one minute instead of ten;
+#   - lint and unit tests share one job (one `npm ci`).
 name: Test Suite (Fast)
 
 on:
   pull_request:
     branches: [main, master]
+    types: [opened, synchronize, reopened, ready_for_review]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -21,12 +29,53 @@ env:
   PYTHON_VERSION: "3.12"
 
 jobs:
-  frontend-lint:
-    name: "Frontend — Lint & Type Check"
+  changes:
+    name: "Detect changed areas"
+    if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      pull-requests: read
+    outputs:
+      frontend: ${{ steps.areas.outputs.frontend }}
+      backend: ${{ steps.areas.outputs.backend }}
+    steps:
+      # The PR's file list comes from the API, so no checkout is needed.
+      # A file outside docs/specs/markdown that matches neither area (CI config,
+      # hooks, root config) runs both areas.
+      - name: Classify changed files
+        id: areas
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')
+          frontend=false
+          backend=false
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            case "$f" in
+              docs/*|specs/*|llm-training/*|*.md|.github/PULL_REQUEST_TEMPLATE.md) ;;
+              frontend/*|package.json|package-lock.json|patches/*|.npmrc) frontend=true ;;
+              backend/*) backend=true ;;
+              *) frontend=true; backend=true ;;
+            esac
+          done <<< "$files"
+          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+          echo "backend=$backend" >> "$GITHUB_OUTPUT"
+
+  frontend:
+    name: "Frontend — Lint, Unit & Integration"
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: frontend
+    env:
+      BASE_URL: "http://localhost:3000"
 
     steps:
       - uses: actions/checkout@v4
@@ -49,35 +98,16 @@ jobs:
       - name: Lint and type-check
         run: npm run lint
 
-  frontend-unit:
-    name: "Frontend — Unit & Integration (Vitest)"
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
-    env:
-      AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
-      API_SECRET_KEY: ${{ secrets.API_SECRET_KEY }}
-      BASE_URL: "http://localhost:3000"
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Node.js ${{ env.NODE_VERSION }}
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: "npm"
-          cache-dependency-path: package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-        working-directory: .
-
       - name: Run unit + integration tests with coverage
         run: npm run test:coverage
         env:
           NODE_ENV: test
+
+      - name: Frontend env stays scoped to what it reads
+        run: |
+          touch .env
+          ./scripts/check-frontend-env.sh
+        working-directory: .
 
       - name: Add coverage to job summary
         if: always()
@@ -98,13 +128,13 @@ jobs:
 
   backend-unit:
     name: "Backend — Unit & Integration (pytest)"
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: backend
-    env:
-      AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
-      API_SECRET_KEY: ${{ secrets.API_SECRET_KEY }}
 
     steps:
       - uses: actions/checkout@v4
@@ -145,14 +175,3 @@ jobs:
               with open(path, 'a') as f:
                   f.write('## Backend coverage\n\n| Lines | Branches |\n| {:.1f}% | {:.1f}% |\n'.format(lr, br))
           "
-
-  frontend-env-scope:
-    name: "Frontend — env stays scoped to what it reads"
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Check docker compose config
-        run: |
-          touch .env
-          ./scripts/check-frontend-env.sh
