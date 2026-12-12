@@ -129,6 +129,8 @@ the first sync starts.
 
 ### Phase 2 — Cloud-ready containers and config
 
+**Scope note**: written for a single-user deployment. If the app is released to other users, the audit in `specs/multi-user.md` Phase 0 comes first and may change this phase (inference, sign-in gate, database).
+
 **Goal**: the images and Compose files are safe to run on a public host.
 
 **Changes** (to be refined once the provider is chosen):
@@ -184,6 +186,7 @@ Scoped when Phase 2 is merged.
 | Date | Change | Author |
 |---|---|---|
 | 2026-12-11 | Initial draft from a read-through of the sign-in flow, Compose file and Celery schedule | Claude |
+| 2026-12-12 | Phase 2 scope note: a multi-user release (`specs/multi-user.md`) may change it | Claude |
 | 2026-12-12 | Open question 2 answered: Ollama stays at home behind a private tunnel; question 1 proposed as a single VM with Compose, awaiting confirmation. Phase 2 notes the production Compose file has no `ollama` service | Claude |
 | 2026-12-12 | Phase 1 merged (#283). Unit-tested; the manual verification (loopback ports, allowed sign-in lands on `/library`, sync run appears) is still the owner's. Status set to `evolving`; Phases 2–3 wait on open question 1 | Claude |
 | 2026-12-11 | Phase 1 implemented (allowlist, sync route fix, Steam timeouts, log hygiene, loopback ports); frontend login page messages for `not_allowed` / `allowlist_missing` | Claude |
