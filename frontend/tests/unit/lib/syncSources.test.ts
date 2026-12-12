@@ -10,7 +10,7 @@ import {
   saveSourcesCollapsed,
   isExpanded,
   errorSignature,
-  summaryFor,
+  collapsedNoteFor,
   syncMilestone,
 } from "@/lib/syncSources"
 
@@ -145,24 +145,16 @@ describe("isBusy", () => {
   })
 })
 
-describe("summaryFor", () => {
-  it("reports all synced", () => {
-    expect(summaryFor(status([source()]))).toBe("All sources synced")
+describe("collapsedNoteFor", () => {
+  it("is null when nothing is loading", () => {
+    expect(collapsedNoteFor(status([source()]))).toBeNull()
   })
-  it("reports syncing first", () => {
-    expect(summaryFor(status([source({ status: "syncing" })]))).toBe("Syncing your library")
+  it("is null while a source syncs or fails; its chip says so", () => {
+    expect(collapsedNoteFor(status([source({ status: "syncing" })]))).toBeNull()
+    expect(collapsedNoteFor(status([source({ status: "needs_attention" })]))).toBeNull()
   })
-  it("counts sources needing attention", () => {
-    expect(summaryFor(status([source({ status: "needs_attention" })]))).toBe("1 source needs attention")
-    expect(summaryFor(status([
-      source({ status: "needs_attention" }), source({ platform: "xbox", status: "needs_attention" }),
-    ]))).toBe("2 sources need attention")
-  })
-  it("shows details progress when only details are loading", () => {
-    expect(summaryFor(status([source()], details()))).toBe("Loading game details: 312 of 940")
-  })
-  it("says nothing is synced when no source has games", () => {
-    expect(summaryFor(status([source({ status: "not_connected", linked: false })]))).toBe("No sources synced yet")
+  it("shows details progress when details are loading", () => {
+    expect(collapsedNoteFor(status([source()], details()))).toBe("Loading game details: 312 of 940")
   })
 })
 

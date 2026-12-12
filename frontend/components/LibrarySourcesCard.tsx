@@ -21,7 +21,7 @@ import {
   isExpanded,
   loadSourcesCollapsed,
   saveSourcesCollapsed,
-  summaryFor,
+  collapsedNoteFor,
   syncMilestone,
   type ChipIcon,
 } from "@/lib/syncSources"
@@ -81,6 +81,7 @@ export function LibrarySourcesCard({ status, onAction }: LibrarySourcesCardProps
   const errors = sources.filter((s) => s.status === "needs_attention")
   const syncing = sources.find((s) => s.status === "syncing")
   const detailsLine = detailsLineFor(status.details)
+  const collapsedNote = collapsedNoteFor(status)
   const loading = status.details?.state === "running"
   const tone = errors.length > 0
     ? "danger"
@@ -137,43 +138,43 @@ export function LibrarySourcesCard({ status, onAction }: LibrarySourcesCardProps
         }
       />
 
-      {!expanded && <p className="text-sm text-text-secondary">{summaryFor(status)}</p>}
+      <ul aria-label="Sources" className="flex flex-wrap gap-2">
+        {sources.map((source) => {
+          const chip = chipFor(source)
+          const content = (
+            <>
+              {ICONS[chip.icon]}
+              <span>
+                <b className="font-semibold">{chip.label}:</b> {chip.text}
+              </span>
+            </>
+          )
+          return (
+            <li key={source.platform}>
+              {chip.href ? (
+                <Link
+                  href={chip.href}
+                  className={cn(
+                    badgeVariants({ variant: CHIP_VARIANT[source.status] }),
+                    "gap-1.5 border-dashed hover:text-text-primary",
+                    FOCUS_RING
+                  )}
+                >
+                  {content}
+                </Link>
+              ) : (
+                <Badge variant={CHIP_VARIANT[source.status]} className="gap-1.5">
+                  {content}
+                </Badge>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+
+      {!expanded && collapsedNote && <p className="text-xs text-text-secondary">{collapsedNote}</p>}
 
       <div id={bodyId} hidden={!expanded} className="space-y-3">
-        <ul aria-label="Sources" className="flex flex-wrap gap-2">
-          {sources.map((source) => {
-            const chip = chipFor(source)
-            const content = (
-              <>
-                {ICONS[chip.icon]}
-                <span>
-                  <b className="font-semibold">{chip.label}:</b> {chip.text}
-                </span>
-              </>
-            )
-            return (
-              <li key={source.platform}>
-                {chip.href ? (
-                  <Link
-                    href={chip.href}
-                    className={cn(
-                      badgeVariants({ variant: CHIP_VARIANT[source.status] }),
-                      "gap-1.5 border-dashed hover:text-text-primary",
-                      FOCUS_RING
-                    )}
-                  >
-                    {content}
-                  </Link>
-                ) : (
-                  <Badge variant={CHIP_VARIANT[source.status]} className="gap-1.5">
-                    {content}
-                  </Badge>
-                )}
-              </li>
-            )
-          })}
-        </ul>
-
         {syncing ? (
           <div className="space-y-1.5">
             <p id={detailsLabelId} className="text-xs text-text-secondary">{syncingLine(syncing)}</p>

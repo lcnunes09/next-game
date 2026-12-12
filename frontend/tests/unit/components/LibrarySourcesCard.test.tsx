@@ -207,11 +207,16 @@ describe("LibrarySourcesCard", () => {
       expect(localStorage.getItem("ng_sources_collapsed")).toBe("1")
     })
 
-    it("opens collapsed when that was remembered, with a one-line summary", () => {
+    it("opens collapsed when that was remembered, still showing every platform", () => {
       localStorage.setItem("ng_sources_collapsed", "1")
       renderCard(build({ steam: SYNCED }))
       expect(screen.getByRole("button", { name: "Show sources" })).toBeInTheDocument()
-      expect(screen.getByText("All sources synced")).toBeVisible()
+      const list = screen.getByRole("list", { name: "Sources" })
+      expect(list).toBeVisible()
+      for (const label of ["Steam", "Xbox", "PlayStation", "Nintendo Switch"]) {
+        expect(within(list).getByText(`${label}:`)).toBeVisible()
+      }
+      expect(screen.queryByText("All sources synced")).not.toBeInTheDocument()
     })
 
     const failing = {
@@ -240,11 +245,11 @@ describe("LibrarySourcesCard", () => {
       expect(screen.getByRole("button", { name: "Show sources" })).toBeInTheDocument()
     })
 
-    it("lets Collapse work while an error shows, keeping the summary and the error", async () => {
+    it("lets Collapse work while an error shows, keeping the chips and the error", async () => {
       renderCard(build({ steam: failing }))
       await userEvent.click(screen.getByRole("button", { name: "Collapse" }))
       expect(screen.getByRole("button", { name: "Show sources" })).toHaveAttribute("aria-expanded", "false")
-      expect(screen.getByText("1 source needs attention")).toBeVisible()
+      expect(screen.getByRole("list", { name: "Sources" })).toBeVisible()
       expect(screen.getByText("Steam can't see your games.")).toBeVisible()
       expect(screen.getByRole("button", { name: "Try again" })).toBeVisible()
     })
