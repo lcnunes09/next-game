@@ -140,7 +140,6 @@ export default function LibraryPage() {
   // Dialog's own exit handling normally.
   const [hasOpenedModal, setHasOpenedModal] = useState(false)
   const [visibleStatuses, setVisibleStatuses] = useState<GameStatus[]>([])
-  const { status: syncStatus, refresh: refreshSyncStatus } = useSyncStatus()
   /** Shown when POST /sync fails to start; background failures show in the sources card */
   const [syncFailureMessage, setSyncFailureMessage] = useState<string | null>(null)
   // Xbox/PSN — linked, available accounts only (steam is handled separately
@@ -148,6 +147,13 @@ export default function LibraryPage() {
   const [otherPlatforms, setOtherPlatforms] = useState<PlatformAccount[]>([])
   const [syncingPlatforms, setSyncingPlatforms] = useState<Set<string>>(new Set())
   const platformPollRefs = useRef<Record<string, ReturnType<typeof setInterval>>>({})
+  // Polls while a sync this page started is running, and reloads the list in
+  // place when any source finishes, so new games appear without a refresh.
+  const { status: syncStatus, refresh: refreshSyncStatus } = useSyncStatus(undefined, {
+    active: manualSyncing || syncingPlatforms.size > 0,
+    // The full-page "syncing" state reloads the library itself once its sync ends.
+    onSourceSettled: () => { if (pageState !== "syncing") void loadLibrary({ silent: true }) },
+  })
 
   // ── Tab-switch fade ──────────────────────────────────────────────────────
   const [gridFading, setGridFading] = useState(false)
@@ -326,16 +332,16 @@ export default function LibraryPage() {
         } else if (s.status === "complete") {
           stopPlatformPolling(platform)
           setSyncingPlatforms((prev) => { const next = new Set(prev); next.delete(platform); return next })
-          await loadLibrary()
+          await loadLibrary({ silent: true })
           await refreshSyncStatus()
         }
       } catch { /* ignore transient errors */ }
     }, 5000)
   }
 
-  async function loadLibrary() {
+  async function loadLibrary({ silent = false }: { silent?: boolean } = {}) {
     if (!steamId) return
-    setPageState("loading")
+    if (!silent) setPageState("loading")
     try {
       const [gamesData, statsData] = await Promise.all([
         getLibrary({ limit: 500 }),
@@ -562,7 +568,7 @@ export default function LibraryPage() {
             icon={AlertCircle}
             title="Something went wrong"
             description="Something went wrong loading your library. Try syncing again — if the problem persists, the service may be restarting."
-            action={<Button onClick={loadLibrary} variant="secondary" size="sm">Retry</Button>}
+            action={<Button onClick={() => void loadLibrary()} variant="secondary" size="sm">Retry</Button>}
           />
         )}
 
