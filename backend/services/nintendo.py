@@ -50,6 +50,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import httpx
 
 from config import get_settings
+from services import sync_messages
 from services.rate_limiter import Lane, acquire
 
 logger = logging.getLogger(__name__)
@@ -228,10 +229,7 @@ def _mint_access_token(session_token: str, *, lane: Lane, timeout: float) -> str
         )
         response.raise_for_status()
     except httpx.HTTPError as exc:
-        raise NintendoAuthenticationError(
-            "This Nintendo Switch link has stopped working — link it again "
-            "from Settings."
-        ) from exc
+        raise NintendoAuthenticationError(sync_messages.SWITCH_LINK_STOPPED) from exc
 
     access_token = response.json().get("access_token")
     if not access_token:

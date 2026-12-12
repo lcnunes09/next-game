@@ -40,4 +40,26 @@ describe("Progress", () => {
     const { container } = render(<Progress value={50} color={color} aria-label="x" />)
     expect(container.querySelector(`.${cls.replace("/", "\\/")}`)).not.toBeNull()
   })
+
+  describe("indeterminate", () => {
+    it("has no value for assistive tech and a sliding indicator", () => {
+      const { container } = render(<Progress indeterminate aria-label="Finding games" />)
+      const bar = screen.getByRole("progressbar", { name: "Finding games" })
+      expect(bar).not.toHaveAttribute("aria-valuenow")
+      expect(bar).toHaveAttribute("data-state", "indeterminate")
+      const indicator = container.querySelector("[data-state='indeterminate'] > div")
+      expect(indicator).toHaveClass("animate-slide-bar")
+    })
+
+    it("falls back to a static filled bar under reduced motion", () => {
+      const { container } = render(<Progress indeterminate aria-label="x" />)
+      const indicator = container.querySelector("[data-state='indeterminate'] > div")
+      expect(indicator).toHaveClass("motion-reduce:animate-none", "motion-reduce:w-full")
+    })
+
+    it("does not slide a determinate bar", () => {
+      const { container } = render(<Progress value={10} aria-label="x" />)
+      expect(container.querySelector(".animate-slide-bar")).toBeNull()
+    })
+  })
 })

@@ -1,0 +1,49 @@
+"""
+User-facing sync error messages shared by the code that writes them and the
+code that classifies them (services.sync_status.classify_error).
+
+Keeping them here means a reworded message cannot silently change which
+"what to do next" copy the Library page shows.
+"""
+
+STEAM_PROFILE_PRIVATE = (
+    "Steam can't see your games. Set your profile's Game details to Public, then sync again."
+)
+STEAM_PROFILE_NOT_FOUND = (
+    "Steam profile not found. Make sure your Steam profile is set to public, then sync again."
+)
+
+XBOX_AUTH_EXPIRED = "The Xbox authorisation is no longer valid. Link the account again."
+
+PSN_SESSION_EXPIRED = (
+    "That PlayStation session has expired — link your account again on the Platforms tab."
+)
+PSN_CODE_REJECTED = (
+    "That PlayStation code didn't work — it may be malformed, already "
+    "used, or expired. Get a fresh one and try again."
+)
+PSN_CODE_STOPPED = (
+    "Your PlayStation code has stopped working — most likely it's "
+    "simply expired, which happens roughly every 10 days. Paste a "
+    "fresh one to keep syncing."
+)
+PSN_AUTH_MISSING = "The PlayStation authorisation is missing. Link the account again."
+
+SWITCH_LINK_STOPPED = (
+    "This Nintendo Switch link has stopped working — link it again "
+    "from Settings."
+)
+SWITCH_LINK_EXPIRED = "This Nintendo link has expired or was already used. Start the link again."
+
+#: Messages that mean "the stored authorisation no longer works".
+TOKEN_EXPIRED_MESSAGES = frozenset({
+    XBOX_AUTH_EXPIRED, PSN_SESSION_EXPIRED, PSN_CODE_REJECTED, PSN_CODE_STOPPED,
+    PSN_AUTH_MISSING, SWITCH_LINK_STOPPED, SWITCH_LINK_EXPIRED,
+})
+
+#: Constant names the classifier relies on; tests pin their wording.
+ALL_CLASSIFIED = (
+    "STEAM_PROFILE_PRIVATE", "STEAM_PROFILE_NOT_FOUND", "XBOX_AUTH_EXPIRED", "PSN_SESSION_EXPIRED",
+    "PSN_CODE_REJECTED", "PSN_CODE_STOPPED", "PSN_AUTH_MISSING", "SWITCH_LINK_STOPPED",
+    "SWITCH_LINK_EXPIRED",
+)

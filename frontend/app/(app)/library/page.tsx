@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useRef, useMemo, useCallback } from "react"
 import dynamic from "next/dynamic"
-import Link from "next/link"
 import { useWindowVirtualizer } from "@tanstack/react-virtual"
 import { toast } from "sonner"
 import { RefreshCw, Loader2, AlertCircle, Gamepad2, RotateCcw } from "lucide-react"
@@ -11,18 +10,19 @@ import { GameCard } from "@/components/GameCard"
 import { EmptyState } from "@/components/ui/empty-state"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { StatsOverview } from "@/components/StatsOverview"
+import { LibrarySourcesCard } from "@/components/LibrarySourcesCard"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { UserGame, LibraryStats, GameStatus } from "@/types"
 import {
-  getLibrary, getCatalogGames, getStats, triggerSync, getSyncStatus, recalculateStatuses, ApiError,
-  getPlatforms, getPlatformSyncStatus, syncPlatform, type PlatformAccount,
+  getLibrary, getCatalogGames, getStats, triggerSync, recalculateStatuses, ApiError,
+  getPlatforms, getPlatformSyncStatus, syncPlatform, type PlatformAccount, type SyncSource,
 } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
 import { loadVisibleStatuses } from "@/lib/statuses"
-import { availablePlatforms, platformsOf } from "@/lib/platforms"
+import { availablePlatforms, platformsOf, STEAM_PLATFORM } from "@/lib/platforms"
 import { availableSubscriptionFilters, gameMatchesSubscriptionFilter, isSubscriptionFilterValue } from "@/lib/subscriptions"
-import { formatLocalDate } from "@/lib/utils"
+import { useSyncStatus } from "@/lib/hooks/useSyncStatus"
 
 // 1195 lines, only ever needed after a click — code-split it out of this
 // page's bundle. Rendered conditionally below (only once modalOpen is
@@ -140,17 +140,12 @@ export default function LibraryPage() {
   // Dialog's own exit handling normally.
   const [hasOpenedModal, setHasOpenedModal] = useState(false)
   const [visibleStatuses, setVisibleStatuses] = useState<GameStatus[]>([])
-  const [lastSyncAt, setLastSyncAt] = useState<string | null>(null)
-  /** Shown when POST /sync fails or GET /sync-status reports a background sync error */
+  const { status: syncStatus, refresh: refreshSyncStatus } = useSyncStatus()
+  /** Shown when POST /sync fails to start; background failures show in the sources card */
   const [syncFailureMessage, setSyncFailureMessage] = useState<string | null>(null)
   // Xbox/PSN — linked, available accounts only (steam is handled separately
   // above; an unlinked or "not_configured" platform has nothing to sync).
   const [otherPlatforms, setOtherPlatforms] = useState<PlatformAccount[]>([])
-  // Keyed by platform id ("xbox"/"playstation") — a platform-specific
-  // failure (most importantly an expired token) must surface on its own,
-  // not get hidden behind Steam's own sync state or overwritten by another
-  // platform's result.
-  const [platformSyncErrors, setPlatformSyncErrors] = useState<Record<string, string>>({})
   const [syncingPlatforms, setSyncingPlatforms] = useState<Set<string>>(new Set())
   const platformPollRefs = useRef<Record<string, ReturnType<typeof setInterval>>>({})
 
@@ -167,7 +162,6 @@ export default function LibraryPage() {
     setFilters(newFilters)
   }, [filters.status])
 
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const gridRef = useRef<HTMLDivElement>(null)
   const columns = useColumnCount()
 
@@ -279,17 +273,30 @@ export default function LibraryPage() {
   }, [])
 
   useEffect(() => () => {
-    stopPolling()
     stopAllPlatformPolling()
     if (fadeRef.current) clearTimeout(fadeRef.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // ── Sync helpers ──────────────────────────────────────────────────────────
-  function stopPolling() {
-    if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null }
-  }
+  // The sources card's status poll also drives this page: while the full-page
+  // "syncing" state shows, a finished sync (complete or failed) reloads the
+  // library, and an unfinished one updates the progress message.
+  useEffect(() => {
+    if (pageState !== "syncing" || !syncStatus) return
+    if (syncStatus.status === "syncing") {
+      setSyncMessage(
+        syncStatus.game_count
+          ? `Syncing… ${syncStatus.game_count} games imported so far`
+          : "Syncing your Steam library — this can take a few minutes for large libraries"
+      )
+    } else if (syncStatus.status === "complete" || syncStatus.status === "error") {
+      setSyncFailureMessage(null)
+      void loadLibrary()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncStatus, pageState])
 
+  // ── Sync helpers ──────────────────────────────────────────────────────────
   function stopPlatformPolling(platform: string) {
     const handle = platformPollRefs.current[platform]
     if (handle) { clearInterval(handle); delete platformPollRefs.current[platform] }
@@ -299,19 +306,11 @@ export default function LibraryPage() {
     Object.keys(platformPollRefs.current).forEach(stopPlatformPolling)
   }
 
-  /** Linked, available non-Steam accounts and their last known error, if
-   * any — so an expired Xbox/PSN token shows up on page load, not only
-   * after the next manual sync attempt happens to fail again. */
+  /** Linked, available non-Steam accounts; their sync errors show in the sources card. */
   async function loadOtherPlatforms() {
     const list = await getPlatforms().catch(() => null)
     if (!list) return
-    const linked = list.filter((p) => p.platform !== "steam" && p.linked && p.available)
-    setOtherPlatforms(linked)
-    const errors: Record<string, string> = {}
-    for (const p of linked) {
-      if (p.sync_last_error) errors[p.platform] = p.sync_last_error
-    }
-    if (Object.keys(errors).length > 0) setPlatformSyncErrors(errors)
+    setOtherPlatforms(list.filter((p) => p.platform !== "steam" && p.linked && p.available))
   }
 
   function pollPlatformSync(platform: string) {
@@ -323,44 +322,12 @@ export default function LibraryPage() {
         if (s.status === "error" && s.error) {
           stopPlatformPolling(platform)
           setSyncingPlatforms((prev) => { const next = new Set(prev); next.delete(platform); return next })
-          setPlatformSyncErrors((prev) => ({ ...prev, [platform]: s.error! }))
+          await refreshSyncStatus()
         } else if (s.status === "complete") {
           stopPlatformPolling(platform)
           setSyncingPlatforms((prev) => { const next = new Set(prev); next.delete(platform); return next })
-          setPlatformSyncErrors((prev) => {
-            if (!(platform in prev)) return prev
-            const next = { ...prev }
-            delete next[platform]
-            return next
-          })
           await loadLibrary()
-        }
-      } catch { /* ignore transient errors */ }
-    }, 5000)
-  }
-
-  function startPolling() {
-    stopPolling()
-    pollRef.current = setInterval(async () => {
-      try {
-        const s = await getSyncStatus()
-        if (s.status === "error" && s.error) {
-          stopPolling()
-          setSyncFailureMessage(s.error)
-          setPageState("ready")
-          if (s.last_sync_at) setLastSyncAt(s.last_sync_at)
-          await loadLibrary()
-        } else if (s.status === "complete") {
-          stopPolling()
-          setSyncFailureMessage(null)
-          if (s.last_sync_at) setLastSyncAt(s.last_sync_at)
-          await loadLibrary()
-        } else if (s.status === "syncing") {
-          setSyncMessage(
-            s.game_count
-              ? `Syncing… ${s.game_count} games imported so far`
-              : "Syncing your Steam library — this can take a few minutes for large libraries"
-          )
+          await refreshSyncStatus()
         }
       } catch { /* ignore transient errors */ }
     }, 5000)
@@ -370,26 +337,20 @@ export default function LibraryPage() {
     if (!steamId) return
     setPageState("loading")
     try {
-      const [gamesData, statsData, syncStatus] = await Promise.all([
+      const [gamesData, statsData] = await Promise.all([
         getLibrary({ limit: 500 }),
         getStats().catch(() => null),
-        getSyncStatus().catch(() => null),
       ])
       setAllGames(gamesData)
       setStats(statsData)
-      if (syncStatus?.last_sync_at) setLastSyncAt(syncStatus.last_sync_at)
-      if (syncStatus?.status === "error" && syncStatus.error) {
-        setSyncFailureMessage(syncStatus.error)
-      } else if (syncStatus?.status === "complete") {
-        setSyncFailureMessage(null)
-      }
       setPageState("ready")
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
-        setPageState("syncing")
-        setSyncMessage("Starting your first Steam library sync…")
         try { await triggerSync() } catch { /* already syncing */ }
-        startPolling()
+        // A fresh status first: the page-state effect below must not read the previous one.
+        await refreshSyncStatus()
+        setSyncMessage("Starting your first Steam library sync…")
+        setPageState("syncing")
       } else {
         setPageState("error")
       }
@@ -400,12 +361,11 @@ export default function LibraryPage() {
     if (!steamId) return
     setManualSyncing(true)
     setSyncFailureMessage(null)
-    setPlatformSyncErrors({})
     try {
       await triggerSync({ force: true })
-      setPageState("syncing")
+      await refreshSyncStatus()
       setSyncMessage("Re-syncing your library with Steam…")
-      startPolling()
+      setPageState("syncing")
     } catch (err) {
       setPageState("ready")
       if (err instanceof ApiError) {
@@ -427,10 +387,28 @@ export default function LibraryPage() {
         await syncPlatform(p.platform)
         pollPlatformSync(p.platform)
       } catch (err) {
-        const message = err instanceof ApiError ? err.message : `Could not start ${p.label} sync.`
-        setPlatformSyncErrors((prev) => ({ ...prev, [p.platform]: message }))
+        toast.error(err instanceof ApiError ? err.message : `Could not start ${p.label} sync.`)
       }
     }
+    void refreshSyncStatus()
+  }
+
+  /** The one action on a failing source in the sources card. */
+  async function handleSourceAction(source: SyncSource) {
+    try {
+      if (source.platform === STEAM_PLATFORM) {
+        await triggerSync({ force: true })
+        await refreshSyncStatus()
+        setSyncMessage("Re-syncing your library with Steam…")
+        setPageState("syncing")
+      } else {
+        await syncPlatform(source.platform)
+        pollPlatformSync(source.platform)
+      }
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : `Could not start ${source.label} sync.`)
+    }
+    await refreshSyncStatus()
   }
 
   async function handleRecalculate() {
@@ -514,16 +492,13 @@ export default function LibraryPage() {
                   : otherPlatforms.length > 0 ? "Sync All" : "Sync Steam"}
               </Button>
             </div>
-            {lastSyncAt && (
-              <span className="text-xs text-text-muted">
-                Last sync: {formatLocalDate(lastSyncAt)}
-              </span>
-            )}
           </div>
         }
       />
 
       {stats && <StatsOverview stats={stats} />}
+
+      <LibrarySourcesCard status={syncStatus} onAction={handleSourceAction} />
 
         {syncFailureMessage && pageState === "ready" && (
           <div
@@ -544,42 +519,6 @@ export default function LibraryPage() {
             </div>
           </div>
         )}
-
-        {Object.entries(platformSyncErrors).map(([platform, message]) => {
-          const label = otherPlatforms.find((p) => p.platform === platform)?.label ?? platform
-          return (
-            <div
-              key={platform}
-              role="alert"
-              className="flex items-start gap-3 rounded-lg border border-danger-500/40 bg-danger-950/30 px-4 py-3 text-sm text-text-primary"
-            >
-              <AlertCircle className="h-5 w-5 text-danger-400 shrink-0 mt-0.5" aria-hidden />
-              <div className="min-w-0 flex-1 space-y-2">
-                <p className="font-medium text-danger-200">{label} sync issue</p>
-                <p className="text-text-muted wrap-break-word">{message}</p>
-                <div className="flex items-center gap-3">
-                  <Link
-                    href="/settings?tab=platforms"
-                    className="text-xs text-text-secondary underline hover:text-text-primary"
-                  >
-                    Fix in Settings
-                  </Link>
-                  <button
-                    type="button"
-                    className="text-xs text-text-secondary underline hover:text-text-primary"
-                    onClick={() => setPlatformSyncErrors((prev) => {
-                      const next = { ...prev }
-                      delete next[platform]
-                      return next
-                    })}
-                  >
-                    Dismiss
-                  </button>
-                </div>
-              </div>
-            </div>
-          )
-        })}
 
         {/* ── Loading skeleton ── */}
         {pageState === "loading" && (

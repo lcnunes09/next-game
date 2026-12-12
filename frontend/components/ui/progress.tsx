@@ -26,13 +26,15 @@ const Progress = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof ProgressPrimitive.Root> & {
     color?: ProgressColor
     size?: ProgressSize
+    /** Unknown amount of work: no value is exposed, the bar slides (static under reduced motion). */
+    indeterminate?: boolean
   }
->(({ className, value, color = "purple", size = "md", ...props }, ref) => {
+>(({ className, value, color = "purple", size = "md", indeterminate = false, ...props }, ref) => {
   const pct = Math.max(0, Math.min(100, value ?? 0))
   return (
     <ProgressPrimitive.Root
       ref={ref}
-      value={pct}
+      value={indeterminate ? null : pct}
       className={cn(
         "relative w-full overflow-hidden rounded-full bg-bg-elevated",
         SIZE_CLASS[size],
@@ -40,10 +42,19 @@ const Progress = React.forwardRef<
       )}
       {...props}
     >
-      <ProgressPrimitive.Indicator
-        className={cn("h-full w-full flex-1 transition-all duration-500", COLOR_CLASS[color])}
-        style={{ transform: `translateX(-${100 - pct}%)` }}
-      />
+      {indeterminate ? (
+        <ProgressPrimitive.Indicator
+          className={cn(
+            "h-full w-2/5 animate-slide-bar rounded-full motion-reduce:w-full motion-reduce:animate-none motion-reduce:opacity-50",
+            COLOR_CLASS[color]
+          )}
+        />
+      ) : (
+        <ProgressPrimitive.Indicator
+          className={cn("h-full w-full flex-1 transition-all duration-500", COLOR_CLASS[color])}
+          style={{ transform: `translateX(-${100 - pct}%)` }}
+        />
+      )}
     </ProgressPrimitive.Root>
   )
 })

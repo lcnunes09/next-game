@@ -12,7 +12,7 @@ from typing import Optional
 from database import get_db
 from api.deps import current_steam_id, current_user
 import platforms
-from services import sync_state
+from services import sync_messages, sync_state, sync_status
 from models import User, UserGame, UserGameSource, Game, SubscriptionCatalogEntry
 from schemas import UserGameRead, UserGameUpdate, VALID_STATUSES
 from services import library_rollup
@@ -514,19 +514,24 @@ def get_sync_status(steam_id: str = Depends(current_steam_id), db: Session = Dep
 
     game_count = db.query(UserGame).filter(UserGame.user_id == user.id).count()
     last_sync = account.last_sync_at.isoformat() if account.last_sync_at else None
+    extra = {
+        "sources": [s.model_dump() for s in sync_status.build_sources(db, user)],
+        "details": sync_status.build_details(db, user, now).model_dump(),
+    }
 
     if account.sync_started_at is not None:
-        return {"status": "syncing", "game_count": game_count, "last_sync_at": last_sync}
+        return {"status": "syncing", "game_count": game_count, "last_sync_at": last_sync, **extra}
     if account.sync_last_error:
         return {
             "status": "error",
             "error": account.sync_last_error,
             "game_count": game_count,
             "last_sync_at": last_sync,
+            **extra,
         }
     if not account.last_sync_at:
-        return {"status": "syncing"}
-    return {"status": "complete", "last_sync_at": last_sync, "game_count": game_count}
+        return {"status": "syncing", **extra}
+    return {"status": "complete", "last_sync_at": last_sync, "game_count": game_count, **extra}
 
 
 @router.post("/sync", status_code=202)
@@ -559,6 +564,14 @@ async def trigger_sync(
     return {"status": "syncing", "steam_id": steam_id}
 
 
+def _steam_library_is_unseen(db: Session, user: User, steam_id: str) -> bool:
+    """True when this Steam account never synced or the user has no games yet."""
+    account = sync_state.steam_account(db, steam_id)
+    if account is None or account.last_sync_at is None:
+        return True
+    return db.query(UserGame.id).filter(UserGame.user_id == user.id).first() is None
+
+
 async def _sync_library_bg(steam_id: str) -> None:
     from sqlalchemy.orm import joinedload
     from database import SessionLocal
@@ -573,14 +586,20 @@ async def _sync_library_bg(steam_id: str) -> None:
         profile = await fetch_player_summary(steam_id)
         if not profile:
             logger.warning("Sync skipped: Steam profile not found for %s", steam_id)
-            sync_state.set_steam_error(
-                steam_id,
-                "Steam profile not found. Make sure your Steam profile is set to public, then sync again.",
-            )
+            sync_state.set_steam_error(steam_id, sync_messages.STEAM_PROFILE_NOT_FOUND)
             return
 
         user = upsert_user(db, steam_id, profile)
         games_raw = await fetch_owned_games(steam_id)
+
+        # GetOwnedGames answers an empty list both for a private profile and
+        # for a public profile whose "Game details" are private. With nothing
+        # imported yet that must not end as an empty "success"; an empty answer
+        # for a library that already has games is left alone (never wipe or alarm).
+        if not games_raw and _steam_library_is_unseen(db, user, steam_id):
+            logger.warning("Sync found no games and nothing imported yet for %s", steam_id)
+            sync_state.set_steam_error(steam_id, sync_messages.STEAM_PROFILE_PRIVATE)
+            return
 
         played = [g for g in games_raw if g.get("playtime_forever", 0) > 0]
         played_ids = {g["appid"] for g in played}

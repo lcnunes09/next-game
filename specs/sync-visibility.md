@@ -1,6 +1,6 @@
 # Spec: Sync visibility
 
-> **Status**: `approved` — Phase 1 may start; Phase 2 starts after Phase 1 merges
+> **Status**: `in-progress` — Phase 1 being built; Phase 2 starts after Phase 1 merges
 > **Area**: `full-stack`
 > **Last updated**: 2026-12-12
 
@@ -59,9 +59,13 @@ it does not redesign it.
 - [ ] **Collapsible card.** The whole card has a Collapse / Show sources button
       (`aria-expanded`, `aria-controls`). The collapsed or expanded choice is
       remembered per browser in `localStorage`, same pattern as
-      `frontend/lib/statuses.ts`. The card is expanded by default while
-      anything is syncing or failing, and it collapses on its own only after
-      the "ready" notice is dismissed (PR 2). The collapsed form still shows a
+      `frontend/lib/statuses.ts`. With no remembered choice the card is
+      expanded. A remembered collapse holds while syncing or loading details,
+      but a source that needs attention opens the card by itself without
+      storing anything (the remembered collapse applies again once the problem
+      clears). Pressing Collapse while an error shows collapses it until the
+      set of failing sources changes or the page reloads. The card collapses
+      on its own only after the "ready" notice is dismissed (PR 2). The collapsed form still shows a
       one-line summary and any error.
 - [ ] **Announcements.** One `role="status"` region announces milestones only
       (started, finished, failed), never every count tick.
@@ -112,6 +116,7 @@ it does not redesign it.
 | Refresh | Manual reload | Poll every few seconds while busy, stop when idle | B | Owner approved; no wasted requests when idle. |
 | Show sources | Only connected | All four, not-connected as neutral chips | B (assumed) | Invites linking; see section 5. |
 | Collapse memory | Not remembered | `localStorage` per browser | B | Owner requirement; matches `lib/statuses.ts`. |
+| Collapsed card and errors | Remembered collapse always wins | An error opens the card for this view only, nothing stored | B (owner) | A failure must not hide behind a collapsed card; syncing and loading stay quiet. |
 | "Notice dismissed" storage | Database | `localStorage` | B (assumed) | Simple for single user; database later in `specs/multi-user.md`. |
 | Private profile help | Words only | Link to Steam privacy settings plus steps in words | B (assumed) | Fastest fix, still works if the link breaks. |
 | Design system | Hand-write card tint and bar in the page | Add `Card` `tone` and `Progress` `indeterminate` in `components/ui/` | B | Project rule: extend primitives, with a unit test. |
@@ -226,9 +231,10 @@ not jump when details arrive.
       settings and also explains the steps in words. Confirmed by the owner.
 - [ ] Does `details_state` need a migration, or can it be derived from the
       existing enrichment timestamps? (Settle at the start of PR 2.)
-- [ ] How long without progress before `details.state` becomes `blocked`
-      (for example when an external service is rate limiting)? Proposed:
-      decide in PR 1 from `last_progress_at`, document the number here.
+- [x] How long without progress before `details.state` becomes `blocked`?
+      Decided in PR 1: 30 minutes without a new details timestamp on the
+      user's library while games are still pending (`DETAILS_BLOCKED_AFTER`
+      in `backend/services/sync_status.py`).
 
 ---
 
@@ -238,3 +244,7 @@ not jump when details arrive.
 |---|---|---|
 | 2026-12-12 | Initial draft from the approved UX design; added Manage accounts link and collapsible, remembered card as owner requirements | Spec writer |
 | 2026-12-12 | Owner confirmed the three assumed defaults and approved the spec; Phase 1 may start | Claude |
+| 2026-12-12 | Status set to in-progress; Phase 1 started on `feat/sync-visibility-status-card` | Builder |
+| 2026-12-12 | Phase 1 built: `blocked` after 30 minutes without progress; `error_code` derived from the stored error text (no migration); `details_done` counts games with both genres and play-time estimate attempted; linked-but-never-synced non-Steam source is `needs_attention` with `not_synced_yet` | Builder |
+| 2026-12-12 | Review fix: an empty Steam result on a never-synced account, or with no local games, ends as `steam_profile_private` whatever `communityvisibilitystate` says (a public profile with private Game details also returns an empty list); an empty result for a library that already has games is not an error | Builder |
+| 2026-12-12 | Owner decision B: a source that needs attention opens a collapsed card automatically (nothing stored; the remembered collapse returns when the problem clears); syncing or details loading do not override a remembered collapse; pressing Collapse during an error collapses until the failing set changes or reload | Builder |

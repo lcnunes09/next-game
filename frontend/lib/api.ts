@@ -120,8 +120,38 @@ export function triggerSync(
   return apiFetch<{ status: string }>(`/api/library/sync${q}`, { method: "POST" })
 }
 
+export type SyncSourceState = "not_connected" | "syncing" | "synced" | "needs_attention"
+export type SyncSourceAction = "retry" | "reconnect"
+export type DetailsState = "idle" | "running" | "blocked" | "done"
+
+/** One store on the Library page's sources card. */
+export interface SyncSource {
+  platform: string
+  label: string
+  linked: boolean
+  status: SyncSourceState
+  game_count: number
+  last_sync_at: string | null
+  /** Stable code the UI maps to its own copy; `error_detail` is never shown. */
+  error_code: string | null
+  error_detail: string | null
+  action: SyncSourceAction | null
+}
+
+/** Library-scoped progress of the background details loading. */
+export interface SyncDetails {
+  total_games: number
+  details_done: number
+  hltb_done: number
+  state: DetailsState
+  blocked_reason: string | null
+  last_progress_at: string | null
+}
+
 export interface SyncStatus {
   status: "not_started" | "syncing" | "complete" | "recently_synced" | "error"
+  sources?: SyncSource[]
+  details?: SyncDetails
   /** Present during re-sync while previous sync time is still known */
   last_sync_at?: string
   game_count?: number

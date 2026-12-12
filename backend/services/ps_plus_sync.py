@@ -35,7 +35,7 @@ import platforms
 import subscriptions
 from config import get_settings
 from models import GamePlatformRef, PlatformAccount
-from services import psn_rate_limit
+from services import psn_rate_limit, sync_messages
 from services.psn import PSNAuthenticationError, _make_client
 from services.subscription_matching import build_normalised_index, find_or_create_game, sweep_stale_entries, upsert_entry
 
@@ -56,9 +56,7 @@ def _access_token(npsso: str) -> str:
     try:
         client.me().trophy_summary()
     except Exception as exc:  # noqa: BLE001 — any of PSNAWP's several auth exceptions
-        raise PSNAuthenticationError(
-            "That PlayStation session has expired — link your account again on the Platforms tab."
-        ) from exc
+        raise PSNAuthenticationError(sync_messages.PSN_SESSION_EXPIRED) from exc
     return client.authenticator.token_response["access_token"]
 
 

@@ -40,7 +40,7 @@ from typing import Optional
 
 import platforms
 from config import get_settings
-from services import psn_rate_limit
+from services import psn_rate_limit, sync_messages
 from services.igdb_match import normalise
 
 logger = logging.getLogger(__name__)
@@ -120,10 +120,7 @@ def exchange_npsso(npsso: str) -> dict:
         client = psnawp.me()
         client.trophy_summary()  # forces the exchange; cheapest real call that exists
     except Exception as exc:  # noqa: BLE001 — any of PSNAWP's several auth exceptions
-        raise PSNAuthenticationError(
-            "That PlayStation code didn't work — it may be malformed, already "
-            "used, or expired. Get a fresh one and try again."
-        ) from exc
+        raise PSNAuthenticationError(sync_messages.PSN_CODE_REJECTED) from exc
 
     authenticator = getattr(psnawp, "authenticator", None)
     expires_at = None
@@ -259,11 +256,7 @@ def fetch_library(npsso: str, limit: Optional[int] = None) -> dict:
         # renewal (confirmed against a real account — Sony's own refresh
         # token lifetime, not PSNAWP's ~60-day documentation). Naming that
         # up front means the next occurrence reads as expected, not alarming.
-        raise PSNAuthenticationError(
-            "Your PlayStation code has stopped working — most likely it's "
-            "simply expired, which happens roughly every 10 days. Paste a "
-            "fresh one to keep syncing."
-        ) from exc
+        raise PSNAuthenticationError(sync_messages.PSN_CODE_STOPPED) from exc
 
     trophies_by_name = {normalise(getattr(t, "title_name", "") or ""): t for t in trophy_titles}
     # Fallback pass only — an edition-stripped key that collides with a

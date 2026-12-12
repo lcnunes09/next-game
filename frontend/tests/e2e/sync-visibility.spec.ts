@@ -1,0 +1,151 @@
+/**
+ * Library sources card: accessibility in every state, keyboard reach, reduced motion.
+ * See specs/sync-visibility.md Phase 1.
+ */
+import { test, expect, type Page } from "@playwright/test"
+import AxeBuilder from "@axe-core/playwright"
+import { mockApiRoutes } from "./helpers/mock-api"
+
+type Source = {
+  platform: string; label: string; linked: boolean; status: string; game_count: number
+  last_sync_at: string | null; error_code: string | null; error_detail: string | null; action: string | null
+}
+
+function source(platform: string, label: string, over: Partial<Source> = {}): Source {
+  return {
+    platform, label, linked: false, status: "not_connected", game_count: 0,
+    last_sync_at: null, error_code: null, error_detail: null, action: null, ...over,
+  }
+}
+
+const SYNCED = { linked: true, status: "synced", game_count: 940, last_sync_at: "2026-12-12T10:00:00Z" }
+
+function statusBody(
+  steam: Partial<Source>,
+  xbox: Partial<Source>,
+  details: Record<string, unknown>,
+  status = "complete"
+) {
+  return {
+    status,
+    game_count: 940,
+    sources: [
+      source("steam", "Steam", steam),
+      source("xbox", "Xbox", xbox),
+      source("playstation", "PlayStation"),
+      source("switch", "Nintendo Switch"),
+    ],
+    details: {
+      total_games: 940, details_done: 940, hltb_done: 940, state: "done",
+      blocked_reason: null, last_progress_at: null, ...details,
+    },
+  }
+}
+
+const STATES: Record<string, ReturnType<typeof statusBody>> = {
+  syncing: statusBody({ linked: true, status: "syncing", game_count: 470 }, {}, { total_games: 470, details_done: 0, state: "running" }, "syncing"),
+  "partly loaded": statusBody(SYNCED, {}, { details_done: 312, state: "running" }),
+  "private profile": statusBody(
+    { linked: true, status: "needs_attention", error_code: "steam_profile_private", action: "retry" },
+    {}, { total_games: 0, details_done: 0, state: "idle" }, "error"
+  ),
+  "token expired": statusBody(
+    SYNCED,
+    { linked: true, status: "needs_attention", error_code: "token_expired", action: "reconnect", game_count: 212 },
+    { details_done: 312, state: "running" }
+  ),
+  ready: statusBody(SYNCED, {}, {}),
+}
+
+async function openLibrary(page: Page, body: unknown) {
+  await mockApiRoutes(page)
+  await page.route("**/api/proxy/library/sync-status", (route) => route.fulfill({ status: 200, json: body }))
+  await page.goto("/library")
+  await page.getByRole("region", { name: "Library sources" }).waitFor({ timeout: 15_000 })
+}
+
+async function criticalViolations(page: Page) {
+  await page.waitForTimeout(1000)
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+    .exclude("#__next-build-watcher")
+    .analyze()
+  return results.violations
+    .filter((v) => v.impact === "critical" || v.impact === "serious")
+    .map((v) => ({ id: v.id, nodes: v.nodes.map((n) => n.target) }))
+}
+
+test.describe("Library sources card", () => {
+  for (const [name, body] of Object.entries(STATES)) {
+    test(`has no critical accessibility violations: ${name}`, async ({ page }) => {
+      await openLibrary(page, body)
+      expect(await criticalViolations(page)).toEqual([])
+    })
+  }
+
+  test("has no critical accessibility violations: collapsed", async ({ page }) => {
+    await openLibrary(page, STATES["partly loaded"])
+    await page.getByRole("button", { name: "Collapse", exact: true }).click()
+    await expect(page.getByRole("button", { name: "Show sources" })).toHaveAttribute("aria-expanded", "false")
+    expect(await criticalViolations(page)).toEqual([])
+  })
+
+  test("shows the approved copy for a private Steam profile", async ({ page }) => {
+    await openLibrary(page, STATES["private profile"])
+    await expect(page.getByText("Steam can't see your games.")).toBeVisible()
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible()
+  })
+
+  test("remembers a collapsed card after reload", async ({ page }) => {
+    await openLibrary(page, STATES.ready)
+    await page.getByRole("button", { name: "Collapse", exact: true }).click()
+    await page.reload()
+    await expect(page.getByRole("button", { name: "Show sources" })).toBeVisible()
+    await expect(page.getByText("All sources synced")).toBeVisible()
+  })
+
+  test("a remembered collapse opens by itself for an error, but not for a normal sync", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("ng_sources_collapsed", "1"))
+    await openLibrary(page, STATES["private profile"])
+    await expect(page.getByRole("button", { name: "Collapse", exact: true })).toHaveAttribute("aria-expanded", "true")
+    expect(await page.evaluate(() => localStorage.getItem("ng_sources_collapsed"))).toBe("1")
+    await page.unroute("**/api/proxy/library/sync-status")
+    await page.route("**/api/proxy/library/sync-status", (route) => route.fulfill({ status: 200, json: STATES["partly loaded"] }))
+    await page.reload()
+    await expect(page.getByRole("button", { name: "Show sources" })).toHaveAttribute("aria-expanded", "false")
+  })
+
+  test("keyboard reaches Manage accounts, Collapse and the error action in order", async ({ page }) => {
+    await openLibrary(page, STATES["private profile"])
+    const card = page.getByRole("region", { name: "Library sources" })
+    for (const target of [
+      card.getByRole("link", { name: "Manage accounts" }),
+      card.getByRole("button", { name: "Collapse", exact: true }),
+    ]) {
+      await target.focus()
+      await expect(target).toBeFocused()
+    }
+    // From Collapse, Tab walks the Not connected chips, the help link, then Try again.
+    const tryAgain = card.getByRole("button", { name: "Try again" })
+    for (let i = 0; i < 10 && !(await tryAgain.evaluate((el) => el === document.activeElement)); i++) {
+      await page.keyboard.press("Tab")
+    }
+    await expect(tryAgain).toBeFocused()
+    await expect(tryAgain).toHaveCSS("box-shadow", /rgb/)
+  })
+
+  test("reduced motion shows a static bar", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" })
+    await openLibrary(page, STATES.syncing)
+    const indicator = page.getByRole("progressbar", { name: "Finding your games on Steam" }).locator("> div")
+    await expect(indicator).toHaveCSS("animation-name", "none")
+    await expect(page.locator(".animate-spin").first()).toHaveCSS("animation-name", "none")
+  })
+
+  test("with motion allowed the indeterminate bar slides", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" })
+    await openLibrary(page, STATES.syncing)
+    const indicator = page.getByRole("progressbar", { name: "Finding your games on Steam" }).locator("> div")
+    await expect(indicator).toHaveCSS("animation-name", "slide-bar")
+  })
+})
