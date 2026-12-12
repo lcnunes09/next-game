@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useRef, useMemo, useCallback } from "react"
+import { useState, useEffect, useRef, useMemo, useCallback, useId } from "react"
 import dynamic from "next/dynamic"
 import { useWindowVirtualizer } from "@tanstack/react-virtual"
 import { toast } from "sonner"
@@ -23,6 +23,8 @@ import { loadVisibleStatuses } from "@/lib/statuses"
 import { availablePlatforms, platformsOf, STEAM_PLATFORM } from "@/lib/platforms"
 import { availableSubscriptionFilters, gameMatchesSubscriptionFilter, isSubscriptionFilterValue } from "@/lib/subscriptions"
 import { useSyncStatus } from "@/lib/hooks/useSyncStatus"
+import { useSourcesVisibility } from "@/lib/hooks/useSourcesVisibility"
+import { SourcesToggle } from "@/components/SourcesToggle"
 
 // 1195 lines, only ever needed after a click — code-split it out of this
 // page's bundle. Rendered conditionally below (only once modalOpen is
@@ -154,6 +156,8 @@ export default function LibraryPage() {
     // The full-page "syncing" state reloads the library itself once its sync ends.
     onSourceSettled: () => { if (pageState !== "syncing") void loadLibrary({ silent: true }) },
   })
+  const sourcesCardId = useId()
+  const sourcesCard = useSourcesVisibility(syncStatus)
 
   // ── Tab-switch fade ──────────────────────────────────────────────────────
   const [gridFading, setGridFading] = useState(false)
@@ -497,14 +501,27 @@ export default function LibraryPage() {
                   ? "Syncing…"
                   : otherPlatforms.length > 0 ? "Sync All" : "Sync Steam"}
               </Button>
+              {syncStatus && (
+                <SourcesToggle
+                  visible={sourcesCard.visible}
+                  controls={sourcesCardId}
+                  dot={sourcesCard.dot}
+                  onToggle={sourcesCard.toggle}
+                />
+              )}
             </div>
           </div>
         }
       />
 
-      {stats && <StatsOverview stats={stats} />}
+      <LibrarySourcesCard
+        status={syncStatus}
+        id={sourcesCardId}
+        visible={sourcesCard.visible}
+        onAction={handleSourceAction}
+      />
 
-      <LibrarySourcesCard status={syncStatus} onAction={handleSourceAction} />
+      {stats && <StatsOverview stats={stats} />}
 
         {syncFailureMessage && pageState === "ready" && (
           <div

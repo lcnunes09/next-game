@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, within } from "@testing-library/react"
-import userEvent from "@testing-library/user-event"
 import { LibrarySourcesCard } from "@/components/LibrarySourcesCard"
+import userEvent from "@testing-library/user-event"
 import type { SyncDetails, SyncSource, SyncStatus } from "@/lib/api"
 
 function src(platform: string, label: string, overrides: Partial<SyncSource> = {}): SyncSource {
@@ -30,7 +30,7 @@ const SYNCED = { linked: true, status: "synced", game_count: 940, last_sync_at: 
 const PARTLY = { total_games: 940, details_done: 312, state: "running" } as const
 
 function renderCard(status: SyncStatus | null, onAction = vi.fn().mockResolvedValue(undefined)) {
-  render(<LibrarySourcesCard status={status} onAction={onAction} />)
+  render(<LibrarySourcesCard id="sources" visible status={status} onAction={onAction} />)
   return onAction
 }
 
@@ -38,7 +38,7 @@ describe("LibrarySourcesCard", () => {
   beforeEach(() => localStorage.clear())
 
   it("renders nothing until the first status arrives", () => {
-    const { container } = render(<LibrarySourcesCard status={null} onAction={vi.fn()} />)
+    const { container } = render(<LibrarySourcesCard id="sources" visible status={null} onAction={vi.fn()} />)
     expect(container).toBeEmptyDOMElement()
   })
 
@@ -60,7 +60,7 @@ describe("LibrarySourcesCard", () => {
 
   it("never says IGDB or HowLongToBeat", () => {
     const { container } = render(
-      <LibrarySourcesCard status={build({ steam: SYNCED }, PARTLY)} onAction={vi.fn()} />
+      <LibrarySourcesCard id="sources" visible status={build({ steam: SYNCED }, PARTLY)} onAction={vi.fn()} />
     )
     expect(container.textContent).not.toMatch(/igdb|howlongtobeat|hltb/i)
   })
@@ -174,99 +174,40 @@ describe("LibrarySourcesCard", () => {
       expect(screen.getByRole("link", { name: "Manage accounts" })).toHaveAttribute("href", "/settings?tab=platforms")
     })
 
-    it("stays visible when collapsed", async () => {
-      renderCard(build({ steam: SYNCED }))
-      await userEvent.click(screen.getByRole("button", { name: "Collapse" }))
-      expect(screen.getByRole("link", { name: "Manage accounts" })).toBeVisible()
-    })
-
     it("is also the target of a Not connected chip", () => {
       renderCard(build({ steam: SYNCED }))
       expect(screen.getByRole("link", { name: /Xbox: Not connected/ })).toHaveAttribute("href", "/settings?tab=platforms")
     })
   })
 
-  describe("collapse", () => {
-    it("toggles aria-expanded and points aria-controls at the body", async () => {
+  describe("visibility", () => {
+    it("is shown when visible, with the id the header toggle points at", () => {
       renderCard(build({ steam: SYNCED }))
-      const button = screen.getByRole("button", { name: "Collapse" })
-      expect(button).toHaveAttribute("aria-expanded", "true")
-      const body = document.getElementById(button.getAttribute("aria-controls")!)!
-      expect(body).toBeVisible()
-
-      await userEvent.click(button)
-      const show = screen.getByRole("button", { name: "Show sources" })
-      expect(show).toHaveAttribute("aria-expanded", "false")
-      expect(show).toHaveAttribute("aria-controls", body.id)
-      expect(body).not.toBeVisible()
+      const region = screen.getByRole("region", { name: "Library sources" })
+      expect(region).toBeVisible()
+      expect(region).toHaveAttribute("id", "sources")
     })
 
-    it("remembers the choice in localStorage", async () => {
+    it("stays in the page but hidden when not visible, so aria-controls resolves", () => {
+      const { container } = render(
+        <LibrarySourcesCard id="sources" visible={false} status={build({ steam: SYNCED })} onAction={vi.fn()} />
+      )
+      const card = container.querySelector("#sources") as HTMLElement
+      expect(card).toBeInTheDocument()
+      expect(card).not.toBeVisible()
+    })
+
+    it("keeps announcing milestones while hidden", () => {
+      const { rerender } = render(
+        <LibrarySourcesCard id="sources" visible={false} status={build({ steam: { linked: true, status: "syncing" } }, { total_games: 0, state: "idle" })} onAction={vi.fn()} />
+      )
+      rerender(<LibrarySourcesCard id="sources" visible={false} status={build({ steam: SYNCED })} onAction={vi.fn()} />)
+      expect(screen.getByRole("status")).toHaveTextContent("Steam synced.")
+    })
+
+    it("has no collapse button of its own any more", () => {
       renderCard(build({ steam: SYNCED }))
-      await userEvent.click(screen.getByRole("button", { name: "Collapse" }))
-      expect(localStorage.getItem("ng_sources_collapsed")).toBe("1")
-    })
-
-    it("opens collapsed when that was remembered, still showing every platform", () => {
-      localStorage.setItem("ng_sources_collapsed", "1")
-      renderCard(build({ steam: SYNCED }))
-      expect(screen.getByRole("button", { name: "Show sources" })).toBeInTheDocument()
-      const list = screen.getByRole("list", { name: "Sources" })
-      expect(list).toBeVisible()
-      for (const label of ["Steam", "Xbox", "PlayStation", "Nintendo Switch"]) {
-        expect(within(list).getByText(`${label}:`)).toBeVisible()
-      }
-      expect(screen.queryByText("All sources synced")).not.toBeInTheDocument()
-    })
-
-    const failing = {
-      linked: true, status: "needs_attention", error_code: "steam_profile_private", action: "retry",
-    } as const
-
-    it("opens by itself for an error although collapsed was remembered, storing nothing", () => {
-      localStorage.setItem("ng_sources_collapsed", "1")
-      renderCard(build({ steam: failing }))
-      expect(screen.getByRole("button", { name: "Collapse" })).toHaveAttribute("aria-expanded", "true")
-      expect(screen.getByRole("list", { name: "Sources" })).toBeVisible()
-      expect(localStorage.getItem("ng_sources_collapsed")).toBe("1")
-    })
-
-    it("does not open for a normal sync when collapsed was remembered", () => {
-      localStorage.setItem("ng_sources_collapsed", "1")
-      renderCard(build({ steam: { linked: true, status: "syncing" } }, PARTLY))
-      expect(screen.getByRole("button", { name: "Show sources" })).toHaveAttribute("aria-expanded", "false")
-    })
-
-    it("applies the remembered collapse again once the problem clears", () => {
-      localStorage.setItem("ng_sources_collapsed", "1")
-      const { rerender } = render(<LibrarySourcesCard status={build({ steam: failing })} onAction={vi.fn()} />)
-      expect(screen.getByRole("button", { name: "Collapse" })).toBeInTheDocument()
-      rerender(<LibrarySourcesCard status={build({ steam: SYNCED })} onAction={vi.fn()} />)
-      expect(screen.getByRole("button", { name: "Show sources" })).toBeInTheDocument()
-    })
-
-    it("lets Collapse work while an error shows, keeping the chips and the error", async () => {
-      renderCard(build({ steam: failing }))
-      await userEvent.click(screen.getByRole("button", { name: "Collapse" }))
-      expect(screen.getByRole("button", { name: "Show sources" })).toHaveAttribute("aria-expanded", "false")
-      expect(screen.getByRole("list", { name: "Sources" })).toBeVisible()
-      expect(screen.getByText("Steam can't see your games.")).toBeVisible()
-      expect(screen.getByRole("button", { name: "Try again" })).toBeVisible()
-    })
-
-    it("re-opens a collapsed card when a different error appears", async () => {
-      const { rerender } = render(<LibrarySourcesCard status={build({ steam: failing })} onAction={vi.fn()} />)
-      await userEvent.click(screen.getByRole("button", { name: "Collapse" }))
-      rerender(<LibrarySourcesCard
-        status={build({ steam: failing, xbox: { linked: true, status: "needs_attention", error_code: "token_expired", action: "reconnect" } })}
-        onAction={vi.fn()}
-      />)
-      expect(screen.getByRole("button", { name: "Collapse" })).toHaveAttribute("aria-expanded", "true")
-    })
-
-    it("is expanded by default", () => {
-      renderCard(build({ steam: { linked: true, status: "syncing" } }))
-      expect(screen.getByRole("button", { name: "Collapse" })).toHaveAttribute("aria-expanded", "true")
+      expect(screen.queryByRole("button", { name: /collapse|show sources/i })).not.toBeInTheDocument()
     })
   })
 
@@ -280,13 +221,13 @@ describe("LibrarySourcesCard", () => {
 
     it("announces a milestone but not count ticks", () => {
       const { rerender } = render(
-        <LibrarySourcesCard status={build({ steam: { linked: true, status: "syncing" } }, { total_games: 0, state: "idle" })} onAction={vi.fn()} />
+        <LibrarySourcesCard id="sources" visible status={build({ steam: { linked: true, status: "syncing" } }, { total_games: 0, state: "idle" })} onAction={vi.fn()} />
       )
-      rerender(<LibrarySourcesCard status={build({ steam: SYNCED }, PARTLY)} onAction={vi.fn()} />)
+      rerender(<LibrarySourcesCard id="sources" visible status={build({ steam: SYNCED }, PARTLY)} onAction={vi.fn()} />)
       const region = screen.getByRole("status")
       expect(region).toHaveTextContent("Steam synced. 940 games. Loading game details.")
 
-      rerender(<LibrarySourcesCard status={build({ steam: SYNCED }, { ...PARTLY, details_done: 400 })} onAction={vi.fn()} />)
+      rerender(<LibrarySourcesCard id="sources" visible status={build({ steam: SYNCED }, { ...PARTLY, details_done: 400 })} onAction={vi.fn()} />)
       expect(region).toHaveTextContent("Steam synced. 940 games. Loading game details.")
     })
   })

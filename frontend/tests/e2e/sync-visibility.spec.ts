@@ -61,7 +61,7 @@ async function openLibrary(page: Page, body: unknown) {
   await mockApiRoutes(page)
   await page.route("**/api/proxy/library/sync-status", (route) => route.fulfill({ status: 200, json: body }))
   await page.goto("/library")
-  await page.getByRole("region", { name: "Library sources" }).waitFor({ timeout: 15_000 })
+  await page.getByRole("button", { name: "Sync details" }).waitFor({ timeout: 15_000 })
 }
 
 async function criticalViolations(page: Page) {
@@ -83,10 +83,12 @@ test.describe("Library sources card", () => {
     })
   }
 
-  test("has no critical accessibility violations: collapsed", async ({ page }) => {
+  test("has no critical accessibility violations: hidden", async ({ page }) => {
     await openLibrary(page, STATES["partly loaded"])
-    await page.getByRole("button", { name: "Collapse", exact: true }).click()
-    await expect(page.getByRole("button", { name: "Show sources" })).toHaveAttribute("aria-expanded", "false")
+    const toggle = page.getByRole("button", { name: "Sync details" })
+    await toggle.click()
+    await expect(toggle).toHaveAttribute("aria-expanded", "false")
+    await expect(page.getByRole("region", { name: "Library sources" })).toBeHidden()
     expect(await criticalViolations(page)).toEqual([])
   })
 
@@ -96,36 +98,46 @@ test.describe("Library sources card", () => {
     await expect(page.getByRole("button", { name: "Try again" })).toBeVisible()
   })
 
-  test("remembers a collapsed card after reload", async ({ page }) => {
+  test("a quiet library starts hidden and the owner can show it, remembered after reload", async ({ page }) => {
     await openLibrary(page, STATES.ready)
-    await page.getByRole("button", { name: "Collapse", exact: true }).click()
+    const toggle = page.getByRole("button", { name: "Sync details" })
+    await expect(toggle).toHaveAttribute("aria-expanded", "false")
+    await toggle.click()
+    await expect(page.getByRole("list", { name: "Sources" })).toBeVisible()
     await page.reload()
-    await expect(page.getByRole("button", { name: "Show sources" })).toBeVisible()
+    await expect(page.getByRole("button", { name: "Sync details" })).toHaveAttribute("aria-expanded", "true")
     await expect(page.getByRole("list", { name: "Sources" })).toBeVisible()
   })
 
-  test("a remembered collapse opens by itself for an error, but not for a normal sync", async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem("ng_sources_collapsed", "1"))
+  test("a remembered hide opens by itself for an error, but not for a normal sync", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("ng_sources_hidden", "1"))
     await openLibrary(page, STATES["private profile"])
-    await expect(page.getByRole("button", { name: "Collapse", exact: true })).toHaveAttribute("aria-expanded", "true")
-    expect(await page.evaluate(() => localStorage.getItem("ng_sources_collapsed"))).toBe("1")
+    await expect(page.getByRole("button", { name: "Sync details" })).toHaveAttribute("aria-expanded", "true")
+    expect(await page.evaluate(() => localStorage.getItem("ng_sources_hidden"))).toBe("1")
     await page.unroute("**/api/proxy/library/sync-status")
     await page.route("**/api/proxy/library/sync-status", (route) => route.fulfill({ status: 200, json: STATES["partly loaded"] }))
     await page.reload()
-    await expect(page.getByRole("button", { name: "Show sources" })).toHaveAttribute("aria-expanded", "false")
+    await expect(page.getByRole("button", { name: "Sync details" })).toHaveAttribute("aria-expanded", "false")
   })
 
-  test("keyboard reaches Manage accounts, Collapse and the error action in order", async ({ page }) => {
+  test("a hidden card with a failing source shows a dot with the reason", async ({ page }) => {
+    await openLibrary(page, STATES["private profile"])
+    const toggle = page.getByRole("button", { name: "Sync details" })
+    await toggle.click()
+    await expect(toggle).toHaveAttribute("aria-expanded", "false")
+    await expect(toggle.getByText("1 source needs attention")).toBeAttached()
+    await expect(toggle.locator('[data-dot="danger"]')).toBeVisible()
+  })
+
+  test("keyboard reaches the toggle, Manage accounts and the error action", async ({ page }) => {
     await openLibrary(page, STATES["private profile"])
     const card = page.getByRole("region", { name: "Library sources" })
-    for (const target of [
-      card.getByRole("link", { name: "Manage accounts" }),
-      card.getByRole("button", { name: "Collapse", exact: true }),
-    ]) {
-      await target.focus()
-      await expect(target).toBeFocused()
-    }
-    // From Collapse, Tab walks the Not connected chips, the help link, then Try again.
+    const toggle = page.getByRole("button", { name: "Sync details" })
+    await toggle.focus()
+    await expect(toggle).toBeFocused()
+    const manage = card.getByRole("link", { name: "Manage accounts" })
+    await manage.focus()
+    await expect(manage).toBeFocused()
     const tryAgain = card.getByRole("button", { name: "Try again" })
     for (let i = 0; i < 10 && !(await tryAgain.evaluate((el) => el === document.activeElement)); i++) {
       await page.keyboard.press("Tab")
