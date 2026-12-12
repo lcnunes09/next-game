@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest"
+import { describe, it, expect, beforeEach, vi } from "vitest"
 import type { SyncDetails, SyncSource, SyncStatus } from "@/lib/api"
 import {
   ACCOUNTS_HREF,
@@ -68,6 +68,16 @@ describe("errorCopyFor", () => {
     )
     expect(copy.actionLabel).toBe("Try again")
     expect(copy.action).toBe("retry")
+    expect(copy.helpHref).toMatch(/^https:\/\/steamcommunity\.com\//)
+  })
+
+  it("gives a missing Steam profile the same actionable treatment", () => {
+    const copy = errorCopyFor(source({
+      status: "needs_attention", error_code: "steam_profile_not_found", action: "retry",
+    }))!
+    expect(copy.title).toBe("Steam can't find your profile.")
+    expect(copy.body).toBe("Make sure your Steam profile is set to public, then try again.")
+    expect(copy.actionLabel).toBe("Try again")
     expect(copy.helpHref).toMatch(/^https:\/\/steamcommunity\.com\//)
   })
 
@@ -164,6 +174,14 @@ describe("collapse memory", () => {
     expect(loadSourcesCollapsed()).toBe(true)
     saveSourcesCollapsed(false)
     expect(loadSourcesCollapsed()).toBe(false)
+  })
+
+  it("does not throw when storage refuses the write", () => {
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("quota", "QuotaExceededError")
+    })
+    expect(() => saveSourcesCollapsed(true)).not.toThrow()
+    spy.mockRestore()
   })
 
   it("ignores a corrupt value", () => {

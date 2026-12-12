@@ -9,6 +9,7 @@ import { Card } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { SectionHeader } from "@/components/ui/section-header"
 import type { SyncSource, SyncStatus } from "@/lib/api"
+import { STEAM_PLATFORM } from "@/lib/platforms"
 import { FOCUS_RING } from "@/lib/theme"
 import { cn } from "@/lib/utils"
 import {
@@ -45,7 +46,7 @@ const CHIP_VARIANT: Record<SyncSource["status"], NonNullable<BadgeProps["variant
 }
 
 function syncingLine(source: SyncSource): string {
-  if (source.platform !== "steam") return `Syncing ${source.label}`
+  if (source.platform !== STEAM_PLATFORM) return `Syncing ${source.label}`
   return source.last_sync_at ? "Checking Steam for new games" : "Finding your games on Steam"
 }
 

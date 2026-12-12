@@ -1,4 +1,6 @@
 import type { UserGame } from "@/types"
+/** The platform id of Steam, the one source with its own sync route. */
+export const STEAM_PLATFORM = "steam"
 
 export type Platform =
   | "steam" | "xbox" | "playstation" | "ps5" | "ps4" | "ps3" | "ps2" | "ps1" | "ps_vita" | "pspc" | "switch"

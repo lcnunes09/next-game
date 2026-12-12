@@ -20,7 +20,7 @@ import {
 } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
 import { loadVisibleStatuses } from "@/lib/statuses"
-import { availablePlatforms, platformsOf } from "@/lib/platforms"
+import { availablePlatforms, platformsOf, STEAM_PLATFORM } from "@/lib/platforms"
 import { availableSubscriptionFilters, gameMatchesSubscriptionFilter, isSubscriptionFilterValue } from "@/lib/subscriptions"
 import { useSyncStatus } from "@/lib/hooks/useSyncStatus"
 
@@ -396,7 +396,7 @@ export default function LibraryPage() {
   /** The one action on a failing source in the sources card. */
   async function handleSourceAction(source: SyncSource) {
     try {
-      if (source.platform === "steam") {
+      if (source.platform === STEAM_PLATFORM) {
         await triggerSync({ force: true })
         await refreshSyncStatus()
         setSyncMessage("Re-syncing your library with Steam…")

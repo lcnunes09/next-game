@@ -68,6 +68,14 @@ export function errorCopyFor(source: SyncSource): ErrorCopy | null {
         action: "retry",
         helpHref: STEAM_PRIVACY_HREF,
       }
+    case "steam_profile_not_found":
+      return {
+        title: "Steam can't find your profile.",
+        body: "Make sure your Steam profile is set to public, then try again.",
+        actionLabel: "Try again",
+        action: "retry",
+        helpHref: STEAM_PRIVACY_HREF,
+      }
     case "token_expired":
       return {
         title: `${label} needs you to sign in again.`,
@@ -150,10 +158,19 @@ export function loadSourcesCollapsed(): boolean | null {
 }
 
 export function saveSourcesCollapsed(collapsed: boolean): void {
-  localStorage.setItem(COLLAPSED_KEY, collapsed ? "1" : "0")
+  try {
+    localStorage.setItem(COLLAPSED_KEY, collapsed ? "1" : "0")
+  } catch {
+    // Private mode or a full quota: the choice just does not persist.
+  }
 }
 
-/** Expanded unless the owner chose to collapse it, including while syncing or failing. */
+/**
+ * Whether the card body shows. A remembered choice always wins; with none
+ * stored the card is expanded, including while syncing or failing. Letting
+ * busy or failing states override a stored choice is planned in
+ * specs/sync-visibility.md Phase 2.
+ */
 export function isExpanded(stored: boolean | null): boolean {
   return stored === null ? true : !stored
 }
