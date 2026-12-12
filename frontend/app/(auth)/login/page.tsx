@@ -27,6 +27,17 @@ const SIGN_IN_ERRORS: Record<string, { title: string; detail: string }> = {
     title: "Couldn't read your Steam profile",
     detail: "Steam returned no profile for your account. Make sure your profile is public, then try again.",
   },
+  not_allowed: {
+    title: "This Steam account is not allowed",
+    detail:
+      "NextGame is a single-user app. Sign in with the Steam account whose ID is set as ALLOWED_STEAM_ID.",
+  },
+  allowlist_missing: {
+    title: "Allowed Steam account not set",
+    detail:
+      "Add ALLOWED_STEAM_ID (your 17-digit Steam ID, e.g. from steamid.io) to your .env file, then run " +
+      "`docker compose up -d --force-recreate`.",
+  },
   verification_failed: {
     title: "Steam sign-in couldn't be verified",
     detail: "Steam did not confirm the sign-in. Please try again.",
