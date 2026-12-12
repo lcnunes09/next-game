@@ -1,6 +1,6 @@
 # Spec: Sync visibility
 
-> **Status**: `approved` — Phase 1 may start; Phase 2 starts after Phase 1 merges
+> **Status**: `in-progress` — Phase 1 being built; Phase 2 starts after Phase 1 merges
 > **Area**: `full-stack`
 > **Last updated**: 2026-12-12
 
@@ -238,3 +238,4 @@ not jump when details arrive.
 |---|---|---|
 | 2026-12-12 | Initial draft from the approved UX design; added Manage accounts link and collapsible, remembered card as owner requirements | Spec writer |
 | 2026-12-12 | Owner confirmed the three assumed defaults and approved the spec; Phase 1 may start | Claude |
+| 2026-12-12 | Status set to in-progress; Phase 1 started on `feat/sync-visibility-status-card` | Builder |
