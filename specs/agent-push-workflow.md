@@ -1,6 +1,6 @@
 # Spec: Agent push workflow and CI minute budget
 
-> **Status**: `draft`
+> **Status**: `in-progress` — Phase 1 implemented; browser-dependent verification pending
 > **Area**: `full-stack` (git hooks, Playwright config, GitHub Actions, agent permissions)
 > **Last updated**: 2026-12-11
 
@@ -97,6 +97,8 @@ Constraints:
 **Goal**: any shell, including an agent's, can run the full gate.
 
 **Changes**:
+- `frontend/vitest.config.ts` — stop loading the root `.env`; fixed
+  `BASE_URL`/`BACKEND_URL` defaults (the unit suite needs no secret).
 - `frontend/playwright.config.ts` — stop loading the root `.env`; generate
   `AUTH_SECRET` and `API_SECRET_KEY` once per run (random hex) when not
   provided; start the app on port 3100 with those values and
@@ -171,17 +173,16 @@ without CI and the owner.
 
 ## 5. Open questions
 
-- [ ] 1. Billing allowance: which plan and how many free minutes remain? It
-      sets how aggressive Phase 2 must be.
-- [ ] 2. A solo owner cannot approve their own PR; require zero approvals and
-      rely on required checks, or add a second reviewer/bot?
-- [ ] 3. `accessibility.spec.ts` currently audits error/empty states because
+- [ ] 1. Billing allowance: unknown to the owner; check Settings → Billing and
+      plans. It sets how aggressive Phase 2 must be (treat the budget as tight).
+- [x] 2. Add a reviewer: a reviewer agent plus required checks, not zero-review.
+- [x] 3. Confirmed as a separate spec: `accessibility.spec.ts` currently audits error/empty states because
       nothing is mocked. Should the main pages get fixture data so the audit
       covers populated states (a separate spec)?
 - [ ] 4. Does anything still need the `E2E_ENABLED=1` seeded-backend mode, and
       who runs it?
-- [ ] 5. Which branch prefixes should agents be allowed to push (`feat/`,
-      `fix/`, `docs/`, `chore/`, `claude/`)?
+- [x] 5. Branch prefixes agents may push: `feat/`, `fix/`, `docs/`, `chore/`,
+      `claude/` (confirmed by the owner).
 
 ---
 
@@ -189,4 +190,6 @@ without CI and the owner.
 
 | Date | Change | Author |
 |---|---|---|
+| 2026-12-11 | Tried a separate `distDir` for the gate; dropped it because Next rewrites tracked `tsconfig.json`/`next-env.d.ts` for a custom dist dir. The gate shares `.next`, so a running `npm run dev` must be stopped first. |
+| 2026-12-11 | Owner answers: reviewer agent required, branch prefixes confirmed, billing unknown. Phase 1 implemented. |
 | 2026-12-11 | Initial draft. Verified E2E/a11y need no real backend and only a matching `AUTH_SECRET`; measured CI cost drivers from recent runs | Claude |

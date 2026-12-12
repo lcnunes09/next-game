@@ -51,14 +51,14 @@ cd frontend
 npm test                  # unit + integration (single run)
 npm run test:watch        # watch mode — re-runs on save (TDD inner loop)
 npm run test:coverage     # with coverage report (must hit 80% gates)
-npm run test:e2e          # Playwright E2E (requires app running)
+npm run test:e2e          # Playwright E2E (starts its own app on :3100)
 npm run test:e2e:headed   # E2E with browser visible
 npm run test:e2e:ui       # Playwright UI mode (interactive)
 npm run test:a11y         # axe-core WCAG 2.1 AA accessibility scans only
 npm run test:new MyComponent  # scaffold a failing test file (TDD red phase)
 ```
 
-> **Note:** E2E tests expect `http://localhost:3000` to be running. Start the app first with `npm run dev` or `npm run start`.
+> **Note:** E2E and accessibility tests start their own app on `http://localhost:3100` with throwaway secrets, so no `.env` or running server is needed. Stop a local `npm run dev` first: both use `frontend/.next`. On Linux distributions Playwright does not list yet, install the browser with `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=<nearest supported platform> npx playwright install --with-deps chromium`.
 
 ### Backend
 
