@@ -226,9 +226,10 @@ not jump when details arrive.
       settings and also explains the steps in words. Confirmed by the owner.
 - [ ] Does `details_state` need a migration, or can it be derived from the
       existing enrichment timestamps? (Settle at the start of PR 2.)
-- [ ] How long without progress before `details.state` becomes `blocked`
-      (for example when an external service is rate limiting)? Proposed:
-      decide in PR 1 from `last_progress_at`, document the number here.
+- [x] How long without progress before `details.state` becomes `blocked`?
+      Decided in PR 1: 30 minutes without a new details timestamp on the
+      user's library while games are still pending (`DETAILS_BLOCKED_AFTER`
+      in `backend/services/sync_status.py`).
 
 ---
 
@@ -239,3 +240,4 @@ not jump when details arrive.
 | 2026-12-12 | Initial draft from the approved UX design; added Manage accounts link and collapsible, remembered card as owner requirements | Spec writer |
 | 2026-12-12 | Owner confirmed the three assumed defaults and approved the spec; Phase 1 may start | Claude |
 | 2026-12-12 | Status set to in-progress; Phase 1 started on `feat/sync-visibility-status-card` | Builder |
+| 2026-12-12 | Phase 1 built: `blocked` after 30 minutes without progress; `error_code` derived from the stored error text (no migration); `details_done` counts games with both genres and play-time estimate attempted; linked-but-never-synced non-Steam source is `needs_attention` with `not_synced_yet` | Builder |
