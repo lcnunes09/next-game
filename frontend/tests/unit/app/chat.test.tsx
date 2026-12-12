@@ -3,7 +3,7 @@
  * back to the backend as history on every send, and a failed send's
  * synthetic "assistant unavailable" message never does.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
@@ -42,6 +42,12 @@ describe("ChatPage history", () => {
   beforeEach(() => {
     mockSendChat.mockReset()
     localStorage.clear()
+  })
+
+  // The page saves the session on an 800 ms debounce; letting it fire here
+  // keeps it from running against another file's mocks (isolate is off).
+  afterEach(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900))
   })
 
   it("sends the thread's prior turns as history", async () => {
