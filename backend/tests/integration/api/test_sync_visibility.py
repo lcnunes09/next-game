@@ -7,7 +7,7 @@ from httpx import AsyncClient
 
 import platforms
 from models import UserGame
-from services import sync_state
+from services import sync_messages, sync_state
 from tests.conftest import (
     DEFAULT_STEAM_ID, make_game, make_user, make_user_game, make_user_game_source, steam_account,
 )
@@ -76,7 +76,7 @@ class TestSources:
 
     async def test_private_steam_profile(self, client: AsyncClient, db):
         make_user(db)
-        steam_account(db).sync_last_error = sync_state.STEAM_PROFILE_PRIVATE_MESSAGE
+        steam_account(db).sync_last_error = sync_messages.STEAM_PROFILE_PRIVATE
         db.commit()
         body = (await client.get("/api/library/sync-status")).json()
         steam = _by_platform(body)["steam"]
@@ -84,6 +84,20 @@ class TestSources:
         assert steam["error_code"] == "steam_profile_private"
         assert steam["action"] == "retry"
         assert body["status"] == "error"
+
+    async def test_steam_profile_not_found_gets_its_own_actionable_code(self, client: AsyncClient, db):
+        make_user(db)
+        steam_account(db).sync_last_error = sync_messages.STEAM_PROFILE_NOT_FOUND
+        db.commit()
+        steam = _by_platform((await client.get("/api/library/sync-status")).json())["steam"]
+        assert steam["error_code"] == "steam_profile_not_found"
+        assert steam["action"] == "retry"
+
+    async def test_error_detail_never_carries_credentials(self, client: AsyncClient, db):
+        user = make_user(db)
+        _link(db, user, platforms.XBOX, sync_last_error="Xbox sync failed: https://h/p?access_token=TOPSECRET")
+        xbox = _by_platform((await client.get("/api/library/sync-status")).json())["xbox"]
+        assert "TOPSECRET" not in xbox["error_detail"]
 
     async def test_expired_token_needs_reconnect(self, client: AsyncClient, db):
         user = make_user(db)
@@ -203,12 +217,12 @@ class TestEmptySteamResult:
     @pytest.mark.parametrize("visibility", [1, 3])
     async def test_empty_result_on_a_never_synced_account_is_private_whatever_the_visibility(self, db, visibility):
         account = await self._run(db, [], visibility)
-        assert account.sync_last_error == sync_state.STEAM_PROFILE_PRIVATE_MESSAGE
+        assert account.sync_last_error == sync_messages.STEAM_PROFILE_PRIVATE
         assert account.last_sync_at is None
 
     async def test_empty_result_with_no_local_games_is_private_even_after_a_sync(self, db):
         account = await self._run(db, [], 3, synced_before=True)
-        assert account.sync_last_error == sync_state.STEAM_PROFILE_PRIVATE_MESSAGE
+        assert account.sync_last_error == sync_messages.STEAM_PROFILE_PRIVATE
 
     async def test_empty_result_with_existing_games_is_not_an_error(self, db):
         account = await self._run(db, [], 3, existing_games=True, synced_before=True)

@@ -28,6 +28,7 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from config import get_settings
+from services import sync_messages
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -156,9 +157,7 @@ async def _with_client(oauth_token: str, work):
             auth_mgr.oauth = OAuth2TokenResponse.model_validate_json(oauth_token)
             await auth_mgr.refresh_tokens()
         except Exception as exc:  # noqa: BLE001
-            raise XboxAuthExpired(
-                "The Xbox authorisation is no longer valid. Link the account again."
-            ) from exc
+            raise XboxAuthExpired(sync_messages.XBOX_AUTH_EXPIRED) from exc
 
         client = XboxLiveClient(auth_mgr)
         result = await work(client)

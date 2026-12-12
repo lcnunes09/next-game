@@ -33,7 +33,7 @@ from config import get_settings
 from database import get_db
 from models import User
 from models import PlatformAccount, UserGame, UserGameSource
-from services import nintendo, ps_plus_sync, psn, sync_state, xbox
+from services import nintendo, ps_plus_sync, psn, sync_messages, sync_state, xbox
 
 router = APIRouter()
 
@@ -316,7 +316,7 @@ def sync_ps_plus_catalog(user: User = Depends(current_user), db: Session = Depen
     if not account.oauth_token:
         raise HTTPException(
             status_code=400,
-            detail="The PlayStation authorisation is missing. Link the account again.",
+            detail=sync_messages.PSN_AUTH_MISSING,
         )
 
     try:
@@ -392,7 +392,7 @@ def link_nintendo(
     if verified is None:
         raise HTTPException(
             status_code=400,
-            detail="This Nintendo link has expired or was already used. Start the link again.",
+            detail=sync_messages.SWITCH_LINK_EXPIRED,
         )
     state_user_id, verifier = verified
     if state_user_id != user.id:

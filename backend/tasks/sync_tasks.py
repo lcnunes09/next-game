@@ -260,11 +260,11 @@ def sync_xbox_library_task(self, user_id: int = None):
             account.sync_last_error = None
             return result
         except xbox.XboxAuthExpired as exc:
-            account.sync_last_error = str(exc)
+            account.sync_last_error = sync_state.sanitize_error(str(exc))
             logger.warning("Xbox sync: authorisation expired for user %s", account.user_id)
             return {"error": "auth_expired"}
         except Exception as exc:  # noqa: BLE001
-            account.sync_last_error = f"Xbox sync failed: {exc}"[:500]
+            account.sync_last_error = sync_state.sanitize_error(f"Xbox sync failed: {exc}")
             logger.exception("Xbox sync failed for user %s", account.user_id)
             return {"error": "sync_failed"}
         finally:
@@ -278,7 +278,7 @@ def sync_xbox_library_task(self, user_id: int = None):
         if account is not None:
             try:
                 account.sync_started_at = None
-                account.sync_last_error = f"Xbox sync failed unexpectedly: {exc}"[:500]
+                account.sync_last_error = sync_state.sanitize_error(f"Xbox sync failed unexpectedly: {exc}")
                 db.commit()
             except Exception:
                 db.rollback()
@@ -322,11 +322,11 @@ def run_psn_sync(db, account) -> dict:
         account.sync_last_error = None
         return result
     except psn.PSNAuthenticationError as exc:
-        account.sync_last_error = str(exc)
+        account.sync_last_error = sync_state.sanitize_error(str(exc))
         logger.warning("PSN sync: authorisation expired for user %s", account.user_id)
         return {"error": "auth_expired"}
     except Exception as exc:  # noqa: BLE001
-        account.sync_last_error = f"PSN sync failed: {exc}"[:500]
+        account.sync_last_error = sync_state.sanitize_error(f"PSN sync failed: {exc}")
         logger.exception("PSN sync failed for user %s", account.user_id)
         return {"error": "sync_failed"}
     finally:
@@ -366,7 +366,7 @@ def sync_psn_library_task(self, user_id: int = None):
         if account is not None:
             try:
                 account.sync_started_at = None
-                account.sync_last_error = f"PSN sync failed unexpectedly: {exc}"[:500]
+                account.sync_last_error = sync_state.sanitize_error(f"PSN sync failed unexpectedly: {exc}")
                 db.commit()
             except Exception:
                 db.rollback()
@@ -418,11 +418,11 @@ def run_switch_sync(db, account) -> dict:
         account.sync_last_error = None
         return result
     except nintendo.NintendoAuthenticationError as exc:
-        account.sync_last_error = str(exc)
+        account.sync_last_error = sync_state.sanitize_error(str(exc))
         logger.warning("Switch sync: authorisation expired for user %s", account.user_id)
         return {"error": "auth_expired"}
     except Exception as exc:  # noqa: BLE001
-        account.sync_last_error = f"Switch sync failed: {exc}"[:500]
+        account.sync_last_error = sync_state.sanitize_error(f"Switch sync failed: {exc}")
         logger.exception("Switch sync failed for user %s", account.user_id)
         return {"error": "sync_failed"}
     finally:
@@ -462,7 +462,7 @@ def sync_switch_library_task(self, user_id: int = None):
         if account is not None:
             try:
                 account.sync_started_at = None
-                account.sync_last_error = f"Switch sync failed unexpectedly: {exc}"[:500]
+                account.sync_last_error = sync_state.sanitize_error(f"Switch sync failed unexpectedly: {exc}")
                 db.commit()
             except Exception:
                 db.rollback()

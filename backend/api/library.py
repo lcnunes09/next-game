@@ -12,7 +12,7 @@ from typing import Optional
 from database import get_db
 from api.deps import current_steam_id, current_user
 import platforms
-from services import sync_state, sync_status
+from services import sync_messages, sync_state, sync_status
 from models import User, UserGame, UserGameSource, Game, SubscriptionCatalogEntry
 from schemas import UserGameRead, UserGameUpdate, VALID_STATUSES
 from services import library_rollup
@@ -586,10 +586,7 @@ async def _sync_library_bg(steam_id: str) -> None:
         profile = await fetch_player_summary(steam_id)
         if not profile:
             logger.warning("Sync skipped: Steam profile not found for %s", steam_id)
-            sync_state.set_steam_error(
-                steam_id,
-                "Steam profile not found. Make sure your Steam profile is set to public, then sync again.",
-            )
+            sync_state.set_steam_error(steam_id, sync_messages.STEAM_PROFILE_NOT_FOUND)
             return
 
         user = upsert_user(db, steam_id, profile)
@@ -601,7 +598,7 @@ async def _sync_library_bg(steam_id: str) -> None:
         # for a library that already has games is left alone (never wipe or alarm).
         if not games_raw and _steam_library_is_unseen(db, user, steam_id):
             logger.warning("Sync found no games and nothing imported yet for %s", steam_id)
-            sync_state.set_steam_error(steam_id, sync_state.STEAM_PROFILE_PRIVATE_MESSAGE)
+            sync_state.set_steam_error(steam_id, sync_messages.STEAM_PROFILE_PRIVATE)
             return
 
         played = [g for g in games_raw if g.get("playtime_forever", 0) > 0]

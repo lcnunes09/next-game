@@ -15,34 +15,28 @@ from sqlalchemy.orm import Session
 import platforms
 from models import Game, PlatformAccount, User, UserGame, UserGameSource
 from schemas import SyncDetailsRead, SyncSourceRead
-from services import sync_state
+from services import sync_messages, sync_state
 
 #: Details loading with pending games and no new details for this long is
 #: reported as blocked (an upstream service is rate limiting or down).
 DETAILS_BLOCKED_AFTER = timedelta(minutes=30)
 
 STEAM_PROFILE_PRIVATE = "steam_profile_private"
+STEAM_PROFILE_NOT_FOUND = "steam_profile_not_found"
 TOKEN_EXPIRED = "token_expired"
 SYNC_FAILED = "sync_failed"
 NOT_SYNCED_YET = "not_synced_yet"
 
-# The stored sync_last_error is free text written by each sync path; the
-# phrases below are the ones the authorisation failures use. A stored code
-# would need a migration.
-_TOKEN_EXPIRED_PHRASES = (
-    "authorisation", "authorization", "link the account again", "link it again",
-    "stopped working", "expired",
-)
-
 
 def classify_error(error: Optional[str]) -> Optional[str]:
-    """The stable error code for a stored sync error message."""
+    """The stable error code for a stored sync error message (see services.sync_messages)."""
     if not error:
         return None
-    if error == sync_state.STEAM_PROFILE_PRIVATE_MESSAGE:
+    if error == sync_messages.STEAM_PROFILE_PRIVATE:
         return STEAM_PROFILE_PRIVATE
-    lowered = error.lower()
-    if any(phrase in lowered for phrase in _TOKEN_EXPIRED_PHRASES):
+    if error == sync_messages.STEAM_PROFILE_NOT_FOUND:
+        return STEAM_PROFILE_NOT_FOUND
+    if error in sync_messages.TOKEN_EXPIRED_MESSAGES:
         return TOKEN_EXPIRED
     return SYNC_FAILED
 
@@ -99,7 +93,7 @@ def _source_for(platform: str, account: Optional[PlatformAccount], game_count: i
         code = classify_error(account.sync_last_error)
         return SyncSourceRead(
             **fields, status="needs_attention", error_code=code,
-            error_detail=account.sync_last_error, action=_action_for(code),
+            error_detail=sync_state.sanitize_error(account.sync_last_error), action=_action_for(code),
         )
     if account.last_sync_at is None:
         # Steam's account exists from the first sign-in, so its first import is

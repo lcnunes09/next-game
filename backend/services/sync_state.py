@@ -8,8 +8,10 @@ the Steam library look broken, and "last synced" would mean nothing in
 particular. State belongs to the account, so it lives on platform_accounts.
 """
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from urllib.parse import urlsplit
 
 from sqlalchemy.orm import Session
 
@@ -17,12 +19,6 @@ import platforms
 from models import PlatformAccount, User
 
 logger = logging.getLogger(__name__)
-
-#: Stored when Steam reports no games because the profile's game details are
-#: private; services.sync_status maps it to the ``steam_profile_private`` code.
-STEAM_PROFILE_PRIVATE_MESSAGE = (
-    "Steam can't see your games. Set your profile's Game details to Public, then sync again."
-)
 
 #: A sync that dies after claiming the lock would block every later run, so
 #: treat a claim older than this as abandoned.
@@ -118,11 +114,39 @@ def clear_started(platform: str, platform_user_id: str) -> None:
         db.close()
 
 
+_URL = re.compile(r"https?://[^\s'\"<>]+")
+_CREDENTIAL_PAIR = re.compile(
+    r"(?i)\b(access_token|refresh_token|id_token|token|npsso|api_key|apikey|key|secret|password|code|session_token)\b\s*[=:]\s*[^\s&'\",;]+"
+)
+_BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+")
+_JWT = re.compile(r"\beyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){1,2}")
+
+
+def _scrub_url(match: re.Match) -> str:
+    parsed = urlsplit(match.group(0))
+    return f"{parsed.scheme}://{parsed.hostname or ''}{parsed.path}"
+
+
+def sanitize_error(detail: Optional[str]) -> str:
+    """
+    Text safe to store and return: no URL query strings or credentials, at most 500 characters.
+
+    Exception text from an HTTP client can carry the request URL, and with it an
+    API key or access token.
+    """
+    text = detail or "Unknown error"
+    text = _URL.sub(_scrub_url, text)
+    text = _BEARER.sub("[redacted]", text)
+    text = _JWT.sub("[redacted]", text)
+    text = _CREDENTIAL_PAIR.sub("[redacted]", text)
+    return text[:500]
+
+
 def set_error(platform: str, platform_user_id: str, detail: str) -> None:
     """Persist a user-visible failure message, on its own session."""
     from database import SessionLocal
 
-    safe = (detail or "Unknown error")[:500]
+    safe = sanitize_error(detail)
     db = SessionLocal()
     try:
         account = get_by_identity(db, platform, platform_user_id)
