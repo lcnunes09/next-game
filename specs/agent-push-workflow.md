@@ -222,9 +222,10 @@ without CI and the owner.
   only applies while the branch that carries it is checked out, so pushing another
   branch means switching to that branch first and running `git push` as its own
   command (a chained command does not match the rule).
-- Renaming or removing a CI job requires updating the ruleset's required checks
-  in the same step; a required name that never reports blocks the PR forever.
-  Merge the workflow change, then update the ruleset before merging the next PR.
+- When renaming a required CI job, keep the old check reporting while introducing
+  the replacement. Once the new check passes, have the owner switch the ruleset;
+  remove the old check in a follow-up PR. For deletion without replacement, have
+  the owner remove the requirement before merging the deletion.
 - Retargeting a stacked PR to `main` after its base merged does not trigger
   `pull_request` workflows (the `edited` type is not listed). Merge `main` into
   the branch to start checks, or add `edited` to `types`.
