@@ -11,7 +11,8 @@ describe("warmUpRoutes", () => {
     const order: string[] = []
     let inFlight = 0
     let maxInFlight = 0
-    const fetchFn = vi.fn(async (url: string) => {
+    const fetchFn = vi.fn(async (...args: [url: string, init?: RequestInit]) => {
+      const [url] = args
       inFlight += 1
       maxInFlight = Math.max(maxInFlight, inFlight)
       order.push(url)

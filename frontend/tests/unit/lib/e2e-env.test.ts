@@ -8,8 +8,8 @@ import { readFileSync } from "fs"
 import path from "path"
 import { E2E_PORT, prepareE2eEnv } from "../../helpers/e2e-env"
 
-function freshEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-  return { ...extra }
+function freshEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  return { ...extra } as NodeJS.ProcessEnv
 }
 
 describe("prepareE2eEnv", () => {
