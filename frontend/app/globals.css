@@ -110,6 +110,7 @@
   --animate-slide-up: slide-up 0.3s ease-out;
   --animate-fade-in: fade-in 0.4s ease-out;
   --animate-shimmer: shimmer 1.5s infinite;
+  --animate-slide-bar: slide-bar 1.4s ease-in-out infinite;
   @keyframes pulse-purple {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.6; }
@@ -135,6 +136,10 @@
       opacity: 1;
       scale: 1;
     }
+  }
+  @keyframes slide-bar {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(250%); }
   }
   @keyframes shimmer {
     0% { background-position: -200% 0; }
@@ -260,5 +265,20 @@
   
   .animate-dialog-in {
     animation: dialog-in 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+/* Reduced motion: a static bar and text instead of shimmer, spinner rotation
+   and the sliding bar. */
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer,
+  .animate-pulse,
+  .animate-spin,
+  .animate-shimmer,
+  .animate-slide-bar {
+    animation: none !important;
+  }
+  .skeleton-shimmer {
+    background: rgba(42, 42, 62, 0.9);
   }
 }
