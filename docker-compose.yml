@@ -44,7 +44,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U nextgame"]
       interval: 10s
@@ -81,7 +81,7 @@ services:
     # (visible in logs) instead of anything being silently dropped.
     command: redis-server --maxmemory 384mb --maxmemory-policy noeviction
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -115,7 +115,7 @@ services:
     ports:
       # Host 11434 may already be taken by another local Ollama; in-compose
       # traffic uses http://ollama:11434 regardless of this host mapping.
-      - "${OLLAMA_HOST_PORT:-11435}:11434"
+      - "127.0.0.1:${OLLAMA_HOST_PORT:-11435}:11434"
     environment:
       # Default unload-after-idle is 5m — chat/mood requests more than 5m
       # apart each pay a ~15-48s cold reload of the 7B model before any
@@ -130,7 +130,7 @@ services:
     build: *backend-build
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       <<: *backend-env
     env_file:
@@ -239,6 +239,7 @@ services:
       API_SECRET_KEY: ${API_SECRET_KEY}
       STEAM_API_KEY: ${STEAM_API_KEY}
       NEXTAUTH_URL: ${NEXTAUTH_URL}
+      ALLOWED_STEAM_ID: ${ALLOWED_STEAM_ID:-}
       BACKEND_URL: http://backend:8000
     deploy:
       resources:

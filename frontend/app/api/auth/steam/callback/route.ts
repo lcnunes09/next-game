@@ -4,6 +4,9 @@ import { getApiSecretKey } from "@/lib/secret"
 
 const STEAM_ID_REGEX = /^https?:\/\/steamcommunity\.com\/openid\/id\/(\d+)$/
 
+/** Upper bound for each call to Steam, so a hung Steam endpoint cannot hang sign-in. */
+const STEAM_TIMEOUT_MS = 10_000
+
 async function verifySteamOpenID(searchParams: URLSearchParams): Promise<boolean> {
   const verifyParams = new URLSearchParams(searchParams)
   verifyParams.set("openid.mode", "check_authentication")
@@ -12,6 +15,7 @@ async function verifySteamOpenID(searchParams: URLSearchParams): Promise<boolean
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: verifyParams.toString(),
+    signal: AbortSignal.timeout(STEAM_TIMEOUT_MS),
   })
 
   const text = await response.text()
@@ -49,7 +53,7 @@ async function resolveSteamProfile(steamId: string): Promise<ProfileResult> {
 
   let res: Response
   try {
-    res = await fetch(url)
+    res = await fetch(url, { signal: AbortSignal.timeout(STEAM_TIMEOUT_MS) })
   } catch (err) {
     console.error("[Steam Callback] Steam API unreachable:", err)
     return { ok: false, error: "steam_unavailable" }
@@ -78,39 +82,52 @@ async function resolveSteamProfile(steamId: string): Promise<ProfileResult> {
 export async function GET(request: NextRequest) {
   const url = new URL(request.url)
   const params = url.searchParams
+  const loginError = (error: string) =>
+    NextResponse.redirect(new URL(`/login?error=${error}`, request.url))
 
-  console.log("[Steam Callback] Verifying OpenID...")
-  const isValid = await verifySteamOpenID(params)
-  console.log("[Steam Callback] Verification result:", isValid)
+  let isValid: boolean
+  try {
+    isValid = await verifySteamOpenID(params)
+  } catch (err) {
+    console.error("[Steam Callback] OpenID verification request failed:", err)
+    return loginError("steam_unavailable")
+  }
   if (!isValid) {
-    console.error("[Steam Callback] Verification failed, redirecting to login")
-    return NextResponse.redirect(new URL("/login?error=verification_failed", request.url))
+    console.error("[Steam Callback] OpenID verification rejected by Steam")
+    return loginError("verification_failed")
   }
 
   const claimedId = params.get("openid.claimed_id") ?? ""
-  console.log("[Steam Callback] Claimed ID:", claimedId)
   const match = claimedId.match(STEAM_ID_REGEX)
   if (!match) {
     console.error("[Steam Callback] Invalid claimed ID format")
-    return NextResponse.redirect(new URL("/login?error=invalid_id", request.url))
+    return loginError("invalid_id")
   }
-
   const steamId = match[1]
-  console.log("[Steam Callback] Steam ID:", steamId)
+
+  // Single-user app: any other Steam account is turned away before a session
+  // or a backend account row exists. An unset allowlist refuses everyone.
+  const allowed = process.env.ALLOWED_STEAM_ID?.trim()
+  if (!isConfigured(allowed)) {
+    console.error("[Steam Callback] ALLOWED_STEAM_ID is not set — refusing sign-in")
+    return loginError("allowlist_missing")
+  }
+  if (steamId !== allowed) {
+    console.error("[Steam Callback] Sign-in from an account that is not allowed")
+    return loginError("not_allowed")
+  }
 
   const profile = await resolveSteamProfile(steamId)
   if (!profile.ok) {
     console.error(`[Steam Callback] ${profile.error} — cannot complete sign-in`)
-    return NextResponse.redirect(new URL(`/login?error=${profile.error}`, request.url))
+    return loginError(profile.error)
   }
   const { name, avatar } = profile
 
-  console.log("[Steam Callback] Creating session token for:", name)
   const token = await createSessionToken({ steamId, name, avatar })
 
   const { name: cookieName, ...cookieOpts } = sessionCookieOptions()
-  console.log("[Steam Callback] Setting cookie")
-  
+
   // Return HTML that will redirect after cookie is set
   const html = `
     <!DOCTYPE html>
@@ -124,7 +141,7 @@ export async function GET(request: NextRequest) {
       </body>
     </html>
   `
-  
+
   const response = new NextResponse(html, {
     status: 200,
     headers: {
@@ -133,15 +150,24 @@ export async function GET(request: NextRequest) {
   })
   response.cookies.set(cookieName, token, cookieOpts)
 
-  // Trigger library sync in background (fire and forget) — server-side only
+  // Fire and forget: the user lands on /library whether or not the sync starts,
+  // but a failure to start it must be visible in the logs.
   const backendUrl = process.env.BACKEND_URL
   if (!backendUrl) {
     throw new Error("BACKEND_URL is required. Set it in .env.")
   }
-  fetch(`${backendUrl}/api/library/${steamId}/sync`, {
+  fetch(`${backendUrl}/api/library/sync`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${getApiSecretKey()}` },
-  }).catch(() => {})
+    headers: {
+      Authorization: `Bearer ${getApiSecretKey()}`,
+      "X-NextGame-Platform": "steam",
+      "X-NextGame-Platform-User-Id": steamId,
+    },
+  })
+    .then((res) => {
+      if (!res.ok) console.error("[Steam Callback] Post-login sync was rejected", res.status)
+    })
+    .catch((err) => console.error("[Steam Callback] Post-login sync request failed", err))
 
   return response
 }
