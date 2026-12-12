@@ -305,7 +305,7 @@ Each PR must correspond to **one phase** from a spec. Never bundle multiple spec
 **Everything must pass locally before you submit or update a PR.** Do not push with `--no-verify` or `HUSKY=0`; fix any failing hook or test instead.
 
 1. Run the full gate: push your branch and the **pre-push** hook runs lint, unit, backend, E2E, and a11y. Or run `npm run pre-push` yourself first and fix any failure before pushing.
-   **Agents never run `git push`** (it is denied in `.claude/settings.json`). Commit locally, then give the owner the exact command to copy and run from their own terminal, e.g. `git push -u origin <branch>` (plus the `gh pr create …` command when a PR is due). See `specs/agent-push-workflow.md` Phase 3 for the planned change that lets agents push feature branches.
+   **Agents push feature branches only**, after the gate passes (see `specs/agent-push-workflow.md` Phase 3). The permission allows `git push [-u] origin feat|fix|docs|chore|claude/<name>` and `gh pr create`. It denies force pushes, deleting refs, anything naming `main`/`master` (substring match, so avoid those words in branch names), `--no-verify`, `HUSKY=…`, hook-path changes, `gh pr merge`/`review`, branch-protection changes, and edits to `.husky/`, `scripts/pre-push-gate.sh` and `.claude/settings*.json`. These rules are a guardrail; the boundary is GitHub branch protection on `main` (owner setup: `docs/development.md` → "Branch protection"). Agents never merge or approve.
 2. Check that coverage has not dropped below the 80% gate.
 3. Confirm the spec status is updated (`in-progress` → `done` for the completed phase, or `evolving` if the spec changed during implementation).
 4. Verify the commit history for the branch is clean — no "wip", "fix", or "temp" commits. Squash if needed.
@@ -923,7 +923,7 @@ All variables are documented in `.env.example`. Key ones:
 ## What not to do
 
 - **Do not** run the 1Password CLI (`op`, `op.exe`) in any form, read another process's environment (`/proc/*/environ`, `docker exec … env`, `docker inspect`), or ask the owner to sign in to 1Password or approve a prompt in a shell you use. Secrets live only in the `NextGame` vault; agents work with the fake values the test suites already set. See `specs/secrets-1password.md`.
-- **Do not** run `git push`. Hand the owner the exact command instead (see "Before opening a PR").
+- **Do not** push anything but a `feat|fix|docs|chore|claude/` branch, force-push, push `main`, or merge/approve a PR. Opening the PR is fine; the owner and the reviewer merge.
 - **Do not** use `--no-verify` or `HUSKY=0` on `git commit` or `git push`. Hooks exist so the full gate (lint, unit, backend, E2E, a11y) passes before code is pushed; bypassing them defeats that. Fix failing hooks or tests, and ensure the app is running for E2E/a11y when pushing. (The only exception is the Dependabot lock-sync workflow in CI, which sets `HUSKY=0` when it pushes the updated lock file from the runner — that is in workflow config, not local use.)
 - **Do not** call `fetch()` directly in React components — use `apiFetch()` via `lib/api.ts`.
 - **Do not** read `BACKEND_URL` or `API_SECRET_KEY` in client-side code.
