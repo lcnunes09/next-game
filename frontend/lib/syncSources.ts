@@ -1,0 +1,197 @@
+import type { SyncDetails, SyncSource, SyncSourceAction, SyncStatus } from "@/lib/api"
+
+/** Where accounts are linked and re-linked. */
+export const ACCOUNTS_HREF = "/settings?tab=platforms"
+
+const STEAM_PRIVACY_HREF = "https://steamcommunity.com/my/edit/settings"
+const COLLAPSED_KEY = "ng_sources_collapsed"
+
+export type ChipIcon = "check" | "spinner" | "alert" | "dash"
+
+export interface Chip {
+  label: string
+  text: string
+  icon: ChipIcon
+  /** Set only for a not-connected source: the chip links to the accounts page. */
+  href: string | null
+}
+
+export interface ErrorCopy {
+  title: string
+  body: string
+  actionLabel: string
+  action: SyncSourceAction
+  /** Optional outside help page (opens in a new tab). */
+  helpHref: string | null
+}
+
+export interface DetailsLine {
+  text: string
+  helper: string
+  percent: number
+  /** Blocked: no bar, only the text. */
+  paused: boolean
+}
+
+function games(n: number): string {
+  return `${n} ${n === 1 ? "game" : "games"}`
+}
+
+export function chipFor(source: SyncSource): Chip {
+  const base = { label: source.label, href: null }
+  switch (source.status) {
+    case "synced":
+      return { ...base, text: `Synced, ${games(source.game_count)}`, icon: "check" }
+    case "syncing":
+      return {
+        ...base,
+        text: source.game_count > 0 ? `Syncing, ${games(source.game_count)} so far` : "Syncing",
+        icon: "spinner",
+      }
+    case "needs_attention":
+      return { ...base, text: "Needs attention", icon: "alert" }
+    default:
+      return { ...base, text: "Not connected", icon: "dash", href: ACCOUNTS_HREF }
+  }
+}
+
+/** Plain-language error for a source, mapped from `error_code` only. */
+export function errorCopyFor(source: SyncSource): ErrorCopy | null {
+  if (source.status !== "needs_attention") return null
+  const { label } = source
+  switch (source.error_code) {
+    case "steam_profile_private":
+      return {
+        title: "Steam can't see your games.",
+        body: 'Your Steam profile\'s game details are set to private. Set "Game details" to Public in Steam, then try again.',
+        actionLabel: "Try again",
+        action: "retry",
+        helpHref: STEAM_PRIVACY_HREF,
+      }
+    case "token_expired":
+      return {
+        title: `${label} needs you to sign in again.`,
+        body: `Your other sources are fine. Reconnect ${label} to keep it up to date.`,
+        actionLabel: `Reconnect ${label}`,
+        action: "reconnect",
+        helpHref: null,
+      }
+    case "not_synced_yet":
+      return {
+        title: `${label} hasn't synced yet.`,
+        body: "Run a first sync to bring your games in.",
+        actionLabel: "Sync now",
+        action: "retry",
+        helpHref: null,
+      }
+    default:
+      return {
+        title: `${label} sync didn't finish.`,
+        body: "Something went wrong while syncing. Your other sources are fine.",
+        actionLabel: "Try again",
+        action: "retry",
+        helpHref: null,
+      }
+  }
+}
+
+export function detailsLineFor(details: SyncDetails | undefined): DetailsLine | null {
+  if (!details || (details.state !== "running" && details.state !== "blocked")) return null
+  if (details.state === "blocked") {
+    return {
+      text: "Loading game details is paused for now. It continues on its own.",
+      helper: "You can keep browsing.",
+      percent: 0,
+      paused: true,
+    }
+  }
+  const { details_done: done, total_games: total } = details
+  return {
+    text: `Loading game details: ${done} of ${total}`,
+    helper: "You can keep browsing. This can take a while.",
+    percent: total > 0 ? Math.round((done / total) * 100) : 0,
+    paused: false,
+  }
+}
+
+/** Whether anything is moving: a source syncing or details loading. */
+export function isBusy(status: SyncStatus | null): boolean {
+  if (!status) return false
+  return (
+    (status.sources ?? []).some((s) => s.status === "syncing") ||
+    status.details?.state === "running"
+  )
+}
+
+function failing(status: SyncStatus): SyncSource[] {
+  return (status.sources ?? []).filter((s) => s.status === "needs_attention")
+}
+
+export function summaryFor(status: SyncStatus): string {
+  const sources = status.sources ?? []
+  if (sources.some((s) => s.status === "syncing")) return "Syncing your library"
+  const bad = failing(status).length
+  if (bad > 0) return bad === 1 ? "1 source needs attention" : `${bad} sources need attention`
+  const line = detailsLineFor(status.details)
+  if (line && !line.paused) return line.text
+  if (!sources.some((s) => s.status === "synced")) return "No sources synced yet"
+  return "All sources synced"
+}
+
+/** The remembered choice, or null when the owner never made one. */
+export function loadSourcesCollapsed(): boolean | null {
+  if (typeof window === "undefined") return null
+  try {
+    const raw = localStorage.getItem(COLLAPSED_KEY)
+    return raw === "1" ? true : raw === "0" ? false : null
+  } catch {
+    return null
+  }
+}
+
+export function saveSourcesCollapsed(collapsed: boolean): void {
+  localStorage.setItem(COLLAPSED_KEY, collapsed ? "1" : "0")
+}
+
+/** Expanded unless the owner chose to collapse it, including while syncing or failing. */
+export function isExpanded(stored: boolean | null): boolean {
+  return stored === null ? true : !stored
+}
+
+function failureAnnouncement(source: SyncSource): string {
+  switch (source.error_code) {
+    case "steam_profile_private":
+      return "Steam can't see your games. Set your profile to public, then try again."
+    case "token_expired":
+      return `${source.label} needs you to sign in again. Your other sources are fine.`
+    default:
+      return `${source.label} sync didn't finish. Try again.`
+  }
+}
+
+/** One announcement for a milestone (started, finished, failed), or null for plain count ticks. */
+export function syncMilestone(prev: SyncStatus | null, next: SyncStatus): string | null {
+  if (!prev) return null
+  const before = new Map((prev.sources ?? []).map((s) => [s.platform, s]))
+  const sources = next.sources ?? []
+
+  for (const s of sources) {
+    const was = before.get(s.platform)
+    if (s.status === "needs_attention" && was?.status !== "needs_attention") return failureAnnouncement(s)
+  }
+  for (const s of sources) {
+    const was = before.get(s.platform)
+    if (was?.status === "syncing" && s.status === "synced") {
+      const tail = next.details?.state === "running" ? " Loading game details." : ""
+      return `${s.label} synced. ${games(s.game_count)}.${tail}`
+    }
+  }
+  for (const s of sources) {
+    const was = before.get(s.platform)
+    if (s.status === "syncing" && was?.status !== "syncing") return `Syncing your ${s.label} library.`
+  }
+  if (prev.details?.state === "running" && next.details?.state === "done") {
+    return "Your library is ready. All details loaded."
+  }
+  return null
+}
