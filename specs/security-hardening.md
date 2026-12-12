@@ -142,6 +142,8 @@ the first sync starts.
 - `frontend/lib/auth.ts` — `secure` from the `NEXTAUTH_URL` scheme.
 - `frontend/next.config.*` — security headers.
 - `frontend/proxy.ts` or a small module — rate limit on `/api/auth/steam/*`.
+- `docker-compose.prod.yml` — no `ollama` service; `OLLAMA_BASE_URL` points at the
+  tunnel address of the home machine, and the Ollama port is never exposed publicly.
 
 **Test plan**: unit tests for the cookie flag and header config; integration
 test for the rate limiter; manual `docker compose -f … -f docker-compose.prod.yml config`
@@ -156,11 +158,17 @@ Scoped when Phase 2 is merged.
 
 ## 5. Open questions
 
-- [ ] 1. Which cloud target (single VM with Compose, or a managed container
-      service)? It decides Phase 2's Compose-vs-platform split and where
-      Ollama runs (GPU vs. a hosted model).
-- [ ] 2. Keep Ollama in the cloud at all, or point `OLLAMA_BASE_URL` at a
-      machine at home over a private tunnel?
+- [ ] 1. Which cloud target? **Proposed, awaiting confirmation**: a single VM
+      running the existing Compose stack. It keeps the entrypoint migrations,
+      Celery and Postgres/Redis as they are; managed containers would split
+      them into services and a managed database for a single-user app, with no
+      scale to gain.
+- [x] 2. Ollama stays on the owner's home machine; the cloud backend reaches it
+      through a private tunnel (for example Tailscale) via `OLLAMA_BASE_URL`.
+      The library and taste data never leave the owner's devices. The
+      assistant, explanations and mood search are unavailable while the home
+      machine is off; `_resolve_model()` already returns a graceful error string
+      instead of raising, and the UI must show that as "assistant offline".
 - [ ] 3. Is the frontend on `0.0.0.0:3000` acceptable locally, or should it
       also be loopback-only until a reverse proxy exists?
 - [ ] 4. Does the Xbox/Nintendo link flow need anything from this spec (the
@@ -176,5 +184,6 @@ Scoped when Phase 2 is merged.
 | Date | Change | Author |
 |---|---|---|
 | 2026-12-11 | Initial draft from a read-through of the sign-in flow, Compose file and Celery schedule | Claude |
+| 2026-12-12 | Open question 2 answered: Ollama stays at home behind a private tunnel; question 1 proposed as a single VM with Compose, awaiting confirmation. Phase 2 notes the production Compose file has no `ollama` service | Claude |
 | 2026-12-12 | Phase 1 merged (#283). Unit-tested; the manual verification (loopback ports, allowed sign-in lands on `/library`, sync run appears) is still the owner's. Status set to `evolving`; Phases 2–3 wait on open question 1 | Claude |
 | 2026-12-11 | Phase 1 implemented (allowlist, sync route fix, Steam timeouts, log hygiene, loopback ports); frontend login page messages for `not_allowed` / `allowlist_missing` | Claude |
