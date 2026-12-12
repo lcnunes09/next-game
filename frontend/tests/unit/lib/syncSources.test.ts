@@ -6,11 +6,12 @@ import {
   detailsLineFor,
   errorCopyFor,
   isBusy,
-  loadSourcesCollapsed,
-  saveSourcesCollapsed,
-  isExpanded,
+  loadSourcesHidden,
+  saveSourcesHidden,
+  isCardVisible,
+  isQuiet,
+  attentionDotFor,
   errorSignature,
-  collapsedNoteFor,
   syncMilestone,
 } from "@/lib/syncSources"
 
@@ -145,66 +146,76 @@ describe("isBusy", () => {
   })
 })
 
-describe("collapsedNoteFor", () => {
-  it("is null when nothing is loading", () => {
-    expect(collapsedNoteFor(status([source()]))).toBeNull()
-  })
-  it("is null while a source syncs or fails; its chip says so", () => {
-    expect(collapsedNoteFor(status([source({ status: "syncing" })]))).toBeNull()
-    expect(collapsedNoteFor(status([source({ status: "needs_attention" })]))).toBeNull()
-  })
-  it("shows details progress when details are loading", () => {
-    expect(collapsedNoteFor(status([source()], details()))).toBe("Loading game details: 312 of 940")
-  })
-})
-
-describe("collapse memory", () => {
+describe("hidden memory", () => {
   beforeEach(() => localStorage.clear())
 
   it("starts unset, then reads back what was saved", () => {
-    expect(loadSourcesCollapsed()).toBeNull()
-    saveSourcesCollapsed(true)
-    expect(loadSourcesCollapsed()).toBe(true)
-    saveSourcesCollapsed(false)
-    expect(loadSourcesCollapsed()).toBe(false)
+    expect(loadSourcesHidden()).toBeNull()
+    saveSourcesHidden(true)
+    expect(loadSourcesHidden()).toBe(true)
+    saveSourcesHidden(false)
+    expect(loadSourcesHidden()).toBe(false)
   })
 
   it("does not throw when storage refuses the write", () => {
     const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("quota", "QuotaExceededError")
     })
-    expect(() => saveSourcesCollapsed(true)).not.toThrow()
+    expect(() => saveSourcesHidden(true)).not.toThrow()
     spy.mockRestore()
   })
 
   it("ignores a corrupt value", () => {
-    localStorage.setItem("ng_sources_collapsed", "banana")
-    expect(loadSourcesCollapsed()).toBeNull()
+    localStorage.setItem("ng_sources_hidden", "banana")
+    expect(loadSourcesHidden()).toBeNull()
   })
 
   const failingStatus = status([source({ status: "needs_attention", error_code: "sync_failed" })])
   const syncingStatus = status([source({ status: "syncing" })])
   const okStatus = status([source()])
 
+  const idleStatus = status([source({ status: "not_connected", linked: false })])
+
   it.each([
-    ["nothing stored, ok", null, okStatus, true],
-    ["nothing stored, syncing", null, syncingStatus, true],
-    ["nothing stored, failing", null, failingStatus, true],
-    ["stored expanded, failing", false, failingStatus, true],
-    ["stored collapsed, ok", true, okStatus, false],
-    ["stored collapsed, syncing", true, syncingStatus, false],
-    ["stored collapsed, details loading", true, status([source()], details()), false],
-    ["stored collapsed, needs attention", true, failingStatus, true],
+    ["nothing stored, quiet: hidden", null, okStatus, false],
+    ["nothing stored, nothing synced yet: shown", null, idleStatus, true],
+    ["nothing stored, syncing: shown", null, syncingStatus, true],
+    ["nothing stored, details loading: shown", null, status([source()], details()), true],
+    ["nothing stored, failing: shown", null, failingStatus, true],
+    ["stored shown, quiet: shown", false, okStatus, true],
+    ["stored hidden, quiet: hidden", true, okStatus, false],
+    ["stored hidden, syncing: hidden", true, syncingStatus, false],
+    ["stored hidden, details loading: hidden", true, status([source()], details()), false],
+    ["stored hidden, needs attention: shown", true, failingStatus, true],
   ])("%s", (_name, stored, s, expected) => {
-    expect(isExpanded(stored, s, null)).toBe(expected)
+    expect(isCardVisible(stored, s, null)).toBe(expected)
   })
 
-  it("stays collapsed for an error the owner already collapsed, until the errors change", () => {
+  it("stays hidden for an error the owner already hid, until the errors change", () => {
     const acked = errorSignature(failingStatus)
     expect(acked).toBeTruthy()
-    expect(isExpanded(true, failingStatus, acked)).toBe(false)
+    expect(isCardVisible(true, failingStatus, acked)).toBe(false)
     const other = status([source({ status: "needs_attention", error_code: "steam_profile_private" })])
-    expect(isExpanded(true, other, acked)).toBe(true)
+    expect(isCardVisible(true, other, acked)).toBe(true)
+  })
+
+  it("is quiet only once something synced and nothing moves or fails", () => {
+    expect(isQuiet(okStatus)).toBe(true)
+    expect(isQuiet(idleStatus)).toBe(false)
+    expect(isQuiet(syncingStatus)).toBe(false)
+    expect(isQuiet(failingStatus)).toBe(false)
+    expect(isQuiet(null)).toBe(false)
+  })
+
+  it("has no attention dot when nothing fails", () => {
+    expect(attentionDotFor(okStatus)).toBeNull()
+    expect(attentionDotFor(null)).toBeNull()
+  })
+
+  it("has a danger dot that counts failing sources", () => {
+    expect(attentionDotFor(failingStatus)).toEqual({ level: "danger", reason: "1 source needs attention" })
+    const two = status([source({ status: "needs_attention" }), source({ platform: "xbox", status: "needs_attention" })])
+    expect(attentionDotFor(two)?.reason).toBe("2 sources need attention")
   })
 
   it("has no error signature when nothing needs attention", () => {

@@ -4,7 +4,7 @@ import type { SyncDetails, SyncSource, SyncSourceAction, SyncStatus } from "@/li
 export const ACCOUNTS_HREF = "/settings?tab=platforms"
 
 const STEAM_PRIVACY_HREF = "https://steamcommunity.com/my/edit/settings"
-const COLLAPSED_KEY = "ng_sources_collapsed"
+const HIDDEN_KEY = "ng_sources_hidden"
 
 export type ChipIcon = "check" | "spinner" | "alert" | "dash"
 
@@ -135,26 +135,20 @@ function failing(status: SyncStatus): SyncSource[] {
   return (status.sources ?? []).filter((s) => s.status === "needs_attention")
 }
 
-/** A progress note for the collapsed card; sources and errors already show as chips and panels. */
-export function collapsedNoteFor(status: SyncStatus): string | null {
-  const line = detailsLineFor(status.details)
-  return line && !line.paused ? line.text : null
-}
-
 /** The remembered choice, or null when the owner never made one. */
-export function loadSourcesCollapsed(): boolean | null {
+export function loadSourcesHidden(): boolean | null {
   if (typeof window === "undefined") return null
   try {
-    const raw = localStorage.getItem(COLLAPSED_KEY)
+    const raw = localStorage.getItem(HIDDEN_KEY)
     return raw === "1" ? true : raw === "0" ? false : null
   } catch {
     return null
   }
 }
 
-export function saveSourcesCollapsed(collapsed: boolean): void {
+export function saveSourcesHidden(hidden: boolean): void {
   try {
-    localStorage.setItem(COLLAPSED_KEY, collapsed ? "1" : "0")
+    localStorage.setItem(HIDDEN_KEY, hidden ? "1" : "0")
   } catch {
     // Private mode or a full quota: the choice just does not persist.
   }
@@ -167,23 +161,46 @@ export function errorSignature(status: SyncStatus | null): string | null {
   return failed.length > 0 ? failed.join(",") : null
 }
 
+/** Something synced and nothing is moving or failing: the card has no news. */
+export function isQuiet(status: SyncStatus | null): boolean {
+  if (!status) return false
+  const sources = status.sources ?? []
+  return (
+    sources.some((s) => s.status === "synced") &&
+    !sources.some((s) => s.status === "syncing" || s.status === "needs_attention") &&
+    status.details?.state !== "running"
+  )
+}
+
 /**
- * Whether the card body shows. Nothing stored, or an expanded choice: expanded.
- * A remembered collapse holds while syncing or loading details, but a source
- * that needs attention opens the card by itself, without storing anything, so
- * the remembered collapse applies again once the problem clears. Pressing
- * Collapse while an error shows acknowledges that set of errors
- * (`acknowledgedErrors`); the card stays collapsed until the set changes or the
- * page reloads.
+ * Whether the card shows. A source that needs attention shows it by itself,
+ * without storing anything, so the remembered choice applies again once the
+ * problem clears. Hiding the card during an error acknowledges that set of
+ * errors (`acknowledgedErrors`); it stays hidden until the set changes or the
+ * page reloads. With no remembered choice the card shows only when it has news.
  */
-export function isExpanded(
+export function isCardVisible(
   stored: boolean | null,
   status: SyncStatus | null,
   acknowledgedErrors: string | null = null
 ): boolean {
-  if (stored !== true) return true
   const errors = errorSignature(status)
-  return errors !== null && errors !== acknowledgedErrors
+  if (errors !== null && errors !== acknowledgedErrors) return true
+  if (stored !== null) return !stored
+  return !isQuiet(status)
+}
+
+export interface AttentionDot {
+  level: "danger"
+  reason: string
+}
+
+/** What the toggle's dot says when the card is hidden, or null for no dot. */
+export function attentionDotFor(status: SyncStatus | null): AttentionDot | null {
+  if (!status) return null
+  const bad = failing(status).length
+  if (bad === 0) return null
+  return { level: "danger", reason: bad === 1 ? "1 source needs attention" : `${bad} sources need attention` }
 }
 
 function failureAnnouncement(source: SyncSource): string {
