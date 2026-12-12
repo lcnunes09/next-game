@@ -46,7 +46,7 @@ server, and trims CI minutes.
       beforehand.
 - [x] E2E and a11y start their own app on a dedicated port with a per-run
       random `AUTH_SECRET`/`API_SECRET_KEY`, and cannot reach a real backend.
-- [x] Agents may push `feat/*`, `fix/*`, `docs/*`, `chore/*` branches and
+- [x] Agents may push `feat/*`, `fix/*`, `docs/*`, `chore/*`, `claude/*` branches and
       nothing else: no force push, no push naming `main`, no `--no-verify`,
       no `HUSKY=0`, no hook-path overrides, no edits to the hook, the gate
       script or the Claude settings files.
