@@ -6,6 +6,7 @@ import pytest
 from httpx import AsyncClient
 
 import platforms
+from models import UserGame
 from services import sync_state
 from tests.conftest import (
     DEFAULT_STEAM_ID, make_game, make_user, make_user_game, make_user_game_source, steam_account,
@@ -179,11 +180,16 @@ def sync_state_blocked_after() -> timedelta:
 
 
 @pytest.mark.asyncio
-class TestPrivateProfileSync:
-    async def _run(self, db, games, visibility):
+class TestEmptySteamResult:
+    async def _run(self, db, games, visibility, *, existing_games=False, synced_before=False):
         from api.library import _sync_library_bg
 
         user = make_user(db)
+        if existing_games:
+            make_user_game(db, user, make_game(db, steam_appid=11, name="Existing"))
+        if synced_before:
+            steam_account(db).last_sync_at = datetime.now(timezone.utc)
+            db.commit()
         profile = {"personaname": "T", "communityvisibilitystate": visibility}
         with patch("api.steam.fetch_player_summary", AsyncMock(return_value=profile)), \
              patch("api.steam.fetch_owned_games", AsyncMock(return_value=games)), \
@@ -191,18 +197,29 @@ class TestPrivateProfileSync:
              patch("database.SessionLocal", return_value=db), \
              patch("api.library._enrich_batch", AsyncMock()):
             await _sync_library_bg(DEFAULT_STEAM_ID)
-        return user
-
-    async def test_empty_library_on_a_private_profile_is_an_error(self, db):
-        await self._run(db, [], visibility=1)
         db.expire_all()
-        account = steam_account(db)
+        return steam_account(db)
+
+    @pytest.mark.parametrize("visibility", [1, 3])
+    async def test_empty_result_on_a_never_synced_account_is_private_whatever_the_visibility(self, db, visibility):
+        account = await self._run(db, [], visibility)
         assert account.sync_last_error == sync_state.STEAM_PROFILE_PRIVATE_MESSAGE
         assert account.last_sync_at is None
 
-    async def test_empty_library_on_a_public_profile_is_a_normal_success(self, db):
-        await self._run(db, [], visibility=3)
-        db.expire_all()
-        account = steam_account(db)
+    async def test_empty_result_with_no_local_games_is_private_even_after_a_sync(self, db):
+        account = await self._run(db, [], 3, synced_before=True)
+        assert account.sync_last_error == sync_state.STEAM_PROFILE_PRIVATE_MESSAGE
+
+    async def test_empty_result_with_existing_games_is_not_an_error(self, db):
+        account = await self._run(db, [], 3, existing_games=True, synced_before=True)
+        assert account.sync_last_error is None
+        assert db.query(UserGame).count() == 1
+
+    async def test_non_empty_result_is_a_success(self, db):
+        games = [{"appid": 5, "name": "G", "playtime_forever": 0}]
+        with patch("api.steam.fetch_achievements", AsyncMock(return_value=None)), \
+             patch("api.steam.upsert_game", return_value=make_game(db, steam_appid=5, name="G")), \
+             patch("api.steam.upsert_user_game", AsyncMock()):
+            account = await self._run(db, games, 3)
         assert account.sync_last_error is None
         assert account.last_sync_at is not None

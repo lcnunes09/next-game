@@ -241,3 +241,4 @@ not jump when details arrive.
 | 2026-12-12 | Owner confirmed the three assumed defaults and approved the spec; Phase 1 may start | Claude |
 | 2026-12-12 | Status set to in-progress; Phase 1 started on `feat/sync-visibility-status-card` | Builder |
 | 2026-12-12 | Phase 1 built: `blocked` after 30 minutes without progress; `error_code` derived from the stored error text (no migration); `details_done` counts games with both genres and play-time estimate attempted; linked-but-never-synced non-Steam source is `needs_attention` with `not_synced_yet` | Builder |
+| 2026-12-12 | Review fix: an empty Steam result on a never-synced account, or with no local games, ends as `steam_profile_private` whatever `communityvisibilitystate` says (a public profile with private Game details also returns an empty list); an empty result for a library that already has games is not an error | Builder |

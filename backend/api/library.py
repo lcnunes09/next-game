@@ -18,9 +18,6 @@ from schemas import UserGameRead, UserGameUpdate, VALID_STATUSES
 from services import library_rollup
 from services.library_rollup import compute_auto_status
 
-#: GetPlayerSummaries communityvisibilitystate value for a public profile.
-STEAM_PUBLIC_VISIBILITY = 3
-
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
@@ -567,6 +564,14 @@ async def trigger_sync(
     return {"status": "syncing", "steam_id": steam_id}
 
 
+def _steam_library_is_unseen(db: Session, user: User, steam_id: str) -> bool:
+    """True when this Steam account never synced or the user has no games yet."""
+    account = sync_state.steam_account(db, steam_id)
+    if account is None or account.last_sync_at is None:
+        return True
+    return db.query(UserGame.id).filter(UserGame.user_id == user.id).first() is None
+
+
 async def _sync_library_bg(steam_id: str) -> None:
     from sqlalchemy.orm import joinedload
     from database import SessionLocal
@@ -590,10 +595,12 @@ async def _sync_library_bg(steam_id: str) -> None:
         user = upsert_user(db, steam_id, profile)
         games_raw = await fetch_owned_games(steam_id)
 
-        # Steam answers an empty list for a profile whose game details are
-        # private; that must not end as an empty "success".
-        if not games_raw and profile.get("communityvisibilitystate") != STEAM_PUBLIC_VISIBILITY:
-            logger.warning("Sync found no games: Steam profile is private for %s", steam_id)
+        # GetOwnedGames answers an empty list both for a private profile and
+        # for a public profile whose "Game details" are private. With nothing
+        # imported yet that must not end as an empty "success"; an empty answer
+        # for a library that already has games is left alone (never wipe or alarm).
+        if not games_raw and _steam_library_is_unseen(db, user, steam_id):
+            logger.warning("Sync found no games and nothing imported yet for %s", steam_id)
             sync_state.set_steam_error(steam_id, sync_state.STEAM_PROFILE_PRIVATE_MESSAGE)
             return
 
