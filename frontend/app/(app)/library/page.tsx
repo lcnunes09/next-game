@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { UserGame, LibraryStats, GameStatus } from "@/types"
 import {
-  getLibrary, getCatalogGames, getStats, triggerSync, getSyncStatus, recalculateStatuses, ApiError,
+  getLibrary, getCatalogGames, getStats, triggerSync, recalculateStatuses, ApiError,
   getPlatforms, getPlatformSyncStatus, syncPlatform, type PlatformAccount, type SyncSource,
 } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
@@ -162,7 +162,6 @@ export default function LibraryPage() {
     setFilters(newFilters)
   }, [filters.status])
 
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const gridRef = useRef<HTMLDivElement>(null)
   const columns = useColumnCount()
 
@@ -274,17 +273,30 @@ export default function LibraryPage() {
   }, [])
 
   useEffect(() => () => {
-    stopPolling()
     stopAllPlatformPolling()
     if (fadeRef.current) clearTimeout(fadeRef.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // ── Sync helpers ──────────────────────────────────────────────────────────
-  function stopPolling() {
-    if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null }
-  }
+  // The sources card's status poll also drives this page: while the full-page
+  // "syncing" state shows, a finished sync (complete or failed) reloads the
+  // library, and an unfinished one updates the progress message.
+  useEffect(() => {
+    if (pageState !== "syncing" || !syncStatus) return
+    if (syncStatus.status === "syncing") {
+      setSyncMessage(
+        syncStatus.game_count
+          ? `Syncing… ${syncStatus.game_count} games imported so far`
+          : "Syncing your Steam library — this can take a few minutes for large libraries"
+      )
+    } else if (syncStatus.status === "complete" || syncStatus.status === "error") {
+      setSyncFailureMessage(null)
+      void loadLibrary()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncStatus, pageState])
 
+  // ── Sync helpers ──────────────────────────────────────────────────────────
   function stopPlatformPolling(platform: string) {
     const handle = platformPollRefs.current[platform]
     if (handle) { clearInterval(handle); delete platformPollRefs.current[platform] }
@@ -321,32 +333,6 @@ export default function LibraryPage() {
     }, 5000)
   }
 
-  function startPolling() {
-    stopPolling()
-    pollRef.current = setInterval(async () => {
-      try {
-        const s = await getSyncStatus()
-        if (s.status === "error" && s.error) {
-          stopPolling()
-          setPageState("ready")
-          await loadLibrary()
-          await refreshSyncStatus()
-        } else if (s.status === "complete") {
-          stopPolling()
-          setSyncFailureMessage(null)
-          await loadLibrary()
-          await refreshSyncStatus()
-        } else if (s.status === "syncing") {
-          setSyncMessage(
-            s.game_count
-              ? `Syncing… ${s.game_count} games imported so far`
-              : "Syncing your Steam library — this can take a few minutes for large libraries"
-          )
-        }
-      } catch { /* ignore transient errors */ }
-    }, 5000)
-  }
-
   async function loadLibrary() {
     if (!steamId) return
     setPageState("loading")
@@ -360,10 +346,11 @@ export default function LibraryPage() {
       setPageState("ready")
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
-        setPageState("syncing")
-        setSyncMessage("Starting your first Steam library sync…")
         try { await triggerSync() } catch { /* already syncing */ }
-        startPolling()
+        // A fresh status first: the page-state effect below must not read the previous one.
+        await refreshSyncStatus()
+        setSyncMessage("Starting your first Steam library sync…")
+        setPageState("syncing")
       } else {
         setPageState("error")
       }
@@ -376,10 +363,9 @@ export default function LibraryPage() {
     setSyncFailureMessage(null)
     try {
       await triggerSync({ force: true })
-      setPageState("syncing")
+      await refreshSyncStatus()
       setSyncMessage("Re-syncing your library with Steam…")
-      startPolling()
-      void refreshSyncStatus()
+      setPageState("syncing")
     } catch (err) {
       setPageState("ready")
       if (err instanceof ApiError) {
@@ -412,7 +398,9 @@ export default function LibraryPage() {
     try {
       if (source.platform === "steam") {
         await triggerSync({ force: true })
-        startPolling()
+        await refreshSyncStatus()
+        setSyncMessage("Re-syncing your library with Steam…")
+        setPageState("syncing")
       } else {
         await syncPlatform(source.platform)
         pollPlatformSync(source.platform)

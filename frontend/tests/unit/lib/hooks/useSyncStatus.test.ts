@@ -81,4 +81,52 @@ describe("useSyncStatus", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(20000) })
     expect(api.getSyncStatus).toHaveBeenCalledTimes(1)
   })
+
+  it("skips a tick while the previous request is still pending", async () => {
+    let resolveSlow: (s: SyncStatus) => void = () => {}
+    vi.mocked(api.getSyncStatus)
+      .mockResolvedValueOnce(BUSY)
+      .mockImplementationOnce(() => new Promise<SyncStatus>((r) => { resolveSlow = r }))
+      .mockResolvedValue(BUSY)
+    renderHook(() => useSyncStatus(5000))
+    await act(async () => {})
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(api.getSyncStatus).toHaveBeenCalledTimes(2)
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+    expect(api.getSyncStatus).toHaveBeenCalledTimes(2)
+
+    await act(async () => { resolveSlow(BUSY) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(api.getSyncStatus).toHaveBeenCalledTimes(3)
+  })
+
+  it("ignores a response that arrives after unmount", async () => {
+    let resolveLate: (s: SyncStatus) => void = () => {}
+    vi.mocked(api.getSyncStatus)
+      .mockResolvedValueOnce(BUSY)
+      .mockImplementationOnce(() => new Promise<SyncStatus>((r) => { resolveLate = r }))
+    const { result, unmount } = renderHook(() => useSyncStatus(5000))
+    await act(async () => {})
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    unmount()
+    await act(async () => { resolveLate(IDLE) })
+    expect(result.current.status).toEqual(BUSY)
+  })
+
+  it("an explicit refresh waits for a pending request and then fetches again", async () => {
+    let resolveSlow: (s: SyncStatus) => void = () => {}
+    vi.mocked(api.getSyncStatus)
+      .mockImplementationOnce(() => new Promise<SyncStatus>((r) => { resolveSlow = r }))
+      .mockResolvedValue(IDLE)
+    const { result } = renderHook(() => useSyncStatus(5000))
+    let done = false
+    act(() => { void result.current.refresh().then(() => { done = true }) })
+    expect(api.getSyncStatus).toHaveBeenCalledTimes(1)
+    await act(async () => { resolveSlow(BUSY) })
+    await act(async () => {})
+    expect(api.getSyncStatus).toHaveBeenCalledTimes(2)
+    expect(done).toBe(true)
+    expect(result.current.status).toEqual(IDLE)
+  })
 })

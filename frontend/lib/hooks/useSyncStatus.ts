@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { getSyncStatus, type SyncStatus } from "@/lib/api"
 import { isBusy } from "@/lib/syncSources"
 
@@ -9,29 +9,48 @@ const POLL_MS = 5000
 /** Sync status for the sources card: polls only while something is syncing or loading. */
 export function useSyncStatus(intervalMs: number = POLL_MS) {
   const [status, setStatus] = useState<SyncStatus | null>(null)
+  const mounted = useRef(true)
+  const inFlight = useRef<Promise<void> | null>(null)
 
+  const load = useCallback(() => {
+    const request = (async () => {
+      try {
+        const next = await getSyncStatus()
+        if (mounted.current) setStatus(next)
+      } catch {
+        // Transient failure: the card keeps showing the last known status.
+      }
+    })().finally(() => { inFlight.current = null })
+    inFlight.current = request
+    return request
+  }, [])
+
+  /** An explicit refresh waits for any request already running, so its result is never older than the call. */
   const refresh = useCallback(async () => {
-    try {
-      setStatus(await getSyncStatus())
-    } catch {
-      // Transient failure: keep showing the last known status.
-    }
+    if (inFlight.current) await inFlight.current
+    await load()
+  }, [load])
+
+  /** A poll tick is skipped while a request is pending, so slow responses never overlap. */
+  const tick = useCallback(() => {
+    if (!inFlight.current) void load()
+  }, [load])
+
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
   }, [])
 
   useEffect(() => {
-    let cancelled = false
-    getSyncStatus()
-      .then((next) => { if (!cancelled) setStatus(next) })
-      .catch(() => {})
-    return () => { cancelled = true }
-  }, [])
+    void load()
+  }, [load])
 
   const busy = isBusy(status)
   useEffect(() => {
     if (!busy) return
-    const id = setInterval(() => void refresh(), intervalMs)
+    const id = setInterval(tick, intervalMs)
     return () => clearInterval(id)
-  }, [busy, intervalMs, refresh])
+  }, [busy, intervalMs, tick])
 
   return { status, refresh }
 }
