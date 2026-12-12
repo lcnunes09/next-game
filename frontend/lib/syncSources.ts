@@ -6,7 +6,17 @@ export const ACCOUNTS_HREF = "/settings?tab=platforms"
 const STEAM_PRIVACY_HREF = "https://steamcommunity.com/my/edit/settings"
 const HIDDEN_KEY = "ng_sources_hidden"
 
-export type ChipIcon = "check" | "spinner" | "alert" | "dash"
+export type ChipIcon = "check" | "spinner" | "alert" | "dash" | "clock"
+
+const HOUR_MS = 3_600_000
+const DAY_MS = 24 * HOUR_MS
+
+/**
+ * A source is outdated once its last sync is older than this. Steam syncs
+ * nightly, so a miss means something is wrong; the other sources sync only
+ * when the owner presses Sync.
+ */
+export const OUTDATED_AFTER_MS = { steam: 2 * DAY_MS, other: 14 * DAY_MS } as const
 
 export interface Chip {
   label: string
@@ -14,6 +24,8 @@ export interface Chip {
   icon: ChipIcon
   /** Set only for a not-connected source: the chip links to the accounts page. */
   href: string | null
+  /** A synced source whose last sync is older than its limit: shown amber with a Sync now action. */
+  outdated: boolean
 }
 
 export interface ErrorCopy {
@@ -37,11 +49,39 @@ function games(n: number): string {
   return `${n} ${n === 1 ? "game" : "games"}`
 }
 
-export function chipFor(source: SyncSource): Chip {
-  const base = { label: source.label, href: null }
+/** "just now", "5m ago", "7h ago", "3d ago"; null when there is no usable time. */
+export function ageText(iso: string | null, now: number): string | null {
+  if (!iso) return null
+  const then = Date.parse(iso)
+  if (Number.isNaN(then)) return null
+  const age = Math.max(0, now - then)
+  if (age < 60_000) return "just now"
+  if (age < HOUR_MS) return `${Math.floor(age / 60_000)}m ago`
+  if (age < DAY_MS) return `${Math.floor(age / HOUR_MS)}h ago`
+  return `${Math.floor(age / DAY_MS)}d ago`
+}
+
+export function isOutdated(source: SyncSource, now: number): boolean {
+  if (source.status !== "synced" || !source.last_sync_at) return false
+  const then = Date.parse(source.last_sync_at)
+  if (Number.isNaN(then)) return false
+  const limit = source.platform === "steam" ? OUTDATED_AFTER_MS.steam : OUTDATED_AFTER_MS.other
+  return now - then > limit
+}
+
+function outdatedSources(status: SyncStatus, now: number): SyncSource[] {
+  return (status.sources ?? []).filter((s) => isOutdated(s, now))
+}
+
+export function chipFor(source: SyncSource, now: number): Chip {
+  const base = { label: source.label, href: null, outdated: false }
   switch (source.status) {
-    case "synced":
-      return { ...base, text: `Synced, ${games(source.game_count)}`, icon: "check" }
+    case "synced": {
+      const age = ageText(source.last_sync_at, now)
+      const outdated = isOutdated(source, now)
+      const parts = [games(source.game_count), age, outdated ? "Outdated" : null].filter(Boolean)
+      return { ...base, text: parts.join(" · "), icon: outdated ? "clock" : "check", outdated }
+    }
     case "syncing":
       return {
         ...base,
@@ -161,12 +201,13 @@ export function errorSignature(status: SyncStatus | null): string | null {
   return failed.length > 0 ? failed.join(",") : null
 }
 
-/** Something synced and nothing is moving or failing: the card has no news. */
-export function isQuiet(status: SyncStatus | null): boolean {
+/** Something synced, everything is fresh, and nothing is moving or failing: the card has no news. */
+export function isQuiet(status: SyncStatus | null, now: number): boolean {
   if (!status) return false
   const sources = status.sources ?? []
   return (
     sources.some((s) => s.status === "synced") &&
+    outdatedSources(status, now).length === 0 &&
     !sources.some((s) => s.status === "syncing" || s.status === "needs_attention") &&
     status.details?.state !== "running"
   )
@@ -182,25 +223,30 @@ export function isQuiet(status: SyncStatus | null): boolean {
 export function isCardVisible(
   stored: boolean | null,
   status: SyncStatus | null,
+  now: number,
   acknowledgedErrors: string | null = null
 ): boolean {
   const errors = errorSignature(status)
   if (errors !== null && errors !== acknowledgedErrors) return true
   if (stored !== null) return !stored
-  return !isQuiet(status)
+  return !isQuiet(status, now)
 }
 
 export interface AttentionDot {
-  level: "danger"
+  level: "danger" | "warning"
   reason: string
 }
 
-/** What the toggle's dot says when the card is hidden, or null for no dot. */
-export function attentionDotFor(status: SyncStatus | null): AttentionDot | null {
+/** What the toggle's dot says when the card is hidden: red for a failure, amber for outdated, else null. */
+export function attentionDotFor(status: SyncStatus | null, now: number): AttentionDot | null {
   if (!status) return null
   const bad = failing(status).length
-  if (bad === 0) return null
-  return { level: "danger", reason: bad === 1 ? "1 source needs attention" : `${bad} sources need attention` }
+  if (bad > 0) {
+    return { level: "danger", reason: bad === 1 ? "1 source needs attention" : `${bad} sources need attention` }
+  }
+  const old = outdatedSources(status, now).length
+  if (old > 0) return { level: "warning", reason: old === 1 ? "1 source outdated" : `${old} sources outdated` }
+  return null
 }
 
 function failureAnnouncement(source: SyncSource): string {

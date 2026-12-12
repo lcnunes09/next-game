@@ -4,6 +4,8 @@ import { LibrarySourcesCard } from "@/components/LibrarySourcesCard"
 import userEvent from "@testing-library/user-event"
 import type { SyncDetails, SyncSource, SyncStatus } from "@/lib/api"
 
+const NOW = Date.parse("2026-12-12T12:00:00Z")
+
 function src(platform: string, label: string, overrides: Partial<SyncSource> = {}): SyncSource {
   return {
     platform, label, linked: false, status: "not_connected", game_count: 0,
@@ -30,7 +32,7 @@ const SYNCED = { linked: true, status: "synced", game_count: 940, last_sync_at: 
 const PARTLY = { total_games: 940, details_done: 312, state: "running" } as const
 
 function renderCard(status: SyncStatus | null, onAction = vi.fn().mockResolvedValue(undefined)) {
-  render(<LibrarySourcesCard id="sources" visible status={status} onAction={onAction} />)
+  render(<LibrarySourcesCard id="sources" now={NOW} visible status={status} onAction={onAction} />)
   return onAction
 }
 
@@ -38,7 +40,7 @@ describe("LibrarySourcesCard", () => {
   beforeEach(() => localStorage.clear())
 
   it("renders nothing until the first status arrives", () => {
-    const { container } = render(<LibrarySourcesCard id="sources" visible status={null} onAction={vi.fn()} />)
+    const { container } = render(<LibrarySourcesCard id="sources" now={NOW} visible status={null} onAction={vi.fn()} />)
     expect(container).toBeEmptyDOMElement()
   })
 
@@ -51,16 +53,38 @@ describe("LibrarySourcesCard", () => {
     const list = screen.getByRole("list", { name: "Sources" })
     const items = within(list).getAllByRole("listitem")
     expect(items.map((i) => i.textContent)).toEqual([
-      "Steam: Synced, 940 games",
+      "Steam: 940 games · 2h ago",
       "Xbox: Syncing, 12 games so far",
       "PlayStation: Needs attention",
       "Nintendo Switch: Not connected",
     ])
   })
 
+  describe("freshness", () => {
+    const stale = {
+      ...SYNCED, platform: "xbox", last_sync_at: "2026-11-20T10:00:00Z",
+    } as const
+
+    it("marks an outdated source amber with a Sync now action, not as an error", async () => {
+      const onAction = renderCard(build({ steam: SYNCED, xbox: stale }))
+      const chip = screen.getByText(/Xbox:/).closest("li")!
+      expect(chip).toHaveTextContent("Xbox: 940 games · 22d ago · Outdated")
+      expect(screen.getByRole("region", { name: "Library sources" })).not.toHaveAttribute("data-tone", "danger")
+      expect(screen.queryByText("Xbox hasn't synced yet.")).not.toBeInTheDocument()
+
+      await userEvent.click(within(chip).getByRole("button", { name: /Sync now\s+Xbox/ }))
+      expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ platform: "xbox" }))
+    })
+
+    it("offers no Sync now on a fresh source", () => {
+      renderCard(build({ steam: SYNCED }))
+      expect(screen.queryByRole("button", { name: /Sync now/ })).not.toBeInTheDocument()
+    })
+  })
+
   it("never says IGDB or HowLongToBeat", () => {
     const { container } = render(
-      <LibrarySourcesCard id="sources" visible status={build({ steam: SYNCED }, PARTLY)} onAction={vi.fn()} />
+      <LibrarySourcesCard id="sources" now={NOW} visible status={build({ steam: SYNCED }, PARTLY)} onAction={vi.fn()} />
     )
     expect(container.textContent).not.toMatch(/igdb|howlongtobeat|hltb/i)
   })
@@ -190,7 +214,7 @@ describe("LibrarySourcesCard", () => {
 
     it("stays in the page but hidden when not visible, so aria-controls resolves", () => {
       const { container } = render(
-        <LibrarySourcesCard id="sources" visible={false} status={build({ steam: SYNCED })} onAction={vi.fn()} />
+        <LibrarySourcesCard id="sources" now={NOW} visible={false} status={build({ steam: SYNCED })} onAction={vi.fn()} />
       )
       const card = container.querySelector("#sources") as HTMLElement
       expect(card).toBeInTheDocument()
@@ -199,9 +223,9 @@ describe("LibrarySourcesCard", () => {
 
     it("keeps announcing milestones while hidden", () => {
       const { rerender } = render(
-        <LibrarySourcesCard id="sources" visible={false} status={build({ steam: { linked: true, status: "syncing" } }, { total_games: 0, state: "idle" })} onAction={vi.fn()} />
+        <LibrarySourcesCard id="sources" now={NOW} visible={false} status={build({ steam: { linked: true, status: "syncing" } }, { total_games: 0, state: "idle" })} onAction={vi.fn()} />
       )
-      rerender(<LibrarySourcesCard id="sources" visible={false} status={build({ steam: SYNCED })} onAction={vi.fn()} />)
+      rerender(<LibrarySourcesCard id="sources" now={NOW} visible={false} status={build({ steam: SYNCED })} onAction={vi.fn()} />)
       expect(screen.getByRole("status")).toHaveTextContent("Steam synced.")
     })
 
@@ -221,13 +245,13 @@ describe("LibrarySourcesCard", () => {
 
     it("announces a milestone but not count ticks", () => {
       const { rerender } = render(
-        <LibrarySourcesCard id="sources" visible status={build({ steam: { linked: true, status: "syncing" } }, { total_games: 0, state: "idle" })} onAction={vi.fn()} />
+        <LibrarySourcesCard id="sources" now={NOW} visible status={build({ steam: { linked: true, status: "syncing" } }, { total_games: 0, state: "idle" })} onAction={vi.fn()} />
       )
-      rerender(<LibrarySourcesCard id="sources" visible status={build({ steam: SYNCED }, PARTLY)} onAction={vi.fn()} />)
+      rerender(<LibrarySourcesCard id="sources" now={NOW} visible status={build({ steam: SYNCED }, PARTLY)} onAction={vi.fn()} />)
       const region = screen.getByRole("status")
       expect(region).toHaveTextContent("Steam synced. 940 games. Loading game details.")
 
-      rerender(<LibrarySourcesCard id="sources" visible status={build({ steam: SYNCED }, { ...PARTLY, details_done: 400 })} onAction={vi.fn()} />)
+      rerender(<LibrarySourcesCard id="sources" now={NOW} visible status={build({ steam: SYNCED }, { ...PARTLY, details_done: 400 })} onAction={vi.fn()} />)
       expect(region).toHaveTextContent("Steam synced. 940 games. Loading game details.")
     })
   })

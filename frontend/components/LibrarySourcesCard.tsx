@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, Check, ExternalLink, Loader2, Minus } from "lucide-react"
+import { AlertTriangle, Check, Clock, ExternalLink, Loader2, Minus } from "lucide-react"
 import { Badge, badgeVariants, type BadgeProps } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -17,6 +17,7 @@ import {
   chipFor,
   detailsLineFor,
   errorCopyFor,
+  isOutdated,
   syncMilestone,
   type ChipIcon,
 } from "@/lib/syncSources"
@@ -27,6 +28,8 @@ interface LibrarySourcesCardProps {
   id: string
   /** Hidden cards stay in the page so the toggle's `aria-controls` resolves. */
   visible: boolean
+  /** The current time in ms, for "7h ago" and the outdated state. */
+  now: number
   /** Runs a source's error action (retry). Reconnect is a link and never calls this. */
   onAction: (source: SyncSource) => Promise<void>
 }
@@ -36,6 +39,7 @@ const ICONS: Record<ChipIcon, React.ReactNode> = {
   spinner: <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />,
   alert: <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />,
   dash: <Minus className="h-3.5 w-3.5" aria-hidden="true" />,
+  clock: <Clock className="h-3.5 w-3.5" aria-hidden="true" />,
 }
 
 const CHIP_VARIANT: Record<SyncSource["status"], NonNullable<BadgeProps["variant"]>> = {
@@ -50,7 +54,7 @@ function syncingLine(source: SyncSource): string {
   return source.last_sync_at ? "Checking Steam for new games" : "Finding your games on Steam"
 }
 
-export function LibrarySourcesCard({ status, id, visible, onAction }: LibrarySourcesCardProps) {
+export function LibrarySourcesCard({ status, id, visible, now, onAction }: LibrarySourcesCardProps) {
   const headingId = useId()
   const detailsLabelId = useId()
   const [pending, setPending] = useState<string | null>(null)
@@ -73,7 +77,7 @@ export function LibrarySourcesCard({ status, id, visible, onAction }: LibrarySou
   const loading = status.details?.state === "running"
   const tone = errors.length > 0
     ? "danger"
-    : !syncing && !loading && !detailsLine && sources.some((s) => s.status === "synced")
+    : !syncing && !loading && !detailsLine && sources.some((s) => s.status === "synced") && !sources.some((s) => isOutdated(s, now))
       ? "success"
       : undefined
 
@@ -112,7 +116,7 @@ export function LibrarySourcesCard({ status, id, visible, onAction }: LibrarySou
 
         <ul aria-label="Sources" className="flex flex-wrap gap-2">
           {sources.map((source) => {
-            const chip = chipFor(source)
+            const chip = chipFor(source, now)
             const content = (
               <>
                 {ICONS[chip.icon]}
@@ -135,8 +139,19 @@ export function LibrarySourcesCard({ status, id, visible, onAction }: LibrarySou
                     {content}
                   </Link>
                 ) : (
-                  <Badge variant={CHIP_VARIANT[source.status]} className="gap-1.5">
+                  <Badge variant={chip.outdated ? "warning" : CHIP_VARIANT[source.status]} className="gap-1.5">
                     {content}
+                    {chip.outdated && (
+                      <button
+                        type="button"
+                        disabled={pending === source.platform}
+                        onClick={() => run(source)}
+                        className={cn("rounded-sm font-semibold underline underline-offset-2 disabled:opacity-40", FOCUS_RING)}
+                      >
+                        Sync now{" "}
+                        <span className="sr-only">{source.label}</span>
+                      </button>
+                    )}
                   </Badge>
                 )}
               </li>

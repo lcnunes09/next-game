@@ -11,7 +11,7 @@ import {
 } from "@/lib/syncSources"
 
 /** Whether the library sources card shows, shared by the card and its header toggle. */
-export function useSourcesVisibility(status: SyncStatus | null) {
+export function useSourcesVisibility(status: SyncStatus | null, now: number) {
   // The card only renders once a status arrives, after hydration, so reading
   // localStorage in the initial state cannot differ from the server's HTML.
   const [hidden, setHidden] = useState<boolean | null>(loadSourcesHidden)
@@ -20,7 +20,7 @@ export function useSourcesVisibility(status: SyncStatus | null) {
 
   if (acknowledged !== null && errorSignature(status) === null) setAcknowledged(null)
 
-  const visible = isCardVisible(hidden, status, acknowledged)
+  const visible = isCardVisible(hidden, status, now, acknowledged)
 
   const toggle = useCallback(() => {
     setHidden(visible)
@@ -28,5 +28,5 @@ export function useSourcesVisibility(status: SyncStatus | null) {
     saveSourcesHidden(visible)
   }, [visible, status])
 
-  return { visible, toggle, dot: attentionDotFor(status) }
+  return { visible, toggle, dot: attentionDotFor(status, now) }
 }
