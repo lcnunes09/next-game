@@ -378,6 +378,27 @@ Body:
 
 ---
 
+## Branch protection (owner, one-time)
+
+Agents may push feature branches and open PRs, so `main` is protected on the
+GitHub side, where no local hook or agent permission can be bypassed. In the
+repository's **Settings → Rules → Rulesets** (or Branches → Branch protection
+rule) for `main`:
+
+- Require a pull request before merging, with at least one approval (the
+  reviewer — a human or a review agent — not the PR author).
+- Require status checks to pass, and select these names (a check skipped by the
+  workflow's change detection counts as passing):
+  `Frontend — Lint, Unit & Integration`, `Backend — Unit & Integration (pytest)`,
+  `gitleaks`.
+- Block force pushes and deletions; do not allow bypass, including for admins.
+
+An agent cannot change these settings (`gh repo edit` and `gh api …protection…`
+are denied for it), and it cannot merge or approve (`gh pr merge`/`review` are
+denied).
+
+---
+
 ## Database Migrations
 
 Migrations live in `backend/alembic/versions/` and run automatically at container startup.

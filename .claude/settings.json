@@ -1,5 +1,19 @@
 {
   "permissions": {
+    "allow": [
+      "Bash(git push -u origin feat/*)",
+      "Bash(git push origin feat/*)",
+      "Bash(git push -u origin fix/*)",
+      "Bash(git push origin fix/*)",
+      "Bash(git push -u origin docs/*)",
+      "Bash(git push origin docs/*)",
+      "Bash(git push -u origin chore/*)",
+      "Bash(git push origin chore/*)",
+      "Bash(git push -u origin claude/*)",
+      "Bash(git push origin claude/*)",
+      "Bash(gh pr create*)",
+      "Bash(gh pr view*)"
+    ],
     "deny": [
       "Read(**/.env)",
       "Read(**/.env.local)",
@@ -42,7 +56,27 @@
       "Bash(docker container inspect*)",
       "Read(//proc/**)",
       "Bash(*/proc/*/environ*)",
-      "Bash(git push*)"
+      "Bash(git push*--force*)",
+      "Bash(git push* -f*)",
+      "Bash(git push*--delete*)",
+      "Bash(git push*--mirror*)",
+      "Bash(git push*--all*)",
+      "Bash(git push*--no-verify*)",
+      "Bash(git push*+*)",
+      "Bash(git push*main*)",
+      "Bash(git push*master*)",
+      "Bash(*HUSKY=*)",
+      "Bash(git commit*--no-verify*)",
+      "Bash(git*core.hooksPath*)",
+      "Bash(git config*hook*)",
+      "Bash(gh pr merge*)",
+      "Bash(gh pr review*)",
+      "Bash(gh repo edit*)",
+      "Bash(gh api*protection*)",
+      "Edit(.husky/**)",
+      "Edit(scripts/pre-push-gate.sh)",
+      "Edit(.claude/settings.json)",
+      "Edit(.claude/settings.local.json)"
     ]
   }
 }
