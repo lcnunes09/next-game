@@ -6,7 +6,7 @@ uvicorn[standard]>=0.32.0
 # SQLAlchemy 2.1 maps a bare postgresql:// URL to psycopg (v3); this image
 # ships psycopg2-binary. Lift the cap only alongside a driver switch.
 sqlalchemy>=2.0.52,<2.1
-alembic>=1.13.0
+alembic>=1.20.1
 psycopg2-binary>=2.9.13
 
 # Validation & settings
