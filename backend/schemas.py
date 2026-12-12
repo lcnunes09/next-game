@@ -859,3 +859,32 @@ class PatternsRead(BaseModel):
     hours_vs_love: HoursVsLove
     reality_check: RealityCheck
     loyalty_and_era: LoyaltyAndEra
+
+
+SyncSourceStatus = Literal["not_connected", "syncing", "synced", "needs_attention"]
+SyncSourceAction = Literal["retry", "reconnect"]
+DetailsState = Literal["idle", "running", "blocked", "done"]
+
+
+class SyncSourceRead(BaseModel):
+    """One store's sync state on the Library page."""
+    platform: str
+    label: str
+    linked: bool
+    status: SyncSourceStatus
+    game_count: int = 0
+    last_sync_at: Optional[str] = None
+    error_code: Optional[str] = None
+    # Raw text for logs and support; the UI maps error_code to its own copy.
+    error_detail: Optional[str] = None
+    action: Optional[SyncSourceAction] = None
+
+
+class SyncDetailsRead(BaseModel):
+    """Library-scoped progress of the background details loading."""
+    total_games: int
+    details_done: int
+    hltb_done: int
+    state: DetailsState
+    blocked_reason: Optional[str] = None
+    last_progress_at: Optional[str] = None

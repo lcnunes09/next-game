@@ -18,6 +18,12 @@ from models import PlatformAccount, User
 
 logger = logging.getLogger(__name__)
 
+#: Stored when Steam reports no games because the profile's game details are
+#: private; services.sync_status maps it to the ``steam_profile_private`` code.
+STEAM_PROFILE_PRIVATE_MESSAGE = (
+    "Steam can't see your games. Set your profile's Game details to Public, then sync again."
+)
+
 #: A sync that dies after claiming the lock would block every later run, so
 #: treat a claim older than this as abandoned.
 STALE_SYNC_MAX_AGE = timedelta(minutes=90)

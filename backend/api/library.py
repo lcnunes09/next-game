@@ -12,11 +12,14 @@ from typing import Optional
 from database import get_db
 from api.deps import current_steam_id, current_user
 import platforms
-from services import sync_state
+from services import sync_state, sync_status
 from models import User, UserGame, UserGameSource, Game, SubscriptionCatalogEntry
 from schemas import UserGameRead, UserGameUpdate, VALID_STATUSES
 from services import library_rollup
 from services.library_rollup import compute_auto_status
+
+#: GetPlayerSummaries communityvisibilitystate value for a public profile.
+STEAM_PUBLIC_VISIBILITY = 3
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -514,19 +517,24 @@ def get_sync_status(steam_id: str = Depends(current_steam_id), db: Session = Dep
 
     game_count = db.query(UserGame).filter(UserGame.user_id == user.id).count()
     last_sync = account.last_sync_at.isoformat() if account.last_sync_at else None
+    extra = {
+        "sources": [s.model_dump() for s in sync_status.build_sources(db, user)],
+        "details": sync_status.build_details(db, user, now).model_dump(),
+    }
 
     if account.sync_started_at is not None:
-        return {"status": "syncing", "game_count": game_count, "last_sync_at": last_sync}
+        return {"status": "syncing", "game_count": game_count, "last_sync_at": last_sync, **extra}
     if account.sync_last_error:
         return {
             "status": "error",
             "error": account.sync_last_error,
             "game_count": game_count,
             "last_sync_at": last_sync,
+            **extra,
         }
     if not account.last_sync_at:
-        return {"status": "syncing"}
-    return {"status": "complete", "last_sync_at": last_sync, "game_count": game_count}
+        return {"status": "syncing", **extra}
+    return {"status": "complete", "last_sync_at": last_sync, "game_count": game_count, **extra}
 
 
 @router.post("/sync", status_code=202)
@@ -581,6 +589,13 @@ async def _sync_library_bg(steam_id: str) -> None:
 
         user = upsert_user(db, steam_id, profile)
         games_raw = await fetch_owned_games(steam_id)
+
+        # Steam answers an empty list for a profile whose game details are
+        # private; that must not end as an empty "success".
+        if not games_raw and profile.get("communityvisibilitystate") != STEAM_PUBLIC_VISIBILITY:
+            logger.warning("Sync found no games: Steam profile is private for %s", steam_id)
+            sync_state.set_steam_error(steam_id, sync_state.STEAM_PROFILE_PRIVATE_MESSAGE)
+            return
 
         played = [g for g in games_raw if g.get("playtime_forever", 0) > 0]
         played_ids = {g["appid"] for g in played}
