@@ -1,8 +1,8 @@
 # Spec: Agent push workflow and CI minute budget
 
-> **Status**: `in-progress` — Phase 1 implemented; browser-dependent verification pending
+> **Status**: `done` — Phases 1–3 shipped and `main` is protected by a ruleset; open follow-ups are listed in section 5
 > **Area**: `full-stack` (git hooks, Playwright config, GitHub Actions, agent permissions)
-> **Last updated**: 2026-12-11
+> **Last updated**: 2026-12-12
 
 ---
 
@@ -41,20 +41,24 @@ server, and trims CI minutes.
 ## 2. Requirements
 
 ### Must-have
-- [ ] The pre-push gate (lint, unit, backend, E2E, a11y) runs to completion in
+- [x] The pre-push gate (lint, unit, backend, E2E, a11y) runs to completion in
       a shell with no `.env`, no 1Password session and no server started
       beforehand.
-- [ ] E2E and a11y start their own app on a dedicated port with a per-run
+- [x] E2E and a11y start their own app on a dedicated port with a per-run
       random `AUTH_SECRET`/`API_SECRET_KEY`, and cannot reach a real backend.
-- [ ] Agents may push `feat/*`, `fix/*`, `docs/*`, `chore/*` branches and
+- [x] Agents may push `feat/*`, `fix/*`, `docs/*`, `chore/*`, `claude/*` branches and
       nothing else: no force push, no push naming `main`, no `--no-verify`,
       no `HUSKY=0`, no hook-path overrides, no edits to the hook, the gate
       script or the Claude settings files.
-- [ ] `main` is protected on GitHub: PR required, the cheap CI checks required,
-      force pushes blocked, no admin bypass.
+- [x] `main` is protected on GitHub by a ruleset: PR required, the three fast checks
+      required (`Frontend — Lint, Unit & Integration`, `Backend — Unit & Integration
+      (pytest)`, `gitleaks`), deletions and force pushes blocked, empty bypass list.
+      The ruleset requires 0 approvals; see open question 6.
 - [ ] The Fast suite and secret scan cost materially fewer billable minutes
-      per PR (see Phase 2 for the measures; target at least halving).
-- [ ] `AGENTS.md`, `specs/secrets-1password.md` and `docs/` reflect the new
+      per PR (see Phase 2 for the measures; target at least halving). Implemented,
+      not measured; the repository is now public, so minutes are no longer billed
+      (see open question 1).
+- [x] `AGENTS.md`, `specs/secrets-1password.md` and `docs/` reflect the new
       rules (agents push; the secrets spec no longer needs `op run` for E2E).
 
 ### Nice-to-have
@@ -143,6 +147,27 @@ Constraints:
   backend-only) before and after, from the Actions run timings.
 - A docs-only PR triggers no test jobs; a draft PR triggers none until ready.
 
+**As implemented** (Phase 2):
+- `test.yml`: a one-minute `changes` job reads the PR's file list from the API
+  (no checkout) and decides which of the two real jobs run. Skipped jobs count
+  as passing for branch protection, which is why filtering is done per job and
+  not with a workflow-level `paths-ignore` (that would leave required checks
+  pending forever). Drafts skip everything; `ready_for_review` triggers the run.
+  `frontend-lint`, `frontend-unit` and `frontend-env-scope` became one job.
+  The real `AUTH_SECRET`/`API_SECRET_KEY` GitHub secrets are no longer passed to
+  the Fast suite; neither suite reads them.
+- `secret-scan.yml`: PR event scans only `base..head`; the push-to-`main`
+  trigger is replaced by a weekly full-history scan and `workflow_dispatch`.
+  Drafts are still scanned (a pushed secret is exposed either way).
+- `test-full.yml`: Playwright browser cache. The `run-full` label trigger is
+  left for later.
+- `dependabot.yml`: monthly, grouped minor/patch updates, limit 3.
+- Required-check job names for Phase 3 branch protection:
+  `Frontend — Lint, Unit & Integration`, `Backend — Unit & Integration (pytest)`,
+  `gitleaks`.
+- Measuring the saving needs real PR runs; the first three PRs after merge are
+  the before/after sample.
+
 ### Phase 3 — Agent push permission and server-side enforcement
 
 **Goal**: agents can push a feature branch and open a PR; nothing reaches `main`
@@ -173,16 +198,41 @@ without CI and the owner.
 
 ## 5. Open questions
 
-- [ ] 1. Billing allowance: unknown to the owner; check Settings → Billing and
-      plans. It sets how aggressive Phase 2 must be (treat the budget as tight).
+- [x] 1. Billing allowance: moot. While the repository was private an unpaid-billing
+      failure blocked every job; the owner made it public, which removed the limit.
+      Phase 2 stays (it also shortens feedback), but its savings are no longer
+      measured against a budget.
 - [x] 2. Add a reviewer: a reviewer agent plus required checks, not zero-review.
 - [x] 3. Confirmed as a separate spec: `accessibility.spec.ts` currently audits error/empty states because
       nothing is mocked. Should the main pages get fixture data so the audit
       covers populated states (a separate spec)?
 - [ ] 4. Does anything still need the `E2E_ENABLED=1` seeded-backend mode, and
       who runs it?
+- [ ] 6. The ruleset requires 0 approvals, while question 2 settled on a reviewer.
+      Either require 1 approval (and name the reviewer agent) or record that the
+      required checks are the review.
 - [x] 5. Branch prefixes agents may push: `feat/`, `fix/`, `docs/`, `chore/`,
       `claude/` (confirmed by the owner).
+
+---
+
+## 5a. Lessons from rollout
+
+- Claude Code permissions are read per checked-out branch. The push allow list
+  only applies while the branch that carries it is checked out, so pushing another
+  branch means switching to that branch first and running `git push` as its own
+  command (a chained command does not match the rule).
+- When renaming a required CI job, keep the old check reporting while introducing
+  the replacement. Once the new check passes, have the owner switch the ruleset;
+  remove the old check in a follow-up PR. For deletion without replacement, have
+  the owner remove the requirement before merging the deletion.
+- Retargeting a stacked PR to `main` after its base merged does not trigger
+  `pull_request` workflows (the `edited` type is not listed). Merge `main` into
+  the branch to start checks, or add `edited` to `types`.
+- Dependabot refuses `@dependabot rebase` on a PR the lock-sync workflow has pushed
+  to; use `@dependabot recreate`.
+- `npm run lint` is ESLint only and CI does not run `npm run typecheck`, so type
+  errors in test files go unnoticed.
 
 ---
 
@@ -190,6 +240,9 @@ without CI and the owner.
 
 | Date | Change | Author |
 |---|---|---|
+| 2026-12-12 | Status set to `done`: all three phases merged (#281–#284), `main` protected by a ruleset with three required checks. Recorded rollout lessons, the public-repository change and open questions 1 and 6 | Claude |
+| 2026-12-11 | Phase 3 implemented: narrow push allow, bypass/merge/protection denies, self-protection of hook and settings files; owner steps documented in `docs/development.md`. A first version used `git push*:*`, which Claude Code reads as prefix syntax and never matched a refspec; replaced by substring denies on `main`/`master`, applied by the owner (agents cannot edit `.claude/settings.json`). Verified: a `branch:main` dry run that ran before the fix is refused after it, as is `branch:master`; a real push of a `chore/` branch is allowed | Claude |
+| 2026-12-11 | Phase 2 implemented (job-level filtering, merged frontend job, PR-scoped secret scan with weekly full scan, Dependabot monthly/grouped, Playwright cache) | Claude |
 | 2026-12-11 | Tried a separate `distDir` for the gate; dropped it because Next rewrites tracked `tsconfig.json`/`next-env.d.ts` for a custom dist dir. The gate shares `.next`, so a running `npm run dev` must be stopped first. |
 | 2026-12-11 | Owner answers: reviewer agent required, branch prefixes confirmed, billing unknown. Phase 1 implemented. |
 | 2026-12-11 | Initial draft. Verified E2E/a11y need no real backend and only a matching `AUTH_SECRET`; measured CI cost drivers from recent runs | Claude |
