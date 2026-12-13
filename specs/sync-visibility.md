@@ -1,8 +1,8 @@
 # Spec: Sync visibility
 
-> **Status**: `in-progress` — Phase 1 being built; Phase 2 starts after Phase 1 merges
+> **Status**: `in-progress` — Phase 1 and Phase 1b are done and shipped; Phase 2 is not started and waits for the owner's go-ahead
 > **Area**: `full-stack`
-> **Last updated**: 2026-12-12 (Phase 1b added)
+> **Last updated**: 2026-12-12 (Phase 1 and 1b done)
 
 ---
 
@@ -293,3 +293,4 @@ sources synced" line is removed (#297).
 | 2026-12-12 | Phase 1b-1 built on `feat/sync-sources-hide-toggle`: the remembered choice moves to a new key `ng_sources_hidden` (the old `ng_sources_collapsed` meant collapse-to-chips and is ignored); the dot has only the danger level for now, amber arrives with 1b-2; "quiet" (default hidden) means something synced, nothing syncing or failing, details not loading | Claude |
 | 2026-12-12 | Phase 1b-2 built on `feat/sync-sources-freshness`: freshness is computed in the browser from `last_sync_at` (limits in `OUTDATED_AFTER_MS`); "Synced" is dropped from synced chips ("Steam: 940 games · 2h ago"); an outdated source is not quiet, so a card with no remembered choice shows; the amber dot yields to red | Claude |
 | 2026-12-12 | Phase 1b-3 built on `fix/sync-details-after-platform-sync`: `DETAILS_BLOCKED_AFTER` is 3 hours; a successful Xbox, PlayStation or Switch sync queues the IGDB and HowLongToBeat jobs at once (`kick_details_enrichment`; a queue failure is logged and ignored); the blocked copy reads "Some game details are still waiting. They fill in on their own.". Steam already enriches after its own sync. Phase 1b is complete | Claude |
+| 2026-12-12 | Phase 1 and Phase 1b marked done (PRs #295 to #301); Phase 2 not started | Claude |
