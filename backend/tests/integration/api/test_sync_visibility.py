@@ -237,3 +237,8 @@ class TestEmptySteamResult:
             account = await self._run(db, games, 3)
         assert account.sync_last_error is None
         assert account.last_sync_at is not None
+
+
+def test_blocked_waits_longer_than_the_hourly_details_jobs():
+    # The jobs run hourly; blocking sooner reports a normal wait as a stall.
+    assert sync_state_blocked_after() >= timedelta(hours=2)

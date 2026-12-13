@@ -133,10 +133,11 @@ describe("detailsLineFor", () => {
     expect(detailsLineFor(details({ state }))).toBeNull()
   })
 
-  it("says it is paused, without naming a service, when blocked", () => {
+  it("says details are waiting, without naming a service or sounding like a failure, when blocked", () => {
     const line = detailsLineFor(details({ state: "blocked" }))!
     expect(line.text).not.toMatch(NEVER_SHOWN)
-    expect(line.text).toMatch(/paused/i)
+    expect(line.text).toBe("Some game details are still waiting. They fill in on their own.")
+    expect(line.text).not.toMatch(/paused|failed|error/i)
   })
 })
 

@@ -17,9 +17,10 @@ from models import Game, PlatformAccount, User, UserGame, UserGameSource
 from schemas import SyncDetailsRead, SyncSourceRead
 from services import sync_messages, sync_state
 
-#: Details loading with pending games and no new details for this long is
-#: reported as blocked (an upstream service is rate limiting or down).
-DETAILS_BLOCKED_AFTER = timedelta(minutes=30)
+#: Details are filled by hourly jobs, so a stall is only reported after about
+#: two missed runs: pending games with no new details for this long are
+#: blocked (an upstream service is rate limiting or down).
+DETAILS_BLOCKED_AFTER = timedelta(hours=3)
 
 STEAM_PROFILE_PRIVATE = "steam_profile_private"
 STEAM_PROFILE_NOT_FOUND = "steam_profile_not_found"

@@ -95,6 +95,33 @@ class TestSuccessfulSync:
         assert seen == ["the-real-npsso-value"]
 
 
+class TestDetailsEnrichment:
+    def test_a_successful_sync_starts_game_details_loading(self, db, monkeypatch):
+        user = make_user(db)
+        account = _account(db, user)
+        kicks = []
+        monkeypatch.setattr("services.psn.fetch_library", lambda token: {"titles": []})
+        monkeypatch.setattr("services.psn_sync.import_library", lambda db_, user_, titles: {"imported": 0})
+        # Patched in the imported function's own globals: other tests reload tasks.sync_tasks.
+        monkeypatch.setitem(run_psn_sync.__globals__, "kick_details_enrichment", lambda: kicks.append(1))
+
+        run_psn_sync(db, account)
+
+        assert kicks == [1]
+
+    def test_a_failed_sync_does_not(self, db, monkeypatch):
+        user = make_user(db)
+        account = _account(db, user)
+        kicks = []
+        monkeypatch.setattr("services.psn.fetch_library", lambda token: (_ for _ in ()).throw(RuntimeError()))
+        # Patched in the imported function's own globals: other tests reload tasks.sync_tasks.
+        monkeypatch.setitem(run_psn_sync.__globals__, "kick_details_enrichment", lambda: kicks.append(1))
+
+        run_psn_sync(db, account)
+
+        assert kicks == []
+
+
 class TestAuthExpired:
     def test_an_expired_npsso_is_reported_distinctly(self, db, monkeypatch):
         from services.psn import PSNAuthenticationError
