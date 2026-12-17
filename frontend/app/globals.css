@@ -170,6 +170,8 @@
 
   html {
     scroll-behavior: smooth;
+    /* Reserve the scrollbar's width so content does not shift between a short page and a long one. */
+    scrollbar-gutter: stable;
   }
 
   body {

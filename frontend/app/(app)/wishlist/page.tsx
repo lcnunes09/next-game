@@ -4,6 +4,7 @@ import { useEffect, useState, useMemo, useCallback } from "react"
 import { Heart, BookOpen } from "lucide-react"
 import { DiscoverCard } from "@/components/DiscoverCard"
 import { PageHeader } from "@/components/layout/PageHeader"
+import { navIcon } from "@/lib/nav"
 import { EmptyState } from "@/components/ui/empty-state"
 import { SegmentedControl, type SegmentedItem } from "@/components/ui/segmented-control"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -103,6 +104,7 @@ export default function WishlistPage() {
     <>
       <PageHeader
         title="Wishlist"
+        icon={navIcon("/wishlist")}
         subtitle="Games you've saved to get later — grouped by which platform you plan to play them on."
       />
 

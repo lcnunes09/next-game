@@ -6,6 +6,7 @@ import { useWindowVirtualizer } from "@tanstack/react-virtual"
 import Image from "next/image"
 import { GameCard } from "@/components/GameCard"
 import { PageHeader } from "@/components/layout/PageHeader"
+import { navIcon } from "@/lib/nav"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
@@ -538,7 +539,7 @@ export default function CatalogPage() {
     <>
       <PageHeader
         title="Game Catalog"
-        icon={Database}
+        icon={navIcon("/catalog")}
         subtitle={
           <>
             {totalCatalogGames === null

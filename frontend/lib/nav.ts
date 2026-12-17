@@ -11,3 +11,8 @@ export const NAV_ITEMS = [
   { href: "/stats", label: "Stats", icon: BarChart3 },
   { href: "/chat", label: "AI Chat", icon: MessageSquare },
 ] as const
+
+/** The nav icon for a destination, so a page's title wears the same glyph as its link. */
+export function navIcon(href: (typeof NAV_ITEMS)[number]["href"]) {
+  return NAV_ITEMS.find((item) => item.href === href)!.icon
+}
