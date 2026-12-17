@@ -15,6 +15,10 @@ import { toast } from "sonner"
 // Idle cover actions stay out of the way on hover-capable pointers, but a
 // touch screen has no hover and a keyboard user can focus an invisible
 // button, so both reveal them; coarse pointers also get a 44px hit area.
+// Release platforms drawn on a card before the rest fold into a +N badge, so a
+// widely-released game does not grow a card taller than its neighbours.
+const AVAILABLE_ON_SHOWN = 3
+
 const COVER_ACTION =
   "flex items-center justify-center rounded-full p-1.5 backdrop-blur-sm transition-all duration-200 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 const COVER_ACTION_IDLE =
@@ -164,7 +168,7 @@ function GameCardImpl({
         {in_library && (
           <div
             title="Already in your library"
-            className="absolute top-2 left-2 flex items-center gap-1 rounded-full bg-green-500/90 px-2 py-0.5 text-xs font-medium text-white backdrop-blur-sm"
+            className="absolute top-2 left-2 flex items-center gap-1 rounded-full bg-green-700 px-2 py-0.5 text-xs font-medium text-white backdrop-blur-sm"
           >
             <Check className="h-3 w-3" aria-hidden="true" />
             In library
@@ -317,11 +321,22 @@ function GameCardImpl({
                 {availableOn[0]} Exclusive
               </Badge>
             ) : (
-              availableOn.map((platform) => (
-                <Badge key={platform} variant="outline" size="sm" title={`Available on ${platform}`}>
-                  {platform}
-                </Badge>
-              ))
+              <>
+                {availableOn.slice(0, AVAILABLE_ON_SHOWN).map((platform) => (
+                  <Badge key={platform} variant="outline" size="sm" title={`Available on ${platform}`}>
+                    {platform}
+                  </Badge>
+                ))}
+                {availableOn.length > AVAILABLE_ON_SHOWN && (
+                  <Badge
+                    variant="outline"
+                    size="sm"
+                    title={`Also available on ${availableOn.slice(AVAILABLE_ON_SHOWN).join(", ")}`}
+                  >
+                    +{availableOn.length - AVAILABLE_ON_SHOWN}
+                  </Badge>
+                )}
+              </>
             )}
           </div>
         )}

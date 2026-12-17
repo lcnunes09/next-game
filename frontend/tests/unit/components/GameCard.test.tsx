@@ -515,6 +515,28 @@ describe("GameCard", () => {
       expect(screen.getByTitle("Available on Xbox Series X|S")).toBeInTheDocument()
     })
 
+    it("shows the first few platforms and folds the rest into a +N badge", () => {
+      const names = ["PC (Microsoft Windows)", "PlayStation 5", "Xbox Series X|S", "Nintendo Switch", "Mac", "Linux"]
+      const ug = makeUserGame({ game: { ...makeUserGame().game, igdb_platforms: names } })
+      render(<GameCard userGame={ug} />)
+
+      expect(screen.getByTitle("Available on PC (Microsoft Windows)")).toBeInTheDocument()
+      expect(screen.getByTitle("Available on Xbox Series X|S")).toBeInTheDocument()
+      expect(screen.queryByTitle("Available on Nintendo Switch")).not.toBeInTheDocument()
+      const more = screen.getByText("+3")
+      expect(more).toHaveAttribute("title", "Also available on Nintendo Switch, Mac, Linux")
+    })
+
+    it("shows exactly three platforms without a +N badge", () => {
+      const ug = makeUserGame({
+        game: { ...makeUserGame().game, igdb_platforms: ["PlayStation 5", "Xbox Series X|S", "Nintendo Switch"] },
+      })
+      render(<GameCard userGame={ug} />)
+
+      expect(screen.getByTitle("Available on Nintendo Switch")).toBeInTheDocument()
+      expect(screen.queryByText(/^\+\d/)).not.toBeInTheDocument()
+    })
+
     it("shows an exclusive badge, not a list, when only one platform is present", () => {
       const ug = makeUserGame({
         game: { ...makeUserGame().game, igdb_platforms: ["PC (Microsoft Windows)"] },
@@ -633,6 +655,15 @@ describe("GameCard - Catalog HLTB Enrichment Scenarios", () => {
       render(<GameCard userGame={game} hideBadge onClick={() => {}} />)
 
       expect(screen.getByText("In library")).toBeInTheDocument()
+    })
+
+    it("draws the marker dark enough for its white text", () => {
+      // White on the old green-500/90 measured 2.7:1; 4.5:1 needs a darker fill.
+      const game = makeUserGame({ status: "catalog", in_library: true })
+
+      render(<GameCard userGame={game} hideBadge onClick={() => {}} />)
+
+      expect(screen.getByText("In library")).toHaveClass("bg-green-700", "text-white")
     })
 
     it("leaves an unowned catalog row unmarked", () => {

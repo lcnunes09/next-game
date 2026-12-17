@@ -238,6 +238,23 @@ describe("FeedbackHistoryTab", () => {
     })
   })
 
+  it("offers no filters when there is no feedback to filter", async () => {
+    mockGetFeedbackHistory.mockResolvedValue([])
+    render(<FeedbackHistoryTab />)
+
+    await waitFor(() => expect(screen.getByText(/No feedback yet/i)).toBeInTheDocument())
+    expect(screen.queryByRole("button", { name: "Likes" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Dislikes" })).not.toBeInTheDocument()
+  })
+
+  it("still offers the filters when feedback exists but the chosen filter is empty", async () => {
+    mockGetFeedbackHistory.mockResolvedValue([{ ...mockFeedbacks[0], feedback_type: "dislike" }])
+    render(<FeedbackHistoryTab />)
+
+    await waitFor(() => expect(screen.getByText(/No likes yet/i)).toBeInTheDocument())
+    expect(screen.getByRole("button", { name: "Dislikes" })).toBeInTheDocument()
+  })
+
   it("shows a distinct error state on a genuine fetch failure, not the empty-data copy", async () => {
     mockGetFeedbackHistory.mockRejectedValue(new Error("API Error"))
     render(<FeedbackHistoryTab />)

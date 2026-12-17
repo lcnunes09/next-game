@@ -24,6 +24,13 @@ describe("InfoTooltip", () => {
     expect(screen.queryByText("Explains taste fit")).toBeNull()
   })
 
+  it("has a 24px hit box on any pointer and 44px on touch, without moving the icon", () => {
+    render(<InfoTooltip>x</InfoTooltip>)
+    const btn = screen.getByRole("button", { name: "More information" })
+    expect(btn).toHaveClass("-m-1.5", "p-1.5")
+    expect(btn.className).toContain("pointer-coarse:before:-inset-2.5")
+  })
+
   it("defaults its accessible name", () => {
     render(<InfoTooltip>x</InfoTooltip>)
     expect(screen.getByRole("button", { name: "More information" })).toBeInTheDocument()

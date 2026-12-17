@@ -202,6 +202,7 @@ function StatsContent({ stats }: { stats: LibraryStats }) {
             icon={Star}
             label="Rarity Score"
             value={stats.avg_rarity_score.toFixed(1)}
+            sub="Out of 100 · higher means rarer"
             color="purple"
             infoText="Rarity Score weights each achievement by how rare it is across all Steam players. Getting a 0.1% achievement contributes much more than a 90% common one. Scale: 0–100. Higher = you tend to earn harder, rarer achievements."
           />
