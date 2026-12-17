@@ -1,0 +1,126 @@
+# Spec: Database protection
+
+> **Status**: `in-progress`
+> **Area**: `tooling` (Claude Code hook, `scripts/next-game`, `docker-compose.yml`)
+> **Last updated**: 2026-12-17
+
+---
+
+## 1. Problem / motivation
+
+The PostgreSQL data (the Steam library, ratings, chat history, enrichment)
+lives in one Docker named volume, `next-game_postgres_data`. A single command
+deletes it for good: `docker compose down -v`, `docker volume rm` or
+`prune`, `DROP DATABASE`, `TRUNCATE`, `alembic downgrade base`, or wiping
+Docker Desktop's WSL distro. Nothing in the repo runs any of these today,
+but nothing stops a Claude agent, or the owner by a slip of the fingers,
+from running one either, and there is no backup to go back to.
+
+The owner wants a blocker so that does not happen.
+
+---
+
+## 2. Requirements
+
+### Must-have
+- [ ] A Claude Code `PreToolUse` hook refuses Bash commands that would delete
+      or wipe the database, and tells the agent why and what to do instead.
+- [ ] `next-game backup` writes a verified `pg_dump` to a folder outside the
+      repo.
+- [ ] `next-game restore <file>` and `next-game wipe-db` are the only
+      sanctioned destructive paths. Each takes a fresh backup first, and only
+      goes on after the owner types the database name at the terminal.
+- [ ] `next-game update` takes a backup before rebuilding, because new
+      migrations run when the backend starts.
+- [ ] `next-game down` refuses extra arguments, so `next-game down -v` cannot
+      be passed through to Compose.
+- [ ] The Postgres volume is `external` in `docker-compose.yml`, so
+      `docker compose down -v` typed in any terminal leaves it alone.
+- [ ] The docs say plainly what each layer covers and what it does not.
+
+### Nice-to-have
+- [ ] Prune old backups (keep the newest N).
+- [ ] A scheduled daily backup.
+- [ ] A copy of backups off the machine (Windows folder, cloud drive).
+
+### Out of scope
+- Stopping a person who means to delete the data. Every guard here is a
+  seatbelt against mistakes, not a sandbox against a determined user.
+- Redis, Ollama and model volumes. They hold caches and downloads that
+  rebuild themselves.
+
+---
+
+## 3. Architectural considerations
+
+| Decision | Options | Chosen | Reason |
+|---|---|---|---|
+| Where to stop agents | Permission `deny` patterns; `PreToolUse` hook | Hook | Deny patterns match the start of a command only, so `cd x && docker volume rm y` or `bash -c "…"` slips past. A hook sees the whole command string and can explain itself. |
+| How the hook blocks | Exit code 2; JSON `permissionDecision: "deny"` on exit 0 | Exit code 2 | Claude Code blocks the call on exit 2 in every permission mode, including bypass, and shows stderr to the agent. Any other non-zero exit is a *non-blocking* error, so a crash would let the command through: the script maps every internal error to 2, and the settings command adds `|| exit 2` so a missing `python3` also fails closed. |
+| Hook language | bash + jq; Python 3 stdlib | Python 3 | No jq on this machine; Python reads the JSON and handles the regexes without extra installs. Tested from bats, like the other scripts. |
+| How the hook matches | Tokenise with `shlex`; regex over the raw string | Regex over the whole string, lower-cased | A command nested in `bash -c "…"`, `ssh … '…'` or after `&&` is still found. A segment boundary is `;`, `&`, `|` or a newline, so a flag from a later command is not credited to an earlier one. |
+| SQL rules | Match anywhere; match only next to a database client | Only when the command also names `psql`, `pgcli`, `python`, `sqlalchemy` or `exec` | Otherwise `grep -rn "DROP TABLE" backend/alembic` would be blocked. |
+| Volume rules | Block only Postgres volumes; block every `volume rm`/`prune` | Every one | Volume names vary with the Compose project name. An agent has no need to delete volumes; the owner can. |
+| Escape hatch for agents | Env var or flag; none | None | Anything an agent may set, an agent may set by mistake. The owner runs the command in their own terminal. |
+| Human-side confirmation | `--yes` flag; type the DB name at `/dev/tty` | `/dev/tty` | A flag or piped `echo` can be automated by accident. `/dev/tty` needs a real terminal. Tests point `NG_TTY` at a file. |
+| Backup format and place | Plain SQL in the repo; custom format outside the repo | `pg_dump -Fc` in `~/next-game-backups` (`NG_BACKUP_DIR`) | Custom format restores with `pg_restore --clean --single-transaction`. A folder inside the repo is lost to `git clean -fdx` or a fresh clone. Files are written with `umask 077`. |
+| Backup verification | Trust exit code; `pg_restore --list` | Both, plus non-empty | A truncated dump is useless; listing its table of contents proves it is readable. |
+| Compose-level guard | None; `external: true` volume | `external: true`, `name: next-game_postgres_data` | Compose never removes an external volume on `down -v` (checked with a throwaway project). The cost: a fresh machine must create it once; `next-game up` does that. |
+
+### What each layer covers
+
+| Threat | Hook | `next-game` | External volume | Backups |
+|---|---|---|---|---|
+| A Claude agent runs `docker compose down -v` | ✅ | — | ✅ | ✅ |
+| A Claude agent runs `docker volume rm`/`prune`, SQL drop, `alembic downgrade` | ✅ | — | — | ✅ |
+| The owner types `docker compose down -v` | — | — | ✅ | ✅ |
+| The owner types `docker volume rm next-game_postgres_data` while the stack is stopped | — | — | — | ✅ |
+| A migration or update goes wrong | — | ✅ (auto backup) | — | ✅ |
+| An agent hides the command (base64, a script file it wrote) | — | — | partly | ✅ |
+| The disk or WSL distro dies | — | — | — | only if copied off the machine |
+
+Backups are the only layer that covers everything, which is why every
+destructive `next-game` command takes one first.
+
+---
+
+## 4. Implementation plan
+
+One PR: the parts are small and only make sense together.
+
+### Phase 1 — Guards and backups
+
+**Changes**:
+- `scripts/db-guard.py` — the hook.
+- `.claude/settings.json` — register the hook. Agents are denied edits to
+  this file, so the owner applies this one change (see the PR).
+- `scripts/next-game` — `backup`, `restore`, `wipe-db`; backup before
+  `update`; `down` rejects arguments; `up` creates the external volume.
+- `docker-compose.yml` — `postgres_data` becomes external.
+- `docs/development.md` — commands and limits.
+
+**Test plan** (written first, red before green):
+- `scripts/tests/db-guard.bats`: each destructive form is blocked with exit 2
+  and a reason; safe look-alikes (`docker compose down`, `grep "DROP TABLE"`,
+  `docker volume ls`, `alembic upgrade head`) pass; malformed input fails
+  closed.
+- `scripts/tests/next-game.bats`: backup writes and verifies a dump; a failed
+  dump leaves no file and fails; `wipe-db`/`restore` abort on a wrong answer
+  or no terminal, and take a backup before touching anything; `update` stops
+  when the backup fails; `down -v` is refused.
+- Manual: real backup and `pg_restore --list` against the running stack.
+
+---
+
+## 5. Open questions
+
+- [ ] Prune old backups, or let them grow? A dump is a few MB today.
+- [ ] Copy backups to a Windows folder so they survive a WSL reset?
+
+---
+
+## 6. Change log
+
+| Date | Change | Author |
+|---|---|---|
+| 2026-12-17 | Initial spec | Claude |
