@@ -20,9 +20,12 @@
     "test:backend:coverage": "cd backend && PYTHONPATH=. ../.venv/bin/python -m pytest tests/ --cov=. --cov-report=term-missing -q",
     "test:frontend": "cd frontend && npm run test",
     "test:frontend:coverage": "cd frontend && npm run test:coverage",
-    "test:all": "npm run test:backend && npm run test:frontend && npm run test:e2e"
+    "test:all": "npm run test:backend && npm run test:frontend && npm run test:e2e",
+    "test:scripts": "bats scripts/tests",
+    "lint:scripts": "uvx --from shellcheck-py==0.12.0.1 shellcheck scripts/next-game scripts/update.sh scripts/tests/next-game.bats"
   },
   "devDependencies": {
+    "bats": "1.13.0",
     "husky": "^9.1.7",
     "lint-staged": "^15.5.1",
     "patch-package": "^8.0.1"

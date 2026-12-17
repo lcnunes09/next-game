@@ -4,6 +4,35 @@ This guide covers local development workflows, coding standards, and contributio
 
 ---
 
+## Running the app: the `next-game` command
+
+`scripts/next-game` wraps Docker Compose so you can run the whole stack from any folder. Install it once:
+
+```bash
+~/dev/next-game/scripts/next-game install   # links next-game and next-game-update into ~/.local/bin
+```
+
+| Command | What it does |
+|---|---|
+| `next-game up` | Starts Docker Desktop if needed, starts every service, and waits until the backend is healthy |
+| `next-game up --no-llm` | Same, but leaves Ollama stopped to save memory |
+| `next-game down` | Stops and removes the containers; database and model volumes are kept |
+| `next-game update` | Pulls the latest `main` when you are on a clean `main`, rebuilds the app services, and waits |
+| `next-game status` | Lists the containers and the backend's health |
+| `next-game logs [service]` | Follows the logs (default `backend`) |
+| `next-game restart [service]` | Restarts one service (default `backend`) |
+| `next-game llm up\|down\|status` | Starts, stops or checks Ollama on its own |
+
+**Health and auto-restart.** The backend's `/health` turns green once the API accepts requests and the embedding model has loaded; it never depends on Ollama. If the backend is still not healthy after 3 minutes, the command restarts it, at most twice, then stops and points you to the logs. The limits are environment variables: `NG_HEALTH_TIMEOUT` (seconds, default 180) and `NG_MAX_RESTARTS` (default 2).
+
+**The LLM when idle.** Today the model stays in memory all the time: Celery Beat's `warm-ollama-frequently` job pings Ollama every 10 minutes, which resets Ollama's 30-minute unload timer (`OLLAMA_KEEP_ALIVE`). To free that memory, run `next-game llm down`; chat and AI explanations stop working until `next-game llm up`.
+
+`next-game-update` is the same as `next-game update` and is kept for habit.
+
+The script is covered by `npm run test:scripts` (bats, with fake `docker` and `sleep` so no daemon is needed) and `npm run lint:scripts` (shellcheck).
+
+---
+
 ## Local Development Setup
 
 ### Recommended: Hybrid Mode (Fast Iteration)

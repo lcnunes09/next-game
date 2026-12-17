@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+# next-game: run the NextGame Docker stack from any directory.
+# Usage: next-game help
+set -euo pipefail
+
+# Resolve symlinks so an installed link in ~/.local/bin still finds the repo.
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+REPO="${NG_REPO:-$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)}"
+
+APP_SERVICES=(frontend backend celery celery-sync celery-beat)
+HEALTH_TIMEOUT="${NG_HEALTH_TIMEOUT:-180}"
+POLL_SECONDS="${NG_POLL_SECONDS:-5}"
+MAX_RESTARTS="${NG_MAX_RESTARTS:-2}"
+DOCKER_TIMEOUT="${NG_DOCKER_TIMEOUT:-120}"
+APP_URL="${NG_APP_URL:-http://localhost:3000}"
+BIN_DIR="${NG_BIN_DIR:-$HOME/.local/bin}"
+
+say() { printf '==> %s\n' "$*"; }
+die() { printf 'next-game: %s\n' "$*" >&2; exit 1; }
+compose() { docker compose "$@"; }
+
+usage() {
+  cat <<EOF
+Usage: next-game <command> [options]
+
+  up [--no-llm]     Start the app and wait until the backend is healthy.
+                    --no-llm leaves the Ollama container stopped.
+  down              Stop and remove the containers. Data volumes are kept.
+  update            Pull the latest main (when it is safe), rebuild and wait.
+  restart [service] Restart one service (default: backend) and wait if it is the backend.
+  status            Show every container and the backend's health.
+  logs [service...] Follow the logs (default: backend). Ctrl+C stops following.
+  llm up|down|status
+                    Start, stop or check the Ollama container on its own.
+  install           Link next-game and next-game-update into $BIN_DIR.
+  help              Show this help.
+
+When the backend is still not healthy after ${HEALTH_TIMEOUT}s, it is restarted,
+at most ${MAX_RESTARTS} times, before giving up.
+EOF
+}
+
+# --- Docker -------------------------------------------------------------------
+
+docker_ready() { docker info >/dev/null 2>&1; }
+
+# Docker Desktop's install folder holds resources/bin/docker.exe, two levels
+# below "Docker Desktop.exe".
+find_docker_desktop() {
+  local candidates=("${NG_DOCKER_DESKTOP:-}")
+  local win_docker
+  if win_docker="$(command -v docker.exe 2>/dev/null)"; then
+    candidates+=("$(dirname "$(dirname "$(dirname "$win_docker")")")/Docker Desktop.exe")
+  fi
+  candidates+=("/mnt/c/Program Files/Docker/Docker/Docker Desktop.exe")
+  local path
+  for path in "${candidates[@]}"; do
+    [[ -n "$path" && -f "$path" ]] && { printf '%s\n' "$path"; return 0; }
+  done
+  return 1
+}
+
+ensure_docker() {
+  docker_ready && return 0
+  local desktop
+  desktop="$(find_docker_desktop)" || die "Docker is not running. Start Docker Desktop and try again."
+  say "Docker is not running; starting Docker Desktop"
+  nohup "$desktop" >/dev/null 2>&1 &
+  local waited=0
+  # The WSL docker CLI appears only once Desktop is up, so forget cached paths.
+  until hash -r; docker_ready; do
+    (( waited >= DOCKER_TIMEOUT )) && die "Docker Desktop did not start within ${DOCKER_TIMEOUT}s."
+    sleep "$POLL_SECONDS"
+    waited=$(( waited + POLL_SECONDS ))
+  done
+}
+
+# --- Backend health -----------------------------------------------------------
+
+# Prints healthy, starting or unhealthy; nothing when the backend is not running.
+backend_health() { compose ps --format '{{.Health}}' backend 2>/dev/null | head -n 1; }
+
+wait_healthy() {
+  local poll=$(( POLL_SECONDS > 0 ? POLL_SECONDS : 1 ))
+  local tries=$(( HEALTH_TIMEOUT / poll ))
+  (( tries < 1 )) && tries=1
+  local i
+  for (( i = 0; i < tries; i++ )); do
+    [[ "$(backend_health)" == "healthy" ]] && return 0
+    sleep "$POLL_SECONDS"
+  done
+  [[ "$(backend_health)" == "healthy" ]]
+}
+
+# /health means the API accepts requests and the embedding model has loaded.
+# It never depends on Ollama, so a stopped LLM does not trigger a restart.
+wait_backend() {
+  say "Waiting for the backend to be healthy (usually about 2 minutes)"
+  local restarts=0
+  until wait_healthy; do
+    if (( restarts >= MAX_RESTARTS )); then
+      say "The backend is still not healthy after ${restarts} restart(s). See: next-game logs backend"
+      return 1
+    fi
+    restarts=$(( restarts + 1 ))
+    say "Not healthy after ${HEALTH_TIMEOUT}s; restarting the backend (${restarts} of ${MAX_RESTARTS})"
+    compose restart backend
+  done
+  say "Ready: $APP_URL"
+}
+
+# --- Commands -----------------------------------------------------------------
+
+cmd_up() {
+  local services=()
+  case "${1:-}" in
+    "") ;;
+    --no-llm) services=(postgres redis "${APP_SERVICES[@]}") ;;
+    *) die "unknown option for up: $1" ;;
+  esac
+  ensure_docker
+  say "Starting NextGame"
+  compose up -d "${services[@]}"
+  wait_backend
+}
+
+cmd_down() {
+  ensure_docker
+  say "Stopping NextGame (your data is kept)"
+  compose down
+}
+
+cmd_update() {
+  local branch
+  branch="$(git symbolic-ref --short -q HEAD || echo "a detached HEAD")"
+  if [[ "$branch" == "main" && -z "$(git status --porcelain)" ]]; then
+    say "Pulling the latest main"
+    git pull --ff-only origin main
+  else
+    say "Skipping git pull (on '$branch' or the tree has changes); rebuilding what is checked out"
+  fi
+  ensure_docker
+  say "Rebuilding: ${APP_SERVICES[*]}"
+  compose up -d --build "${APP_SERVICES[@]}"
+  wait_backend
+}
+
+cmd_restart() {
+  local service="${1:-backend}"
+  ensure_docker
+  say "Restarting $service"
+  compose restart "$service"
+  if [[ "$service" == "backend" ]]; then wait_backend; fi
+}
+
+cmd_status() {
+  ensure_docker
+  compose ps
+  local health
+  health="$(backend_health)"
+  say "Backend: ${health:-not running}"
+}
+
+cmd_logs() {
+  ensure_docker
+  if (( $# == 0 )); then set -- backend; fi
+  compose logs -f --tail "${NG_LOG_LINES:-100}" "$@"
+}
+
+cmd_llm() {
+  ensure_docker
+  case "${1:-}" in
+    up) say "Starting the LLM (Ollama)"; compose up -d ollama ;;
+    down) say "Stopping the LLM (Ollama); chat and AI explanations pause until 'next-game llm up'"; compose stop ollama ;;
+    status) compose ps ollama ;;
+    *) die "usage: next-game llm up|down|status" ;;
+  esac
+}
+
+link_into_bin() {
+  local target="$1" link="$2"
+  if [[ -e "$link" && ! -L "$link" ]]; then
+    mv "$link" "$link.bak"
+    say "Kept your old $(basename "$link") as $link.bak"
+  fi
+  ln -sfn "$target" "$link"
+  say "Linked $link -> $target"
+}
+
+cmd_install() {
+  mkdir -p "$BIN_DIR"
+  link_into_bin "$REPO/scripts/next-game" "$BIN_DIR/next-game"
+  link_into_bin "$REPO/scripts/update.sh" "$BIN_DIR/next-game-update"
+  case ":$PATH:" in
+    *":$BIN_DIR:"*) say "Done. Try: next-game status" ;;
+    *) say "Add $BIN_DIR to your PATH, then open a new terminal" ;;
+  esac
+}
+
+main() {
+  local command="${1:-help}"
+  (( $# > 0 )) && shift
+  cd "$REPO"
+  case "$command" in
+    up) cmd_up "$@" ;;
+    down) cmd_down ;;
+    update) cmd_update ;;
+    restart) cmd_restart "$@" ;;
+    status) cmd_status ;;
+    logs) cmd_logs "$@" ;;
+    llm) cmd_llm "$@" ;;
+    install) cmd_install ;;
+    help|-h|--help) usage ;;
+    *) usage >&2; exit 2 ;;
+  esac
+}
+
+main "$@"
