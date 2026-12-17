@@ -10,6 +10,7 @@ setup() {
   : > "$NG_TEST_CALLS"
   mkdir -p "$NG_TEST_DIR/bin" "$NG_TEST_DIR/repo"
   printf 'healthy\n' > "$NG_TEST_DIR/health"
+  echo postgres > "$NG_TEST_DIR/running"
 
   # Prints the first line of $NG_TEST_DIR/health per call; the last line repeats.
   cat > "$NG_TEST_DIR/bin/docker" <<'FAKE'
@@ -21,6 +22,16 @@ case "$*" in
     file="$NG_TEST_DIR/health"
     head -n 1 "$file"
     if (( $(wc -l < "$file") > 1 )); then sed -i 1d "$file"; fi ;;
+  "compose ps --status running --services") cat "$NG_TEST_DIR/running" ;;
+  "compose up -d --wait postgres") echo postgres > "$NG_TEST_DIR/running" ;;
+  "compose exec -T postgres pg_dump "*)
+    [[ -f "$NG_TEST_DIR/dump-fails" ]] && exit 1
+    printf 'PGDMP-fake\n' ;;
+  "compose exec -T postgres pg_restore --list")
+    cat > /dev/null
+    [[ ! -f "$NG_TEST_DIR/list-fails" ]] ;;
+  "compose exec -T postgres pg_restore "*) cat > /dev/null ;;
+  "volume inspect "*) [[ ! -f "$NG_TEST_DIR/no-volume" ]] ;;
 esac
 FAKE
   cat > "$NG_TEST_DIR/bin/sleep" <<'FAKE'
@@ -34,11 +45,19 @@ FAKE
   export NG_HEALTH_TIMEOUT=3 NG_POLL_SECONDS=1 NG_MAX_RESTARTS=2 NG_DOCKER_TIMEOUT=30
   export NG_DOCKER_DESKTOP=""
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  export NG_BACKUP_DIR="$NG_TEST_DIR/backups"
+  # Stands in for the terminal the owner types the confirmation into.
+  export NG_TTY="$NG_TEST_DIR/tty"
+  : > "$NG_TTY"
 }
 
 health_sequence() { printf '%s\n' "$@" > "$NG_TEST_DIR/health"; }
 calls() { cat "$NG_TEST_CALLS"; }
 count_calls() { grep -cx "$1" "$NG_TEST_CALLS" || true; }
+# Line number of the first call that starts with the given text.
+call_line() { grep -nF -m 1 -- "$1" "$NG_TEST_CALLS" | cut -d: -f1; }
+backups() { find "$NG_BACKUP_DIR" -type f 2>/dev/null | sort; }
+answer() { printf '%s\n' "$1" > "$NG_TTY"; }
 
 @test "up starts the stack and reports ready once the backend is healthy" {
   run "$SCRIPTS/next-game" up
@@ -169,4 +188,142 @@ count_calls() { grep -cx "$1" "$NG_TEST_CALLS" || true; }
   run "$SCRIPTS/next-game" launch
   [ "$status" -eq 2 ]
   [[ "$output" == *"Usage: next-game"* ]]
+}
+
+# --- Database protection (specs/database-protection.md) ----------------------
+
+@test "backup writes a verified dump that only the owner can read" {
+  run "$SCRIPTS/next-game" backup
+  [ "$status" -eq 0 ]
+  [ "$(backups | wc -l)" -eq 1 ]
+  file="$(backups)"
+  [[ "$file" == "$NG_BACKUP_DIR"/nextgame-*.dump ]]
+  [ "$(cat "$file")" = "PGDMP-fake" ]
+  [ "$(stat -c %a "$file")" = "600" ]
+  grep -qx "compose exec -T postgres pg_dump -U nextgame -Fc nextgame" "$NG_TEST_CALLS"
+  grep -qx "compose exec -T postgres pg_restore --list" "$NG_TEST_CALLS"
+  [[ "$output" == *"Backup saved: $file"* ]]
+}
+
+@test "backup starts Postgres alone when it is stopped" {
+  : > "$NG_TEST_DIR/running"
+  run "$SCRIPTS/next-game" backup
+  [ "$status" -eq 0 ]
+  [ "$(call_line 'compose up -d --wait postgres')" -lt "$(call_line 'compose exec -T postgres pg_dump')" ]
+}
+
+@test "a failed dump leaves no file behind and fails" {
+  touch "$NG_TEST_DIR/dump-fails"
+  run "$SCRIPTS/next-game" backup
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Backup failed"* ]]
+  [ -z "$(backups)" ]
+}
+
+@test "a dump that pg_restore cannot read is not kept" {
+  touch "$NG_TEST_DIR/list-fails"
+  run "$SCRIPTS/next-game" backup
+  [ "$status" -eq 1 ]
+  [ -z "$(backups)" ]
+}
+
+@test "down refuses options so volumes cannot be passed through" {
+  run "$SCRIPTS/next-game" down -v
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"next-game wipe-db"* ]]
+  [ "$(count_calls 'compose down')" -eq 0 ]
+  [ "$(count_calls 'compose down -v')" -eq 0 ]
+}
+
+@test "up creates the database volume only when it is missing" {
+  run "$SCRIPTS/next-game" up
+  [ "$(count_calls 'volume create next-game_postgres_data')" -eq 0 ]
+  : > "$NG_TEST_CALLS"
+  touch "$NG_TEST_DIR/no-volume"
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  [ "$(call_line 'volume create next-game_postgres_data')" -lt "$(call_line 'compose up -d')" ]
+}
+
+@test "update takes a backup before rebuilding" {
+  git init -q -b feature "$NG_REPO"
+  run "$SCRIPTS/next-game" update
+  [ "$status" -eq 0 ]
+  [[ "$(backups)" == *pre-update.dump ]]
+  [ "$(call_line 'compose exec -T postgres pg_dump')" -lt "$(call_line 'compose up -d --build')" ]
+}
+
+@test "update stops before rebuilding when the backup fails" {
+  git init -q -b feature "$NG_REPO"
+  touch "$NG_TEST_DIR/dump-fails"
+  run "$SCRIPTS/next-game" update
+  [ "$status" -eq 1 ]
+  [ "$(count_calls 'compose up -d --build frontend backend celery celery-sync celery-beat')" -eq 0 ]
+}
+
+@test "wipe-db takes a backup, then stops on a wrong answer" {
+  answer "yes"
+  run "$SCRIPTS/next-game" wipe-db
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Not confirmed; nothing was changed"* ]]
+  [[ "$(backups)" == *pre-wipe.dump ]]
+  [ "$(grep -c dropdb "$NG_TEST_CALLS")" -eq 0 ]
+}
+
+@test "wipe-db is refused without a terminal to confirm on" {
+  NG_TTY="$NG_TEST_DIR/no-such-tty" run "$SCRIPTS/next-game" wipe-db
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"No terminal"* ]]
+  [ "$(grep -c dropdb "$NG_TEST_CALLS")" -eq 0 ]
+}
+
+@test "wipe-db is refused when the backup fails" {
+  touch "$NG_TEST_DIR/dump-fails"
+  answer "nextgame"
+  run "$SCRIPTS/next-game" wipe-db
+  [ "$status" -eq 1 ]
+  [ "$(grep -c dropdb "$NG_TEST_CALLS")" -eq 0 ]
+}
+
+@test "wipe-db recreates an empty database once the name is typed" {
+  answer "nextgame"
+  run "$SCRIPTS/next-game" wipe-db
+  [ "$status" -eq 0 ]
+  dump="$(call_line 'compose exec -T postgres pg_dump')"
+  stop="$(call_line 'compose stop frontend backend celery celery-sync celery-beat')"
+  drop="$(call_line 'compose exec -T postgres dropdb -U nextgame --force nextgame')"
+  create="$(call_line 'compose exec -T postgres createdb -U nextgame nextgame')"
+  start="$(call_line 'compose up -d frontend backend celery celery-sync celery-beat')"
+  [ "$dump" -lt "$stop" ] && [ "$stop" -lt "$drop" ] && [ "$drop" -lt "$create" ] && [ "$create" -lt "$start" ]
+  [[ "$output" == *"Ready:"* ]]
+}
+
+@test "restore refuses a file that does not exist" {
+  run "$SCRIPTS/next-game" restore "$NG_TEST_DIR/missing.dump"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"No backup file"* ]]
+  [ "$(count_calls 'compose exec -T postgres pg_dump -U nextgame -Fc nextgame')" -eq 0 ]
+}
+
+@test "restore checks the file before touching anything" {
+  echo "not a dump" > "$NG_TEST_DIR/bad.dump"
+  touch "$NG_TEST_DIR/list-fails"
+  answer "nextgame"
+  run "$SCRIPTS/next-game" restore "$NG_TEST_DIR/bad.dump"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not a readable backup"* ]]
+  [ "$(grep -c dropdb "$NG_TEST_CALLS")" -eq 0 ]
+}
+
+@test "restore replaces the database from the file after a backup and confirmation" {
+  echo "PGDMP-old" > "$NG_TEST_DIR/old.dump"
+  answer "nextgame"
+  run "$SCRIPTS/next-game" restore "$NG_TEST_DIR/old.dump"
+  [ "$status" -eq 0 ]
+  [[ "$(backups)" == *pre-restore.dump ]]
+  dump="$(call_line 'compose exec -T postgres pg_dump')"
+  drop="$(call_line 'compose exec -T postgres dropdb')"
+  load="$(call_line 'compose exec -T postgres pg_restore -U nextgame -d nextgame --no-owner --single-transaction')"
+  start="$(call_line 'compose up -d frontend backend celery celery-sync celery-beat')"
+  [ "$dump" -lt "$drop" ] && [ "$drop" -lt "$load" ] && [ "$load" -lt "$start" ]
 }

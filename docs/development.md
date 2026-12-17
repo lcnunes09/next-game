@@ -17,17 +17,31 @@ This guide covers local development workflows, coding standards, and contributio
 | `next-game up` | Starts Docker Desktop if needed, starts every service, and waits until the backend is healthy |
 | `next-game up --no-llm` | Same, but leaves Ollama stopped to save memory |
 | `next-game down` | Stops and removes the containers; database and model volumes are kept |
-| `next-game update` | Pulls the latest `main` when you are on a clean `main`, rebuilds the app services, and waits |
+| `next-game update` | Backs up the database, pulls the latest `main` when you are on a clean `main`, rebuilds the app services, and waits |
 | `next-game status` | Lists the containers and the backend's health |
 | `next-game logs [service]` | Follows the logs (default `backend`) |
 | `next-game restart [service]` | Restarts one service (default `backend`) |
 | `next-game llm up\|down\|status` | Starts, stops or checks Ollama on its own |
+| `next-game backup` | Saves a verified copy of the database to `~/next-game-backups` |
+| `next-game restore <file>` | Replaces the database with a backup, after backing up and asking you to type the database name |
+| `next-game wipe-db` | Starts over with an empty database, after backing up and asking you to type the database name |
 
 **Health and auto-restart.** The backend's `/health` turns green once the API accepts requests and the embedding model has loaded; it never depends on Ollama. If the backend is still not healthy after 3 minutes, the command restarts it, at most twice, then stops and points you to the logs. The limits are environment variables: `NG_HEALTH_TIMEOUT` (seconds, default 180) and `NG_MAX_RESTARTS` (default 2).
 
 **The LLM when idle.** Today the model stays in memory all the time: Celery Beat's `warm-ollama-frequently` job pings Ollama every 10 minutes, which resets Ollama's 30-minute unload timer (`OLLAMA_KEEP_ALIVE`). To free that memory, run `next-game llm down`; chat and AI explanations stop working until `next-game llm up`.
 
 `next-game-update` is the same as `next-game update` and is kept for habit.
+
+### Protecting the database
+
+The database lives in one Docker volume, `next-game_postgres_data`. Four layers keep it safe (design and reasons: `specs/database-protection.md`):
+
+1. **Claude Code hook.** `scripts/db-guard.py` runs before every Bash command a Claude agent runs in this repo and refuses the ones that could delete the data: `docker compose down -v`, `docker volume rm`/`prune`, `docker system prune --volumes`, `DROP`/`TRUNCATE`/`DELETE FROM` without `WHERE` sent to `psql` or Python, `dropdb`, `pg_restore --clean`, `alembic downgrade`, deleting the volume's files, unregistering Docker Desktop's WSL distro, and `next-game wipe-db`/`restore`. Agents cannot edit `.claude/settings.json`, so they cannot turn it off. A text that only mentions such a command, like a commit message quoting `docker compose down -v`, is refused too; put that text in a file and pass the file.
+2. **External volume.** `docker compose down -v` skips external volumes, so typing it in your own terminal no longer deletes the database.
+3. **`next-game` commands.** `down` takes no options. `wipe-db` and `restore` are the only ways the command deletes data, and both save a backup first and need you to type `nextgame` at the terminal. `update` saves a backup before it rebuilds, because new migrations run when the backend starts.
+4. **Backups.** `next-game backup` writes `pg_dump` files to `~/next-game-backups` (change it with `NG_BACKUP_DIR`), readable only by you, and checks each one reads back. Restore one with `next-game restore <file>`.
+
+**What is not covered.** The hook is a seatbelt against mistakes, not a sandbox: a command hidden in a script file or an encoded string gets past it, and it does nothing for commands you type yourself. `docker volume rm next-game_postgres_data` typed in your own terminal while the stack is stopped still deletes the data, and so does resetting Docker Desktop. Backups cover those cases, and only if they exist: they are on the same disk, so copy one somewhere else from time to time.
 
 The script is covered by `npm run test:scripts` (bats, with fake `docker` and `sleep` so no daemon is needed) and `npm run lint:scripts` (shellcheck).
 

@@ -22,7 +22,7 @@
     "test:frontend:coverage": "cd frontend && npm run test:coverage",
     "test:all": "npm run test:backend && npm run test:frontend && npm run test:e2e",
     "test:scripts": "bats scripts/tests",
-    "lint:scripts": "uvx --from shellcheck-py==0.12.0.1 shellcheck scripts/next-game scripts/update.sh scripts/tests/next-game.bats"
+    "lint:scripts": "uvx --from shellcheck-py==0.12.0.1 shellcheck scripts/next-game scripts/update.sh scripts/tests/next-game.bats scripts/tests/db-guard.bats"
   },
   "devDependencies": {
     "bats": "1.13.0",

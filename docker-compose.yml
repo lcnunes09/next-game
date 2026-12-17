@@ -250,7 +250,12 @@ services:
       - backend
 
 volumes:
+  # External: `docker compose down -v` never deletes an external volume.
+  # Compose will not create it either; `next-game up` does, or run
+  # `docker volume create next-game_postgres_data` once on a new machine.
   postgres_data:
+    external: true
+    name: next-game_postgres_data
   redis_data:
   ollama_data:
   model_data:

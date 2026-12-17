@@ -105,6 +105,9 @@ Run it twice and paste the outputs into `AUTH_SECRET` and `API_SECRET_KEY`.
 ### 3. Start the Application
 
 ```bash
+# Create the database volume once (it is external so `down -v` cannot delete it)
+docker volume create next-game_postgres_data
+
 # Start all services (first time takes 2-3 minutes to download)
 docker compose up -d
 
@@ -355,11 +358,13 @@ If port 3000 is already taken:
 ```
 
 ### Reset everything
-To start fresh (⚠️ deletes all your data):
+To start over with an empty database (⚠️ deletes all your data):
 ```bash
-docker compose down -v
-docker compose up -d
+next-game wipe-db
 ```
+It saves a backup to `~/next-game-backups` first and asks you to type the
+database name. `docker compose down -v` no longer deletes the database: its
+volume is external. See `docs/development.md` → "Protecting the database".
 
 ---
 

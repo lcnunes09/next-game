@@ -926,6 +926,7 @@ All variables are documented in `.env.example`. Key ones:
 
 - **Do not** run the 1Password CLI (`op`, `op.exe`) in any form, read another process's environment (`/proc/*/environ`, `docker exec … env`, `docker inspect`), or ask the owner to sign in to 1Password or approve a prompt in a shell you use. Secrets live only in the `NextGame` vault; agents work with the fake values the test suites already set. See `specs/secrets-1password.md`.
 - **Do not** push anything but a `feat|fix|docs|chore|claude/` branch, force-push, push `main`, or merge/approve a PR. Opening the PR is fine; the owner and the reviewer merge.
+- **Do not** run anything that could delete or wipe the database, and do not look for a way around `scripts/db-guard.py` when it refuses a command. Ask the owner instead; `next-game wipe-db` and `restore` are theirs to run. See `specs/database-protection.md`.
 - **Do not** use `--no-verify` or `HUSKY=0` on `git commit` or `git push`. Hooks exist so the full gate (lint, unit, backend, E2E, a11y) passes before code is pushed; bypassing them defeats that. Fix failing hooks or tests, and ensure the app is running for E2E/a11y when pushing. (The only exception is the Dependabot lock-sync workflow in CI, which sets `HUSKY=0` when it pushes the updated lock file from the runner — that is in workflow config, not local use.)
 - **Do not** call `fetch()` directly in React components — use `apiFetch()` via `lib/api.ts`.
 - **Do not** read `BACKEND_URL` or `API_SECRET_KEY` in client-side code.
