@@ -6,7 +6,12 @@ import { ChevronRight, ChevronLeft, Sparkles, Star, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
-import { getTastePreview, type TastePreview } from "@/lib/api"
+import {
+  getQuestionnaire,
+  getTastePreview,
+  type QuestionnaireQuestion as Question,
+  type TastePreview,
+} from "@/lib/api"
 import type { UserGame } from "@/types"
 
 interface OnboardingModalProps {
@@ -24,15 +29,6 @@ export interface OnboardingData {
 }
 
 const MIN_FAVORITE_GAMES = 5
-
-export interface Question {
-  id: string
-  text: string
-  type: "single_choice" | "multiple_choice" | "scale"
-  options?: string[]
-  min_value?: number
-  max_value?: number
-}
 
 const MAX_QUESTIONS_PER_PAGE = 2
 // A multiple-choice list longer than this (the inferred genre and theme
@@ -88,6 +84,7 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
   const [tasteDescription, setTasteDescription] = useState("")
   const [loading, setLoading] = useState(true)
   const [tastePreview, setTastePreview] = useState<TastePreview | null>(null)
+  const [validationError, setValidationError] = useState<string | null>(null)
   const seededTasteRef = useRef(false)
   const initialFavoriteIdsRef = useRef<number[]>([])
   const contentRef = useRef<HTMLDivElement>(null)
@@ -146,8 +143,7 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
 
   async function fetchQuestionnaire() {
     try {
-      const res = await fetch("/api/proxy/profile/questionnaire")
-      const data = await res.json()
+      const data = await getQuestionnaire()
       setQuestions(data.questions || [])
     } catch (error) {
       console.error("Failed to fetch questionnaire:", error)
@@ -165,10 +161,12 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
   }
 
   function handleQuestionResponse(questionId: string, value: string | number | string[]) {
+    setValidationError(null)
     setResponses(prev => ({ ...prev, [questionId]: value }))
   }
 
   function toggleMultipleChoice(questionId: string, option: string) {
+    setValidationError(null)
     setResponses(prev => {
       const current = prev[questionId]
       const currentArray = Array.isArray(current) ? current : []
@@ -180,6 +178,7 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
   }
 
   function toggleGameSelection(gameId: number) {
+    setValidationError(null)
     setSelectedGames(prev =>
       prev.includes(gameId) ? prev.filter(id => id !== gameId) : [...prev, gameId]
     )
@@ -196,20 +195,22 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
       })
       
       if (!allAnswered) {
-        alert("Please answer all questions before continuing")
+        setValidationError("Please answer all questions before continuing")
         return
       }
     }
     
     if (step === favoritesStep && selectedGames.length < MIN_FAVORITE_GAMES) {
-      alert(`Please select at least ${MIN_FAVORITE_GAMES} games`)
+      setValidationError(`Please select at least ${MIN_FAVORITE_GAMES} games`)
       return
     }
 
+    setValidationError(null)
     setStep(step + 1)
   }
 
   function handleBack() {
+    setValidationError(null)
     setStep(step - 1)
   }
 
@@ -498,38 +499,45 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
         </div>
 
         {/* Footer */}
-        <div className="sticky bottom-0 flex items-center justify-between p-6 bg-bg-elevated border-t border-bg-border">
-          <div className="flex gap-2">
-            {step > 1 && (
+        <div className="sticky bottom-0 space-y-3 p-6 bg-bg-elevated border-t border-bg-border">
+          {validationError && (
+            <p role="alert" className="text-sm text-danger-400">
+              {validationError}
+            </p>
+          )}
+          <div className="flex items-center justify-between">
+            <div className="flex gap-2">
+              {step > 1 && (
+                <Button
+                  variant="outline"
+                  onClick={handleBack}
+                  className="gap-2"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  Back
+                </Button>
+              )}
               <Button
-                variant="outline"
-                onClick={handleBack}
-                className="gap-2"
+                variant="ghost"
+                onClick={handleSkip}
+                className="text-text-muted hover:text-text-primary"
               >
-                <ChevronLeft className="h-4 w-4" />
-                Back
+                Skip for now
+              </Button>
+            </div>
+
+            {step < totalSteps ? (
+              <Button onClick={handleNext} disabled={loading} className="gap-2">
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            ) : (
+              <Button onClick={handleComplete} className="gap-2">
+                <Sparkles className="h-4 w-4" />
+                Complete Setup
               </Button>
             )}
-            <Button
-              variant="ghost"
-              onClick={handleSkip}
-              className="text-text-muted hover:text-text-primary"
-            >
-              Skip for now
-            </Button>
           </div>
-
-          {step < totalSteps ? (
-            <Button onClick={handleNext} disabled={loading} className="gap-2">
-              Next
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          ) : (
-            <Button onClick={handleComplete} className="gap-2">
-              <Sparkles className="h-4 w-4" />
-              Complete Setup
-            </Button>
-          )}
         </div>
       </DialogContent>
     </Dialog>

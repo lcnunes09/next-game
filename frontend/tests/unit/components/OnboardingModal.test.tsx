@@ -259,7 +259,7 @@ describe("OnboardingModal", () => {
     expect(screen.queryByText(/How important are graphics/)).toBeNull()
   })
 
-  it("blocks Next until every question on the page is answered", async () => {
+  it("blocks Next until every question on the page is answered, with an inline message", async () => {
     const user = userEvent.setup()
     const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {})
     render(<OnboardingModal isOpen={true} onClose={() => {}} onComplete={() => {}} userGames={mockUserGames} />)
@@ -267,8 +267,13 @@ describe("OnboardingModal", () => {
     await user.click(screen.getByText("Story-driven"))
     await user.click(screen.getByRole("button", { name: /next/i }))
 
-    expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining("answer all"))
+    expect(screen.getByRole("alert")).toHaveTextContent(/answer all questions/i)
+    expect(alertSpy).not.toHaveBeenCalled()
     expect(screen.queryByText(/How important are graphics/)).toBeNull()
+
+    // Answering the missing question clears the message.
+    await user.click(screen.getByText("Action"))
+    expect(screen.queryByRole("alert")).toBeNull()
     alertSpy.mockRestore()
   })
 
@@ -297,6 +302,16 @@ describe("OnboardingModal", () => {
 
     await waitFor(() => expect(screen.getByText("Story-driven")).toBeInTheDocument())
     expect(screen.getByText("Story-driven").closest("button")).toHaveClass("border-purple-500")
+  })
+
+  it("falls through to the favourites step when the questionnaire fails to load", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    server.use(mswGet("profile/questionnaire", () => HttpResponse.json({ detail: "boom" }, { status: 500 })))
+    render(<OnboardingModal isOpen={true} onClose={() => {}} onComplete={() => {}} userGames={mockUserGames} />)
+
+    await waitFor(() => expect(screen.getByText(/Pick Your Favorites/)).toBeInTheDocument())
+    expect(screen.queryByText(/Loading questionnaire/)).toBeNull()
+    errorSpy.mockRestore()
   })
 
   it("calls onClose when skip button is clicked", async () => {
@@ -380,7 +395,7 @@ describe("OnboardingModal", () => {
     })
   })
 
-  it("blocks advancing past step 2 until the minimum number of games is selected", async () => {
+  it("blocks advancing past favourites until the minimum number of games is selected", async () => {
     const user = userEvent.setup()
     const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {})
     render(
@@ -400,8 +415,9 @@ describe("OnboardingModal", () => {
     await user.click(screen.getByText("Half-Life 2"))
     await user.click(screen.getByRole("button", { name: /next/i }))
 
-    expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining("at least 5"))
-    // Still on step 2 — the alert blocked the transition.
+    expect(screen.getByRole("alert")).toHaveTextContent(/at least 5/)
+    expect(alertSpy).not.toHaveBeenCalled()
+    // Still on the favourites step — the message blocked the transition.
     expect(screen.getByText(/Pick Your Favorites/)).toBeInTheDocument()
 
     alertSpy.mockRestore()
