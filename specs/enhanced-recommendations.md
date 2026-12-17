@@ -128,6 +128,10 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 
 **Migration**: Yes — migration 0012 adds 3 new tables ✅
 
+**Revision — paginated questionnaire** (evolving, no backend or schema change): the 8 questions rendered as one scrolling step, which made the modal taller than the viewport on phones and buried the Next button. `OnboardingModal` now pages the questionnaire: at most two questions per page, and a multiple-choice question with more than six options (the inferred genre and theme lists) sits on a page alone. Favourites and the taste description follow as the last two steps. Every question on a page must be answered before Next; the submitted payload is unchanged.
+
+**Revision test plan**: unit — the pagination rule (2 per page, long lists alone), per-page validation, progress reflects the page count, Back returns to the previous page.
+
 **Commits**: 
 - `796b5fc` — backend (models, schemas, API, tests)
 - `4cbc32e` — frontend (components, integration, tests)
@@ -366,3 +370,4 @@ This does not weaken `recommender-engine-enhancements.md`'s "no silent long wait
 | 2026-09-02 | Phase 7 "Round 3" added (three PRs): the lane returned the same games every visit (deterministic TF-IDF sort, saturated staleness, no delivery logging) and ranked barely-started games above genuinely in-progress ones; the nudge was still progress-led and unreasoned. (a) investment-led ranking + per-lane rotation via a new `RecommendationDelivered.context` column (migration `0058`) + MMR + reserved barely-started slots; (b) deterministic reasons layer feeding the LLM; (c) card chips + view tracking. | Claude |
 | 2026-09-03 | Phase 8 added: Discover/New-Releases response caching, part of an app-wide performance pass. Mirrors the already-shipped `get_continue_playing` Redis-cache pattern (Phase 7 Round 3a) — 30-minute per-user TTL, invalidated on status/hidden/favorite changes, sync completion, dismiss/interested feedback, and profile updates. Confirmed live: ~10-11s per uncached call today, the single most expensive request path in the app. | Claude |
 | 2026-09-03 | Phase 9 added and shipped: user-reported live bugs — an already-owned game's edition (or a plain IGDB catalog duplicate under a different igdb_id) surfacing in New Releases, and a self-referential "why" explanation citing the candidate's own owned base game as a "similar" comparison. Fixed via Unicode-diacritic-aware name normalization, a curated bare-space edition-marker-word list, an exact-name-owned-duplicate exclusion, and a same-underlying-game guard on the shared comparison-seed selector. | Claude |
+| 2026-12-16 | Phase 1 revised (evolving): onboarding questionnaire paginated (≤2 questions per page, long multiple-choice lists alone) after a design review found the single-step modal overflowed the viewport. No API, schema or payload change. | Claude |
