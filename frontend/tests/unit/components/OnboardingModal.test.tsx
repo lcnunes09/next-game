@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event"
 import { HttpResponse } from "msw"
 import { server, withFileHandlers } from "../../mocks/server"
 import { mswGet } from "../../mocks/msw-handlers"
-import { OnboardingModal } from "@/components/OnboardingModal"
+import { OnboardingModal, paginateQuestions } from "@/components/OnboardingModal"
 import type { UserGame } from "@/types"
 
 function makeUserGame(id: number, name: string, isFavorite = false): UserGame {
@@ -87,6 +87,18 @@ const mockQuestionnaire = {
   ],
 }
 
+type UserEvent = ReturnType<typeof userEvent.setup>
+
+// The mock questionnaire pages as [q1, q2] then [q3]; this answers both pages
+// and lands on the favourites step.
+async function answerQuestionnaire(user: UserEvent) {
+  await user.click(screen.getByText("Story-driven"))
+  await user.click(screen.getByText("Action"))
+  await user.click(screen.getByRole("button", { name: /next/i }))
+  await user.click(await screen.findByRole("button", { name: "1" }))
+  await user.click(screen.getByRole("button", { name: /next/i }))
+}
+
 const emptyTastePreview = { genres: [], themes: [], has_play_history: false }
 
 withFileHandlers(
@@ -127,11 +139,11 @@ describe("OnboardingModal", () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText(/Step 1: Taste Questionnaire/)).toBeInTheDocument()
+      expect(screen.getByText(/Taste Questionnaire/)).toBeInTheDocument()
     })
   })
 
-  it("shows step 1 questionnaire by default", async () => {
+  it("opens on the first questionnaire page", async () => {
     render(
       <OnboardingModal
         isOpen={true}
@@ -142,7 +154,7 @@ describe("OnboardingModal", () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText(/Step 1: Taste Questionnaire/)).toBeInTheDocument()
+      expect(screen.getByText(/Taste Questionnaire/)).toBeInTheDocument()
     })
   })
 
@@ -240,6 +252,53 @@ describe("OnboardingModal", () => {
     expect(screen.getByText("Shooter").closest("button")).not.toHaveClass("border-purple-500")
   })
 
+  it("shows only the first page of questions, not the whole questionnaire", async () => {
+    render(<OnboardingModal isOpen={true} onClose={() => {}} onComplete={() => {}} userGames={mockUserGames} />)
+    await waitFor(() => expect(screen.getByText("Story-driven")).toBeInTheDocument())
+    expect(screen.getByText("Action")).toBeInTheDocument()
+    expect(screen.queryByText(/How important are graphics/)).toBeNull()
+  })
+
+  it("blocks Next until every question on the page is answered", async () => {
+    const user = userEvent.setup()
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {})
+    render(<OnboardingModal isOpen={true} onClose={() => {}} onComplete={() => {}} userGames={mockUserGames} />)
+    await waitFor(() => expect(screen.getByText("Story-driven")).toBeInTheDocument())
+    await user.click(screen.getByText("Story-driven"))
+    await user.click(screen.getByRole("button", { name: /next/i }))
+
+    expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining("answer all"))
+    expect(screen.queryByText(/How important are graphics/)).toBeNull()
+    alertSpy.mockRestore()
+  })
+
+  it("reports progress across every page plus the favourites and description steps", async () => {
+    const user = userEvent.setup()
+    render(<OnboardingModal isOpen={true} onClose={() => {}} onComplete={() => {}} userGames={mockUserGames} />)
+    await waitFor(() => expect(screen.getByText("Story-driven")).toBeInTheDocument())
+    const bar = screen.getByRole("progressbar", { name: /onboarding progress/i })
+    expect(bar).toHaveAttribute("aria-valuemax", "4")
+    expect(bar).toHaveAttribute("aria-valuenow", "1")
+
+    await user.click(screen.getByText("Story-driven"))
+    await user.click(screen.getByText("Action"))
+    await user.click(screen.getByRole("button", { name: /next/i }))
+    await waitFor(() => expect(bar).toHaveAttribute("aria-valuenow", "2"))
+  })
+
+  it("Back from the second page keeps the first page's answers", async () => {
+    const user = userEvent.setup()
+    render(<OnboardingModal isOpen={true} onClose={() => {}} onComplete={() => {}} userGames={mockUserGames} />)
+    await waitFor(() => expect(screen.getByText("Story-driven")).toBeInTheDocument())
+    await user.click(screen.getByText("Story-driven"))
+    await user.click(screen.getByText("Action"))
+    await user.click(screen.getByRole("button", { name: /next/i }))
+    await user.click(await screen.findByRole("button", { name: /back/i }))
+
+    await waitFor(() => expect(screen.getByText("Story-driven")).toBeInTheDocument())
+    expect(screen.getByText("Story-driven").closest("button")).toHaveClass("border-purple-500")
+  })
+
   it("calls onClose when skip button is clicked", async () => {
     let closeCalled = false
     const user = userEvent.setup()
@@ -274,7 +333,7 @@ describe("OnboardingModal", () => {
     expect(container.firstChild).toBeNull()
   })
 
-  it("advances to step 2 when all questions answered and Next clicked", async () => {
+  it("advances to favorites once every questionnaire page is answered", async () => {
     const user = userEvent.setup()
     render(
       <OnboardingModal
@@ -289,18 +348,14 @@ describe("OnboardingModal", () => {
       expect(screen.getByText("Story-driven")).toBeInTheDocument()
     })
 
-    await user.click(screen.getByText("Story-driven"))
-    await user.click(screen.getByText("Action"))
-    await user.click(screen.getByRole("button", { name: "1" })) // scale
-
-    await user.click(screen.getByRole("button", { name: /next/i }))
+    await answerQuestionnaire(user)
 
     await waitFor(() => {
-      expect(screen.getByText(/Step 2: Pick Your Favorites/)).toBeInTheDocument()
+      expect(screen.getByText(/Pick Your Favorites/)).toBeInTheDocument()
     })
   })
 
-  it("advances to step 3 when game selected and Next clicked", async () => {
+  it("advances to the description step when enough games are selected", async () => {
     const user = userEvent.setup()
     render(
       <OnboardingModal
@@ -312,10 +367,7 @@ describe("OnboardingModal", () => {
     )
 
     await waitFor(() => expect(screen.getByText("Story-driven")).toBeInTheDocument())
-    await user.click(screen.getByText("Story-driven"))
-    await user.click(screen.getByText("Action"))
-    await user.click(screen.getByRole("button", { name: "1" }))
-    await user.click(screen.getByRole("button", { name: /next/i }))
+    await answerQuestionnaire(user)
 
     await waitFor(() => expect(screen.getByText("Dota 2")).toBeInTheDocument())
     for (const name of ["Dota 2", "Half-Life 2", "Portal 2", "Team Fortress 2", "Left 4 Dead 2"]) {
@@ -324,7 +376,7 @@ describe("OnboardingModal", () => {
     await user.click(screen.getByRole("button", { name: /next/i }))
 
     await waitFor(() => {
-      expect(screen.getByText(/Step 3: Describe Your Taste/)).toBeInTheDocument()
+      expect(screen.getByText(/Describe Your Taste/)).toBeInTheDocument()
     })
   })
 
@@ -341,10 +393,7 @@ describe("OnboardingModal", () => {
     )
 
     await waitFor(() => expect(screen.getByText("Story-driven")).toBeInTheDocument())
-    await user.click(screen.getByText("Story-driven"))
-    await user.click(screen.getByText("Action"))
-    await user.click(screen.getByRole("button", { name: "1" }))
-    await user.click(screen.getByRole("button", { name: /next/i }))
+    await answerQuestionnaire(user)
 
     await waitFor(() => expect(screen.getByText("Dota 2")).toBeInTheDocument())
     await user.click(screen.getByText("Dota 2"))
@@ -353,7 +402,7 @@ describe("OnboardingModal", () => {
 
     expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining("at least 5"))
     // Still on step 2 — the alert blocked the transition.
-    expect(screen.getByText(/Step 2: Pick Your Favorites/)).toBeInTheDocument()
+    expect(screen.getByText(/Pick Your Favorites/)).toBeInTheDocument()
 
     alertSpy.mockRestore()
   })
@@ -380,10 +429,7 @@ describe("OnboardingModal", () => {
     )
 
     await waitFor(() => expect(screen.getByText("Story-driven")).toBeInTheDocument())
-    await user.click(screen.getByText("Story-driven"))
-    await user.click(screen.getByText("Action"))
-    await user.click(screen.getByRole("button", { name: "1" }))
-    await user.click(screen.getByRole("button", { name: /next/i }))
+    await answerQuestionnaire(user)
 
     // Already-favorited games are pre-checked without any click.
     await waitFor(() => expect(screen.getByText("Dota 2")).toBeInTheDocument())
@@ -395,7 +441,7 @@ describe("OnboardingModal", () => {
     await user.click(screen.getByText("Dota 2"))
     await user.click(screen.getByRole("button", { name: /next/i }))
 
-    await waitFor(() => expect(screen.getByText(/Step 3: Describe Your Taste/)).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText(/Describe Your Taste/)).toBeInTheDocument())
     await user.click(screen.getByRole("button", { name: /complete/i }))
 
     expect(onComplete).toHaveBeenCalledWith(
@@ -419,10 +465,7 @@ describe("OnboardingModal", () => {
     )
 
     await waitFor(() => expect(screen.getByText("Story-driven")).toBeInTheDocument())
-    await user.click(screen.getByText("Story-driven"))
-    await user.click(screen.getByText("Action"))
-    await user.click(screen.getByRole("button", { name: "1" }))
-    await user.click(screen.getByRole("button", { name: /next/i }))
+    await answerQuestionnaire(user)
 
     await waitFor(() => expect(screen.getByText("Dota 2")).toBeInTheDocument())
     for (const name of ["Dota 2", "Half-Life 2", "Portal 2", "Team Fortress 2", "Left 4 Dead 2"]) {
@@ -430,7 +473,7 @@ describe("OnboardingModal", () => {
     }
     await user.click(screen.getByRole("button", { name: /next/i }))
 
-    await waitFor(() => expect(screen.getByText(/Step 3: Describe Your Taste/)).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText(/Describe Your Taste/)).toBeInTheDocument())
     await user.click(screen.getByRole("button", { name: /complete/i }))
 
     expect(onComplete).toHaveBeenCalledWith(
@@ -443,7 +486,7 @@ describe("OnboardingModal", () => {
     )
   })
 
-  it("handleBack returns to previous step", async () => {
+  it("Back returns to the previous step", async () => {
     const user = userEvent.setup()
     render(
       <OnboardingModal
@@ -455,16 +498,36 @@ describe("OnboardingModal", () => {
     )
 
     await waitFor(() => expect(screen.getByText("Story-driven")).toBeInTheDocument())
-    await user.click(screen.getByText("Story-driven"))
-    await user.click(screen.getByText("Action"))
-    await user.click(screen.getByRole("button", { name: "1" }))
-    await user.click(screen.getByRole("button", { name: /next/i }))
+    await answerQuestionnaire(user)
 
-    await waitFor(() => expect(screen.getByText(/Step 2: Pick Your Favorites/)).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText(/Pick Your Favorites/)).toBeInTheDocument())
     await user.click(screen.getByRole("button", { name: /back/i }))
 
     await waitFor(() => {
-      expect(screen.getByText(/Step 1: Taste Questionnaire/)).toBeInTheDocument()
+      expect(screen.getByText(/Taste Questionnaire/)).toBeInTheDocument()
     })
+  })
+})
+
+describe("paginateQuestions", () => {
+  const q = (id: string, type: "single_choice" | "multiple_choice" | "scale" = "single_choice") => ({ id, text: id, type })
+  const options = (n: number) => Array.from({ length: n }, (_, i) => `o${i}`)
+
+  it("fits at most two questions on a page", () => {
+    const pages = paginateQuestions([q("a"), q("b"), q("c"), q("d"), q("e")], () => options(3))
+    expect(pages.map(p => p.map(x => x.id))).toEqual([["a", "b"], ["c", "d"], ["e"]])
+  })
+
+  it("puts a long multiple-choice list on a page of its own", () => {
+    const long = q("genres", "multiple_choice")
+    const pages = paginateQuestions(
+      [q("a"), long, q("b"), q("c")],
+      (x) => (x.id === "genres" ? options(12) : options(3))
+    )
+    expect(pages.map(p => p.map(x => x.id))).toEqual([["a"], ["genres"], ["b", "c"]])
+  })
+
+  it("returns no pages for an empty questionnaire", () => {
+    expect(paginateQuestions([], () => [])).toEqual([])
   })
 })

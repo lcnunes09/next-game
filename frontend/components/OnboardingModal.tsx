@@ -25,13 +25,59 @@ export interface OnboardingData {
 
 const MIN_FAVORITE_GAMES = 5
 
-interface Question {
+export interface Question {
   id: string
   text: string
   type: "single_choice" | "multiple_choice" | "scale"
   options?: string[]
   min_value?: number
   max_value?: number
+}
+
+const MAX_QUESTIONS_PER_PAGE = 2
+// A multiple-choice list longer than this (the inferred genre and theme
+// lists) fills a screen on its own.
+const LONG_LIST_OPTIONS = 6
+
+// Options shown for a question; genres and themes come from the player's own
+// play history once it has loaded.
+function optionsFor(q: Question, preview: TastePreview | null): string[] {
+  if (preview?.has_play_history) {
+    if (q.id === "q5_genres") return preview.genres.map(e => e.name)
+    if (q.id === "q6_themes") return preview.themes.map(e => e.name)
+  }
+  return q.options ?? []
+}
+
+// "Question 3" or "Questions 3–4" for the page being shown.
+function pageRange(pages: Question[][], step: number): string {
+  const first = pages.slice(0, step - 1).flat().length + 1
+  const last = first + pages[step - 1].length - 1
+  return first === last ? `Question ${first}` : `Questions ${first}–${last}`
+}
+
+/** Group questions into pages: at most two each, a long list always alone. */
+export function paginateQuestions(
+  questions: Question[],
+  optionsOf: (q: Question) => string[]
+): Question[][] {
+  const pages: Question[][] = []
+  let current: Question[] = []
+  const flush = () => {
+    if (current.length > 0) pages.push(current)
+    current = []
+  }
+  for (const q of questions) {
+    if (q.type === "multiple_choice" && optionsOf(q).length > LONG_LIST_OPTIONS) {
+      flush()
+      pages.push([q])
+      continue
+    }
+    current.push(q)
+    if (current.length === MAX_QUESTIONS_PER_PAGE) flush()
+  }
+  flush()
+  return pages
 }
 
 export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: OnboardingModalProps) {
@@ -44,6 +90,14 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
   const [tastePreview, setTastePreview] = useState<TastePreview | null>(null)
   const seededTasteRef = useRef(false)
   const initialFavoriteIdsRef = useRef<number[]>([])
+  const contentRef = useRef<HTMLDivElement>(null)
+
+  const pages = useMemo(
+    () => paginateQuestions(questions, q => optionsFor(q, tastePreview)),
+    [questions, tastePreview]
+  )
+  const favoritesStep = pages.length + 1
+  const totalSteps = pages.length + 2
 
   const candidateGames = useMemo(
     () =>
@@ -53,6 +107,12 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
         .slice(0, 50),
     [userGames]
   )
+
+  // Each step is shorter than the dialog, but the previous one may have
+  // been scrolled; start every step at the top.
+  useEffect(() => {
+    contentRef.current?.scrollTo?.({ top: 0 })
+  }, [step])
 
   useEffect(() => {
     if (isOpen) {
@@ -126,9 +186,8 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
   }
 
   function handleNext() {
-    if (step === 1) {
-      // Validate questionnaire responses
-      const allAnswered = questions.every(q => {
+    if (step < favoritesStep) {
+      const allAnswered = pages[step - 1].every(q => {
         const response = responses[q.id]
         if (q.type === "multiple_choice") {
           return Array.isArray(response) && response.length > 0
@@ -142,7 +201,7 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
       }
     }
     
-    if (step === 2 && selectedGames.length < MIN_FAVORITE_GAMES) {
+    if (step === favoritesStep && selectedGames.length < MIN_FAVORITE_GAMES) {
       alert(`Please select at least ${MIN_FAVORITE_GAMES} games`)
       return
     }
@@ -172,6 +231,7 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
     <Dialog open={isOpen} onOpenChange={(open) => { if (!open) handleSkip() }}>
       <DialogContent
         hideClose
+        ref={contentRef}
         className="max-w-3xl max-h-[90vh] overflow-y-auto bg-bg-elevated p-0"
       >
         {/* Header */}
@@ -195,17 +255,26 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
         </div>
 
         {/* Progress indicator */}
-        <div className="flex items-center justify-center gap-2 p-4 bg-bg-base/50">
-          {[1, 2, 3].map(s => (
-            <div
-              key={s}
-              className={cn(
-                "h-2 w-16 rounded-full transition-colors",
-                s === step ? "bg-purple-500" : s < step ? "bg-purple-700" : "bg-bg-border"
-              )}
-            />
-          ))}
-        </div>
+        {!loading && (
+          <div
+            role="progressbar"
+            aria-label="Onboarding progress"
+            aria-valuemin={1}
+            aria-valuemax={totalSteps}
+            aria-valuenow={step}
+            className="flex items-center justify-center gap-2 p-4 bg-bg-base/50"
+          >
+            {Array.from({ length: totalSteps }, (_, i) => i + 1).map(s => (
+              <div
+                key={s}
+                className={cn(
+                  "h-2 max-w-16 flex-1 rounded-full transition-colors",
+                  s === step ? "bg-purple-500" : s < step ? "bg-purple-700" : "bg-bg-border"
+                )}
+              />
+            ))}
+          </div>
+        )}
 
         {/* Content */}
         <div className="p-6">
@@ -215,23 +284,25 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
             </div>
           ) : (
             <AnimatePresence mode="wait">
-              {step === 1 && (
+              {step < favoritesStep && (
                 <motion.div
-                  key="step1"
+                  key={`questions-${step}`}
                   initial={{ opacity: 0, x: 20 }}
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: -20 }}
                   className="space-y-6"
                 >
                   <div>
-                    <h3 className="text-lg font-semibold text-text-primary mb-2">Step 1: Taste Questionnaire</h3>
-                    <p className="text-sm text-text-secondary">Answer 8 quick questions about your gaming preferences</p>
+                    <h3 className="text-lg font-semibold text-text-primary mb-2">Taste Questionnaire</h3>
+                    <p className="text-sm text-text-secondary">
+                      {pageRange(pages, step)} of {questions.length} — a few quick questions about your gaming preferences
+                    </p>
                   </div>
 
-                  {questions.map((q, idx) => (
+                  {pages[step - 1].map((q, idx) => (
                     <div key={q.id} className="space-y-3">
                       <label className="block text-sm font-medium text-text-primary">
-                        {idx + 1}. {q.text}
+                        {pages.slice(0, step - 1).flat().length + idx + 1}. {q.text}
                       </label>
 
                       {q.type === "single_choice" && (
@@ -256,9 +327,7 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
 
                       {q.type === "multiple_choice" && (() => {
                         const isInferred = (q.id === "q5_genres" || q.id === "q6_themes") && tastePreview?.has_play_history
-                        const options = isInferred
-                          ? (q.id === "q5_genres" ? tastePreview!.genres : tastePreview!.themes).map(e => e.name)
-                          : q.options ?? []
+                        const options = optionsFor(q, tastePreview)
                         return (
                           <div className="space-y-2">
                             {isInferred && (
@@ -321,16 +390,16 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
                 </motion.div>
               )}
 
-              {step === 2 && (
+              {step === favoritesStep && (
                 <motion.div
-                  key="step2"
+                  key="favorites"
                   initial={{ opacity: 0, x: 20 }}
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: -20 }}
                   className="space-y-6"
                 >
                   <div>
-                    <h3 className="text-lg font-semibold text-text-primary mb-2">Step 2: Pick Your Favorites</h3>
+                    <h3 className="text-lg font-semibold text-text-primary mb-2">Pick Your Favorites</h3>
                     <p className="text-sm text-text-secondary">
                       Select at least {MIN_FAVORITE_GAMES} games you love from your library — the more, the
                       better we understand your taste ({selectedGames.length} selected
@@ -388,16 +457,16 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
                 </motion.div>
               )}
 
-              {step === 3 && (
+              {step === totalSteps && (
                 <motion.div
-                  key="step3"
+                  key="description"
                   initial={{ opacity: 0, x: 20 }}
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: -20 }}
                   className="space-y-6"
                 >
                   <div>
-                    <h3 className="text-lg font-semibold text-text-primary mb-2">Step 3: Describe Your Taste (Optional)</h3>
+                    <h3 className="text-lg font-semibold text-text-primary mb-2">Describe Your Taste (Optional)</h3>
                     <p className="text-sm text-text-secondary">
                       Tell us more about your gaming preferences in your own words
                     </p>
@@ -450,8 +519,8 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
             </Button>
           </div>
 
-          {step < 3 ? (
-            <Button onClick={handleNext} className="gap-2">
+          {step < totalSteps ? (
+            <Button onClick={handleNext} disabled={loading} className="gap-2">
               Next
               <ChevronRight className="h-4 w-4" />
             </Button>
