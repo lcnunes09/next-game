@@ -11,6 +11,7 @@ import { InsightToggle } from "@/components/cards/InsightToggle"
 import { getContinuePlayingExplanation, updateUserGame } from "@/lib/api"
 import { useViewportTracking, logRecommendationInteracted } from "@/lib/tracking"
 import { cn, formatPlaytime, formatDaysAgo, formatHltb, scoreToPercent, coverThumbSrcs } from "@/lib/utils"
+import { PlatformGlyph } from "@/components/PlatformGlyph"
 import { platformConfig } from "@/lib/platforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import type { ContinuePlayingItem } from "@/types"
@@ -130,7 +131,7 @@ function ContinuePlayingCardImpl({ item, index = 0, onFinished }: ContinuePlayin
                       title={`In your ${config.label} library`}
                       className={cn("rounded-md border px-1.5 py-0.5 text-2xs font-medium", config.badgeClass)}
                     >
-                      {config.short}
+                      <PlatformGlyph config={config} />
                     </span>
                   )
                 })}

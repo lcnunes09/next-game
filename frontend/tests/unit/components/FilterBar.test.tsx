@@ -167,6 +167,21 @@ describe("FilterBar", () => {
       expect(screen.getByRole("button", { name: "Xbox" })).toBeInTheDocument()
     })
 
+    it("puts the logo before the label on each platform tab", () => {
+      renderFilterBar({}, vi.fn(), 42, steamAndXbox)
+
+      const tab = screen.getByRole("button", { name: "Xbox" })
+      expect(tab.querySelector("svg path")?.getAttribute("d")).toBe(PLATFORM_CONFIG.find((p) => p.value === "xbox")?.icon)
+      expect(tab).toHaveTextContent("Xbox")
+    })
+
+    it("leaves a tab without a logo, such as a subscription, as text", () => {
+      const sub = { value: "gamepass", label: "Game Pass", activeClass: "x" }
+      renderFilterBar({}, vi.fn(), 42, [...steamAndXbox, sub] as PlatformConfig[])
+
+      expect(screen.getByRole("button", { name: "Game Pass" }).querySelector("svg")).toBeNull()
+    })
+
     it("reports the chosen platform", async () => {
       const user = userEvent.setup()
       const { onChange } = renderFilterBar({}, vi.fn(), 42, steamAndXbox)

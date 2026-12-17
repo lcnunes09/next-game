@@ -4,6 +4,7 @@ import { useState, memo } from "react"
 import Image from "next/image"
 import { Clock, Trophy, Star, Check, Heart, ThumbsUp, ThumbsDown } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { PlatformGlyph } from "@/components/PlatformGlyph"
 import { Progress } from "@/components/ui/progress"
 import { cn, formatPlaytime, formatHltb, getStatusLabel, steamLibraryCoverUrl, displayIgdbRating } from "@/lib/utils"
 import { platformConfig, platformsOf } from "@/lib/platforms"
@@ -261,9 +262,9 @@ function GameCardImpl({
                   variant="none"
                   size="sm"
                   title={`In your ${config.label} library`}
-                  className={cn("backdrop-blur-sm", config.badgeClass)}
+                  className={cn("backdrop-blur-sm", config.badgeClass, "bg-black/60")}
                 >
-                  {config.short}
+                  <PlatformGlyph config={config} />
                 </Badge>
               )
             })}

@@ -16,6 +16,7 @@ import { InsightToggle } from "@/components/cards/InsightToggle"
 import { FeedbackFooter } from "@/components/cards/FeedbackFooter"
 import { useRecommendationActions } from "@/lib/hooks/useRecommendationActions"
 import type { RecommendationFeedback } from "@/types"
+import { PlatformGlyph } from "@/components/PlatformGlyph"
 import { platformConfig } from "@/lib/platforms"
 import { dedupedSubscriptionBadges } from "@/lib/subscriptions"
 import { useViewportTracking, logRecommendationInteracted } from "@/lib/tracking"
@@ -144,7 +145,7 @@ function RecommendationCardImpl({ rec, index = 0, initialFeedback, onFeedbackCha
                       title={`In your ${config.label} library`}
                       className={cn("rounded-md border px-1.5 py-0.5 text-2xs font-medium", config.badgeClass)}
                     >
-                      {config.short}
+                      <PlatformGlyph config={config} />
                     </span>
                   )
                 })}

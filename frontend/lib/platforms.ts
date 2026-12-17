@@ -1,3 +1,4 @@
+import { mdiMicrosoftXbox, mdiNintendoSwitch, mdiSonyPlaystation, mdiSteam } from "@mdi/js"
 import type { UserGame } from "@/types"
 /** The platform id of Steam, the one source with its own sync route. */
 export const STEAM_PLATFORM = "steam"
@@ -8,8 +9,13 @@ export type Platform =
 export interface PlatformConfig {
   value: Platform
   label: string
-  /** Short form for the badge on a cover, where space is tight. */
-  short: string
+  /** 24x24 path of the platform's logo (Material Design Icons). */
+  icon: string
+  /**
+   * Console marker drawn beside a PlayStation logo, so a PS4 copy and a PS5
+   * copy stay distinguishable now that they share one mark.
+   */
+  suffix?: string
   /** Tailwind classes for the active filter tab. */
   activeClass: string
   /** Tailwind classes for the badge on a card. */
@@ -24,21 +30,21 @@ export const PLATFORM_CONFIG: PlatformConfig[] = [
   {
     value: "steam",
     label: "Steam",
-    short: "Steam",
+    icon: mdiSteam,
     activeClass: "bg-sky-500/15 text-sky-300 border border-sky-500/25",
     badgeClass: "bg-sky-500/25 text-sky-100 border-sky-400/30",
   },
   {
     value: "xbox",
     label: "Xbox",
-    short: "Xbox",
+    icon: mdiMicrosoftXbox,
     activeClass: "bg-green-600/15 text-green-400 border border-green-600/25",
     badgeClass: "bg-green-600/30 text-green-100 border-green-500/30",
   },
   {
     value: "playstation",
     label: "PlayStation",
-    short: "PS",
+    icon: mdiSonyPlaystation,
     activeClass: "bg-indigo-500/15 text-indigo-300 border border-indigo-500/25",
     badgeClass: "bg-indigo-500/25 text-indigo-100 border-indigo-400/30",
   },
@@ -50,21 +56,24 @@ export const PLATFORM_CONFIG: PlatformConfig[] = [
   {
     value: "ps5",
     label: "PS5",
-    short: "PS5",
+    icon: mdiSonyPlaystation,
+    suffix: "5",
     activeClass: "bg-indigo-500/15 text-indigo-300 border border-indigo-500/25",
     badgeClass: "bg-indigo-500/25 text-indigo-100 border-indigo-400/30",
   },
   {
     value: "ps4",
     label: "PS4",
-    short: "PS4",
+    icon: mdiSonyPlaystation,
+    suffix: "4",
     activeClass: "bg-blue-600/15 text-blue-300 border border-blue-600/25",
     badgeClass: "bg-blue-600/25 text-blue-100 border-blue-500/30",
   },
   {
     value: "ps3",
     label: "PS3",
-    short: "PS3",
+    icon: mdiSonyPlaystation,
+    suffix: "3",
     activeClass: "bg-slate-500/15 text-slate-300 border border-slate-500/25",
     badgeClass: "bg-slate-500/25 text-slate-100 border-slate-400/30",
   },
@@ -75,35 +84,39 @@ export const PLATFORM_CONFIG: PlatformConfig[] = [
   {
     value: "ps2",
     label: "PS2",
-    short: "PS2",
+    icon: mdiSonyPlaystation,
+    suffix: "2",
     activeClass: "bg-stone-500/15 text-stone-300 border border-stone-500/25",
     badgeClass: "bg-stone-500/25 text-stone-100 border-stone-400/30",
   },
   {
     value: "ps1",
     label: "PS1",
-    short: "PS1",
+    icon: mdiSonyPlaystation,
+    suffix: "1",
     activeClass: "bg-zinc-500/15 text-zinc-300 border border-zinc-500/25",
     badgeClass: "bg-zinc-500/25 text-zinc-100 border-zinc-400/30",
   },
   {
     value: "ps_vita",
     label: "PS Vita",
-    short: "Vita",
+    icon: mdiSonyPlaystation,
+    suffix: "Vita",
     activeClass: "bg-violet-500/15 text-violet-300 border border-violet-500/25",
     badgeClass: "bg-violet-500/25 text-violet-100 border-violet-400/30",
   },
   {
     value: "pspc",
     label: "PS PC",
-    short: "PS PC",
+    icon: mdiSonyPlaystation,
+    suffix: "PC",
     activeClass: "bg-cyan-500/15 text-cyan-300 border border-cyan-500/25",
     badgeClass: "bg-cyan-500/25 text-cyan-100 border-cyan-400/30",
   },
   {
     value: "switch",
     label: "Nintendo Switch",
-    short: "Switch",
+    icon: mdiNintendoSwitch,
     activeClass: "bg-red-500/15 text-red-300 border border-red-500/25",
     badgeClass: "bg-red-500/25 text-red-100 border-red-400/30",
   },

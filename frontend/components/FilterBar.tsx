@@ -1,6 +1,7 @@
 "use client"
 
 import { Search, SlidersHorizontal, X, Star } from "lucide-react"
+import { PlatformGlyph } from "@/components/PlatformGlyph"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl, type SegmentedItem } from "@/components/ui/segmented-control"
 import { cn } from "@/lib/utils"
@@ -28,7 +29,7 @@ interface FilterBarProps {
    * something you have not linked/subscribed to would always return
    * nothing. One tab is not a choice, so the row only appears from two.
    */
-  availablePlatforms?: { value: string; label: string; activeClass: string }[]
+  availablePlatforms?: { value: string; label: string; activeClass: string; icon?: string; suffix?: string }[]
 }
 
 const SORT_OPTIONS: { value: SortBy; label: string }[] = [
@@ -55,7 +56,12 @@ export function FilterBar({ filters, onChange, totalCount, visibleStatuses, avai
   ]
   const platformItems: SegmentedItem[] = [
     { value: "", label: "All", ariaLabel: "All platforms", activeClass: "bg-bg-elevated text-text-primary border-bg-border" },
-    ...availablePlatforms.map((p) => ({ value: p.value, label: p.label, activeClass: p.activeClass })),
+    ...availablePlatforms.map((p) => ({
+      value: p.value,
+      label: p.label,
+      activeClass: p.activeClass,
+      icon: p.icon ? <PlatformGlyph config={{ label: p.label, icon: p.icon, suffix: p.suffix }} decorative /> : undefined,
+    })),
   ]
 
   return (

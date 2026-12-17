@@ -36,6 +36,25 @@ describe("platformConfig", () => {
   })
 })
 
+describe("platform icons", () => {
+  it("gives every platform a logo path", () => {
+    for (const p of PLATFORM_CONFIG) {
+      expect(p.icon, p.value).toMatch(/^M/)
+    }
+  })
+
+  it("suffixes only the specific PlayStation consoles", () => {
+    expect(platformConfig("ps5")?.suffix).toBe("5")
+    expect(platformConfig("ps4")?.suffix).toBe("4")
+    expect(platformConfig("ps_vita")?.suffix).toBe("Vita")
+    expect(platformConfig("pspc")?.suffix).toBe("PC")
+    expect(platformConfig("playstation")?.suffix).toBeUndefined()
+    expect(platformConfig("steam")?.suffix).toBeUndefined()
+    expect(platformConfig("xbox")?.suffix).toBeUndefined()
+    expect(platformConfig("switch")?.suffix).toBeUndefined()
+  })
+})
+
 describe("platformsOf", () => {
   it("reads the list off an entry", () => {
     expect(platformsOf(on("steam", "xbox"))).toEqual(["steam", "xbox"])
