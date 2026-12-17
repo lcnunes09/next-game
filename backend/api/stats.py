@@ -147,12 +147,16 @@ def get_stats(user: User = Depends(current_user), db: Session = Depends(get_db))
         func.avg(
             case((UserGame.achievement_count > 0, UserGame.achievement_score), else_=None)
         ).label("avg_rarity"),
-    ).filter(UserGame.user_id == user.id).first()
+    ).filter(UserGame.user_id == user.id, UserGame.hidden.is_(False)).first()
 
     # ── First played year ─────────────────────────────────────────────────────
     oldest = (
         db.query(func.min(UserGame.last_played))
-        .filter(UserGame.user_id == user.id, UserGame.last_played.isnot(None))
+        .filter(
+            UserGame.user_id == user.id,
+            UserGame.hidden.is_(False),
+            UserGame.last_played.isnot(None),
+        )
         .scalar()
     )
     library_since_year = oldest.year if oldest else None
@@ -161,7 +165,11 @@ def get_stats(user: User = Depends(current_user), db: Session = Depends(get_db))
     top_rows = (
         db.query(UserGame, Game)
         .join(Game, UserGame.game_id == Game.id)
-        .filter(UserGame.user_id == user.id, UserGame.playtime_minutes > 0)
+        .filter(
+            UserGame.user_id == user.id,
+            UserGame.hidden.is_(False),
+            UserGame.playtime_minutes > 0,
+        )
         .order_by(UserGame.playtime_minutes.desc())
         .limit(5)
         .all()
@@ -186,6 +194,7 @@ def get_stats(user: User = Depends(current_user), db: Session = Depends(get_db))
         .join(Game, UserGame.game_id == Game.id)
         .filter(
             UserGame.user_id == user.id,
+            UserGame.hidden.is_(False),
             UserGame.playtime_minutes > 0,
             extract("year", UserGame.last_played) == current_year,
         )
@@ -209,7 +218,11 @@ def get_stats(user: User = Depends(current_user), db: Session = Depends(get_db))
     genre_rows = (
         db.query(Game.genres)
         .join(UserGame, UserGame.game_id == Game.id)
-        .filter(UserGame.user_id == user.id, Game.genres.isnot(None))
+        .filter(
+            UserGame.user_id == user.id,
+            UserGame.hidden.is_(False),
+            Game.genres.isnot(None),
+        )
         .all()
     )
     genre_counter: Counter = Counter()

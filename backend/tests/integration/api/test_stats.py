@@ -81,6 +81,23 @@ async def test_stats_total_playtime_in_hours(client: AsyncClient, db):
     assert stats["total_playtime_hours"] == 2.0
 
 
+async def test_stats_ignore_hidden_games(client: AsyncClient, db):
+    """The library list omits hidden games, so every stat must agree with it."""
+    user = make_user(db)
+    shown = make_game(db, steam_appid=1, name="Shown", genres=["RPG"])
+    hidden = make_game(db, steam_appid=2, name="Hidden", genres=["Puzzle"])
+    make_user_game(db, user, shown, playtime_minutes=60, status="played")
+    make_user_game(db, user, hidden, playtime_minutes=6000, status="played", hidden=True)
+
+    stats = (await client.get("/api/stats")).json()
+
+    assert stats["total_games"] == 1
+    assert stats["played_count"] == 1
+    assert stats["total_playtime_hours"] == 1.0
+    assert [g["name"] for g in stats["top_played"]] == ["Shown"]
+    assert [g["genre"] for g in stats["top_genres"]] == ["RPG"]
+
+
 async def test_stats_returns_top_played_list(client: AsyncClient, db):
     user = make_user(db)
     for i in range(7):

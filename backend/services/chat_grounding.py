@@ -222,13 +222,13 @@ def is_personal_data_question(message: str) -> bool:
 # ── Loaders (the only functions here that touch the database) ──────────────
 
 def load_library_snapshot(user: User, db: Session) -> list[UserGame]:
-    """Every UserGame row for the user, hidden included — the same
-    population GET /stats counts, so "Games owned" here equals the Total
-    Games figure the Library page shows."""
+    """The user's visible UserGame rows — the same population GET /stats
+    counts, so "Games owned" here equals the Total Games figure the
+    Library page shows. Hidden games are excluded from both."""
     return (
         db.query(UserGame)
         .options(joinedload(UserGame.game), joinedload(UserGame.sources))
-        .filter(UserGame.user_id == user.id)
+        .filter(UserGame.user_id == user.id, UserGame.hidden.is_(False))
         .all()
     )
 
