@@ -60,6 +60,14 @@ describe("FilterBar", () => {
     expect(screen.getByText("123 games").parentElement).toHaveClass("flex-col", "sm:flex-row")
   })
 
+  it("makes the search, sort and favourites controls 44px touch targets below md", () => {
+    renderFilterBar()
+    expect(screen.getByRole("button", { name: /Favorites/ })).toHaveClass("max-md:min-h-11")
+    const sort = screen.getByRole("combobox", { name: "Sort games" })
+    expect(sort).toHaveClass("max-md:self-stretch")
+    expect(sort.parentElement).toHaveClass("max-md:min-h-11", "max-md:py-0")
+  })
+
   it("calls onChange with updated search when user types", async () => {
     const onChange = vi.fn()
     render(<FilterBar filters={defaultFilters} onChange={onChange} totalCount={10} />)

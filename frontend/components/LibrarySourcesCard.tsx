@@ -107,7 +107,7 @@ export function LibrarySourcesCard({ status, id, visible, now, onAction }: Libra
           action={
             <Link
               href={ACCOUNTS_HREF}
-              className={cn("rounded-md text-xs text-purple-300 underline underline-offset-2 hover:text-purple-200", FOCUS_RING)}
+              className={cn("inline-flex items-center rounded-md text-xs text-purple-300 underline underline-offset-2 hover:text-purple-200 max-md:min-h-11", FOCUS_RING)}
             >
               Manage accounts
             </Link>
