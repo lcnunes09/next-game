@@ -54,7 +54,7 @@ const LANES_ID = "lanes"
 type Lane = "library" | "discover" | "new-releases" | "upcoming" | "continuing"
 const LANE_ITEMS: (SegmentedItem & { value: Lane })[] = [
   { value: "library", label: "From your library", icon: <BookOpen className="h-4 w-4" /> },
-  { value: "discover", label: "Discover (outside your library)", icon: <Compass className="h-4 w-4" /> },
+  { value: "discover", label: "Discover", icon: <Compass className="h-4 w-4" /> },
   { value: "new-releases", label: "New releases", icon: <Rocket className="h-4 w-4" /> },
   { value: "upcoming", label: "Coming soon", icon: <Calendar className="h-4 w-4" /> },
   { value: "continuing", label: "Continue playing", icon: <Hourglass className="h-4 w-4" /> },
@@ -772,11 +772,11 @@ export default function RecommendationsPage() {
 
         {/* Mood search */}
         <div className="rounded-xl border border-purple-600/25 bg-bg-card p-4">
-          <h2 className="mb-3 flex items-center gap-2 text-sm font-medium text-text-primary">
+          <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
             <MessageSquare className="h-4 w-4 text-purple-400" />
             Mood Search
-            <span className="text-text-muted font-normal">— describe what you want to play</span>
           </h2>
+          <p className="mb-3 mt-1 text-xs text-text-muted">Describe what you want to play</p>
           <div className="flex gap-2">
             <Input
               value={moodQuery}
