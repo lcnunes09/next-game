@@ -248,7 +248,7 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
           </div>
           <button
             onClick={handleSkip}
-            className="text-text-muted hover:text-text-primary transition-colors"
+            className="-m-3 inline-flex items-center justify-center p-3 text-text-muted hover:text-text-primary transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11"
             aria-label="Skip onboarding"
           >
             <X className="h-5 w-5" />

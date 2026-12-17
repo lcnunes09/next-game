@@ -111,6 +111,14 @@ withFileHandlers(
 )
 
 
+describe("OnboardingModal close target", () => {
+  it("is a 44px target on touch", async () => {
+    render(<OnboardingModal isOpen onClose={vi.fn()} onComplete={vi.fn()} userGames={mockUserGames} />)
+    const x = await screen.findByRole("button", { name: "Skip onboarding" })
+    expect(x.className).toContain("pointer-coarse:min-h-11")
+  })
+})
+
 describe("OnboardingModal", () => {
 
   it("renders modal when open", async () => {

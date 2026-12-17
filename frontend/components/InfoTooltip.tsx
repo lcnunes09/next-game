@@ -29,7 +29,7 @@ export function InfoTooltip({
             type="button"
             aria-label={ariaLabel}
             onClick={() => setOpen((v) => !v)}
-            className="inline-flex shrink-0 text-text-muted transition-colors hover:text-purple-400"
+            className="relative -m-1.5 inline-flex shrink-0 p-1.5 text-text-muted transition-colors hover:text-purple-400 pointer-coarse:before:absolute pointer-coarse:before:-inset-2.5 pointer-coarse:before:content-['']"
           >
             <Info className="h-3 w-3" />
           </button>

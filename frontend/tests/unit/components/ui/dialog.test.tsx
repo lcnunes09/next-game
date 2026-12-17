@@ -22,6 +22,20 @@ describe("Dialog", () => {
     expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument()
   })
 
+  it("makes the close button a 44px target on touch", () => {
+    render(
+      <Dialog open>
+        <DialogContent>
+          <DialogTitle>Title</DialogTitle>
+          <DialogDescription>Description</DialogDescription>
+        </DialogContent>
+      </Dialog>
+    )
+    const close = screen.getByRole("button", { name: "Close" })
+    expect(close.className).toContain("pointer-coarse:min-h-11")
+    expect(close.className).toContain("pointer-coarse:min-w-11")
+  })
+
   it("hides the built-in close button when hideClose is set, for a consumer with its own labelled action", () => {
     render(
       <Dialog open>
