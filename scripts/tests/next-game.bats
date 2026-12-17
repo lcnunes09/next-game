@@ -32,6 +32,13 @@ case "$*" in
     [[ ! -f "$NG_TEST_DIR/list-fails" ]] ;;
   "compose exec -T postgres pg_restore "*) cat > /dev/null ;;
   "volume inspect "*) [[ ! -f "$NG_TEST_DIR/no-volume" ]] ;;
+  # A build stamps the images with what the script exported; ps reads it back.
+  "compose up -d --build "*)
+    printf '%s|%s|%s|%s|%s\n' "$NG_GIT_SHA" "$NG_GIT_BRANCH" "$NG_GIT_TREE" \
+      "$NG_GIT_DIRTY" "$NG_BUILD_TIME" > "$NG_TEST_DIR/stamp" ;;
+  "compose ps --format {{.Label "*)
+    [[ -f "$NG_TEST_DIR/app-stopped" ]] && exit 0
+    [[ -f "$NG_TEST_DIR/stamp" ]] && cat "$NG_TEST_DIR/stamp" || echo "||||" ;;
 esac
 FAKE
   cat > "$NG_TEST_DIR/bin/sleep" <<'FAKE'
@@ -58,6 +65,17 @@ count_calls() { grep -cx "$1" "$NG_TEST_CALLS" || true; }
 call_line() { grep -nF -m 1 -- "$1" "$NG_TEST_CALLS" | cut -d: -f1; }
 backups() { find "$NG_BACKUP_DIR" -type f 2>/dev/null | sort; }
 answer() { printf '%s\n' "$1" > "$NG_TTY"; }
+stamp() { cat "$NG_TEST_DIR/stamp"; }
+# A repo with one commit on the given branch; commits need an identity
+# because the global git config is isolated.
+make_repo() {
+  git init -q -b "$1" "$NG_REPO"
+  git -C "$NG_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "chore: start"
+}
+commit_in_repo() {
+  git -C "$NG_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "chore: $1"
+}
+head_sha() { git -C "$NG_REPO" rev-parse --short HEAD; }
 
 @test "up starts the stack and reports ready once the backend is healthy" {
   run "$SCRIPTS/next-game" up
@@ -326,4 +344,127 @@ answer() { printf '%s\n' "$1" > "$NG_TTY"; }
   load="$(call_line 'compose exec -T postgres pg_restore -U nextgame -d nextgame --no-owner --single-transaction')"
   start="$(call_line 'compose up -d frontend backend celery celery-sync celery-beat')"
   [ "$dump" -lt "$drop" ] && [ "$drop" -lt "$load" ] && [ "$load" -lt "$start" ]
+}
+
+# --- Rebuild and build stamps ------------------------------------------------
+
+@test "rebuild backs up, then rebuilds what is checked out on any branch" {
+  make_repo feature
+  run "$SCRIPTS/next-game" rebuild
+  [ "$status" -eq 0 ]
+  [[ "$(backups)" == *pre-rebuild.dump ]]
+  [ "$(call_line 'compose exec -T postgres pg_dump')" -lt "$(call_line 'compose up -d --build frontend backend celery celery-sync celery-beat')" ]
+  [[ "$output" == *"Rebuilding feature at $(head_sha)"* ]]
+  [[ "$output" == *"Ready:"* ]]
+}
+
+@test "rebuild never pulls, even on a clean main that is behind" {
+  git init -q -b main "$NG_TEST_DIR/origin"
+  git -C "$NG_TEST_DIR/origin" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "chore: start"
+  rmdir "$NG_REPO" && git clone -q "$NG_TEST_DIR/origin" "$NG_REPO"
+  before="$(head_sha)"
+  git -C "$NG_TEST_DIR/origin" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "chore: newer"
+  run "$SCRIPTS/next-game" rebuild
+  [ "$status" -eq 0 ]
+  [ "$(head_sha)" = "$before" ]
+  [[ "$output" != *"Pulling"* ]]
+}
+
+@test "rebuild stops before building when the backup fails" {
+  make_repo feature
+  touch "$NG_TEST_DIR/dump-fails"
+  run "$SCRIPTS/next-game" rebuild
+  [ "$status" -eq 1 ]
+  [ "$(grep -c 'compose up -d --build' "$NG_TEST_CALLS")" -eq 0 ]
+}
+
+@test "rebuild stamps the images with the commit, branch and uncommitted changes" {
+  make_repo feature
+  echo "draft" > "$NG_REPO/notes.txt"
+  run "$SCRIPTS/next-game" rebuild
+  [ "$status" -eq 0 ]
+  IFS='|' read -r sha branch tree dirty built < <(stamp)
+  [ "$sha" = "$(git -C "$NG_REPO" rev-parse HEAD)" ]
+  [ "$branch" = "feature" ]
+  [ -n "$tree" ]
+  [ "$dirty" = "true" ]
+  [[ "$built" == 20*T*Z ]]
+  [[ "$output" == *"with uncommitted changes"* ]]
+}
+
+@test "update on a clean main stamps the commit it pulled" {
+  git init -q -b main "$NG_TEST_DIR/origin"
+  git -C "$NG_TEST_DIR/origin" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "chore: start"
+  rmdir "$NG_REPO" && git clone -q "$NG_TEST_DIR/origin" "$NG_REPO"
+  git -C "$NG_TEST_DIR/origin" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "chore: newer"
+  run "$SCRIPTS/next-game" update
+  [ "$status" -eq 0 ]
+  IFS='|' read -r sha _ < <(stamp)
+  [ "$sha" = "$(git -C "$NG_TEST_DIR/origin" rev-parse HEAD)" ]
+}
+
+@test "status shows the running build and the checked-out code when they match" {
+  make_repo feature
+  run "$SCRIPTS/next-game" rebuild
+  run "$SCRIPTS/next-game" status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Running:     $(head_sha) on feature"* ]]
+  [[ "$output" == *"Checked out: $(head_sha) on feature"* ]]
+  [[ "$output" == *"matches the checked-out code"* ]]
+  [[ "$output" != *"WARNING"* ]]
+}
+
+@test "status warns when a newer commit is checked out than the one running" {
+  make_repo feature
+  run "$SCRIPTS/next-game" rebuild
+  old="$(head_sha)"
+  commit_in_repo "newer"
+  run "$SCRIPTS/next-game" status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Running:     $old on feature"* ]]
+  [[ "$output" == *"WARNING"*"next-game rebuild"* ]]
+}
+
+@test "status warns when files changed after the build" {
+  make_repo feature
+  run "$SCRIPTS/next-game" rebuild
+  echo "edit" > "$NG_REPO/notes.txt"
+  run "$SCRIPTS/next-game" status
+  [[ "$output" == *"Checked out: $(head_sha) on feature (with uncommitted changes)"* ]]
+  [[ "$output" == *"WARNING"* ]]
+}
+
+@test "status says the build is unknown for images built before stamping" {
+  make_repo feature
+  run "$SCRIPTS/next-game" status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Running:     unknown"* ]]
+  [[ "$output" == *"cannot tell which code"*"next-game rebuild"* ]]
+}
+
+@test "up warns when the running build is not the checked-out code" {
+  make_repo feature
+  run "$SCRIPTS/next-game" rebuild
+  commit_in_repo "newer"
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Ready:"* ]]
+  [[ "$output" == *"WARNING"*"next-game rebuild"* ]]
+}
+
+@test "up stays quiet about the build when it matches" {
+  make_repo feature
+  run "$SCRIPTS/next-game" rebuild
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"WARNING"* ]]
+}
+
+@test "status says nothing is running when the app is stopped" {
+  make_repo feature
+  touch "$NG_TEST_DIR/app-stopped"
+  run "$SCRIPTS/next-game" status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Running:     nothing (the app is stopped)"* ]]
+  [[ "$output" != *"WARNING"* ]]
 }

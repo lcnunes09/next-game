@@ -34,10 +34,14 @@ Usage: next-game <command> [options]
   up [--no-llm]     Start the app and wait until the backend is healthy.
                     --no-llm leaves the Ollama container stopped.
   down              Stop and remove the containers. Data volumes are kept.
-  update            Back up the database, pull the latest main (when it is
-                    safe), rebuild and wait.
+  rebuild           Back up the database, rebuild exactly what is checked out
+                    (any branch, uncommitted changes included, never pulls)
+                    and wait. Use it to make localhost match your code.
+  update            Same as rebuild, but first pulls the latest main when you
+                    are on a clean main.
   restart [service] Restart one service (default: backend) and wait if it is the backend.
-  status            Show every container and the backend's health.
+  status            Show every container, the backend's health, and which
+                    commit the running app was built from.
   logs [service...] Follow the logs (default: backend). Ctrl+C stops following.
   llm up|down|status
                     Start, stop or check the Ollama container on its own.
@@ -146,7 +150,8 @@ pg() { compose exec -T postgres "$@"; }
 backup_db() {
   local label="${1:-}"
   ensure_postgres
-  mkdir -p -m 700 "$BACKUP_DIR"
+  mkdir -p "$BACKUP_DIR"
+  chmod 700 "$BACKUP_DIR"
   local file
   file="$BACKUP_DIR/nextgame-$(date +%Y%m%d-%H%M%S)${label:+-$label}.dump"
   # The dump holds the whole library; only the owner may read it.
@@ -186,6 +191,118 @@ start_app() {
   wait_backend
 }
 
+# --- Build stamps -------------------------------------------------------------
+
+# docker-compose.yml writes these into each image's labels at build time, so
+# `status` can report what is running rather than what is checked out.
+STAMP_LABELS=(
+  org.opencontainers.image.revision
+  com.nextgame.branch
+  com.nextgame.tree
+  com.nextgame.dirty
+  org.opencontainers.image.created
+)
+
+current_branch() { git symbolic-ref --short -q HEAD || echo "detached HEAD"; }
+
+# Empty in a repository with no commits yet.
+head_sha() { git rev-parse -q --verify HEAD 2>/dev/null || true; }
+
+# Hash of every file git would commit right now (untracked included, ignored
+# excluded). Equal hashes mean identical code, even with uncommitted edits.
+# Uses a throwaway index so the real staging area is untouched.
+working_tree_hash() {
+  local index
+  index="$(mktemp)"
+  cp "$(git rev-parse --git-path index)" "$index" 2>/dev/null || true
+  GIT_INDEX_FILE="$index" git add -A >/dev/null 2>&1 \
+    && GIT_INDEX_FILE="$index" git write-tree
+  rm -f "$index"
+}
+
+tree_is_dirty() { [[ -n "$(git status --porcelain)" ]]; }
+
+export_stamp() {
+  NG_GIT_SHA="$(head_sha)"
+  NG_GIT_BRANCH="$(current_branch)"
+  NG_GIT_TREE="$(working_tree_hash)"
+  NG_GIT_DIRTY=false
+  if tree_is_dirty; then NG_GIT_DIRTY=true; fi
+  NG_BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  export NG_GIT_SHA NG_GIT_BRANCH NG_GIT_TREE NG_GIT_DIRTY NG_BUILD_TIME
+}
+
+# sha|branch|tree|dirty|built for a running service; empty when not running.
+running_stamp() {
+  local format="" label
+  for label in "${STAMP_LABELS[@]}"; do
+    format+="${format:+|}{{.Label \"$label\"}}"
+  done
+  compose ps --format "$format" "$1" 2>/dev/null | head -n 1
+}
+
+describe_stamp() {
+  local sha branch tree dirty built
+  IFS='|' read -r sha branch tree dirty built <<< "$1"
+  if [[ -z "$sha" ]]; then
+    printf 'unknown (built before build stamps existed)'
+    return
+  fi
+  printf '%s on %s' "${sha:0:7}" "$branch"
+  [[ "$dirty" == "true" ]] && printf ' (with uncommitted changes)'
+  [[ -n "$built" ]] && printf ', built %s' "$built"
+  return 0
+}
+
+# Prints the running and checked-out builds. Returns 1 when they differ.
+report_build() {
+  local quiet="${1:-}" backend frontend current_sha current_tree stale=0 unknown=0 stamp sha tree
+  backend="$(running_stamp backend)"
+  frontend="$(running_stamp frontend)"
+  current_sha="$(head_sha)"
+  current_tree="$(working_tree_hash)"
+  for stamp in "$backend" "$frontend"; do
+    [[ -z "$stamp" ]] && continue
+    IFS='|' read -r sha _ tree _ <<< "$stamp"
+    if [[ -z "$sha" ]]; then unknown=1
+    elif [[ "$sha" != "$current_sha" || "$tree" != "$current_tree" ]]; then stale=1
+    fi
+  done
+  [[ -n "$quiet" ]] && (( stale + unknown == 0 )) && return 0
+  if [[ -z "$backend$frontend" ]]; then
+    say "Running:     nothing (the app is stopped)"
+  elif [[ "$backend" == "$frontend" || -z "$frontend" || -z "$backend" ]]; then
+    say "Running:     $(describe_stamp "${backend:-$frontend}")"
+  else
+    say "Running:     backend $(describe_stamp "$backend")"
+    say "             frontend $(describe_stamp "$frontend")"
+  fi
+  local checked_out
+  checked_out="${current_sha:0:7} on $(current_branch)"
+  if tree_is_dirty; then checked_out+=" (with uncommitted changes)"; fi
+  say "Checked out: $checked_out"
+  if (( stale )); then
+    printf '\n!!! WARNING: the running app is NOT the code that is checked out.\n'
+    printf '!!! Run: next-game rebuild\n\n'
+    return 1
+  fi
+  if (( unknown )); then
+    printf '\n!!! WARNING: cannot tell which code the running app was built from.\n'
+    printf '!!! Run: next-game rebuild\n\n'
+    return 1
+  fi
+  say "The running app matches the checked-out code."
+}
+
+rebuild_app() {
+  export_stamp
+  local what="$NG_GIT_BRANCH at ${NG_GIT_SHA:0:7}"
+  [[ "$NG_GIT_DIRTY" == "true" ]] && what+=" with uncommitted changes"
+  say "Rebuilding $what: ${APP_SERVICES[*]}"
+  compose up -d --build "${APP_SERVICES[@]}"
+  wait_backend
+}
+
 # --- Commands -----------------------------------------------------------------
 
 cmd_up() {
@@ -200,6 +317,7 @@ cmd_up() {
   say "Starting NextGame"
   compose up -d "${services[@]}"
   wait_backend
+  report_build quiet || true
 }
 
 cmd_down() {
@@ -209,21 +327,25 @@ cmd_down() {
   compose down
 }
 
-cmd_update() {
+cmd_rebuild() {
   ensure_docker
   # New migrations run when the backend starts.
+  backup_db pre-rebuild
+  rebuild_app
+}
+
+cmd_update() {
+  ensure_docker
   backup_db pre-update
   local branch
-  branch="$(git symbolic-ref --short -q HEAD || echo "a detached HEAD")"
-  if [[ "$branch" == "main" && -z "$(git status --porcelain)" ]]; then
+  branch="$(current_branch)"
+  if [[ "$branch" == "main" ]] && ! tree_is_dirty; then
     say "Pulling the latest main"
     git pull --ff-only origin main
   else
     say "Skipping git pull (on '$branch' or the tree has changes); rebuilding what is checked out"
   fi
-  say "Rebuilding: ${APP_SERVICES[*]}"
-  compose up -d --build "${APP_SERVICES[@]}"
-  wait_backend
+  rebuild_app
 }
 
 cmd_restart() {
@@ -240,6 +362,7 @@ cmd_status() {
   local health
   health="$(backend_health)"
   say "Backend: ${health:-not running}"
+  report_build || true
 }
 
 cmd_logs() {
@@ -315,6 +438,7 @@ main() {
   case "$command" in
     up) cmd_up "$@" ;;
     down) cmd_down "$@" ;;
+    rebuild) cmd_rebuild ;;
     update) cmd_update ;;
     restart) cmd_restart "$@" ;;
     status) cmd_status ;;
