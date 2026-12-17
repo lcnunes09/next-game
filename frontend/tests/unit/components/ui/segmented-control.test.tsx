@@ -11,6 +11,13 @@ const items = [
 ]
 
 describe("SegmentedControl", () => {
+  it.each(["md", "sm"] as const)("every %s segment is a 44px touch target below md", (size) => {
+    render(<SegmentedControl items={items} value="all" label="Lanes" size={size} />)
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(tab).toHaveClass("max-md:min-h-11")
+    }
+  })
+
   describe("tabs", () => {
     it("renders a tablist with one selected, focusable tab", () => {
       render(<SegmentedControl items={items} value="backlog" label="Lanes" id="lanes" />)

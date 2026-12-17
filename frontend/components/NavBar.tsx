@@ -51,7 +51,7 @@ export function NavBar() {
   return (
     <header className="sticky top-0 z-40 border-b border-bg-border bg-bg-base/80 backdrop-blur-xl">
       <div data-testid="navbar-inner" className="mx-auto flex h-navbar w-full max-w-page items-center justify-between px-4 md:px-6">
-        <Link href="/library" className="flex items-center gap-2.5 group shrink-0">
+        <Link href="/library" className="flex items-center gap-2.5 group shrink-0 max-md:min-h-11">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-purple-600/20 border border-purple-600/30 group-hover:border-purple-500 transition-colors">
             <Gamepad2 className="h-4 w-4 text-purple-400" />
           </div>
@@ -73,7 +73,7 @@ export function NavBar() {
           <button
             onClick={() => setOpen((v) => !v)}
             className={cn(
-              "flex items-center gap-2 rounded-lg px-2.5 py-1.5 transition-all duration-200",
+              "flex items-center gap-2 rounded-lg px-2.5 py-1.5 max-md:min-h-11 transition-all duration-200",
               "border border-transparent hover:border-bg-border hover:bg-bg-elevated",
               open && "border-bg-border bg-bg-elevated"
             )}
@@ -138,7 +138,7 @@ export function NavBar() {
               <Link
                 href="/settings"
                 tabIndex={open ? 0 : -1}
-                className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-text-secondary hover:text-text-primary hover:bg-bg-elevated transition-colors"
+                className="flex items-center gap-2.5 rounded-lg px-3 py-2 max-md:min-h-11 text-sm text-text-secondary hover:text-text-primary hover:bg-bg-elevated transition-colors"
               >
                 <Settings className="h-4 w-4" />
                 Settings
@@ -150,7 +150,7 @@ export function NavBar() {
                 type="button"
                 tabIndex={open ? 0 : -1}
                 onClick={handleSignOut}
-                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-text-muted hover:text-danger-400 hover:bg-danger-600/10 transition-colors"
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 max-md:min-h-11 text-sm text-text-muted hover:text-danger-400 hover:bg-danger-600/10 transition-colors"
               >
                 <LogOut className="h-4 w-4" />
                 Sign out

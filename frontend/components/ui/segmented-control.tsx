@@ -119,7 +119,7 @@ export function SegmentedControl({
 
   const itemClass = (item: SegmentedItem, active: boolean) =>
     cn(
-      "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border font-medium transition-colors",
+      "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border font-medium transition-colors max-md:min-h-11",
       FOCUS_RING,
       SIZE_CLASS[size],
       active ? (item.activeClass ?? ACCENT_ACTIVE) : SEGMENT_INACTIVE,
