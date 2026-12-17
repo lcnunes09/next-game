@@ -1,8 +1,8 @@
 "use client"
 
 import { useState } from "react"
-import { Lightbulb } from "lucide-react"
 import { PageHeader } from "@/components/layout/PageHeader"
+import { navIcon } from "@/lib/nav"
 import {
   SegmentedControl,
   segmentedPanelId,
@@ -32,7 +32,7 @@ export default function InsightsPage() {
     <>
       <PageHeader
         title="Insights"
-        icon={Lightbulb}
+        icon={navIcon("/insights")}
         subtitle="Understand how your recommendations work and what the system has learned about your taste"
       />
 

@@ -2,8 +2,8 @@ import type { LucideIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 /**
- * Every page's title row. One h1 (Orbitron, 2xl, gradient), an optional
- * icon, one muted subtitle line, and a right-aligned actions slot that
+ * Every page's title row. One h1 (Orbitron, 2xl, gradient) wearing its
+ * nav icon, one muted subtitle line, and a right-aligned actions slot that
  * stacks under the title on narrow screens.
  */
 export function PageHeader({
@@ -14,7 +14,7 @@ export function PageHeader({
   className,
 }: {
   title: string
-  icon?: LucideIcon | React.ElementType
+  icon: LucideIcon | React.ElementType
   subtitle?: React.ReactNode
   actions?: React.ReactNode
   className?: string
@@ -28,7 +28,7 @@ export function PageHeader({
     >
       <div className="min-w-0">
         <h1 className="flex items-center gap-2 font-orbitron text-2xl font-bold text-text-primary">
-          {Icon && <Icon className="h-6 w-6 shrink-0 text-purple-400" aria-hidden="true" />}
+          <Icon className="h-6 w-6 shrink-0 text-purple-400" aria-hidden="true" />
           <span className="gaming-gradient">{title}</span>
         </h1>
         {subtitle && <p className="mt-0.5 text-sm text-text-muted">{subtitle}</p>}

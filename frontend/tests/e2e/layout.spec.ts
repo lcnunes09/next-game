@@ -128,6 +128,34 @@ test.describe("Layout contract", () => {
     })
   }
 
+  test("every page title has the same anatomy and sits in the same place", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    await setup(page)
+    const seen: Record<string, { x: number; y: number; size: string; icon: number; subtitle: number; edge: number }> = {}
+    for (const route of AUTHENTICATED_ROUTES) {
+      await page.goto(route)
+      const h1 = page.getByRole("heading", { level: 1 })
+      await h1.waitFor({ timeout: 15_000 })
+      const [box, size] = await Promise.all([
+        h1.boundingBox(),
+        h1.evaluate((el) => getComputedStyle(el).fontSize),
+      ])
+      const main = await page.getByTestId("page-container").first().boundingBox()
+      seen[route] = {
+        x: Math.round(box!.x),
+        y: Math.round(box!.y),
+        size,
+        icon: await h1.locator("svg").count(),
+        subtitle: await h1.locator("xpath=following-sibling::p").count(),
+        edge: Math.round(main!.x),
+      }
+    }
+    const first = Object.values(seen)[0]
+    for (const [route, got] of Object.entries(seen)) {
+      expect(got, `${route} title differs from ${AUTHENTICATED_ROUTES[0]}'s`).toEqual({ ...first, icon: 1, subtitle: 1 })
+    }
+  })
+
   for (const route of AUTHENTICATED_ROUTES) {
     test(`${route} shows the fixed bottom nav at phone width, not the desktop links`, async ({ page }) => {
       await page.setViewportSize(PHONE)

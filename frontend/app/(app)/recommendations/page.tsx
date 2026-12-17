@@ -10,6 +10,7 @@ import { DiscoverCard } from "@/components/DiscoverCard"
 import { ContinuePlayingCard } from "@/components/ContinuePlayingCard"
 import type { OnboardingData } from "@/components/OnboardingModal"
 import { PageHeader } from "@/components/layout/PageHeader"
+import { navIcon } from "@/lib/nav"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -663,6 +664,7 @@ export default function RecommendationsPage() {
 
       <PageHeader
         title="For You"
+        icon={navIcon("/recommendations")}
         subtitle="Backlog picks tailored to your taste — based on what you've played and loved"
         actions={
           <Button

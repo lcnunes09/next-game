@@ -9,6 +9,7 @@ import { FilterBar, type FilterState } from "@/components/FilterBar"
 import { GameCard } from "@/components/GameCard"
 import { EmptyState } from "@/components/ui/empty-state"
 import { PageHeader } from "@/components/layout/PageHeader"
+import { navIcon } from "@/lib/nav"
 import { StatsOverview } from "@/components/StatsOverview"
 import { LibrarySourcesCard } from "@/components/LibrarySourcesCard"
 import { Button } from "@/components/ui/button"
@@ -476,6 +477,7 @@ export default function LibraryPage() {
     <>
       <PageHeader
         title="My Library"
+        icon={navIcon("/library")}
         subtitle={stats && `${stats.total_games} games · ${stats.total_playtime_hours.toLocaleString()} hours played`}
         actions={
           <div className="flex flex-col items-end gap-1.5">

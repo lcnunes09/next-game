@@ -2,7 +2,7 @@
 
 import { Suspense, useState } from "react"
 import { useSearchParams } from "next/navigation"
-import { AlertTriangle } from "lucide-react"
+import { AlertTriangle, Settings } from "lucide-react"
 import { useSession } from "@/components/SessionProvider"
 import { PageHeader } from "@/components/layout/PageHeader"
 import {
@@ -56,7 +56,11 @@ function SettingsContent() {
 
   return (
     <>
-      <PageHeader title="Settings" />
+      <PageHeader
+        title="Settings"
+        icon={Settings}
+        subtitle="Accounts, platforms, taste profile and data"
+      />
 
       <SegmentedControl
         id={TABS_ID}

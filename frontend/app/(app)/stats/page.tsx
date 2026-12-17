@@ -12,6 +12,7 @@ import { ProgressRow } from "@/components/ui/progress-row"
 import { StatCard } from "@/components/StatCard"
 import { SectionHeader } from "@/components/ui/section-header"
 import { PageHeader } from "@/components/layout/PageHeader"
+import { navIcon } from "@/lib/nav"
 import { cn, formatPlaytime, steamLibraryCoverUrl } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
 import type { LibraryStats, PlayedGameEntry } from "@/types"
@@ -80,7 +81,11 @@ export default function StatsPage() {
 
   return (
     <>
-      <PageHeader title="My Stats" />
+      <PageHeader
+        title="My Stats"
+        icon={navIcon("/stats")}
+        subtitle="Your library by the numbers — playtime, status and achievements"
+      />
 
       {loading ? <LoadingSkeleton /> : !stats ? (
         <div className="text-center py-20 text-text-muted">
