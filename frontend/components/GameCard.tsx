@@ -163,7 +163,7 @@ function GameCardImpl({
         {in_library && (
           <div
             title="Already in your library"
-            className="absolute top-2 left-2 flex items-center gap-1 rounded-full bg-green-500/90 px-2 py-0.5 text-xs font-medium text-white backdrop-blur-sm"
+            className="absolute top-2 left-2 flex items-center gap-1 rounded-full bg-green-700 px-2 py-0.5 text-xs font-medium text-white backdrop-blur-sm"
           >
             <Check className="h-3 w-3" aria-hidden="true" />
             In library

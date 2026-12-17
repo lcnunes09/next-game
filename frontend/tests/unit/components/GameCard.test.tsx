@@ -635,6 +635,15 @@ describe("GameCard - Catalog HLTB Enrichment Scenarios", () => {
       expect(screen.getByText("In library")).toBeInTheDocument()
     })
 
+    it("draws the marker dark enough for its white text", () => {
+      // White on the old green-500/90 measured 2.7:1; 4.5:1 needs a darker fill.
+      const game = makeUserGame({ status: "catalog", in_library: true })
+
+      render(<GameCard userGame={game} hideBadge onClick={() => {}} />)
+
+      expect(screen.getByText("In library")).toHaveClass("bg-green-700", "text-white")
+    })
+
     it("leaves an unowned catalog row unmarked", () => {
       const game = makeUserGame({ status: "catalog", in_library: false })
 
