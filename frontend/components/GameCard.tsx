@@ -11,6 +11,14 @@ import { isPlatformExclusive } from "@/lib/igdbPlatforms"
 import type { UserGame } from "@/types"
 import { toast } from "sonner"
 
+// Idle cover actions stay out of the way on hover-capable pointers, but a
+// touch screen has no hover and a keyboard user can focus an invisible
+// button, so both reveal them; coarse pointers also get a 44px hit area.
+const COVER_ACTION =
+  "flex items-center justify-center rounded-full p-1.5 backdrop-blur-sm transition-all duration-200 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+const COVER_ACTION_IDLE =
+  "bg-black/50 border border-white/10 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+
 interface GameCardProps {
   userGame: UserGame
   /** Receives the card's own game back — lets the parent pass one stable
@@ -181,11 +189,12 @@ function GameCardImpl({
                 <button
                   onClick={(e) => handleFeedback(e, "like")}
                   title={feedback_type === "like" ? "Remove like" : "Like — recommend more like this"}
+                  aria-label={feedback_type === "like" ? "Remove like" : "Like — recommend more like this"}
                   className={cn(
-                    "flex items-center justify-center rounded-full p-1.5 backdrop-blur-sm transition-all duration-200",
+                    COVER_ACTION,
                     feedback_type === "like"
                       ? "bg-green-500/20 border border-green-500/40 opacity-100"
-                      : "bg-black/50 border border-white/10 opacity-0 group-hover:opacity-100"
+                      : COVER_ACTION_IDLE
                   )}
                 >
                   <ThumbsUp className={cn("h-3.5 w-3.5", feedback_type === "like" ? "fill-green-400 text-green-400" : "text-white/70")} />
@@ -193,11 +202,12 @@ function GameCardImpl({
                 <button
                   onClick={(e) => handleFeedback(e, "dislike")}
                   title={feedback_type === "dislike" ? "Remove dislike" : "Dislike — recommend less like this"}
+                  aria-label={feedback_type === "dislike" ? "Remove dislike" : "Dislike — recommend less like this"}
                   className={cn(
-                    "flex items-center justify-center rounded-full p-1.5 backdrop-blur-sm transition-all duration-200",
+                    COVER_ACTION,
                     feedback_type === "dislike"
                       ? "bg-danger-500/20 border border-danger-500/40 opacity-100"
-                      : "bg-black/50 border border-white/10 opacity-0 group-hover:opacity-100"
+                      : COVER_ACTION_IDLE
                   )}
                 >
                   <ThumbsDown className={cn("h-3.5 w-3.5", feedback_type === "dislike" ? "fill-danger-400 text-danger-400" : "text-white/70")} />
@@ -208,11 +218,12 @@ function GameCardImpl({
               <button
                 onClick={handleFavorite}
                 title={is_favorite ? "Remove from favorites" : "Add to favorites"}
+                aria-label={is_favorite ? "Remove from favorites" : "Add to favorites"}
                 className={cn(
-                  "flex items-center justify-center rounded-full p-1.5 backdrop-blur-sm transition-all duration-200",
+                  COVER_ACTION,
                   is_favorite
                     ? "bg-warning-500/20 border border-warning-500/40 opacity-100"
-                    : "bg-black/50 border border-white/10 opacity-0 group-hover:opacity-100"
+                    : COVER_ACTION_IDLE
                 )}
               >
                 <Star className={cn("h-3.5 w-3.5", is_favorite ? "fill-warning-400 text-warning-400" : "text-white/70")} />
@@ -222,11 +233,12 @@ function GameCardImpl({
               <button
                 onClick={handleWishlist}
                 title={is_wishlisted ? "Remove from wishlist" : "Add to wishlist"}
+                aria-label={is_wishlisted ? "Remove from wishlist" : "Add to wishlist"}
                 className={cn(
-                  "flex items-center justify-center rounded-full p-1.5 backdrop-blur-sm transition-all duration-200",
+                  COVER_ACTION,
                   is_wishlisted
                     ? "bg-wishlist-500/20 border border-wishlist-500/40 opacity-100"
-                    : "bg-black/50 border border-white/10 opacity-0 group-hover:opacity-100"
+                    : COVER_ACTION_IDLE
                 )}
               >
                 <Heart className={cn("h-3.5 w-3.5", is_wishlisted ? "fill-wishlist-400 text-wishlist-400" : "text-white/70")} />

@@ -384,6 +384,50 @@ describe("GameCard", () => {
     })
   })
 
+  describe("cover action buttons on touch and keyboard", () => {
+    function renderAll() {
+      render(
+        <GameCard
+          userGame={makeUserGame()}
+          onFavoriteToggle={vi.fn()}
+          onWishlistToggle={vi.fn()}
+          onFeedbackChange={vi.fn()}
+        />
+      )
+      return [
+        screen.getByTitle(/Add to favorites/i),
+        screen.getByTitle(/Add to wishlist/i),
+        screen.getByTitle(/^Like/i),
+        screen.getByTitle(/^Dislike/i),
+      ]
+    }
+
+    it("reveals each idle button on keyboard focus, not only on hover", () => {
+      for (const button of renderAll()) {
+        expect(button.className).toContain("focus-visible:opacity-100")
+      }
+    })
+
+    it("keeps each idle button visible when the pointer cannot hover", () => {
+      for (const button of renderAll()) {
+        expect(button.className).toContain("pointer-coarse:opacity-100")
+      }
+    })
+
+    it("gives each button a 44px hit area on touch", () => {
+      for (const button of renderAll()) {
+        expect(button.className).toContain("pointer-coarse:min-h-11")
+        expect(button.className).toContain("pointer-coarse:min-w-11")
+      }
+    })
+
+    it("gives each button an accessible name", () => {
+      for (const button of renderAll()) {
+        expect(button).toHaveAttribute("aria-label", button.getAttribute("title"))
+      }
+    })
+  })
+
   describe("like/dislike feedback — catalog page only", () => {
     it("is not shown when onFeedbackChange is not provided", () => {
       render(<GameCard userGame={makeUserGame()} />)
