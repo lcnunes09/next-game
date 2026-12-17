@@ -4,6 +4,14 @@
 x-backend-build: &backend-build
   context: ./backend
   dockerfile: Dockerfile
+  labels: &build-stamp
+    # Set by `next-game rebuild`/`update`; empty for a plain `docker compose
+    # build`. `next-game status` reads them back from the running containers.
+    org.opencontainers.image.revision: ${NG_GIT_SHA:-}
+    org.opencontainers.image.created: ${NG_BUILD_TIME:-}
+    com.nextgame.branch: ${NG_GIT_BRANCH:-}
+    com.nextgame.tree: ${NG_GIT_TREE:-}
+    com.nextgame.dirty: ${NG_GIT_DIRTY:-}
 
 x-backend-env: &backend-env
   DATABASE_URL: postgresql://nextgame:nextgame@postgres:5432/nextgame
@@ -226,6 +234,7 @@ services:
       # frontend/Dockerfile expects the repo root as context (single package-lock.json + patches/)
       context: .
       dockerfile: frontend/Dockerfile
+      labels: *build-stamp
     restart: unless-stopped
     ports:
       - "3000:3000"
