@@ -115,12 +115,4 @@ celery_app.conf.beat_schedule = {
         "task": "tasks.sync_tasks.refresh_stale_igdb_metadata_task",
         "schedule": crontab(hour=3, minute=30, day_of_week=3),
     },
-    # Every 10 minutes — well under OLLAMA_KEEP_ALIVE's 30m (docker-
-    # compose.yml), so the model never idles out between real requests, and
-    # a container restart is caught within one interval instead of a user's
-    # next chat/mood-search request paying the ~60s cold-load cost.
-    "warm-ollama-frequently": {
-        "task": "tasks.sync_tasks.warm_ollama_task",
-        "schedule": crontab(minute="*/10"),
-    },
 }

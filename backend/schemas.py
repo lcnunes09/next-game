@@ -354,6 +354,18 @@ class ExplainRequest(BaseModel):
     steam_appid: int
 
 
+class LlmWarmRead(BaseModel):
+    """POST /api/llm/warm — the load was scheduled, not finished."""
+    status: Literal["warming"]
+
+
+class LlmStatusRead(BaseModel):
+    """GET /api/llm/status — whether the chat model is in memory right now."""
+    state: Literal["loaded", "unloaded", "unavailable"]
+    model: str
+    expires_at: Optional[str] = None
+
+
 # ── Tracking Events (Phase 0A) ────────────────────────────────────
 
 class RecommendationDeliveredCreate(BaseModel):

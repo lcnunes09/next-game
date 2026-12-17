@@ -30,6 +30,7 @@ from llm.ollama_client import (
     _parse_and_validate_mood_picks,
     improve_review_text,
     warm_model,
+    model_status,
     FALLBACK_MODEL,
     SYSTEM_PROMPT,
 )
@@ -94,9 +95,82 @@ class TestResolveModel:
                 assert model == "openhermes:latest"
 
 
+def _ps(*models):
+    """What ollama.Client.ps() returns: the models currently in memory."""
+    return {"models": [{"model": name, "expires_at": expires} for name, expires in models]}
+
+
+class TestModelStatus:
+    """specs/model-lifecycle.md Phase 2: report whether the LLM is in memory
+    without loading it, and never raise (the UI polls this)."""
+
+    def test_loaded_when_resolved_model_is_in_memory(self) -> None:
+        mock_client = MagicMock()
+        mock_client.ps.return_value = _ps(("openhermes:latest", "2026-12-17T04:00:00Z"))
+        with (
+            patch("llm.ollama_client._get_client", return_value=mock_client),
+            patch("llm.ollama_client._resolve_model", return_value="openhermes"),
+        ):
+            status = model_status()
+        assert status == {
+            "state": "loaded",
+            "model": "openhermes",
+            "expires_at": "2026-12-17T04:00:00Z",
+        }
+
+    def test_unloaded_when_nothing_is_in_memory(self) -> None:
+        mock_client = MagicMock()
+        mock_client.ps.return_value = _ps()
+        with (
+            patch("llm.ollama_client._get_client", return_value=mock_client),
+            patch("llm.ollama_client._resolve_model", return_value="openhermes"),
+        ):
+            status = model_status()
+        assert status == {"state": "unloaded", "model": "openhermes", "expires_at": None}
+
+    def test_a_different_model_in_memory_counts_as_unloaded(self) -> None:
+        mock_client = MagicMock()
+        mock_client.ps.return_value = _ps(("mistral:7b", "2026-12-17T04:00:00Z"))
+        with (
+            patch("llm.ollama_client._get_client", return_value=mock_client),
+            patch("llm.ollama_client._resolve_model", return_value="openhermes"),
+        ):
+            assert model_status()["state"] == "unloaded"
+
+    def test_explicit_tag_must_match(self) -> None:
+        mock_client = MagicMock()
+        mock_client.ps.return_value = _ps(("qwen2.5:7b-instruct", "x"))
+        with (
+            patch("llm.ollama_client._get_client", return_value=mock_client),
+            patch("llm.ollama_client._resolve_model", return_value="qwen2.5:7b-instruct"),
+        ):
+            assert model_status()["state"] == "loaded"
+
+    def test_unavailable_when_ollama_is_down(self) -> None:
+        mock_client = MagicMock()
+        mock_client.ps.side_effect = ConnectionError("connection refused")
+        with (
+            patch("llm.ollama_client._get_client", return_value=mock_client),
+            patch("llm.ollama_client._resolve_model", return_value="openhermes"),
+        ):
+            status = model_status()
+        assert status == {"state": "unavailable", "model": "openhermes", "expires_at": None}
+
+
 class TestWarmModel:
+    def test_skips_generate_when_already_loaded(self) -> None:
+        mock_client = MagicMock()
+        mock_client.ps.return_value = _ps(("qwen2.5:7b-instruct", "x"))
+        with (
+            patch("llm.ollama_client._get_client", return_value=mock_client),
+            patch("llm.ollama_client._resolve_model", return_value="qwen2.5:7b-instruct"),
+        ):
+            assert warm_model() is True
+        mock_client.generate.assert_not_called()
+
     def test_calls_generate_with_resolved_model(self) -> None:
         mock_client = MagicMock()
+        mock_client.ps.return_value = _ps()
         with (
             patch("llm.ollama_client._get_client", return_value=mock_client),
             patch("llm.ollama_client._resolve_model", return_value="qwen2.5:7b-instruct"),

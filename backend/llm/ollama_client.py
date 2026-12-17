@@ -431,15 +431,49 @@ def _get_client():
     return ollama.Client(host=settings.ollama_base_url, timeout=90.0)
 
 
-def warm_model() -> bool:
-    """Force the configured model to load into Ollama now, off the request
-    path. OLLAMA_KEEP_ALIVE (docker-compose.yml) only stops an already-loaded
-    model from being evicted — it does nothing for a server that just
-    restarted (container recreate, host sleep/wake) and is sitting with
-    nothing loaded. Without this, that ~60s load cost lands on whichever
-    real chat/mood-search request happens to be first. Called only by
-    warm_ollama_task's periodic schedule."""
+def _with_tag(name: str) -> str:
+    """Ollama treats an untagged name as ':latest'; /api/ps always reports
+    the tag, so compare both sides in that full form."""
+    return name if ":" in name else f"{name}:latest"
+
+
+def model_status() -> dict:
+    """Whether the chat model is in memory right now, without loading it.
+
+    state is "loaded", "unloaded" or "unavailable" (Ollama unreachable).
+    Never raises: the UI calls this to decide whether to say the assistant
+    is waking up, and /health must not depend on it (specs/model-lifecycle.md).
+    """
+    model = _resolve_model()
     try:
+        running = _get_client().ps().get("models", [])
+    except Exception as exc:
+        logger.warning("[llm] ollama_status_failed error=%s", exc)
+        return {"state": "unavailable", "model": model, "expires_at": None}
+    wanted = _with_tag(model)
+    for entry in running:
+        if _with_tag(entry["model"]) == wanted:
+            expires_at = entry.get("expires_at")
+            return {
+                "state": "loaded",
+                "model": model,
+                "expires_at": str(expires_at) if expires_at is not None else None,
+            }
+    return {"state": "unloaded", "model": model, "expires_at": None}
+
+
+def warm_model() -> bool:
+    """Load the chat model into Ollama now, off the request path.
+
+    Called when the UI sees the user is about to chat or search by mood
+    (POST /api/llm/warm), so the 15-60 s cold load overlaps their typing
+    instead of landing on their request. Ollama unloads the model again after
+    OLLAMA_KEEP_ALIVE idle minutes (docker-compose.yml); nothing keeps it warm
+    on a schedule any more (specs/model-lifecycle.md, Phase 2). Returns early
+    when the model is already loaded, so repeated calls are cheap."""
+    try:
+        if model_status()["state"] == "loaded":
+            return True
         _get_client().generate(model=_resolve_model(), prompt="", options={"num_predict": 1})
         return True
     except Exception as exc:

@@ -415,3 +415,45 @@ class TestMoodSearch:
         returned_ids = {m["game_id"] for m in data["matches"]}
         assert played_favorite.id not in returned_ids
         assert backlog_game.id in returned_ids
+
+
+@pytest.mark.asyncio
+class TestWarmAndStatus:
+    """specs/model-lifecycle.md Phase 2: the UI asks the LLM to get ready when
+    the user is about to use it, and can see whether it is in memory."""
+
+    async def test_warm_returns_202_and_schedules_the_load(self, client: AsyncClient):
+        with patch("api.llm_router.warm_model", return_value=True) as warm:
+            response = await client.post("/api/llm/warm")
+        assert response.status_code == 202
+        assert response.json() == {"status": "warming"}
+        # Background tasks run after the response is sent; the test client
+        # waits for them, so the call is visible here.
+        warm.assert_called_once_with()
+
+    async def test_warm_requires_the_api_key(self):
+        from httpx import ASGITransport
+        from main import app
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as unauth:
+            with patch("api.llm_router.warm_model") as warm:
+                response = await unauth.post("/api/llm/warm")
+        assert response.status_code == 401
+        warm.assert_not_called()
+
+    async def test_status_reports_model_state(self, client: AsyncClient):
+        state = {"state": "unloaded", "model": "openhermes", "expires_at": None}
+        with patch("api.llm_router.model_status", return_value=state):
+            response = await client.get("/api/llm/status")
+        assert response.status_code == 200
+        assert response.json() == state
+
+
+@pytest.mark.asyncio
+async def test_health_does_not_depend_on_ollama(client: AsyncClient):
+    """/health means "this process accepts requests". The LLM is unloaded most
+    of the time by design, so its state must never make the backend unhealthy."""
+    with patch("llm.ollama_client._get_client", side_effect=ConnectionError("down")):
+        response = await client.get("/health")
+    assert response.status_code == 200
