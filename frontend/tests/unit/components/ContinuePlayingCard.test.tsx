@@ -70,8 +70,8 @@ describe("ContinuePlayingCard", () => {
 
   it("renders a badge for each owned platform", () => {
     render(<ContinuePlayingCard item={makeContinuePlayingItem({ platforms: ["steam", "playstation"] })} />)
-    expect(screen.getByText("Steam")).toBeInTheDocument()
-    expect(screen.getByText("PS")).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: "Steam" })).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: "PlayStation" })).toBeInTheDocument()
   })
 
   it("renders a subscription badge when also available via PS Plus", () => {

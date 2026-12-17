@@ -157,13 +157,13 @@ describe("RecommendationCard", () => {
 
   it("renders a badge for each owned platform", () => {
     render(<RecommendationCard rec={makeRec({ platforms: ["steam", "xbox"] })} />)
-    expect(screen.getByText("Steam")).toBeInTheDocument()
-    expect(screen.getByText("Xbox")).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: "Steam" })).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: "Xbox" })).toBeInTheDocument()
   })
 
   it("renders no platform badges when platforms is empty", () => {
     render(<RecommendationCard rec={makeRec({ platforms: [] })} />)
-    expect(screen.queryByText("Steam")).not.toBeInTheDocument()
+    expect(screen.queryByRole("img", { name: "Steam" })).not.toBeInTheDocument()
   })
 
   it("renders a subscription badge when also available via Game Pass", () => {

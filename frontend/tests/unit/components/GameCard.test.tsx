@@ -655,22 +655,29 @@ describe("GameCard - Catalog HLTB Enrichment Scenarios", () => {
     it("shows which platform a game came from", () => {
       render(<GameCard userGame={makeUserGame({ platforms: ["steam"] })} onClick={() => {}} />)
 
-      expect(screen.getByText("Steam")).toBeInTheDocument()
+      expect(screen.getByRole("img", { name: "Steam" })).toBeInTheDocument()
+      expect(screen.queryByText("Steam")).not.toBeInTheDocument()
     })
 
     it("shows both for a game owned on two platforms", () => {
       // One entry, two sources — without both badges it looks Steam-only.
       render(<GameCard userGame={makeUserGame({ platforms: ["steam", "xbox"] })} onClick={() => {}} />)
 
-      expect(screen.getByText("Steam")).toBeInTheDocument()
-      expect(screen.getByText("Xbox")).toBeInTheDocument()
+      expect(screen.getByRole("img", { name: "Steam" })).toBeInTheDocument()
+      expect(screen.getByRole("img", { name: "Xbox" })).toBeInTheDocument()
+    })
+
+    it("keeps the tooltip that says which library it is", () => {
+      render(<GameCard userGame={makeUserGame({ platforms: ["xbox"] })} onClick={() => {}} />)
+
+      expect(screen.getByTitle("In your Xbox library")).toBeInTheDocument()
     })
 
     it("shows none when the entry has no sources", () => {
       render(<GameCard userGame={makeUserGame({ platforms: [] })} onClick={() => {}} />)
 
-      expect(screen.queryByText("Steam")).not.toBeInTheDocument()
-      expect(screen.queryByText("Xbox")).not.toBeInTheDocument()
+      expect(screen.queryByRole("img", { name: "Steam" })).not.toBeInTheDocument()
+      expect(screen.queryByRole("img", { name: "Xbox" })).not.toBeInTheDocument()
     })
 
     it("renders when the field is absent entirely", () => {
