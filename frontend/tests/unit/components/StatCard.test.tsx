@@ -12,6 +12,13 @@ describe("StatCard", () => {
     expect(screen.getByText("12").closest(".rounded-xl")).toHaveClass("bg-bg-card", "p-4")
   })
 
+  it("stacks the icon above the text on narrow screens so the figure gets the card's full width", () => {
+    render(<StatCard icon={Trophy} label="Hours Played" value="2,417.2h" />)
+    const card = screen.getByText("2,417.2h").closest(".rounded-xl")
+    expect(card).toHaveClass("flex-col", "sm:flex-row")
+    expect(screen.getByText("2,417.2h").parentElement).toHaveClass("min-w-0", "w-full")
+  })
+
   it("shows an info tooltip button only when infoText is given", () => {
     const { rerender } = render(<StatCard icon={Trophy} label="A" value="1" />)
     expect(screen.queryByRole("button")).toBeNull()
