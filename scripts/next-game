@@ -14,6 +14,14 @@ MAX_RESTARTS="${NG_MAX_RESTARTS:-2}"
 DOCKER_TIMEOUT="${NG_DOCKER_TIMEOUT:-120}"
 APP_URL="${NG_APP_URL:-http://localhost:3000}"
 BIN_DIR="${NG_BIN_DIR:-$HOME/.local/bin}"
+# Outside the repo, so `git clean -fdx` or a fresh clone cannot take the backups.
+BACKUP_DIR="${NG_BACKUP_DIR:-$HOME/next-game-backups}"
+TTY="${NG_TTY:-/dev/tty}"
+# Must match docker-compose.yml: the postgres service's user and database,
+# and the external volume's name.
+DB_USER=nextgame
+DB_NAME=nextgame
+PG_VOLUME=next-game_postgres_data
 
 say() { printf '==> %s\n' "$*"; }
 die() { printf 'next-game: %s\n' "$*" >&2; exit 1; }
@@ -26,12 +34,18 @@ Usage: next-game <command> [options]
   up [--no-llm]     Start the app and wait until the backend is healthy.
                     --no-llm leaves the Ollama container stopped.
   down              Stop and remove the containers. Data volumes are kept.
-  update            Pull the latest main (when it is safe), rebuild and wait.
+  update            Back up the database, pull the latest main (when it is
+                    safe), rebuild and wait.
   restart [service] Restart one service (default: backend) and wait if it is the backend.
   status            Show every container and the backend's health.
   logs [service...] Follow the logs (default: backend). Ctrl+C stops following.
   llm up|down|status
                     Start, stop or check the Ollama container on its own.
+  backup            Save a verified copy of the database to $BACKUP_DIR.
+  restore <file>    Replace the database with a backup. Backs up first and
+                    asks you to type the database name.
+  wipe-db           Start over with an empty database. Backs up first and
+                    asks you to type the database name.
   install           Link next-game and next-game-update into $BIN_DIR.
   help              Show this help.
 
@@ -109,6 +123,69 @@ wait_backend() {
   say "Ready: $APP_URL"
 }
 
+# --- Database -----------------------------------------------------------------
+
+# The volume is external in docker-compose.yml so `docker compose down -v`
+# cannot delete it; the price is that Compose no longer creates it.
+ensure_volume() {
+  docker volume inspect "$PG_VOLUME" >/dev/null 2>&1 && return 0
+  say "Creating the database volume $PG_VOLUME"
+  docker volume create "$PG_VOLUME" >/dev/null
+}
+
+ensure_postgres() {
+  grep -qx postgres < <(compose ps --status running --services 2>/dev/null) && return 0
+  ensure_volume
+  say "Starting Postgres"
+  compose up -d --wait postgres
+}
+
+pg() { compose exec -T postgres "$@"; }
+
+# Sets LAST_BACKUP. A dump is kept only once pg_restore can read it back.
+backup_db() {
+  local label="${1:-}"
+  ensure_postgres
+  mkdir -p -m 700 "$BACKUP_DIR"
+  local file
+  file="$BACKUP_DIR/nextgame-$(date +%Y%m%d-%H%M%S)${label:+-$label}.dump"
+  # The dump holds the whole library; only the owner may read it.
+  if ! ( umask 077
+         pg pg_dump -U "$DB_USER" -Fc "$DB_NAME" > "$file.partial" \
+           && [[ -s "$file.partial" ]] \
+           && pg pg_restore --list < "$file.partial" >/dev/null ); then
+    rm -f "$file.partial"
+    die "Backup failed; nothing was changed."
+  fi
+  mv "$file.partial" "$file"
+  LAST_BACKUP="$file"
+  say "Backup saved: $file"
+}
+
+# Reads from the terminal, not stdin, so a pipe or script cannot answer.
+confirm_db_name() {
+  local action="$1" answer
+  printf 'This will %s.\nYour current data is backed up in %s\nType the database name (%s) to go on: ' \
+    "$action" "$LAST_BACKUP" "$DB_NAME"
+  if ! { read -r answer < "$TTY"; } 2>/dev/null; then
+    printf '\n'
+    die "No terminal to confirm on; nothing was changed."
+  fi
+  [[ "$answer" == "$DB_NAME" ]] || die "Not confirmed; nothing was changed."
+}
+
+recreate_db() {
+  say "Stopping the app so nothing writes to the database"
+  compose stop "${APP_SERVICES[@]}"
+  pg dropdb -U "$DB_USER" --force "$DB_NAME"
+  pg createdb -U "$DB_USER" "$DB_NAME"
+}
+
+start_app() {
+  compose up -d "${APP_SERVICES[@]}"
+  wait_backend
+}
+
 # --- Commands -----------------------------------------------------------------
 
 cmd_up() {
@@ -119,18 +196,23 @@ cmd_up() {
     *) die "unknown option for up: $1" ;;
   esac
   ensure_docker
+  ensure_volume
   say "Starting NextGame"
   compose up -d "${services[@]}"
   wait_backend
 }
 
 cmd_down() {
+  (( $# == 0 )) || die "down takes no options and never deletes data. To start over with an empty database, run: next-game wipe-db"
   ensure_docker
   say "Stopping NextGame (your data is kept)"
   compose down
 }
 
 cmd_update() {
+  ensure_docker
+  # New migrations run when the backend starts.
+  backup_db pre-update
   local branch
   branch="$(git symbolic-ref --short -q HEAD || echo "a detached HEAD")"
   if [[ "$branch" == "main" && -z "$(git status --porcelain)" ]]; then
@@ -139,7 +221,6 @@ cmd_update() {
   else
     say "Skipping git pull (on '$branch' or the tree has changes); rebuilding what is checked out"
   fi
-  ensure_docker
   say "Rebuilding: ${APP_SERVICES[*]}"
   compose up -d --build "${APP_SERVICES[@]}"
   wait_backend
@@ -177,6 +258,36 @@ cmd_llm() {
   esac
 }
 
+cmd_backup() {
+  ensure_docker
+  backup_db
+}
+
+cmd_restore() {
+  local file="${1:-}"
+  [[ -n "$file" ]] || die "usage: next-game restore <backup file>"
+  [[ -f "$file" && -r "$file" ]] || die "No backup file at $file"
+  ensure_docker
+  ensure_postgres
+  pg pg_restore --list < "$file" >/dev/null 2>&1 || die "$file is not a readable backup; nothing was changed."
+  backup_db pre-restore
+  confirm_db_name "replace the database with $file"
+  recreate_db
+  say "Restoring $file"
+  pg pg_restore -U "$DB_USER" -d "$DB_NAME" --no-owner --single-transaction < "$file" \
+    || die "Restore failed. The database may be empty; your data from before is in $LAST_BACKUP"
+  start_app
+}
+
+cmd_wipe_db() {
+  ensure_docker
+  backup_db pre-wipe
+  confirm_db_name "delete every table and row in the database"
+  recreate_db
+  say "Starting the app; migrations create empty tables"
+  start_app
+}
+
 link_into_bin() {
   local target="$1" link="$2"
   if [[ -e "$link" && ! -L "$link" ]]; then
@@ -203,12 +314,15 @@ main() {
   cd "$REPO"
   case "$command" in
     up) cmd_up "$@" ;;
-    down) cmd_down ;;
+    down) cmd_down "$@" ;;
     update) cmd_update ;;
     restart) cmd_restart "$@" ;;
     status) cmd_status ;;
     logs) cmd_logs "$@" ;;
     llm) cmd_llm "$@" ;;
+    backup) cmd_backup ;;
+    restore) cmd_restore "$@" ;;
+    wipe-db) cmd_wipe_db ;;
     install) cmd_install ;;
     help|-h|--help) usage ;;
     *) usage >&2; exit 2 ;;
