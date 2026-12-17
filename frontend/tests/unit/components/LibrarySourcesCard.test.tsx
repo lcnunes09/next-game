@@ -196,6 +196,7 @@ describe("LibrarySourcesCard", () => {
     ])("is visible when %s", (_name, status) => {
       renderCard(status)
       expect(screen.getByRole("link", { name: "Manage accounts" })).toHaveAttribute("href", "/settings?tab=platforms")
+      expect(screen.getByRole("link", { name: "Manage accounts" })).toHaveClass("max-md:min-h-11")
     })
 
     it("is also the target of a Not connected chip", () => {

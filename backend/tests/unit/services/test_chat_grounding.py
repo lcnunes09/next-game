@@ -15,6 +15,7 @@ from services.chat_grounding import (
     detect_ownership_question,
     detect_platforms,
     detect_status,
+    load_library_snapshot,
     detect_subscription,
     filtered_library,
     game_fact_lines,
@@ -84,20 +85,22 @@ class TestRenderFactSheet:
         assert "Games rated: 3" in text
         assert "Wishlist games: 0" in text
 
-    def test_hidden_games_count_like_stats_does(self, db):
-        """GET /stats counts hidden rows; the sheet must show the same
-        Total Games figure the Library page header does."""
+    def test_hidden_games_are_left_out_like_stats_does(self, db):
+        """GET /stats ignores hidden rows; the loader must hand the sheet the
+        same population so Games owned matches the Library page header."""
         user = make_user(db)
-        rows = _library(db, user)
-        text, _ = render_fact_sheet(rows, {})
-        assert "Games owned: 6" in text
+        _library(db, user)
+        text, _ = render_fact_sheet(load_library_snapshot(user, db), {})
+        assert "Games owned: 5" in text
+        assert "Hidden One" not in text
 
     def test_parity_with_get_stats(self, db):
         from api.stats import get_stats
         from schemas import LibraryStats
 
         user = make_user(db)
-        rows = _library(db, user)
+        _library(db, user)
+        rows = load_library_snapshot(user, db)
         stats = get_stats(user=user, db=db)
         stats = stats if isinstance(stats, LibraryStats) else LibraryStats.model_validate(stats)
         text, _ = render_fact_sheet(rows, {})
@@ -190,8 +193,8 @@ class TestBuildGrounding:
         user = make_user(db)
         _library(db, user)
         ctx = build_grounding(user, db, "How many games do I own?")
-        assert 6.0 in ctx.known_counts
-        assert 445.0 in ctx.known_hours
+        assert 5.0 in ctx.known_counts
+        assert 435.0 in ctx.known_hours
         assert ctx.known_ratings == {10.0, 4.0}
         assert ctx.is_personal is True
         assert ctx.selectors_fired == ["fact_sheet"]

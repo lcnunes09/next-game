@@ -80,13 +80,13 @@ export function FilterBar({ filters, onChange, totalCount, visibleStatuses, avai
           )}
         </div>
 
-        <div className="flex items-center gap-1 rounded-md border border-bg-border bg-bg-elevated p-1">
+        <div className="flex items-center gap-1 rounded-md border border-bg-border bg-bg-elevated p-1 max-md:min-h-11 max-md:py-0">
           <SlidersHorizontal className="h-3.5 w-3.5 text-text-muted ml-1 shrink-0" />
           <select
             value={filters.sort_by}
             onChange={(e) => set("sort_by", e.target.value as SortBy)}
             aria-label="Sort games"
-            className="bg-transparent text-sm text-text-secondary border-none outline-none cursor-pointer pr-1"
+            className="bg-transparent text-sm text-text-secondary border-none outline-none cursor-pointer pr-1 max-md:self-stretch"
           >
             {SORT_OPTIONS.map(({ value, label }) => (
               <option key={value} value={value} className="bg-bg-card">
@@ -97,13 +97,13 @@ export function FilterBar({ filters, onChange, totalCount, visibleStatuses, avai
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
         <div className="flex flex-wrap gap-1">
           {/* Favorites toggle */}
           <button
             onClick={toggleFavorites}
             className={cn(
-              "flex items-center gap-1 rounded-md px-3 py-1 text-sm transition-all duration-200",
+              "flex items-center gap-1 rounded-md px-3 py-1 max-md:min-h-11 text-sm transition-all duration-200",
               filters.favorites_only
                 ? "bg-warning-500/15 text-warning-300 border border-warning-500/25"
                 : "text-text-muted hover:text-text-secondary"
@@ -131,7 +131,7 @@ export function FilterBar({ filters, onChange, totalCount, visibleStatuses, avai
             />
           )}
         </div>
-        <span className="text-xs text-text-muted shrink-0">{totalCount} games</span>
+        <span className="text-xs text-text-muted sm:shrink-0">{totalCount} games</span>
       </div>
 
       {availablePlatforms.length > 1 && (

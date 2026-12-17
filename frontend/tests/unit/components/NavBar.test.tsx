@@ -103,6 +103,20 @@ describe("NavBar", () => {
     expect(pushMock).toHaveBeenCalledWith("/api/auth/signout")
   })
 
+  it("keeps the logo and the avatar menu trigger 44px tall below md", () => {
+    renderNavBar()
+    expect(screen.getByRole("link", { name: /NEXTGAME/i })).toHaveClass("max-md:min-h-11")
+    expect(screen.getByRole("button", { name: /TestPlayer/ })).toHaveClass("max-md:min-h-11")
+  })
+
+  it("gives the Settings and Sign out menu rows a 44px touch height below md", async () => {
+    const user = userEvent.setup()
+    renderNavBar()
+    await user.click(screen.getByRole("button", { name: /TestPlayer/ }))
+    expect(screen.getByRole("link", { name: /Settings/ })).toHaveClass("max-md:min-h-11")
+    expect(screen.getByRole("button", { name: /Sign out/ })).toHaveClass("max-md:min-h-11")
+  })
+
   it("throws a clear error when rendered outside SessionProvider", () => {
     // Swallow the expected React error-boundary console.error noise.
     const spy = vi.spyOn(console, "error").mockImplementation(() => {})

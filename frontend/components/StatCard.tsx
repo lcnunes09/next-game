@@ -36,7 +36,7 @@ export function StatCard({
   infoText?: string
 }) {
   return (
-    <Card className="flex items-start gap-3">
+    <Card className="flex flex-col items-start gap-3 sm:flex-row">
       <div
         className={cn(
           "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border",
@@ -45,7 +45,7 @@ export function StatCard({
       >
         <Icon className={cn("h-4 w-4", ICON_FG[color])} aria-hidden="true" />
       </div>
-      <div className="min-w-0 flex-1">
+      <div className="w-full min-w-0 flex-1">
         <div className="flex items-center gap-1">
           <p className="truncate text-xs text-text-muted">{label}</p>
           {infoText && <InfoTooltip ariaLabel="Show more information">{infoText}</InfoTooltip>}
