@@ -55,6 +55,11 @@ describe("FilterBar", () => {
     expect(screen.getByText("123 games")).toBeInTheDocument()
   })
 
+  it("puts the game count on its own line on narrow screens instead of wedging it between the status pills", () => {
+    renderFilterBar({}, vi.fn(), 123)
+    expect(screen.getByText("123 games").parentElement).toHaveClass("flex-col", "sm:flex-row")
+  })
+
   it("calls onChange with updated search when user types", async () => {
     const onChange = vi.fn()
     render(<FilterBar filters={defaultFilters} onChange={onChange} totalCount={10} />)

@@ -97,7 +97,7 @@ export function FilterBar({ filters, onChange, totalCount, visibleStatuses, avai
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
         <div className="flex flex-wrap gap-1">
           {/* Favorites toggle */}
           <button
@@ -131,7 +131,7 @@ export function FilterBar({ filters, onChange, totalCount, visibleStatuses, avai
             />
           )}
         </div>
-        <span className="text-xs text-text-muted shrink-0">{totalCount} games</span>
+        <span className="text-xs text-text-muted sm:shrink-0">{totalCount} games</span>
       </div>
 
       {availablePlatforms.length > 1 && (
