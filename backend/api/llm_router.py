@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 import logging
@@ -7,8 +7,8 @@ from config import get_settings
 from database import get_db
 from api.deps import current_user
 from models import User
-from schemas import ChatMessage, ChatResponse, MoodSearchRead
-from llm.ollama_client import chat
+from schemas import ChatMessage, ChatResponse, LlmStatusRead, LlmWarmRead, MoodSearchRead
+from llm.ollama_client import chat, model_status, warm_model
 from services.chat_grounding import build_grounding
 from services.mood_search import build_mood_search_results
 from services.rate_limiter import acquire, Lane, RateLimitTimeout
@@ -50,3 +50,23 @@ def gaming_chat(body: ChatMessage, db: Session = Depends(get_db), user: User = D
 def mood_game_search(body: ChatMessage, db: Session = Depends(get_db), user: User = Depends(current_user)):
     _acquire_ollama_or_503()
     return build_mood_search_results(user, db, body.message)
+
+
+# ── On-demand model lifecycle (specs/model-lifecycle.md, Phase 2) ────────────
+# Ollama unloads the chat model after OLLAMA_KEEP_ALIVE idle minutes. The UI
+# calls /warm when the user opens chat or focuses mood search, so loading
+# starts while they type. Neither route takes an Ollama rate-limit slot:
+# /warm is a no-op when the model is already loaded and /status only reads.
+
+
+@router.post("/warm", response_model=LlmWarmRead, status_code=202)
+def warm_assistant(background_tasks: BackgroundTasks, user: User = Depends(current_user)):
+    # 202 Accepted: the load can take up to a minute, and the caller must not
+    # wait for it. The task runs after the response is sent.
+    background_tasks.add_task(warm_model)
+    return LlmWarmRead(status="warming")
+
+
+@router.get("/status", response_model=LlmStatusRead)
+def assistant_status(user: User = Depends(current_user)):
+    return LlmStatusRead(**model_status())

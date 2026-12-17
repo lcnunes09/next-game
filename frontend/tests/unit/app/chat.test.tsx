@@ -14,6 +14,10 @@ vi.mock("@/lib/api", () => ({
   saveChatSession: vi.fn().mockResolvedValue({}),
   deleteChatSession: vi.fn().mockResolvedValue(undefined),
 }))
+const mockWarmAssistantSoon = vi.fn()
+vi.mock("@/lib/assistantWarmup", () => ({
+  warmAssistantSoon: () => mockWarmAssistantSoon(),
+}))
 vi.mock("@/components/SessionProvider", () => ({
   useSession: () => ({ steamId: "76561198000000001" }),
 }))
@@ -83,5 +87,23 @@ describe("ChatPage history", () => {
     expect(mockSendChat.mock.calls[1][1]).toEqual({
       history: [{ role: "user", content: "How many games do I own?" }],
     })
+  })
+})
+
+describe("ChatPage model warm-up", () => {
+  beforeEach(() => {
+    mockWarmAssistantSoon.mockReset()
+    localStorage.clear()
+  })
+
+  afterEach(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900))
+  })
+
+  // specs/model-lifecycle.md Phase 2: opening chat starts loading the model,
+  // so the first answer does not also pay the cold load.
+  it("asks the assistant to warm up when the page opens", async () => {
+    await renderReady()
+    expect(mockWarmAssistantSoon).toHaveBeenCalledOnce()
   })
 })

@@ -339,6 +339,12 @@ export function moodSearch(query: string): Promise<MoodSearchResult> {
   })
 }
 
+/** Ask the backend to load the chat model now (202, returns before the load
+ *  finishes). Call through lib/assistantWarmup's throttle, not directly. */
+export function warmAssistant(): Promise<void> {
+  return apiFetch<void>(`/api/llm/warm`, { method: "POST" })
+}
+
 // ── Chat sessions (DB-persisted) ──────────────────────────────────────────────
 
 export interface RemoteChatSession {

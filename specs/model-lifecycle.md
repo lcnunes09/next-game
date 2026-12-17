@@ -35,17 +35,17 @@ to use it and unloaded when they stop.
 ## 2. Requirements
 
 ### Must-have
-- [ ] Backend startup makes no call to the Hugging Face Hub (Phase 1).
-- [ ] The embedding model ships inside the backend image, so it survives
+- [x] Backend startup makes no call to the Hugging Face Hub (Phase 1).
+- [x] The embedding model ships inside the backend image, so it survives
       container recreation and works with no network (Phase 1).
-- [ ] If the model files are missing, the error says exactly how to fix it,
+- [x] If the model files are missing, the error says exactly how to fix it,
       instead of a generic Hub or `OSError` trace (Phase 1).
-- [ ] The model name is defined once, in `services/embeddings.py`, and the
+- [x] The model name is defined once, in `services/embeddings.py`, and the
       image build reads it from there (Phase 1).
-- [ ] The LLM is not kept loaded while nobody uses the assistant (Phase 2).
-- [ ] The first chat or mood search after idle does not pay the full cold
+- [x] The LLM is not kept loaded while nobody uses the assistant (Phase 2).
+- [x] The first chat or mood search after idle does not pay the full cold
       load on the request path when the UI can see it coming (Phase 2).
-- [ ] `/health` never depends on the LLM being loaded (Phases 1 and 2).
+- [x] `/health` never depends on the LLM being loaded (Phases 1 and 2).
 
 ### Nice-to-have
 - [ ] The UI shows "Waking up the assistant…" while the LLM loads (Phase 2).
@@ -106,7 +106,7 @@ most of the time. LLM state is reported separately (Phase 2,
 
 ## 4. Implementation plan
 
-### Phase 1 — Offline startup for the embedding model
+### Phase 1 — Offline startup for the embedding model ✅ (PR #303)
 
 **Goal**: the backend boots from model files baked into the image and never
 calls the Hugging Face Hub.
@@ -129,7 +129,7 @@ calls the Hugging Face Hub.
   with networking to huggingface.co blocked; the backend reaches healthy and
   logs no Hub requests.
 
-### Phase 2 — LLM on demand
+### Phase 2 — LLM on demand ✅
 
 **Goal**: the LLM unloads when idle and starts loading when the user is about
 to use it.
@@ -143,9 +143,10 @@ to use it.
   returns early when already loaded.
 - `backend/api/llm.py` — `POST /api/llm/warm` (202, runs `warm_model` as a
   background task) and `GET /api/llm/status`.
-- Frontend — call warm when the chat page mounts and when the mood-search box
-  gets focus (debounced, once per 60 s); show a short "waking up" note while
-  status is `unloaded`/loading.
+- Frontend — `lib/assistantWarmup.ts` calls warm when the chat page mounts
+  and when the mood-search box gets focus (throttled to one request per 60 s,
+  shared across pages; failures are ignored). The "waking up" note stays a
+  nice-to-have: `GET /api/llm/status` is ready for it, the UI does not read it yet.
 
 **Test plan**:
 - Unit: `model_status()` maps `/api/ps` output to `loaded`/`unloaded`;
@@ -154,7 +155,7 @@ to use it.
 - Integration: `POST /api/llm/warm` returns 202 immediately and schedules the
   warm; requires the API key. `GET /api/llm/status` returns the mapped state.
 - Integration: `/health` returns 200 with Ollama unreachable.
-- Frontend unit: warm is called on chat mount and debounced on mood focus.
+- Frontend unit: warm is called on chat mount; the throttle sends once per window and never throws.
 
 ### Phase 3 — Embedder memory (to decide)
 
@@ -184,3 +185,4 @@ work until we have numbers.
 | Date | Change | Author |
 |---|---|---|
 | 2026-12-17 | Initial draft: offline startup (Phase 1), LLM on demand (Phase 2), embedder memory (Phase 3, undecided) | Claude |
+| 2026-12-17 | Phase 1 merged (PR #303). Phase 2 built; "waking up" UI note deferred to nice-to-have | Claude |
