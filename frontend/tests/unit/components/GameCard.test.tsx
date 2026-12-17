@@ -515,6 +515,28 @@ describe("GameCard", () => {
       expect(screen.getByTitle("Available on Xbox Series X|S")).toBeInTheDocument()
     })
 
+    it("shows the first few platforms and folds the rest into a +N badge", () => {
+      const names = ["PC (Microsoft Windows)", "PlayStation 5", "Xbox Series X|S", "Nintendo Switch", "Mac", "Linux"]
+      const ug = makeUserGame({ game: { ...makeUserGame().game, igdb_platforms: names } })
+      render(<GameCard userGame={ug} />)
+
+      expect(screen.getByTitle("Available on PC (Microsoft Windows)")).toBeInTheDocument()
+      expect(screen.getByTitle("Available on Xbox Series X|S")).toBeInTheDocument()
+      expect(screen.queryByTitle("Available on Nintendo Switch")).not.toBeInTheDocument()
+      const more = screen.getByText("+3")
+      expect(more).toHaveAttribute("title", "Also available on Nintendo Switch, Mac, Linux")
+    })
+
+    it("shows exactly three platforms without a +N badge", () => {
+      const ug = makeUserGame({
+        game: { ...makeUserGame().game, igdb_platforms: ["PlayStation 5", "Xbox Series X|S", "Nintendo Switch"] },
+      })
+      render(<GameCard userGame={ug} />)
+
+      expect(screen.getByTitle("Available on Nintendo Switch")).toBeInTheDocument()
+      expect(screen.queryByText(/^\+\d/)).not.toBeInTheDocument()
+    })
+
     it("shows an exclusive badge, not a list, when only one platform is present", () => {
       const ug = makeUserGame({
         game: { ...makeUserGame().game, igdb_platforms: ["PC (Microsoft Windows)"] },
