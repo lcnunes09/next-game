@@ -122,3 +122,77 @@ class TestGetEmbedder:
                     emb.get_embedder()
         finally:
             emb._embedder = saved
+
+
+@pytest.fixture
+def fresh_embedder():
+    """Reset the module-level singleton around a test, so each test sees a
+    cold process and cannot leak a fake model into the next one."""
+    import services.embeddings as emb
+    saved = emb._embedder
+    emb._embedder = None
+    try:
+        yield emb
+    finally:
+        emb._embedder = saved
+
+
+class TestOfflineLoading:
+    """specs/model-lifecycle.md Phase 1: runtime loads never touch the Hub."""
+
+    def test_runtime_load_is_local_files_only(self, fresh_embedder):
+        with patch("sentence_transformers.SentenceTransformer") as st:
+            fresh_embedder.get_embedder()
+        st.assert_called_once_with(fresh_embedder.MODEL_NAME, local_files_only=True)
+
+    def test_missing_files_raise_actionable_error(self, fresh_embedder):
+        missing = FileNotFoundError("Cannot find the requested files in the local cache")
+        with patch("sentence_transformers.SentenceTransformer", side_effect=missing):
+            with pytest.raises(fresh_embedder.EmbeddingModelUnavailable) as exc_info:
+                fresh_embedder.get_embedder()
+        message = str(exc_info.value)
+        assert fresh_embedder.MODEL_NAME in message
+        assert "docker compose build backend" in message
+        # The original error stays attached for debugging.
+        assert exc_info.value.__cause__ is missing
+
+    def test_unavailable_error_is_a_runtime_error(self, fresh_embedder):
+        # Callers that already catch RuntimeError/Exception keep working.
+        assert issubclass(fresh_embedder.EmbeddingModelUnavailable, RuntimeError)
+
+    def test_unexpected_errors_pass_through_unchanged(self, fresh_embedder):
+        with patch("sentence_transformers.SentenceTransformer", side_effect=ValueError("bad config")):
+            with pytest.raises(ValueError, match="bad config"):
+                fresh_embedder.get_embedder()
+
+    def test_failed_load_leaves_singleton_empty(self, fresh_embedder):
+        with patch("sentence_transformers.SentenceTransformer", side_effect=FileNotFoundError()):
+            with pytest.raises(fresh_embedder.EmbeddingModelUnavailable):
+                fresh_embedder.get_embedder()
+        assert fresh_embedder.is_loaded() is False
+
+
+class TestDownloadModel:
+    """The build-time download is the only code path allowed to reach the Hub."""
+
+    def test_download_allows_network(self, fresh_embedder):
+        with patch("sentence_transformers.SentenceTransformer") as st:
+            fresh_embedder.download_model()
+        st.assert_called_once_with(fresh_embedder.MODEL_NAME, local_files_only=False)
+
+    def test_download_does_not_populate_runtime_singleton(self, fresh_embedder):
+        # Build time and run time are separate processes; keeping them apart
+        # here means a download can never mask a broken offline load.
+        with patch("sentence_transformers.SentenceTransformer"):
+            fresh_embedder.download_model()
+        assert fresh_embedder.is_loaded() is False
+
+
+class TestIsLoaded:
+    def test_false_before_first_use(self, fresh_embedder):
+        assert fresh_embedder.is_loaded() is False
+
+    def test_true_after_load(self, fresh_embedder):
+        with patch("sentence_transformers.SentenceTransformer"):
+            fresh_embedder.get_embedder()
+        assert fresh_embedder.is_loaded() is True

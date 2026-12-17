@@ -334,7 +334,7 @@ For multi-user:
 ### ML/AI
 
 - **Ollama** — local LLM inference (`openhermes` or `mistral:7b`)
-- **sentence-transformers** — embedding model (`all-MiniLM-L6-v2`)
+- **sentence-transformers** — embedding model (`all-MiniLM-L6-v2`), baked into the backend image at build time and loaded offline (no Hugging Face Hub calls at runtime; see `specs/model-lifecycle.md`)
 - **scikit-learn** — TF-IDF vectorization and cosine similarity
 - **implicit** — ALS collaborative filtering (unused in prod)
 
