@@ -2,9 +2,11 @@
 
 import { useState, useRef, useEffect, useCallback } from "react"
 import { Send, Sparkles, Plus, Trash2, MessageSquare, CloudOff, PanelLeft, X } from "lucide-react"
+import { PageHeader } from "@/components/layout/PageHeader"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
+import { navIcon } from "@/lib/nav"
 import { sendChat, loadChatSessions, saveChatSession, deleteChatSession, type ChatTurn } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
 import { warmAssistantSoon } from "@/lib/assistantWarmup"
@@ -139,10 +141,6 @@ export default function ChatPage() {
     if (activeId) localStorage.setItem(LS_ACTIVE, activeId)
   }, [activeId])
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" })
-  }, [chatSessions, activeId, loading])
-
   // ── Persist session to DB (debounced) ─────────────────────────────────────
   const persistSession = useCallback((session: ChatSession) => {
     if (!steamId || offline) return
@@ -154,6 +152,13 @@ export default function ChatPage() {
 
   const activeSession = chatSessions.find((s) => s.id === activeId) ?? null
   const activeMessages = activeSession?.messages ?? []
+
+  // An empty thread shows the starter prompts from the top; only a thread
+  // with turns follows the latest one.
+  const hasTurns = activeMessages.length > 0
+  useEffect(() => {
+    if (hasTurns || loading) bottomRef.current?.scrollIntoView({ behavior: "smooth" })
+  }, [chatSessions, activeId, loading, hasTurns])
 
   // ── Mutations ──────────────────────────────────────────────────────────────
   function newChat() {
@@ -242,6 +247,12 @@ export default function ChatPage() {
 
   return (
     <>
+      <PageHeader
+        title="AI Chat"
+        icon={navIcon("/chat")}
+        subtitle="Powered by local LLM — ask anything about games"
+      />
+
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-40 bg-black/50 md:hidden"
@@ -250,7 +261,7 @@ export default function ChatPage() {
         />
       )}
 
-      <div className="flex h-[calc(100dvh-var(--spacing-navbar)-3rem-var(--bottom-nav))] overflow-hidden rounded-xl border border-bg-border bg-bg-card">
+      <div className="flex h-[calc(100dvh-var(--spacing-navbar)-10rem-var(--bottom-nav))] md:h-[calc(100dvh-var(--spacing-navbar)-8rem-var(--bottom-nav))] overflow-hidden rounded-xl border border-bg-border bg-bg-card">
         {/* ── Sidebar — a static column at md+, a slide-in drawer below it ── */}
         <aside
           className={cn(
@@ -340,22 +351,15 @@ export default function ChatPage() {
             >
               <PanelLeft className="h-5 w-5" />
             </button>
-            <div className="min-w-0">
-              <h1 className="font-orbitron text-lg font-bold">
-                <span className="gaming-gradient">AI Gaming Assistant</span>
-              </h1>
-              <p className="text-xs text-text-muted mt-0.5 truncate">
-                {activeSession?.title === "New chat"
-                  ? "Powered by local LLM — ask anything about games"
-                  : activeSession?.title}
-              </p>
-            </div>
+            {activeSession && (
+              <h2 className="min-w-0 truncate text-sm font-medium text-text-primary">{activeSession.title}</h2>
+            )}
           </div>
 
           {/* Messages */}
           <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
             {activeMessages.length === 0 && !loading && (
-              <div className="flex flex-col items-center justify-center h-full text-center gap-6">
+              <div className="flex flex-col items-center justify-center min-h-full text-center gap-6">
                 <div className="h-16 w-16 rounded-xl bg-purple-600/15 border border-purple-600/25 flex items-center justify-center">
                   <Sparkles className="h-8 w-8 text-purple-400" />
                 </div>

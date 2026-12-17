@@ -30,9 +30,9 @@ const ChatPage = (await import("@/app/(app)/chat/page")).default
 async function renderReady() {
   render(<ChatPage />)
   // The session is created asynchronously on mount; sending before it
-  // exists is a silent no-op. The header subtitle only renders once the
+  // exists is a silent no-op. The conversation title only renders once the
   // active session exists.
-  await screen.findByText("Powered by local LLM — ask anything about games")
+  await screen.findByRole("heading", { level: 2, name: "New chat" })
 }
 
 async function ask(text: string, expectedCalls: number) {
@@ -87,6 +87,33 @@ describe("ChatPage history", () => {
     expect(mockSendChat.mock.calls[1][1]).toEqual({
       history: [{ role: "user", content: "How many games do I own?" }],
     })
+  })
+})
+
+describe("ChatPage scrolling", () => {
+  beforeEach(() => {
+    mockSendChat.mockReset()
+    vi.mocked(Element.prototype.scrollIntoView).mockClear()
+    localStorage.clear()
+  })
+
+  afterEach(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900))
+  })
+
+  it("leaves an empty thread's starter prompts at the top", async () => {
+    await renderReady()
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  it("follows the latest turn once the thread has one", async () => {
+    mockSendChat.mockResolvedValueOnce({ response: "Hades." })
+    await renderReady()
+
+    await ask("What should I play?", 1)
+    await screen.findByText("Hades.")
+
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
   })
 })
 
