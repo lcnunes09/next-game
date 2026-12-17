@@ -39,9 +39,11 @@ def verify_api_key(credentials: HTTPAuthorizationCredentials = Security(security
 async def lifespan(app: FastAPI):
     # Loads the sentence-transformer model once per worker at boot instead
     # of stalling the first post-boot Discover/taste-profile request per
-    # `--workers 4` process. get_embedder()'s own lazy-singleton guard makes
-    # this purely additive — a failure here just means it lazy-loads on
-    # first real use as it does today, so it's logged, never fatal to startup.
+    # `--workers 4` process. The load reads files baked into the image and
+    # never calls the Hugging Face Hub (specs/model-lifecycle.md), so it takes
+    # seconds, not minutes. A failure is logged and never fatal: the model
+    # lazy-loads on first real use, and /health stays about "this process
+    # accepts requests", not about any model being in memory.
     try:
         from services.embeddings import get_embedder
         get_embedder()
