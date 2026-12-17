@@ -30,8 +30,8 @@ The owner wants a blocker so that does not happen.
 - [ ] `next-game restore <file>` and `next-game wipe-db` are the only
       sanctioned destructive paths. Each takes a fresh backup first, and only
       goes on after the owner types the database name at the terminal.
-- [ ] `next-game update` takes a backup before rebuilding, because new
-      migrations run when the backend starts.
+- [ ] `next-game update` and `next-game rebuild` take a backup before
+      rebuilding, because new migrations run when the backend starts.
 - [ ] `next-game down` refuses extra arguments, so `next-game down -v` cannot
       be passed through to Compose.
 - [ ] The Postgres volume is `external` in `docker-compose.yml`, so
@@ -124,3 +124,4 @@ One PR: the parts are small and only make sense together.
 | Date | Change | Author |
 |---|---|---|
 | 2026-12-17 | Initial spec | Claude |
+| 2026-12-17 | `next-game rebuild` (rebuild what is checked out, no pull) takes the same backup as `update` | Claude |
