@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { sendChat, loadChatSessions, saveChatSession, deleteChatSession, type ChatTurn } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
+import { warmAssistantSoon } from "@/lib/assistantWarmup"
 
 interface Message {
   role: "user" | "assistant"
@@ -72,6 +73,10 @@ export default function ChatPage() {
   const bottomRef = useRef<HTMLDivElement>(null)
   // Debounce timer for saving to DB after user activity
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // The chat model unloads when idle; start loading it now so the cold load
+  // overlaps typing the first question (specs/model-lifecycle.md, Phase 2).
+  useEffect(() => { warmAssistantSoon() }, [])
 
   // ── Load sessions on mount ──────────────────────────────────────────────────
   useEffect(() => {

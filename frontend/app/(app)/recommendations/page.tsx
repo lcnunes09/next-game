@@ -17,6 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { cn, runBounded, HLTB_ENRICHMENT_CONCURRENCY } from "@/lib/utils"
 import type { Recommendation, DiscoverItem, WishlistItem, UserGame, RecommendationFeedback, ContinuePlayingItem, MoodSearchResult } from "@/types"
 import { MoodResultCard } from "@/components/MoodResultCard"
+import { warmAssistantSoon } from "@/lib/assistantWarmup"
 import {
   getRecommendations,
   refreshRecommendations,
@@ -781,6 +782,8 @@ export default function RecommendationsPage() {
               value={moodQuery}
               onChange={(e) => setMoodQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleMoodSearch()}
+              // Start loading the idle LLM while the user types (specs/model-lifecycle.md).
+              onFocus={warmAssistantSoon}
               placeholder="Something like Dark Souls but in space…"
               maxLength={500}
             />
