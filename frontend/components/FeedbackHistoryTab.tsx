@@ -298,6 +298,7 @@ function LikesDislikesSection() {
                   : "Click the thumbs down button on recommendations you're not interested in."
           }
           action={
+            allFeedbacks.length === 0 ? undefined : (
             <>
               <Button
                 variant={filter === "all" ? "default" : "outline"}
@@ -321,6 +322,7 @@ function LikesDislikesSection() {
                 Dislikes
               </Button>
             </>
+            )
           }
         />
       ) : (
