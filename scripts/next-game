@@ -146,7 +146,8 @@ pg() { compose exec -T postgres "$@"; }
 backup_db() {
   local label="${1:-}"
   ensure_postgres
-  mkdir -p -m 700 "$BACKUP_DIR"
+  mkdir -p "$BACKUP_DIR"
+  chmod 700 "$BACKUP_DIR"
   local file
   file="$BACKUP_DIR/nextgame-$(date +%Y%m%d-%H%M%S)${label:+-$label}.dump"
   # The dump holds the whole library; only the owner may read it.
