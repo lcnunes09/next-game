@@ -111,6 +111,16 @@ withFileHandlers(
 )
 
 
+describe("OnboardingModal header icon", () => {
+  it("uses the taste palette, not the sparkles that mean For You", async () => {
+    render(<OnboardingModal isOpen onClose={vi.fn()} onComplete={vi.fn()} userGames={mockUserGames} />)
+    await screen.findByText("Welcome to NextGame")
+    const dialog = screen.getByRole("dialog")
+    expect(dialog.querySelector(".lucide-palette")).not.toBeNull()
+    expect(dialog.querySelector(".lucide-sparkles")).toBeNull()
+  })
+})
+
 describe("OnboardingModal close target", () => {
   it("is a 44px target on touch", async () => {
     render(<OnboardingModal isOpen onClose={vi.fn()} onComplete={vi.fn()} userGames={mockUserGames} />)
