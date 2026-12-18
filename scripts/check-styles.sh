@@ -52,6 +52,21 @@ check "ad-hoc font size (use text-2xs / the type scale)" 'text-\[[0-9.]+px\]'
 check "rounded-2xl (cards are rounded-xl)" '\brounded-2xl\b'
 check "raw palette family (use warning/danger/info/wishlist/catalog or a token)" "\\b(${PREFIX})-(${PALETTE})-[0-9]{2,3}\\b"
 
+# The production build drops the leading space of a text run that follows an
+# inline element and wraps onto a second line, so "</strong> in your library"
+# renders as "ratingsin your library". Write {" "} after the tag instead.
+glue=$(perl -0777 -ne '
+  while (/<\/(?:strong|span|em|b|i|a|code|Link)>( [^<{>\n]+\n\s+[^<{\s])/g) {
+    my $line = substr($_, 0, $-[1]) =~ tr/\n// + 1;
+    (my $text = $1) =~ s/\n.*//s;
+    print "$ARGV:$line:</tag>$text\n";
+  }' "${files[@]}" 2>/dev/null | grep -v 'styles-allow' || true)
+if [ -n "$glue" ]; then
+  printf '\n✗ text after an inline tag starts with a space and wraps (the build drops it; use {" "})\n'
+  printf '%s\n' "$glue" | sed 's/^/    /'
+  fail=1
+fi
+
 if [ "${CHECK_LAYOUT:-0}" = "1" ]; then
   check "page renders its own full-height wrapper (the shell owns it)" 'min-h-screen bg-bg-base'
   check "page picks its own width (use the shell's max-w-page)" '\bmax-w-(3|4|5|6|7)xl\b'
