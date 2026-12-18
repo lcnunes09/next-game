@@ -171,7 +171,7 @@ export default function LearnedPreferencesTab() {
         from how you&apos;ve actually played and what you&apos;ve told us — not
         your likes/dislikes on recommendations or your personal ratings and
         reviews, which live on Feedback History. See{" "}
-        <span className="text-text-secondary">How It Works</span> for the
+        <span className="text-text-secondary">How It Works</span>{" "}for the
         technical breakdown.
       </p>
 

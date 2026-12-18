@@ -577,7 +577,7 @@ export default function LibraryPage() {
             <div className="flex items-start gap-2 bg-bg-card border border-bg-border rounded-lg px-4 py-3 max-w-md text-left">
               <AlertCircle className="h-4 w-4 text-warning-400 shrink-0 mt-0.5" />
               <p className="text-xs text-text-muted">
-                <span className="text-text-secondary font-medium">Steam rate limits:</span> Achievement
+                <span className="text-text-secondary font-medium">Steam rate limits:</span>{" "}Achievement
                 data is fetched at a controlled pace. A library of 500 played games can take up to 2 minutes.
               </p>
             </div>
