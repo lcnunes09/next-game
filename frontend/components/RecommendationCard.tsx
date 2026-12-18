@@ -257,7 +257,7 @@ function RecommendationCardImpl({ rec, index = 0, initialFeedback, onFeedbackCha
                 <p className="font-medium text-warning-400 mb-1">Strength Score</p>
                 <p className="italic text-text-muted mb-2">&quot;How good is this game generally?&quot;</p>
                 <p className="mb-2">
-                  An <strong>uncalibrated</strong> quality estimate — rating, review sentiment, how well its length
+                  An <strong>uncalibrated</strong>{" "}quality estimate — rating, review sentiment, how well its length
                   fits your play habits, and how well it matches your stated preferences.{" "}
                   <strong>It does not affect ranking or order</strong> — Taste fit does.
                 </p>
