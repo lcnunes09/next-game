@@ -704,7 +704,7 @@ export function AiDatasetTab({ session }: { session: Session | null }) {
             IGDB genres/themes, HowLongToBeat playtime, and Steam listings for every game in the
             catalog — separate from the review dataset above, this powers browsing, filtering,
             and the game detail modal, not AI chat. <strong className="text-warning-400">Rate-limited
-            (1 HowLongToBeat lookup every 2 seconds)</strong> to stay safe with the external sites;
+            (1 HowLongToBeat lookup every 2 seconds)</strong>{" "}to stay safe with the external sites;
             safe to run in the background while using the app.
           </p>
         </div>

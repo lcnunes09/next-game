@@ -30,7 +30,7 @@ export default function HowItWorksTab() {
                 <p className="font-medium text-purple-400">✨ Taste fit</p>
                 <p className="mt-0.5 italic text-text-muted">&quot;How close is this to games I actually play?&quot;</p>
                 <p className="mt-1">
-                  Measures <strong>similarity</strong> to games you&apos;ve already put time into, based on
+                  Measures <strong>similarity</strong>{" "}to games you&apos;ve already put time into, based on
                   genres, themes, and play style. High taste fit = plays like what you reach for — not a
                   promise you&apos;ll love it.
                 </p>
@@ -39,7 +39,7 @@ export default function HowItWorksTab() {
                 <p className="font-medium text-warning-400">⭐ Strength Score</p>
                 <p className="mt-0.5 italic text-text-muted">&quot;How confident are we this is good?&quot;</p>
                 <p className="mt-1">
-                  Measures <strong>confidence</strong> in the recommendation based on multiple quality signals:
+                  Measures <strong>confidence</strong>{" "}in the recommendation based on multiple quality signals:
                   ratings + review sentiment + length fit + preference match.
                   High strength = we&apos;re confident you&apos;ll like this, even if it&apos;s not an exact match
                   to your existing library.
@@ -47,7 +47,7 @@ export default function HowItWorksTab() {
               </div>
               <div className="pt-2 border-t border-bg-border">
                 <p className="text-text-muted italic">
-                  <strong>Example:</strong> A game might have 65% taste fit (somewhat similar) but 85% strength
+                  <strong>Example:</strong>{" "}A game might have 65% taste fit (somewhat similar) but 85% strength
                   (highly rated, positive reviews, good length) — meaning it&apos;s worth trying
                   even though it&apos;s not exactly like your favorites.
                 </p>

@@ -117,6 +117,48 @@ describe("ChatPage scrolling", () => {
   })
 })
 
+describe("ChatPage touch targets", () => {
+  beforeEach(() => {
+    mockSendChat.mockReset()
+    localStorage.clear()
+  })
+
+  afterEach(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900))
+  })
+
+  it("makes New chat and the list toggles 44px tall on a phone", async () => {
+    await renderReady()
+    expect(screen.getByRole("button", { name: /New chat/ }).className).toContain("max-md:min-h-11")
+    for (const name of ["Open chat list", "Close chat list"]) {
+      const cls = screen.getByRole("button", { name }).className
+      expect(cls, name).toContain("max-md:min-h-11")
+      expect(cls, name).toContain("max-md:min-w-11")
+    }
+  })
+
+  it("keeps the delete control reachable without hover and 44px on touch", async () => {
+    await renderReady()
+    const del = screen.getByRole("button", { name: "Delete chat" })
+    expect(del.className).toContain("pointer-coarse:opacity-100")
+    expect(del.className).toContain("focus-visible:opacity-100")
+    expect(del.className).toContain("pointer-coarse:min-h-11")
+    expect(del.className).toContain("pointer-coarse:min-w-11")
+  })
+
+  it("makes the suggested prompts at least 44px tall", async () => {
+    await renderReady()
+    expect(screen.getByRole("button", { name: "What's my most played game?" }).className).toContain("min-h-11")
+  })
+
+  it("gives the assistant its own icon instead of the For You sparkles", async () => {
+    const { container } = render(<ChatPage />)
+    await screen.findByRole("heading", { level: 2, name: "New chat" })
+    expect(container.querySelector(".lucide-bot")).not.toBeNull()
+    expect(container.querySelector(".lucide-sparkles")).toBeNull()
+  })
+})
+
 describe("ChatPage model warm-up", () => {
   beforeEach(() => {
     mockWarmAssistantSoon.mockReset()
