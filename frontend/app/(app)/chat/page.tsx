@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useRef, useEffect, useCallback } from "react"
-import { Send, Sparkles, Plus, Trash2, MessageSquare, CloudOff, PanelLeft, X } from "lucide-react"
+import { Send, Bot, Plus, Trash2, MessageSquare, CloudOff, PanelLeft, X } from "lucide-react"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -272,7 +272,7 @@ export default function ChatPage() {
           <div className="p-3 border-b border-bg-border flex items-center gap-2">
             <button
               onClick={newChat}
-              className="flex-1 flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium bg-purple-600/15 border border-purple-600/25 text-purple-300 hover:bg-purple-600/25 transition-colors"
+              className="flex-1 flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium max-md:min-h-11 bg-purple-600/15 border border-purple-600/25 text-purple-300 hover:bg-purple-600/25 transition-colors"
             >
               <Plus className="h-4 w-4" />
               New chat
@@ -285,7 +285,7 @@ export default function ChatPage() {
             <button
               onClick={() => setSidebarOpen(false)}
               aria-label="Close chat list"
-              className="md:hidden text-text-muted hover:text-text-primary shrink-0"
+              className="inline-flex items-center justify-center shrink-0 text-text-muted hover:text-text-primary md:hidden max-md:min-h-11 max-md:min-w-11"
             >
               <X className="h-4 w-4" />
             </button>
@@ -316,13 +316,13 @@ export default function ChatPage() {
                   <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                     <button
                       onClick={() => deleteChat(cs.id)}
-                      className="text-2xs text-danger-400 hover:text-danger-300 font-medium"
+                      className="text-2xs text-danger-400 hover:text-danger-300 font-medium pointer-coarse:min-h-11 pointer-coarse:px-2"
                     >
                       Delete
                     </button>
                     <button
                       onClick={() => setDeleteConfirmId(null)}
-                      className="text-2xs text-text-muted hover:text-text-secondary"
+                      className="text-2xs text-text-muted hover:text-text-secondary pointer-coarse:min-h-11 pointer-coarse:px-2"
                     >
                       Cancel
                     </button>
@@ -330,8 +330,9 @@ export default function ChatPage() {
                 ) : (
                   <button
                     onClick={(e) => { e.stopPropagation(); setDeleteConfirmId(cs.id) }}
-                    className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger-400 transition-all"
+                    className="inline-flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-text-muted hover:text-danger-400 transition-all"
                     title="Delete chat"
+                    aria-label="Delete chat"
                   >
                     <Trash2 className="h-3 w-3" />
                   </button>
@@ -347,7 +348,7 @@ export default function ChatPage() {
             <button
               onClick={() => setSidebarOpen(true)}
               aria-label="Open chat list"
-              className="md:hidden shrink-0 text-text-muted hover:text-text-primary"
+              className="inline-flex items-center justify-center shrink-0 text-text-muted hover:text-text-primary md:hidden max-md:min-h-11 max-md:min-w-11"
             >
               <PanelLeft className="h-5 w-5" />
             </button>
@@ -361,7 +362,7 @@ export default function ChatPage() {
             {activeMessages.length === 0 && !loading && (
               <div className="flex flex-col items-center justify-center min-h-full text-center gap-6">
                 <div className="h-16 w-16 rounded-xl bg-purple-600/15 border border-purple-600/25 flex items-center justify-center">
-                  <Sparkles className="h-8 w-8 text-purple-400" />
+                  <Bot className="h-8 w-8 text-purple-400" />
                 </div>
                 <div>
                   <h3 className="font-orbitron text-base text-text-primary mb-1">Ask me anything</h3>
@@ -372,7 +373,7 @@ export default function ChatPage() {
                     <button
                       key={p}
                       onClick={() => send(p)}
-                      className="rounded-lg border border-bg-border bg-bg-card p-3 text-xs text-text-secondary hover:border-purple-600/30 hover:text-text-primary text-left transition-colors"
+                      className="min-h-11 rounded-lg border border-bg-border bg-bg-card p-3 text-xs text-text-secondary hover:border-purple-600/30 hover:text-text-primary text-left transition-colors"
                     >
                       {p}
                     </button>
@@ -385,7 +386,7 @@ export default function ChatPage() {
               <div key={i} className={cn("flex gap-3", msg.role === "user" ? "justify-end" : "justify-start")}>
                 {msg.role === "assistant" && (
                   <div className="h-8 w-8 flex-shrink-0 rounded-lg bg-purple-600/20 border border-purple-600/30 flex items-center justify-center">
-                    <Sparkles className="h-4 w-4 text-purple-400" />
+                    <Bot className="h-4 w-4 text-purple-400" />
                   </div>
                 )}
                 <div
@@ -404,7 +405,7 @@ export default function ChatPage() {
             {loading && (
               <div className="flex gap-3">
                 <div className="h-8 w-8 flex-shrink-0 rounded-lg bg-purple-600/20 border border-purple-600/30 flex items-center justify-center">
-                  <Sparkles className="h-4 w-4 text-purple-400 animate-pulse" />
+                  <Bot className="h-4 w-4 text-purple-400 animate-pulse" />
                 </div>
                 <div className="bg-bg-card border border-bg-border rounded-xl px-4 py-3 text-sm text-text-muted flex items-center gap-2">
                   <span className="h-1.5 w-1.5 rounded-full bg-purple-400 animate-bounce [animation-delay:0ms]" />

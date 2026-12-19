@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useMemo } from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import { ChevronRight, ChevronLeft, Sparkles, Star, X } from "lucide-react"
+import { ChevronRight, ChevronLeft, Palette, Sparkles, Star, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
@@ -238,7 +238,7 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
         {/* Header */}
         <div className="sticky top-0 z-10 flex items-center justify-between p-6 bg-bg-elevated border-b border-bg-border">
           <div className="flex items-center gap-3">
-            <Sparkles className="h-6 w-6 text-purple-400" />
+            <Palette className="h-6 w-6 text-purple-400" />
             <div>
               <DialogTitle className="text-xl">Welcome to NextGame</DialogTitle>
               <DialogDescription className="text-sm text-text-secondary">

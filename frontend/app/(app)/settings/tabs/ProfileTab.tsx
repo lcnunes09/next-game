@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { SectionHeader } from "@/components/ui/section-header"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Slider } from "@/components/ui/slider"
 import { cn } from "@/lib/utils"
 import {
   deleteAccount, recalculateStatuses,
@@ -218,7 +219,7 @@ export function ProfileTab({ session }: { session: Session | null }) {
                 href={`https://steamcommunity.com/profiles/${session.steamId}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center gap-1 text-xs text-purple-400 hover:text-purple-300 mt-1"
+                className="mt-1 inline-flex items-center gap-1 py-1 text-xs text-purple-400 hover:text-purple-300 max-md:min-h-11"
               >
                 <ExternalLink className="h-3 w-3" />
                 View Steam profile
@@ -270,7 +271,7 @@ export function ProfileTab({ session }: { session: Session | null }) {
           </p>
           <button
             onClick={() => router.push("/insights")}
-            className="text-xs text-purple-400 hover:text-purple-300 underline"
+            className="inline-flex items-center py-1 text-xs text-purple-400 hover:text-purple-300 underline max-md:min-h-11"
           >
             Visit the Insights page →
           </button>
@@ -288,7 +289,8 @@ export function ProfileTab({ session }: { session: Session | null }) {
                   </div>
                   <button
                     onClick={() => setShowQuestionnaireView(!showQuestionnaireView)}
-                    className="text-xs text-purple-400 hover:text-purple-300 flex items-center gap-1"
+                    aria-expanded={showQuestionnaireView}
+                    className="flex items-center gap-1 py-1 text-xs text-purple-400 hover:text-purple-300 max-md:min-h-11"
                   >
                     {showQuestionnaireView ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                     {showQuestionnaireView ? "Hide" : "View"} Responses
@@ -513,11 +515,7 @@ export function ProfileTab({ session }: { session: Session | null }) {
                   <span className="text-text-primary font-medium">{tasteRecencyEmphasis}%</span>
                   <span className="text-text-muted">More weight on recent play</span>
                 </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="5"
+                <Slider
                   value={tasteRecencyEmphasis}
                   onChange={(e) => {
                     setTasteRecencyEmphasis(parseInt(e.target.value))
@@ -532,16 +530,7 @@ export function ProfileTab({ session }: { session: Session | null }) {
                     handleSaveTasteRecency(value)
                   }}
                   disabled={savingTasteRecency}
-                  className="w-full h-2 bg-bg-base rounded-lg appearance-none cursor-pointer
-                    [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 
-                    [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-teal-500 
-                    [&::-webkit-slider-thumb]:cursor-pointer [&::-webkit-slider-thumb]:transition-all
-                    [&::-webkit-slider-thumb]:hover:bg-teal-400 [&::-webkit-slider-thumb]:hover:scale-110
-                    [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full 
-                    [&::-moz-range-thumb]:bg-teal-500 [&::-moz-range-thumb]:border-0 
-                    [&::-moz-range-thumb]:cursor-pointer [&::-moz-range-thumb]:transition-all
-                    [&::-moz-range-thumb]:hover:bg-teal-400 [&::-moz-range-thumb]:hover:scale-110
-                    disabled:opacity-50 disabled:cursor-not-allowed"
+                  accent="teal"
                 />
                 <p className="text-2xs text-text-muted/90 bg-bg-base border border-bg-border rounded-lg p-2">
                   Default emphasizes total playtime (0%). Raise only if you want sessions from the last weeks to
@@ -564,11 +553,7 @@ export function ProfileTab({ session }: { session: Session | null }) {
                   <span className="text-text-primary font-medium">{explorationPreference}%</span>
                   <span className="text-text-muted">More Relevant</span>
                 </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="5"
+                <Slider
                   value={explorationPreference}
                   onChange={(e) => {
                     const value = parseInt(e.target.value)
@@ -584,16 +569,7 @@ export function ProfileTab({ session }: { session: Session | null }) {
                     handleSaveExploration(value)
                   }}
                   disabled={savingExploration}
-                  className="w-full h-2 bg-bg-base rounded-lg appearance-none cursor-pointer
-                    [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 
-                    [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-purple-500 
-                    [&::-webkit-slider-thumb]:cursor-pointer [&::-webkit-slider-thumb]:transition-all
-                    [&::-webkit-slider-thumb]:hover:bg-purple-400 [&::-webkit-slider-thumb]:hover:scale-110
-                    [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full 
-                    [&::-moz-range-thumb]:bg-purple-500 [&::-moz-range-thumb]:border-0 
-                    [&::-moz-range-thumb]:cursor-pointer [&::-moz-range-thumb]:transition-all
-                    [&::-moz-range-thumb]:hover:bg-purple-400 [&::-moz-range-thumb]:hover:scale-110
-                    disabled:opacity-50 disabled:cursor-not-allowed"
+                  accent="purple"
                 />
                 <div className="flex items-start gap-2 text-xs text-text-muted bg-bg-base border border-bg-border rounded-lg p-3">
                   <Brain className="h-4 w-4 shrink-0 mt-0.5 text-purple-400" />
