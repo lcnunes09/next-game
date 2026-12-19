@@ -503,7 +503,7 @@ export function ProfileTab({ session }: { session: Session | null }) {
                 Taste: hours vs recent play
               </h3>
               <p className="text-xs text-text-muted">
-                How much recommendations weigh <strong>total time and ratings</strong> in your library versus
+                How much recommendations weigh <strong>total time and ratings</strong>{" "}in your library versus
                 games you&apos;ve played <strong>recently</strong>. Does not change diversity of the list (see
                 below).
               </p>
@@ -628,7 +628,7 @@ export function ProfileTab({ session }: { session: Session | null }) {
           <span className="text-text-secondary">Backlog</span>, hours played →{" "}
           <span className="text-purple-400">Playing</span>, 100% achievements →{" "}
           <span className="text-green-400">Played</span>. Run{" "}
-          <strong className="text-text-primary">Update Statuses</strong> to re-apply this logic to
+          <strong className="text-text-primary">Update Statuses</strong>{" "}to re-apply this logic to
           your existing library without re-fetching from Steam.
         </p>
         {recalcResult && (

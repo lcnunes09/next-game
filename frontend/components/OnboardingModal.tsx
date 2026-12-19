@@ -488,7 +488,7 @@ export function OnboardingModal({ isOpen, onClose, onComplete, userGames }: Onbo
 
                   <div className="bg-purple-500/10 border border-purple-500/30 rounded-lg p-4">
                     <p className="text-sm text-text-secondary">
-                      <strong className="text-purple-400">Why this helps:</strong> Your description helps our AI
+                      <strong className="text-purple-400">Why this helps:</strong>{" "}Your description helps our AI
                       understand nuances that structured questions might miss, leading to better recommendations.
                     </p>
                   </div>
