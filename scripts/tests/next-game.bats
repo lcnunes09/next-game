@@ -16,6 +16,8 @@ setup() {
   cat > "$NG_TEST_DIR/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 echo "$*" >> "$NG_TEST_CALLS"
+# What the LAN settings looked like for this call, for the lan tests.
+echo "bind=${NG_FRONTEND_BIND-unset} url=${NG_PUBLIC_URL-unset}" >> "$NG_TEST_DIR/env-log"
 case "$*" in
   info) [[ ! -f "$NG_TEST_DIR/docker-down" ]] ;;
   "compose ps --format {{.Health}} backend")
@@ -957,4 +959,155 @@ compose_services() {
   [ "$status" -eq 0 ] && [ "$output" = "$expected" ]
   run "$SCRIPTS/next-game"
   [ "$status" -eq 0 ] && [ "$output" = "$expected" ]
+}
+
+# --- LAN access ---------------------------------------------------------------
+
+last_env() { tail -n 1 "$NG_TEST_DIR/env-log"; }
+
+@test "lan status says off when it was never turned on" {
+  run "$SCRIPTS/next-game" lan status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"LAN access: off"* ]]
+}
+
+@test "lan without a valid subcommand shows its usage" {
+  run "$SCRIPTS/next-game" lan
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"usage: next-game lan on <address>|off|status"* ]]
+  run "$SCRIPTS/next-game" lan sometimes
+  [ "$status" -eq 1 ]
+}
+
+@test "lan on needs the address other devices will type" {
+  run "$SCRIPTS/next-game" lan on
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"needs the address"* ]]
+  [[ "$(next_state)" == "" ]]
+}
+
+@test "lan on rejects anything that is not a plain host name or IPv4 address" {
+  local bad
+  for bad in "http://192.168.1.50" "192.168.1.50:3000" "a b" "x;rm" 'a$(b)' "192.168.1.50/" "0.0.0.0" "127.0.0.1" "localhost" "999.1.1.1" "-evil"; do
+    run "$SCRIPTS/next-game" lan on "$bad"
+    [ "$status" -eq 1 ] || { echo "accepted: $bad"; return 1; }
+  done
+  [[ "$(next_state)" == "" ]]
+}
+
+next_state() { cat "$NG_CONFIG_DIR/lan-host" 2>/dev/null || true; }
+
+@test "lan on saves the address and says what is exposed" {
+  run "$SCRIPTS/next-game" lan on 192.168.1.50
+  [ "$status" -eq 0 ]
+  [[ "$(next_state)" == "192.168.1.50" ]]
+  [[ "$output" == *"http://192.168.1.50:3000"* ]]
+  [[ "$output" == *"only the app (port 3000)"* ]]
+  [[ "$output" == *"not encrypted"* ]]
+}
+
+@test "lan on accepts a host name" {
+  run "$SCRIPTS/next-game" lan on my-pc.local
+  [ "$status" -eq 0 ]
+  [[ "$(next_state)" == "my-pc.local" ]]
+}
+
+@test "lan on recreates only the frontend when the app is running" {
+  printf 'postgres\nfrontend\n' > "$NG_TEST_DIR/running"
+  run "$SCRIPTS/next-game" lan on 192.168.1.50
+  [ "$status" -eq 0 ]
+  grep -qx "compose up -d --no-deps frontend" "$NG_TEST_CALLS"
+  [[ "$(last_env)" == "bind=0.0.0.0 url=http://192.168.1.50:3000" ]]
+}
+
+@test "lan on does not start the app when it is stopped" {
+  run "$SCRIPTS/next-game" lan on 192.168.1.50
+  [ "$status" -eq 0 ]
+  ! grep -q "compose up" "$NG_TEST_CALLS"
+  [[ "$output" == *"next time you run: next-game up"* ]]
+}
+
+@test "up passes the LAN settings once lan is on" {
+  "$SCRIPTS/next-game" lan on 192.168.1.50
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  [[ "$(last_env)" == "bind=0.0.0.0 url=http://192.168.1.50:3000" ]]
+}
+
+@test "lan off removes the setting and recreates the frontend on loopback" {
+  "$SCRIPTS/next-game" lan on 192.168.1.50
+  printf 'postgres\nfrontend\n' > "$NG_TEST_DIR/running"
+  run "$SCRIPTS/next-game" lan off
+  [ "$status" -eq 0 ]
+  [[ "$(next_state)" == "" ]]
+  [[ "$(last_env)" == "bind=unset url=unset" ]]
+  grep -qx "compose up -d --no-deps frontend" "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" lan status
+  [[ "$output" == *"LAN access: off"* ]]
+}
+
+@test "lan off is safe to repeat" {
+  run "$SCRIPTS/next-game" lan off
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"LAN access: off"* ]]
+}
+
+@test "lan status shows the address while it is on" {
+  "$SCRIPTS/next-game" lan on 192.168.1.50
+  run "$SCRIPTS/next-game" lan status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"LAN access: on"* ]]
+  [[ "$output" == *"http://192.168.1.50:3000"* ]]
+}
+
+@test "status includes the LAN line" {
+  run "$SCRIPTS/next-game" status
+  [[ "$output" == *"LAN access: off"* ]]
+  "$SCRIPTS/next-game" lan on 192.168.1.50
+  run "$SCRIPTS/next-game" status
+  [[ "$output" == *"LAN access: on"* ]]
+}
+
+@test "LAN settings from the shell never leak in while lan is off" {
+  NG_FRONTEND_BIND=0.0.0.0 NG_PUBLIC_URL=http://evil.example:3000 run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  [[ "$(last_env)" == "bind=unset url=unset" ]]
+}
+
+@test "help lists the lan command" {
+  [[ "$(help_entry lan)" == *"Example: next-game lan on"* ]]
+  [[ "$(help_entry lan)" != *"WARNING:"* ]]
+}
+
+@test "the compose file publishes every port on loopback unless the LAN switch says otherwise" {
+  local compose="$SCRIPTS/../docker-compose.yml" line
+  while IFS= read -r line; do
+    case "$line" in
+      *'"127.0.0.1:'*) ;;
+      *'"${NG_FRONTEND_BIND:-127.0.0.1}:3000:3000"'*) ;;
+      *) echo "port is not loopback by default: $line"; return 1 ;;
+    esac
+  done < <(grep -E '^[[:space:]]+- "[^"]*[0-9]+:[0-9]+"' "$compose")
+}
+
+@test "rendered compose config: loopback by default, all interfaces and the LAN URL when asked" {
+  [[ -x /usr/bin/docker ]] && /usr/bin/docker compose version >/dev/null 2>&1 || skip "docker compose is not installed"
+  local dir="$NG_TEST_DIR/render"
+  mkdir -p "$dir"
+  cp "$SCRIPTS/../docker-compose.yml" "$dir/"
+  : > "$dir/.env"
+  run env -i PATH=/usr/bin:/bin HOME="$dir" AUTH_SECRET=x API_SECRET_KEY=x STEAM_API_KEY=x NEXTAUTH_URL=http://localhost:3000 \
+    /usr/bin/docker compose --project-directory "$dir" -f "$dir/docker-compose.yml" config
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"host_ip: 127.0.0.1"* ]]
+  [[ "$output" != *"host_ip: 0.0.0.0"* ]]
+  [[ "$output" == *"NEXTAUTH_URL: http://localhost:3000"* ]]
+  run env -i PATH=/usr/bin:/bin HOME="$dir" AUTH_SECRET=x API_SECRET_KEY=x STEAM_API_KEY=x NEXTAUTH_URL=http://localhost:3000 \
+    NG_FRONTEND_BIND=0.0.0.0 NG_PUBLIC_URL=http://192.168.1.50:3000 \
+    /usr/bin/docker compose --project-directory "$dir" -f "$dir/docker-compose.yml" config
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"host_ip: 0.0.0.0"* ]]
+  [[ "$output" == *"NEXTAUTH_URL: http://192.168.1.50:3000"* ]]
+  # Only the frontend is ever opened up: exactly one service is on 0.0.0.0.
+  [[ "$(grep -c 'host_ip: 0.0.0.0' <<< "$output")" -eq 1 ]]
 }

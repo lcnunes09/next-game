@@ -237,7 +237,10 @@ services:
       labels: *build-stamp
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      # Loopback unless `next-game lan on <address>` is active, which sets
+      # NG_FRONTEND_BIND=0.0.0.0. Only this service is ever opened up; the
+      # database, Redis, Ollama and the backend stay on loopback above.
+      - "${NG_FRONTEND_BIND:-127.0.0.1}:3000:3000"
     environment:
       # Only what the frontend's own Next.js routes actually read — confirmed
       # by grepping app/ and lib/ directly, not assumed. `env_file: .env`
@@ -247,7 +250,9 @@ services:
       AUTH_SECRET: ${AUTH_SECRET}
       API_SECRET_KEY: ${API_SECRET_KEY}
       STEAM_API_KEY: ${STEAM_API_KEY}
-      NEXTAUTH_URL: ${NEXTAUTH_URL}
+      # The address the browser uses, also where Steam sends the user back
+      # after sign-in. `next-game lan on` sets NG_PUBLIC_URL to the LAN address.
+      NEXTAUTH_URL: ${NG_PUBLIC_URL:-${NEXTAUTH_URL}}
       ALLOWED_STEAM_ID: ${ALLOWED_STEAM_ID:-}
       BACKEND_URL: http://backend:8000
     deploy:

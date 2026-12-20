@@ -23,6 +23,7 @@ This guide covers local development workflows, coding standards, and contributio
 | `next-game logs [service]` | Follows the logs (default `backend`) |
 | `next-game restart [service]` | Restarts one service (default `backend`) |
 | `next-game llm up\|down\|status` | Starts, stops or checks Ollama on its own |
+| `next-game lan on <address>\|off\|status` | Lets another device on your home network open the app (the app only; off by default). See [lan-access.md](lan-access.md) |
 | `next-game backup` | Saves a verified copy of the database to `~/next-game-backups` |
 | `next-game retention [N]` | Shows how many backups are kept, or saves a new number (1 or more) in `~/.config/next-game/backup-keep`. No shell setup needed. `NG_BACKUP_KEEP`, if set, still wins |
 | `next-game prune [--keep N]` | Deletes the oldest backups, keeping the newest N (default 5, or the number saved with `next-game retention N`; `--keep N` overrides it for one run). Runs after every backup too |
