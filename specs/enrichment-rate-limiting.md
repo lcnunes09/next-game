@@ -1,8 +1,8 @@
 # Spec: Shared rate-limited enrichment
 
-> **Status**: `evolving`
+> **Status**: `done` — Phases 1–6 shipped; open questions in section 5 remain
 > **Area**: `full-stack`
-> **Last updated**: 2026-11-10
+> **Last updated**: 2026-12-20
 
 ---
 

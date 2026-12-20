@@ -1,8 +1,8 @@
 # Spec: Model lifecycle (offline startup, on-demand LLM)
 
-> **Status**: `in-progress`
+> **Status**: `done` — Phases 1–2 shipped (#303, #304); the "waking up" UI note and Phase 3 (embedder memory) remain open
 > **Area**: `backend` | `ml` | `infra`
-> **Last updated**: 2026-12-17
+> **Last updated**: 2026-12-20
 
 ---
 

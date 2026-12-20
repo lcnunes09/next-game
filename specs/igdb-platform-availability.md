@@ -1,8 +1,8 @@
 # Spec: IGDB Platform Availability
 
-> **Status**: `in-progress`
+> **Status**: `done` — Phases 1–2 shipped (availability stored and shown, exclusives flagged); filtering and sorting by availability remain a nice-to-have
 > **Area**: `full-stack`
-> **Last updated**: 2026-09-06
+> **Last updated**: 2026-12-20
 
 ---
 

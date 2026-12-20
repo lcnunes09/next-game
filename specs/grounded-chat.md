@@ -1,8 +1,8 @@
 # Spec: Grounded Chat
 
-> **Status**: `in-progress`
+> **Status**: `done` — Phases 1–3 shipped; nice-to-have items (structured `referenced_games`, LLM-free aggregate answers) remain open
 > **Area**: `full-stack`
-> **Last updated**: 2026-09-07
+> **Last updated**: 2026-12-20
 
 ---
 
