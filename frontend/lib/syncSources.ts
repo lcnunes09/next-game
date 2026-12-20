@@ -163,6 +163,15 @@ export function detailsLineFor(details: SyncDetails | undefined): DetailsLine | 
   }
 }
 
+/**
+ * Whether a Steam sync may replace the whole page with its progress screen.
+ * Only an empty library has nothing else to show; once games exist they stay
+ * on screen and progress is reported by the sources card instead.
+ */
+export function syncTakesOverPage(gameCount: number): boolean {
+  return gameCount === 0
+}
+
 /** Whether anything is moving: a source syncing or details loading. */
 export function isBusy(status: SyncStatus | null): boolean {
   if (!status) return false

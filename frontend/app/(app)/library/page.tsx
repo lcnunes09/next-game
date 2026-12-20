@@ -23,6 +23,7 @@ import { useSession } from "@/components/SessionProvider"
 import { loadVisibleStatuses } from "@/lib/statuses"
 import { availablePlatforms, platformsOf, STEAM_PLATFORM } from "@/lib/platforms"
 import { availableSubscriptionFilters, gameMatchesSubscriptionFilter, isSubscriptionFilterValue } from "@/lib/subscriptions"
+import { syncTakesOverPage } from "@/lib/syncSources"
 import { useSyncStatus } from "@/lib/hooks/useSyncStatus"
 import { useSourcesVisibility } from "@/lib/hooks/useSourcesVisibility"
 import { useReadyNotice } from "@/lib/hooks/useReadyNotice"
@@ -160,6 +161,12 @@ export default function LibraryPage() {
     // The full-page "syncing" state reloads the library itself once its sync ends.
     onSourceSettled: () => { if (pageState !== "syncing") void loadLibrary({ silent: true }) },
   })
+  // Includes a sync running behind the visible game list, reported by the status poll.
+  const syncInProgress =
+    manualSyncing ||
+    pageState === "syncing" ||
+    syncingPlatforms.size > 0 ||
+    (syncStatus?.sources ?? []).some((s) => s.status === "syncing")
   const sourcesCardId = useId()
   const now = useNow()
   const sourcesCardRef = useRef<HTMLDivElement>(null)
@@ -372,8 +379,12 @@ export default function LibraryPage() {
         try { await triggerSync() } catch { /* already syncing */ }
         // A fresh status first: the page-state effect below must not read the previous one.
         await refreshSyncStatus()
-        setSyncMessage("Starting your first Steam library sync…")
-        setPageState("syncing")
+        if (syncTakesOverPage(allGames.length)) {
+          setSyncMessage("Starting your first Steam library sync…")
+          setPageState("syncing")
+        } else {
+          setPageState("ready")
+        }
       } else {
         setPageState("error")
       }
@@ -387,10 +398,13 @@ export default function LibraryPage() {
     try {
       await triggerSync({ force: true })
       await refreshSyncStatus()
-      setSyncMessage("Re-syncing your library with Steam…")
-      setPageState("syncing")
+      // Games already on screen stay there: the sources card shows progress.
+      if (syncTakesOverPage(allGames.length)) {
+        setSyncMessage("Re-syncing your library with Steam…")
+        setPageState("syncing")
+      }
     } catch (err) {
-      setPageState("ready")
+      if (syncTakesOverPage(allGames.length)) setPageState("ready")
       if (err instanceof ApiError) {
         setSyncFailureMessage(err.message)
       } else {
@@ -422,8 +436,10 @@ export default function LibraryPage() {
       if (source.platform === STEAM_PLATFORM) {
         await triggerSync({ force: true })
         await refreshSyncStatus()
-        setSyncMessage("Re-syncing your library with Steam…")
-        setPageState("syncing")
+        if (syncTakesOverPage(allGames.length)) {
+          setSyncMessage("Re-syncing your library with Steam…")
+          setPageState("syncing")
+        }
       } else {
         await syncPlatform(source.platform)
         pollPlatformSync(source.platform)
@@ -505,13 +521,13 @@ export default function LibraryPage() {
               </Button>
               <Button
                 onClick={handleManualSync}
-                disabled={manualSyncing || pageState === "syncing" || syncingPlatforms.size > 0}
+                disabled={syncInProgress}
                 variant="secondary"
                 size="sm"
                 className="gap-2"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${manualSyncing || pageState === "syncing" || syncingPlatforms.size > 0 ? "animate-spin" : ""}`} />
-                {manualSyncing || pageState === "syncing" || syncingPlatforms.size > 0
+                <RefreshCw className={`h-3.5 w-3.5 ${syncInProgress ? "animate-spin" : ""}`} />
+                {syncInProgress
                   ? "Syncing…"
                   : otherPlatforms.length > 0 ? "Sync All" : "Sync Steam"}
               </Button>
