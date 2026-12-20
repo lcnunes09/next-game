@@ -17,7 +17,7 @@ BIN_DIR="${NG_BIN_DIR:-$HOME/.local/bin}"
 # Outside the repo, so `git clean -fdx` or a fresh clone cannot take the backups.
 BACKUP_DIR="${NG_BACKUP_DIR:-$HOME/next-game-backups}"
 # How many dumps to keep when pruning (the newest ones).
-BACKUP_KEEP="${NG_BACKUP_KEEP:-30}"
+BACKUP_KEEP="${NG_BACKUP_KEEP:-5}"
 # A backup newer than this many minutes counts as today's backup.
 BACKUP_FRESH_MINUTES=1380
 CRON_TAG="# next-game-daily-backup"

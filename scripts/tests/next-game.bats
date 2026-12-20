@@ -504,6 +504,15 @@ make_dumps() {
   [[ "$output" == *"Removed 3"* ]]
 }
 
+@test "prune keeps the newest 5 by default" {
+  make_dumps 8
+  run "$SCRIPTS/next-game" prune
+  [ "$status" -eq 0 ]
+  [ "$(backups | wc -l)" -eq 5 ]
+  [[ "$(backups | head -n 1)" == *nextgame-20260104-030000.dump ]]
+  [[ "$output" == *"Removed 3"* ]]
+}
+
 @test "prune does nothing when there are no more than N backups" {
   make_dumps 3
   run "$SCRIPTS/next-game" prune --keep 3
@@ -565,6 +574,13 @@ make_dumps() {
   [ "$(backups | wc -l)" -eq 3 ]
   [[ "$output" == *"Backup saved: "* ]]
   [[ "$(backups | tail -n 1)" != *202601* ]]
+}
+
+@test "a new backup keeps only the newest 5 when NG_BACKUP_KEEP is not set" {
+  make_dumps 7
+  run "$SCRIPTS/next-game" backup
+  [ "$status" -eq 0 ]
+  [ "$(backups | wc -l)" -eq 5 ]
 }
 
 @test "a failed prune after a good backup does not fail the backup" {
