@@ -649,6 +649,7 @@ async def _sync_library_bg(steam_id: str) -> None:
         # AsyncClient per game paid a TCP/TLS handshake ~300 times; a shared
         # client keeps the connection alive across the whole run. Pacing is
         # the steam_web bucket's job, inside fetch_achievements.
+        claim = sync_state.ensure_account(db, user, platforms.STEAM, steam_id)
         async with httpx.AsyncClient(timeout=15) as steam_client:
             for sg in games_for_achievements:
                 game = upsert_game(db, sg)
@@ -660,11 +661,14 @@ async def _sync_library_bg(steam_id: str) -> None:
                     ach_skipped += 1
                 await upsert_user_game(db, user, game, sg, ach, steam_id=steam_id)
 
-                # Commit every 50 games instead of once per game (upsert_game/
+                # Commit every 10 games instead of once per game (upsert_game/
                 # upsert_user_game only flush now) — bounds how long any one
                 # transaction stays open during a sync that's mostly waiting on
-                # Steam's API, without going back to a per-game round trip.
-                if ach_call_count % 50 == 0:
+                # Steam's API, without going back to a per-game round trip. The
+                # same commit refreshes the claim so a sync killed by a restart
+                # is recognised as abandoned soon after.
+                if ach_call_count % 10 == 0:
+                    sync_state.heartbeat(claim, datetime.now(timezone.utc))
                     db.commit()
 
         account = sync_state.ensure_account(db, user, platforms.STEAM, steam_id)
