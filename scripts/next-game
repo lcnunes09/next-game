@@ -8,6 +8,9 @@ SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 REPO="${NG_REPO:-$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)}"
 
 APP_SERVICES=(frontend backend celery celery-sync celery-beat)
+# Every service in docker-compose.yml, for the help screen; a test keeps the
+# two lists the same.
+ALL_SERVICES=(postgres redis ollama "${APP_SERVICES[@]}")
 HEALTH_TIMEOUT="${NG_HEALTH_TIMEOUT:-180}"
 POLL_SECONDS="${NG_POLL_SECONDS:-5}"
 MAX_RESTARTS="${NG_MAX_RESTARTS:-2}"
@@ -55,6 +58,16 @@ setup_colors() {
   fi
 }
 
+# A folder as it is shown in help: the home folder is written as ~ so the
+# screen never carries the name of whoever runs it.
+display_path() {
+  if [[ -n "${HOME:-}" && "$1" == "$HOME"/* ]]; then
+    printf '~%s' "${1#"$HOME"}"
+  else
+    printf '%s' "$1"
+  fi
+}
+
 help_section() { printf '\n%s%s%s\n' "$C_SECTION" "$1" "$C_OFF"; }
 
 # help_cmd "<name and options>" "<example>" "<description line>"...
@@ -79,6 +92,11 @@ help_cmd() {
 usage() {
   setup_colors "${1:-1}"
   printf 'Usage: next-game <command> [options]\n'
+  local services_text
+  printf -v services_text '%s, ' "${ALL_SERVICES[@]}"
+  services_text="${services_text%, }"
+  printf 'Services: %s\n' "$services_text"
+  printf 'Where a command takes a [service] (restart, logs), use one of these names.\n'
 
   help_section "Run the app"
   help_cmd "up [--no-llm]" "up --no-llm" \
@@ -89,8 +107,8 @@ usage() {
   help_cmd "restart [service]" "restart celery" \
     "Restart one service (default: backend) and wait if it is the backend."
   help_cmd "status" "status" \
-    "Show every container, the backend's health, and which commit the" \
-    "running app was built from."
+    "Show every container, the backend's health, which commit the running" \
+    "app was built from, and whether the daily backup is on or off."
   help_cmd "logs [service...]" "logs backend celery" \
     "Follow the logs (default: backend). Ctrl+C stops following."
   help_cmd "llm up|down|status" "llm down" \
@@ -107,7 +125,7 @@ usage() {
 
   help_section "Backups: save and tidy"
   help_cmd "backup" "backup" \
-    "Save a verified copy of the database to $BACKUP_DIR."
+    "Save a verified copy of the database to $(display_path "$BACKUP_DIR")."
   help_cmd "retention [N]" "retention 7" \
     "Show or set how many backups are kept (default 5)." \
     "WARNING: lowering it deletes the older backups at the next backup or prune."
@@ -138,14 +156,13 @@ usage() {
 
   help_section "Setup and help"
   help_cmd "install" "install" \
-    "Link next-game and next-game-update into $BIN_DIR." \
+    "Link next-game and next-game-update into $(display_path "$BIN_DIR")." \
     "An existing file with either name there is kept as <name>.bak."
   help_cmd "help" "help" \
     "Show this help (also -h and --help)."
 
   printf '\nWhen the backend is still not healthy after %ss, it is restarted,\n' "$HEALTH_TIMEOUT"
   printf 'at most %s times, before giving up.\n' "$MAX_RESTARTS"
-  printf 'Colors are off when the output is not a terminal or NO_COLOR is set.\n'
 }
 
 # --- Docker -------------------------------------------------------------------
@@ -536,6 +553,7 @@ cmd_status() {
   health="$(backend_health)"
   say "Backend: ${health:-not running}"
   report_build || true
+  say "Daily backup: $(schedule_state)"
 }
 
 cmd_logs() {
@@ -631,6 +649,12 @@ cron_table() { crontab -l 2>/dev/null || true; }
 
 cron_without_ours() { cron_table | grep -vF -- "$CRON_TAG" || true; }
 
+# on, off, or unknown when there is no crontab to ask.
+schedule_state() {
+  command -v crontab >/dev/null 2>&1 || { printf 'unknown (crontab is not installed)'; return 0; }
+  if grep -qF -- "$CRON_TAG" <<< "$(cron_table)"; then printf 'on'; else printf 'off'; fi
+}
+
 cmd_schedule() {
   case "${1:-}" in
     on|off|status) ;;
@@ -653,7 +677,7 @@ cmd_schedule() {
       say "Daily backup is off."
       ;;
     status)
-      if grep -qF -- "$CRON_TAG" <<< "$(cron_table)"; then say "Daily backup: on"; else say "Daily backup: off"; fi
+      say "Daily backup: $(schedule_state)"
       ;;
   esac
 }

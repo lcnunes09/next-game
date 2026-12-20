@@ -121,13 +121,19 @@ One PR: the parts are small and only make sense together.
 `next-game help` lists every command in sections (the backup commands in two
 of their own), shows an example for each, and carries a `WARNING:` line on each
 command that deletes or overwrites data (`wipe-db`, `restore`, `prune`,
-`retention`). Colors are off for non-terminals, `NO_COLOR` and `TERM=dumb`.
+`retention`). The service names come first, and folders in the home directory
+are written as `~/...` so nothing personal is printed. `status` also reports
+whether the daily backup is on or off (it describes a state, so it fits there
+rather than in the static help). Colors are off for non-terminals, `NO_COLOR`
+and `TERM=dumb`; the help does not say so.
 
 **Test plan** (written first): in `next-game.bats`, help lists every label of
 the `case` in `main()` (so a new command without help fails); every command has
 an `Example:`; the four destructive commands have a `WARNING:` and the safe ones
 do not; no escape codes without a terminal, with `NO_COLOR`, or on a dumb
-terminal; colors appear when forced with `NG_COLOR=always`.
+terminal; colors appear when forced with `NG_COLOR=always`; the service list
+matches `docker-compose.yml`; the home folder never appears in help; `status`
+shows the schedule as on, off, or unknown without `crontab`.
 
 ---
 
@@ -147,3 +153,4 @@ terminal; colors appear when forced with `NG_COLOR=always`.
 | 2026-12-17 | `next-game rebuild` (rebuild what is checked out, no pull) takes the same backup as `update` | Claude |
 | 2026-12-20 | Built pruning, hourly-checked daily backup and the Windows-folder copy; tests in `next-game.bats` | Claude |
 | 2026-12-20 | Reorganized `next-game help` into sections with examples, warnings and colors; a test keeps it complete | Claude |
+| 2026-12-20 | Help lists services first and shows home folders as `~`; `status` shows the daily backup schedule | Claude |

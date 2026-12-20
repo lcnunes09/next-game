@@ -484,6 +484,29 @@ head_sha() { git -C "$NG_REPO" rev-parse --short HEAD; }
   [[ "$output" != *"WARNING"* ]]
 }
 
+@test "status says the daily backup is off when it was never scheduled" {
+  run "$SCRIPTS/next-game" status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Daily backup: off"* ]]
+}
+
+@test "status says the daily backup is on after schedule on" {
+  "$SCRIPTS/next-game" schedule on
+  run "$SCRIPTS/next-game" status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Daily backup: on"* ]]
+  "$SCRIPTS/next-game" schedule off
+  run "$SCRIPTS/next-game" status
+  [[ "$output" == *"Daily backup: off"* ]]
+}
+
+@test "status still works and says so when cron is not installed" {
+  rm "$NG_TEST_DIR/bin/crontab"
+  run "$SCRIPTS/next-game" status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Daily backup: unknown (crontab is not installed)"* ]]
+}
+
 # --- Pruning old backups -------------------------------------------------------
 
 # Makes n dumps named like real ones, oldest first, one per day.
@@ -874,6 +897,55 @@ esc=$'\033'
 @test "a dumb terminal gets no colors" {
   TERM=dumb NG_COLOR=always run "$SCRIPTS/next-game" help
   [[ "$output" != *"$esc"* ]]
+}
+
+# The services in docker-compose.yml: the keys under the top-level services:.
+compose_services() {
+  awk '/^services:/ {s=1; next} s && /^[a-z]/ {exit}
+       s && /^  [a-z][a-z-]*:[[:space:]]*$/ {sub(/:.*/, ""); gsub(/ /, ""); print}' \
+    "$SCRIPTS/../docker-compose.yml"
+}
+
+@test "help lists the services first, before any command section" {
+  run "$SCRIPTS/next-game" help
+  [ "$status" -eq 0 ]
+  local before_first_section="${output%%$'\n\n'*}"
+  [[ "$before_first_section" == *"Services:"* ]]
+  [[ "$before_first_section" == *"restart"* && "$before_first_section" == *"logs"* ]]
+}
+
+@test "the services in help are exactly the ones in docker-compose.yml" {
+  run "$SCRIPTS/next-game" help
+  local listed expected
+  listed="$(grep -m1 '^Services:' <<< "$output" | sed 's/^Services: *//; s/, */\n/g' | sort)"
+  expected="$(compose_services | sort)"
+  [ -n "$expected" ]
+  [ "$listed" = "$expected" ] || { echo "help: $listed"; echo "compose: $expected"; return 1; }
+}
+
+@test "help does not show the home folder of whoever runs it" {
+  unset NG_BIN_DIR NG_BACKUP_DIR
+  export HOME="$NG_TEST_DIR/some-person"
+  run "$SCRIPTS/next-game" help
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$HOME"* ]]
+  [[ "$output" == *"Link next-game and next-game-update into ~/.local/bin."* ]]
+  [[ "$output" == *"Save a verified copy of the database to ~/next-game-backups."* ]]
+}
+
+@test "help shows a folder outside the home folder as it is" {
+  export NG_BIN_DIR=/opt/tools/bin
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"into /opt/tools/bin."* ]]
+}
+
+@test "help no longer has the line about when colors are off" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" != *"Colors are off"* ]]
+}
+
+@test "help says status shows whether the daily backup is on" {
+  [[ "$(help_entry status)" == *"daily backup"* ]]
 }
 
 @test "help, -h and --help print the same text and exit 0" {
