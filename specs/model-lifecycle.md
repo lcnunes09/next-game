@@ -1,8 +1,8 @@
 # Spec: Model lifecycle (offline startup, on-demand LLM)
 
-> **Status**: `done` — Phases 1–2 shipped (#303, #304); the "waking up" UI note and Phase 3 (embedder memory) remain open
+> **Status**: `in progress` — Phases 1–2 shipped (#303, #304); Phase 4 (AI optional) in review; the "waking up" UI note and Phase 3 (embedder memory) remain open
 > **Area**: `backend` | `ml` | `infra`
-> **Last updated**: 2026-12-20
+> **Last updated**: 2026-12-21
 
 ---
 
@@ -46,6 +46,10 @@ to use it and unloaded when they stop.
 - [x] The first chat or mood search after idle does not pay the full cold
       load on the request path when the UI can see it coming (Phase 2).
 - [x] `/health` never depends on the LLM being loaded (Phases 1 and 2).
+
+- [x] The AI is optional: with it turned off, no Ollama container runs, no
+      model is downloaded or kept in memory, and the AI features say so
+      instead of failing (Phase 4).
 
 ### Nice-to-have
 - [ ] The UI shows "Waking up the assistant…" while the LLM loads (Phase 2).
@@ -157,6 +161,47 @@ to use it.
 - Integration: `/health` returns 200 with Ollama unreachable.
 - Frontend unit: warm is called on chat mount; the throttle sends once per window and never throws.
 
+### Phase 4 — AI optional
+
+**Goal**: people whose computers cannot run a 7B model can use everything
+else.
+
+**Decisions**:
+
+| Decision | Chosen | Reason |
+|---|---|---|
+| Default | **On** | An existing install keeps working with no action, and chat and mood search are part of what the app is for. Turning it off is one command. |
+| Where the setting lives | A file in `~/.config/next-game/ai`, read by the `next-game` command | Same pattern as the LAN setting; survives restarts and updates; needs no database change and no secrets. |
+| How the backend learns it | `AI_ENABLED` env var, filled from `NG_AI_ENABLED` in `docker-compose.yml` (default `true`) | One switch, set by the command only. A plain `docker compose up` keeps the AI on, so nobody is surprised. |
+| How Ollama stays stopped | The command never names the `ollama` service while AI is off, and `ai off` stops it | No compose profiles: they would change what a plain `docker compose up` starts. |
+| Where the backend refuses | One guard in `llm/ollama_client._get_client()` raises `AiDisabled`; the chat, mood, warm, status, review-improve and model-status routes answer before touching Ollama | A single choke point means no future caller can reach Ollama by accident. Callers that already fall back when Ollama is down fall back the same way. |
+| What the user sees | 503 `AI is turned off.`; `/api/llm/status` reports `disabled`; the UI reads it once (`useAiEnabled`) and shows a short notice on Chat and Mood Search and hides the writing check | Honest and short, with the command that turns it back on. |
+
+`/health` does not read the setting. Embeddings, recommendations and syncing
+do not use Ollama, so they are unchanged. Turning the AI off and on removes no
+container volume: the database and `ollama_data` (the downloaded model) stay.
+
+**Changes**: `backend/config.py` (`ai_enabled`), `llm/ollama_client.py`
+(`AiDisabled`, guard, `model_status`/`warm_model`), `api/llm_router.py`,
+`api/reviews.py`, `api/dataset.py`, `schemas.py`, `docker-compose.yml`,
+`scripts/next-game` (`ai on|off|status`, `up`/`llm up`/`status` aware of it),
+frontend (`useAiEnabled`, `AiOffNotice`, Chat, Recommendations, ReviewForm),
+`docs/commands.md`, `docs/troubleshooting.md`, `README.md`.
+
+**Test plan**:
+- Backend unit: with the switch off, `_get_client()` raises `AiDisabled`,
+  `model_status()` is `disabled`, `warm_model()` is `False`, `chat()` falls
+  back, and none of them builds an Ollama client.
+- Backend integration: chat, mood and review-improve return 503 `AI is turned
+  off.` without calling the model; warm returns 202 `disabled`; status and
+  model-status report `disabled`; `/health` is 200; turning it back on restores chat.
+- CLI (bats): `ai off` saves, stops only Ollama and recreates only the four
+  services that read the setting; nothing is removed; `up` and `llm up` never
+  start Ollama while off; `ai on` reverses it; a value in the shell cannot
+  change the setting; help lists the command.
+- Frontend: `useAiEnabled` is `false` only for `disabled` and counts a failed
+  call as on; Chat shows the notice and never warms; the review writing check is hidden.
+
 ### Phase 3 — Embedder memory (to decide)
 
 Each uvicorn worker (4) and each Celery worker holds its own copy of the
@@ -186,3 +231,4 @@ work until we have numbers.
 |---|---|---|
 | 2026-12-17 | Initial draft: offline startup (Phase 1), LLM on demand (Phase 2), embedder memory (Phase 3, undecided) | Claude |
 | 2026-12-17 | Phase 1 merged (PR #303). Phase 2 built; "waking up" UI note deferred to nice-to-have | Claude |
+| 2026-12-21 | Phase 4 added: the AI is optional (`next-game ai on\|off\|status`), default on | Claude |

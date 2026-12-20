@@ -13,6 +13,7 @@ from api.deps import current_steam_id, current_user
 from models import User, Game, UserReview, UserGame
 from schemas import UserReviewCreate, UserReviewUpdate, UserReviewRead, ReviewImproveRequest, ReviewImproveResponse
 from llm.ollama_client import improve_review_text
+from api.llm_router import require_ai_enabled
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -153,6 +154,7 @@ def improve_review(payload: ReviewImproveRequest, steam_id: str = Depends(curren
     if not text:
         raise HTTPException(status_code=400, detail="Review text is empty")
 
+    require_ai_enabled()
     try:
         improved = improve_review_text(text)
     except Exception:

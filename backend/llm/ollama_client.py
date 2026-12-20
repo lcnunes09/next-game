@@ -422,7 +422,17 @@ Critical rules:
 - Keep responses under 3 paragraphs; no filler openers or disclaimers"""
 
 
+class AiDisabled(RuntimeError):
+    """Raised instead of contacting Ollama when AI_ENABLED is false.
+
+    One guard in _get_client() covers every caller, so no code path can open a
+    connection to Ollama while the AI is turned off. Callers that already fall
+    back when Ollama is unreachable fall back the same way here."""
+
+
 def _get_client():
+    if not settings.ai_enabled:
+        raise AiDisabled("AI is turned off (AI_ENABLED=false)")
     # ollama.Client passes timeout=None to httpx by default, i.e. no timeout
     # at all — a stuck/overloaded Ollama server would hang the request
     # forever instead of raising, so callers relying on a graceful fallback
@@ -444,6 +454,8 @@ def model_status() -> dict:
     Never raises: the UI calls this to decide whether to say the assistant
     is waking up, and /health must not depend on it (specs/model-lifecycle.md).
     """
+    if not settings.ai_enabled:
+        return {"state": "disabled", "model": settings.ollama_model, "expires_at": None}
     model = _resolve_model()
     try:
         running = _get_client().ps().get("models", [])
@@ -470,7 +482,10 @@ def warm_model() -> bool:
     instead of landing on their request. Ollama unloads the model again after
     OLLAMA_KEEP_ALIVE idle minutes (docker-compose.yml); nothing keeps it warm
     on a schedule any more (specs/model-lifecycle.md, Phase 2). Returns early
-    when the model is already loaded, so repeated calls are cheap."""
+    when the model is already loaded, so repeated calls are cheap. Does
+    nothing (returns False) while the AI is turned off."""
+    if not settings.ai_enabled:
+        return False
     try:
         if model_status()["state"] == "loaded":
             return True

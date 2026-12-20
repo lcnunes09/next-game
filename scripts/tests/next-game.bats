@@ -18,6 +18,8 @@ setup() {
 echo "$*" >> "$NG_TEST_CALLS"
 # What the LAN settings looked like for this call, for the lan tests.
 echo "bind=${NG_FRONTEND_BIND-unset} url=${NG_PUBLIC_URL-unset}" >> "$NG_TEST_DIR/env-log"
+# What the AI setting looked like for this call, for the ai tests.
+echo "ai=${NG_AI_ENABLED-unset}" >> "$NG_TEST_DIR/ai-log"
 case "$*" in
   info) [[ ! -f "$NG_TEST_DIR/docker-down" ]] ;;
   "compose ps --format {{.Health}} backend")
@@ -1110,4 +1112,125 @@ next_state() { cat "$NG_CONFIG_DIR/lan-host" 2>/dev/null || true; }
   [[ "$output" == *"NEXTAUTH_URL: http://192.168.1.50:3000"* ]]
   # Only the frontend is ever opened up: exactly one service is on 0.0.0.0.
   [[ "$(grep -c 'host_ip: 0.0.0.0' <<< "$output")" -eq 1 ]]
+}
+
+
+# ── ai on|off|status ──────────────────────────────────────────────────────────
+
+last_ai() { tail -n 1 "$NG_TEST_DIR/ai-log"; }
+APP_ONLY="backend celery celery-sync celery-beat"
+
+@test "ai status says on when it was never changed" {
+  run "$SCRIPTS/next-game" ai status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"AI: on"* ]]
+}
+
+@test "ai without a valid subcommand shows its usage" {
+  run "$SCRIPTS/next-game" ai
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"usage: next-game ai on|off|status"* ]]
+  run "$SCRIPTS/next-game" ai maybe
+  [ "$status" -ne 0 ]
+}
+
+@test "ai off saves the setting, stops Ollama and restarts the backend side with AI off" {
+  printf 'postgres\nfrontend\nbackend\nollama\n' > "$NG_TEST_DIR/running"
+  run "$SCRIPTS/next-game" ai off
+  [ "$status" -eq 0 ]
+  grep -qx "compose stop ollama" "$NG_TEST_CALLS"
+  grep -qx "compose up -d --no-deps $APP_ONLY" "$NG_TEST_CALLS"
+  [[ "$(last_ai)" == "ai=false" ]]
+  [[ "$output" == *"AI is off"* ]]
+  run "$SCRIPTS/next-game" ai status
+  [[ "$output" == *"AI: off"* ]]
+}
+
+@test "ai off only changes the setting while the app is stopped" {
+  run "$SCRIPTS/next-game" ai off
+  [ "$status" -eq 0 ]
+  [ "$(count_calls "compose up -d --no-deps $APP_ONLY")" -eq 0 ]
+  [[ "$output" == *"next time you run: next-game up"* ]]
+  run "$SCRIPTS/next-game" ai status
+  [[ "$output" == *"AI: off"* ]]
+}
+
+@test "ai off never removes containers, volumes or data" {
+  printf 'postgres\nfrontend\nbackend\nollama\n' > "$NG_TEST_DIR/running"
+  "$SCRIPTS/next-game" ai off
+  "$SCRIPTS/next-game" ai on
+  ! grep -E "(^| )(down|rm|-v|--volumes)( |$)|volume rm|dropdb" "$NG_TEST_CALLS"
+}
+
+@test "up leaves Ollama out while AI is off" {
+  "$SCRIPTS/next-game" ai off
+  : > "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  grep -qx "compose up -d postgres redis frontend backend celery celery-sync celery-beat" "$NG_TEST_CALLS"
+  [[ "$(last_ai)" == "ai=false" ]]
+}
+
+@test "up starts Ollama again after ai on" {
+  "$SCRIPTS/next-game" ai off
+  "$SCRIPTS/next-game" ai on
+  : > "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" up
+  grep -qx "compose up -d" "$NG_TEST_CALLS"
+  [[ "$(last_ai)" == "ai=true" ]]
+}
+
+@test "ai on starts Ollama and restarts the backend side with AI on" {
+  "$SCRIPTS/next-game" ai off
+  printf 'postgres\nfrontend\nbackend\n' > "$NG_TEST_DIR/running"
+  : > "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" ai on
+  [ "$status" -eq 0 ]
+  grep -qx "compose up -d ollama" "$NG_TEST_CALLS"
+  grep -qx "compose up -d --no-deps $APP_ONLY" "$NG_TEST_CALLS"
+  [[ "$(last_ai)" == "ai=true" ]]
+  run "$SCRIPTS/next-game" ai status
+  [[ "$output" == *"AI: on"* ]]
+}
+
+@test "ai on while the app is stopped does not start anything" {
+  "$SCRIPTS/next-game" ai off
+  : > "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" ai on
+  [ "$status" -eq 0 ]
+  [ "$(count_calls 'compose up -d ollama')" -eq 0 ]
+  [[ "$output" == *"next time you run: next-game up"* ]]
+}
+
+@test "llm up refuses while AI is off" {
+  "$SCRIPTS/next-game" ai off
+  : > "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" llm up
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"AI is off"* ]]
+  [[ "$output" == *"next-game ai on"* ]]
+  [ "$(count_calls 'compose up -d ollama')" -eq 0 ]
+}
+
+@test "the AI setting from the shell never leaks in while it is on" {
+  NG_AI_ENABLED=false run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  [[ "$(last_ai)" == "ai=true" ]]
+}
+
+@test "status shows whether AI is on" {
+  run "$SCRIPTS/next-game" status
+  [[ "$output" == *"AI: on"* ]]
+  "$SCRIPTS/next-game" ai off
+  run "$SCRIPTS/next-game" status
+  [[ "$output" == *"AI: off"* ]]
+}
+
+@test "help lists the ai command" {
+  [[ "$(help_entry ai)" == *"Example: next-game ai off"* ]]
+  [[ "$(help_entry ai)" != *"WARNING:"* ]]
+}
+
+@test "the compose file passes the AI setting to the backend and celery, on by default" {
+  grep -q 'AI_ENABLED: ${NG_AI_ENABLED:-true}' "$SCRIPTS/../docker-compose.yml"
 }

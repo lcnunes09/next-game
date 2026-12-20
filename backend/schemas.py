@@ -378,12 +378,12 @@ class ExplainRequest(BaseModel):
 
 class LlmWarmRead(BaseModel):
     """POST /api/llm/warm — the load was scheduled, not finished."""
-    status: Literal["warming"]
+    status: Literal["warming", "disabled"]
 
 
 class LlmStatusRead(BaseModel):
     """GET /api/llm/status — whether the chat model is in memory right now."""
-    state: Literal["loaded", "unloaded", "unavailable"]
+    state: Literal["loaded", "unloaded", "unavailable", "disabled"]
     model: str
     expires_at: Optional[str] = None
 

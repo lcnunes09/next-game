@@ -31,6 +31,7 @@ vi.mock("@/components/ui/dialog", () => ({
 
 vi.mock("@/lib/api", () => ({
   updateUserGame: vi.fn(),
+  getLlmStatus: () => Promise.resolve({ state: "unloaded", model: "m", expires_at: null }),
   // A game with no steam_appid triggers the component's own background
   // enrichment effect (unrelated to Save/Hide) — mocked so it resolves
   // quietly instead of an unhandled rejection when tests use that case.

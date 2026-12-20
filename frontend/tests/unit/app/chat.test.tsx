@@ -8,11 +8,13 @@ import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 const mockSendChat = vi.fn()
+const mockGetLlmStatus = vi.fn()
 vi.mock("@/lib/api", () => ({
   sendChat: (...args: unknown[]) => mockSendChat(...args),
   loadChatSessions: vi.fn().mockResolvedValue([]),
   saveChatSession: vi.fn().mockResolvedValue({}),
   deleteChatSession: vi.fn().mockResolvedValue(undefined),
+  getLlmStatus: (...args: unknown[]) => mockGetLlmStatus(...args),
 }))
 const mockWarmAssistantSoon = vi.fn()
 vi.mock("@/lib/assistantWarmup", () => ({
@@ -25,6 +27,7 @@ vi.mock("@/components/SessionProvider", () => ({
 // jsdom has no layout, so the page's scroll-to-bottom effect needs a stub.
 Element.prototype.scrollIntoView = vi.fn()
 
+import { resetAiEnabledCache } from "@/lib/hooks/useAiEnabled"
 const ChatPage = (await import("@/app/(app)/chat/page")).default
 
 async function renderReady() {
@@ -45,6 +48,8 @@ async function ask(text: string, expectedCalls: number) {
 describe("ChatPage history", () => {
   beforeEach(() => {
     mockSendChat.mockReset()
+    mockGetLlmStatus.mockReset().mockResolvedValue({ state: "unloaded", model: "m", expires_at: null })
+    resetAiEnabledCache()
     localStorage.clear()
   })
 
@@ -174,5 +179,28 @@ describe("ChatPage model warm-up", () => {
   it("asks the assistant to warm up when the page opens", async () => {
     await renderReady()
     expect(mockWarmAssistantSoon).toHaveBeenCalledOnce()
+  })
+})
+
+
+describe("ChatPage with the AI turned off", () => {
+  beforeEach(() => {
+    mockSendChat.mockReset()
+    mockWarmAssistantSoon.mockReset()
+    mockGetLlmStatus.mockReset().mockResolvedValue({ state: "disabled", model: "m", expires_at: null })
+    resetAiEnabledCache()
+    localStorage.clear()
+  })
+
+  afterEach(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900))
+  })
+
+  it("shows a short notice instead of the chat box, and never warms the model", async () => {
+    render(<ChatPage />)
+    expect(await screen.findByText(/AI is turned off/i)).toBeInTheDocument()
+    expect(screen.getByText(/next-game ai on/)).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText("Ask about any game…")).not.toBeInTheDocument()
+    expect(mockWarmAssistantSoon).not.toHaveBeenCalled()
   })
 })

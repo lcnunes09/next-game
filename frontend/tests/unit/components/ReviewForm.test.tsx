@@ -5,6 +5,7 @@ import { HttpResponse } from "msw"
 import { server } from "../../mocks/server"
 import { ReviewForm } from "@/components/ReviewForm"
 import { mswGet, mswPost, mswPatch } from "../../mocks/msw-handlers"
+import { resetAiEnabledCache } from "@/lib/hooks/useAiEnabled"
 
 const GAME_ID = 570
 
@@ -370,5 +371,21 @@ describe("ReviewForm", () => {
         })
       })
     })
+  })
+})
+
+
+describe("ReviewForm with the AI turned off", () => {
+  it("hides the writing check but keeps the review box", async () => {
+    resetAiEnabledCache()
+    server.use(
+      mswGet(`reviews/game/${GAME_ID}`, () => new HttpResponse(null, { status: 404 })),
+      mswGet(`llm/status`, () => HttpResponse.json({ state: "disabled", model: "m", expires_at: null })),
+    )
+    render(<ReviewForm gameId={GAME_ID} gameName="Dota 2" />)
+    await waitFor(() => expect(screen.getByText("Review for Dota 2")).toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText("Check my writing")).not.toBeInTheDocument())
+    expect(screen.getByRole("textbox")).toBeInTheDocument()
+    resetAiEnabledCache()
   })
 })

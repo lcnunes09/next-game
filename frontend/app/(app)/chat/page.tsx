@@ -10,6 +10,8 @@ import { navIcon } from "@/lib/nav"
 import { sendChat, loadChatSessions, saveChatSession, deleteChatSession, type ChatTurn } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
 import { warmAssistantSoon } from "@/lib/assistantWarmup"
+import { useAiEnabled } from "@/lib/hooks/useAiEnabled"
+import { AiOffNotice } from "@/components/AiOffNotice"
 
 interface Message {
   role: "user" | "assistant"
@@ -62,7 +64,7 @@ const SUGGESTED_PROMPTS = [
   "What makes From Software games special?",
 ]
 
-export default function ChatPage() {
+function ChatPageBody() {
   const { steamId } = useSession()
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([])
   const [activeId, setActiveId] = useState<string>("")
@@ -436,4 +438,24 @@ export default function ChatPage() {
       </div>
     </>
   )
+}
+
+/**
+ * With the AI turned off (`next-game ai off`) there is nothing to chat with,
+ * so the page says so instead of failing on the first message. The body only
+ * mounts once the AI is known to be on, so a turned-off AI is never asked to
+ * warm up.
+ */
+export default function ChatPage() {
+  const aiEnabled = useAiEnabled()
+  if (aiEnabled === false) {
+    return (
+      <>
+        <PageHeader title="AI Chat" icon={navIcon("/chat")} subtitle="Ask anything about games" />
+        <AiOffNotice feature="chat" />
+      </>
+    )
+  }
+  if (aiEnabled === null) return null
+  return <ChatPageBody />
 }

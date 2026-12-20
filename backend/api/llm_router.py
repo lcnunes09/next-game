@@ -24,7 +24,19 @@ settings = get_settings()
 _OLLAMA_BUCKET = "ollama"
 
 
+AI_OFF_DETAIL = "AI is turned off."
+
+
+def require_ai_enabled() -> None:
+    """503 with a plain message when the owner turned the AI off
+    (`next-game ai off`). 503 rather than 404: the feature exists, it is just
+    unavailable right now, and the UI shows the message as is."""
+    if not settings.ai_enabled:
+        raise HTTPException(status_code=503, detail=AI_OFF_DETAIL)
+
+
 def _acquire_ollama_or_503() -> None:
+    require_ai_enabled()
     try:
         acquire(settings.redis_url, _OLLAMA_BUCKET, lane=Lane.INTERACTIVE, timeout=10)
     except RateLimitTimeout:
@@ -63,6 +75,8 @@ def mood_game_search(body: ChatMessage, db: Session = Depends(get_db), user: Use
 def warm_assistant(background_tasks: BackgroundTasks, user: User = Depends(current_user)):
     # 202 Accepted: the load can take up to a minute, and the caller must not
     # wait for it. The task runs after the response is sent.
+    if not settings.ai_enabled:
+        return LlmWarmRead(status="disabled")
     background_tasks.add_task(warm_model)
     return LlmWarmRead(status="warming")
 

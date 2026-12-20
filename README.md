@@ -53,6 +53,10 @@ the language model).
    docker compose up -d
    docker compose exec ollama ollama pull openhermes   # the local AI model
    ```
+   The AI is optional. If your computer cannot spare the memory for it, skip the
+   `ollama pull` line and run `next-game ai off` after installing the command
+   (see [docs/commands.md](docs/commands.md#the-ai-is-optional)). Everything
+   except chat, Mood Search and the AI writing aids works without it.
    The backend takes about two minutes to become healthy the first time.
 4. **Open** [http://localhost:3000](http://localhost:3000) and sign in with
    Steam. Your library syncs automatically (1 to 2 minutes for 100 games).

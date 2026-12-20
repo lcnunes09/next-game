@@ -2244,3 +2244,37 @@ class TestImproveReviewText:
             with pytest.raises(Exception, match="Ollama unreachable"):
                 improve_review_text("some review text")
                 assert call_args[1]["options"]["num_predict"] == 500
+
+
+class TestAiTurnedOff:
+    """AI_ENABLED=false: the client must not open a connection to Ollama."""
+
+    @pytest.fixture(autouse=True)
+    def _off(self, monkeypatch):
+        from config import get_settings
+        monkeypatch.setattr(get_settings(), "ai_enabled", False)
+
+    def test_get_client_raises_ai_disabled(self):
+        from llm.ollama_client import AiDisabled, _get_client
+        with pytest.raises(AiDisabled):
+            _get_client()
+
+    def test_model_status_is_disabled_and_makes_no_call(self):
+        with patch("llm.ollama_client.ollama") as ollama_mod:
+            assert model_status()["state"] == "disabled"
+        ollama_mod.Client.assert_not_called()
+
+    def test_warm_model_returns_false_and_makes_no_call(self):
+        with patch("llm.ollama_client.ollama") as ollama_mod:
+            assert warm_model() is False
+        ollama_mod.Client.assert_not_called()
+
+    def test_chat_falls_back_without_calling_ollama(self):
+        with patch("llm.ollama_client.ollama") as ollama_mod:
+            assert isinstance(chat("hi"), str)
+        ollama_mod.Client.assert_not_called()
+
+    def test_improve_review_text_raises_instead_of_echoing(self):
+        from llm.ollama_client import AiDisabled
+        with pytest.raises(AiDisabled):
+            improve_review_text("some draft")

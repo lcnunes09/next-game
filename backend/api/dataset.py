@@ -505,6 +505,9 @@ def _embed_reviews_bg():
 @router.get("/model-status")
 async def model_status():
     """Return info about the configured Ollama model and whether it's downloaded."""
+    if not settings.ai_enabled:
+        # Nothing is running to ask; do not try to reach Ollama.
+        return {"configured": settings.ollama_model, "status": "disabled"}
     try:
         import httpx
         
