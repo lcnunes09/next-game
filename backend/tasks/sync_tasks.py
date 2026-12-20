@@ -172,11 +172,14 @@ def sync_library_task(self, steam_id: str = None):
                     ach_skipped += 1
                 run_async(upsert_user_game(db, user, game, sg, ach, steam_id=target_steam_id))
 
-                # Commit every 50 games instead of once per game (upsert_game/
+                # Commit every 10 games instead of once per game (upsert_game/
                 # upsert_user_game only flush now) — bounds how long any one
                 # transaction stays open during a sync that's mostly waiting on
-                # Steam's API, without going back to a per-game round trip.
-                if (i + 1) % 50 == 0:
+                # Steam's API, without going back to a per-game round trip. The
+                # same commit refreshes the claim so a sync killed by a restart
+                # is recognised as abandoned soon after.
+                if (i + 1) % 10 == 0:
+                    sync_state.heartbeat(account, datetime.now(timezone.utc))
                     db.commit()
         finally:
             run_async(steam_client.aclose())

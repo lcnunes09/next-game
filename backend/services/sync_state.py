@@ -24,6 +24,12 @@ logger = logging.getLogger(__name__)
 #: treat a claim older than this as abandoned.
 STALE_SYNC_MAX_AGE = timedelta(minutes=90)
 
+#: Steam's sync refreshes its claim every few games (see ``heartbeat``), so a
+#: claim this old means the process holding it died, for example when a
+#: container was rebuilt mid-sync. Waiting the full 90 minutes would leave the
+#: Library page showing a frozen "Syncing" for no reason.
+STEAM_STALE_AFTER = timedelta(minutes=15)
+
 
 def ensure_aware_utc(dt: datetime) -> datetime:
     """
@@ -90,7 +96,18 @@ def is_stale(account: PlatformAccount, now: datetime) -> bool:
     if account is None or account.sync_started_at is None:
         return False
     started = ensure_aware_utc(account.sync_started_at)
-    return (ensure_aware_utc(now) - started) > STALE_SYNC_MAX_AGE
+    limit = STEAM_STALE_AFTER if account.platform == platforms.STEAM else STALE_SYNC_MAX_AGE
+    return (ensure_aware_utc(now) - started) > limit
+
+
+def heartbeat(account: PlatformAccount, now: datetime) -> None:
+    """
+    Tell everyone the running sync is still alive.
+
+    Moves the claim's timestamp forward; the caller commits. A claim that stops
+    being refreshed is eventually treated as abandoned by ``is_stale``.
+    """
+    account.sync_started_at = now
 
 
 def clear_started(platform: str, platform_user_id: str) -> None:

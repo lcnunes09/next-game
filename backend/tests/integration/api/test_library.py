@@ -1069,6 +1069,20 @@ class TestSyncStatus:
         assert response.json()["status"] == "complete"
         assert steam_account(db, STEAM_ID).sync_started_at is None
 
+    async def test_clears_a_steam_claim_left_behind_by_a_restart(self, client: AsyncClient, db):
+        """A sync killed by a rebuild stops refreshing its claim; the page must recover within minutes."""
+        from datetime import datetime, timedelta, timezone
+
+        user = make_user(db)
+        steam_account(db, STEAM_ID).last_sync_at = datetime.now(timezone.utc) - timedelta(hours=2)
+        steam_account(db, STEAM_ID).sync_started_at = datetime.now(timezone.utc) - timedelta(minutes=20)
+        db.commit()
+        response = await client.get("/api/library/sync-status")
+        body = response.json()
+        assert body["status"] == "complete"
+        assert {s["platform"]: s["status"] for s in body["sources"]}["steam"] == "synced"
+        assert steam_account(db, STEAM_ID).sync_started_at is None
+
     async def test_returns_error_when_last_sync_failed(self, client: AsyncClient, db):
         from datetime import datetime, timezone
 
@@ -1292,8 +1306,8 @@ class TestSyncLibraryBackground:
     async def test_bg_sync_commits_in_batches_not_once_per_game(self, db):
         """Regression guard: upsert_game/upsert_user_game used to each
         commit per call — ~2 round-trip commits per owned game. A 60-game
-        sync (comfortably over one 50-game commit boundary) should commit a
-        small, bounded number of times, not roughly 2x the game count."""
+        sync should commit once per 10-game batch (which also refreshes the
+        sync claim), not roughly 2x the game count."""
         from unittest.mock import AsyncMock, patch
         from sqlalchemy.orm import Session
         from api.library import _sync_library_bg
@@ -1324,10 +1338,10 @@ class TestSyncLibraryBackground:
             await _sync_library_bg(STEAM_ID)
 
         # Previously: ~2 commits/game (120) + a couple more = well over 100.
-        # Now: one at the 50-game boundary, one for the account row, plus a
-        # couple of incidental commits elsewhere in the sync (user upsert,
-        # sync-state bookkeeping) — a handful, not triple digits.
-        assert commit_count <= 6, f"expected a handful of batched commits, got {commit_count}"
+        # Now: one per 10-game batch (6), one for the account row, plus a
+        # few incidental commits elsewhere in the sync (user upsert,
+        # sync-state bookkeeping) — about a dozen, not triple digits.
+        assert commit_count <= 14, f"expected batched commits, got {commit_count}"
 
         from models import UserGame
         assert db.query(UserGame).count() == 60
