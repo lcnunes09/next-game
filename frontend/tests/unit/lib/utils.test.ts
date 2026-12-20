@@ -4,7 +4,7 @@
  * Covers: formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, runBounded
  */
 import { describe, it, expect, vi } from "vitest"
-import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, daysSince, daysUntil, formatDaysUntil, isFutureDate, runBounded, isUsableLandscapeArtwork, coverThumbSrcs, landscapeCoverSrcs } from "@/lib/utils"
+import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, daysSince, daysUntil, formatDaysUntil, isFutureDate, runBounded, isUsableLandscapeArtwork, coverThumbSrcs, landscapeCoverSrcs, heroImageSrcs } from "@/lib/utils"
 import { makeGame } from "../../fixtures/factories"
 
 describe("runBounded", () => {
@@ -372,5 +372,31 @@ describe("isFutureDate", () => {
   it("works for a naive UTC timestamp with no Z suffix", () => {
     const tomorrow = new Date(Date.now() + 86400000).toISOString().replace("Z", "")
     expect(isFutureDate(tomorrow)).toBe(true)
+  })
+})
+
+describe("heroImageSrcs", () => {
+  it("leads with a usable IGDB artwork, then header_image, then IGDB's cover", () => {
+    const game = makeGame({
+      header_image: "https://cdn.example.com/header.jpg",
+      igdb_artwork_url: "https://images.igdb.com/art.jpg",
+      igdb_artwork_width: 1920, igdb_artwork_height: 1080,
+      igdb_cover_url: "https://images.igdb.com/cover.jpg",
+    })
+    expect(heroImageSrcs(game)).toEqual([
+      "https://images.igdb.com/art.jpg",
+      "https://cdn.example.com/header.jpg",
+      "https://images.igdb.com/cover.jpg",
+    ])
+  })
+
+  it("skips an IGDB artwork with a bad aspect ratio", () => {
+    const game = makeGame({
+      header_image: null,
+      igdb_artwork_url: "https://images.igdb.com/near-square.jpg",
+      igdb_artwork_width: 1000, igdb_artwork_height: 900,
+      igdb_cover_url: null,
+    })
+    expect(heroImageSrcs(game).filter(Boolean)).toEqual([])
   })
 })

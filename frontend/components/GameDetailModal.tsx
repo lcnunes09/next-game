@@ -1,6 +1,6 @@
 "use client"
 
-import Image from "next/image"
+import { CoverImage } from "@/components/cards/CoverImage"
 import { useState, useEffect, useRef } from "react"
 import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play, Wrench, Check, Loader2, Joystick } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -9,7 +9,7 @@ import { ReviewForm } from "@/components/ReviewForm"
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { InfoTooltip } from "@/components/InfoTooltip"
-import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreColors, displayIgdbRating, isUsableLandscapeArtwork } from "@/lib/utils"
+import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreColors, displayIgdbRating, heroImageSrcs } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
 import { ADDABLE_PLATFORM_CONFIG, PS_CONSOLE_CONFIG, platformConfig } from "@/lib/platforms"
 import { isPlatformExclusive } from "@/lib/igdbPlatforms"
@@ -385,13 +385,10 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const igdbRating = displayIgdbRating(game)
   const igdbNoRating = !!game.igdb_enriched_at && !igdbRating
 
-  // Hero — IGDB's widescreen artwork is the only genuinely banner-shaped
-  // image across all three platforms (Steam's header_image is a real
-  // banner too, but Xbox/PlayStation sync a tile/icon into that same
-  // field). A known-bad aspect ratio (cut/cropped images) skips it, same
-  // guard as the card thumbnails.
-  const heroArtworkIsUsable = isUsableLandscapeArtwork(game.igdb_artwork_width, game.igdb_artwork_height)
-  const heroImage = (heroArtworkIsUsable && game.igdb_artwork_url) || game.header_image || null
+  // Hero — candidates come from heroImageSrcs and are walked live by
+  // CoverImage, so a 404 on one falls through to the next and finally to
+  // the placeholder, exactly like the cards.
+  const heroSrcs = heroImageSrcs(game)
 
   const handleRecheckIgdb = async () => {
     if (recheckingIgdb) return
@@ -581,21 +578,12 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
           Library details for {game.name}: playtime, achievements, status, and personal rating.
         </DialogDescription>
         <div className="relative h-60 w-full overflow-hidden rounded-t-xl">
-          {heroImage ? (
-            <Image
-              src={heroImage}
-              alt={game.name}
-              fill
-              sizes="(max-width: 42rem) 100vw, 42rem"
-              className="object-cover"
-              priority
-              unoptimized
-            />
-          ) : (
-            <div className="absolute inset-0 bg-linear-to-br from-purple-900/30 via-bg-card to-bg-card flex items-center justify-center">
-              <span className="text-5xl opacity-20">🎮</span>
-            </div>
-          )}
+          <CoverImage
+            srcs={heroSrcs}
+            alt={game.name}
+            sizes="(max-width: 42rem) 100vw, 42rem"
+            priority
+          />
           <div className="absolute inset-0 bg-linear-to-t from-bg-card via-bg-card/60 to-transparent" />
         </div>
 
