@@ -1,10 +1,11 @@
 /**
- * Library sources card: accessibility in every state, keyboard reach, reduced motion.
- * See specs/sync-visibility.md Phase 1.
+ * Library sources card: accessibility in every state, keyboard reach, reduced motion,
+ * the one-time ready notice and per-card details placeholders.
+ * See specs/sync-visibility.md Phases 1, 1b and 2.
  */
 import { test, expect, type Page } from "@playwright/test"
 import AxeBuilder from "@axe-core/playwright"
-import { mockApiRoutes } from "./helpers/mock-api"
+import { mockApiRoutes, mockGame, mockUserGame } from "./helpers/mock-api"
 
 type Source = {
   platform: string; label: string; linked: boolean; status: string; game_count: number
@@ -61,7 +62,11 @@ const STATES: Record<string, ReturnType<typeof statusBody>> = {
   outdated: statusBody(SYNCED, { ...SYNCED, game_count: 31, last_sync_at: ago(30 * DAY_MS) }, {}),
 }
 
-async function openLibrary(page: Page, body: unknown) {
+const READY_DISMISSED_KEY = "ng_ready_notice_dismissed"
+
+/** Opens the Library page. The ready notice starts dismissed unless `freshNotice` is set. */
+async function openLibrary(page: Page, body: unknown, { freshNotice = false } = {}) {
+  if (!freshNotice) await page.addInitScript((key) => localStorage.setItem(key, "1"), READY_DISMISSED_KEY)
   await mockApiRoutes(page)
   await page.route("**/api/proxy/library/sync-status", (route) => route.fulfill({ status: 200, json: body }))
   await page.goto("/library")
@@ -175,5 +180,62 @@ test.describe("Library sources card", () => {
     await openLibrary(page, STATES.syncing)
     const indicator = page.getByRole("progressbar", { name: "Finding your games on Steam" }).locator("> div")
     await expect(indicator).toHaveCSS("animation-name", "slide-bar")
+  })
+})
+
+test.describe("Library ready notice", () => {
+  const notice = (page: Page) => page.getByRole("region", { name: "Your library is ready." })
+
+  test("holds a quiet card open until dismissed, then hides it and moves focus to the toggle", async ({ page }) => {
+    await openLibrary(page, STATES.ready, { freshNotice: true })
+    await expect(notice(page)).toContainText("940 games from Steam. All game details are loaded.")
+    const toggle = page.getByRole("button", { name: "Sync details" })
+    await expect(toggle).toHaveAttribute("aria-expanded", "true")
+    await notice(page).getByRole("button", { name: "Dismiss" }).click()
+    await expect(notice(page)).toHaveCount(0)
+    await expect(toggle).toHaveAttribute("aria-expanded", "false")
+    await expect(toggle).toBeFocused()
+    await page.reload()
+    await page.getByRole("button", { name: "Sync details" }).waitFor()
+    await expect(notice(page)).toHaveCount(0)
+  })
+
+  test("with details still loading, Dismiss keeps the card and moves focus to it", async ({ page }) => {
+    await openLibrary(page, STATES["partly loaded"], { freshNotice: true })
+    await expect(notice(page)).toContainText("Game details are still loading.")
+    await notice(page).getByRole("button", { name: "Dismiss" }).click()
+    await expect(page.getByRole("region", { name: "Library sources" })).toBeFocused()
+  })
+
+  test("does not show while the first sync is still running", async ({ page }) => {
+    await openLibrary(page, STATES.syncing, { freshNotice: true })
+    await expect(notice(page)).toHaveCount(0)
+  })
+
+  test("has no critical accessibility violations with the notice up", async ({ page }) => {
+    await openLibrary(page, STATES["partly loaded"], { freshNotice: true })
+    await expect(notice(page)).toBeVisible()
+    expect(await criticalViolations(page)).toEqual([])
+  })
+})
+
+test.describe("Game card details placeholder", () => {
+  test("shows a placeholder for a game whose details are loading, with no accessibility violations", async ({ page }) => {
+    await openLibrary(page, STATES["partly loaded"])
+    await page.route(/\/api\/proxy\/library(\?.*)?$/, (route) =>
+      route.fulfill({
+        status: 200,
+        json: [
+          mockUserGame({ details_state: "ready" }),
+          mockUserGame({
+            id: 2, details_state: "pending",
+            game: mockGame({ id: 2, steam_appid: 730, name: "CS2", genres: [], hltb_main: null }),
+          }),
+        ],
+      })
+    )
+    await page.reload()
+    await expect(page.getByText("Details loading")).toHaveCount(1)
+    expect(await criticalViolations(page)).toEqual([])
   })
 })

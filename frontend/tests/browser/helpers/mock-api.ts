@@ -33,7 +33,7 @@ function mockNoContent(route: Route): Promise<void> {
 
 export const TEST_STEAM_ID = "76561198000000001"
 
-function mockGame(overrides: Partial<UserGame["game"]> = {}): UserGame["game"] {
+export function mockGame(overrides: Partial<UserGame["game"]> = {}): UserGame["game"] {
   return {
     id: 1,
     steam_appid: 570,
@@ -66,7 +66,7 @@ function mockGame(overrides: Partial<UserGame["game"]> = {}): UserGame["game"] {
   }
 }
 
-function mockUserGame(overrides: Partial<UserGame> = {}): UserGame {
+export function mockUserGame(overrides: Partial<UserGame> = {}): UserGame {
   return {
     id: 1,
     playtime_minutes: 360,
