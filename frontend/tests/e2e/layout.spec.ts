@@ -136,6 +136,9 @@ test.describe("Layout contract", () => {
       await page.goto(route)
       const h1 = page.getByRole("heading", { level: 1 })
       await h1.waitFor({ timeout: 15_000 })
+      // The subtitle can arrive after the title (Library's comes from a stats
+      // request), so measure once it is there.
+      await expect(h1.locator("xpath=following-sibling::p")).toHaveCount(1)
       const [box, size] = await Promise.all([
         h1.boundingBox(),
         h1.evaluate((el) => getComputedStyle(el).fontSize),
