@@ -103,7 +103,7 @@ One PR: the parts are small and only make sense together.
 - `scripts/next-game` — `backup`, `restore`, `wipe-db`; backup before
   `update`; `down` rejects arguments; `up` creates the external volume.
 - `docker-compose.yml` — `postgres_data` becomes external.
-- `docs/development.md` — commands and limits.
+- `docs/commands.md` — commands and limits.
 
 **Test plan** (written first, red before green):
 - `scripts/tests/db-guard.bats`: each destructive form is blocked with exit 2

@@ -1,0 +1,143 @@
+# Connecting other platforms
+
+NextGame is built around Steam. Xbox, PlayStation and Nintendo Switch are
+optional extras that add the games you played there, with playtime and
+(where the platform has them) achievements, next to your Steam library.
+Each one is linked in **Settings → Platforms**.
+
+After editing `.env`, recreate the containers so they pick the change up
+(`docker compose restart` keeps the old values):
+`docker compose up -d --force-recreate`.
+
+If a link or sync fails, see [troubleshooting.md](troubleshooting.md).
+What each platform receives from you is listed in the
+[privacy section of the README](../README.md#privacy-and-data).
+
+## Steam (required)
+
+Steam is the sign-in and the main library. Without it the app does not start.
+
+1. Get a **Steam Web API key** at [steamcommunity.com/dev/apikey](https://steamcommunity.com/dev/apikey) (any domain name works, for example `localhost`) and put it in `.env` as `STEAM_API_KEY`.
+2. Find your 17-digit **SteamID64** (for example at [steamid.io](https://steamid.io)) and put it in `.env` as `ALLOWED_STEAM_ID`. NextGame is single-user: any other Steam account is refused at sign-in, and an empty value refuses everyone.
+3. Your Steam **game details must be public** for the sync to read your library (you can make them private again once the first sync has finished).
+4. Library sync runs by itself once a day and whenever you press **Sync**.
+
+## IGDB (required, game metadata)
+
+IGDB supplies descriptions, genres, artwork and release data.
+
+1. Go to [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps) and click **Register Your Application**.
+2. Any name; OAuth Redirect URL `http://localhost:3000`; category **Application Integration**.
+3. Copy the **Client ID** and **Client Secret** into `.env` as `IGDB_CLIENT_ID` and `IGDB_CLIENT_SECRET`.
+
+## Xbox (optional)
+
+NextGame runs fully on Steam alone. Linking Xbox brings in the games you've
+played there, with playtime and achievements, alongside your Steam library.
+
+It needs a Microsoft app registration, which is why it's optional:
+
+1. Go to [Azure → App registrations](https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade) → **New registration**
+2. **Supported account types**: *Personal Microsoft accounts only*
+3. **Redirect URI**: platform **Web**, exactly `http://localhost:8000/api/platforms/xbox/callback`
+4. **Certificates & secrets → New client secret**, then copy the **Value** column
+
+   > The table shows two columns and it catches almost everyone: the **Value**
+   > (~40 chars, usually contains `~`) is what you need. The **Secret ID** is a
+   > GUID and will not work. The Value is only shown once.
+
+Add both to `.env`, then recreate the services so they pick them up:
+
+```bash
+XBOX_CLIENT_ID=your_application_client_id
+XBOX_CLIENT_SECRET=your_client_secret_value
+```
+
+```bash
+docker compose up -d --force-recreate backend celery celery-beat
+```
+
+Then go to **Settings → Platforms → Link**, sign in with the Microsoft account
+your Xbox uses, and press **Sync**. Sync is manual only: nothing runs on a
+schedule for Xbox, so it never contacts Microsoft's Xbox services unless you press the button.
+
+**What comes across:** Xbox reports playtime for most titles and achievements
+for nearly all of them. Games the Xbox app merely detected running on Windows
+are skipped — those are usually Steam games you already own, and Xbox has no
+playtime for them.
+
+## PlayStation (optional)
+
+NextGame runs fully on Steam alone. Linking PlayStation brings in the games
+you've played there, with playtime and trophies, alongside your other
+libraries.
+
+Sony offers no app registration for this — unlike Xbox, there's nothing to add
+to `.env`. The credential is an **npsso** value: a session cookie your browser
+already holds once you're signed in to PSN.
+
+1. Sign in at [playstation.com](https://www.playstation.com/) in a browser
+2. Visit [`https://ca.account.sony.com/api/v1/ssocookie`](https://ca.account.sony.com/api/v1/ssocookie)
+   — the page shows raw JSON like `{"npsso":"<64 characters>"}`; copy the value
+3. Go to **Settings → Platforms**, paste it into the PlayStation field, and
+   press **Link**
+
+Then press **Sync** to import your library. Sync is manual only — nothing
+runs on a schedule for PlayStation, so it never touches Sony's servers unless
+you press the button.
+
+**The code expires in about 10 days.** This isn't a bug to work around; PSN
+simply doesn't offer anything longer-lived (confirmed against a real account —
+the ~60 days some library documentation claims did not hold up). When it does,
+sync will fail with a clear message and the same paste field reappears right
+there to reconnect — no need to unlink first.
+
+> This uses an unofficial API — there's no Sony-sanctioned way to do this at
+> all. The library it's built on warns that heavy use carries a real, if
+> unquantified, risk of PSN account restrictions, and recommends a secondary
+> account rather than your primary one. NextGame respects a self-imposed
+> request budget well under what the library itself allows, but the
+> underlying risk is Sony's to decide, not something this app can eliminate.
+
+**What comes across:** playtime and trophies for everything PSNAWP can see.
+Sony's own catalog occasionally lists one game under two separate PSN
+listings — a demo alongside the full release, or a bundle SKU next to the
+game's real trophy list — which can briefly show as two library entries
+before they're recognised as one and folded together.
+
+## Nintendo Switch (optional)
+
+NextGame runs fully on Steam alone. Linking Nintendo Switch brings in the
+games you've played there, with playtime, alongside your other libraries.
+
+**Before you begin:** your Switch console needs to already be paired to the
+Nintendo Account you're about to link, through the official [Nintendo
+Switch Parental Controls](https://www.nintendo.com/us/mobile-apps/parental-controls/)
+app (a QR code shown on your console, a 6-digit code entered in the app).
+NextGame can't do that pairing for you — without it, there's nothing to sync.
+
+Like Xbox, there's a real sign-in step; like PlayStation, there's no
+`.env` entry to add (Nintendo's own app registration is public and fixed,
+the same for every install):
+
+1. Go to **Settings → Platforms → Link Nintendo Account** — this opens a
+   new tab to sign in with your Nintendo Account
+2. After signing in, your browser will fail to open the page it redirects
+   to (a page only Nintendo's own apps can open) — copy that address from
+   the address bar, or from a "Couldn't open page" screen
+3. Paste it back into the field that appeared in Settings, and press **Link**
+
+Then press **Sync** to import your library. Sync is manual only — nothing
+runs on a schedule for Nintendo Switch, so it never touches Nintendo's
+servers unless you press the button.
+
+**No achievements or trophies** — the Switch doesn't have a platform-wide
+system for either (confirmed true for Switch 2 as well), so only playtime
+comes across for these titles.
+
+> This uses an unofficial API — Nintendo offers no consumer API at all.
+> Community tools built on the same access (`stat.ink` and its predecessors)
+> have run for years without incident; the one confirmed enforcement action
+> tied to it was against a different, unrelated app accessing a different
+> service (SplatNet 3), not this one. The underlying risk is Nintendo's to
+> decide, not something this app can eliminate.
