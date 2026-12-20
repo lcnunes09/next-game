@@ -138,6 +138,20 @@ export function landscapeCoverSrcs(
   return [game.header_image, artworkIsUsable ? game.igdb_artwork_url : null, game.igdb_cover_url]
 }
 
+/**
+ * Ordered candidates for the wide hero banner in the game detail view.
+ * A usable IGDB widescreen artwork leads (Xbox/PlayStation sync a
+ * tile/icon into header_image, so it is the more reliable banner), then
+ * header_image, then IGDB's portrait cover as a last resort before the
+ * placeholder. Passed to CoverImage, which walks the list on load failure.
+ */
+export function heroImageSrcs(
+  game: Pick<Game, "igdb_cover_url" | "igdb_artwork_url" | "igdb_artwork_width" | "igdb_artwork_height" | "header_image">
+): (string | null | undefined)[] {
+  const artworkIsUsable = isUsableLandscapeArtwork(game.igdb_artwork_width, game.igdb_artwork_height)
+  return [artworkIsUsable ? game.igdb_artwork_url : null, game.header_image, game.igdb_cover_url]
+}
+
 export function formatPlaytime(minutes: number): string {
   if (minutes < 60) return `${minutes}m`
   const h = Math.floor(minutes / 60)

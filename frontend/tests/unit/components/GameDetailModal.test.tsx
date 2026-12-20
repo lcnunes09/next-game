@@ -14,7 +14,7 @@
  * - Rating shows /10 label when a star is clicked
  */
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen, waitFor } from "@testing-library/react"
+import { render, screen, waitFor, fireEvent } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { GameDetailModal } from "@/components/GameDetailModal"
 import type { UserGame } from "@/types"
@@ -182,6 +182,27 @@ describe("GameDetailModal", () => {
       })
       renderModal(userGame)
       expect(screen.getByRole("img", { name: "Dota 2" })).toHaveAttribute("src", artworkUrl)
+    })
+  })
+
+  describe("Hero image load failure", () => {
+    it("falls through to the next candidate when the first image fails to load", () => {
+      const headerImage = "https://cdn.example.com/header.jpg"
+      const coverUrl = "https://images.igdb.com/cover.jpg"
+      renderModal(makeUserGame({
+        game: { ...makeUserGame().game, header_image: headerImage, igdb_cover_url: coverUrl },
+      }))
+      fireEvent.error(screen.getByRole("img", { name: "Dota 2" }))
+      expect(screen.getByRole("img", { name: "Dota 2" })).toHaveAttribute("src", coverUrl)
+    })
+
+    it("shows the placeholder instead of a broken image once every candidate fails", () => {
+      renderModal(makeUserGame({
+        game: { ...makeUserGame().game, header_image: "https://cdn.example.com/header.jpg", igdb_cover_url: null },
+      }))
+      fireEvent.error(screen.getByRole("img", { name: "Dota 2" }))
+      expect(screen.queryByRole("img", { name: "Dota 2" })).not.toBeInTheDocument()
+      expect(screen.getByTestId("cover-placeholder")).toBeInTheDocument()
     })
   })
 
