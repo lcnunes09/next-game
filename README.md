@@ -166,7 +166,7 @@ access once installed.
 
 ## License
 
-No license has been chosen yet, so by default all rights are reserved.
+NextGame is released under the [Apache License 2.0](LICENSE). You may use, change and share it, including commercially, as long as you keep the license and copyright notices and state your changes. The license also includes a patent grant and comes with no warranty.
 
 ## Credits
 
