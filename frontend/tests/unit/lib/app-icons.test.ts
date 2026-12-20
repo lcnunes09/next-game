@@ -86,6 +86,18 @@ describe("generated icon files", () => {
     expect(readFileSync(path.join(PUBLIC_DIR, "icon.svg"), "utf8")).toBe(iconSvg({ rounded: true }))
   })
 
+  it("draws the controller outline on a dark tile, with glow", () => {
+    const svg = iconSvg({ rounded: true })
+    expect(svg).toContain('stroke="#a78bfa"') // purple outline
+    expect(svg).toContain("feGaussianBlur") // outline glow
+    expect(svg).not.toContain("polygon") // the old letter artwork is gone
+  })
+
+  it("keeps the outline heavy enough to read at 16 px", () => {
+    const widths = [...iconSvg({ rounded: true }).matchAll(/stroke-width="([\d.]+)"/g)].map((m) => Number(m[1]))
+    expect(Math.max(...widths)).toBeGreaterThanOrEqual(3.5)
+  })
+
   it("platform icons are full bleed so the OS can apply its own mask", () => {
     expect(iconSvg({ rounded: false })).toContain('rx="0"')
   })

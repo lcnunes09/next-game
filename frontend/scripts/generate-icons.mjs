@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 /**
- * Regenerates every app icon from one hand-authored SVG template.
+ * Regenerates every app icon from one hand-authored SVG controller drawing.
  *
  *   npm run icons --workspace frontend      (or: node scripts/generate-icons.mjs)
  *
  * Outputs (all under frontend/public):
- *   icon.svg              rounded-corner vector icon (browser tab, modern browsers)
+ *   icon.svg              rounded-tile vector icon (browser tab, modern browsers)
  *   favicon.ico           16/32/48 px fallback for older browsers
  *   apple-touch-icon.png  180x180 full-bleed (iOS rounds the corners itself)
  *   icon-192.png          192x192 full-bleed, safe-zone padded (Android / PWA, maskable)
  *   icon-512.png          512x512 same as above
  *
  * It renders with the Chromium that @playwright/test already provides, so no
- * extra dependency is needed. Colors mirror the design tokens in app/globals.css.
+ * extra dependency is needed. The controller is drawn in scripts/icon-svg.mjs.
  */
 import { chromium } from "@playwright/test"
 import { mkdirSync, writeFileSync } from "node:fs"
