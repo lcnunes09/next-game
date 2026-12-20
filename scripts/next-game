@@ -36,43 +36,116 @@ say() { printf '==> %s\n' "$*"; }
 die() { printf 'next-game: %s\n' "$*" >&2; exit 1; }
 compose() { docker compose "$@"; }
 
+# --- Help ---------------------------------------------------------------------
+
+# Colors are for people at a terminal: off when the output goes to a file or a
+# pipe, when NO_COLOR is set (https://no-color.org), or on a dumb terminal.
+# NG_COLOR=always forces them on (used by the tests); NO_COLOR still wins.
+# $1 is the file descriptor the text will be written to.
+setup_colors() {
+  local fd="${1:-1}"
+  C_SECTION="" C_CMD="" C_EXAMPLE="" C_WARN="" C_OFF=""
+  [[ -z "${NO_COLOR:-}" && "${TERM:-}" != dumb ]] || return 0
+  if [[ "${NG_COLOR:-}" == always || -t "$fd" ]]; then
+    C_SECTION=$'\033[1;33m'  # bold yellow
+    C_CMD=$'\033[32m'        # green
+    C_EXAMPLE=$'\033[36m'    # cyan
+    C_WARN=$'\033[1;31m'     # bold red
+    C_OFF=$'\033[0m'
+  fi
+}
+
+help_section() { printf '\n%s%s%s\n' "$C_SECTION" "$1" "$C_OFF"; }
+
+# help_cmd "<name and options>" "<example>" "<description line>"...
+# A line that starts with WARNING: is shown in red. The example is shown as
+# "Example: next-game <example>" in a different color.
+help_cmd() {
+  local signature="$1" example="$2" line
+  shift 2
+  printf '  %s%s%s\n' "$C_CMD" "$signature" "$C_OFF"
+  for line in "$@"; do
+    if [[ "$line" == WARNING:* ]]; then
+      printf '      %s%s%s\n' "$C_WARN" "$line" "$C_OFF"
+    else
+      printf '      %s\n' "$line"
+    fi
+  done
+  printf '      %sExample: next-game %s%s\n' "$C_EXAMPLE" "$example" "$C_OFF"
+}
+
+# Every command that main() accepts must be listed here; the test suite fails
+# when one is missing, or when a destructive one loses its WARNING.
 usage() {
-  cat <<EOF
-Usage: next-game <command> [options]
+  setup_colors "${1:-1}"
+  printf 'Usage: next-game <command> [options]\n'
 
-  up [--no-llm]     Start the app and wait until the backend is healthy.
-                    --no-llm leaves the Ollama container stopped.
-  down              Stop and remove the containers. Data volumes are kept.
-  rebuild           Back up the database, rebuild exactly what is checked out
-                    (any branch, uncommitted changes included, never pulls)
-                    and wait. Use it to make localhost match your code.
-  update            Same as rebuild, but first pulls the latest main when you
-                    are on a clean main.
-  restart [service] Restart one service (default: backend) and wait if it is the backend.
-  status            Show every container, the backend's health, and which
-                    commit the running app was built from.
-  logs [service...] Follow the logs (default: backend). Ctrl+C stops following.
-  llm up|down|status
-                    Start, stop or check the Ollama container on its own.
-  backup            Save a verified copy of the database to $BACKUP_DIR.
-  prune [--keep N]  Delete the oldest backups, keeping the newest N (default
-                    the retention setting). Skips anything that does not read back.
-  retention [N]     Show or set how many backups are kept (default 5).
-  schedule on|off|status
-                    Back up automatically once a day (needs cron running).
-  offsite set <folder>|off|status|now
-                    Also copy every backup to another folder, such as one on
-                    Windows (/mnt/c/...). 'now' copies the ones still missing.
-  restore <file>    Replace the database with a backup. Backs up first and
-                    asks you to type the database name.
-  wipe-db           Start over with an empty database. Backs up first and
-                    asks you to type the database name.
-  install           Link next-game and next-game-update into $BIN_DIR.
-  help              Show this help.
+  help_section "Run the app"
+  help_cmd "up [--no-llm]" "up --no-llm" \
+    "Start the app and wait until the backend is healthy." \
+    "--no-llm leaves the Ollama container stopped."
+  help_cmd "down" "down" \
+    "Stop and remove the containers. Data volumes are kept."
+  help_cmd "restart [service]" "restart celery" \
+    "Restart one service (default: backend) and wait if it is the backend."
+  help_cmd "status" "status" \
+    "Show every container, the backend's health, and which commit the" \
+    "running app was built from."
+  help_cmd "logs [service...]" "logs backend celery" \
+    "Follow the logs (default: backend). Ctrl+C stops following."
+  help_cmd "llm up|down|status" "llm down" \
+    "Start, stop or check the Ollama container on its own."
 
-When the backend is still not healthy after ${HEALTH_TIMEOUT}s, it is restarted,
-at most ${MAX_RESTARTS} times, before giving up.
-EOF
+  help_section "Rebuild after code changes"
+  help_cmd "rebuild" "rebuild" \
+    "Back up the database, rebuild exactly what is checked out (any branch," \
+    "uncommitted changes included, never pulls) and wait. Use it to make" \
+    "localhost match your code."
+  help_cmd "update" "update" \
+    "Same as rebuild, but first pulls the latest main when you are on a" \
+    "clean main."
+
+  help_section "Backups: save and tidy"
+  help_cmd "backup" "backup" \
+    "Save a verified copy of the database to $BACKUP_DIR."
+  help_cmd "retention [N]" "retention 7" \
+    "Show or set how many backups are kept (default 5)." \
+    "WARNING: lowering it deletes the older backups at the next backup or prune."
+  help_cmd "prune [--keep N]" "prune --keep 3" \
+    "Delete the oldest backups, keeping the newest N (default the retention" \
+    "setting). Skips anything that does not read back." \
+    "WARNING: deletes backup files. Backups from before a restore or wipe are kept."
+
+  help_section "Backups: automatic and off-machine"
+  help_cmd "schedule on|off|status" "schedule on" \
+    "Back up automatically once a day (needs cron running)."
+  help_cmd "scheduled-backup" "scheduled-backup" \
+    "What the schedule runs every hour; it saves a backup only when none is" \
+    "under 23 hours old. You rarely need to run it yourself."
+  help_cmd "offsite set <folder>|off|status|now" "offsite set /mnt/c/Users/me/next-game-backups" \
+    "Also copy every backup to another folder, such as one on Windows" \
+    "(/mnt/c/...). 'now' copies the ones still missing. Nothing is deleted there."
+
+  help_section "Replace or delete the database"
+  help_cmd "restore <file>" "restore ~/next-game-backups/nextgame-20261220-030000.dump" \
+    "Replace the database with a backup. Backs up first and asks you to type" \
+    "the database name." \
+    "WARNING: everything in the database now is replaced by the backup."
+  help_cmd "wipe-db" "wipe-db" \
+    "Start over with an empty database. Backs up first and asks you to type" \
+    "the database name." \
+    "WARNING: deletes every table and row in the database."
+
+  help_section "Setup and help"
+  help_cmd "install" "install" \
+    "Link next-game and next-game-update into $BIN_DIR." \
+    "An existing file with either name there is kept as <name>.bak."
+  help_cmd "help" "help" \
+    "Show this help (also -h and --help)."
+
+  printf '\nWhen the backend is still not healthy after %ss, it is restarted,\n' "$HEALTH_TIMEOUT"
+  printf 'at most %s times, before giving up.\n' "$MAX_RESTARTS"
+  printf 'Colors are off when the output is not a terminal or NO_COLOR is set.\n'
 }
 
 # --- Docker -------------------------------------------------------------------
@@ -653,7 +726,7 @@ main() {
     wipe-db) cmd_wipe_db ;;
     install) cmd_install ;;
     help|-h|--help) usage ;;
-    *) usage >&2; exit 2 ;;
+    *) usage 2 >&2; exit 2 ;;
   esac
 }
 
