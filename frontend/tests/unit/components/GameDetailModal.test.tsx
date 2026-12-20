@@ -2017,4 +2017,55 @@ describe("GameDetailModal", () => {
       expect(screen.getByDisplayValue("One of the best MOBAs out there.")).toBeInTheDocument()
     })
   })
+  describe("details state", () => {
+    const withState = (details_state: UserGame["details_state"], game: Partial<UserGame["game"]> = {}) => {
+      const ug = makeUserGame({ details_state })
+      return { ...ug, game: { ...ug.game, ...game } } as UserGame
+    }
+    const pendingGame = { genres: [], igdb_rating: null, igdb_aggregated_rating: null }
+
+    it("shows a loading placeholder for genres and play-time while pending", () => {
+      renderModal(withState("pending", pendingGame))
+      expect(screen.getByText("Details loading")).toHaveClass("sr-only")
+      expect(document.querySelectorAll(".skeleton-shimmer").length).toBeGreaterThan(0)
+      expect(screen.queryByText("No extra details found for this game.")).not.toBeInTheDocument()
+    })
+
+    it("hides the 'not found' recheck notes while pending", () => {
+      renderModal(withState("pending", { ...pendingGame, hltb_enriched_at: "2026-01-01T00:00:00" }))
+      expect(screen.queryByText(/Not found on HowLongToBeat/)).not.toBeInTheDocument()
+    })
+
+    it("shows the content with no placeholder when ready", () => {
+      renderModal(withState("ready"))
+      expect(screen.getByText("Strategy")).toBeInTheDocument()
+      expect(screen.queryByText("Details loading")).not.toBeInTheDocument()
+      expect(document.querySelectorAll(".skeleton-shimmer").length).toBe(0)
+    })
+
+    it("shows a plain message when unavailable", () => {
+      renderModal(withState("unavailable", { ...pendingGame, igdb_enriched_at: "2026-01-01T00:00:00", hltb_enriched_at: "2026-01-01T00:00:00" }))
+      expect(screen.getByText("No extra details found for this game.")).toBeInTheDocument()
+      expect(screen.queryByText("Details loading")).not.toBeInTheDocument()
+      expect(document.querySelectorAll(".skeleton-shimmer").length).toBe(0)
+    })
+
+    it("leaves rows without a state (catalog / recommendations) unchanged", () => {
+      renderModal(withState(undefined, { genres: [] }))
+      expect(screen.queryByText("Details loading")).not.toBeInTheDocument()
+      expect(screen.queryByText("No extra details found for this game.")).not.toBeInTheDocument()
+    })
+
+    it("settles the placeholder once the modal's own lookup returns details", async () => {
+      const { apiFetch } = await import("@/lib/api")
+      const game = { ...makeUserGame().game, ...pendingGame }
+      vi.mocked(apiFetch).mockResolvedValueOnce({
+        game: { ...game, genres: ["Strategy"], igdb_enriched_at: "2026-01-01T00:00:00", hltb_enriched_at: "2026-01-01T00:00:00" },
+      })
+      renderModal(withState("pending", pendingGame))
+      expect(screen.getByText("Details loading")).toBeInTheDocument()
+      await waitFor(() => expect(screen.queryByText("Details loading")).not.toBeInTheDocument())
+      expect(screen.getByText("Strategy")).toBeInTheDocument()
+    })
+  })
 })

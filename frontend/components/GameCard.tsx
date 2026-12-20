@@ -3,7 +3,7 @@
 import { memo } from "react"
 import { Clock, Trophy, Star, Check, Heart, ThumbsUp, ThumbsDown } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
-import { Skeleton } from "@/components/ui/skeleton"
+import { DetailsPlaceholder } from "@/components/DetailsPlaceholder"
 import { CoverImage } from "@/components/cards/CoverImage"
 import { PlatformGlyph } from "@/components/PlatformGlyph"
 import { Progress } from "@/components/ui/progress"
@@ -292,8 +292,7 @@ function GameCardImpl({
             details_state and always reserve the row; catalog rows do not. */}
         {userGame.details_state === "pending" ? (
           <div data-slot="details" className={DETAILS_SLOT}>
-            <Skeleton aria-hidden="true" className="h-5 w-2/3" />
-            <span className="sr-only">Details loading</span>
+            <DetailsPlaceholder />
           </div>
         ) : (userGame.details_state !== undefined || (game.genres && game.genres.length > 0)) && (
           <div data-slot={userGame.details_state !== undefined ? "details" : undefined} className={DETAILS_SLOT}>

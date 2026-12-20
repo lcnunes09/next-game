@@ -2,7 +2,7 @@
 
 > **Status**: `done` — Phases 1, 1b and 2 are built and shipped
 > **Area**: `full-stack`
-> **Last updated**: 2026-12-20 (Phase 2 done)
+> **Last updated**: 2026-12-20 (Phase 2b: detail view)
 
 ---
 
@@ -234,12 +234,31 @@ removed the "All sources synced" line):
   quiet rule applies, so a quiet card hides. Focus moves to the card (a
   region named by its heading) when it is still shown, otherwise to the
   hide/show toggle. A remembered choice still wins, and errors still open it.
-- The game detail view is not part of Phase 2. It keeps its own on-open
-  lookup and does not show pending, ready or unavailable states; a follow-up
-  spec would be needed if the owner wants them there.
+- The game detail view was left out of Phase 2 and added in a small
+  follow-up (see "Phase 2b" below).
 - Library cards always reserve the genre row (`min-h-5`); a pending card
   fills it with an `aria-hidden` shimmer plus sr-only "Details loading".
   Catalog cards have no `details_state` and are unchanged.
+
+---
+
+### Phase 2b — Game detail view shows the details state
+
+The game detail view reflects the same per-game `details_state` as the cards.
+It keeps its own on-open lookup.
+
+- **Pending:** the genre row and the play-time and rating boxes show a hidden
+  shimmer instead of "—", with screen-reader text "Details loading". The
+  "Not found" recheck notes stay hidden until the lookups finish.
+- **Ready:** shown as before.
+- **Unavailable:** with no genres, the view says "No extra details found for
+  this game."; the stat boxes keep their "—".
+- **No state (catalog, recommendations):** unchanged.
+- When the view's own lookup fills the game in while it is open, the state is
+  re-derived on the client (`lib/detailsState.ts`, same rule as the backend's
+  `game_details_state`), so the loading state clears without a list reload.
+- The shimmer and screen-reader text are one shared component
+  (`components/DetailsPlaceholder.tsx`), also used by library cards.
 
 ---
 

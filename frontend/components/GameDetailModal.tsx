@@ -5,6 +5,9 @@ import { useState, useEffect, useRef } from "react"
 import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play, Wrench, Check, Loader2, Joystick } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
+import { Skeleton } from "@/components/ui/skeleton"
+import { DetailsPlaceholder } from "@/components/DetailsPlaceholder"
+import { liveDetailsState } from "@/lib/detailsState"
 import { ReviewForm } from "@/components/ReviewForm"
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
@@ -318,8 +321,13 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   // below branches on which, rather than telling the user "not found" for
   // a game that HLTB does list. hltb_coop counts too: an MMO or co-op-only
   // game can have real hours there with every single-player field empty.
+  // Library rows say whether details are still loading (pending), found
+  // (ready) or not found (unavailable); other rows carry no state.
+  const detailsState = liveDetailsState(userGame?.details_state, game)
+  const detailsPending = detailsState === "pending"
+
   const hltbNoTimes =
-    !!game.hltb_enriched_at && !game.hltb_main && !game.hltb_extra
+    !detailsPending && !!game.hltb_enriched_at && !game.hltb_main && !game.hltb_extra
     && !game.hltb_completionist && !game.hltb_coop
 
   // Manual escape hatch for hltbNoTimes: forces a fresh lookup even though
@@ -383,7 +391,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   // indie game is a common, entirely correct case this would otherwise
   // misdiagnose.
   const igdbRating = displayIgdbRating(game)
-  const igdbNoRating = !!game.igdb_enriched_at && !igdbRating
+  const igdbNoRating = !detailsPending && !!game.igdb_enriched_at && !igdbRating
 
   // Hero — candidates come from heroImageSrcs and are walked live by
   // CoverImage, so a 404 on one falls through to the next and finally to
@@ -594,6 +602,10 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
               Library details for {game.name}: playtime, achievements, status, and personal rating.
             </DialogDescription>
             <div className="flex flex-wrap gap-1.5 mt-2">
+              {detailsPending && <DetailsPlaceholder className="h-6" />}
+              {detailsState === "unavailable" && !game.genres?.length && (
+                <p className="text-xs text-text-muted">No extra details found for this game.</p>
+              )}
               {game.genres?.map((g) => (
                 <span key={g} className={cn("rounded-full border px-2.5 py-0.5 text-xs", genreColors(g))}>
                   {g}
@@ -633,14 +645,16 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
               label={game.hltb_main || !game.hltb_coop ? "Main Story" : "Co-Op"}
               value={game.hltb_main ? formatHltb(game.hltb_main) : (game.hltb_coop ? formatHltb(game.hltb_coop) : "—")}
               color="green"
+              loading={detailsPending}
             />
-            <StatBox icon={Gamepad2} label="Main + Extra" value={game.hltb_extra ? formatHltb(game.hltb_extra) : "—"} color="green" />
-            <StatBox icon={Gamepad2} label="Completionist" value={game.hltb_completionist ? formatHltb(game.hltb_completionist) : "—"} />
+            <StatBox icon={Gamepad2} label="Main + Extra" value={game.hltb_extra ? formatHltb(game.hltb_extra) : "—"} color="green" loading={detailsPending} />
+            <StatBox icon={Gamepad2} label="Completionist" value={game.hltb_completionist ? formatHltb(game.hltb_completionist) : "—"} loading={detailsPending} />
             <StatBox
               icon={Star}
               label={igdbRating?.isCritic ? "IGDB Crit." : "IGDB"}
               value={igdbRating ? formatRating(igdbRating.value) : "—"}
               color="warning"
+              loading={detailsPending}
             />
           </div>
           {hltbNoTimes && (
@@ -1202,12 +1216,14 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
 }
 
 function StatBox({
-  icon: Icon, label, value, color,
+  icon: Icon, label, value, color, loading = false,
 }: {
   icon: React.ElementType
   label: string
   value: string
   color?: "green" | "warning"
+  /** Details still loading: show a hidden shimmer instead of a misleading "—". */
+  loading?: boolean
 }) {
   return (
     <div className="rounded-lg bg-bg-elevated px-3 py-2">
@@ -1215,12 +1231,16 @@ function StatBox({
         <Icon className="h-3 w-3" />
         {label}
       </div>
-      <span className={cn(
-        "text-sm font-semibold",
-        color === "green" ? "text-green-400" : color === "warning" ? "text-warning-400" : "text-text-primary"
-      )}>
-        {value}
-      </span>
+      {loading ? (
+        <Skeleton aria-hidden="true" className="h-5 w-12" />
+      ) : (
+        <span className={cn(
+          "text-sm font-semibold",
+          color === "green" ? "text-green-400" : color === "warning" ? "text-warning-400" : "text-text-primary"
+        )}>
+          {value}
+        </span>
+      )}
     </div>
   )
 }
