@@ -1,8 +1,8 @@
 # Spec: Security hardening and cloud readiness
 
-> **Status**: `evolving` — Phase 1 merged (#283), pending the owner's first-sign-in check; Phases 2–3 open until the cloud target is chosen
+> **Status**: `evolving` — Phase 1 done (#283, owner sign-in confirmed 2026-12-19); Phases 2–3 open until the cloud target is chosen
 > **Area**: `full-stack` (auth, proxy, Docker Compose, containers)
-> **Last updated**: 2026-12-12
+> **Last updated**: 2026-12-20
 
 ---
 
@@ -94,7 +94,17 @@ Constraints:
 
 ### Phase 1 — Local exposure and sign-in correctness
 
-**Status**: merged (#283). The unit tests pass; the manual checks below have not been run on a real sign-in yet.
+**Status**: done (#283). The unit tests pass. Manual checks, 2026-12-19:
+
+- Verified: with `ALLOWED_STEAM_ID` set in `.env`, the owner's Steam
+  sign-in succeeds.
+- Not repeated: the sync-started check on first load. The owner was
+  already signed in, so the first-sign-in path could not be exercised again.
+- Not tested: that the loopback-bound ports refuse connections from another
+  device on the LAN.
+
+The owner accepted the two unchecked items and closed the phase. They are
+recorded here as unverified, not as passed.
 
 **Goal**: nothing is reachable off-machine, only the owner can sign in, and
 the first sync starts.
@@ -190,3 +200,4 @@ Scoped when Phase 2 is merged.
 | 2026-12-12 | Open question 2 answered: Ollama stays at home behind a private tunnel; question 1 proposed as a single VM with Compose, awaiting confirmation. Phase 2 notes the production Compose file has no `ollama` service | Claude |
 | 2026-12-12 | Phase 1 merged (#283). Unit-tested; the manual verification (loopback ports, allowed sign-in lands on `/library`, sync run appears) is still the owner's. Status set to `evolving`; Phases 2–3 wait on open question 1 | Claude |
 | 2026-12-11 | Phase 1 implemented (allowlist, sync route fix, Steam timeouts, log hygiene, loopback ports); frontend login page messages for `not_allowed` / `allowlist_missing` | Claude |
+| 2026-12-20 | Phase 1 marked done. Owner sign-in with `ALLOWED_STEAM_ID` confirmed on 2026-12-19; the first-load sync check (not repeatable once signed in) and the LAN port check (not run) remain unverified and were accepted by the owner | Claude |
