@@ -116,6 +116,19 @@ One PR: the parts are small and only make sense together.
   when the backup fails; `down -v` is refused.
 - Manual: real backup and `pg_restore --list` against the running stack.
 
+### Phase 2 — A help screen that stays complete
+
+`next-game help` lists every command in sections (the backup commands in two
+of their own), shows an example for each, and carries a `WARNING:` line on each
+command that deletes or overwrites data (`wipe-db`, `restore`, `prune`,
+`retention`). Colors are off for non-terminals, `NO_COLOR` and `TERM=dumb`.
+
+**Test plan** (written first): in `next-game.bats`, help lists every label of
+the `case` in `main()` (so a new command without help fails); every command has
+an `Example:`; the four destructive commands have a `WARNING:` and the safe ones
+do not; no escape codes without a terminal, with `NO_COLOR`, or on a dumb
+terminal; colors appear when forced with `NG_COLOR=always`.
+
 ---
 
 ## 5. Open questions
@@ -133,3 +146,4 @@ One PR: the parts are small and only make sense together.
 | 2026-12-17 | Initial spec | Claude |
 | 2026-12-17 | `next-game rebuild` (rebuild what is checked out, no pull) takes the same backup as `update` | Claude |
 | 2026-12-20 | Built pruning, hourly-checked daily backup and the Windows-folder copy; tests in `next-game.bats` | Claude |
+| 2026-12-20 | Reorganized `next-game help` into sections with examples, warnings and colors; a test keeps it complete | Claude |

@@ -30,6 +30,11 @@ This guide covers local development workflows, coding standards, and contributio
 | `next-game offsite set <folder>\|off\|status\|now` | Also copies every backup to another folder, such as one on Windows |
 | `next-game restore <file>` | Replaces the database with a backup, after backing up and asking you to type the database name |
 | `next-game wipe-db` | Starts over with an empty database, after backing up and asking you to type the database name |
+| `next-game scheduled-backup` | What the cron line from `schedule on` runs every hour. You rarely need it yourself |
+| `next-game install` | Links `next-game` and `next-game-update` into `~/.local/bin` |
+| `next-game help` | Lists every command (also `-h` and `--help`) |
+
+**Reading `next-game help`.** The help groups commands into sections (run the app, rebuild, two backup sections, replace or delete the database, setup). Every command shows an `Example:` line in cyan, section titles are yellow and command names green. A command that deletes or overwrites data (`wipe-db`, `restore`, `prune`, and `retention`, which can delete older backups) has a red `WARNING:` line, which is plain text too, so it still shows without colors. Colors are off when the output is not a terminal (a pipe or a file), when `NO_COLOR` is set, or when `TERM=dumb`. When you add a command to `scripts/next-game`, add it to `usage()` with an example in the same change: the test "help lists every command the script accepts" fails otherwise, and a command that deletes data must also carry a `WARNING:` line.
 
 **Health and auto-restart.** The backend's `/health` turns green once the API accepts requests and the embedding model has loaded; it never depends on Ollama. If the backend is still not healthy after 3 minutes, the command restarts it, at most twice, then stops and points you to the logs. The limits are environment variables: `NG_HEALTH_TIMEOUT` (seconds, default 180) and `NG_MAX_RESTARTS` (default 2).
 

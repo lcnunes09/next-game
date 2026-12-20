@@ -793,3 +793,96 @@ make_dumps() {
   [ "$status" -eq 0 ]
   [ "$(backups | wc -l)" -eq 1 ]
 }
+
+# --- help ---------------------------------------------------------------------
+
+# Every command the script accepts: the labels of the case in main().
+script_commands() {
+  awk '/^main\(\)/ {m=1} m && /case "\$command" in/ {c=1; next} c && /^  esac/ {exit}
+       c && /^    [a-z|-]+\) / {sub(/\).*/, ""); gsub(/ /, ""); print}' "$SCRIPTS/next-game" \
+    | tr '|' '\n' | grep -v '^-'
+}
+
+# The part of the help that describes one command: from its line to the next
+# command or section.
+help_entry() {
+  "$SCRIPTS/next-game" help | awk -v name="$1" '
+    $0 ~ "^  " name "( |$)" {p=1; print; next}
+    p && /^      / {print; next}
+    p {exit}'
+}
+
+esc=$'\033'
+
+@test "help lists every command the script accepts" {
+  run "$SCRIPTS/next-game" help
+  [ "$status" -eq 0 ]
+  [ -n "$(script_commands)" ]
+  local missing=() name
+  while read -r name; do
+    grep -Eq "^  $name( |$)" <<< "$output" || missing+=("$name")
+  done < <(script_commands)
+  [ "${#missing[@]}" -eq 0 ] || { echo "not in help: ${missing[*]}"; return 1; }
+}
+
+@test "help has an example for every command" {
+  local name
+  while read -r name; do
+    [[ "$(help_entry "$name")" == *"Example: next-game $name"* ]] || { echo "no example for $name"; return 1; }
+  done < <(script_commands)
+}
+
+@test "help warns on every command that deletes or overwrites data" {
+  local name
+  for name in wipe-db restore prune retention; do
+    [[ "$(help_entry "$name")" == *"WARNING:"* ]] || { echo "no warning for $name"; return 1; }
+  done
+}
+
+@test "help does not warn on commands that keep your data" {
+  local name
+  for name in up down status backup logs; do
+    [[ "$(help_entry "$name")" != *"WARNING:"* ]] || { echo "unexpected warning for $name"; return 1; }
+  done
+}
+
+@test "help groups the backup commands under their own sections" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *$'\nBackups: save and tidy\n'* ]]
+  [[ "$output" == *$'\nBackups: automatic and off-machine\n'* ]]
+  [[ "$output" == *$'\nReplace or delete the database\n'* ]]
+}
+
+@test "help has no colors when the output is not a terminal" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" != *"$esc"* ]]
+}
+
+@test "help has colors when forced on" {
+  NG_COLOR=always run "$SCRIPTS/next-game" help
+  [[ "$output" == *"${esc}[36mExample: next-game up --no-llm"* ]]   # examples in cyan
+  [[ "$output" == *"${esc}[1;31mWARNING:"* ]]                       # warnings in red
+  [[ "$output" == *"${esc}[1;33mBackups: save and tidy"* ]]         # sections in yellow
+  [[ "$output" == *"${esc}[32mbackup"* ]]                           # commands in green
+}
+
+@test "NO_COLOR turns colors off even when forced on" {
+  NO_COLOR=1 NG_COLOR=always run "$SCRIPTS/next-game" help
+  [[ "$output" != *"$esc"* ]]
+}
+
+@test "a dumb terminal gets no colors" {
+  TERM=dumb NG_COLOR=always run "$SCRIPTS/next-game" help
+  [[ "$output" != *"$esc"* ]]
+}
+
+@test "help, -h and --help print the same text and exit 0" {
+  run "$SCRIPTS/next-game" help
+  local expected="$output"
+  run "$SCRIPTS/next-game" --help
+  [ "$status" -eq 0 ] && [ "$output" = "$expected" ]
+  run "$SCRIPTS/next-game" -h
+  [ "$status" -eq 0 ] && [ "$output" = "$expected" ]
+  run "$SCRIPTS/next-game"
+  [ "$status" -eq 0 ] && [ "$output" = "$expected" ]
+}
