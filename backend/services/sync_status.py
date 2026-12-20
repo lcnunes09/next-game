@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 import platforms
 from models import Game, PlatformAccount, User, UserGame, UserGameSource
 from schemas import SyncDetailsRead, SyncSourceRead
-from services import sync_messages, sync_state
+from services import sync_messages, sync_state, token_crypto
 
 #: Details are filled by hourly jobs, so a stall is only reported after about
 #: two missed runs: pending games with no new details for this long are
@@ -88,6 +88,13 @@ def _source_for(platform: str, account: Optional[PlatformAccount], game_count: i
         "game_count": game_count,
         "last_sync_at": _iso(account.last_sync_at),
     }
+    if account.oauth_token is token_crypto.UNREADABLE:
+        # Saved sign-in cannot be decrypted (key lost or changed): same
+        # "reconnect" state an expired sign-in produces.
+        return SyncSourceRead(
+            **fields, status="needs_attention", error_code=TOKEN_EXPIRED,
+            error_detail=sync_messages.TOKEN_UNREADABLE, action="reconnect",
+        )
     if account.sync_started_at is not None:
         return SyncSourceRead(**fields, status="syncing")
     if account.sync_last_error:

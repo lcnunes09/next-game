@@ -41,6 +41,11 @@ FRONTEND_PORT=3000
 # Present (containing "off") when the AI is turned off. Absent means on, which
 # is the default, so an existing install keeps working as before.
 AI_FILE="${NG_CONFIG_DIR:-$HOME/.config/next-game}/ai"
+# The key that encrypts stored platform tokens (specs/token-encryption.md). It
+# is created here, outside the repo, the backups and the off-machine copy, and
+# mounted read-only into the backend and workers. One key per line, newest
+# first. A TOKEN_ENCRYPTION_KEY in .env takes precedence over this file.
+KEY_FILE="${NG_CONFIG_DIR:-$HOME/.config/next-game}/token-key"
 # The services that read the AI setting (AI_ENABLED in docker-compose.yml).
 AI_SERVICES=(backend celery celery-sync celery-beat)
 
@@ -55,20 +60,29 @@ ai_is_on() { [[ ! -f "$AI_FILE" ]] || [[ "$(head -n 1 "$AI_FILE")" != off ]]; }
 
 ai_state() { if ai_is_on; then printf 'on'; else printf 'off'; fi; }
 
-# Every Compose call goes through here so the LAN and AI settings are applied
-# the same way everywhere (up, rebuild, restart, ...). The variables are
+# Every Compose call goes through here so the LAN, AI and key-file settings are
+# applied the same way everywhere (up, rebuild, restart, ...). The variables are
 # cleared or set from the saved settings first, so a value left in the shell
 # can never open the app up or switch the AI by accident: only
-# `next-game lan on` and `next-game ai off` can.
+# `next-game lan on` and `next-game ai off` can. The key file is passed on only
+# once it exists: Docker would create a folder at a path that does not exist.
 compose() {
   local host ai=true
+  local -a unset_vars=() set_vars=()
   host="$(lan_host)"
   ai_is_on || ai=false
+  set_vars+=("NG_AI_ENABLED=$ai")
   if [[ -n "$host" ]]; then
-    NG_AI_ENABLED="$ai" NG_FRONTEND_BIND=0.0.0.0 NG_PUBLIC_URL="http://$host:$FRONTEND_PORT" docker compose "$@"
+    set_vars+=(NG_FRONTEND_BIND=0.0.0.0 "NG_PUBLIC_URL=http://$host:$FRONTEND_PORT")
   else
-    NG_AI_ENABLED="$ai" env -u NG_FRONTEND_BIND -u NG_PUBLIC_URL docker compose "$@"
+    unset_vars+=(-u NG_FRONTEND_BIND -u NG_PUBLIC_URL)
   fi
+  if [[ -f "$KEY_FILE" ]]; then
+    set_vars+=("NG_TOKEN_KEY_FILE=$KEY_FILE")
+  else
+    unset_vars+=(-u NG_TOKEN_KEY_FILE)
+  fi
+  env "${unset_vars[@]}" "${set_vars[@]}" docker compose "$@"
 }
 
 # --- Help ---------------------------------------------------------------------
@@ -186,6 +200,21 @@ usage() {
     "Also copy every backup to another folder, such as one on Windows" \
     "(/mnt/c/...). 'now' copies the ones still missing. Nothing is deleted there."
 
+  help_section "Sign-in tokens and the key"
+  help_cmd "encrypt-tokens" "encrypt-tokens" \
+    "Back up, then encrypt any platform sign-in tokens still stored as plain" \
+    "text. Safe to run again. update and rebuild already do this for you."
+  help_cmd "key status|show|new [--force]|rotate|prune" "key status" \
+    "The key that encrypts your Xbox, PlayStation and Switch sign-ins lives in" \
+    "$(display_path "$KEY_FILE"), never in the database or the backups." \
+    "status: key fingerprints and how many tokens are encrypted." \
+    "show: print the key on your terminal so you can save it in a password manager." \
+    "rotate: back up, add a new key and re-encrypt every token with it." \
+    "prune: remove old keys that no stored token needs." \
+    "WARNING: lose the key and those accounts must be linked again. new --force" \
+    "replaces it (the old file is kept beside it); prune removes old keys, which" \
+    "older backups may still need."
+
   help_section "Replace or delete the database"
   help_cmd "restore <file>" "restore ~/next-game-backups/nextgame-20261220-030000.dump" \
     "Replace the database with a backup. Backs up first and asks you to type" \
@@ -295,6 +324,120 @@ ensure_postgres() {
 
 pg() { compose exec -T postgres "$@"; }
 
+# --- Token key ----------------------------------------------------------------
+
+# True when .env sets TOKEN_ENCRYPTION_KEY to something (it then wins over the file).
+key_in_env() { grep -Eq '^[[:space:]]*TOKEN_ENCRYPTION_KEY=[^[:space:]#]' "$REPO/.env" 2>/dev/null; }
+
+# The keys in the key file, newest first; nothing when there is no file.
+key_file_keys() {
+  [[ -f "$KEY_FILE" ]] || return 0
+  tr -d ' \r' < "$KEY_FILE" | grep -v -e '^#' -e '^$' || true
+}
+
+# The keys the app will use: .env wins over the file.
+current_keys() {
+  if key_in_env; then
+    grep -E '^[[:space:]]*TOKEN_ENCRYPTION_KEY=' "$REPO/.env" | tail -n 1 \
+      | sed -e 's/^[^=]*=//' -e "s/[\"']//g" | tr ',[:space:]' '\n' | grep -v '^$' || true
+  else
+    key_file_keys
+  fi
+}
+
+have_key() { [[ -n "$(current_keys)" ]]; }
+
+# Same as the backend's: the first 8 hex characters of the key's SHA-256. It
+# says which key without giving it away.
+key_fingerprint() { printf '%s' "$1" | sha256sum | cut -c1-8; }
+
+new_key() { head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '\n'; }
+
+# Creates the key file only if it does not exist yet (noclobber makes the
+# create-and-fail-if-present step atomic), owner-only. Dies on a second try.
+write_key_file() {
+  local dir
+  dir="$(dirname "$KEY_FILE")"
+  ( umask 077; mkdir -p "$dir" )
+  chmod 700 "$dir"
+  ( set -o noclobber; umask 077; printf '%s\n' "$@" > "$KEY_FILE" ) 2>/dev/null \
+    || die "A token key file already exists at $(display_path "$KEY_FILE"); it was left as it is."
+}
+
+# How many stored tokens are encrypted: if some are, a missing key is a mistake
+# to be noticed, not something to paper over with a fresh key.
+encrypted_rows() {
+  ensure_postgres
+  local n
+  n="$(pg psql -U "$DB_USER" -d "$DB_NAME" -tAc "SELECT count(*) FROM platform_accounts WHERE oauth_token LIKE 'ng1:%'" 2>/dev/null || true)"
+  n="${n//[[:space:]]/}"
+  [[ "$n" =~ ^[0-9]+$ ]] && printf '%s' "$n" || printf '0'
+}
+
+ensure_key() {
+  have_key && return 0
+  local rows
+  rows="$(encrypted_rows)"
+  if (( rows > 0 )); then
+    die "$rows stored sign-in token(s) are encrypted, but no token key was found at $(display_path "$KEY_FILE"). Nothing was started, so a new key does not replace the lost one by mistake. Put the key back there (or in .env as TOKEN_ENCRYPTION_KEY), or start over with: next-game key new --force (those accounts then need to be linked again)."
+  fi
+  write_key_file "$(new_key)"
+  say "Created a token key at $(display_path "$KEY_FILE"). Save a copy somewhere safe (a password manager): next-game key show"
+}
+
+require_key() { have_key || die "No token key. Run: next-game up (it creates the key on first run)."; }
+
+backend_running() { grep -qx backend < <(compose ps --status running --services 2>/dev/null); }
+
+ensure_backend() {
+  backend_running && return 0
+  say "Starting the app first"
+  start_app
+}
+
+run_token_cli() { compose exec -T backend python -m services.token_cli "$@"; }
+
+# Runs after update and rebuild. A failure is reported and never undoes the
+# rebuild: the tokens stay readable as plain text until this succeeds.
+encrypt_tokens_step() {
+  say "Encrypting stored platform tokens"
+  if ! run_token_cli encrypt; then
+    say "Could not encrypt the stored tokens (see above). Nothing was lost. Try again with: next-game encrypt-tokens"
+  fi
+}
+
+# The fingerprint of the key a new backup's tokens are under, kept beside the
+# dump. It is not a secret, and it is all a restore needs to say which key to find.
+write_keyid() {
+  local key
+  key="$(current_keys | head -n 1)"
+  [[ -n "$key" ]] || return 0
+  ( umask 077; printf '%s\n' "$(key_fingerprint "$key")" > "$1.keyid" )
+}
+
+# After a restore: warn (never fail) when the backup was written under a key
+# this machine does not have.
+check_backup_key() {
+  local sidecar="$1.keyid" wanted key
+  [[ -f "$sidecar" ]] || return 0
+  wanted="$(head -n 1 "$sidecar")"
+  while read -r key; do
+    [[ -n "$key" && "$(key_fingerprint "$key")" == "$wanted" ]] && return 0
+  done < <(current_keys)
+  say "This backup needs key $wanted for its sign-in tokens, and it is not in $(display_path "$KEY_FILE"). The library is restored; the Xbox, PlayStation and Switch accounts will show \"reconnect needed\" until you link them again or add that key as a new line in the key file."
+}
+
+# Reads from the terminal, not stdin, so a pipe or script cannot answer.
+confirm_word() {
+  local word="$1" action="$2" answer
+  printf 'This will %s.\nType %s to go on: ' "$action" "$word"
+  if ! { read -r answer < "$TTY"; } 2>/dev/null; then
+    printf '\n'
+    die "No terminal to confirm on; nothing was changed."
+  fi
+  [[ "$answer" == "$word" ]] || die "Not confirmed; nothing was changed."
+}
+
 # Sets LAST_BACKUP. A dump is kept only once pg_restore can read it back.
 backup_db() {
   local label="${1:-}"
@@ -312,6 +455,7 @@ backup_db() {
     die "Backup failed; nothing was changed."
   fi
   mv "$file.partial" "$file"
+  write_keyid "$file"
   LAST_BACKUP="$file"
   say "Backup saved: $file"
   ( copy_backups ) || say "The off-machine copy failed (see above); the local backup is safe."
@@ -356,14 +500,19 @@ copy_backups() {
   for file in "$BACKUP_DIR"/nextgame-*.dump; do
     [[ -f "$file" ]] || continue
     target="$dest/$(basename "$file")"
-    [[ -e "$target" ]] && continue
-    # The dump holds the whole library; only the owner may read the copy.
-    if ( umask 077; cp -- "$file" "$target.partial" ) && cmp -s -- "$file" "$target.partial"; then
-      mv "$target.partial" "$target"
-      say "Copied to $target"
-    else
-      rm -f "$target.partial"
-      die "Could not copy $file to $dest."
+    if [[ ! -e "$target" ]]; then
+      # The dump holds the whole library; only the owner may read the copy.
+      if ( umask 077; cp -- "$file" "$target.partial" ) && cmp -s -- "$file" "$target.partial"; then
+        mv "$target.partial" "$target"
+        say "Copied to $target"
+      else
+        rm -f "$target.partial"
+        die "Could not copy $file to $dest."
+      fi
+    fi
+    # The key's fingerprint travels with the dump (never the key itself).
+    if [[ -f "$file.keyid" && ! -e "$target.keyid" ]]; then
+      ( umask 077; cp -- "$file.keyid" "$target.keyid" )
     fi
   done
 }
@@ -389,7 +538,7 @@ prune_backups() {
   local removed=0 skipped=0
   for (( i = 0; i < total - keep; i++ )); do
     if backup_is_readable "${files[i]}"; then
-      rm -f -- "${files[i]}"
+      rm -f -- "${files[i]}" "${files[i]}.keyid"
       removed=$(( removed + 1 ))
     else
       skipped=$(( skipped + 1 ))
@@ -419,6 +568,7 @@ recreate_db() {
 }
 
 start_app() {
+  ensure_key
   compose up -d "${APP_SERVICES[@]}"
   wait_backend
 }
@@ -548,6 +698,7 @@ cmd_up() {
   if ai_is_on; then :; else services=(postgres redis "${APP_SERVICES[@]}"); fi
   ensure_docker
   ensure_volume
+  ensure_key
   say "Starting NextGame"
   compose up -d "${services[@]}"
   wait_backend
@@ -563,13 +714,16 @@ cmd_down() {
 
 cmd_rebuild() {
   ensure_docker
+  ensure_key
   # New migrations run when the backend starts.
   backup_db pre-rebuild
   rebuild_app
+  encrypt_tokens_step
 }
 
 cmd_update() {
   ensure_docker
+  ensure_key
   backup_db pre-update
   local branch
   branch="$(current_branch)"
@@ -580,6 +734,7 @@ cmd_update() {
     say "Skipping git pull (on '$branch' or the tree has changes); rebuilding what is checked out"
   fi
   rebuild_app
+  encrypt_tokens_step
 }
 
 cmd_restart() {
@@ -835,6 +990,7 @@ cmd_restore() {
   pg pg_restore -U "$DB_USER" -d "$DB_NAME" --no-owner --single-transaction < "$file" \
     || die "Restore failed. The database may be empty; your data from before is in $LAST_BACKUP"
   start_app
+  check_backup_key "$file"
 }
 
 cmd_wipe_db() {
@@ -844,6 +1000,121 @@ cmd_wipe_db() {
   recreate_db
   say "Starting the app; migrations create empty tables"
   start_app
+}
+
+cmd_encrypt_tokens() {
+  ensure_docker
+  require_key
+  ensure_backend
+  backup_db pre-encrypt
+  say "Encrypting stored platform tokens"
+  run_token_cli encrypt || die "Could not encrypt the stored tokens; nothing was lost. Your backup is $LAST_BACKUP"
+}
+
+key_usage() { die "usage: next-game key status|show|new [--force]|rotate|prune"; }
+
+cmd_key() {
+  local sub="${1:-}"
+  (( $# > 0 )) && shift
+  case "$sub" in
+    status) key_status ;;
+    show) key_show ;;
+    new) key_new "$@" ;;
+    rotate) key_rotate ;;
+    prune) key_prune ;;
+    *) key_usage ;;
+  esac
+}
+
+key_status() {
+  local key
+  if key_in_env; then
+    say "Key source: TOKEN_ENCRYPTION_KEY in .env"
+  elif [[ -f "$KEY_FILE" ]]; then
+    say "Key source: $(display_path "$KEY_FILE")"
+  else
+    say "No token key yet. It is created the first time you run: next-game up"
+  fi
+  while read -r key; do
+    [[ -n "$key" ]] && say "Key fingerprint: $(key_fingerprint "$key")"
+  done < <(current_keys)
+  ensure_docker
+  if ! run_token_cli status 2>/dev/null; then
+    say "The app is not running, so the stored tokens were not counted."
+  fi
+}
+
+key_show() {
+  have_key || die "No token key to show. Run: next-game up"
+  key_in_env && die "The key is set in .env as TOKEN_ENCRYPTION_KEY; read it there."
+  # To the terminal only, never to stdout, so a log or a pipe cannot catch it.
+  { printf 'Your token key (save it in a password manager, then clear this screen):\n%s\n' "$(current_keys | head -n 1)" > "$TTY"; } 2>/dev/null \
+    || die "No terminal to show the key on; nothing was printed."
+  say "The key was shown on your terminal."
+}
+
+key_new() {
+  local force=false
+  case "${1:-}" in
+    "") ;;
+    --force) force=true ;;
+    *) key_usage ;;
+  esac
+  ensure_docker
+  if [[ -f "$KEY_FILE" ]]; then
+    $force || die "A token key already exists. Replacing it makes every stored sign-in unreadable. To really start over: next-game key new --force"
+    local old
+    old="$KEY_FILE.replaced-$(date +%Y%m%d-%H%M%S)"
+    mv "$KEY_FILE" "$old"
+    say "The old key file was kept as $(display_path "$old")"
+  elif key_in_env; then
+    die "The key is set in .env as TOKEN_ENCRYPTION_KEY. Change it there."
+  elif ! $force && (( $(encrypted_rows) > 0 )); then
+    die "Stored sign-in tokens are encrypted and no key was found. A new key cannot read them. Put the old key back, or start over with: next-game key new --force"
+  fi
+  write_key_file "$(new_key)"
+  say "New token key created at $(display_path "$KEY_FILE"). Save a copy: next-game key show"
+}
+
+key_rotate() {
+  ensure_docker
+  key_in_env && die "The key is set in .env, so it can only be changed there."
+  [[ -n "$(key_file_keys)" ]] || die "No token key to rotate. Run: next-game up"
+  ensure_backend
+  backup_db pre-rotate
+  # The file is rewritten in place (same file, new content): a container that has
+  # it mounted sees the change, which a replaced file would not show it.
+  local tmp
+  tmp="$(umask 077; mktemp "$(dirname "$KEY_FILE")/.token-key.XXXXXX")"
+  { new_key; printf '\n'; key_file_keys; } > "$tmp"
+  cat "$tmp" > "$KEY_FILE"
+  rm -f "$tmp"
+  say "Added a new key at the top of $(display_path "$KEY_FILE"); the old one stays below it"
+  run_token_cli rotate || die "Re-encrypting stopped part way. Every token is still readable (both keys are in the file). Your backup is $LAST_BACKUP"
+  say "Done. Once nothing needs the old key, remove it with: next-game key prune"
+}
+
+key_prune() {
+  ensure_docker
+  key_in_env && die "The key is set in .env, so it can only be changed there."
+  [[ -n "$(key_file_keys)" ]] || die "No token key file to prune."
+  ensure_backend
+  local used keep=() drop=0 first=true key
+  used="$(run_token_cli in-use)" || die "Could not ask the app which keys are in use; nothing was changed."
+  while read -r key; do
+    if $first || grep -qx "$(key_fingerprint "$key")" <<< "$used"; then
+      keep+=("$key")
+    else
+      drop=$(( drop + 1 ))
+    fi
+    first=false
+  done < <(key_file_keys)
+  (( drop > 0 )) || { say "Every key in the file is still needed (or is the newest). Nothing to prune."; return 0; }
+  confirm_word prune "remove $drop old key(s) no stored token needs. Older backups may still need them (their fingerprints are in the .keyid files)"
+  { printf '%s\n' "${keep[@]}"; } > "$KEY_FILE.tmp"
+  cat "$KEY_FILE.tmp" > "$KEY_FILE"
+  rm -f "$KEY_FILE.tmp"
+  say "Removed $drop old key(s). Your older backups may still need the removed key(s): restoring one shows those accounts as needing to be linked again."
 }
 
 link_into_bin() {
@@ -888,6 +1159,8 @@ main() {
     offsite) cmd_offsite "$@" ;;
     scheduled-backup) cmd_scheduled_backup ;;
     restore) cmd_restore "$@" ;;
+    key) cmd_key "$@" ;;
+    encrypt-tokens) cmd_encrypt_tokens ;;
     wipe-db) cmd_wipe_db ;;
     install) cmd_install ;;
     help|-h|--help) usage ;;

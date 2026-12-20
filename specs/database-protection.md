@@ -137,6 +137,10 @@ shows the schedule as on, off, or unknown without `crontab`.
 
 ---
 
+Backups hold the platform sign-in tokens as ciphertext only; the key is kept
+outside the backup folder and the off-machine copy, and each dump has a
+`.keyid` sidecar with the key's fingerprint (see `specs/token-encryption.md`).
+
 ## 5. Open questions
 
 - [x] Prune old backups, or let them grow? Prune, keeping the newest 5 (lowered from 30; that many were not needed).

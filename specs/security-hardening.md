@@ -68,6 +68,8 @@ It does not choose a cloud provider.
 - Multi-user support (the app stays single-user by design).
 - Secret storage; see `specs/secrets-1password.md`, which owns where secret
   values live. This spec only covers how the app consumes them.
+- Encrypting the stored platform sign-in tokens; see
+  `specs/token-encryption.md`, which is built.
 
 ---
 

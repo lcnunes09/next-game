@@ -18,6 +18,8 @@ setup() {
 echo "$*" >> "$NG_TEST_CALLS"
 # What the LAN settings looked like for this call, for the lan tests.
 echo "bind=${NG_FRONTEND_BIND-unset} url=${NG_PUBLIC_URL-unset}" >> "$NG_TEST_DIR/env-log"
+# Where compose was told the key file is, for the token key tests.
+echo "keyfile=${NG_TOKEN_KEY_FILE-unset}" >> "$NG_TEST_DIR/key-log"
 # What the AI setting looked like for this call, for the ai tests.
 echo "ai=${NG_AI_ENABLED-unset}" >> "$NG_TEST_DIR/ai-log"
 case "$*" in
@@ -36,6 +38,14 @@ case "$*" in
     # A dump whose content starts with BROKEN stands in for a corrupt file.
     [[ ! -f "$NG_TEST_DIR/list-fails" && "$content" != BROKEN* ]] ;;
   "compose exec -T postgres pg_restore "*) cat > /dev/null ;;
+  # How many stored tokens are encrypted, for the "key was lost" check.
+  "compose exec -T postgres psql "*)
+    [[ -f "$NG_TEST_DIR/encrypted-rows" ]] && cat "$NG_TEST_DIR/encrypted-rows" || echo 0 ;;
+  # The maintenance commands inside the backend; the canned answer is per command.
+  "compose exec -T backend python -m services.token_cli "*)
+    [[ -f "$NG_TEST_DIR/token-cli-fails" ]] && { echo "error: boom" >&2; exit 1; }
+    cmd="${*: -1}"
+    [[ -f "$NG_TEST_DIR/token-cli-$cmd" ]] && cat "$NG_TEST_DIR/token-cli-$cmd" || true ;;
   "volume inspect "*) [[ ! -f "$NG_TEST_DIR/no-volume" ]] ;;
   # A build stamps the images with what the script exported; ps reads it back.
   "compose up -d --build "*)
@@ -82,7 +92,7 @@ calls() { cat "$NG_TEST_CALLS"; }
 count_calls() { grep -cx "$1" "$NG_TEST_CALLS" || true; }
 # Line number of the first call that starts with the given text.
 call_line() { grep -nF -m 1 -- "$1" "$NG_TEST_CALLS" | cut -d: -f1; }
-backups() { find "$NG_BACKUP_DIR" -type f 2>/dev/null | sort; }
+backups() { find "$NG_BACKUP_DIR" -type f -name '*.dump' 2>/dev/null | sort; }
 answer() { printf '%s\n' "$1" > "$NG_TTY"; }
 stamp() { cat "$NG_TEST_DIR/stamp"; }
 # A repo with one commit on the given branch; commits need an identity
@@ -1233,4 +1243,343 @@ APP_ONLY="backend celery celery-sync celery-beat"
 
 @test "the compose file passes the AI setting to the backend and celery, on by default" {
   grep -q 'AI_ENABLED: ${NG_AI_ENABLED:-true}' "$SCRIPTS/../docker-compose.yml"
+}
+
+
+# --- Token encryption (specs/token-encryption.md) ------------------------------
+
+KEY_FILE() { printf '%s/token-key' "$NG_CONFIG_DIR"; }
+# The first 8 hex characters of the SHA-256 of the key, as the backend prints them.
+fingerprint_of() { printf '%s' "$1" | sha256sum | cut -c1-8; }
+FERNET_SHAPE='^[A-Za-z0-9_-]{43}=$'
+write_key() { mkdir -p "$NG_CONFIG_DIR"; printf '%s\n' "$@" > "$(KEY_FILE)"; chmod 600 "$(KEY_FILE)"; }
+K1="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa="
+K2="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="
+
+@test "up creates the token key on first run, owner-only, outside the repo and backups" {
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  [ -f "$(KEY_FILE)" ]
+  [ "$(stat -c %a "$(KEY_FILE)")" = 600 ]
+  [ "$(stat -c %a "$NG_CONFIG_DIR")" = 700 ]
+  [ "$(wc -l < "$(KEY_FILE)")" -eq 1 ]
+  [[ "$(head -n 1 "$(KEY_FILE)")" =~ $FERNET_SHAPE ]]
+  [[ "$(KEY_FILE)" != "$NG_REPO"* && "$(KEY_FILE)" != "$NG_BACKUP_DIR"* ]]
+}
+
+@test "the key is never printed when it is created" {
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$(head -n 1 "$(KEY_FILE)")"* ]]
+  [[ "$output" == *"token key"* ]]
+}
+
+@test "an existing key is never overwritten" {
+  write_key "$K1"
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  [ "$(cat "$(KEY_FILE)")" = "$K1" ]
+}
+
+@test "up does not create a key file when the key is set in .env" {
+  printf 'TOKEN_ENCRYPTION_KEY=%s\n' "$K1" > "$NG_REPO/.env"
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  [ ! -e "$(KEY_FILE)" ]
+}
+
+@test "compose is told where the key file is only once it exists" {
+  run "$SCRIPTS/next-game" down
+  [ ! -e "$(KEY_FILE)" ]
+  grep -q "keyfile=unset" "$NG_TEST_DIR/key-log"
+  run "$SCRIPTS/next-game" up
+  grep -q "keyfile=$(KEY_FILE)" "$NG_TEST_DIR/key-log"
+}
+
+@test "up stops instead of making a new key when encrypted tokens exist and the key is gone" {
+  echo 2 > "$NG_TEST_DIR/encrypted-rows"
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"encrypted"* && "$output" == *"key new --force"* ]]
+  [ ! -e "$(KEY_FILE)" ]
+  [ "$(count_calls 'compose up -d')" -eq 0 ]
+}
+
+@test "key new refuses to replace an existing key without --force" {
+  write_key "$K1"
+  run "$SCRIPTS/next-game" key new
+  [ "$status" -eq 1 ]
+  [ "$(cat "$(KEY_FILE)")" = "$K1" ]
+}
+
+@test "key new --force starts over and keeps the old key file beside it" {
+  write_key "$K1"
+  run "$SCRIPTS/next-game" key new --force
+  [ "$status" -eq 0 ]
+  [[ "$(head -n 1 "$(KEY_FILE)")" =~ $FERNET_SHAPE ]]
+  [ "$(head -n 1 "$(KEY_FILE)")" != "$K1" ]
+  kept="$(find "$NG_CONFIG_DIR" -name "token-key.replaced-*" | head -n 1)"
+  [ "$(cat "$kept")" = "$K1" ]
+  [ "$(stat -c %a "$kept")" = 600 ]
+  [[ "$output" != *"$K1"* ]]
+}
+
+@test "key new creates a key when none exists and no tokens are encrypted" {
+  run "$SCRIPTS/next-game" key new
+  [ "$status" -eq 0 ]
+  [ -f "$(KEY_FILE)" ]
+}
+
+@test "key new refuses when encrypted tokens exist and no key does, unless forced" {
+  echo 1 > "$NG_TEST_DIR/encrypted-rows"
+  run "$SCRIPTS/next-game" key new
+  [ "$status" -eq 1 ]
+  [ ! -e "$(KEY_FILE)" ]
+  run "$SCRIPTS/next-game" key new --force
+  [ "$status" -eq 0 ]
+  [ -f "$(KEY_FILE)" ]
+}
+
+@test "key show prints the key to the terminal only, never to the output" {
+  write_key "$K1"
+  run "$SCRIPTS/next-game" key show
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$K1"* ]]
+  grep -qF "$K1" "$NG_TTY"
+}
+
+@test "key show is refused when there is no terminal" {
+  write_key "$K1"
+  NG_TTY="$NG_TEST_DIR/no-such-dir/tty" run "$SCRIPTS/next-game" key show
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"terminal"* && "$output" != *"$K1"* ]]
+}
+
+@test "key show with no key says so" {
+  run "$SCRIPTS/next-game" key show
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"No token key"* ]]
+}
+
+@test "key status shows fingerprints and counts, never a key" {
+  write_key "$K2" "$K1"
+  printf 'keys: x\nencrypted: 2\nplain: 0\nunreadable: 0\nkey: ok\n' > "$NG_TEST_DIR/token-cli-status"
+  run "$SCRIPTS/next-game" key status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$(fingerprint_of "$K2")"* && "$output" == *"$(fingerprint_of "$K1")"* ]]
+  [[ "$output" == *"encrypted: 2"* ]]
+  [[ "$output" != *"$K1"* && "$output" != *"$K2"* ]]
+}
+
+@test "backup writes a sidecar with only the fingerprint of the key in use" {
+  write_key "$K2" "$K1"
+  run "$SCRIPTS/next-game" backup
+  [ "$status" -eq 0 ]
+  sidecar="$(ls "$NG_BACKUP_DIR"/*.dump.keyid)"
+  [ "$(cat "$sidecar")" = "$(fingerprint_of "$K2")" ]
+  [ "$(stat -c %a "$sidecar")" = 600 ]
+}
+
+@test "backup writes no sidecar when there is no key" {
+  run "$SCRIPTS/next-game" backup
+  [ "$status" -eq 0 ]
+  [ -z "$(ls "$NG_BACKUP_DIR"/*.keyid 2>/dev/null)" ]
+}
+
+@test "the off-machine copy takes the sidecar along, and prune removes it with its dump" {
+  write_key "$K1"
+  mkdir -p "$NG_TEST_DIR/copy"
+  NG_COPY_DIR="$NG_TEST_DIR/copy" run "$SCRIPTS/next-game" backup
+  [ "$status" -eq 0 ]
+  [ "$(find "$NG_TEST_DIR/copy" -name "*.keyid" | wc -l)" -eq 1 ]
+  make_dumps 3
+  NG_BACKUP_KEEP=1 run "$SCRIPTS/next-game" backup
+  [ "$status" -eq 0 ]
+  [ "$(find "$NG_BACKUP_DIR" -name "*.dump" | wc -l)" -eq "$(find "$NG_BACKUP_DIR" -name "*.keyid" | wc -l)" ]
+}
+
+@test "restore warns, without failing, when the backup was made under another key" {
+  write_key "$K1"
+  echo "PGDMP-old" > "$NG_TEST_DIR/old.dump"
+  fingerprint_of "$K2" > "$NG_TEST_DIR/old.dump.keyid"
+  answer "nextgame"
+  run "$SCRIPTS/next-game" restore "$NG_TEST_DIR/old.dump"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"needs key $(fingerprint_of "$K2")"* ]]
+  [[ "$output" != *"$K1"* && "$output" != *"$K2"* ]]
+}
+
+@test "restore is quiet about keys when the backup matches the current key" {
+  write_key "$K1"
+  echo "PGDMP-old" > "$NG_TEST_DIR/old.dump"
+  fingerprint_of "$K1" > "$NG_TEST_DIR/old.dump.keyid"
+  answer "nextgame"
+  run "$SCRIPTS/next-game" restore "$NG_TEST_DIR/old.dump"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"needs key"* ]]
+}
+
+@test "restore accepts an older key kept as a second line" {
+  write_key "$K1" "$K2"
+  echo "PGDMP-old" > "$NG_TEST_DIR/old.dump"
+  fingerprint_of "$K2" > "$NG_TEST_DIR/old.dump.keyid"
+  answer "nextgame"
+  run "$SCRIPTS/next-game" restore "$NG_TEST_DIR/old.dump"
+  [[ "$output" != *"needs key"* ]]
+}
+
+@test "restore of a backup with no sidecar says nothing about keys" {
+  write_key "$K1"
+  echo "PGDMP-old" > "$NG_TEST_DIR/old.dump"
+  answer "nextgame"
+  run "$SCRIPTS/next-game" restore "$NG_TEST_DIR/old.dump"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"needs key"* ]]
+}
+
+@test "encrypt-tokens backs up first, then encrypts inside the backend" {
+  write_key "$K1"
+  printf 'migrated: 3\nalready_encrypted: 0\nunreadable: 0\n' > "$NG_TEST_DIR/token-cli-encrypt"
+  run "$SCRIPTS/next-game" encrypt-tokens
+  [ "$status" -eq 0 ]
+  [[ "$(backups)" == *pre-encrypt.dump ]]
+  dump="$(call_line 'compose exec -T postgres pg_dump')"
+  enc="$(call_line 'compose exec -T backend python -m services.token_cli encrypt')"
+  [ "$dump" -lt "$enc" ]
+  [[ "$output" == *"migrated: 3"* ]]
+}
+
+@test "encrypt-tokens does nothing when the backup fails" {
+  write_key "$K1"
+  touch "$NG_TEST_DIR/dump-fails"
+  run "$SCRIPTS/next-game" encrypt-tokens
+  [ "$status" -ne 0 ]
+  [ "$(grep -c token_cli "$NG_TEST_CALLS")" -eq 0 ]
+}
+
+@test "encrypt-tokens needs a key" {
+  run "$SCRIPTS/next-game" encrypt-tokens
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"No token key"* ]]
+  [ "$(grep -c token_cli "$NG_TEST_CALLS")" -eq 0 ]
+}
+
+@test "update and rebuild encrypt tokens after the backup and the rebuild" {
+  git init -q -b main "$NG_REPO"
+  touch "$NG_REPO/unsaved.txt"   # a dirty tree, so update skips the pull
+  for command in update rebuild; do
+    : > "$NG_TEST_CALLS"
+    run "$SCRIPTS/next-game" "$command"
+    [ "$status" -eq 0 ]
+    dump="$(call_line 'compose exec -T postgres pg_dump')"
+    build="$(call_line 'compose up -d --build')"
+    enc="$(call_line 'compose exec -T backend python -m services.token_cli encrypt')"
+    [ "$dump" -lt "$build" ] && [ "$build" -lt "$enc" ]
+  done
+}
+
+@test "a failed encryption step is reported but does not undo the rebuild" {
+  touch "$NG_TEST_DIR/token-cli-fails"
+  make_repo main
+  run "$SCRIPTS/next-game" rebuild
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Ready:"* && "$output" == *"next-game encrypt-tokens"* ]]
+}
+
+@test "a plain up never changes stored data" {
+  write_key "$K1"
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'token_cli encrypt\|token_cli rotate' "$NG_TEST_CALLS")" -eq 0 ]
+}
+
+@test "key rotate backs up, puts a new key first, keeps the old below, and re-encrypts" {
+  write_key "$K1"
+  printf 'rotated: 2\nunreadable: 0\n' > "$NG_TEST_DIR/token-cli-rotate"
+  run "$SCRIPTS/next-game" key rotate
+  [ "$status" -eq 0 ]
+  [[ "$(backups)" == *pre-rotate.dump ]]
+  [ "$(wc -l < "$(KEY_FILE)")" -eq 2 ]
+  [[ "$(sed -n 1p "$(KEY_FILE)")" =~ $FERNET_SHAPE ]]
+  [ "$(sed -n 2p "$(KEY_FILE)")" = "$K1" ]
+  [ "$(sed -n 1p "$(KEY_FILE)")" != "$K1" ]
+  [ "$(stat -c %a "$(KEY_FILE)")" = 600 ]
+  dump="$(call_line 'compose exec -T postgres pg_dump')"
+  rot="$(call_line 'compose exec -T backend python -m services.token_cli rotate')"
+  [ "$dump" -lt "$rot" ]
+  [[ "$output" == *"rotated: 2"* && "$output" != *"$K1"* ]]
+}
+
+@test "key rotate keeps the same file, so containers that mount it see the change" {
+  write_key "$K1"
+  before="$(stat -c %i "$(KEY_FILE)")"
+  run "$SCRIPTS/next-game" key rotate
+  [ "$(stat -c %i "$(KEY_FILE)")" = "$before" ]
+}
+
+@test "key rotate does nothing without a key or when the backup fails" {
+  run "$SCRIPTS/next-game" key rotate
+  [ "$status" -ne 0 ]
+  write_key "$K1"
+  touch "$NG_TEST_DIR/dump-fails"
+  run "$SCRIPTS/next-game" key rotate
+  [ "$status" -ne 0 ]
+  [ "$(cat "$(KEY_FILE)")" = "$K1" ]
+}
+
+@test "a failed re-encryption leaves both keys in the file" {
+  write_key "$K1"
+  touch "$NG_TEST_DIR/token-cli-fails"
+  run "$SCRIPTS/next-game" key rotate
+  [ "$status" -ne 0 ]
+  [ "$(wc -l < "$(KEY_FILE)")" -eq 2 ]
+}
+
+@test "key prune removes only keys no stored token needs, after confirmation" {
+  write_key "$K1" "$K2"
+  fingerprint_of "$K1" > "$NG_TEST_DIR/token-cli-in-use"
+  answer "prune"
+  run "$SCRIPTS/next-game" key prune
+  [ "$status" -eq 0 ]
+  [ "$(cat "$(KEY_FILE)")" = "$K1" ]
+  [[ "$output" == *"older backups"* ]]
+}
+
+@test "key prune never removes the newest key, even when no row uses it" {
+  write_key "$K1" "$K2"
+  : > "$NG_TEST_DIR/token-cli-in-use"
+  answer "prune"
+  run "$SCRIPTS/next-game" key prune
+  [ "$(head -n 1 "$(KEY_FILE)")" = "$K1" ]
+}
+
+@test "key prune changes nothing on a wrong answer or without a terminal" {
+  write_key "$K1" "$K2"
+  answer "yes"
+  run "$SCRIPTS/next-game" key prune
+  [ "$status" -eq 1 ]
+  [ "$(wc -l < "$(KEY_FILE)")" -eq 2 ]
+  NG_TTY="$NG_TEST_DIR/no-such-dir/tty" run "$SCRIPTS/next-game" key prune
+  [ "$status" -eq 1 ]
+  [ "$(wc -l < "$(KEY_FILE)")" -eq 2 ]
+}
+
+@test "key with an unknown subcommand shows its usage" {
+  run "$SCRIPTS/next-game" key sing
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"usage: next-game key"* ]]
+}
+
+@test "help lists the token commands with a warning" {
+  [[ "$(help_entry key)" == *"WARNING:"* ]]
+  [[ "$(help_entry key)" == *"Example: next-game key"* ]]
+  [[ "$(help_entry encrypt-tokens)" == *"Example: next-game encrypt-tokens"* ]]
+}
+
+@test "the compose file mounts the key file read-only for the backend and workers" {
+  for service in backend celery celery-sync celery-beat; do
+    awk -v svc="  $service:" '$0 == svc {p=1; next} p && /^  [a-z-]+:$/ {exit} p' "$SCRIPTS/../docker-compose.yml" \
+      | grep -q 'NG_TOKEN_KEY_FILE:-/dev/null}:/run/secrets/token-key:ro' || { echo "no key mount for $service"; return 1; }
+  done
+  grep -q 'TOKEN_ENCRYPTION_KEY_FILE: /run/secrets/token-key' "$SCRIPTS/../docker-compose.yml"
 }

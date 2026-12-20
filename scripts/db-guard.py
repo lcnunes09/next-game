@@ -66,6 +66,18 @@ RULES: list[tuple[str, str]] = [
         r"\bnext-game\s+(?:wipe-db|restore)\b",
         "`next-game wipe-db` and `restore` replace the database and are for the owner to run in their own terminal",
     ),
+    (
+        r"(?:\.config/next-game|\$\{?ng_config_dir\}?|\$\{?key_file\}?|/run/secrets)/[^\s'\"]*token-key",
+        "it reads or changes the token encryption key file, which is the secret that protects the stored platform sign-ins",
+    ),
+    (
+        r"\b(?:printenv|echo|env)\b[^;&\n]*token_encryption_key\b",
+        "it would print the token encryption key",
+    ),
+    (
+        r"\bnext-game\s+key\s+(?:show|new|rotate|prune)\b",
+        "`next-game key show|new|rotate|prune` show or change the token encryption key and are for the owner to run in their own terminal",
+    ),
 ]
 
 SQL_RULES: list[tuple[str, str]] = [

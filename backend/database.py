@@ -10,6 +10,9 @@ engine = create_engine(
     pool_pre_ping=True,
     pool_size=10,
     max_overflow=20,
+    # SQL errors must never echo bound values: a failed write of a platform
+    # token would otherwise put the plain token in the exception text and logs.
+    hide_parameters=True,
 )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

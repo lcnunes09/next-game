@@ -6,6 +6,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, relationship
 from datetime import datetime, timezone
 
+from services.token_crypto import EncryptedText
+
 
 def json_column():
     """
@@ -695,7 +697,9 @@ class PlatformAccount(Base):
     # does not (one server-side API key plus a public SteamID); Xbox and
     # PlayStation do. Holds the serialised token set, refresh token included,
     # so a background sync can run without the user signing in again.
-    oauth_token = Column(Text, nullable=True)
+    # Encrypted at rest (services/token_crypto.py); reads as a plain string, or
+    # as the falsy UNREADABLE when the key is lost.
+    oauth_token = Column(EncryptedText, nullable=True)
     oauth_expires_at = Column(DateTime, nullable=True)
 
     # Sync state is per-account: one platform failing must not mark the others stale.

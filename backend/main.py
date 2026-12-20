@@ -51,7 +51,52 @@ async def lifespan(app: FastAPI):
         logging.getLogger("services.embeddings").warning(
             "Embedding model warmup failed at startup — will lazy-load on first use", exc_info=True
         )
+    _startup_token_check()
     yield
+
+
+#: Counts from the last token check (never a token or a key), shown by /health.
+_token_state: dict | None = None
+
+
+def run_token_check(db) -> None:
+    """
+    Count stored platform tokens by state and log the result. Never raises and
+    never stops the app (specs/token-encryption.md): a lost key means "reconnect
+    needed" for those accounts, not a failed start.
+    """
+    global _token_state
+    log = logging.getLogger("services.token_crypto")
+    try:
+        from services import token_crypto
+
+        counts = token_crypto.count_token_states(db)
+    except Exception:
+        log.warning("Token check could not run", exc_info=False)
+        _token_state = None
+        return
+    _token_state = counts
+    if counts["plain"]:
+        log.warning("%d platform token(s) are not encrypted yet. Run: next-game encrypt-tokens", counts["plain"])
+    if counts["unreadable"]:
+        log.warning(
+            "%d platform token(s) cannot be read with the current key (%s); those accounts need to be linked again",
+            counts["unreadable"], counts["key"],
+        )
+    log.info("Token check: %s", counts)
+
+
+def _startup_token_check() -> None:
+    try:
+        from database import SessionLocal
+
+        db = SessionLocal()
+        try:
+            run_token_check(db)
+        finally:
+            db.close()
+    except Exception:
+        logging.getLogger("services.token_crypto").warning("Token check could not run", exc_info=False)
 
 
 app = FastAPI(
@@ -94,4 +139,7 @@ app.include_router(hltb.router, prefix="/internal/hltb", tags=["internal"], depe
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    body: dict = {"status": "ok"}
+    if _token_state is not None:
+        body["tokens"] = _token_state
+    return body

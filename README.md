@@ -81,9 +81,14 @@ Everything lives on the computer that runs the app, in Docker volumes:
 - **Database (PostgreSQL).** Your library, playtime and achievements, ratings,
   likes and dislikes, recommendation history, chat conversations, and your
   settings. Platform sign-in tokens for Xbox, PlayStation and Nintendo are kept
-  here too, **unencrypted**: the project treats the database as being as
-  sensitive as the library it holds. Anyone who can read your database can use
-  those tokens, so protect the machine and your backups.
+  here too, but **encrypted**: the key is a file outside the database and
+  outside your backups (`~/.config/next-game/token-key`, created for you on
+  first run, readable only by you), so a copy of the database or a backup alone
+  does not give anyone your sign-ins. Steam needs no stored token. The library
+  itself, your ratings and your chat history are **not** encrypted, so protect
+  the machine and your backups. Save a copy of the key in a password manager
+  (`next-game key show`); if it is lost, those accounts only need to be linked
+  again. See [docs/commands.md](docs/commands.md#sign-in-tokens-and-the-key).
 - **Redis.** A cache, job queue and request counters. It holds no library data of its own.
 - **Language model and embedding model.** Downloaded once and run locally.
 - **`.env` file.** Your API keys and secrets. It is ignored by git.
@@ -104,9 +109,10 @@ off until you turn them on:
 - `next-game offsite set <folder>` also copies each backup to another folder,
   for example on another drive.
 
-These files contain your whole library and the platform tokens above, so keep
-those folders private and do not put them in a shared or cloud-synced folder you
-would not trust with that data. Details: [docs/commands.md](docs/commands.md).
+These files contain your whole library (the platform tokens inside them are
+encrypted, and the key is never copied there), so keep those folders private and
+do not put them in a shared or cloud-synced folder you would not trust with that
+data. Details: [docs/commands.md](docs/commands.md).
 
 ### What is sent to outside services
 

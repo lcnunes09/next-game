@@ -31,6 +31,12 @@ os.environ["AUTH_SECRET"] = "test-auth-secret-must-be-32-chars!!"
 os.environ["STEAM_API_KEY"] = "fake-steam-key"
 os.environ["IGDB_CLIENT_ID"] = "fake-igdb-id"
 os.environ["IGDB_CLIENT_SECRET"] = "fake-igdb-secret"
+# A throwaway Fernet key, new on every run, so the encrypted token column can be
+# written in tests and no key value is committed.
+from cryptography.fernet import Fernet as _Fernet
+TEST_TOKEN_KEY = _Fernet.generate_key().decode()
+os.environ["TOKEN_ENCRYPTION_KEY"] = TEST_TOKEN_KEY
+os.environ.pop("TOKEN_ENCRYPTION_KEY_FILE", None)
 
 # ── Patch PostgreSQL-specific ARRAY for SQLite ────────────────────────────────
 from sqlalchemy import JSON as _JSON
@@ -68,6 +74,7 @@ test_engine = create_engine(
     SQLALCHEMY_TEST_URL,
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
+    hide_parameters=True,  # same as database.py: no bound values in error text
 )
 TestSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
 

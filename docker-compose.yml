@@ -25,6 +25,10 @@ x-backend-env: &backend-env
   # "AI is turned off" and never contacts Ollama; /health is unaffected.
   # A plain `docker compose up` keeps the AI on.
   AI_ENABLED: ${NG_AI_ENABLED:-true}
+  # The key that encrypts stored platform tokens is mounted from the owner's
+  # config folder (see the volumes below). A TOKEN_ENCRYPTION_KEY in .env wins
+  # over this file. Never bake a key into the image or this file.
+  TOKEN_ENCRYPTION_KEY_FILE: /run/secrets/token-key
   # Maps to Settings.cors_allow_origins. The name must match exactly: Settings
   # uses extra="ignore", so a misspelled var is dropped without any warning.
   CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:3000,http://frontend:3000}
@@ -149,6 +153,8 @@ services:
       - .env
     volumes:
       - ./backend:/app
+      # Read-only; /dev/null (no key) until `next-game up` has created the file.
+      - ${NG_TOKEN_KEY_FILE:-/dev/null}:/run/secrets/token-key:ro
       - model_data:/app/model_artifacts
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3); exit(0 if r.getcode()==200 else 1)"]
@@ -182,6 +188,8 @@ services:
       - .env
     volumes:
       - ./backend:/app
+      # Read-only; /dev/null (no key) until `next-game up` has created the file.
+      - ${NG_TOKEN_KEY_FILE:-/dev/null}:/run/secrets/token-key:ro
       - model_data:/app/model_artifacts
     deploy:
       resources:
@@ -206,6 +214,8 @@ services:
       - .env
     volumes:
       - ./backend:/app
+      # Read-only; /dev/null (no key) until `next-game up` has created the file.
+      - ${NG_TOKEN_KEY_FILE:-/dev/null}:/run/secrets/token-key:ro
       - model_data:/app/model_artifacts
     deploy:
       resources:
@@ -224,6 +234,8 @@ services:
       - .env
     volumes:
       - ./backend:/app
+      # Read-only; /dev/null (no key) until `next-game up` has created the file.
+      - ${NG_TOKEN_KEY_FILE:-/dev/null}:/run/secrets/token-key:ro
     # Just the scheduler — no task execution happens in this process — so
     # this is the lightest limit in the stack (~50MB at rest).
     deploy:
