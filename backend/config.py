@@ -54,6 +54,13 @@ class Settings(BaseSettings):
     # cheaper and lower-risk fix (see perf/redis-logical-db-split).
     celery_redis_url: str = "redis://localhost:6379/1"
 
+    # Encryption of stored platform tokens (specs/token-encryption.md). One key,
+    # or several separated by commas or new lines (newest first, so keys can be
+    # rotated). The variable wins over the file. `next-game` creates the file on
+    # first run and mounts it into the containers; neither value is ever logged.
+    token_encryption_key: str | None = None
+    token_encryption_key_file: str | None = None
+
     # Whether the local AI (Ollama) is used at all. Off means no chat, mood
     # search, AI explanations or review check, and nothing here talks to
     # Ollama. Set by `next-game ai on|off` (specs/model-lifecycle.md, Phase 4).

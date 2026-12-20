@@ -92,6 +92,21 @@ def ensure_account(
     return account
 
 
+def skip_if_token_unreadable(db: Session, account: PlatformAccount) -> Optional[dict]:
+    """
+    A sync's guard for an account whose saved sign-in exists but cannot be read
+    (the token encryption key changed). Records the reason where the Library
+    page shows it and returns the skip result, or None when the token is usable.
+    """
+    from services import sync_messages, token_crypto
+
+    if account.oauth_token is not token_crypto.UNREADABLE:
+        return None
+    account.sync_last_error = sync_messages.TOKEN_UNREADABLE
+    db.commit()
+    return {"skipped": "token_unreadable"}
+
+
 def is_stale(account: PlatformAccount, now: datetime) -> bool:
     if account is None or account.sync_started_at is None:
         return False

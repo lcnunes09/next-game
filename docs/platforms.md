@@ -13,6 +13,16 @@ If a link or sync fails, see [troubleshooting.md](troubleshooting.md).
 What each platform receives from you is listed in the
 [privacy section of the README](../README.md#privacy-and-data).
 
+## How your sign-ins are stored
+
+Xbox, PlayStation and Nintendo Switch each leave a sign-in in the database so
+syncing works without asking you again. They are encrypted, with a key kept in
+a file on your computer that is not part of the database or its backups (see
+[Sign-in tokens and the key](commands.md#sign-in-tokens-and-the-key)). Steam
+stores no sign-in. When a sign-in cannot be read (the key was lost or
+changed), that platform shows **reconnect needed**: link it again from this
+tab. Nothing else is affected.
+
 ## Steam (required)
 
 Steam is the sign-in and the main library. Without it the app does not start.

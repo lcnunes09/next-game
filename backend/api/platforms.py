@@ -33,7 +33,7 @@ from config import get_settings
 from database import get_db
 from models import User
 from models import PlatformAccount, UserGame, UserGameSource
-from services import nintendo, ps_plus_sync, psn, sync_messages, sync_state, xbox
+from services import nintendo, ps_plus_sync, psn, sync_messages, sync_state, token_crypto, xbox
 
 router = APIRouter()
 
@@ -88,6 +88,23 @@ def _verify_state(state: str) -> Optional[int]:
     if int(expires_raw) < datetime.now(timezone.utc).timestamp():
         return None
     return int(user_id_raw)
+
+
+def _require_token_key() -> None:
+    """
+    Refuse a link up front when no token encryption key is usable. Checked
+    before the sign-in code is exchanged, because those codes are single-use:
+    exchanging one and then failing to save it would burn it for nothing.
+    """
+    try:
+        token_crypto.ensure_key()
+    except (token_crypto.TokenKeyMissing, token_crypto.TokenKeyInvalid) as exc:
+        logger.error("Platform link refused: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The token encryption key is missing or invalid, so the sign-in was not saved. "
+                   "Run `next-game key status` and see docs/troubleshooting.md.",
+        )
 
 
 def _require_token_linked_platform(platform: str) -> None:
@@ -177,7 +194,12 @@ def list_platforms(user: User = Depends(current_user), db: Session = Depends(get
             "last_sync_at": account.last_sync_at.isoformat()
             if account and account.last_sync_at
             else None,
-            "sync_last_error": account.sync_last_error if account else None,
+            "needs_reconnect": bool(account and account.oauth_token is token_crypto.UNREADABLE),
+            "sync_last_error": (
+                sync_messages.TOKEN_UNREADABLE
+                if account and account.oauth_token is token_crypto.UNREADABLE
+                else account.sync_last_error if account else None
+            ),
             "available": available,
             "unavailable_reason": (
                 None if available
@@ -237,6 +259,12 @@ async def xbox_callback(
         return RedirectResponse(f"{settings_url}&xbox=invalid", status_code=302)
 
     try:
+        token_crypto.ensure_key()
+    except (token_crypto.TokenKeyMissing, token_crypto.TokenKeyInvalid) as exc:
+        logger.error("Xbox link refused: %s", exc)
+        return RedirectResponse(f"{settings_url}&xbox=failed", status_code=302)
+
+    try:
         token, expires_at = await xbox.exchange_code(code)
         profile, token, expires_at = await xbox.fetch_profile(token)
     except xbox.XboxNotConfigured:
@@ -277,6 +305,7 @@ def link_playstation(
     request: the browser sends it once, over the same connection every other
     API call already uses, and this is the only place it is read.
     """
+    _require_token_key()
     try:
         identity = psn.exchange_npsso(npsso)
     except psn.PSNAuthenticationError as exc:
@@ -383,6 +412,7 @@ def link_nintendo(
     exchanged for, exactly like PlayStation's npsso is what survives past
     its own link request, not the raw pasted value's original form.
     """
+    _require_token_key()
     try:
         code, state = nintendo.parse_redirect(redirect_url)
     except nintendo.NintendoAuthenticationError as exc:

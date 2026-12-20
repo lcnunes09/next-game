@@ -29,6 +29,13 @@ PSN_CODE_STOPPED = (
 )
 PSN_AUTH_MISSING = "The PlayStation authorisation is missing. Link the account again."
 
+# The saved sign-in exists but cannot be read: the token encryption key was lost
+# or changed (specs/token-encryption.md). Nothing is deleted; linking again fixes it.
+TOKEN_UNREADABLE = (
+    "The saved sign-in for this account can't be read because the encryption "
+    "key changed. Link the account again."
+)
+
 SWITCH_LINK_STOPPED = (
     "This Nintendo Switch link has stopped working — link it again "
     "from Settings."
@@ -38,12 +45,12 @@ SWITCH_LINK_EXPIRED = "This Nintendo link has expired or was already used. Start
 #: Messages that mean "the stored authorisation no longer works".
 TOKEN_EXPIRED_MESSAGES = frozenset({
     XBOX_AUTH_EXPIRED, PSN_SESSION_EXPIRED, PSN_CODE_REJECTED, PSN_CODE_STOPPED,
-    PSN_AUTH_MISSING, SWITCH_LINK_STOPPED, SWITCH_LINK_EXPIRED,
+    PSN_AUTH_MISSING, TOKEN_UNREADABLE, SWITCH_LINK_STOPPED, SWITCH_LINK_EXPIRED,
 })
 
 #: Constant names the classifier relies on; tests pin their wording.
 ALL_CLASSIFIED = (
     "STEAM_PROFILE_PRIVATE", "STEAM_PROFILE_NOT_FOUND", "XBOX_AUTH_EXPIRED", "PSN_SESSION_EXPIRED",
     "PSN_CODE_REJECTED", "PSN_CODE_STOPPED", "PSN_AUTH_MISSING", "SWITCH_LINK_STOPPED",
-    "SWITCH_LINK_EXPIRED",
+    "SWITCH_LINK_EXPIRED", "TOKEN_UNREADABLE",
 )

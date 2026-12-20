@@ -18,6 +18,8 @@ REAL_MESSAGES = [
     ("This Nintendo Switch link has stopped working — link it again "
      "from Settings.", "token_expired"),
     ("This Nintendo link has expired or was already used. Start the link again.", "token_expired"),
+    ("The saved sign-in for this account can't be read because the encryption "
+     "key changed. Link the account again.", "token_expired"),
     ("Steam can't see your games. Set your profile's Game details to Public, then sync again.",
      "steam_profile_private"),
     ("Steam profile not found. Make sure your Steam profile is set to public, then sync again.",

@@ -252,6 +252,9 @@ def sync_xbox_library_task(self, user_id: int = None):
 
         if account is None:
             return {"skipped": "no_xbox_account_linked"}
+        unreadable = sync_state.skip_if_token_unreadable(db, account)
+        if unreadable:
+            return unreadable
         if not account.oauth_token:
             return {"skipped": "xbox_account_has_no_token"}
 
@@ -323,6 +326,9 @@ def run_psn_sync(db, account) -> dict:
 
     if account is None:
         return {"skipped": "no_psn_account_linked"}
+    unreadable = sync_state.skip_if_token_unreadable(db, account)
+    if unreadable:
+        return unreadable
     if not account.oauth_token:
         return {"skipped": "psn_account_has_no_token"}
 
@@ -413,6 +419,9 @@ def run_switch_sync(db, account) -> dict:
 
     if account is None:
         return {"skipped": "no_switch_account_linked"}
+    unreadable = sync_state.skip_if_token_unreadable(db, account)
+    if unreadable:
+        return unreadable
     if not account.oauth_token:
         return {"skipped": "switch_account_has_no_token"}
 

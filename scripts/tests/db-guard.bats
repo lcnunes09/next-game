@@ -137,3 +137,29 @@ allowed() {
   [ "$status" -eq 2 ]
   [[ "$output" == *"db-guard"* ]]
 }
+
+@test "reading or printing the token encryption key is blocked" {
+  blocked "cat ~/.config/next-game/token-key"
+  blocked "head -n 1 \$HOME/.config/next-game/token-key"
+  blocked "cp \$NG_CONFIG_DIR/token-key /tmp/k"
+  blocked "docker compose exec backend cat /run/secrets/token-key"
+  blocked "printenv TOKEN_ENCRYPTION_KEY"
+  blocked "echo \$TOKEN_ENCRYPTION_KEY"
+  blocked "docker compose exec backend env | grep TOKEN_ENCRYPTION_KEY"
+}
+
+@test "the key commands that show or change the key are for the owner" {
+  blocked "next-game key show"
+  blocked "next-game key rotate"
+  blocked "next-game key new --force"
+  blocked "next-game key prune"
+  blocked "cd ~/dev/next-game && next-game key show"
+}
+
+@test "talking about the key and the safe key commands pass" {
+  allowed "grep -rn token-key docs"
+  allowed "grep -rn TOKEN_ENCRYPTION_KEY backend"
+  allowed "next-game key status"
+  allowed "next-game encrypt-tokens"
+  allowed "next-game help"
+}

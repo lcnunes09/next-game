@@ -41,6 +41,20 @@ See [platforms.md](platforms.md) for the setup of each one. The most common caus
 - **PlayStation:** the npsso code lasts about 10 days. When it expires, sync fails with a clear message and the paste field reappears so you can reconnect without unlinking first.
 - **Nintendo Switch:** the console must already be paired to the Nintendo Account through the official Parental Controls app, or there is nothing to sync.
 
+## A platform says "reconnect needed", or the token key is lost
+
+Your Xbox, PlayStation and Switch sign-ins are encrypted with a key kept in `~/.config/next-game/token-key` (see [commands.md](commands.md#sign-in-tokens-and-the-key)). "Reconnect needed" with a message about the encryption key means the app has no key that can read them: the file was deleted, the key was replaced, or a restored backup was made under another one.
+
+1. Run `next-game key status`. It shows the key fingerprints the app sees and how many tokens are unreadable.
+2. If you saved the key (a password manager is the place for it), add it as a new line at the bottom of the key file, restart with `next-game restart`, and the accounts work again.
+3. If the key is gone for good, link each platform again in **Settings → Platforms**. Nothing else is lost: Steam, your library, ratings and chats are untouched.
+
+**`next-game up` stops and says encrypted tokens exist but no key was found.** It refuses to create a new key over them by mistake. Put the key back, or start over with `next-game key new --force` (then link the accounts again).
+
+**A restore says the backup "needs key" followed by eight characters.** The backup was made under a key that is not in your key file. The library is restored. Add that key to the file if you have it; otherwise link the accounts again.
+
+**Linking a platform fails with a message about the token encryption key.** No usable key is configured, so the sign-in was not saved (it is never stored unencrypted). Run `next-game up`, which creates the key, and try again.
+
 ## Another device on the home network cannot open the app
 
 See the troubleshooting table at the end of [lan-access.md](lan-access.md).

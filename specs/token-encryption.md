@@ -1,6 +1,6 @@
 # Spec: Encrypt stored platform tokens
 
-> **Status**: `approved` (spec; merge awaits the owner)
+> **Status**: `implemented` (Phases 1 to 3 built; pull request awaits the owner)
 > **Area**: `full-stack` (backend model layer, `scripts/next-game`, `docker-compose.yml`, docs)
 > **Last updated**: 2026-12-20
 
@@ -279,4 +279,5 @@ word "unencrypted" no longer describes tokens.
 |---|---|---|
 | 2026-12-20 | Initial draft | Claude |
 | 2026-12-20 | Key source decided: file plus env var override | Claude |
+| 2026-12-20 | Built: `services/token_crypto.py`, `services/token_cli.py`, the `EncryptedText` column, `next-game key` and `encrypt-tokens`, backup sidecars, restore warning, db-guard rules, docs. Decisions made while building: the key file is mounted read-only from `NG_TOKEN_KEY_FILE` (`/dev/null` when absent, so a plain `docker compose up` still starts); the file is rewritten in place on rotation so containers see it; database engines hide bound parameters so a failed write never puts a token in an error; `/health` carries the counts; a link request is refused up front (503) when no key is usable because its one-time code would otherwise be spent for nothing; `key rotate`, `prune` and `show` leave a key set in `.env` to the owner | Claude |
 | 2026-12-20 | Questions 2 to 5 decided as recommended (direct `cryptography` dependency, chat history left in clear, automatic migration on update/rebuild after a backup, start in "reconnect needed" if the key is lost) | Claude |

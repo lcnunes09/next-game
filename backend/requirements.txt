@@ -52,6 +52,11 @@ sentence-transformers>=6.3.0
 # Auth / JWT
 python-jose[cryptography]>=3.3.0
 
+# Encryption of stored platform tokens (services/token_crypto.py, Fernet). Also
+# installed through python-jose[cryptography]; declared directly because the
+# app imports it itself, so a change to that extra can never remove it.
+cryptography>=44.0.0
+
 # Xbox Live (optional platform) — handles the Microsoft OAuth2 + XSTS handshake
 xbox-webapi>=2.1.0
 
