@@ -1,8 +1,8 @@
 # Spec: Sync visibility
 
-> **Status**: `in-progress` — Phases 1 and 1b are done and shipped; Phase 2 is built and in review
+> **Status**: `done` — Phases 1, 1b and 2 are built and shipped
 > **Area**: `full-stack`
-> **Last updated**: 2026-12-20 (Phase 2 built)
+> **Last updated**: 2026-12-20 (Phase 2 done)
 
 ---
 
@@ -234,6 +234,9 @@ removed the "All sources synced" line):
   quiet rule applies, so a quiet card hides. Focus moves to the card (a
   region named by its heading) when it is still shown, otherwise to the
   hide/show toggle. A remembered choice still wins, and errors still open it.
+- The game detail view is not part of Phase 2. It keeps its own on-open
+  lookup and does not show pending, ready or unavailable states; a follow-up
+  spec would be needed if the owner wants them there.
 - Library cards always reserve the genre row (`min-h-5`); a pending card
   fills it with an `aria-hidden` shimmer plus sr-only "Details loading".
   Catalog cards have no `details_state` and are unchanged.
@@ -316,3 +319,4 @@ sources synced" line is removed (#297).
 | 2026-12-12 | Phase 1b-3 built on `fix/sync-details-after-platform-sync`: `DETAILS_BLOCKED_AFTER` is 3 hours; a successful Xbox, PlayStation or Switch sync queues the IGDB and HowLongToBeat jobs at once (`kick_details_enrichment`; a queue failure is logged and ignored); the blocked copy reads "Some game details are still waiting. They fill in on their own.". Steam already enriches after its own sync. Phase 1b is complete | Claude |
 | 2026-12-12 | Phase 1 and Phase 1b marked done (PRs #295 to #301); Phase 2 not started | Claude |
 | 2026-12-20 | Phase 2 built: per-game `details_state` derived without a migration; one-time ready notice that holds the card open until dismissed, then hides a quiet card and moves focus; library cards reserve the genre row and show a placeholder while details load | Claude |
+| 2026-12-20 | Phase 2 marked done after checking the code on main (ready notice, per-card placeholders, per-game `details_state`, all with tests); noted that the game detail view has no per-game loading states and is outside this spec | Claude |
