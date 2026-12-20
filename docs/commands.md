@@ -79,3 +79,13 @@ The database lives in one Docker volume, `next-game_postgres_data`. Five layers 
 **What is not covered.** The hook is a seatbelt against mistakes, not a sandbox: a command hidden in a script file or an encoded string gets past it, and it does nothing for commands you type yourself. `docker volume rm next-game_postgres_data` typed in your own terminal while the stack is stopped still deletes the data, and so does resetting Docker Desktop. Backups cover those cases, and only if they exist: without `offsite` set they are on the same disk, and even with it the Windows folder is usually the same physical disk, so a disk failure still needs a copy on another drive.
 
 The script is covered by `npm run test:scripts` (bats, with fake `docker` and `sleep` so no daemon is needed) and `npm run lint:scripts` (shellcheck).
+
+## Regenerating the app icons
+
+The favicon, iPhone home screen icon and web app icons in `frontend/public` are generated from one hand-authored SVG in `frontend/scripts/icon-svg.mjs`. To change the artwork or colors, edit that file and run:
+
+```bash
+npm run icons --workspace frontend
+```
+
+The script renders with the Chromium that Playwright already installs (set `CHROMIUM_PATH` to use another binary). Commit the regenerated files; a unit test checks that `icon.svg` still matches the template.

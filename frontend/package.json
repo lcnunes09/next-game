@@ -29,6 +29,7 @@
     "test:playwright": "NODE_OPTIONS=--require=./playwright-env.cjs CI= playwright test",
     "playwright:report": "playwright show-report ../playwright-report",
     "test:new": "node scripts/new-test.mjs",
+    "icons": "node scripts/generate-icons.mjs",
     "prepare": "husky"
   },
   "dependencies": {
