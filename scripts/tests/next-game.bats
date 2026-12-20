@@ -591,6 +591,56 @@ make_dumps() {
   [ "$(backups | wc -l)" -eq 6 ]
 }
 
+# --- Retention setting ---------------------------------------------------------
+
+@test "retention with no argument shows the default of 5" {
+  run "$SCRIPTS/next-game" retention
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Keeping the newest 5"* ]]
+}
+
+@test "retention N is remembered and used by prune" {
+  run "$SCRIPTS/next-game" retention 3
+  [ "$status" -eq 0 ]
+  run "$SCRIPTS/next-game" retention
+  [[ "$output" == *"Keeping the newest 3"* ]]
+  make_dumps 6
+  run "$SCRIPTS/next-game" prune
+  [ "$status" -eq 0 ]
+  [ "$(backups | wc -l)" -eq 3 ]
+}
+
+@test "a new backup uses the remembered retention" {
+  "$SCRIPTS/next-game" retention 2
+  make_dumps 4
+  run "$SCRIPTS/next-game" backup
+  [ "$status" -eq 0 ]
+  [ "$(backups | wc -l)" -eq 2 ]
+}
+
+@test "retention refuses a value that is not a positive whole number" {
+  for bad in 0 -1 abc 2.5 ""; do
+    run "$SCRIPTS/next-game" retention "$bad"
+    [ "$status" -ne 0 ]
+  done
+  run "$SCRIPTS/next-game" retention
+  [[ "$output" == *"Keeping the newest 5"* ]]
+}
+
+@test "NG_BACKUP_KEEP overrides the remembered retention" {
+  "$SCRIPTS/next-game" retention 4
+  make_dumps 6
+  NG_BACKUP_KEEP=2 run "$SCRIPTS/next-game" prune
+  [ "$(backups | wc -l)" -eq 2 ]
+}
+
+@test "prune --keep overrides the remembered retention for one run" {
+  "$SCRIPTS/next-game" retention 4
+  make_dumps 6
+  run "$SCRIPTS/next-game" prune --keep 1
+  [ "$(backups | wc -l)" -eq 1 ]
+}
+
 # --- Daily backup --------------------------------------------------------------
 
 @test "schedule on adds one hourly cron line and is safe to repeat" {
