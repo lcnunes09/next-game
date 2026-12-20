@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 from typing import Optional, List, Literal
 from datetime import datetime
 
@@ -111,6 +111,22 @@ class UserGameSourceRead(BaseModel):
     #: manually recorded copy never has.
     is_current: bool = False
 
+#: One game's details loading: ``pending`` until both lookups (genres and
+#: play-time estimate) were attempted, then ``ready`` when either found
+#: something or ``unavailable`` when neither did. "Not pending" is the same
+#: rule ``services.sync_status.build_details`` counts as done.
+GameDetailsState = Literal["pending", "ready", "unavailable"]
+
+
+def game_details_state(game: GameRead) -> GameDetailsState:
+    if game.igdb_enriched_at is None or game.hltb_enriched_at is None:
+        return "pending"
+    has_times = any(
+        t is not None for t in (game.hltb_main, game.hltb_extra, game.hltb_completionist, game.hltb_coop)
+    )
+    return "ready" if game.genres or has_times else "unavailable"
+
+
 class UserGameRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -138,6 +154,12 @@ class UserGameRead(BaseModel):
     #: on its own. None when it's in no subscription catalog.
     subscription_sources: Optional[list[str]] = None
     game: GameRead
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def details_state(self) -> GameDetailsState:
+        """Whether this game's details (genres, play-time estimate) are still loading."""
+        return game_details_state(self.game)
 
 
 # ── Recommendation ────────────────────────────────────────────
