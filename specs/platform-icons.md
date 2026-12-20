@@ -1,8 +1,8 @@
 # Spec: Platform icons
 
-> **Status**: `in-progress`
+> **Status**: `done` — logo markers shipped on library, recommendation and continue-playing cards, filter tabs and the detail view (#311)
 > **Area**: `frontend`
-> **Last updated**: 2026-12-17
+> **Last updated**: 2026-12-20
 
 ---
 

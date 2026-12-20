@@ -1,8 +1,8 @@
 # Spec: Enhanced Game Recommendation System
 
-> **Status**: `in-progress` — Phases 0A–3 and **Phase 4 (backend + API + cards)** shipped; Phase 5–6 open; **Phase 7 (grounded continue-playing nudges) in progress**; **Phase 8 (discover/new-releases response caching) planned**; **Phase 9 (edition/duplicate-matching fixes) shipped**.
+> **Status**: `evolving` — Phases 0A–4 and 7–9 shipped; Phases 5–6 (outcome tracking, calibration) open
 > **Area**: `full-stack`
-> **Last updated**: 2026-09-03
+> **Last updated**: 2026-12-20
 
 ---
 

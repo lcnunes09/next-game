@@ -1,8 +1,8 @@
 # Spec: Mood Search
 
-> **Status**: `in-progress`
+> **Status**: `done` — Phases 1–3 shipped; per-user rate limiting remains a nice-to-have
 > **Area**: `full-stack`
-> **Last updated**: 2026-09-05
+> **Last updated**: 2026-12-20
 
 ---
 

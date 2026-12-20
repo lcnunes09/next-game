@@ -1,8 +1,8 @@
 # Spec: Database protection
 
-> **Status**: `in-progress`
+> **Status**: `done` — hook, backups, restore, wipe, external volume and guarded `down` shipped (#306, #307, #309); optional extras in section 2 remain open
 > **Area**: `tooling` (Claude Code hook, `scripts/next-game`, `docker-compose.yml`)
-> **Last updated**: 2026-12-17
+> **Last updated**: 2026-12-20
 
 ---
 
