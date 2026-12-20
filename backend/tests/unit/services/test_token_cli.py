@@ -4,7 +4,7 @@ from cryptography.fernet import Fernet
 from sqlalchemy import text
 
 import platforms
-from config import get_settings
+from tests.conftest import reload_token_settings
 from services import sync_state, token_cli, token_crypto
 from tests.conftest import make_user
 
@@ -18,10 +18,10 @@ def use_keys(monkeypatch):
     def apply(*keys: str):
         monkeypatch.delenv("TOKEN_ENCRYPTION_KEY_FILE", raising=False)
         monkeypatch.setenv("TOKEN_ENCRYPTION_KEY", ",".join(keys))
-        get_settings.cache_clear()
+        reload_token_settings()
 
     yield apply
-    get_settings.cache_clear()
+    reload_token_settings()
 
 
 def _seed(db, token="made-up-npsso"):
@@ -65,7 +65,7 @@ def test_encrypt_migrates_plain_rows_and_reports_counts(db, use_keys):
 
 def test_encrypt_without_a_key_fails_and_says_why(db, use_keys, monkeypatch):
     monkeypatch.delenv("TOKEN_ENCRYPTION_KEY", raising=False)
-    get_settings.cache_clear()
+    reload_token_settings()
     code, lines = token_cli.run(["encrypt"], db)
     assert code == 1
     assert any("key" in line.lower() for line in lines)

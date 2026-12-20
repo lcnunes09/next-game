@@ -12,7 +12,7 @@ from hypothesis import given, strategies as st
 from sqlalchemy import text
 
 import platforms
-from config import get_settings
+from tests.conftest import reload_token_settings
 from models import PlatformAccount
 from services import sync_state, token_crypto
 from tests.conftest import make_user
@@ -39,10 +39,10 @@ def use_keys(monkeypatch, tmp_path):
             monkeypatch.setenv("TOKEN_ENCRYPTION_KEY_FILE", str(path))
         elif keys:
             monkeypatch.setenv("TOKEN_ENCRYPTION_KEY", ",".join(keys))
-        get_settings.cache_clear()
+        reload_token_settings()
 
     yield apply
-    get_settings.cache_clear()
+    reload_token_settings()
 
 
 def _raw_token(db, account_id: int):
@@ -135,9 +135,9 @@ class TestEncryptDecrypt:
         token_crypto._multi.cache_clear()
         with pytest.MonkeyPatch.context() as mp:
             mp.setenv("TOKEN_ENCRYPTION_KEY", keys[0])
-            get_settings.cache_clear()
+            reload_token_settings()
             assert token_crypto.decrypt(token_crypto.encrypt(plain)) == plain
-        get_settings.cache_clear()
+        reload_token_settings()
 
 
 class TestKeys:
@@ -151,7 +151,7 @@ class TestKeys:
         file_key, env_key = _new_key(), _new_key()
         use_keys(file_key, file=True)
         monkeypatch.setenv("TOKEN_ENCRYPTION_KEY", env_key)
-        get_settings.cache_clear()
+        reload_token_settings()
         assert token_crypto.fingerprints() == [token_crypto.fingerprint(env_key)]
 
     def test_multi_key_file_decrypts_values_from_an_older_key(self, use_keys):
@@ -176,13 +176,13 @@ class TestKeys:
         path.write_text(f"\n# note\n{key}\n\n")
         monkeypatch.delenv("TOKEN_ENCRYPTION_KEY", raising=False)
         monkeypatch.setenv("TOKEN_ENCRYPTION_KEY_FILE", str(path))
-        get_settings.cache_clear()
+        reload_token_settings()
         assert token_crypto.fingerprints() == [token_crypto.fingerprint(key)]
 
     def test_a_missing_key_file_means_no_key(self, use_keys, monkeypatch, tmp_path):
         monkeypatch.delenv("TOKEN_ENCRYPTION_KEY", raising=False)
         monkeypatch.setenv("TOKEN_ENCRYPTION_KEY_FILE", str(tmp_path / "absent"))
-        get_settings.cache_clear()
+        reload_token_settings()
         assert token_crypto.fingerprints() == []
 
     def test_repr_of_the_loaded_keys_shows_only_fingerprints(self, use_keys):

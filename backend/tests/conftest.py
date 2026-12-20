@@ -104,6 +104,35 @@ from main import app
 get_db = _fake_db.get_db
 
 
+def reload_token_settings() -> None:
+    """Re-read the token key variables into the shared settings object.
+
+    The app modules hold the one cached Settings instance, so tests must change
+    that instance rather than clear the cache (which would hand out a second one
+    and break tests that patch the first).
+    """
+    from config import get_settings
+    from services import token_crypto
+
+    settings = get_settings()
+    settings.token_encryption_key = os.environ.get("TOKEN_ENCRYPTION_KEY") or None
+    settings.token_encryption_key_file = os.environ.get("TOKEN_ENCRYPTION_KEY_FILE") or None
+    token_crypto._multi.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _default_token_key():
+    """Every test starts with the throwaway key the suite sets above."""
+    from config import get_settings
+
+    settings = get_settings()
+    settings.token_encryption_key = TEST_TOKEN_KEY
+    settings.token_encryption_key_file = None
+    yield
+    settings.token_encryption_key = TEST_TOKEN_KEY
+    settings.token_encryption_key_file = None
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """Cap Hypothesis examples so property tests do not dominate suite time."""
     from hypothesis import settings as hyp_settings

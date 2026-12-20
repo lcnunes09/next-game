@@ -13,7 +13,7 @@ from sqlalchemy import text
 
 import platforms
 import schemas
-from config import get_settings
+from tests.conftest import reload_token_settings
 from models import PlatformAccount
 from services import sync_messages, sync_state, token_crypto
 from tests.conftest import TEST_TOKEN_KEY, make_user
@@ -24,14 +24,14 @@ TOKEN = "made-up-npsso-for-the-encryption-test"
 @pytest.fixture(autouse=True)
 def _restore_settings(monkeypatch):
     monkeypatch.setenv("TOKEN_ENCRYPTION_KEY", TEST_TOKEN_KEY)
-    get_settings.cache_clear()
+    reload_token_settings()
     yield
-    get_settings.cache_clear()
+    reload_token_settings()
 
 
 def _use_other_key(monkeypatch):
     monkeypatch.setenv("TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
-    get_settings.cache_clear()
+    reload_token_settings()
 
 
 def _raw(db):
@@ -65,7 +65,7 @@ class TestLinking:
 
     async def test_with_no_key_linking_is_refused_clearly_and_stores_nothing(self, client: AsyncClient, db, monkeypatch):
         monkeypatch.delenv("TOKEN_ENCRYPTION_KEY")
-        get_settings.cache_clear()
+        reload_token_settings()
 
         response = await _link_psn(client)
 
