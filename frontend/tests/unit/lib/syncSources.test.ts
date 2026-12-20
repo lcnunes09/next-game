@@ -15,6 +15,9 @@ import {
   isOutdated,
   errorSignature,
   syncMilestone,
+  readyNoticeFor,
+  loadReadyNoticeDismissed,
+  saveReadyNoticeDismissed,
 } from "@/lib/syncSources"
 
 const NOW = Date.parse("2026-12-12T12:00:00Z")
@@ -334,5 +337,84 @@ describe("freshness", () => {
     expect(isOutdated(source({ status: "needs_attention", last_sync_at: old }), NOW)).toBe(false)
     expect(isOutdated(source({ last_sync_at: null }), NOW)).toBe(false)
     expect(isOutdated(source({ last_sync_at: "garbage" }), NOW)).toBe(false)
+  })
+})
+
+describe("readyNoticeFor", () => {
+  it("names each synced source's games and says details are still loading", () => {
+    const s = status(
+      [source(), source({ platform: "xbox", label: "Xbox", game_count: 212 })],
+      details({ state: "running" })
+    )
+    expect(readyNoticeFor(s)).toEqual({
+      title: "Your library is ready.",
+      body: "940 games from Steam and 212 from Xbox. Game details are still loading. You can keep browsing.",
+    })
+  })
+
+  it("says all details are loaded once they are", () => {
+    expect(readyNoticeFor(status([source()]))).toEqual({
+      title: "Your library is ready.",
+      body: "940 games from Steam. All game details are loaded.",
+    })
+  })
+
+  it("treats paused details as still loading", () => {
+    expect(readyNoticeFor(status([source()], details({ state: "blocked" })))?.body).toContain("still loading")
+  })
+
+  it("lists three sources with commas", () => {
+    const s = status([
+      source({ game_count: 1 }),
+      source({ platform: "xbox", label: "Xbox", game_count: 2 }),
+      source({ platform: "playstation", label: "PlayStation", game_count: 3 }),
+    ])
+    expect(readyNoticeFor(s)?.body).toMatch(/^1 game from Steam, 2 from Xbox and 3 from PlayStation\./)
+  })
+
+  it.each([
+    ["no status", null],
+    ["nothing synced yet", status([source({ status: "not_connected", linked: false, game_count: 0 })])],
+    ["a source still syncing", status([source(), source({ platform: "xbox", label: "Xbox", status: "syncing" })])],
+    ["a synced source with no games", status([source({ game_count: 0 })])],
+  ])("is null with %s", (_name, s) => {
+    expect(readyNoticeFor(s)).toBeNull()
+  })
+
+  it("never names the details providers", () => {
+    const text = JSON.stringify([readyNoticeFor(status([source()])), readyNoticeFor(status([source()], details()))])
+    expect(text).not.toMatch(/IGDB|HowLongToBeat/)
+  })
+})
+
+describe("ready notice memory", () => {
+  beforeEach(() => localStorage.clear())
+
+  it("is not dismissed by default", () => {
+    expect(loadReadyNoticeDismissed()).toBe(false)
+  })
+
+  it("remembers a dismissal", () => {
+    saveReadyNoticeDismissed()
+    expect(loadReadyNoticeDismissed()).toBe(true)
+  })
+
+  it("survives a storage that throws", () => {
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota") })
+    expect(() => saveReadyNoticeDismissed()).not.toThrow()
+    spy.mockRestore()
+  })
+})
+
+describe("isCardVisible with the ready notice up", () => {
+  const ok = status([source()])
+
+  it("keeps a quiet card shown until the notice is dismissed", () => {
+    expect(isCardVisible(null, ok, NOW, null, true)).toBe(true)
+    expect(isCardVisible(null, ok, NOW, null, false)).toBe(false)
+  })
+
+  it("lets a remembered hide win", () => {
+    expect(isCardVisible(true, ok, NOW, null, true)).toBe(false)
   })
 })

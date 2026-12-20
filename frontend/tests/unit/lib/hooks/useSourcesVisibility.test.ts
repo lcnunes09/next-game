@@ -73,4 +73,13 @@ describe("useSourcesVisibility", () => {
     rerender({ s: OK })
     expect(result.current.visible).toBe(false)
   })
+
+  it("stays shown while the ready notice is up, then hides once it is dismissed", () => {
+    const { result, rerender } = renderHook(({ pending }) => useSourcesVisibility(OK, NOW, pending), {
+      initialProps: { pending: true },
+    })
+    expect(result.current.visible).toBe(true)
+    rerender({ pending: false })
+    expect(result.current.visible).toBe(false)
+  })
 })

@@ -12,16 +12,18 @@ interface SourcesToggleProps {
   controls: string
   dot: AttentionDot | null
   onToggle: () => void
+  ref?: React.Ref<HTMLButtonElement>
 }
 
 /** Icon-only show/hide control for the library sources card, with a dot when a hidden card has news. */
-export function SourcesToggle({ visible, controls, dot, onToggle }: SourcesToggleProps) {
+export function SourcesToggle({ visible, controls, dot, onToggle, ref }: SourcesToggleProps) {
   const action = visible ? "Hide sync details" : "Show sync details"
   return (
     <TooltipProvider delayDuration={150}>
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
+            ref={ref}
             type="button"
             variant="secondary"
             size="icon"
