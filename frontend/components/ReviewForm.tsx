@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from "react"
 import { ThumbsUp, ThumbsDown, Check, Loader2, Sparkles, Lightbulb, ChevronDown, ChevronUp } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { createReview, updateReview, getReviewForGame, improveReviewText } from "@/lib/api"
+import { useAiEnabled } from "@/lib/hooks/useAiEnabled"
 
 const REVIEW_TIPS = [
   "What specifically stood out — story, combat, pacing, art, or music?",
@@ -33,6 +34,8 @@ export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
   const [improving, setImproving] = useState(false)
   const [suggestion, setSuggestion] = useState<string | null>(null)
   const [improveError, setImproveError] = useState<string | null>(null)
+  // The writing check needs the AI; hide it while the AI is turned off.
+  const aiEnabled = useAiEnabled()
 
   // review_text is required by the API — would_recommend alone (typed
   // before any text exists) has nothing to attach to yet, so it just sits
@@ -284,6 +287,7 @@ export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
           <p className="text-xs text-text-muted">
             {reviewText.length}/2000 characters
           </p>
+          {aiEnabled !== false && (
           <button
             type="button"
             onClick={handleImprove}
@@ -297,6 +301,7 @@ export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
             )}
             {improving ? "Checking…" : "Check my writing"}
           </button>
+          )}
         </div>
         {improveError && <p className="text-xs text-danger-400">{improveError}</p>}
 

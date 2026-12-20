@@ -19,6 +19,8 @@ import { cn, runBounded, HLTB_ENRICHMENT_CONCURRENCY } from "@/lib/utils"
 import type { Recommendation, DiscoverItem, WishlistItem, UserGame, RecommendationFeedback, ContinuePlayingItem, MoodSearchResult } from "@/types"
 import { MoodResultCard } from "@/components/MoodResultCard"
 import { warmAssistantSoon } from "@/lib/assistantWarmup"
+import { useAiEnabled } from "@/lib/hooks/useAiEnabled"
+import { AiOffNotice } from "@/components/AiOffNotice"
 import {
   getRecommendations,
   refreshRecommendations,
@@ -67,6 +69,7 @@ export default function RecommendationsPage() {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [banner, setBanner] = useState<Banner | null>(null)
+  const aiEnabled = useAiEnabled()
   const [moodQuery, setMoodQuery] = useState("")
   const [moodResult, setMoodResult] = useState<MoodSearchResult | null>(null)
   const [moodError, setMoodError] = useState<string | null>(null)
@@ -772,7 +775,10 @@ export default function RecommendationsPage() {
           </div>
         )}
 
-        {/* Mood search */}
+        {/* Mood search — needs the AI, so it says so while the AI is turned off */}
+        {aiEnabled === false ? (
+          <AiOffNotice feature="Mood Search" />
+        ) : (
         <div className="rounded-xl border border-purple-600/25 bg-bg-card p-4">
           <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
             <MessageSquare className="h-4 w-4 text-purple-400" />
@@ -819,6 +825,7 @@ export default function RecommendationsPage() {
             <p className="mt-3 text-sm text-text-muted">{moodResult.note}</p>
           )}
         </div>
+        )}
 
         {/* Recs list — one block per tab (Library / Discover / New releases / Continue playing) */}
         {activeTab === "library" && (

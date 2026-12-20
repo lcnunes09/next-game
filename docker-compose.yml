@@ -21,6 +21,10 @@ x-backend-env: &backend-env
   # config.py's celery_redis_url docstring.
   CELERY_REDIS_URL: redis://redis:6379/1
   OLLAMA_BASE_URL: http://ollama:11434
+  # `next-game ai off` sets NG_AI_ENABLED=false. The backend then answers
+  # "AI is turned off" and never contacts Ollama; /health is unaffected.
+  # A plain `docker compose up` keeps the AI on.
+  AI_ENABLED: ${NG_AI_ENABLED:-true}
   # Maps to Settings.cors_allow_origins. The name must match exactly: Settings
   # uses extra="ignore", so a misspelled var is dropped without any warning.
   CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:3000,http://frontend:3000}

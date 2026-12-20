@@ -24,6 +24,7 @@ on your home network, see [lan-access.md](lan-access.md).
 | `next-game logs [service]` | Follows the logs (default `backend`) |
 | `next-game restart [service]` | Restarts one service (default `backend`) |
 | `next-game llm up\|down\|status` | Starts, stops or checks Ollama on its own |
+| `next-game ai on\|off\|status` | Turns the AI (chat, mood search, AI explanations, the review writing check) on or off. On by default. See [The AI is optional](#the-ai-is-optional) |
 | `next-game lan on <address>\|off\|status` | Lets another device on your home network open the app (the app only; off by default). See [lan-access.md](lan-access.md) |
 | `next-game backup` | Saves a verified copy of the database to `~/next-game-backups` |
 | `next-game retention [N]` | Shows how many backups are kept, or saves a new number (1 or more) in `~/.config/next-game/backup-keep`. No shell setup needed. `NG_BACKUP_KEEP`, if set, still wins |
@@ -40,7 +41,26 @@ on your home network, see [lan-access.md](lan-access.md).
 
 **Health and auto-restart.** The backend's `/health` turns green once the API accepts requests and the embedding model has loaded; it never depends on Ollama. If the backend is still not healthy after 3 minutes, the command restarts it, at most twice, then stops and points you to the logs. The limits are environment variables: `NG_HEALTH_TIMEOUT` (seconds, default 180) and `NG_MAX_RESTARTS` (default 2).
 
-**The LLM when idle.** Today the model stays in memory all the time: Celery Beat's `warm-ollama-frequently` job pings Ollama every 10 minutes, which resets Ollama's 30-minute unload timer (`OLLAMA_KEEP_ALIVE`). To free that memory, run `next-game llm down`; chat and AI explanations stop working until `next-game llm up`.
+**The LLM when idle.** Nothing keeps the model loaded on a schedule. Ollama unloads it after `OLLAMA_KEEP_ALIVE` minutes without use (15 by default), and the app asks it to load again when you open chat or click into Mood Search. To stop the Ollama container altogether for a while, run `next-game llm down`; chat and AI explanations stop working until `next-game llm up`.
+
+### The AI is optional
+
+<a id="the-ai-is-optional"></a>The AI needs a few GB of free memory and a model download of several GB. If your computer cannot spare that, turn it off:
+
+```bash
+next-game ai off      # stop using the AI
+next-game ai on       # use it again
+next-game ai status   # shows "AI: on" or "AI: off"
+```
+
+While it is off:
+
+- The Ollama container is stopped and `next-game up`, `rebuild` and `update` never start it, so no model is downloaded, run or kept in memory.
+- Chat, Mood Search and the writing check in reviews are paused. The Chat page, and the Mood Search box on Recommendations, say "AI is turned off" instead of failing, and the writing check button is hidden. "Why you'd like this" explanations show their plain fallback text.
+- Everything else works the same: syncing, library, stats, backups and recommendations (they rank games with the embedding model that ships inside the app, not with Ollama). `/health` never depends on the AI.
+- Nothing is deleted. Your database and the downloaded model stay where they are, so `next-game ai on` brings the AI back with no re-download and no lost data (the first question after a quiet spell takes up to a minute while the model loads).
+
+The choice is saved on your computer (in `~/.config/next-game`, next to the LAN setting) and survives restarts and updates. The app reads it as `AI_ENABLED`, which `docker-compose.yml` fills from `NG_AI_ENABLED` (the command sets it for you). A plain `docker compose up`, without the `next-game` command, keeps the AI on.
 
 **Which code is running.** `rebuild` and `update` stamp every image with the commit, branch, a hash of the working tree and the build time (image labels set in `docker-compose.yml`). `status` reads those labels back from the running containers and compares them with what is checked out, so it reports what is actually running. When they differ, or the images were built some other way (a plain `docker compose build`), it prints a warning and tells you to run `next-game rebuild`. `up` starts the images it already has and prints the same warning when they are out of date. The backend container mounts `backend/` from disk, so Python edits reach it on a restart, but the frontend is baked into its image and only changes on a rebuild.
 

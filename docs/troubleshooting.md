@@ -29,6 +29,7 @@ pointing you to the logs. The limits are `NG_HEALTH_TIMEOUT` and `NG_MAX_RESTART
 ## Recommendations or chat do not work
 
 - The AI model must be downloaded: `docker compose exec ollama ollama list`. If it is missing, pull it with `docker compose exec ollama ollama pull openhermes`.
+- If chat says "AI is turned off", the AI was switched off on purpose. Run `next-game ai on` (see [commands.md](commands.md#the-ai-is-optional)).
 - If you stopped the model to save memory (`next-game llm down` or `next-game up --no-llm`), start it again with `next-game llm up`.
 - Check the backend logs: `next-game logs backend`.
 

@@ -457,3 +457,72 @@ async def test_health_does_not_depend_on_ollama(client: AsyncClient):
     with patch("llm.ollama_client._get_client", side_effect=ConnectionError("down")):
         response = await client.get("/health")
     assert response.status_code == 200
+
+
+# ── AI turned off (specs/model-lifecycle.md, Phase 4) ────────────────────────
+
+
+@pytest.fixture
+def ai_off(monkeypatch):
+    """The one switch `next-game ai off` flips (AI_ENABLED=false)."""
+    from config import get_settings
+    monkeypatch.setattr(get_settings(), "ai_enabled", False)
+
+
+@pytest.mark.asyncio
+class TestAiTurnedOff:
+    async def test_chat_says_ai_is_off_and_never_calls_the_model(self, client: AsyncClient, ai_off):
+        with patch("api.llm_router.chat") as mock_chat:
+            response = await client.post("/api/llm/chat", json={"message": "hi"})
+        assert response.status_code == 503
+        assert response.json()["detail"] == "AI is turned off."
+        mock_chat.assert_not_called()
+
+    async def test_mood_says_ai_is_off_and_never_searches(self, client: AsyncClient, ai_off):
+        with patch("api.llm_router.build_mood_search_results") as mock_mood:
+            response = await client.post("/api/llm/mood", json={"message": "cozy"})
+        assert response.status_code == 503
+        assert response.json()["detail"] == "AI is turned off."
+        mock_mood.assert_not_called()
+
+    async def test_warm_does_nothing_and_reports_disabled(self, client: AsyncClient, ai_off):
+        with patch("api.llm_router.warm_model") as mock_warm:
+            response = await client.post("/api/llm/warm")
+        assert response.status_code == 202
+        assert response.json() == {"status": "disabled"}
+        mock_warm.assert_not_called()
+
+    async def test_status_reports_disabled_without_asking_ollama(self, client: AsyncClient, ai_off):
+        with patch("llm.ollama_client._get_client") as mock_client:
+            response = await client.get("/api/llm/status")
+        assert response.status_code == 200
+        assert response.json()["state"] == "disabled"
+        mock_client.assert_not_called()
+
+    async def test_health_is_unaffected(self, client: AsyncClient, ai_off):
+        response = await client.get("/health")
+        assert response.status_code == 200
+
+    async def test_review_improve_says_ai_is_off(self, client: AsyncClient, ai_off):
+        with patch("api.reviews.improve_review_text") as mock_improve:
+            response = await client.post(
+                "/api/reviews/improve", json={"review_text": "this game is grate"},
+            )
+        assert response.status_code == 503
+        assert response.json()["detail"] == "AI is turned off."
+        mock_improve.assert_not_called()
+
+    async def test_model_status_reports_disabled_without_asking_ollama(self, client: AsyncClient, ai_off):
+        response = await client.get("/api/dataset/model-status")
+        assert response.status_code == 200
+        assert response.json()["status"] == "disabled"
+
+    async def test_turning_it_back_on_restores_chat(self, client: AsyncClient, monkeypatch):
+        from config import get_settings
+        monkeypatch.setattr(get_settings(), "ai_enabled", False)
+        assert (await client.post("/api/llm/chat", json={"message": "hi"})).status_code == 503
+        monkeypatch.setattr(get_settings(), "ai_enabled", True)
+        with patch("api.llm_router.chat", return_value="back"):
+            response = await client.post("/api/llm/chat", json={"message": "hi"})
+        assert response.status_code == 200
+        assert response.json() == {"response": "back"}

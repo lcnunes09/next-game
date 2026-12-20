@@ -54,6 +54,11 @@ class Settings(BaseSettings):
     # cheaper and lower-risk fix (see perf/redis-logical-db-split).
     celery_redis_url: str = "redis://localhost:6379/1"
 
+    # Whether the local AI (Ollama) is used at all. Off means no chat, mood
+    # search, AI explanations or review check, and nothing here talks to
+    # Ollama. Set by `next-game ai on|off` (specs/model-lifecycle.md, Phase 4).
+    ai_enabled: bool = True
+
     # Ollama
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "mistral:7b"

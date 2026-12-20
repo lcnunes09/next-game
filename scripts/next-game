@@ -38,6 +38,11 @@ PG_VOLUME=next-game_postgres_data
 # Absent means off, which is the default.
 LAN_FILE="${NG_CONFIG_DIR:-$HOME/.config/next-game}/lan-host"
 FRONTEND_PORT=3000
+# Present (containing "off") when the AI is turned off. Absent means on, which
+# is the default, so an existing install keeps working as before.
+AI_FILE="${NG_CONFIG_DIR:-$HOME/.config/next-game}/ai"
+# The services that read the AI setting (AI_ENABLED in docker-compose.yml).
+AI_SERVICES=(backend celery celery-sync celery-beat)
 
 say() { printf '==> %s\n' "$*"; }
 die() { printf 'next-game: %s\n' "$*" >&2; exit 1; }
@@ -45,17 +50,24 @@ die() { printf 'next-game: %s\n' "$*" >&2; exit 1; }
 # The saved LAN address, or nothing when LAN access is off.
 lan_host() { [[ -f "$LAN_FILE" ]] && head -n 1 "$LAN_FILE" || true; }
 
-# Every Compose call goes through here so the LAN setting is applied the same
-# way everywhere (up, rebuild, restart, ...). The two variables are cleared
-# first, so a value left in the shell can never open the app up by accident:
-# only the saved setting from `next-game lan on` can.
+# Whether the AI is on: anything but a saved "off".
+ai_is_on() { [[ ! -f "$AI_FILE" ]] || [[ "$(head -n 1 "$AI_FILE")" != off ]]; }
+
+ai_state() { if ai_is_on; then printf 'on'; else printf 'off'; fi; }
+
+# Every Compose call goes through here so the LAN and AI settings are applied
+# the same way everywhere (up, rebuild, restart, ...). The variables are
+# cleared or set from the saved settings first, so a value left in the shell
+# can never open the app up or switch the AI by accident: only
+# `next-game lan on` and `next-game ai off` can.
 compose() {
-  local host
+  local host ai=true
   host="$(lan_host)"
+  ai_is_on || ai=false
   if [[ -n "$host" ]]; then
-    NG_FRONTEND_BIND=0.0.0.0 NG_PUBLIC_URL="http://$host:$FRONTEND_PORT" docker compose "$@"
+    NG_AI_ENABLED="$ai" NG_FRONTEND_BIND=0.0.0.0 NG_PUBLIC_URL="http://$host:$FRONTEND_PORT" docker compose "$@"
   else
-    env -u NG_FRONTEND_BIND -u NG_PUBLIC_URL docker compose "$@"
+    NG_AI_ENABLED="$ai" env -u NG_FRONTEND_BIND -u NG_PUBLIC_URL docker compose "$@"
   fi
 }
 
@@ -133,6 +145,11 @@ usage() {
     "Follow the logs (default: backend). Ctrl+C stops following."
   help_cmd "llm up|down|status" "llm down" \
     "Start, stop or check the Ollama container on its own."
+  help_cmd "ai on|off|status" "ai off" \
+    "Turn the AI (chat, mood search, AI explanations, review check) on or off." \
+    "Off stops Ollama and keeps it stopped, so no model is run or kept in" \
+    "memory; the rest of the app works the same. Your data and the downloaded" \
+    "model are kept. On by default."
 
   help_cmd "lan on <address>|off|status" "lan on 192.168.1.50" \
     "Let another device on your home network open the app at" \
@@ -527,6 +544,8 @@ cmd_up() {
     --no-llm) services=(postgres redis "${APP_SERVICES[@]}") ;;
     *) die "unknown option for up: $1" ;;
   esac
+  # With the AI off, Ollama is never started, whichever way up is called.
+  if ai_is_on; then :; else services=(postgres redis "${APP_SERVICES[@]}"); fi
   ensure_docker
   ensure_volume
   say "Starting NextGame"
@@ -580,6 +599,7 @@ cmd_status() {
   report_build || true
   say "Daily backup: $(schedule_state)"
   say "LAN access: $(lan_state)"
+  say "AI: $(ai_state)"
 }
 
 # Letters, digits, dots and dashes only, so the address can be put into a URL
@@ -648,10 +668,46 @@ cmd_logs() {
 cmd_llm() {
   ensure_docker
   case "${1:-}" in
-    up) say "Starting the LLM (Ollama)"; compose up -d ollama ;;
+    up)
+      ai_is_on || die "AI is off, so Ollama stays stopped. Turn it on with: next-game ai on"
+      say "Starting the LLM (Ollama)"; compose up -d ollama ;;
     down) say "Stopping the LLM (Ollama); chat and AI explanations pause until 'next-game llm up'"; compose stop ollama ;;
     status) compose ps ollama ;;
     *) die "usage: next-game llm up|down|status" ;;
+  esac
+}
+
+# Recreate only the services that read the AI setting; nothing is rebuilt and
+# no data is touched. When the app is stopped, the setting simply waits for
+# the next `next-game up`.
+cmd_ai() {
+  case "${1:-}" in
+    off|on)
+      local mode="$1"
+      mkdir -p "$(dirname "$AI_FILE")"
+      if [[ "$mode" == off ]]; then printf 'off\n' > "$AI_FILE"; else rm -f "$AI_FILE"; fi
+      if docker_ready && grep -qx backend < <(compose ps --status running --services 2>/dev/null); then
+        if [[ "$mode" == off ]]; then
+          compose up -d --no-deps "${AI_SERVICES[@]}"
+          say "Stopping Ollama (the downloaded model is kept)"
+          compose stop ollama
+        else
+          say "Starting Ollama"
+          compose up -d ollama
+          compose up -d --no-deps "${AI_SERVICES[@]}"
+        fi
+        wait_backend
+      else
+        say "The app is not running. The setting applies the next time you run: next-game up"
+      fi
+      if [[ "$mode" == off ]]; then
+        say "AI is off: chat, mood search, AI explanations and the review check are paused, and Ollama stays stopped. Everything else works as usual."
+      else
+        say "AI is on. The first question after a quiet spell can take up to a minute while the model loads."
+      fi
+      ;;
+    status) say "AI: $(ai_state)" ;;
+    *) die "usage: next-game ai on|off|status" ;;
   esac
 }
 
@@ -823,6 +879,7 @@ main() {
     status) cmd_status ;;
     logs) cmd_logs "$@" ;;
     llm) cmd_llm "$@" ;;
+    ai) cmd_ai "$@" ;;
     lan) cmd_lan "$@" ;;
     backup) cmd_backup ;;
     prune) cmd_prune "$@" ;;

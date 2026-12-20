@@ -339,6 +339,12 @@ export function moodSearch(query: string): Promise<MoodSearchResult> {
   })
 }
 
+/** Whether the AI is on. state "disabled" means `next-game ai off`; see
+ *  lib/hooks/useAiEnabled for how the UI reads it. */
+export function getLlmStatus(): Promise<{ state: "loaded" | "unloaded" | "unavailable" | "disabled"; model: string; expires_at: string | null }> {
+  return apiFetch(`/api/llm/status`)
+}
+
 /** Ask the backend to load the chat model now (202, returns before the load
  *  finishes). Call through lib/assistantWarmup's throttle, not directly. */
 export function warmAssistant(): Promise<void> {
