@@ -725,3 +725,44 @@ describe("GameCard - Catalog HLTB Enrichment Scenarios", () => {
     })
   })
 })
+
+describe("GameCard details placeholder", () => {
+  const slot = (container: HTMLElement) => container.querySelector("[data-slot='details']")
+
+  it("shows a hidden shimmer and screen-reader text while details are pending", () => {
+    const { container } = render(<GameCard userGame={makeUserGame({ details_state: "pending" })} />)
+    expect(screen.getByText("Details loading")).toHaveClass("sr-only")
+    const shimmer = slot(container)?.querySelector("[aria-hidden='true']")
+    expect(shimmer).toHaveClass("skeleton-shimmer")
+    expect(screen.queryByText("Action")).not.toBeInTheDocument()
+  })
+
+  it.each(["ready", "unavailable"] as const)("shows no placeholder once details are %s", (state) => {
+    const { container } = render(<GameCard userGame={makeUserGame({ details_state: state })} />)
+    expect(screen.queryByText("Details loading")).not.toBeInTheDocument()
+    expect(slot(container)?.querySelector(".skeleton-shimmer")).toBeNull()
+  })
+
+  it("keeps the same slot size with and without the placeholder", () => {
+    const pending = render(<GameCard userGame={makeUserGame({ details_state: "pending" })} />)
+    const pendingClass = slot(pending.container)?.className
+    pending.unmount()
+    const ready = render(<GameCard userGame={makeUserGame({ details_state: "ready" })} />)
+    expect(pendingClass).toBeTruthy()
+    expect(slot(ready.container)?.className).toBe(pendingClass)
+  })
+
+  it("keeps the slot for a library game whose lookups found no genres", () => {
+    const ug = makeUserGame({ details_state: "unavailable", game: { ...makeUserGame().game, genres: [] } })
+    const { container } = render(<GameCard userGame={ug} />)
+    expect(slot(container)).not.toBeNull()
+  })
+
+  it("leaves rows without a details state (catalog) as before", () => {
+    const ug = makeUserGame({ game: { ...makeUserGame().game, genres: [] } })
+    const { container } = render(<GameCard userGame={ug} />)
+    expect(slot(container)).toBeNull()
+    expect(screen.queryByText("Details loading")).not.toBeInTheDocument()
+  })
+})
+
