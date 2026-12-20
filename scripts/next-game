@@ -16,8 +16,10 @@ APP_URL="${NG_APP_URL:-http://localhost:3000}"
 BIN_DIR="${NG_BIN_DIR:-$HOME/.local/bin}"
 # Outside the repo, so `git clean -fdx` or a fresh clone cannot take the backups.
 BACKUP_DIR="${NG_BACKUP_DIR:-$HOME/next-game-backups}"
-# How many dumps to keep when pruning (the newest ones).
-BACKUP_KEEP="${NG_BACKUP_KEEP:-30}"
+# How many dumps to keep when pruning (the newest ones). Order of precedence:
+# NG_BACKUP_KEEP, then the number saved by `next-game retention N`, then 5.
+DEFAULT_BACKUP_KEEP=5
+KEEP_FILE="${NG_CONFIG_DIR:-$HOME/.config/next-game}/backup-keep"
 # A backup newer than this many minutes counts as today's backup.
 BACKUP_FRESH_MINUTES=1380
 CRON_TAG="# next-game-daily-backup"
@@ -54,7 +56,8 @@ Usage: next-game <command> [options]
                     Start, stop or check the Ollama container on its own.
   backup            Save a verified copy of the database to $BACKUP_DIR.
   prune [--keep N]  Delete the oldest backups, keeping the newest N (default
-                    $BACKUP_KEEP). Skips anything that does not read back.
+                    the retention setting). Skips anything that does not read back.
+  retention [N]     Show or set how many backups are kept (default 5).
   schedule on|off|status
                     Back up automatically once a day (needs cron running).
   offsite set <folder>|off|status|now
@@ -181,7 +184,7 @@ backup_db() {
   say "Backup saved: $file"
   ( copy_backups ) || say "The off-machine copy failed (see above); the local backup is safe."
   # A prune problem must never turn a good backup into a failure.
-  ( prune_backups "$BACKUP_KEEP" ) || say "Old backups were not pruned (see above); the new backup is safe."
+  ( prune_backups "$(backup_keep)" ) || say "Old backups were not pruned (see above); the new backup is safe."
 }
 
 # Dumps that prune may delete: every regular backup, but not the safety copies
@@ -195,6 +198,14 @@ prunable_backups() {
       *) printf '%s\n' "$file" ;;
     esac
   done
+}
+
+backup_keep() {
+  local n="${NG_BACKUP_KEEP:-}"
+  if [[ -z "$n" && -f "$KEEP_FILE" ]]; then n="$(head -n 1 "$KEEP_FILE")"; fi
+  # A hand-edited file with junk in it falls back to the default.
+  [[ "$n" =~ ^[1-9][0-9]*$ ]] || n="$DEFAULT_BACKUP_KEEP"
+  printf '%s\n' "$n"
 }
 
 copy_dir() {
@@ -476,7 +487,8 @@ cmd_backup() {
 }
 
 cmd_prune() {
-  local keep="$BACKUP_KEEP"
+  local keep
+  keep="$(backup_keep)"
   case "${1:-}" in
     "") ;;
     --keep) [[ $# -eq 2 ]] || die "usage: next-game prune [--keep N]"; keep="$2" ;;
@@ -499,6 +511,18 @@ cmd_scheduled_backup() {
     return 0
   fi
   backup_db daily
+}
+
+cmd_retention() {
+  if [[ $# -eq 0 ]]; then
+    say "Keeping the newest $(backup_keep) backups."
+    [[ -z "${NG_BACKUP_KEEP:-}" ]] || say "(NG_BACKUP_KEEP is set in this shell and overrides the saved value.)"
+    return 0
+  fi
+  [[ $# -eq 1 && "$1" =~ ^[1-9][0-9]*$ ]] || die "usage: next-game retention [N]  (N is a whole number, 1 or more)"
+  mkdir -p "$(dirname "$KEEP_FILE")"
+  printf '%s\n' "$1" > "$KEEP_FILE"
+  say "Keeping the newest $1 backups from now on. Older ones go at the next backup or prune."
 }
 
 cmd_offsite() {
@@ -622,6 +646,7 @@ main() {
     backup) cmd_backup ;;
     prune) cmd_prune "$@" ;;
     schedule) cmd_schedule "$@" ;;
+    retention) cmd_retention "$@" ;;
     offsite) cmd_offsite "$@" ;;
     scheduled-backup) cmd_scheduled_backup ;;
     restore) cmd_restore "$@" ;;
