@@ -1,411 +1,175 @@
 # NextGame
 
-Your personal gaming companion that connects to your Steam library and helps you discover what to play next from your own backlog.
-
-**What it does:**
-- Syncs your Steam library automatically
-- Recommends games you already own but haven't played yet
-- Shows you how long each game takes to beat
-- Explains why you might like each recommendation using AI
-- Discovers new games outside your library that match your taste
-- Tracks your gaming stats and achievements
-
----
-
-## Features
-
-### 🎮 Smart Library Management
-- **Automatic Steam sync** — imports your games, playtime, and achievements
-- **Smart organization** — games are tagged as Backlog, Playing, Played, Paused, or Abandoned
-- **Quick search** — find any game instantly
-- **Favorites** — star your best games
-- **Hide games** — remove clutter from your view
-
-### 🎯 Personalized Recommendations
-- **From Your Backlog** — suggests unplayed games you already own based on what you've enjoyed
-- **Discover New Games** — finds games outside your library that match your taste
-- **Match Scores** — shows how well each game fits your preferences
-- **Time Estimates** — displays how long it takes to beat (Story / Extras / 100%)
-- **AI Explanations** — tells you why you'd like each game, powered by real player reviews
+A personal gaming companion that connects to your game libraries and helps you
+decide what to play next, starting with the games you already own but have not
+played. It runs on your own computer, for one person, and keeps your data there.
+
+## What it does today
+
+- **Library.** Imports your Steam library with playtime and achievements, and
+  optionally your Xbox, PlayStation and Nintendo Switch games. Games are
+  grouped as Backlog, Playing, Played, Paused or Abandoned. You can search,
+  star favorites, hide games and rate them.
+- **Recommendations.** Picks from your own backlog based on what you have
+  enjoyed, with a match score, estimated time to beat (from HowLongToBeat) and
+  a short explanation of why a game fits. A separate **Discover** view suggests
+  games you do not own, and a wishlist keeps the ones you want.
+- **Mood search.** Describe what you feel like playing ("a short story-driven
+  game") and get matches from your library.
+- **Chat assistant.** Ask questions about your library and taste. The answers
+  come from a language model that runs on your own machine, and conversations
+  are saved locally.
+- **Feedback and insights.** Like or dislike a recommendation and see what the
+  app has learned about your taste.
+- **Stats.** Total games and playtime, most played games, favorite genres and
+  achievement progress.
+- **Subscription catalogs.** Shows which games are in Xbox Game Pass or
+  PlayStation Plus.
+
+It is built for a single user: one Steam account is allowed to sign in, and
+there are no accounts for other people.
+
+## Quick start
+
+You need Docker with Docker Compose v2, a Steam account, and about 15 minutes.
+Docker will download several gigabytes the first time (the app, a database and
+the language model).
+
+1. **Get your keys.** A Steam Web API key and free IGDB (Twitch) credentials.
+   Step by step: [docs/platforms.md](docs/platforms.md).
+2. **Configure.**
+   ```bash
+   git clone https://github.com/lcnunes09/next-game.git
+   cd next-game
+   cp .env.example .env
+   ```
+   Fill in `.env`: your Steam and IGDB keys, your 17-digit SteamID64 as
+   `ALLOWED_STEAM_ID`, and two random secrets for `AUTH_SECRET` and
+   `API_SECRET_KEY` (run `openssl rand -hex 32` twice). Keep the `.env` file
+   private and never commit it.
+3. **Start.**
+   ```bash
+   docker volume create next-game_postgres_data   # once; the database lives here
+   docker compose up -d
+   docker compose exec ollama ollama pull openhermes   # the local AI model
+   ```
+   The backend takes about two minutes to become healthy the first time.
+4. **Open** [http://localhost:3000](http://localhost:3000) and sign in with
+   Steam. Your library syncs automatically (1 to 2 minutes for 100 games).
+5. **Optional extras.** Link Xbox, PlayStation or Nintendo Switch in
+   **Settings → Platforms**. To get recommendations for games you do not own, build the Discover catalog:
+   `docker compose exec celery celery -A tasks.celery_app call tasks.sync_tasks.ingest_catalog_task`.
+   For AI explanations, open **Settings → AI Dataset**, press **Pull Library**,
+   then **Generate Embeddings**.
+
+After the first run, the `next-game` command is the easier way to start, update,
+back up and restore the app. See [docs/commands.md](docs/commands.md).
+
+## Privacy and data
+
+NextGame is designed so your library and your activity stay on your own
+machine. Here is exactly what is stored, where, and what leaves it.
+
+### What is stored, and where
+
+Everything lives on the computer that runs the app, in Docker volumes:
+
+- **Database (PostgreSQL).** Your library, playtime and achievements, ratings,
+  likes and dislikes, recommendation history, chat conversations, and your
+  settings. Platform sign-in tokens for Xbox, PlayStation and Nintendo are kept
+  here too, **unencrypted**: the project treats the database as being as
+  sensitive as the library it holds. Anyone who can read your database can use
+  those tokens, so protect the machine and your backups.
+- **Redis.** A cache, job queue and request counters. It holds no library data of its own.
+- **Language model and embedding model.** Downloaded once and run locally.
+- **`.env` file.** Your API keys and secrets. It is ignored by git.
+- **Sign-in cookie.** A signed, HTTP-only cookie that lasts seven days.
+
+All of the services listen only on `127.0.0.1` (the computer itself). The one
+exception is **LAN access**, which is off by default: when you switch it on,
+only the web page is opened to your home network, and only the Steam account in
+`ALLOWED_STEAM_ID` can sign in. See [docs/lan-access.md](docs/lan-access.md).
+
+### Backups and copies on other disks
+
+The `next-game backup` command writes database dumps to a folder in your home
+directory, readable only by you. Two options copy them elsewhere, and both are
+off until you turn them on:
+
+- `next-game schedule on` runs a backup about once a day.
+- `next-game offsite set <folder>` also copies each backup to another folder,
+  for example on another drive.
+
+These files contain your whole library and the platform tokens above, so keep
+those folders private and do not put them in a shared or cloud-synced folder you
+would not trust with that data. Details: [docs/commands.md](docs/commands.md).
+
+### What is sent to outside services
+
+The app contacts these services, and nothing else, while it runs:
+
+| Service | Why | What it receives |
+|---|---|---|
+| Steam | Sign-in and library sync | Your SteamID and your API key. Sign-in happens on Steam's own page. Library sync runs daily and when you press Sync. |
+| Steam store and SteamSpy | Game tags, store details and public reviews | Game ids or titles, one at a time |
+| IGDB (Twitch) | Descriptions, genres, artwork, release data | Your IGDB client id and secret, and game titles or ids |
+| HowLongToBeat | Time-to-beat estimates | Game titles |
+| Steam and IGDB image servers | Cover art | Image requests from your computer, so they can see your IP address |
+| Xbox, if linked | Library, playtime, achievements | Your Microsoft sign-in token. Sync only when you press Sync. |
+| PlayStation, if linked | Library, playtime, trophies, PlayStation Plus catalog | Your PlayStation sign-in token. Only when you press Sync. |
+| Nintendo, if linked | Playtime | Your Nintendo sign-in token. Only when you press Sync. |
+| Xbox Game Pass catalog | Which games are in Game Pass | A public, anonymous request with no account information. Runs weekly. |
+
+Setup downloads, which happen at install or build time rather than while you
+use the app, come from Docker Hub, the Python and Node package registries, the
+Hugging Face model hub (the embedding model) and the Ollama model library. The
+web fonts are fetched when the frontend is built and served from your own
+machine afterwards.
+
+The Xbox, PlayStation and Nintendo links are made over unofficial or
+semi-official interfaces. See [docs/platforms.md](docs/platforms.md) for the risks the
+platforms impose.
+
+### AI and language model calls
+
+Chat, mood search and recommendation explanations use **Ollama running in a
+container on your computer**. Your questions, library and chat history are
+never sent to any cloud AI service, and the app has no code path that sends
+them to one. The embedding model also runs locally and is set to refuse network
+access once installed.
+
+### What is never sent
+
+- Your database contents: your ratings, likes, chat messages, notes and
+  recommendation history.
+- Your library as a list. Outside services only see individual game titles or ids,
+  looked up one at a time.
+- Your backups.
+- Any analytics or usage data. The app has no analytics or tracking, and the
+  frontend framework's own telemetry is switched off.
+- Your sign-in tokens, to anyone other than the platform they belong to.
+
+## More documentation
+
+- [Command reference](docs/commands.md): the `next-game` command, backups and restore.
+- [Connecting other platforms](docs/platforms.md): Steam, IGDB, Xbox, PlayStation and Nintendo Switch.
+- [Troubleshooting](docs/troubleshooting.md)
+- [LAN access](docs/lan-access.md): open the app from another device at home.
+- For contributors: [Development guide](docs/development.md), [Architecture](docs/architecture.md), [Testing](docs/testing.md), [Project structure](docs/project-structure.md), and the feature specs in [specs/](specs/).
+
+## Tech stack
 
-### 🤖 AI Gaming Assistant
-- **Natural Language Search** — ask "show me short story-driven games" and get results
-- **Gaming Chat** — talk to an AI that knows your library and gaming preferences
-- **Persistent History** — all your conversations are saved
-
-### 📊 Statistics Dashboard
-- Total games, playtime, and achievement progress
-- Top played games (all-time and this year)
-- Favorite genres breakdown
-- Perfect completion tracking
-
----
-
-## Quick Start
-
-### Prerequisites
-- **Docker** and **Docker Compose** (v2+)
-- A **Steam account** with a public profile
-- **15 minutes** for initial setup
-
-### 1. Get Your API Keys
-
-You'll need two free API keys:
-
-**Steam Web API Key**
-1. Visit [steamcommunity.com/dev/apikey](https://steamcommunity.com/dev/apikey)
-2. Sign in with Steam
-3. Enter any domain name (e.g., `localhost`)
-4. Copy your API key
-
-**IGDB API Credentials** (for game metadata)
-1. Visit [dev.twitch.tv/console](https://dev.twitch.tv/console/apps)
-2. Click "Register Your Application"
-3. Name: `NextGame` (or anything)
-4. OAuth Redirect URL: `http://localhost:3000`
-5. Category: `Application Integration`
-6. Copy your **Client ID** and **Client Secret**
-
-### 2. Install and Configure
-
-```bash
-# Clone the repository
-git clone <repo-url> next-game
-cd next-game
-
-# Create your configuration file
-cp .env.example .env
-```
-
-Edit `.env` and fill in your API keys:
-
-```bash
-# Your Steam credentials
-STEAM_API_KEY=your_steam_api_key_here
-
-# IGDB credentials (from Twitch)
-IGDB_CLIENT_ID=your_twitch_client_id_here
-IGDB_CLIENT_SECRET=your_twitch_client_secret_here
-
-# Security (generate random secrets)
-AUTH_SECRET=run_openssl_rand_hex_32
-API_SECRET_KEY=run_openssl_rand_hex_32
-
-# URLs (leave as-is for local setup)
-NEXTAUTH_URL=http://localhost:3000
-BACKEND_URL=http://backend:8000
-```
-
-To generate the security secrets, run:
-```bash
-openssl rand -hex 32
-```
-Run it twice and paste the outputs into `AUTH_SECRET` and `API_SECRET_KEY`.
-
-### 3. Start the Application
-
-```bash
-# Create the database volume once (it is external so `down -v` cannot delete it)
-docker volume create next-game_postgres_data
-
-# Start all services (first time takes 2-3 minutes to download)
-docker compose up -d
-
-# Pull the AI model (required for recommendations)
-docker compose exec ollama ollama pull openhermes
-```
-
-### 4. Open and Sign In
-
-1. Visit [http://localhost:3000](http://localhost:3000)
-2. Click **Sign in with Steam**
-3. Your library will sync automatically (takes 1-2 minutes for 100 games)
-
-### 5. Connect Your Xbox Account (Optional)
-
-NextGame runs fully on Steam alone. Linking Xbox brings in the games you've
-played there, with playtime and achievements, alongside your Steam library.
-
-It needs a Microsoft app registration, which is why it's optional:
-
-1. Go to [Azure → App registrations](https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade) → **New registration**
-2. **Supported account types**: *Personal Microsoft accounts only*
-3. **Redirect URI**: platform **Web**, exactly `http://localhost:8000/api/platforms/xbox/callback`
-4. **Certificates & secrets → New client secret**, then copy the **Value** column
-
-   > The table shows two columns and it catches almost everyone: the **Value**
-   > (~40 chars, usually contains `~`) is what you need. The **Secret ID** is a
-   > GUID and will not work. The Value is only shown once.
-
-Add both to `.env`, then recreate the services so they pick them up:
-
-```bash
-XBOX_CLIENT_ID=your_application_client_id
-XBOX_CLIENT_SECRET=your_client_secret_value
-```
-
-```bash
-docker compose up -d --force-recreate backend celery celery-beat
-```
-
-Then go to **Settings → Platforms → Link**, sign in with the Microsoft account
-your Xbox uses, and press **Sync**.
-
-**What comes across:** Xbox reports playtime for most titles and achievements
-for nearly all of them. Games the Xbox app merely detected running on Windows
-are skipped — those are usually Steam games you already own, and Xbox has no
-playtime for them.
-
----
-
-### 6. Connect Your PlayStation Account (Optional)
-
-NextGame runs fully on Steam alone. Linking PlayStation brings in the games
-you've played there, with playtime and trophies, alongside your other
-libraries.
-
-Sony offers no app registration for this — unlike Xbox, there's nothing to add
-to `.env`. The credential is an **npsso** value: a session cookie your browser
-already holds once you're signed in to PSN.
-
-1. Sign in at [playstation.com](https://www.playstation.com/) in a browser
-2. Visit [`https://ca.account.sony.com/api/v1/ssocookie`](https://ca.account.sony.com/api/v1/ssocookie)
-   — the page shows raw JSON like `{"npsso":"<64 characters>"}`; copy the value
-3. Go to **Settings → Platforms**, paste it into the PlayStation field, and
-   press **Link**
-
-Then press **Sync** to import your library. Sync is manual only — nothing
-runs on a schedule for PlayStation, so it never touches Sony's servers unless
-you press the button.
-
-**The code expires in about 10 days.** This isn't a bug to work around; PSN
-simply doesn't offer anything longer-lived (confirmed against a real account —
-the ~60 days some library documentation claims did not hold up). When it does,
-sync will fail with a clear message and the same paste field reappears right
-there to reconnect — no need to unlink first.
-
-> This uses an unofficial API — there's no Sony-sanctioned way to do this at
-> all. The library it's built on warns that heavy use carries a real, if
-> unquantified, risk of PSN account restrictions, and recommends a secondary
-> account rather than your primary one. NextGame respects a self-imposed
-> request budget well under what the library itself allows, but the
-> underlying risk is Sony's to decide, not something this app can eliminate.
-
-**What comes across:** playtime and trophies for everything PSNAWP can see.
-Sony's own catalog occasionally lists one game under two separate PSN
-listings — a demo alongside the full release, or a bundle SKU next to the
-game's real trophy list — which can briefly show as two library entries
-before they're recognised as one and folded together.
-
----
-
-### 7. Connect Your Nintendo Switch Account (Optional)
-
-NextGame runs fully on Steam alone. Linking Nintendo Switch brings in the
-games you've played there, with playtime, alongside your other libraries.
-
-**Before you begin:** your Switch console needs to already be paired to the
-Nintendo Account you're about to link, through the official [Nintendo
-Switch Parental Controls](https://www.nintendo.com/us/mobile-apps/parental-controls/)
-app (a QR code shown on your console, a 6-digit code entered in the app).
-NextGame can't do that pairing for you — without it, there's nothing to sync.
-
-Like Xbox, there's a real sign-in step; like PlayStation, there's no
-`.env` entry to add (Nintendo's own app registration is public and fixed,
-the same for every install):
-
-1. Go to **Settings → Platforms → Link Nintendo Account** — this opens a
-   new tab to sign in with your Nintendo Account
-2. After signing in, your browser will fail to open the page it redirects
-   to (a page only Nintendo's own apps can open) — copy that address from
-   the address bar, or from a "Couldn't open page" screen
-3. Paste it back into the field that appeared in Settings, and press **Link**
-
-Then press **Sync** to import your library. Sync is manual only — nothing
-runs on a schedule for Nintendo Switch, so it never touches Nintendo's
-servers unless you press the button.
-
-**No achievements or trophies** — the Switch doesn't have a platform-wide
-system for either (confirmed true for Switch 2 as well), so only playtime
-comes across for these titles.
-
-> This uses an unofficial API — Nintendo offers no consumer API at all.
-> Community tools built on the same access (`stat.ink` and its predecessors)
-> have run for years without incident; the one confirmed enforcement action
-> tied to it was against a different, unrelated app accessing a different
-> service (SplatNet 3), not this one. The underlying risk is Nintendo's to
-> decide, not something this app can eliminate.
-
----
-
-### 8. Build Your Discover Catalog (Optional)
-
-To get game recommendations outside your library:
-
-```bash
-# Populate the catalog with 5,000 quality games (takes ~2 minutes)
-docker compose exec celery celery -A tasks.celery_app call tasks.sync_tasks.ingest_catalog_task
-```
-
-### 9. Enable AI Explanations (Optional)
-
-For personalized AI-powered recommendation explanations:
-
-1. Go to **Settings → AI Dataset**
-2. Click **Pull Library** (fetches player reviews for your games)
-3. Click **Generate Embeddings** (takes ~30 seconds)
-4. Now your recommendations will include detailed "Why you'd like this" explanations
-
----
-
-## Configuration
-
-### Environment Variables
-
-All configuration is in the `.env` file at the root of the project.
-
-| Variable | Required | Description | Example |
-|----------|----------|-------------|---------|
-| `STEAM_API_KEY` | ✅ | Your Steam Web API key | `A1B2C3D4E5F6...` |
-| `IGDB_CLIENT_ID` | ✅ | Twitch developer client ID | `abc123xyz...` |
-| `IGDB_CLIENT_SECRET` | ✅ | Twitch developer client secret | `def456uvw...` |
-| `XBOX_CLIENT_ID` | — | Microsoft app id, for linking Xbox | `f894e6e3-...` |
-| `XBOX_CLIENT_SECRET` | — | Microsoft client secret **Value** | `Ab7Q~xK...` |
-| `AUTH_SECRET` | ✅ | Random 32+ character secret | Generate with `openssl rand -hex 32` |
-| `API_SECRET_KEY` | ✅ | Random 32+ character secret | Generate with `openssl rand -hex 32` |
-| `NEXTAUTH_URL` | ✅ | Your frontend URL | `http://localhost:3000` |
-| `BACKEND_URL` | ✅ | Backend service URL | `http://backend:8000` (Docker)<br>`http://localhost:8000` (local) |
-| `DATABASE_URL` | Auto | PostgreSQL connection | Set automatically by Docker Compose |
-| `REDIS_URL` | Auto | Redis connection | Set automatically by Docker Compose |
-| `OLLAMA_BASE_URL` | — | AI model service URL | `http://ollama:11434` (default) |
-| `OLLAMA_MODEL` | — | AI model to use | `openhermes` (default) |
-
-### Privacy & Data
-
-- **All data stays on your machine** — nothing is sent to external servers except API calls to Steam, IGDB, and (if you link them) Xbox, PlayStation, and Nintendo Switch
-- **PlayStation and Nintendo Switch sync are manual only** — nothing runs on a schedule for either, so neither ever contacts Sony's or Nintendo's servers unless you press Sync
-- **No `.env` entry for Nintendo Switch** — unlike Xbox, its app registration is public and fixed, the same for every install
-- **Single-user only** — designed for your personal use, not multi-user
-- **Your Steam profile must be public** for the initial sync (you can make it private afterwards)
-
----
-
-## Usage Tips
-
-### First Time Setup
-1. After signing in, wait for your library to sync (progress shows in the UI)
-2. Visit **Recommendations → For You** to see your personalized picks
-3. Check **Settings → AI Dataset** to enable AI-powered explanations
-4. Go to **Settings → Categories** to customize which game statuses you want to see
-
-### Managing Your Library
-- **Star games** to mark them as favorites
-- **Hide games** you don't want to see (Settings → Hidden Games to restore)
-- **Change status** manually (right-click or click on a game card)
-- **Rate games** to improve recommendations (1-10 stars)
-
-### Getting Better Recommendations
-- Play games and let the system learn your taste
-- Rate games you've played (especially favorites and games you didn't like)
-- The more you use it, the better the recommendations become
-
-### Using the AI Assistant
-- Go to **Chat** to ask questions about games
-- Try: "Show me short indie games in my backlog"
-- Try: "What should I play if I liked Hades?"
-- All conversations are saved automatically
-
----
-
-## Updating
-
-To update to the latest version:
-
-```bash
-# Pull the latest code
-git pull
-
-# Rebuild and restart (keeps your data)
-docker compose up -d --build
-```
-
-Your game library, ratings, and chat history are preserved in Docker volumes.
-
----
-
-## Troubleshooting
-
-### Can't sign in with Steam
-- Make sure your Steam profile is **public** (at least temporarily)
-- Check that `STEAM_API_KEY` is correct in `.env` (the login page names the exact problem)
-- **After editing `.env`, run `docker compose up -d --force-recreate`** — Compose bakes `env_file` values in when a container is created, so `docker compose restart` will keep using the old values
-- Clear your browser cookies and try again
-
-### Library not syncing
-- Check that your Steam profile is public
-- Look at the logs: `docker compose logs backend`
-
-### Recommendations not working
-- Make sure the Ollama model is downloaded: `docker compose exec ollama ollama list`
-- If not, pull it: `docker compose exec ollama ollama pull openhermes`
-- Check the backend logs: `docker compose logs backend`
-
-### Port already in use
-If port 3000 is already taken:
-```bash
-# Stop the conflicting service, or change the port in docker-compose.yml
-# under the 'frontend' service: "3001:3000" instead of "3000:3000"
-```
-
-### Reset everything
-To start over with an empty database (⚠️ deletes all your data):
-```bash
-next-game wipe-db
-```
-It saves a backup to `~/next-game-backups` first and asks you to type the
-database name. `docker compose down -v` no longer deletes the database: its
-volume is external. See `docs/development.md` → "Protecting the database".
-
----
-
-## Local Development
-
-If you want to modify the code, see the [Development Guide](docs/development.md) for:
-- Running the frontend locally with hot-reload
-- Setting up the backend for development
-- Running tests
-- Contributing guidelines
-
----
-
-## Technical Documentation
-
-- [Architecture Overview](docs/architecture.md) — How the system works
-- [Development Guide](docs/development.md) — Local setup and workflows
-- [Testing Guide](docs/testing.md) — Running and writing tests
-- [Project Structure](docs/project-structure.md) — File organization
-- [API Documentation](docs/api.md) — Backend endpoints
-
----
-
-## Tech Stack
-
-Built with modern, production-ready tools:
 - **Frontend:** Next.js 15, React 19, TypeScript, Tailwind CSS
-- **Backend:** FastAPI (Python 3.12), PostgreSQL, Redis
-- **AI/ML:** Ollama (local LLM), sentence-transformers, scikit-learn
+- **Backend:** FastAPI (Python 3.12), PostgreSQL, Redis, Celery
+- **AI:** Ollama (local language model), sentence-transformers, scikit-learn
 - **Infrastructure:** Docker Compose
-
----
 
 ## License
 
-[Your license here]
-
----
+No license has been chosen yet, so by default all rights are reserved.
 
 ## Credits
 
 - Game metadata from [IGDB](https://www.igdb.com/)
-- Playtime estimates from [HowLongToBeat](https://howlongtobeat.com/)
-- Powered by [Ollama](https://ollama.com/) for local AI
+- Time-to-beat estimates from [HowLongToBeat](https://howlongtobeat.com/)
+- Local AI by [Ollama](https://ollama.com/)

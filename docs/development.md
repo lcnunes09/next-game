@@ -4,62 +4,12 @@ This guide covers local development workflows, coding standards, and contributio
 
 ---
 
-## Running the app: the `next-game` command
+## Running the app and protecting the database
 
-`scripts/next-game` wraps Docker Compose so you can run the whole stack from any folder. Install it once:
-
-```bash
-~/dev/next-game/scripts/next-game install   # links next-game and next-game-update into ~/.local/bin
-```
-
-| Command | What it does |
-|---|---|
-| `next-game up` | Starts Docker Desktop if needed, starts every service, and waits until the backend is healthy |
-| `next-game up --no-llm` | Same, but leaves Ollama stopped to save memory |
-| `next-game down` | Stops and removes the containers; database and model volumes are kept |
-| `next-game rebuild` | Backs up the database, rebuilds exactly what is checked out (any branch, uncommitted changes included, never pulls), and waits. Use it to make localhost match your code |
-| `next-game update` | Same as `rebuild`, but first pulls the latest `main` when you are on a clean `main` |
-| `next-game status` | Lists the containers, the backend's health, and which commit the running app was built from (with a warning when that is not the code checked out), and whether the daily backup is on or off |
-| `next-game logs [service]` | Follows the logs (default `backend`) |
-| `next-game restart [service]` | Restarts one service (default `backend`) |
-| `next-game llm up\|down\|status` | Starts, stops or checks Ollama on its own |
-| `next-game lan on <address>\|off\|status` | Lets another device on your home network open the app (the app only; off by default). See [lan-access.md](lan-access.md) |
-| `next-game backup` | Saves a verified copy of the database to `~/next-game-backups` |
-| `next-game retention [N]` | Shows how many backups are kept, or saves a new number (1 or more) in `~/.config/next-game/backup-keep`. No shell setup needed. `NG_BACKUP_KEEP`, if set, still wins |
-| `next-game prune [--keep N]` | Deletes the oldest backups, keeping the newest N (default 5, or the number saved with `next-game retention N`; `--keep N` overrides it for one run). Runs after every backup too |
-| `next-game schedule on\|off\|status` | Backs up automatically once a day through cron |
-| `next-game offsite set <folder>\|off\|status\|now` | Also copies every backup to another folder, such as one on Windows |
-| `next-game restore <file>` | Replaces the database with a backup, after backing up and asking you to type the database name |
-| `next-game wipe-db` | Starts over with an empty database, after backing up and asking you to type the database name |
-| `next-game scheduled-backup` | What the cron line from `schedule on` runs every hour. You rarely need it yourself |
-| `next-game install` | Links `next-game` and `next-game-update` into `~/.local/bin` |
-| `next-game help` | Lists every command (also `-h` and `--help`) |
-
-**Reading `next-game help`.** The help starts with the list of services (`restart` and `logs` take one of these names), then groups commands into sections (run the app, rebuild, two backup sections, replace or delete the database, setup). Every command shows an `Example:` line in cyan, section titles are yellow and command names green. A command that deletes or overwrites data (`wipe-db`, `restore`, `prune`, and `retention`, which can delete older backups) has a red `WARNING:` line, which is plain text too, so it still shows without colors. Colors turn off by themselves when the output is not a terminal (a pipe or a file), when `NO_COLOR` is set, or when `TERM=dumb`. Folders in your home directory are shown as `~/...`, so the help reads the same for everyone. When you add a command to `scripts/next-game`, add it to `usage()` with an example in the same change (and a new service in `docker-compose.yml` to `ALL_SERVICES`, which a test compares with the compose file): the test "help lists every command the script accepts" fails otherwise, and a command that deletes data must also carry a `WARNING:` line.
-
-**Health and auto-restart.** The backend's `/health` turns green once the API accepts requests and the embedding model has loaded; it never depends on Ollama. If the backend is still not healthy after 3 minutes, the command restarts it, at most twice, then stops and points you to the logs. The limits are environment variables: `NG_HEALTH_TIMEOUT` (seconds, default 180) and `NG_MAX_RESTARTS` (default 2).
-
-**The LLM when idle.** Today the model stays in memory all the time: Celery Beat's `warm-ollama-frequently` job pings Ollama every 10 minutes, which resets Ollama's 30-minute unload timer (`OLLAMA_KEEP_ALIVE`). To free that memory, run `next-game llm down`; chat and AI explanations stop working until `next-game llm up`.
-
-**Which code is running.** `rebuild` and `update` stamp every image with the commit, branch, a hash of the working tree and the build time (image labels set in `docker-compose.yml`). `status` reads those labels back from the running containers and compares them with what is checked out, so it reports what is actually running. When they differ, or the images were built some other way (a plain `docker compose build`), it prints a warning and tells you to run `next-game rebuild`. `up` starts the images it already has and prints the same warning when they are out of date. The backend container mounts `backend/` from disk, so Python edits reach it on a restart, but the frontend is baked into its image and only changes on a rebuild.
-
-`next-game-update` is the same as `next-game update` and is kept for habit.
-
-### Protecting the database
-
-The database lives in one Docker volume, `next-game_postgres_data`. Four layers keep it safe (design and reasons: `specs/database-protection.md`):
-
-1. **Claude Code hook.** `scripts/db-guard.py` runs before every Bash command a Claude agent runs in this repo and refuses the ones that could delete the data: `docker compose down -v`, `docker volume rm`/`prune`, `docker system prune --volumes`, `DROP`/`TRUNCATE`/`DELETE FROM` without `WHERE` sent to `psql` or Python, `dropdb`, `pg_restore --clean`, `alembic downgrade`, deleting the volume's files, unregistering Docker Desktop's WSL distro, and `next-game wipe-db`/`restore`. Agents cannot edit `.claude/settings.json`, so they cannot turn it off. A text that only mentions such a command, like a commit message quoting `docker compose down -v`, is refused too; put that text in a file and pass the file.
-2. **External volume.** `docker compose down -v` skips external volumes, so typing it in your own terminal no longer deletes the database.
-3. **`next-game` commands.** `down` takes no options. `wipe-db` and `restore` are the only ways the command deletes data, and both save a backup first and need you to type `nextgame` at the terminal. `rebuild` and `update` save a backup before they rebuild, because new migrations run when the backend starts.
-4. **Backups.** `next-game backup` writes `pg_dump` files to `~/next-game-backups` (change it with `NG_BACKUP_DIR`), readable only by you, and checks each one reads back. Restore one with `next-game restore <file>`.
-5. **Housekeeping and copies.** After every backup, `next-game` keeps only the newest 5 (change it with `next-game retention N`). It deletes nothing unless the newest ones read back, keeps any old dump it cannot verify, and never touches the `pre-restore` and `pre-wipe` safety copies. `next-game schedule on` adds one cron line that runs hourly and saves a backup only when none is under 23 hours old; it skips quietly when Docker or the database is stopped, and logs to `~/next-game-backups/schedule.log`. On WSL cron must be running (`sudo service cron start`). `next-game offsite set /mnt/c/Users/<you>/next-game-backups` copies each new backup to a Windows folder, checks the copy matches, and never deletes from it. Those files hold your whole library, so keep that folder private (and do not put it in a shared sync folder you would not trust with the data).
-
-**What is not covered.** The hook is a seatbelt against mistakes, not a sandbox: a command hidden in a script file or an encoded string gets past it, and it does nothing for commands you type yourself. `docker volume rm next-game_postgres_data` typed in your own terminal while the stack is stopped still deletes the data, and so does resetting Docker Desktop. Backups cover those cases, and only if they exist: without `offsite` set they are on the same disk, and even with it the Windows folder is usually the same physical disk, so a disk failure still needs a copy on another drive.
-
-The script is covered by `npm run test:scripts` (bats, with fake `docker` and `sleep` so no daemon is needed) and `npm run lint:scripts` (shellcheck).
+The `next-game` command (run, rebuild, backup, restore, LAN access) and the layers that protect the database are documented in [commands.md](commands.md). The command is `scripts/next-game`; when you add a command to it, update `usage()` and [commands.md](commands.md) in the same change.
 
 ---
+
 
 ## Local Development Setup
 
