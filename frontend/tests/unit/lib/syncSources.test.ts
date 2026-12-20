@@ -6,6 +6,7 @@ import {
   detailsLineFor,
   errorCopyFor,
   isBusy,
+  syncTakesOverPage,
   loadSourcesHidden,
   saveSourcesHidden,
   isCardVisible,
@@ -416,5 +417,16 @@ describe("isCardVisible with the ready notice up", () => {
 
   it("lets a remembered hide win", () => {
     expect(isCardVisible(true, ok, NOW, null, true)).toBe(false)
+  })
+})
+
+describe("syncTakesOverPage", () => {
+  it("lets the progress screen replace an empty library", () => {
+    expect(syncTakesOverPage(0)).toBe(true)
+  })
+
+  it("keeps games already loaded on screen during a sync", () => {
+    expect(syncTakesOverPage(1)).toBe(false)
+    expect(syncTakesOverPage(260)).toBe(false)
   })
 })
