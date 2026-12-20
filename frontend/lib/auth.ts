@@ -29,11 +29,26 @@ export async function createSessionToken(session: Session): Promise<string> {
     .sign(getAuthSecret())
 }
 
+/**
+ * Whether the session cookie should carry the Secure flag.
+ *
+ * Follows the scheme of the public URL (NEXTAUTH_URL) so that the cookie is
+ * Secure exactly when the browser reaches the app over https. NODE_ENV is only
+ * a fallback: the Docker image always runs as "production", and a browser
+ * discards a Secure cookie that arrives over plain http from any address other
+ * than localhost, which would break sign-in from another device on the LAN.
+ */
+function cookieShouldBeSecure(): boolean {
+  const publicUrl = process.env.NEXTAUTH_URL?.trim()
+  if (publicUrl) return publicUrl.toLowerCase().startsWith("https:")
+  return process.env.NODE_ENV === "production"
+}
+
 export function sessionCookieOptions() {
   return {
     name: "ng_session",
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: cookieShouldBeSecure(),
     sameSite: "lax" as const,
     path: "/",
     maxAge: 7 * 24 * 60 * 60,

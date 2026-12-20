@@ -111,8 +111,8 @@ the first sync starts.
 
 **Changes**:
 - `docker-compose.yml` — publish postgres, redis, ollama and backend ports as
-  `127.0.0.1:<host>:<container>`; frontend stays on `3000` (change to
-  loopback too if the host is not on a trusted network).
+  `127.0.0.1:<host>:<container>`; frontend was left on `3000` on all
+  interfaces; since 2026-12-20 it is loopback too unless `next-game lan on` is set.
 - `frontend/app/api/auth/steam/callback/route.ts`
   - reject any Steam ID other than `ALLOWED_STEAM_ID` with
     `/login?error=not_allowed`;
@@ -181,8 +181,12 @@ Scoped when Phase 2 is merged.
       assistant, explanations and mood search are unavailable while the home
       machine is off; `_resolve_model()` already returns a graceful error string
       instead of raising, and the UI must show that as "assistant offline".
-- [ ] 3. Is the frontend on `0.0.0.0:3000` acceptable locally, or should it
-      also be loopback-only until a reverse proxy exists?
+- [x] 3. Is the frontend on `0.0.0.0:3000` acceptable locally, or should it
+      also be loopback-only until a reverse proxy exists? **Answered
+      2026-12-20**: loopback by default. `next-game lan on <address>` opts the
+      frontend (and only the frontend) in for a home network; see
+      `docs/lan-access.md`. The session cookie's `Secure` flag now follows the
+      `NEXTAUTH_URL` scheme, so sign-in works over plain http on the LAN.
 - [ ] 4. Does the Xbox/Nintendo link flow need anything from this spec (the
       Xbox OAuth redirect points at `localhost:8000`)?
 - [ ] 5. Overlap with `specs/secrets-1password.md` Phase 2 (Compose
@@ -201,3 +205,4 @@ Scoped when Phase 2 is merged.
 | 2026-12-12 | Phase 1 merged (#283). Unit-tested; the manual verification (loopback ports, allowed sign-in lands on `/library`, sync run appears) is still the owner's. Status set to `evolving`; Phases 2–3 wait on open question 1 | Claude |
 | 2026-12-11 | Phase 1 implemented (allowlist, sync route fix, Steam timeouts, log hygiene, loopback ports); frontend login page messages for `not_allowed` / `allowlist_missing` | Claude |
 | 2026-12-20 | Phase 1 marked done. Owner sign-in with `ALLOWED_STEAM_ID` confirmed on 2026-12-19; the first-load sync check (not repeatable once signed in) and the LAN port check (not run) remain unverified and were accepted by the owner | Claude |
+| 2026-12-20 | Question 3 answered: frontend binds loopback by default; opt-in LAN access via `next-game lan`; cookie `Secure` derived from `NEXTAUTH_URL` (part of Phase 2) | Claude |

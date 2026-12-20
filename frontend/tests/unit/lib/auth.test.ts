@@ -13,7 +13,7 @@
  * `instanceof Uint8Array` guard. We mock jose to keep these tests environment-
  * agnostic and focused on what lib/auth.ts actually does.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
 vi.mock("@/lib/secret", () => ({
   getAuthSecret: vi.fn().mockReturnValue(Buffer.from("test-auth-secret-must-be-32-chars!!")),
@@ -55,6 +55,37 @@ describe("sessionCookieOptions", () => {
   it("sets maxAge to 7 days in seconds", async () => {
     const { sessionCookieOptions } = await import("@/lib/auth")
     expect(sessionCookieOptions().maxAge).toBe(7 * 24 * 60 * 60)
+  })
+
+  // The Secure flag follows the public URL's scheme, not NODE_ENV: the Docker
+  // image always runs as "production", and a browser drops a Secure cookie that
+  // arrives over plain http from any address other than localhost, which would
+  // make sign-in from another PC on the home network silently fail.
+  describe("secure flag", () => {
+    afterEach(() => vi.unstubAllEnvs())
+
+    it("is off for an http address on the home network", async () => {
+      vi.stubEnv("NODE_ENV", "production")
+      vi.stubEnv("NEXTAUTH_URL", "http://192.168.1.50:3000")
+      const { sessionCookieOptions } = await import("@/lib/auth")
+      expect(sessionCookieOptions().secure).toBe(false)
+    })
+
+    it("is on for an https address", async () => {
+      vi.stubEnv("NODE_ENV", "production")
+      vi.stubEnv("NEXTAUTH_URL", "https://games.example.com")
+      const { sessionCookieOptions } = await import("@/lib/auth")
+      expect(sessionCookieOptions().secure).toBe(true)
+    })
+
+    it("falls back to NODE_ENV when no public URL is set", async () => {
+      vi.stubEnv("NEXTAUTH_URL", "")
+      vi.stubEnv("NODE_ENV", "production")
+      const { sessionCookieOptions } = await import("@/lib/auth")
+      expect(sessionCookieOptions().secure).toBe(true)
+      vi.stubEnv("NODE_ENV", "development")
+      expect(sessionCookieOptions().secure).toBe(false)
+    })
   })
 })
 

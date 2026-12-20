@@ -34,10 +34,30 @@ TTY="${NG_TTY:-/dev/tty}"
 DB_USER=nextgame
 DB_NAME=nextgame
 PG_VOLUME=next-game_postgres_data
+# The address other devices type to reach the app while LAN access is on.
+# Absent means off, which is the default.
+LAN_FILE="${NG_CONFIG_DIR:-$HOME/.config/next-game}/lan-host"
+FRONTEND_PORT=3000
 
 say() { printf '==> %s\n' "$*"; }
 die() { printf 'next-game: %s\n' "$*" >&2; exit 1; }
-compose() { docker compose "$@"; }
+
+# The saved LAN address, or nothing when LAN access is off.
+lan_host() { [[ -f "$LAN_FILE" ]] && head -n 1 "$LAN_FILE" || true; }
+
+# Every Compose call goes through here so the LAN setting is applied the same
+# way everywhere (up, rebuild, restart, ...). The two variables are cleared
+# first, so a value left in the shell can never open the app up by accident:
+# only the saved setting from `next-game lan on` can.
+compose() {
+  local host
+  host="$(lan_host)"
+  if [[ -n "$host" ]]; then
+    NG_FRONTEND_BIND=0.0.0.0 NG_PUBLIC_URL="http://$host:$FRONTEND_PORT" docker compose "$@"
+  else
+    env -u NG_FRONTEND_BIND -u NG_PUBLIC_URL docker compose "$@"
+  fi
+}
 
 # --- Help ---------------------------------------------------------------------
 
@@ -113,6 +133,11 @@ usage() {
     "Follow the logs (default: backend). Ctrl+C stops following."
   help_cmd "llm up|down|status" "llm down" \
     "Start, stop or check the Ollama container on its own."
+
+  help_cmd "lan on <address>|off|status" "lan on 192.168.1.50" \
+    "Let another device on your home network open the app at" \
+    "http://<address>:$FRONTEND_PORT. Only the app is opened; the database, Redis," \
+    "Ollama and the backend stay on this PC. Off by default. See docs/lan-access.md."
 
   help_section "Rebuild after code changes"
   help_cmd "rebuild" "rebuild" \
@@ -554,6 +579,64 @@ cmd_status() {
   say "Backend: ${health:-not running}"
   report_build || true
   say "Daily backup: $(schedule_state)"
+  say "LAN access: $(lan_state)"
+}
+
+# Letters, digits, dots and dashes only, so the address can be put into a URL
+# and a Compose variable safely. Loopback and "all addresses" are refused: they
+# would not reach another device anyway.
+valid_lan_host() {
+  local host="$1" octet
+  [[ "$host" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || return 1
+  [[ "${host,,}" != localhost ]] || return 1
+  if [[ "$host" =~ ^[0-9.]+$ ]]; then
+    [[ "$host" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
+    for octet in ${host//./ }; do (( 10#$octet <= 255 )) || return 1; done
+    [[ "$host" != 0.* && "$host" != 127.* ]] || return 1
+  fi
+}
+
+lan_state() {
+  local host
+  host="$(lan_host)"
+  if [[ -n "$host" ]]; then printf 'on (http://%s:%s)' "$host" "$FRONTEND_PORT"; else printf 'off'; fi
+}
+
+# Recreate only the frontend so the new port binding and URL apply. Nothing is
+# rebuilt and no data is touched. When the app is stopped, the setting simply
+# waits for the next `next-game up`.
+apply_lan() {
+  if docker_ready && grep -qx frontend < <(compose ps --status running --services 2>/dev/null); then
+    compose up -d --no-deps frontend
+  else
+    say "The app is not running. The setting applies the next time you run: next-game up"
+  fi
+}
+
+cmd_lan() {
+  case "${1:-}" in
+    on)
+      local host="${2:-}"
+      [[ -n "$host" ]] || die "lan on needs the address other devices will type, for example: next-game lan on 192.168.1.50"
+      valid_lan_host "$host" || die "'$host' is not a usable address. Give this PC's address on your home network (like 192.168.1.50) or its host name, without http:// or a port."
+      mkdir -p "$(dirname "$LAN_FILE")"
+      printf '%s\n' "$host" > "$LAN_FILE"
+      apply_lan
+      say "LAN access is on: other devices on your network can open http://$host:$FRONTEND_PORT"
+      say "This opens only the app (port $FRONTEND_PORT). The database, Redis, Ollama and the backend stay on this PC."
+      say "The connection is not encrypted: use it on a home network you trust, and turn it off with: next-game lan off"
+      say "Sign in at that same address; Windows and WSL also need steps from docs/lan-access.md."
+      ;;
+    off)
+      rm -f "$LAN_FILE"
+      apply_lan
+      say "LAN access: off (the app answers on this PC only)"
+      ;;
+    status)
+      say "LAN access: $(lan_state)"
+      ;;
+    *) die "usage: next-game lan on <address>|off|status" ;;
+  esac
 }
 
 cmd_logs() {
@@ -740,6 +823,7 @@ main() {
     status) cmd_status ;;
     logs) cmd_logs "$@" ;;
     llm) cmd_llm "$@" ;;
+    lan) cmd_lan "$@" ;;
     backup) cmd_backup ;;
     prune) cmd_prune "$@" ;;
     schedule) cmd_schedule "$@" ;;
