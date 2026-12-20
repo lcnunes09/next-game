@@ -24,6 +24,9 @@ This guide covers local development workflows, coding standards, and contributio
 | `next-game restart [service]` | Restarts one service (default `backend`) |
 | `next-game llm up\|down\|status` | Starts, stops or checks Ollama on its own |
 | `next-game backup` | Saves a verified copy of the database to `~/next-game-backups` |
+| `next-game prune [--keep N]` | Deletes the oldest backups, keeping the newest N (default 30, or `NG_BACKUP_KEEP`). Runs after every backup too |
+| `next-game schedule on\|off\|status` | Backs up automatically once a day through cron |
+| `next-game offsite set <folder>\|off\|status\|now` | Also copies every backup to another folder, such as one on Windows |
 | `next-game restore <file>` | Replaces the database with a backup, after backing up and asking you to type the database name |
 | `next-game wipe-db` | Starts over with an empty database, after backing up and asking you to type the database name |
 
@@ -43,8 +46,9 @@ The database lives in one Docker volume, `next-game_postgres_data`. Four layers 
 2. **External volume.** `docker compose down -v` skips external volumes, so typing it in your own terminal no longer deletes the database.
 3. **`next-game` commands.** `down` takes no options. `wipe-db` and `restore` are the only ways the command deletes data, and both save a backup first and need you to type `nextgame` at the terminal. `rebuild` and `update` save a backup before they rebuild, because new migrations run when the backend starts.
 4. **Backups.** `next-game backup` writes `pg_dump` files to `~/next-game-backups` (change it with `NG_BACKUP_DIR`), readable only by you, and checks each one reads back. Restore one with `next-game restore <file>`.
+5. **Housekeeping and copies.** After every backup, `next-game` keeps only the newest 30 (`NG_BACKUP_KEEP`). It deletes nothing unless the newest ones read back, keeps any old dump it cannot verify, and never touches the `pre-restore` and `pre-wipe` safety copies. `next-game schedule on` adds one cron line that runs hourly and saves a backup only when none is under 23 hours old; it skips quietly when Docker or the database is stopped, and logs to `~/next-game-backups/schedule.log`. On WSL cron must be running (`sudo service cron start`). `next-game offsite set /mnt/c/Users/<you>/next-game-backups` copies each new backup to a Windows folder, checks the copy matches, and never deletes from it. Those files hold your whole library, so keep that folder private (and do not put it in a shared sync folder you would not trust with the data).
 
-**What is not covered.** The hook is a seatbelt against mistakes, not a sandbox: a command hidden in a script file or an encoded string gets past it, and it does nothing for commands you type yourself. `docker volume rm next-game_postgres_data` typed in your own terminal while the stack is stopped still deletes the data, and so does resetting Docker Desktop. Backups cover those cases, and only if they exist: they are on the same disk, so copy one somewhere else from time to time.
+**What is not covered.** The hook is a seatbelt against mistakes, not a sandbox: a command hidden in a script file or an encoded string gets past it, and it does nothing for commands you type yourself. `docker volume rm next-game_postgres_data` typed in your own terminal while the stack is stopped still deletes the data, and so does resetting Docker Desktop. Backups cover those cases, and only if they exist: without `offsite` set they are on the same disk, and even with it the Windows folder is usually the same physical disk, so a disk failure still needs a copy on another drive.
 
 The script is covered by `npm run test:scripts` (bats, with fake `docker` and `sleep` so no daemon is needed) and `npm run lint:scripts` (shellcheck).
 

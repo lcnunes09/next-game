@@ -1,6 +1,6 @@
 # Spec: Database protection
 
-> **Status**: `done` — hook, backups, restore, wipe, external volume and guarded `down` shipped (#306, #307, #309); optional extras in section 2 remain open
+> **Status**: `done` — hook, backups, restore, wipe, external volume and guarded `down` shipped (#306, #307, #309); pruning, daily backup and the off-machine copy built, in review
 > **Area**: `tooling` (Claude Code hook, `scripts/next-game`, `docker-compose.yml`)
 > **Last updated**: 2026-12-20
 
@@ -39,9 +39,9 @@ The owner wants a blocker so that does not happen.
 - [ ] The docs say plainly what each layer covers and what it does not.
 
 ### Nice-to-have
-- [ ] Prune old backups (keep the newest N).
-- [ ] A scheduled daily backup.
-- [ ] A copy of backups off the machine (Windows folder, cloud drive).
+- [x] Prune old backups (keep the newest N).
+- [x] A scheduled daily backup.
+- [x] A copy of backups off the machine (a Windows folder; the owner chose it 2026-12-20).
 
 ### Out of scope
 - Stopping a person who means to delete the data. Every guard here is a
@@ -67,6 +67,11 @@ The owner wants a blocker so that does not happen.
 | Backup verification | Trust exit code; `pg_restore --list` | Both, plus non-empty | A truncated dump is useless; listing its table of contents proves it is readable. |
 | Compose-level guard | None; `external: true` volume | `external: true`, `name: next-game_postgres_data` | Compose never removes an external volume on `down -v` (checked with a throwaway project). The cost: a fresh machine must create it once; `next-game up` does that. |
 
+| Pruning | Delete by age; keep the newest N | Newest N (default 30, `NG_BACKUP_KEEP`) | Count is predictable however often backups run. Prune runs after every backup and by hand (`next-game prune --keep N`). |
+| What pruning may delete | Any dump; only verified, non-safety dumps | Only older `nextgame-*.dump` files that read back with `pg_restore --list` | If any of the newest N does not read back, nothing is deleted. An older dump that does not read back is kept and reported. `-pre-restore` and `-pre-wipe` copies are never pruned. A prune failure never fails the backup. |
+| Daily backup | systemd timer; cron; Docker Desktop task | Hourly cron job (`next-game schedule on`) running `scheduled-backup` | WSL may be off at any fixed hour, so cron checks hourly and saves one only when none is under 23 hours old. It never starts Docker or Postgres. Needs cron running in WSL. |
+| Off-machine copy | Cloud sync; external disk; a Windows folder | A folder on the Windows side (`next-game offsite set /mnt/c/...`) | No new dependency; survives a WSL reset. Each dump is copied after backup, checked with `cmp`, mode 600. Pruning never deletes from it. A cloud or disk copy can be added by pointing the folder at a synced or mounted path. |
+
 ### What each layer covers
 
 | Threat | Hook | `next-game` | External volume | Backups |
@@ -77,7 +82,8 @@ The owner wants a blocker so that does not happen.
 | The owner types `docker volume rm next-game_postgres_data` while the stack is stopped | — | — | — | ✅ |
 | A migration or update goes wrong | — | ✅ (auto backup) | — | ✅ |
 | An agent hides the command (base64, a script file it wrote) | — | — | partly | ✅ |
-| The disk or WSL distro dies | — | — | — | only if copied off the machine |
+| The WSL distro is reset | — | — | — | ✅ with `offsite` set |
+| The whole disk dies | — | — | — | only if the offsite folder is on another disk |
 
 Backups are the only layer that covers everything, which is why every
 destructive `next-game` command takes one first.
@@ -114,8 +120,9 @@ One PR: the parts are small and only make sense together.
 
 ## 5. Open questions
 
-- [ ] Prune old backups, or let them grow? A dump is a few MB today.
-- [ ] Copy backups to a Windows folder so they survive a WSL reset?
+- [x] Prune old backups, or let them grow? Prune, keeping the newest 30.
+- [x] Copy backups to a Windows folder so they survive a WSL reset? Yes.
+- [ ] Should the Windows folder itself sync to a cloud drive or sit on another disk? Left to the owner; no code needed.
 
 ---
 
@@ -125,3 +132,4 @@ One PR: the parts are small and only make sense together.
 |---|---|---|
 | 2026-12-17 | Initial spec | Claude |
 | 2026-12-17 | `next-game rebuild` (rebuild what is checked out, no pull) takes the same backup as `update` | Claude |
+| 2026-12-20 | Built pruning, hourly-checked daily backup and the Windows-folder copy; tests in `next-game.bats` | Claude |
