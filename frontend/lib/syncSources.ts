@@ -5,6 +5,7 @@ export const ACCOUNTS_HREF = "/settings?tab=platforms"
 
 const STEAM_PRIVACY_HREF = "https://steamcommunity.com/my/edit/settings"
 const HIDDEN_KEY = "ng_sources_hidden"
+const READY_DISMISSED_KEY = "ng_ready_notice_dismissed"
 
 export type ChipIcon = "check" | "spinner" | "alert" | "dash" | "clock"
 
@@ -175,23 +176,69 @@ function failing(status: SyncStatus): SyncSource[] {
   return (status.sources ?? []).filter((s) => s.status === "needs_attention")
 }
 
-/** The remembered choice, or null when the owner never made one. */
-export function loadSourcesHidden(): boolean | null {
+/** A remembered yes/no for this browser, or null when nothing (or junk) is stored. */
+function loadFlag(key: string): boolean | null {
   if (typeof window === "undefined") return null
   try {
-    const raw = localStorage.getItem(HIDDEN_KEY)
+    const raw = localStorage.getItem(key)
     return raw === "1" ? true : raw === "0" ? false : null
   } catch {
     return null
   }
 }
 
-export function saveSourcesHidden(hidden: boolean): void {
+function saveFlag(key: string, value: boolean): void {
   try {
-    localStorage.setItem(HIDDEN_KEY, hidden ? "1" : "0")
+    localStorage.setItem(key, value ? "1" : "0")
   } catch {
     // Private mode or a full quota: the choice just does not persist.
   }
+}
+
+/** The remembered choice, or null when the owner never made one. */
+export function loadSourcesHidden(): boolean | null {
+  return loadFlag(HIDDEN_KEY)
+}
+
+export function saveSourcesHidden(hidden: boolean): void {
+  saveFlag(HIDDEN_KEY, hidden)
+}
+
+/** Whether the owner dismissed the "library ready" notice in this browser. */
+export function loadReadyNoticeDismissed(): boolean {
+  return loadFlag(READY_DISMISSED_KEY) === true
+}
+
+export function saveReadyNoticeDismissed(): void {
+  saveFlag(READY_DISMISSED_KEY, true)
+}
+
+export interface ReadyNotice {
+  title: string
+  body: string
+}
+
+function listJoin(parts: string[]): string {
+  return parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`
+}
+
+/**
+ * The one-time "library ready" notice: shown once something synced with games
+ * and nothing is still syncing. Null while there is nothing to announce.
+ */
+export function readyNoticeFor(status: SyncStatus | null): ReadyNotice | null {
+  if (!status) return null
+  const sources = status.sources ?? []
+  if (sources.some((s) => s.status === "syncing")) return null
+  const synced = sources.filter((s) => s.status === "synced" && s.game_count > 0)
+  if (synced.length === 0) return null
+
+  const counts = synced.map((s, i) => `${i === 0 ? games(s.game_count) : s.game_count} from ${s.label}`)
+  const state = status.details?.state
+  const tail = state === "running" || state === "blocked"
+    ? "Game details are still loading. You can keep browsing."
+    : "All game details are loaded."
+  return { title: "Your library is ready.", body: `${listJoin(counts)}. ${tail}` }
 }
 
 /** Identifies the current set of failing sources, or null when none fail. */
@@ -218,18 +265,20 @@ export function isQuiet(status: SyncStatus | null, now: number): boolean {
  * without storing anything, so the remembered choice applies again once the
  * problem clears. Hiding the card during an error acknowledges that set of
  * errors (`acknowledgedErrors`); it stays hidden until the set changes or the
- * page reloads. With no remembered choice the card shows only when it has news.
+ * page reloads. With no remembered choice the card shows only when it has news,
+ * and the ready notice counts as news until it is dismissed (`readyNoticeUp`).
  */
 export function isCardVisible(
   stored: boolean | null,
   status: SyncStatus | null,
   now: number,
-  acknowledgedErrors: string | null = null
+  acknowledgedErrors: string | null = null,
+  readyNoticeUp: boolean = false
 ): boolean {
   const errors = errorSignature(status)
   if (errors !== null && errors !== acknowledgedErrors) return true
   if (stored !== null) return !stored
-  return !isQuiet(status, now)
+  return readyNoticeUp || !isQuiet(status, now)
 }
 
 export interface AttentionDot {

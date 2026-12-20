@@ -1,8 +1,8 @@
 # Spec: Sync visibility
 
-> **Status**: `in-progress` — Phase 1 and Phase 1b are done and shipped; Phase 2 is not started and waits for the owner's go-ahead
+> **Status**: `in-progress` — Phases 1 and 1b are done and shipped; Phase 2 is built and in review
 > **Area**: `full-stack`
-> **Last updated**: 2026-12-12 (Phase 1 and 1b done)
+> **Last updated**: 2026-12-20 (Phase 2 built)
 
 ---
 
@@ -77,14 +77,14 @@ it does not redesign it.
       every card state; all controls work by keyboard and show `FOCUS_RING`.
 
 ### Must-have (PR 2)
-- [ ] **Ready notice.** A one-time, dismissible notice: "Your library is ready.
+- [x] **Ready notice.** A one-time, dismissible notice: "Your library is ready.
       940 games from Steam. ..." (two copy variants: details still loading, or
       all done). Dismissing it moves focus to the card heading and collapses
       the card to "All sources synced".
-- [ ] **Per-card placeholders.** A game card whose details are not loaded shows
+- [x] **Per-card placeholders.** A game card whose details are not loaded shows
       a fixed-height shimmer placeholder plus screen-reader text "Details
       loading", so nothing moves when details arrive.
-- [ ] **Per-game details state** on each library row (pending, ready,
+- [x] **Per-game details state** on each library row (pending, ready,
       unavailable) so the cards know when to show the placeholder.
 
 ### Nice-to-have
@@ -218,6 +218,26 @@ not jump when details arrive.
 - Accessibility: axe scan with notice visible and with placeholders.
 - Gates as in Phase 1.
 
+**As built** (reconciled with Phase 1b, which replaced collapse with hide and
+removed the "All sources synced" line):
+- `details_state` per library row: `pending` until both the genres and the
+  play-time lookups were attempted, then `ready` when either found something,
+  else `unavailable`. "Not pending" is the same rule `details.details_done`
+  counts, so the per-card state and the progress line always agree.
+- The notice shows once a source has synced with games and nothing is still
+  syncing; it lists each source's count ("940 games from Steam and 212 from
+  Xbox.") then "Game details are still loading. You can keep browsing." or
+  "All game details are loaded.". Dismissal is stored as
+  `ng_ready_notice_dismissed`.
+- "Collapse to All sources synced" becomes: with no remembered choice, the
+  card does not hide itself while the notice is up; after Dismiss the usual
+  quiet rule applies, so a quiet card hides. Focus moves to the card (a
+  region named by its heading) when it is still shown, otherwise to the
+  hide/show toggle. A remembered choice still wins, and errors still open it.
+- Library cards always reserve the genre row (`min-h-5`); a pending card
+  fills it with an `aria-hidden` shimmer plus sr-only "Details loading".
+  Catalog cards have no `details_state` and are unchanged.
+
 ---
 
 ### Phase 1b — Hide the card, freshness, details message (owner feedback; PRs 1b-1 to 1b-3)
@@ -268,8 +288,9 @@ sources synced" line is removed (#297).
       (`specs/multi-user.md`). Confirmed by the owner.
 - [x] Assumed: the private Steam profile error links to Steam's privacy
       settings and also explains the steps in words. Confirmed by the owner.
-- [ ] Does `details_state` need a migration, or can it be derived from the
-      existing enrichment timestamps? (Settle at the start of PR 2.)
+- [x] Does `details_state` need a migration, or can it be derived from the
+      existing enrichment timestamps? Decided in PR 2: derived, no migration
+      (`game_details_state` in `backend/schemas.py`).
 - [x] How long without progress before `details.state` becomes `blocked`?
       Decided in PR 1: 30 minutes without a new details timestamp on the
       user's library while games are still pending (`DETAILS_BLOCKED_AFTER`
@@ -294,3 +315,4 @@ sources synced" line is removed (#297).
 | 2026-12-12 | Phase 1b-2 built on `feat/sync-sources-freshness`: freshness is computed in the browser from `last_sync_at` (limits in `OUTDATED_AFTER_MS`); "Synced" is dropped from synced chips ("Steam: 940 games · 2h ago"); an outdated source is not quiet, so a card with no remembered choice shows; the amber dot yields to red | Claude |
 | 2026-12-12 | Phase 1b-3 built on `fix/sync-details-after-platform-sync`: `DETAILS_BLOCKED_AFTER` is 3 hours; a successful Xbox, PlayStation or Switch sync queues the IGDB and HowLongToBeat jobs at once (`kick_details_enrichment`; a queue failure is logged and ignored); the blocked copy reads "Some game details are still waiting. They fill in on their own.". Steam already enriches after its own sync. Phase 1b is complete | Claude |
 | 2026-12-12 | Phase 1 and Phase 1b marked done (PRs #295 to #301); Phase 2 not started | Claude |
+| 2026-12-20 | Phase 2 built: per-game `details_state` derived without a migration; one-time ready notice that holds the card open until dismissed, then hides a quiet card and moves focus; library cards reserve the genre row and show a placeholder while details load | Claude |

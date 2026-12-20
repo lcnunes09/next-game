@@ -89,8 +89,13 @@ export interface UserGame {
    *  (a delivered recommendation, Discover, or the catalog itself), it's
    *  the same taste signal. Absent/null on routes that omit it. */
   feedback_type?: "like" | "dislike" | null
+  /** Library rows only: whether this game's details (genres, play-time estimate) are still loading. */
+  details_state?: GameDetailsState
   game: Game
 }
+
+/** `pending` until both details lookups ran; then `ready`, or `unavailable` when neither found anything. */
+export type GameDetailsState = "pending" | "ready" | "unavailable"
 
 export interface UserGameSource {
   id: number

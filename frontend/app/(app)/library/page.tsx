@@ -25,8 +25,10 @@ import { availablePlatforms, platformsOf, STEAM_PLATFORM } from "@/lib/platforms
 import { availableSubscriptionFilters, gameMatchesSubscriptionFilter, isSubscriptionFilterValue } from "@/lib/subscriptions"
 import { useSyncStatus } from "@/lib/hooks/useSyncStatus"
 import { useSourcesVisibility } from "@/lib/hooks/useSourcesVisibility"
+import { useReadyNotice } from "@/lib/hooks/useReadyNotice"
 import { useNow } from "@/lib/hooks/useNow"
 import { SourcesToggle } from "@/components/SourcesToggle"
+import { ReadyNotice } from "@/components/ReadyNotice"
 
 // 1195 lines, only ever needed after a click — code-split it out of this
 // page's bundle. Rendered conditionally below (only once modalOpen is
@@ -160,7 +162,15 @@ export default function LibraryPage() {
   })
   const sourcesCardId = useId()
   const now = useNow()
-  const sourcesCard = useSourcesVisibility(syncStatus, now)
+  const sourcesCardRef = useRef<HTMLDivElement>(null)
+  const sourcesToggleRef = useRef<HTMLButtonElement>(null)
+  // After Dismiss, focus goes to the sources card when it is still shown, else to its toggle.
+  const readyNoticeFocusTarget = useCallback(
+    () => (sourcesCardRef.current && !sourcesCardRef.current.hidden ? sourcesCardRef.current : sourcesToggleRef.current),
+    []
+  )
+  const readyNotice = useReadyNotice(syncStatus, readyNoticeFocusTarget)
+  const sourcesCard = useSourcesVisibility(syncStatus, now, readyNotice.notice !== null)
 
   // ── Tab-switch fade ──────────────────────────────────────────────────────
   const [gridFading, setGridFading] = useState(false)
@@ -507,6 +517,7 @@ export default function LibraryPage() {
               </Button>
               {syncStatus && (
                 <SourcesToggle
+                  ref={sourcesToggleRef}
                   visible={sourcesCard.visible}
                   controls={sourcesCardId}
                   dot={sourcesCard.dot}
@@ -518,7 +529,10 @@ export default function LibraryPage() {
         }
       />
 
+      {readyNotice.notice && <ReadyNotice notice={readyNotice.notice} onDismiss={readyNotice.dismiss} />}
+
       <LibrarySourcesCard
+        ref={sourcesCardRef}
         status={syncStatus}
         id={sourcesCardId}
         visible={sourcesCard.visible}

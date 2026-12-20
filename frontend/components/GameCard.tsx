@@ -4,6 +4,7 @@ import { useState, memo } from "react"
 import Image from "next/image"
 import { Clock, Trophy, Star, Check, Heart, ThumbsUp, ThumbsDown } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { Skeleton } from "@/components/ui/skeleton"
 import { PlatformGlyph } from "@/components/PlatformGlyph"
 import { Progress } from "@/components/ui/progress"
 import { cn, formatPlaytime, formatHltb, getStatusLabel, steamLibraryCoverUrl, displayIgdbRating } from "@/lib/utils"
@@ -18,6 +19,10 @@ import { toast } from "sonner"
 // Release platforms drawn on a card before the rest fold into a +N badge, so a
 // widely-released game does not grow a card taller than its neighbours.
 const AVAILABLE_ON_SHOWN = 3
+
+// Library cards keep this row whether or not details have arrived, so a card
+// does not grow (and the virtual grid does not jump) when they do.
+const DETAILS_SLOT = "flex min-h-5 flex-wrap gap-1"
 
 const COVER_ACTION =
   "flex items-center justify-center rounded-full p-1.5 backdrop-blur-sm transition-all duration-200 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
@@ -300,10 +305,16 @@ function GameCardImpl({
           )}
         </div>
 
-        {/* Genres */}
-        {game.genres && game.genres.length > 0 && (
-          <div className="flex flex-wrap gap-1">
-            {game.genres.slice(0, 2).map((g) => (
+        {/* Genres, or a placeholder while details load. Library rows carry
+            details_state and always reserve the row; catalog rows do not. */}
+        {userGame.details_state === "pending" ? (
+          <div data-slot="details" className={DETAILS_SLOT}>
+            <Skeleton aria-hidden="true" className="h-5 w-2/3" />
+            <span className="sr-only">Details loading</span>
+          </div>
+        ) : (userGame.details_state !== undefined || (game.genres && game.genres.length > 0)) && (
+          <div data-slot={userGame.details_state !== undefined ? "details" : undefined} className={DETAILS_SLOT}>
+            {(game.genres ?? []).slice(0, 2).map((g) => (
               <Badge key={g} variant="secondary" size="sm">
                 {g}
               </Badge>

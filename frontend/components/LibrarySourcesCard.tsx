@@ -32,6 +32,8 @@ interface LibrarySourcesCardProps {
   now: number
   /** Runs a source's error action (retry). Reconnect is a link and never calls this. */
   onAction: (source: SyncSource) => Promise<void>
+  /** The card itself, focusable from script (for example after the ready notice is dismissed). */
+  ref?: React.Ref<HTMLDivElement>
 }
 
 const ICONS: Record<ChipIcon, React.ReactNode> = {
@@ -54,7 +56,7 @@ function syncingLine(source: SyncSource): string {
   return source.last_sync_at ? "Checking Steam for new games" : "Finding your games on Steam"
 }
 
-export function LibrarySourcesCard({ status, id, visible, now, onAction }: LibrarySourcesCardProps) {
+export function LibrarySourcesCard({ status, id, visible, now, onAction, ref }: LibrarySourcesCardProps) {
   const headingId = useId()
   const detailsLabelId = useId()
   const [pending, setPending] = useState<string | null>(null)
@@ -93,12 +95,14 @@ export function LibrarySourcesCard({ status, id, visible, now, onAction }: Libra
   return (
     <>
       <Card
+        ref={ref}
         id={id}
         hidden={!visible}
         role="region"
         aria-labelledby={headingId}
+        tabIndex={-1}
         tone={tone}
-        className="space-y-3"
+        className="space-y-3 focus:outline-none"
       >
         <SectionHeader
           title="Library sources"

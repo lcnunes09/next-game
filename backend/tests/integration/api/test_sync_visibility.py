@@ -242,3 +242,65 @@ class TestEmptySteamResult:
 def test_blocked_waits_longer_than_the_hourly_details_jobs():
     # The jobs run hourly; blocking sooner reports a normal wait as a stall.
     assert sync_state_blocked_after() >= timedelta(hours=2)
+
+
+@pytest.mark.asyncio
+class TestGameDetailsState:
+    """Each library row says whether its details are still loading, so a card can hold their space."""
+
+    async def _states(self, client: AsyncClient) -> dict[str, str]:
+        rows = (await client.get("/api/library")).json()
+        return {row["game"]["name"]: row["details_state"] for row in rows}
+
+    async def test_pending_until_both_lookups_were_attempted(self, client: AsyncClient, db):
+        user = make_user(db)
+        now = datetime.now(timezone.utc)
+        make_user_game(db, user, make_game(db, steam_appid=1, name="Neither", igdb_enriched_at=None))
+        make_user_game(db, user, make_game(db, steam_appid=2, name="Genres only", igdb_enriched_at=now))
+        make_user_game(
+            db, user, make_game(db, steam_appid=3, name="Times only", igdb_enriched_at=None, hltb_enriched_at=now),
+        )
+        states = await self._states(client)
+        assert states == {"Neither": "pending", "Genres only": "pending", "Times only": "pending"}
+
+    async def test_ready_once_both_lookups_were_attempted_and_found_something(self, client: AsyncClient, db):
+        user = make_user(db)
+        now = datetime.now(timezone.utc)
+        make_user_game(db, user, make_game(db, steam_appid=1, name="Both", igdb_enriched_at=now, hltb_enriched_at=now))
+        no_genres = make_game(
+            db, steam_appid=2, name="Times only found", igdb_enriched_at=now, hltb_enriched_at=now, hltb_main=12.0,
+        )
+        no_genres.genres = []
+        make_user_game(db, user, no_genres)
+        db.commit()
+        states = await self._states(client)
+        assert states == {"Both": "ready", "Times only found": "ready"}
+
+    async def test_unavailable_when_both_lookups_found_nothing(self, client: AsyncClient, db):
+        user = make_user(db)
+        now = datetime.now(timezone.utc)
+        game = make_game(db, steam_appid=1, name="Unknown", igdb_enriched_at=now, hltb_enriched_at=now)
+        game.genres = []
+        make_user_game(db, user, game)
+        db.commit()
+        assert await self._states(client) == {"Unknown": "unavailable"}
+
+    async def test_single_game_row_carries_the_state(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, name="A", igdb_enriched_at=None)
+        make_user_game(db, user, game)
+        row = (await client.get(f"/api/library/game/{game.id}")).json()
+        assert row["details_state"] == "pending"
+
+    async def test_rows_not_pending_match_the_details_done_count(self, client: AsyncClient, db):
+        user = make_user(db)
+        now = datetime.now(timezone.utc)
+        make_user_game(db, user, make_game(db, steam_appid=1, name="A", igdb_enriched_at=now, hltb_enriched_at=now))
+        make_user_game(db, user, make_game(db, steam_appid=2, name="B", igdb_enriched_at=None))
+        unknown = make_game(db, steam_appid=3, name="C", igdb_enriched_at=now, hltb_enriched_at=now)
+        unknown.genres = []
+        make_user_game(db, user, unknown)
+        db.commit()
+        states = await self._states(client)
+        details = (await client.get("/api/library/sync-status")).json()["details"]
+        assert sum(1 for s in states.values() if s != "pending") == details["details_done"] == 2
