@@ -12,7 +12,7 @@
  * - Image fallback when no header_image
  */
 import { describe, it, expect, vi } from "vitest"
-import { render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { GameCard } from "@/components/GameCard"
 import type { UserGame } from "@/types"
@@ -137,6 +137,56 @@ describe("GameCard", () => {
       render(<GameCard userGame={ug} usePortraitCover />)
       expect(screen.queryByRole("img", { name: "Dota 2" })).not.toBeInTheDocument()
       expect(screen.getByText("🎮")).toBeInTheDocument()
+    })
+
+    // A demo or a recently-listed Steam app can have neither Steam's
+    // portrait cover nor the legacy header.jpg banner: both URLs 404.
+    // The card must not be left showing a broken image and its alt text.
+    it("shows a titled placeholder in portrait mode when every image candidate fails to load", () => {
+      const ug = makeUserGame({
+        game: {
+          ...makeUserGame().game, name: "EXODUS Demo", steam_appid: 3000000,
+          igdb_cover_url: null,
+          header_image: "https://cdn.cloudflare.steamstatic.com/steam/apps/3000000/header.jpg",
+        },
+      })
+      render(<GameCard userGame={ug} usePortraitCover />)
+      fireEvent.error(screen.getByRole("img", { name: "EXODUS Demo" }))
+      // The Steam portrait cover failed, so the card moves on to header_image.
+      expect(screen.getByRole("img", { name: "EXODUS Demo" })).toHaveAttribute(
+        "src",
+        "https://cdn.cloudflare.steamstatic.com/steam/apps/3000000/header.jpg"
+      )
+      fireEvent.error(screen.getByRole("img", { name: "EXODUS Demo" }))
+      expect(screen.queryByRole("img", { name: "EXODUS Demo" })).not.toBeInTheDocument()
+      expect(screen.getByTestId("cover-placeholder")).toHaveTextContent("EXODUS Demo")
+    })
+
+    it("tries IGDB artwork before giving up in portrait mode", () => {
+      const ug = makeUserGame({
+        game: {
+          ...makeUserGame().game, steam_appid: 570, igdb_cover_url: null,
+          igdb_artwork_url: "https://images.igdb.com/igdb/image/upload/t_1080p/art.jpg",
+          igdb_artwork_width: 1920, igdb_artwork_height: 1080,
+          header_image: null,
+        },
+      })
+      render(<GameCard userGame={ug} usePortraitCover />)
+      fireEvent.error(screen.getByRole("img", { name: "Dota 2" }))
+      expect(screen.getByRole("img", { name: "Dota 2" })).toHaveAttribute(
+        "src",
+        "https://images.igdb.com/igdb/image/upload/t_1080p/art.jpg"
+      )
+    })
+
+    it("shows a titled placeholder in landscape mode when header_image fails and nothing else exists", () => {
+      const ug = makeUserGame({
+        game: { ...makeUserGame().game, header_image: "https://cdn.example.com/missing.jpg" },
+      })
+      render(<GameCard userGame={ug} />)
+      fireEvent.error(screen.getByRole("img", { name: "Dota 2" }))
+      expect(screen.queryByRole("img", { name: "Dota 2" })).not.toBeInTheDocument()
+      expect(screen.getByTestId("cover-placeholder")).toHaveTextContent("Dota 2")
     })
   })
 

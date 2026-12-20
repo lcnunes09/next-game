@@ -124,6 +124,20 @@ export function coverThumbSrcs(
   ]
 }
 
+/**
+ * The landscape counterpart of coverThumbSrcs, for a wide cover box
+ * (GameCard without usePortraitCover). header_image is already a
+ * landscape banner, so it leads; a usable IGDB artwork is the next-best
+ * wide image, and IGDB's portrait cover is a last resort before the
+ * placeholder.
+ */
+export function landscapeCoverSrcs(
+  game: Pick<Game, "igdb_cover_url" | "igdb_artwork_url" | "igdb_artwork_width" | "igdb_artwork_height" | "header_image">
+): (string | null | undefined)[] {
+  const artworkIsUsable = isUsableLandscapeArtwork(game.igdb_artwork_width, game.igdb_artwork_height)
+  return [game.header_image, artworkIsUsable ? game.igdb_artwork_url : null, game.igdb_cover_url]
+}
+
 export function formatPlaytime(minutes: number): string {
   if (minutes < 60) return `${minutes}m`
   const h = Math.floor(minutes / 60)

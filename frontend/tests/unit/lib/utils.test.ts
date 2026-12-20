@@ -4,7 +4,7 @@
  * Covers: formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, runBounded
  */
 import { describe, it, expect, vi } from "vitest"
-import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, daysSince, daysUntil, formatDaysUntil, isFutureDate, runBounded, isUsableLandscapeArtwork, coverThumbSrcs } from "@/lib/utils"
+import { formatPlaytime, formatHltb, formatRating, getStatusLabel, scoreToPercent, formatDaysAgo, steamLibraryCoverUrl, daysSince, daysUntil, formatDaysUntil, isFutureDate, runBounded, isUsableLandscapeArtwork, coverThumbSrcs, landscapeCoverSrcs } from "@/lib/utils"
 import { makeGame } from "../../fixtures/factories"
 
 describe("runBounded", () => {
@@ -164,6 +164,32 @@ describe("coverThumbSrcs", () => {
     expect(coverThumbSrcs(570, undefined).filter(Boolean)).toEqual([
       "https://cdn.cloudflare.steamstatic.com/steam/apps/570/library_600x900.jpg",
     ])
+  })
+})
+
+describe("landscapeCoverSrcs", () => {
+  it("leads with header_image, then a usable IGDB artwork, then IGDB's cover", () => {
+    const game = makeGame({
+      header_image: "https://cdn.example.com/header.jpg",
+      igdb_artwork_url: "https://images.igdb.com/art.jpg",
+      igdb_artwork_width: 1920, igdb_artwork_height: 1080,
+      igdb_cover_url: "https://images.igdb.com/cover.jpg",
+    })
+    expect(landscapeCoverSrcs(game)).toEqual([
+      "https://cdn.example.com/header.jpg",
+      "https://images.igdb.com/art.jpg",
+      "https://images.igdb.com/cover.jpg",
+    ])
+  })
+
+  it("skips an IGDB artwork with a bad aspect ratio", () => {
+    const game = makeGame({
+      header_image: null,
+      igdb_artwork_url: "https://images.igdb.com/near-square.jpg",
+      igdb_artwork_width: 1000, igdb_artwork_height: 900,
+      igdb_cover_url: null,
+    })
+    expect(landscapeCoverSrcs(game).filter(Boolean)).toEqual([])
   })
 })
 

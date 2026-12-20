@@ -1,7 +1,6 @@
 "use client"
 
 import { useState, useEffect, useMemo, useCallback } from "react"
-import Image from "next/image"
 import { ThumbsUp, ThumbsDown, X, AlertCircle, Star, Quote } from "lucide-react"
 import { getFeedbackHistory, removeFeedback, getFeedbackStats, getRatingsSummary, getRatedReviewedGames } from "@/lib/api"
 import type { RecommendationFeedback, FeedbackStats, RatingsSummary, RatedReviewedGameEntry } from "@/types"
@@ -12,7 +11,7 @@ import { SectionHeader } from "@/components/ui/section-header"
 import { Card } from "@/components/ui/card"
 import { StatCard } from "@/components/StatCard"
 import { coverThumbSrcs } from "@/lib/utils"
-import { useCoverImageCascade } from "@/lib/hooks/useCoverImageCascade"
+import { CoverImage } from "@/components/cards/CoverImage"
 import { toast } from "sonner"
 
 
@@ -32,24 +31,13 @@ import { toast } from "sonner"
  * header_image alone.
  */
 function FeedbackCardCover({ fb }: { fb: RecommendationFeedback }) {
-  const { src, onError } = useCoverImageCascade(coverThumbSrcs(fb.game?.steam_appid, fb.game))
-
   return (
     <div className="relative aspect-3/4 w-full overflow-hidden bg-bg-elevated">
-      {src ? (
-        <Image
-          key={src}
-          src={src}
-          alt={fb.game?.name || `Game ${fb.game_id}`}
-          fill
-          sizes="(max-width: 768px) 50vw, (max-width: 1280px) 25vw, 20vw"
-          className="object-cover"
-          unoptimized
-          onError={onError}
-        />
-      ) : (
-        <div className="absolute inset-0 flex items-center justify-center text-2xl">🎮</div>
-      )}
+      <CoverImage
+        srcs={coverThumbSrcs(fb.game?.steam_appid, fb.game)}
+        alt={fb.game?.name || `Game ${fb.game_id}`}
+        sizes="(max-width: 768px) 50vw, (max-width: 1280px) 25vw, 20vw"
+      />
 
       {/* Feedback type badge — inside the image box, never over the text below it. */}
       <div
@@ -151,24 +139,13 @@ function FeedbackBreakdown({ stats }: { stats: FeedbackStats }) {
  * No badge at all when there's no numeric rating (a review-only entry).
  */
 function RatedGameCover({ entry }: { entry: RatedReviewedGameEntry }) {
-  const { src, onError } = useCoverImageCascade(coverThumbSrcs(entry.steam_appid, entry))
-
   return (
     <div className="relative aspect-3/4 w-full overflow-hidden bg-bg-elevated">
-      {src ? (
-        <Image
-          key={src}
-          src={src}
-          alt={entry.name}
-          fill
-          sizes="(max-width: 768px) 50vw, (max-width: 1280px) 25vw, 20vw"
-          className="object-cover"
-          unoptimized
-          onError={onError}
-        />
-      ) : (
-        <div className="absolute inset-0 flex items-center justify-center text-2xl">🎮</div>
-      )}
+      <CoverImage
+        srcs={coverThumbSrcs(entry.steam_appid, entry)}
+        alt={entry.name}
+        sizes="(max-width: 768px) 50vw, (max-width: 1280px) 25vw, 20vw"
+      />
 
       {entry.personal_rating != null && (
         <div className="absolute top-1 left-1 z-10 flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-xs font-medium text-warning-400">

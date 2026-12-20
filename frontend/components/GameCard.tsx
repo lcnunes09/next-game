@@ -1,13 +1,13 @@
 "use client"
 
-import { useState, memo } from "react"
-import Image from "next/image"
+import { memo } from "react"
 import { Clock, Trophy, Star, Check, Heart, ThumbsUp, ThumbsDown } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
+import { CoverImage } from "@/components/cards/CoverImage"
 import { PlatformGlyph } from "@/components/PlatformGlyph"
 import { Progress } from "@/components/ui/progress"
-import { cn, formatPlaytime, formatHltb, getStatusLabel, steamLibraryCoverUrl, displayIgdbRating } from "@/lib/utils"
+import { cn, formatPlaytime, formatHltb, getStatusLabel, coverThumbSrcs, landscapeCoverSrcs, displayIgdbRating } from "@/lib/utils"
 import { platformConfig, platformsOf } from "@/lib/platforms"
 import { isPlatformExclusive } from "@/lib/igdbPlatforms"
 import type { UserGame } from "@/types"
@@ -70,17 +70,12 @@ function GameCardImpl({
   const availableOn = game.igdb_platforms ?? []
   const isPlatformExclusiveGame = isPlatformExclusive(game.igdb_platforms)
 
-  // header_image is a landscape banner (460x215) — fine for the default
-  // landscape frame, but cropped into portrait it loses almost everything
-  // recognizable. Steam's real portrait cover lives at a separate,
-  // deterministic URL; falls back to header_image if that specific asset
-  // doesn't exist for this appid (rare, but not guaranteed for every app).
-  // For a non-Steam game (no steam_appid), igdb_cover_url — IGDB's own
-  // portrait box art, a real, correctly-shaped fallback — comes next,
-  // before header_image's landscape-cropped-into-portrait last resort.
-  const [portraitCoverFailed, setPortraitCoverFailed] = useState(false)
-  const portraitCoverUrl = !portraitCoverFailed ? steamLibraryCoverUrl(game.steam_appid) : null
-  const coverImage = (usePortraitCover && (portraitCoverUrl || game.igdb_cover_url)) || game.header_image
+  // Portrait boxes share the app-wide portrait chain (Steam's library
+  // cover, IGDB's cover, a usable IGDB artwork, then the landscape
+  // header_image). CoverImage walks it live on load failure and ends on a
+  // titled placeholder, since every candidate can 404 for a demo or a
+  // recently listed app.
+  const coverSrcs = usePortraitCover ? coverThumbSrcs(game.steam_appid, game) : landscapeCoverSrcs(game)
 
   const achievementPct = achievement_count > 0
     ? Math.round((achievement_unlocked / achievement_count) * 100)
@@ -146,26 +141,14 @@ function GameCardImpl({
     >
       {/* Cover image */}
       <div className={`relative w-full overflow-hidden bg-bg-elevated ${usePortraitCover ? "aspect-3/4" : "aspect-460/215"}`}>
-        {coverImage ? (
-          <Image
-            src={coverImage}
-            alt={game.name}
-            fill
-            sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-            className="object-cover transition-transform duration-500 group-hover:scale-105"
-            priority={priority}
-            loading={priority ? undefined : "lazy"}
-            unoptimized
-            onError={() => {
-              if (usePortraitCover && portraitCoverUrl) setPortraitCoverFailed(true)
-            }}
-          />
-        ) : (
-          <div className="absolute inset-0 bg-linear-to-br from-purple-900/30 via-bg-elevated to-bg-elevated flex flex-col items-center justify-center gap-1">
-            <span className="text-3xl opacity-40">🎮</span>
-            <span className="text-2xs text-text-muted opacity-60 px-2 text-center line-clamp-2">{game.name}</span>
-          </div>
-        )}
+        <CoverImage
+          srcs={coverSrcs}
+          alt={game.name}
+          sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
+          className="object-cover transition-transform duration-500 group-hover:scale-105"
+          priority={priority}
+          placeholderTitle={game.name}
+        />
 
         {/* Already owned — catalog rows only. Without this a game you own is
             indistinguishable from one you don't, and the catalog looks like it
