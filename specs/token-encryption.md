@@ -82,7 +82,7 @@ enough to cover a future secret column by changing its column type.
 | Method | Fernet (`cryptography`): AES-128-CBC + HMAC-SHA256, versioned token, timestamp | AES-256-GCM (`AESGCM`) with our own nonce handling | A | A high-level, widely reviewed recipe that is hard to misuse: no nonce or padding choices to get wrong, tampering is detected, and `MultiFernet` gives rotation for free. These tokens are tiny and rare, so speed and the larger key of AES-256 do not matter. |
 | Where encryption runs | In each service that touches `oauth_token` | One SQLAlchemy `TypeDecorator` (`EncryptedText`) on the column | B | One place to get right. Callers keep reading and writing `account.oauth_token` as a string, so none of `sync_tasks.py`, `api/platforms.py`, `xbox.py`, `psn.py` or `nintendo.py` change. No duplicated crypto calls (single responsibility, open for a future secret column). |
 | Ciphertext format | Bare Fernet token | `ng1:` marker + Fernet token | `ng1:` + token | The marker tells ciphertext from legacy plain text during migration and leaves room for a future algorithm (`ng2:`). Fernet tokens are URL-safe base64, so the value fits the existing `Text` column unchanged. |
-| Key source | A key file next to other local config | An environment variable from `.env` or 1Password | Both, env var wins | See open question 1. A file works with zero setup today; the env var keeps the door open to `specs/secrets-1password.md`. |
+| Key source | A key file next to other local config | An environment variable from `.env` or 1Password | Both, env var wins (owner decision) | A file works with zero setup today; the env var supports `specs/secrets-1password.md`. |
 | Key file location | Repo folder | The existing per-user config folder (`~/.config/next-game`, `NG_CONFIG_DIR`) | Config folder | Outside the repo (survives `git clean` and fresh clones, never committed) and outside the backup folder and the off-machine copy folder. |
 | Who creates the key | App on first start | `scripts/next-game` (`up`, `update`, `rebuild`) | Script | Several containers (backend, celery workers) start at once and would race. The container mounts the key read-only, so it cannot create it. The script creates it atomically (`umask 077`, create-if-absent) before Compose starts. |
 | Key format | Single key | One key per line, newest first | One per line | `MultiFernet` encrypts with the first key and decrypts with any, which is what rotation needs. |
@@ -256,10 +256,7 @@ word "unencrypted" no longer describes tokens.
 
 ## 5. Open questions
 
-- [ ] **1. Where does the key live?** Recommended: a key file in the per-user config
-      folder, created by the script, with the env var as an override for the 1Password
-      flow later. Alternative: env var only (needs `specs/secrets-1password.md` Phase 2
-      first, which is not built).
+- [x] **1. Where does the key live?** Decided 2026-12-20: both. The script creates a key file in the per-user config folder, and `TOKEN_ENCRYPTION_KEY` (env var, for example from 1Password) takes precedence when set.
 - [ ] **2. Dependency sign-off.** `cryptography` is already installed in the image
       through `python-jose[cryptography]`. Declaring it directly in `requirements.txt`
       adds no new package, but it is a dependency line the owner must approve.
@@ -281,3 +278,4 @@ word "unencrypted" no longer describes tokens.
 | Date | Change | Author |
 |---|---|---|
 | 2026-12-20 | Initial draft | Claude |
+| 2026-12-20 | Key source decided: file plus env var override | Claude |
