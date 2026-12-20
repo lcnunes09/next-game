@@ -1,6 +1,6 @@
 # Spec: Encrypt stored platform tokens
 
-> **Status**: `review`
+> **Status**: `approved` (spec; merge awaits the owner)
 > **Area**: `full-stack` (backend model layer, `scripts/next-game`, `docker-compose.yml`, docs)
 > **Last updated**: 2026-12-20
 
@@ -257,17 +257,17 @@ word "unencrypted" no longer describes tokens.
 ## 5. Open questions
 
 - [x] **1. Where does the key live?** Decided 2026-12-20: both. The script creates a key file in the per-user config folder, and `TOKEN_ENCRYPTION_KEY` (env var, for example from 1Password) takes precedence when set.
-- [ ] **2. Dependency sign-off.** `cryptography` is already installed in the image
+- [x] **2. Dependency sign-off.** Decided 2026-12-20: recommended option. `cryptography` is already installed in the image
       through `python-jose[cryptography]`. Declaring it directly in `requirements.txt`
       adds no new package, but it is a dependency line the owner must approve.
-- [ ] **3. Chat history.** Chats can contain personal detail but are not credentials.
+- [x] **3. Chat history.** Decided 2026-12-20: recommended option. Chats can contain personal detail but are not credentials.
       Recommended: leave them in clear for now (they are searched and shown on every
       load, and the cost of a key mix-up is losing a whole history, not a reconnect).
       Revisit if the app ever leaves a single local machine.
-- [ ] **4. Migration trigger.** Recommended: `next-game update` and `rebuild` run
+- [x] **4. Migration trigger.** Decided 2026-12-20: recommended option. Recommended: `next-game update` and `rebuild` run
       `encrypt-tokens` automatically after their backup; a plain `docker compose up`
       never changes data, it only warns.
-- [ ] **5. Key lost on a machine with encrypted rows.** Recommended: the app starts and
+- [x] **5. Key lost on a machine with encrypted rows.** Decided 2026-12-20: recommended option. Recommended: the app starts and
       shows "reconnect needed" for those accounts (library stays usable). Alternative:
       refuse to start until the key is restored.
 
@@ -279,3 +279,4 @@ word "unencrypted" no longer describes tokens.
 |---|---|---|
 | 2026-12-20 | Initial draft | Claude |
 | 2026-12-20 | Key source decided: file plus env var override | Claude |
+| 2026-12-20 | Questions 2 to 5 decided as recommended (direct `cryptography` dependency, chat history left in clear, automatic migration on update/rebuild after a backup, start in "reconnect needed" if the key is lost) | Claude |
