@@ -88,7 +88,9 @@ jobs:
 
   e2e:
     name: "E2E — Playwright (Chromium)"
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest now resolves to 26.04, which this Playwright
+    # version cannot install browsers on.
+    runs-on: ubuntu-24.04
     needs: [frontend-lint, frontend-unit, backend-unit]
     env:
       AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
@@ -140,7 +142,9 @@ jobs:
 
   accessibility:
     name: "Accessibility — axe WCAG 2.1 AA"
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest now resolves to 26.04, which this Playwright
+    # version cannot install browsers on.
+    runs-on: ubuntu-24.04
     needs: [frontend-unit]
     env:
       AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
@@ -207,7 +211,10 @@ jobs:
       - name: Build frontend image
         uses: docker/build-push-action@v6
         with:
-          context: ./frontend
+          # frontend/Dockerfile expects the repo root as context (single
+          # package-lock.json + patches/), matching docker-compose.yml.
+          context: .
+          file: frontend/Dockerfile
           push: false
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
