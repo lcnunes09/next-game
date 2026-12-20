@@ -16,6 +16,13 @@ APP_URL="${NG_APP_URL:-http://localhost:3000}"
 BIN_DIR="${NG_BIN_DIR:-$HOME/.local/bin}"
 # Outside the repo, so `git clean -fdx` or a fresh clone cannot take the backups.
 BACKUP_DIR="${NG_BACKUP_DIR:-$HOME/next-game-backups}"
+# How many dumps to keep when pruning (the newest ones).
+BACKUP_KEEP="${NG_BACKUP_KEEP:-30}"
+# A backup newer than this many minutes counts as today's backup.
+BACKUP_FRESH_MINUTES=1380
+CRON_TAG="# next-game-daily-backup"
+# Where backups are also copied to; NG_COPY_DIR overrides the remembered folder.
+COPY_DIR_FILE="${NG_CONFIG_DIR:-$HOME/.config/next-game}/offsite-dir"
 TTY="${NG_TTY:-/dev/tty}"
 # Must match docker-compose.yml: the postgres service's user and database,
 # and the external volume's name.
@@ -46,6 +53,13 @@ Usage: next-game <command> [options]
   llm up|down|status
                     Start, stop or check the Ollama container on its own.
   backup            Save a verified copy of the database to $BACKUP_DIR.
+  prune [--keep N]  Delete the oldest backups, keeping the newest N (default
+                    $BACKUP_KEEP). Skips anything that does not read back.
+  schedule on|off|status
+                    Back up automatically once a day (needs cron running).
+  offsite set <folder>|off|status|now
+                    Also copy every backup to another folder, such as one on
+                    Windows (/mnt/c/...). 'now' copies the ones still missing.
   restore <file>    Replace the database with a backup. Backs up first and
                     asks you to type the database name.
   wipe-db           Start over with an empty database. Backs up first and
@@ -165,6 +179,81 @@ backup_db() {
   mv "$file.partial" "$file"
   LAST_BACKUP="$file"
   say "Backup saved: $file"
+  ( copy_backups ) || say "The off-machine copy failed (see above); the local backup is safe."
+  # A prune problem must never turn a good backup into a failure.
+  ( prune_backups "$BACKUP_KEEP" ) || say "Old backups were not pruned (see above); the new backup is safe."
+}
+
+# Dumps that prune may delete: every regular backup, but not the safety copies
+# that restore and wipe-db take before they destroy anything.
+prunable_backups() {
+  local file
+  for file in "$BACKUP_DIR"/nextgame-*.dump; do
+    [[ -f "$file" ]] || continue
+    case "$file" in
+      *-pre-restore.dump|*-pre-wipe.dump) ;;
+      *) printf '%s\n' "$file" ;;
+    esac
+  done
+}
+
+copy_dir() {
+  if [[ -n "${NG_COPY_DIR:-}" ]]; then printf '%s\n' "$NG_COPY_DIR"
+  elif [[ -f "$COPY_DIR_FILE" ]]; then head -n 1 "$COPY_DIR_FILE"
+  fi
+}
+
+# Copies each dump the folder lacks, then checks the copy is identical.
+# Never deletes anything there: pruning only touches the local folder.
+copy_backups() {
+  local dest file target
+  dest="$(copy_dir)"
+  [[ -n "$dest" ]] || return 0
+  mkdir -p "$dest" || die "Cannot create $dest."
+  for file in "$BACKUP_DIR"/nextgame-*.dump; do
+    [[ -f "$file" ]] || continue
+    target="$dest/$(basename "$file")"
+    [[ -e "$target" ]] && continue
+    # The dump holds the whole library; only the owner may read the copy.
+    if ( umask 077; cp -- "$file" "$target.partial" ) && cmp -s -- "$file" "$target.partial"; then
+      mv "$target.partial" "$target"
+      say "Copied to $target"
+    else
+      rm -f "$target.partial"
+      die "Could not copy $file to $dest."
+    fi
+  done
+}
+
+backup_is_readable() { pg pg_restore --list < "$1" >/dev/null 2>&1; }
+
+# Keeps the newest $1 dumps. Deletes nothing unless every kept dump reads back,
+# and keeps any older dump that does not, so a bad file is never the reason a
+# good one is lost.
+prune_backups() {
+  local keep="$1"
+  [[ "$keep" =~ ^[1-9][0-9]*$ ]] || die "--keep needs a whole number of 1 or more, not '$keep'."
+  local files=() file
+  # Names hold the timestamp, so a plain sort puts the oldest first.
+  mapfile -t files < <(prunable_backups | sort)
+  local total=${#files[@]}
+  (( total > keep )) || { say "Nothing to prune: $total backup(s), keeping up to $keep."; return 0; }
+  local i
+  for (( i = total - keep; i < total; i++ )); do
+    backup_is_readable "${files[i]}" \
+      || die "${files[i]} does not read back, so nothing was deleted. Check your newest backups first."
+  done
+  local removed=0 skipped=0
+  for (( i = 0; i < total - keep; i++ )); do
+    if backup_is_readable "${files[i]}"; then
+      rm -f -- "${files[i]}"
+      removed=$(( removed + 1 ))
+    else
+      skipped=$(( skipped + 1 ))
+      say "Kept ${files[i]}: it could not be verified."
+    fi
+  done
+  say "Removed $removed old backup(s), kept the newest $keep${skipped:+ (and $skipped that could not be verified)}."
 }
 
 # Reads from the terminal, not stdin, so a pipe or script cannot answer.
@@ -386,6 +475,92 @@ cmd_backup() {
   backup_db
 }
 
+cmd_prune() {
+  local keep="$BACKUP_KEEP"
+  case "${1:-}" in
+    "") ;;
+    --keep) [[ $# -eq 2 ]] || die "usage: next-game prune [--keep N]"; keep="$2" ;;
+    *) die "usage: next-game prune [--keep N]" ;;
+  esac
+  ensure_docker
+  ensure_postgres
+  prune_backups "$keep"
+}
+
+# Run by cron, hourly, so a computer that was off at one time still gets its
+# backup later. It never starts Docker or the database: a stopped app has
+# nothing new to save.
+cmd_scheduled_backup() {
+  docker_ready || { say "Docker is not running; skipped."; return 0; }
+  grep -qx postgres < <(compose ps --status running --services 2>/dev/null) \
+    || { say "The database is not running; skipped."; return 0; }
+  if [[ -n "$(find "$BACKUP_DIR" -maxdepth 1 -name 'nextgame-*.dump' -mmin "-$BACKUP_FRESH_MINUTES" -print -quit 2>/dev/null)" ]]; then
+    say "A recent backup exists; skipped."
+    return 0
+  fi
+  backup_db daily
+}
+
+cmd_offsite() {
+  case "${1:-}" in
+    set)
+      local dir="${2:-}"
+      [[ "$dir" == /* ]] || die "usage: next-game offsite set <absolute folder>"
+      [[ "$dir/" != "$BACKUP_DIR/"* ]] || die "The copy folder must be outside $BACKUP_DIR."
+      mkdir -p "$dir" || die "Cannot create $dir."
+      mkdir -p "$(dirname "$COPY_DIR_FILE")"
+      printf '%s\n' "$dir" > "$COPY_DIR_FILE"
+      say "Backups will also be copied to $dir"
+      say "Those files hold your whole library; keep that folder private."
+      ;;
+    off)
+      rm -f "$COPY_DIR_FILE"
+      say "Off-machine copy is off. Existing copies were left alone."
+      ;;
+    status)
+      local dest
+      dest="$(copy_dir)"
+      if [[ -n "$dest" ]]; then say "Off-machine copy: $dest"; else say "Off-machine copy: off"; fi
+      ;;
+    now)
+      [[ -n "$(copy_dir)" ]] || die "No copy folder set. Run: next-game offsite set <folder>"
+      copy_backups
+      ;;
+    *) die "usage: next-game offsite set <folder>|off|status|now" ;;
+  esac
+}
+
+cron_table() { crontab -l 2>/dev/null || true; }
+
+cron_without_ours() { cron_table | grep -vF -- "$CRON_TAG" || true; }
+
+cmd_schedule() {
+  case "${1:-}" in
+    on|off|status) ;;
+    *) die "usage: next-game schedule on|off|status" ;;
+  esac
+  command -v crontab >/dev/null 2>&1 || die "crontab is not installed, so nothing can be scheduled."
+  case "$1" in
+    on)
+      [[ "$SCRIPT_PATH$BACKUP_DIR" != *%* ]] || die "cron cannot handle a % in the path of next-game or the backup folder."
+      mkdir -p "$BACKUP_DIR"
+      { cron_without_ours
+        printf '17 * * * * "%s" scheduled-backup >> "%s/schedule.log" 2>&1 %s\n' "$SCRIPT_PATH" "$BACKUP_DIR" "$CRON_TAG"
+      } | crontab -
+      say "Daily backup is on: checked every hour, saved when none is under 23 hours old."
+      pgrep -x 'cron|crond' >/dev/null 2>&1 \
+        || say "Cron does not seem to be running. On WSL, run: sudo service cron start"
+      ;;
+    off)
+      cron_without_ours | crontab -
+      say "Daily backup is off."
+      ;;
+    status)
+      if grep -qF -- "$CRON_TAG" <<< "$(cron_table)"; then say "Daily backup: on"; else say "Daily backup: off"; fi
+      ;;
+  esac
+}
+
 cmd_restore() {
   local file="${1:-}"
   [[ -n "$file" ]] || die "usage: next-game restore <backup file>"
@@ -445,6 +620,10 @@ main() {
     logs) cmd_logs "$@" ;;
     llm) cmd_llm "$@" ;;
     backup) cmd_backup ;;
+    prune) cmd_prune "$@" ;;
+    schedule) cmd_schedule "$@" ;;
+    offsite) cmd_offsite "$@" ;;
+    scheduled-backup) cmd_scheduled_backup ;;
     restore) cmd_restore "$@" ;;
     wipe-db) cmd_wipe_db ;;
     install) cmd_install ;;

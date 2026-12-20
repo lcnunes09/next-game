@@ -28,8 +28,9 @@ case "$*" in
     [[ -f "$NG_TEST_DIR/dump-fails" ]] && exit 1
     printf 'PGDMP-fake\n' ;;
   "compose exec -T postgres pg_restore --list")
-    cat > /dev/null
-    [[ ! -f "$NG_TEST_DIR/list-fails" ]] ;;
+    content="$(cat)"
+    # A dump whose content starts with BROKEN stands in for a corrupt file.
+    [[ ! -f "$NG_TEST_DIR/list-fails" && "$content" != BROKEN* ]] ;;
   "compose exec -T postgres pg_restore "*) cat > /dev/null ;;
   "volume inspect "*) [[ ! -f "$NG_TEST_DIR/no-volume" ]] ;;
   # A build stamps the images with what the script exported; ps reads it back.
@@ -45,7 +46,20 @@ FAKE
 #!/usr/bin/env bash
 /usr/bin/sleep 0.01
 FAKE
-  chmod +x "$NG_TEST_DIR/bin/docker" "$NG_TEST_DIR/bin/sleep"
+  # A crontab that keeps the table in a file instead of the user's real one.
+  cat > "$NG_TEST_DIR/bin/crontab" <<'FAKE'
+#!/usr/bin/env bash
+table="$NG_TEST_DIR/crontab"
+if [[ "$1" == "-l" ]]; then
+  [[ -f "$table" ]] && cat "$table"
+  exit 0
+fi
+# Read everything first, as the real crontab does, because the writer in
+# a pipeline may still be reading the old table.
+content="$(cat)"
+printf '%s\n' "$content" > "$table"
+FAKE
+  chmod +x "$NG_TEST_DIR/bin/docker" "$NG_TEST_DIR/bin/sleep" "$NG_TEST_DIR/bin/crontab"
 
   export PATH="$NG_TEST_DIR/bin:/usr/bin:/bin"
   export NG_REPO="$NG_TEST_DIR/repo"
@@ -55,6 +69,7 @@ FAKE
   export NG_BACKUP_DIR="$NG_TEST_DIR/backups"
   # Stands in for the terminal the owner types the confirmation into.
   export NG_TTY="$NG_TEST_DIR/tty"
+  export NG_CONFIG_DIR="$NG_TEST_DIR/config"
   : > "$NG_TTY"
 }
 
@@ -467,4 +482,248 @@ head_sha() { git -C "$NG_REPO" rev-parse --short HEAD; }
   [ "$status" -eq 0 ]
   [[ "$output" == *"Running:     nothing (the app is stopped)"* ]]
   [[ "$output" != *"WARNING"* ]]
+}
+
+# --- Pruning old backups -------------------------------------------------------
+
+# Makes n dumps named like real ones, oldest first, one per day.
+make_dumps() {
+  local n="$1" label="${2:-}" i
+  mkdir -p "$NG_BACKUP_DIR"
+  for (( i = 1; i <= n; i++ )); do
+    printf 'PGDMP-fake\n' > "$NG_BACKUP_DIR/$(printf 'nextgame-202601%02d-030000' "$i")${label:+-$label}.dump"
+  done
+}
+
+@test "prune keeps the newest N and deletes the older ones" {
+  make_dumps 6
+  run "$SCRIPTS/next-game" prune --keep 3
+  [ "$status" -eq 0 ]
+  [ "$(backups | wc -l)" -eq 3 ]
+  [[ "$(backups | head -n 1)" == *nextgame-20260104-030000.dump ]]
+  [[ "$output" == *"Removed 3"* ]]
+}
+
+@test "prune does nothing when there are no more than N backups" {
+  make_dumps 3
+  run "$SCRIPTS/next-game" prune --keep 3
+  [ "$status" -eq 0 ]
+  [ "$(backups | wc -l)" -eq 3 ]
+}
+
+@test "prune refuses a keep value that is not a positive number" {
+  make_dumps 4
+  for bad in 0 -1 abc ""; do
+    run "$SCRIPTS/next-game" prune --keep "$bad"
+    [ "$status" -ne 0 ]
+  done
+  [ "$(backups | wc -l)" -eq 4 ]
+}
+
+@test "prune never deletes when one of the newest backups does not read back" {
+  make_dumps 5
+  printf 'BROKEN\n' > "$NG_BACKUP_DIR/nextgame-20260105-030000.dump"
+  run "$SCRIPTS/next-game" prune --keep 2
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"nothing was deleted"* ]]
+  [ "$(backups | wc -l)" -eq 5 ]
+}
+
+@test "prune keeps an old backup it cannot verify" {
+  make_dumps 5
+  printf 'BROKEN\n' > "$NG_BACKUP_DIR/nextgame-20260101-030000.dump"
+  run "$SCRIPTS/next-game" prune --keep 2
+  [ "$status" -eq 0 ]
+  [ -f "$NG_BACKUP_DIR/nextgame-20260101-030000.dump" ]
+  [ ! -f "$NG_BACKUP_DIR/nextgame-20260102-030000.dump" ]
+  [[ "$output" == *"could not be verified"* ]]
+}
+
+@test "prune leaves safety copies from restore and wipe-db alone" {
+  make_dumps 4
+  make_dumps 2 pre-wipe
+  printf 'PGDMP-fake\n' > "$NG_BACKUP_DIR/nextgame-20251201-030000-pre-restore.dump"
+  run "$SCRIPTS/next-game" prune --keep 1
+  [ "$status" -eq 0 ]
+  [ "$(backups | grep -c 'pre-wipe\|pre-restore')" -eq 3 ]
+}
+
+@test "prune ignores files that are not backups" {
+  make_dumps 4
+  printf 'notes\n' > "$NG_BACKUP_DIR/readme.txt"
+  printf 'partial\n' > "$NG_BACKUP_DIR/nextgame-20260101-030000.dump.partial"
+  run "$SCRIPTS/next-game" prune --keep 1
+  [ "$status" -eq 0 ]
+  [ -f "$NG_BACKUP_DIR/readme.txt" ]
+  [ -f "$NG_BACKUP_DIR/nextgame-20260101-030000.dump.partial" ]
+}
+
+@test "a new backup prunes old ones down to NG_BACKUP_KEEP and keeps the new one" {
+  make_dumps 5
+  NG_BACKUP_KEEP=3 run "$SCRIPTS/next-game" backup
+  [ "$status" -eq 0 ]
+  [ "$(backups | wc -l)" -eq 3 ]
+  [[ "$output" == *"Backup saved: "* ]]
+  [[ "$(backups | tail -n 1)" != *202601* ]]
+}
+
+@test "a failed prune after a good backup does not fail the backup" {
+  make_dumps 5
+  printf 'BROKEN\n' > "$NG_BACKUP_DIR/nextgame-20260105-030000.dump"
+  NG_BACKUP_KEEP=2 run "$SCRIPTS/next-game" backup
+  [ "$status" -eq 0 ]
+  [ "$(backups | wc -l)" -eq 6 ]
+}
+
+# --- Daily backup --------------------------------------------------------------
+
+@test "schedule on adds one hourly cron line and is safe to repeat" {
+  "$SCRIPTS/next-game" schedule on
+  run "$SCRIPTS/next-game" schedule on
+  [ "$status" -eq 0 ]
+  [ "$(grep -c next-game-daily-backup "$NG_TEST_DIR/crontab")" -eq 1 ]
+  grep -q "scripts/next-game\" scheduled-backup" "$NG_TEST_DIR/crontab"
+}
+
+@test "schedule on keeps the owner's other cron lines" {
+  printf '0 5 * * * echo mine\n' > "$NG_TEST_DIR/crontab"
+  "$SCRIPTS/next-game" schedule on
+  grep -qx '0 5 \* \* \* echo mine' "$NG_TEST_DIR/crontab"
+}
+
+@test "schedule off removes only its own line" {
+  printf '0 5 * * * echo mine\n' > "$NG_TEST_DIR/crontab"
+  "$SCRIPTS/next-game" schedule on
+  run "$SCRIPTS/next-game" schedule off
+  [ "$status" -eq 0 ]
+  if grep -q next-game-daily-backup "$NG_TEST_DIR/crontab"; then return 1; fi
+  grep -qx '0 5 \* \* \* echo mine' "$NG_TEST_DIR/crontab"
+}
+
+@test "schedule status says whether the daily backup is on" {
+  run "$SCRIPTS/next-game" schedule status
+  [[ "$output" == *"off"* ]]
+  "$SCRIPTS/next-game" schedule on
+  run "$SCRIPTS/next-game" schedule status
+  [[ "$output" == *"on"* ]]
+}
+
+@test "schedule rejects unknown arguments" {
+  run "$SCRIPTS/next-game" schedule sometimes
+  [ "$status" -ne 0 ]
+}
+
+@test "scheduled-backup saves a dump labelled daily when none is recent" {
+  run "$SCRIPTS/next-game" scheduled-backup
+  [ "$status" -eq 0 ]
+  [[ "$(backups)" == *-daily.dump ]]
+}
+
+@test "scheduled-backup skips when a backup is less than 23 hours old" {
+  make_dumps 1
+  touch -d '2 hours ago' "$NG_BACKUP_DIR"/nextgame-20260101-030000.dump
+  run "$SCRIPTS/next-game" scheduled-backup
+  [ "$status" -eq 0 ]
+  [ "$(backups | wc -l)" -eq 1 ]
+  [[ "$output" == *"recent backup"* ]]
+}
+
+@test "scheduled-backup runs when the newest backup is older than 23 hours" {
+  make_dumps 1
+  touch -d '2 days ago' "$NG_BACKUP_DIR"/nextgame-20260101-030000.dump
+  run "$SCRIPTS/next-game" scheduled-backup
+  [ "$status" -eq 0 ]
+  [ "$(backups | wc -l)" -eq 2 ]
+}
+
+@test "scheduled-backup does not start Docker when it is not running" {
+  touch "$NG_TEST_DIR/docker-down"
+  run "$SCRIPTS/next-game" scheduled-backup
+  [ "$status" -eq 0 ]
+  [ -z "$(backups)" ]
+  [[ "$output" == *"Docker is not running"* ]]
+}
+
+@test "scheduled-backup does not start Postgres when the app is stopped" {
+  : > "$NG_TEST_DIR/running"
+  run "$SCRIPTS/next-game" scheduled-backup
+  [ "$status" -eq 0 ]
+  [ -z "$(backups)" ]
+  if grep -q 'compose up -d --wait postgres' "$NG_TEST_CALLS"; then return 1; fi
+}
+
+@test "scheduled-backup fails loudly when the dump fails" {
+  touch "$NG_TEST_DIR/dump-fails"
+  run "$SCRIPTS/next-game" scheduled-backup
+  [ "$status" -eq 1 ]
+}
+
+# --- Off-machine copy ----------------------------------------------------------
+
+@test "offsite status says when no folder is set" {
+  run "$SCRIPTS/next-game" offsite status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"off"* ]]
+}
+
+@test "offsite set remembers the folder and creates it" {
+  run "$SCRIPTS/next-game" offsite set "$NG_TEST_DIR/win/backups"
+  [ "$status" -eq 0 ]
+  [ -d "$NG_TEST_DIR/win/backups" ]
+  run "$SCRIPTS/next-game" offsite status
+  [[ "$output" == *"$NG_TEST_DIR/win/backups"* ]]
+}
+
+@test "offsite set refuses a folder inside the backup folder or a relative path" {
+  run "$SCRIPTS/next-game" offsite set "$NG_BACKUP_DIR/copy"
+  [ "$status" -ne 0 ]
+  run "$SCRIPTS/next-game" offsite set relative/dir
+  [ "$status" -ne 0 ]
+}
+
+@test "offsite off forgets the folder and keeps the copies" {
+  "$SCRIPTS/next-game" offsite set "$NG_TEST_DIR/win"
+  make_dumps 1
+  "$SCRIPTS/next-game" offsite now
+  run "$SCRIPTS/next-game" offsite off
+  [ "$status" -eq 0 ]
+  [ -f "$NG_TEST_DIR/win/nextgame-20260101-030000.dump" ]
+  run "$SCRIPTS/next-game" offsite status
+  [[ "$output" == *"off"* ]]
+}
+
+@test "a new backup is copied to the folder, readable only by the owner" {
+  "$SCRIPTS/next-game" offsite set "$NG_TEST_DIR/win"
+  run "$SCRIPTS/next-game" backup
+  [ "$status" -eq 0 ]
+  file="$(backups)"
+  cmp "$file" "$NG_TEST_DIR/win/$(basename "$file")"
+  [ "$(stat -c %a "$NG_TEST_DIR/win/$(basename "$file")")" = "600" ]
+}
+
+@test "offsite now copies every backup that is missing and skips the rest" {
+  make_dumps 3
+  "$SCRIPTS/next-game" offsite set "$NG_TEST_DIR/win"
+  printf 'already\n' > "$NG_TEST_DIR/win/nextgame-20260101-030000.dump"
+  run "$SCRIPTS/next-game" offsite now
+  [ "$status" -eq 0 ]
+  [ "$(find "$NG_TEST_DIR/win" -type f | wc -l)" -eq 3 ]
+  [ "$(cat "$NG_TEST_DIR/win/nextgame-20260101-030000.dump")" = "already" ]
+}
+
+@test "pruning never deletes from the off-machine folder" {
+  "$SCRIPTS/next-game" offsite set "$NG_TEST_DIR/win"
+  make_dumps 5
+  "$SCRIPTS/next-game" offsite now
+  run "$SCRIPTS/next-game" prune --keep 2
+  [ "$status" -eq 0 ]
+  [ "$(backups | wc -l)" -eq 2 ]
+  [ "$(find "$NG_TEST_DIR/win" -type f | wc -l)" -eq 5 ]
+}
+
+@test "a copy that fails does not fail the backup" {
+  printf 'x\n' > "$NG_TEST_DIR/blocker"
+  NG_COPY_DIR="$NG_TEST_DIR/blocker/sub" run "$SCRIPTS/next-game" backup
+  [ "$status" -eq 0 ]
+  [ "$(backups | wc -l)" -eq 1 ]
 }
