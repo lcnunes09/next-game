@@ -148,6 +148,11 @@ never sent to any cloud AI service, and the app has no code path that sends
 them to one. The embedding model also runs locally and is set to refuse network
 access once installed.
 
+The AI is optional. `next-game ai off` stops the Ollama container so no model is
+downloaded, run or kept in memory; chat, Mood Search and the AI explanations
+pause, and the rest of the app works as before. `next-game ai on` brings it
+back with nothing lost. See [docs/commands.md](docs/commands.md#the-ai-is-optional).
+
 ### What is never sent
 
 - Your database contents: your ratings, likes, chat messages, notes and
