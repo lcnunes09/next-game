@@ -150,6 +150,8 @@ allowed() {
 
 @test "the key commands that show or change the key are for the owner" {
   blocked "next-game key show"
+  blocked "next-game key saved"
+  blocked "next-game key show --force"
   blocked "next-game key rotate"
   blocked "next-game key new --force"
   blocked "next-game key prune"

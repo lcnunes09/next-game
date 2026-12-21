@@ -139,7 +139,25 @@ ever printed by `next-game` except by the explicit `key show` command below.
   the restore itself is valid and the library is intact.
 - `next-game key show` prints the key to the owner's terminal only (`/dev/tty`,
   like the existing destructive-command confirmations), so it can be saved in a
-  password manager. It is refused when the output is not a terminal.
+  password manager. It is refused when the output is not a terminal. It first shows
+  a warning and asks for the word `show`, and the output says the key must never be
+  pasted into a chat, email, issue or the repository. It also refuses when the key
+  file is readable by anyone but the owner.
+- **One-time show** (follow-up, 2026-12-21): `next-game key saved` asks for the word
+  `saved` and writes `<key file>.saved` (mode 600) holding only the newest key's
+  fingerprint and the date. While that fingerprint matches the newest key,
+  `key show` refuses and says the key was marked as saved. `key new --force`,
+  `key rotate` and a hand-replaced key change the newest key, so the state is
+  unsaved again and the new key can be saved once; the marker is also removed
+  by `new` and `rotate`. `key show --force` is the deliberate way back (every copy
+  lost) and needs its own confirmation. `key status` shows the saved state and warns
+  about loose file permissions, and never prints the key. A key set in `.env` has
+  no marker; the owner manages that copy.
+- **Honest limit:** this is friction against casual disclosure (screen shares, shell
+  history, chats), not access control. Anyone who can read the key file or `.env`
+  as the same user can read the key, and can delete the marker. Protecting the
+  machine itself is out of scope. `scripts/db-guard.py` also blocks agents from
+  running `key saved`, so an agent cannot mark a key as saved for the owner.
 - Restoring a *pre-encryption* dump on a machine that has since been migrated is fine:
   legacy plain-text values are read transparently, and `encrypt-tokens` re-encrypts them.
 

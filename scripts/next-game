@@ -46,6 +46,9 @@ AI_FILE="${NG_CONFIG_DIR:-$HOME/.config/next-game}/ai"
 # mounted read-only into the backend and workers. One key per line, newest
 # first. A TOKEN_ENCRYPTION_KEY in .env takes precedence over this file.
 KEY_FILE="${NG_CONFIG_DIR:-$HOME/.config/next-game}/token-key"
+# Written by `next-game key saved`: the newest key's fingerprint and the date,
+# never the key. While it matches, `key show` refuses to print the key again.
+KEY_SAVED_FILE="$KEY_FILE.saved"
 # The services that read the AI setting (AI_ENABLED in docker-compose.yml).
 AI_SERVICES=(backend celery celery-sync celery-beat)
 
@@ -204,11 +207,14 @@ usage() {
   help_cmd "encrypt-tokens" "encrypt-tokens" \
     "Back up, then encrypt any platform sign-in tokens still stored as plain" \
     "text. Safe to run again. update and rebuild already do this for you."
-  help_cmd "key status|show|new [--force]|rotate|prune" "key status" \
+  help_cmd "key status|show [--force]|saved|new [--force]|rotate|prune" "key status" \
     "The key that encrypts your Xbox, PlayStation and Switch sign-ins lives in" \
     "$(display_path "$KEY_FILE"), never in the database or the backups." \
-    "status: key fingerprints and how many tokens are encrypted." \
-    "show: print the key on your terminal so you can save it in a password manager." \
+    "status: key fingerprints, whether you marked it saved, how many tokens are encrypted." \
+    "show: after a warning and a confirmation, print the key on your terminal once" \
+    "so you can save it in a password manager. Never paste it into a chat or email." \
+    "saved: say you saved it. From then on show refuses (show --force prints it" \
+    "again after a second confirmation). A new key from new or rotate starts unsaved." \
     "rotate: back up, add a new key and re-encrypt every token with it." \
     "prune: remove old keys that no stored token needs." \
     "WARNING: lose the key and those accounts must be linked again. new --force" \
@@ -381,8 +387,9 @@ ensure_key() {
   if (( rows > 0 )); then
     die "$rows stored sign-in token(s) are encrypted, but no token key was found at $(display_path "$KEY_FILE"). Nothing was started, so a new key does not replace the lost one by mistake. Put the key back there (or in .env as TOKEN_ENCRYPTION_KEY), or start over with: next-game key new --force (those accounts then need to be linked again)."
   fi
+  rm -f -- "$KEY_SAVED_FILE"
   write_key_file "$(new_key)"
-  say "Created a token key at $(display_path "$KEY_FILE"). Save a copy somewhere safe (a password manager): next-game key show"
+  say "Created a token key at $(display_path "$KEY_FILE"). Save a copy somewhere safe (a password manager): next-game key show, then: next-game key saved"
 }
 
 require_key() { have_key || die "No token key. Run: next-game up (it creates the key on first run)."; }
@@ -1011,14 +1018,40 @@ cmd_encrypt_tokens() {
   run_token_cli encrypt || die "Could not encrypt the stored tokens; nothing was lost. Your backup is $LAST_BACKUP"
 }
 
-key_usage() { die "usage: next-game key status|show|new [--force]|rotate|prune"; }
+key_usage() { die "usage: next-game key status|show [--force]|saved|new [--force]|rotate|prune"; }
+
+# --- Saved marker and file permissions ---------------------------------------
+
+# True when the owner said the newest key is saved and it is still that key. The
+# marker holds the fingerprint, so a key that was replaced (new, rotate or by hand)
+# counts as unsaved without anyone having to remember to clear the marker.
+key_is_saved() {
+  local marked newest
+  [[ -f "$KEY_SAVED_FILE" ]] || return 1
+  marked="$(head -n 1 "$KEY_SAVED_FILE" | cut -d' ' -f1)"
+  newest="$(key_file_keys | head -n 1)"
+  [[ -n "$newest" && "$marked" == "$(key_fingerprint "$newest")" ]]
+}
+
+key_saved_date() { head -n 1 "$KEY_SAVED_FILE" | cut -d' ' -f2; }
+
+# True when anyone but the owner can read or change the key file.
+key_file_loose() {
+  local mode
+  [[ -f "$KEY_FILE" ]] || return 1
+  mode="$(stat -c %a "$KEY_FILE" 2>/dev/null || true)"
+  [[ -n "$mode" ]] && (( (8#$mode & 8#077) != 0 ))
+}
+
+loose_note() { printf 'The key file %s can be read by other users. Fix it with: chmod 600 %s' "$(display_path "$KEY_FILE")" "$(display_path "$KEY_FILE")"; }
 
 cmd_key() {
   local sub="${1:-}"
   (( $# > 0 )) && shift
   case "$sub" in
     status) key_status ;;
-    show) key_show ;;
+    show) key_show "$@" ;;
+    saved) key_saved "$@" ;;
     new) key_new "$@" ;;
     rotate) key_rotate ;;
     prune) key_prune ;;
@@ -1038,6 +1071,14 @@ key_status() {
   while read -r key; do
     [[ -n "$key" ]] && say "Key fingerprint: $(key_fingerprint "$key")"
   done < <(current_keys)
+  if ! key_in_env && [[ -f "$KEY_FILE" ]]; then
+    if key_is_saved; then
+      say "Backup: marked as saved on $(key_saved_date). key show refuses unless you add --force."
+    else
+      say "Backup: not marked as saved. Run next-game key show, put the key in a password manager, then run next-game key saved."
+    fi
+    if key_file_loose; then say "WARNING: $(loose_note)"; fi
+  fi
   ensure_docker
   if ! run_token_cli status 2>/dev/null; then
     say "The app is not running, so the stored tokens were not counted."
@@ -1045,12 +1086,42 @@ key_status() {
 }
 
 key_show() {
+  local force=false
+  case "${1:-}" in
+    "") ;;
+    --force) force=true ;;
+    *) key_usage ;;
+  esac
   have_key || die "No token key to show. Run: next-game up"
   key_in_env && die "The key is set in .env as TOKEN_ENCRYPTION_KEY; read it there."
+  key_file_loose && die "Nothing was printed. $(loose_note)"
+  if key_is_saved && ! $force; then
+    die "This key was marked as saved on $(key_saved_date), so it is not printed again. If every copy is lost, print it on purpose with: next-game key show --force"
+  fi
+  if key_is_saved; then
+    confirm_word show "print the key again, although you marked it as saved. Anyone who sees your screen or its history can read it"
+  else
+    confirm_word show "print the key on this terminal. Do it where nobody can see the screen, and never paste it into a chat, an email, an issue or the repository"
+  fi
   # To the terminal only, never to stdout, so a log or a pipe cannot catch it.
-  { printf 'Your token key (save it in a password manager, then clear this screen):\n%s\n' "$(current_keys | head -n 1)" > "$TTY"; } 2>/dev/null \
+  { printf 'Your token key (put it in a password manager, then clear this screen and run: next-game key saved).\nDo not paste it into a chat, an email, an issue or the repository.\n%s\n' "$(current_keys | head -n 1)" > "$TTY"; } 2>/dev/null \
     || die "No terminal to show the key on; nothing was printed."
   say "The key was shown on your terminal."
+}
+
+key_saved() {
+  (( $# == 0 )) || key_usage
+  have_key || die "No token key. Run: next-game up"
+  key_in_env && die "The key is set in .env as TOKEN_ENCRYPTION_KEY, so there is nothing to mark. Keep your own copy of it."
+  if key_is_saved; then
+    say "Already marked as saved on $(key_saved_date)."
+    return 0
+  fi
+  local newest
+  newest="$(key_file_keys | head -n 1)"
+  confirm_word saved "record that you saved key $(key_fingerprint "$newest") in a password manager. key show then refuses to print it"
+  ( umask 077; printf '%s %s\n' "$(key_fingerprint "$newest")" "$(date +%Y-%m-%d)" > "$KEY_SAVED_FILE" )
+  say "Marked as saved. next-game key show will not print the key again (key show --force still can)."
 }
 
 key_new() {
@@ -1066,6 +1137,7 @@ key_new() {
     local old
     old="$KEY_FILE.replaced-$(date +%Y%m%d-%H%M%S)"
     mv "$KEY_FILE" "$old"
+    rm -f -- "$KEY_SAVED_FILE"
     say "The old key file was kept as $(display_path "$old")"
   elif key_in_env; then
     die "The key is set in .env as TOKEN_ENCRYPTION_KEY. Change it there."
@@ -1073,7 +1145,7 @@ key_new() {
     die "Stored sign-in tokens are encrypted and no key was found. A new key cannot read them. Put the old key back, or start over with: next-game key new --force"
   fi
   write_key_file "$(new_key)"
-  say "New token key created at $(display_path "$KEY_FILE"). Save a copy: next-game key show"
+  say "New token key created at $(display_path "$KEY_FILE"). Save a copy: next-game key show, then: next-game key saved"
 }
 
 key_rotate() {
@@ -1089,7 +1161,8 @@ key_rotate() {
   { new_key; printf '\n'; key_file_keys; } > "$tmp"
   cat "$tmp" > "$KEY_FILE"
   rm -f "$tmp"
-  say "Added a new key at the top of $(display_path "$KEY_FILE"); the old one stays below it"
+  rm -f -- "$KEY_SAVED_FILE"
+  say "Added a new key at the top of $(display_path "$KEY_FILE"); the old one stays below it. Save it: next-game key show, then: next-game key saved"
   run_token_cli rotate || die "Re-encrypting stopped part way. Every token is still readable (both keys are in the file). Your backup is $LAST_BACKUP"
   say "Done. Once nothing needs the old key, remove it with: next-game key prune"
 }
