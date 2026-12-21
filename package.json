@@ -6,6 +6,8 @@
     "prepare": "husky",
     "lint": "npm run lint --workspace=frontend",
     "typecheck": "npm run typecheck --workspace=frontend",
+    "dev:frontend": "bash scripts/next-game dev frontend",
+    "dev:backend": "bash scripts/next-game dev backend",
     "pre-push": "sh scripts/pre-push-gate.sh",
     "test": "npm run test --workspace=frontend",
     "test:coverage": "npm run test:coverage --workspace=frontend",

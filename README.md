@@ -91,7 +91,9 @@ Everything lives on the computer that runs the app, in Docker volumes:
   again. See [docs/commands.md](docs/commands.md#sign-in-tokens-and-the-key).
 - **Redis.** A cache, job queue and request counters. It holds no library data of its own.
 - **Language model and embedding model.** Downloaded once and run locally.
-- **`.env` file.** Your API keys and secrets. It is ignored by git.
+- **`.env` file.** Your API keys and secrets. It is ignored by git. If you use
+  1Password, you can keep the secrets there instead and leave them out of the
+  file: see [docs/commands.md](docs/commands.md#secrets-from-1password-optional).
 - **Sign-in cookie.** A signed, HTTP-only cookie that lasts seven days.
 
 All of the services listen only on `127.0.0.1` (the computer itself). The one

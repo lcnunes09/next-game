@@ -49,6 +49,13 @@ KEY_FILE="${NG_CONFIG_DIR:-$HOME/.config/next-game}/token-key"
 # Written by `next-game key saved`: the newest key's fingerprint and the date,
 # never the key. While it matches, `key show` refuses to print the key again.
 KEY_SAVED_FILE="$KEY_FILE.saved"
+# Where the secrets come from (specs/secrets-1password.md). Absent means the
+# .env file, which is the default; "1password" means every command that starts
+# the app runs through `op run` with the references in .env.tpl, so the values
+# exist only in the environment of that command and never in a file.
+SECRETS_FILE="${NG_CONFIG_DIR:-$HOME/.config/next-game}/secrets"
+ENV_TEMPLATE="$REPO/.env.tpl"
+PYTHON="${NG_PYTHON:-$REPO/.venv/bin/python}"
 # The services that read the AI setting (AI_ENABLED in docker-compose.yml).
 AI_SERVICES=(backend celery celery-sync celery-beat)
 
@@ -85,7 +92,123 @@ compose() {
   else
     unset_vars+=(-u NG_TOKEN_KEY_FILE)
   fi
-  env "${unset_vars[@]}" "${set_vars[@]}" docker compose "$@"
+  if compose_needs_secrets "$@"; then
+    with_secrets env "${unset_vars[@]}" "${set_vars[@]}" docker compose "$@"
+  else
+    env "${unset_vars[@]}" "${set_vars[@]}" docker compose "$@"
+  fi
+}
+
+# --- Secrets from 1Password ---------------------------------------------------
+
+secrets_from_1password() { [[ -f "$SECRETS_FILE" && "$(head -n 1 "$SECRETS_FILE")" == 1password ]]; }
+
+secrets_state() { if secrets_from_1password; then printf '1Password'; else printf '.env file'; fi; }
+
+# Stops with advice, before anything is started, when 1Password mode cannot work.
+# The app is never started from the .env file instead: a missing tool is
+# something to notice, not to paper over.
+require_op() {
+  command -v op >/dev/null 2>&1 \
+    || die "Secrets come from 1Password, but the 1Password CLI (op) was not found. Install it, or go back to the .env file with: next-game secrets off"
+  [[ -f "$ENV_TEMPLATE" ]] \
+    || die "Secrets come from 1Password, but $(display_path "$ENV_TEMPLATE") was not found. Restore it with: git checkout .env.tpl, or go back to the .env file with: next-game secrets off"
+}
+
+# Runs a command with the secrets in its environment when 1Password is on, and
+# as it is otherwise. op run masks secret values in the command's output.
+with_secrets() {
+  if secrets_from_1password; then
+    require_op
+    op run --env-file="$ENV_TEMPLATE" -- "$@"
+  else
+    "$@"
+  fi
+}
+
+# Only calls that create containers need the secrets (Compose bakes the
+# environment in when it creates one). status, logs, exec, down, restart and
+# starting just the database or Ollama never do, so they never ask 1Password.
+compose_needs_secrets() {
+  secrets_from_1password || return 1
+  case "${1:-}" in up|build|run|create) ;; *) return 1 ;; esac
+  shift
+  local arg named=false service
+  for arg in "$@"; do
+    [[ "$arg" == -* ]] && continue
+    named=true
+    for service in "${APP_SERVICES[@]}"; do
+      [[ "$arg" == "$service" ]] && return 0
+    done
+  done
+  $named && return 1
+  return 0
+}
+
+# The variables the template maps to 1Password (names only, never references).
+template_names() { grep -Eo '^[A-Z][A-Z0-9_]*=' "$ENV_TEMPLATE" 2>/dev/null | tr -d '=' || true; }
+
+# The names in the template that .env still holds a non-empty value for.
+secrets_left_in_env() {
+  local name
+  [[ -f "$REPO/.env" ]] || return 0
+  while read -r name; do
+    [[ -n "$name" ]] || continue
+    if grep -Eq "^[[:space:]]*$name=[^[:space:]#]" "$REPO/.env"; then printf '%s\n' "$name"; fi
+  done < <(template_names)
+}
+
+cmd_secrets() {
+  case "${1:-}" in
+    on)
+      require_op_installed
+      [[ -f "$ENV_TEMPLATE" ]] || die ".env.tpl was not found at $(display_path "$ENV_TEMPLATE"), so there is nothing to read the secrets from. Restore it with: git checkout .env.tpl"
+      mkdir -p "$(dirname "$SECRETS_FILE")"
+      printf '1password\n' > "$SECRETS_FILE"
+      say "Secrets will come from 1Password (the references in .env.tpl). Nothing was read yet."
+      say "Sign in to 1Password, then run: next-game up. Once it works, delete the secret lines from .env."
+      ;;
+    off)
+      rm -f -- "$SECRETS_FILE"
+      say "Secrets come from the .env file again. Run next-game up to apply it."
+      ;;
+    status) secrets_status ;;
+    *) die "usage: next-game secrets on|off|status" ;;
+  esac
+}
+
+require_op_installed() {
+  command -v op >/dev/null 2>&1 \
+    || die "The 1Password CLI (op) was not found, so 1Password cannot be used. Install it from https://developer.1password.com/docs/cli/ and try again. The .env file keeps working without it."
+}
+
+secrets_status() {
+  local left names
+  if ! secrets_from_1password; then
+    say "Secrets: .env file. 1Password is optional; to use it, run: next-game secrets on"
+    return 0
+  fi
+  say "Secrets: 1Password (references in .env.tpl, read by op run when the app starts)"
+  names="$(template_names | paste -sd, - | sed 's/,/, /g')"
+  say "From 1Password: ${names:-nothing}"
+  if key_in_1password; then
+    say "The token key also comes from 1Password (TOKEN_ENCRYPTION_KEY)."
+  fi
+  left="$(secrets_left_in_env | paste -sd, - | sed 's/,/, /g')"
+  if [[ -n "$left" ]]; then
+    say "WARNING: still in .env as plain text: $left. 1Password wins when the app starts, but delete these lines from .env so the values are not stored in a file."
+  fi
+}
+
+# Starts one of the two dev servers with the secrets in its environment. Only
+# these two, never a command of your choosing.
+cmd_dev() {
+  (( $# == 1 )) || die "usage: next-game dev frontend|backend"
+  case "$1" in
+    frontend) with_secrets npm run dev --workspace=frontend ;;
+    backend) cd "$REPO/backend" && with_secrets env PYTHONPATH=. "$PYTHON" -m uvicorn main:app --reload --port 8000 ;;
+    *) die "usage: next-game dev frontend|backend" ;;
+  esac
 }
 
 # --- Help ---------------------------------------------------------------------
@@ -167,6 +290,17 @@ usage() {
     "Off stops Ollama and keeps it stopped, so no model is run or kept in" \
     "memory; the rest of the app works the same. Your data and the downloaded" \
     "model are kept. On by default."
+
+  help_cmd "secrets on|off|status" "secrets on" \
+    "This is optional. Get your secrets (API keys, the auth secrets, the token key) from" \
+    "1Password instead of the .env file. When on, the commands that start the app" \
+    "run through 'op run' with the references in .env.tpl, so the values are only" \
+    "in the app's environment and never in a file. Needs the 1Password CLI (op)" \
+    "and a signed-in session. Off by default: without it, .env works as before." \
+    "Nothing is read from 1Password when you turn this on or off."
+  help_cmd "dev frontend|backend" "dev frontend" \
+    "Start the frontend (Next.js) or backend (uvicorn) dev server on this PC," \
+    "outside Docker. Gets its secrets from 1Password when 'secrets on' is set."
 
   help_cmd "lan on <address>|off|status" "lan on 192.168.1.50" \
     "Let another device on your home network open the app at" \
@@ -341,7 +475,24 @@ key_file_keys() {
   tr -d ' \r' < "$KEY_FILE" | grep -v -e '^#' -e '^$' || true
 }
 
-# The keys the app will use: .env wins over the file.
+# True when 1Password is on and the template maps TOKEN_ENCRYPTION_KEY (it then
+# wins over .env and the key file). The key is optional in the template, so the
+# line is commented out until the owner adds the key to the 1Password item.
+key_in_1password() {
+  secrets_from_1password && grep -Eq '^TOKEN_ENCRYPTION_KEY=' "$ENV_TEMPLATE" 2>/dev/null
+}
+
+# Where the key comes from: 1password, env (.env), file, or none.
+key_source() {
+  if key_in_1password; then printf '1password'
+  elif key_in_env; then printf 'env'
+  elif [[ -n "$(key_file_keys)" ]]; then printf 'file'
+  else printf 'none'
+  fi
+}
+
+# The keys the app will use from .env or the key file (.env wins). Keys that come
+# from 1Password are never read into this script, only fingerprinted.
 current_keys() {
   if key_in_env; then
     grep -E '^[[:space:]]*TOKEN_ENCRYPTION_KEY=' "$REPO/.env" | tail -n 1 \
@@ -351,11 +502,45 @@ current_keys() {
   fi
 }
 
-have_key() { [[ -n "$(current_keys)" ]]; }
+have_key() { [[ "$(key_source)" != none ]]; }
 
 # Same as the backend's: the first 8 hex characters of the key's SHA-256. It
 # says which key without giving it away.
 key_fingerprint() { printf '%s' "$1" | sha256sum | cut -c1-8; }
+
+# The fingerprint of each key 1Password holds, newest first. op runs a throwaway
+# template with only the key's reference in it, and the fingerprint is worked out
+# inside that command, so no other secret is loaded and the key itself is never
+# printed, kept in a variable or written anywhere.
+op_key_fingerprints() {
+  local tpl status=0
+  require_op_installed
+  tpl="$(umask 077; mktemp)"
+  grep -E '^TOKEN_ENCRYPTION_KEY=' "$ENV_TEMPLATE" > "$tpl"
+  # shellcheck disable=SC2016  # the $ is for the inner shell
+  op run --env-file="$tpl" -- sh -c 'printf "%s\n" "$TOKEN_ENCRYPTION_KEY" | tr ",[:space:]" "\n" | while read -r k; do [ -n "$k" ] && printf "%s" "$k" | sha256sum | cut -c1-8; done' || status=$?
+  rm -f -- "$tpl"
+  return "$status"
+}
+
+# One fingerprint per key in use, newest first, whatever the source.
+current_fingerprints() {
+  local key
+  if key_in_1password; then
+    op_key_fingerprints 2>/dev/null || true
+    return 0
+  fi
+  while read -r key; do
+    [[ -n "$key" ]] && key_fingerprint "$key"
+  done < <(current_keys)
+  return 0
+}
+
+refuse_if_key_in_1password() {
+  if key_in_1password; then
+    die "The key comes from 1Password (TOKEN_ENCRYPTION_KEY in .env.tpl), so it is read, saved and changed there. This command does not touch it."
+  fi
+}
 
 new_key() { head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '\n'; }
 
@@ -416,21 +601,21 @@ encrypt_tokens_step() {
 # The fingerprint of the key a new backup's tokens are under, kept beside the
 # dump. It is not a secret, and it is all a restore needs to say which key to find.
 write_keyid() {
-  local key
-  key="$(current_keys | head -n 1)"
-  [[ -n "$key" ]] || return 0
-  ( umask 077; printf '%s\n' "$(key_fingerprint "$key")" > "$1.keyid" )
+  local print
+  print="$(current_fingerprints | head -n 1)"
+  [[ -n "$print" ]] || return 0
+  ( umask 077; printf '%s\n' "$print" > "$1.keyid" )
 }
 
 # After a restore: warn (never fail) when the backup was written under a key
 # this machine does not have.
 check_backup_key() {
-  local sidecar="$1.keyid" wanted key
+  local sidecar="$1.keyid" wanted print
   [[ -f "$sidecar" ]] || return 0
   wanted="$(head -n 1 "$sidecar")"
-  while read -r key; do
-    [[ -n "$key" && "$(key_fingerprint "$key")" == "$wanted" ]] && return 0
-  done < <(current_keys)
+  while read -r print; do
+    [[ -n "$print" && "$print" == "$wanted" ]] && return 0
+  done < <(current_fingerprints)
   say "This backup needs key $wanted for its sign-in tokens, and it is not in $(display_path "$KEY_FILE"). The library is restored; the Xbox, PlayStation and Switch accounts will show \"reconnect needed\" until you link them again or add that key as a new line in the key file."
 }
 
@@ -762,6 +947,7 @@ cmd_status() {
   say "Daily backup: $(schedule_state)"
   say "LAN access: $(lan_state)"
   say "AI: $(ai_state)"
+  say "Secrets: $(secrets_state)"
 }
 
 # Letters, digits, dots and dashes only, so the address can be put into a URL
@@ -1060,18 +1246,18 @@ cmd_key() {
 }
 
 key_status() {
-  local key
-  if key_in_env; then
-    say "Key source: TOKEN_ENCRYPTION_KEY in .env"
-  elif [[ -f "$KEY_FILE" ]]; then
-    say "Key source: $(display_path "$KEY_FILE")"
-  else
-    say "No token key yet. It is created the first time you run: next-game up"
-  fi
-  while read -r key; do
-    [[ -n "$key" ]] && say "Key fingerprint: $(key_fingerprint "$key")"
-  done < <(current_keys)
-  if ! key_in_env && [[ -f "$KEY_FILE" ]]; then
+  local print source
+  source="$(key_source)"
+  case "$source" in
+    1password) say "Key source: 1Password (TOKEN_ENCRYPTION_KEY in .env.tpl)" ;;
+    env) say "Key source: TOKEN_ENCRYPTION_KEY in .env" ;;
+    file) say "Key source: $(display_path "$KEY_FILE")" ;;
+    *) say "No token key yet. It is created the first time you run: next-game up" ;;
+  esac
+  while read -r print; do
+    [[ -n "$print" ]] && say "Key fingerprint: $print"
+  done < <(current_fingerprints)
+  if [[ "$source" == file ]]; then
     if key_is_saved; then
       say "Backup: marked as saved on $(key_saved_date). key show refuses unless you add --force."
     else
@@ -1092,6 +1278,7 @@ key_show() {
     --force) force=true ;;
     *) key_usage ;;
   esac
+  refuse_if_key_in_1password
   have_key || die "No token key to show. Run: next-game up"
   key_in_env && die "The key is set in .env as TOKEN_ENCRYPTION_KEY; read it there."
   key_file_loose && die "Nothing was printed. $(loose_note)"
@@ -1111,6 +1298,7 @@ key_show() {
 
 key_saved() {
   (( $# == 0 )) || key_usage
+  refuse_if_key_in_1password
   have_key || die "No token key. Run: next-game up"
   key_in_env && die "The key is set in .env as TOKEN_ENCRYPTION_KEY, so there is nothing to mark. Keep your own copy of it."
   if key_is_saved; then
@@ -1131,6 +1319,7 @@ key_new() {
     --force) force=true ;;
     *) key_usage ;;
   esac
+  refuse_if_key_in_1password
   ensure_docker
   if [[ -f "$KEY_FILE" ]]; then
     $force || die "A token key already exists. Replacing it makes every stored sign-in unreadable. To really start over: next-game key new --force"
@@ -1149,6 +1338,7 @@ key_new() {
 }
 
 key_rotate() {
+  refuse_if_key_in_1password
   ensure_docker
   key_in_env && die "The key is set in .env, so it can only be changed there."
   [[ -n "$(key_file_keys)" ]] || die "No token key to rotate. Run: next-game up"
@@ -1168,6 +1358,7 @@ key_rotate() {
 }
 
 key_prune() {
+  refuse_if_key_in_1password
   ensure_docker
   key_in_env && die "The key is set in .env, so it can only be changed there."
   [[ -n "$(key_file_keys)" ]] || die "No token key file to prune."
@@ -1224,6 +1415,8 @@ main() {
     logs) cmd_logs "$@" ;;
     llm) cmd_llm "$@" ;;
     ai) cmd_ai "$@" ;;
+    secrets) cmd_secrets "$@" ;;
+    dev) cmd_dev "$@" ;;
     lan) cmd_lan "$@" ;;
     backup) cmd_backup ;;
     prune) cmd_prune "$@" ;;
