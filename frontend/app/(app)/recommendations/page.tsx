@@ -21,6 +21,7 @@ import { MoodResultCard } from "@/components/MoodResultCard"
 import { warmAssistantSoon } from "@/lib/assistantWarmup"
 import { useAiEnabled } from "@/lib/hooks/useAiEnabled"
 import { AiOffNotice } from "@/components/AiOffNotice"
+import { AssistantWakeNote } from "@/components/AssistantWakeNote"
 import {
   getRecommendations,
   refreshRecommendations,
@@ -785,6 +786,7 @@ export default function RecommendationsPage() {
             Mood Search
           </h2>
           <p className="mb-3 mt-1 text-xs text-text-muted">Describe what you want to play</p>
+          <AssistantWakeNote className="mb-3" />
           <div className="flex gap-2">
             <Input
               value={moodQuery}

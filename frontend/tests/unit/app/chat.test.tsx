@@ -204,3 +204,34 @@ describe("ChatPage with the AI turned off", () => {
     expect(mockWarmAssistantSoon).not.toHaveBeenCalled()
   })
 })
+
+describe("ChatPage waking-up note", () => {
+  beforeEach(() => {
+    mockSendChat.mockReset()
+    resetAiEnabledCache()
+    localStorage.clear()
+  })
+  afterEach(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900))
+  })
+
+  it("shows the note while the model is unloaded", async () => {
+    mockGetLlmStatus.mockReset().mockResolvedValue({ state: "unloaded", model: "m", expires_at: null })
+    render(<ChatPage />)
+    expect(await screen.findByRole("status")).toHaveTextContent("Waking up the assistant")
+  })
+
+  it("shows no note when the model is already loaded", async () => {
+    mockGetLlmStatus.mockReset().mockResolvedValue({ state: "loaded", model: "m", expires_at: null })
+    render(<ChatPage />)
+    await screen.findByRole("heading", { level: 2, name: "New chat" })
+    expect(screen.queryByText(/Waking up the assistant/)).not.toBeInTheDocument()
+  })
+
+  it("shows only the AI-off notice, not the waking note, when the AI is turned off", async () => {
+    mockGetLlmStatus.mockReset().mockResolvedValue({ state: "disabled", model: "m", expires_at: null })
+    render(<ChatPage />)
+    expect(await screen.findByText(/AI is turned off/)).toBeInTheDocument()
+    expect(screen.queryByText(/Waking up the assistant/)).not.toBeInTheDocument()
+  })
+})
