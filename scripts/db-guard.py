@@ -75,8 +75,8 @@ RULES: list[tuple[str, str]] = [
         "it would print the token encryption key",
     ),
     (
-        r"\bnext-game\s+key\s+(?:show|new|rotate|prune)\b",
-        "`next-game key show|new|rotate|prune` show or change the token encryption key and are for the owner to run in their own terminal",
+        r"\bnext-game\s+key\s+(?:show|saved|new|rotate|prune)\b",
+        "`next-game key show|saved|new|rotate|prune` show or change the token encryption key and are for the owner to run in their own terminal",
     ),
 ]
 

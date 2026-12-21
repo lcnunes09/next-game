@@ -1340,12 +1340,25 @@ K2="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="
   [ -f "$(KEY_FILE)" ]
 }
 
-@test "key show prints the key to the terminal only, never to the output" {
+@test "key show asks first, then prints the key to the terminal only, with a do-not-share warning" {
   write_key "$K1"
+  answer show
   run "$SCRIPTS/next-game" key show
   [ "$status" -eq 0 ]
   [[ "$output" != *"$K1"* ]]
   grep -qF "$K1" "$NG_TTY"
+  grep -qi "chat" "$NG_TTY"
+  grep -qi "email" "$NG_TTY"
+  grep -qi "repo" "$NG_TTY"
+}
+
+@test "key show prints nothing on a wrong answer" {
+  write_key "$K1"
+  answer nope
+  run "$SCRIPTS/next-game" key show
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"$K1"* ]]
+  ! grep -qF "$K1" "$NG_TTY"
 }
 
 @test "key show is refused when there is no terminal" {
@@ -1353,6 +1366,142 @@ K2="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="
   NG_TTY="$NG_TEST_DIR/no-such-dir/tty" run "$SCRIPTS/next-game" key show
   [ "$status" -eq 1 ]
   [[ "$output" == *"terminal"* && "$output" != *"$K1"* ]]
+}
+
+@test "key saved records only the fingerprint, after confirmation" {
+  write_key "$K1"
+  answer saved
+  run "$SCRIPTS/next-game" key saved
+  [ "$status" -eq 0 ]
+  [ -f "$(KEY_FILE).saved" ]
+  [ "$(stat -c %a "$(KEY_FILE).saved")" = 600 ]
+  [[ "$(cat "$(KEY_FILE).saved")" == "$(fingerprint_of "$K1")"* ]]
+  ! grep -qF "$K1" "$(KEY_FILE).saved"
+  [[ "$output" != *"$K1"* ]]
+}
+
+@test "key saved changes nothing on a wrong answer or without a terminal" {
+  write_key "$K1"
+  answer nope
+  run "$SCRIPTS/next-game" key saved
+  [ "$status" -eq 1 ]
+  [ ! -e "$(KEY_FILE).saved" ]
+  NG_TTY="$NG_TEST_DIR/no-such-dir/tty" run "$SCRIPTS/next-game" key saved
+  [ "$status" -eq 1 ]
+  [ ! -e "$(KEY_FILE).saved" ]
+}
+
+@test "key saved needs a key file, and is for the file only, not .env" {
+  run "$SCRIPTS/next-game" key saved
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"No token key"* ]]
+  printf 'TOKEN_ENCRYPTION_KEY=%s\n' "$K1" > "$NG_REPO/.env"
+  run "$SCRIPTS/next-game" key saved
+  [ "$status" -eq 1 ]
+  [[ "$output" == *".env"* && "$output" != *"$K1"* ]]
+}
+
+@test "once marked saved, key show refuses and names the deliberate way back" {
+  write_key "$K1"
+  answer saved
+  "$SCRIPTS/next-game" key saved
+  : > "$NG_TTY"
+  answer show
+  run "$SCRIPTS/next-game" key show
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"marked as saved"* && "$output" == *"key show --force"* ]]
+  [[ "$output" != *"$K1"* ]]
+  ! grep -qF "$K1" "$NG_TTY"
+}
+
+@test "key show --force prints a saved key again, after its own confirmation" {
+  write_key "$K1"
+  answer saved
+  "$SCRIPTS/next-game" key saved
+  answer nope
+  run "$SCRIPTS/next-game" key show --force
+  [ "$status" -eq 1 ]
+  ! grep -qF "$K1" "$NG_TTY"
+  answer show
+  run "$SCRIPTS/next-game" key show --force
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$K1"* ]]
+  grep -qF "$K1" "$NG_TTY"
+}
+
+@test "key show rejects an unknown option" {
+  write_key "$K1"
+  run "$SCRIPTS/next-game" key show --all
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"usage: next-game key"* ]]
+}
+
+@test "a new key starts unsaved again after key new --force" {
+  write_key "$K1"
+  answer saved
+  "$SCRIPTS/next-game" key saved
+  run "$SCRIPTS/next-game" key new --force
+  [ "$status" -eq 0 ]
+  [ ! -e "$(KEY_FILE).saved" ]
+  answer show
+  run "$SCRIPTS/next-game" key show
+  [ "$status" -eq 0 ]
+  grep -qF "$(head -n 1 "$(KEY_FILE)")" "$NG_TTY"
+}
+
+@test "a new key starts unsaved again after key rotate" {
+  write_key "$K1"
+  answer saved
+  "$SCRIPTS/next-game" key saved
+  run "$SCRIPTS/next-game" key rotate
+  [ "$status" -eq 0 ]
+  [ ! -e "$(KEY_FILE).saved" ]
+  answer show
+  run "$SCRIPTS/next-game" key show
+  [ "$status" -eq 0 ]
+}
+
+@test "a saved marker for a different key does not count (key replaced by hand)" {
+  write_key "$K2" "$K1"
+  printf '%s 2026-01-01\n' "$(fingerprint_of "$K1")" > "$(KEY_FILE).saved"
+  answer show
+  run "$SCRIPTS/next-game" key show
+  [ "$status" -eq 0 ]
+  grep -qF "$K2" "$NG_TTY"
+}
+
+@test "pruning old keys keeps the saved state, because the newest key did not change" {
+  write_key "$K2" "$K1"
+  answer saved
+  "$SCRIPTS/next-game" key saved
+  printf '%s\n' "$(fingerprint_of "$K2")" > "$NG_TEST_DIR/token-cli-in-use"
+  answer prune
+  run "$SCRIPTS/next-game" key prune
+  [ -f "$(KEY_FILE).saved" ]
+}
+
+@test "key show refuses a key file others can read, and says how to fix it" {
+  write_key "$K1"
+  chmod 644 "$(KEY_FILE)"
+  answer show
+  run "$SCRIPTS/next-game" key show
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"chmod 600"* && "$output" != *"$K1"* ]]
+  ! grep -qF "$K1" "$NG_TTY"
+}
+
+@test "key status warns about loose permissions and shows the saved state, never a key" {
+  write_key "$K1"
+  run "$SCRIPTS/next-game" key status
+  [[ "$output" == *"not marked as saved"* ]]
+  chmod 640 "$(KEY_FILE)"
+  run "$SCRIPTS/next-game" key status
+  [[ "$output" == *"chmod 600"* ]]
+  chmod 600 "$(KEY_FILE)"
+  answer saved
+  "$SCRIPTS/next-game" key saved
+  run "$SCRIPTS/next-game" key status
+  [[ "$output" == *"marked as saved"* && "$output" != *"not marked"* && "$output" != *"$K1"* ]]
 }
 
 @test "key show with no key says so" {
@@ -1571,6 +1720,7 @@ K2="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="
 }
 
 @test "help lists the token commands with a warning" {
+  [[ "$(help_entry key)" == *"saved:"* && "$(help_entry key)" == *"show --force"* ]]
   [[ "$(help_entry key)" == *"WARNING:"* ]]
   [[ "$(help_entry key)" == *"Example: next-game key"* ]]
   [[ "$(help_entry encrypt-tokens)" == *"Example: next-game encrypt-tokens"* ]]

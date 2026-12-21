@@ -87,7 +87,7 @@ Everything lives on the computer that runs the app, in Docker volumes:
   does not give anyone your sign-ins. Steam needs no stored token. The library
   itself, your ratings and your chat history are **not** encrypted, so protect
   the machine and your backups. Save a copy of the key in a password manager
-  (`next-game key show`); if it is lost, those accounts only need to be linked
+  (`next-game key show`, then `next-game key saved`, after which the command stops printing it); if it is lost, those accounts only need to be linked
   again. See [docs/commands.md](docs/commands.md#sign-in-tokens-and-the-key).
 - **Redis.** A cache, job queue and request counters. It holds no library data of its own.
 - **Language model and embedding model.** Downloaded once and run locally.
