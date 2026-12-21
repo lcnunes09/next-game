@@ -1,8 +1,8 @@
 # Spec: Secrets in 1Password, injected at runtime
 
-> **Status**: `in-progress`
+> **Status**: `in-progress` (Phase 1 and Phase 2 built; the owner's own switch-over to 1Password is the remaining step)
 > **Area**: `full-stack` (tooling: env files, Docker Compose, git hooks, agent guardrails)
-> **Last updated**: 2026-11-10
+> **Last updated**: 2026-12-21
 
 ---
 
@@ -159,6 +159,35 @@ approve the prompt. `op run` masks secret values in the child's stdout/stderr.
 
 ### Phase 2 — `.env.tpl`, Compose interpolation, `op run` wrappers
 
+> **Built 2026-12-21.** What shipped differs from the plan below in these ways
+> (the plan is kept for the reasons it records):
+>
+> - **1Password is optional.** Not everyone has it, so the plain `.env` path is
+>   unchanged and stays the default. `next-game secrets on|off|status` saves the
+>   choice in `~/.config/next-game/secrets`; when on, the commands that create the
+>   app's containers run through `op run --env-file=.env.tpl --`. `status`,
+>   `logs`, `down`, `restart`, backups and restores never call `op`. With the
+>   setting on and `op` or `.env.tpl` missing, or the sign-in refused, the command
+>   stops; it never falls back to `.env`.
+> - **The wrappers are `next-game` commands**, not `npm run up`: `next-game up`
+>   already existed. The two dev servers are `next-game dev frontend|backend`
+>   (also `npm run dev:frontend|dev:backend`), and `dev` runs only those two,
+>   never an arbitrary command, so it cannot be used to print the environment.
+> - **`.env.example` keeps every variable** (secrets included), because it is the
+>   template for the plain path. It gains a pointer to `.env.tpl`.
+> - **`TOKEN_ENCRYPTION_KEY`** is also a secret that can come from 1Password. Its
+>   line in `.env.tpl` is commented out (the key is optional, and `op run` fails on
+>   a reference to a field that does not exist). Uncommented, it wins over `.env`
+>   and the key file; `key status` shows its fingerprint (worked out inside
+>   `op run`, never printed) and `key show|saved|new|rotate|prune` refuse.
+> - **Compose** gets the secrets through an `x-backend-secrets` block (inside
+>   `x-backend-env`, so backend, celery, celery-sync and celery-beat share it) and
+>   the frontend's three, all written `${VAR:-}`. The shell's value (from `op run`)
+>   wins over `.env`'s, and `.env` still works when the shell has none.
+> - **Not tested against a real account.** The tests use a fake `op` that only
+>   knows `op run`. A real sign-in, the approval prompt and masking are for the
+>   owner to try.
+
 **Goal**: secrets come only from 1Password at runtime.
 
 **Changes**:
@@ -266,3 +295,4 @@ child process.
 | 2026-11-10 | References confirmed; agent-access check passed; added running-app exposure and the agent/pre-push question | Claude |
 | 2026-11-10 | Closed question 6: agents hand over the push command instead of pushing | Claude |
 | 2026-12-11 | The pre-push gate no longer needs `op run` for E2E/a11y: Playwright starts its own app with throwaway secrets (see `specs/agent-push-workflow.md` Phase 1). The `op run` wrapping of those steps in Phase 2 is dropped. | Claude |
+| 2026-12-21 | Phase 2 built as an opt-in (`next-game secrets`, `next-game dev`, `.env.tpl`, Compose `${VAR:-}` passthrough); `TOKEN_ENCRYPTION_KEY` can come from 1Password | Claude |

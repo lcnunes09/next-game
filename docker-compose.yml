@@ -13,7 +13,24 @@ x-backend-build: &backend-build
     com.nextgame.tree: ${NG_GIT_TREE:-}
     com.nextgame.dirty: ${NG_GIT_DIRTY:-}
 
+# The secrets, from the shell's environment first and the .env file second
+# (Compose reads both for ${...}). With `next-game secrets on` the shell has them
+# from 1Password (`op run`) and .env needs none. ${VAR:-} keeps status, logs and
+# down working without them; an app started with a secret missing stops at
+# startup with the backend's "field required" error instead of running without.
+x-backend-secrets: &backend-secrets
+  STEAM_API_KEY: ${STEAM_API_KEY:-}
+  IGDB_CLIENT_ID: ${IGDB_CLIENT_ID:-}
+  IGDB_CLIENT_SECRET: ${IGDB_CLIENT_SECRET:-}
+  XBOX_CLIENT_ID: ${XBOX_CLIENT_ID:-}
+  XBOX_CLIENT_SECRET: ${XBOX_CLIENT_SECRET:-}
+  AUTH_SECRET: ${AUTH_SECRET:-}
+  API_SECRET_KEY: ${API_SECRET_KEY:-}
+  # Optional: set by 1Password or .env, otherwise the key file below is used.
+  TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:-}
+
 x-backend-env: &backend-env
+  <<: *backend-secrets
   DATABASE_URL: postgresql://nextgame:nextgame@postgres:5432/nextgame
   # App cache + rate limiter + per-run counters — logical DB 0.
   REDIS_URL: redis://redis:6379/0
@@ -263,9 +280,9 @@ services:
       # previously handed this container the *entire* file, including
       # XBOX_CLIENT_SECRET, IGDB_CLIENT_SECRET and DATABASE_URL — none of
       # which any frontend code path reads.
-      AUTH_SECRET: ${AUTH_SECRET}
-      API_SECRET_KEY: ${API_SECRET_KEY}
-      STEAM_API_KEY: ${STEAM_API_KEY}
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      API_SECRET_KEY: ${API_SECRET_KEY:-}
+      STEAM_API_KEY: ${STEAM_API_KEY:-}
       # The address the browser uses, also where Steam sends the user back
       # after sign-in. `next-game lan on` sets NG_PUBLIC_URL to the LAN address.
       NEXTAUTH_URL: ${NG_PUBLIC_URL:-${NEXTAUTH_URL}}

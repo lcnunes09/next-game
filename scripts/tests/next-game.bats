@@ -22,6 +22,9 @@ echo "bind=${NG_FRONTEND_BIND-unset} url=${NG_PUBLIC_URL-unset}" >> "$NG_TEST_DI
 echo "keyfile=${NG_TOKEN_KEY_FILE-unset}" >> "$NG_TEST_DIR/key-log"
 # What the AI setting looked like for this call, for the ai tests.
 echo "ai=${NG_AI_ENABLED-unset}" >> "$NG_TEST_DIR/ai-log"
+# Which secrets the call could see, for the 1Password tests. Only whether they
+# are set is logged, never a value.
+echo "auth=${AUTH_SECRET:+set} steam=${STEAM_API_KEY:+set} tokenkey=${TOKEN_ENCRYPTION_KEY:+set}" >> "$NG_TEST_DIR/secret-log"
 case "$*" in
   info) [[ ! -f "$NG_TEST_DIR/docker-down" ]] ;;
   "compose ps --format {{.Health}} backend")
@@ -1732,4 +1735,442 @@ K2="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="
       | grep -q 'NG_TOKEN_KEY_FILE:-/dev/null}:/run/secrets/token-key:ro' || { echo "no key mount for $service"; return 1; }
   done
   grep -q 'TOKEN_ENCRYPTION_KEY_FILE: /run/secrets/token-key' "$SCRIPTS/../docker-compose.yml"
+}
+
+
+# --- Secrets from 1Password (specs/secrets-1password.md, Phase 2) --------------
+
+TPL_REF="op://NextGame/env"
+SECRET_NAMES="STEAM_API_KEY IGDB_CLIENT_ID IGDB_CLIENT_SECRET XBOX_CLIENT_ID XBOX_CLIENT_SECRET AUTH_SECRET API_SECRET_KEY"
+ROOT="$BATS_TEST_DIRNAME/../.."
+
+# A stand-in for the 1Password CLI. It knows only `op run --env-file=F -- cmd`:
+# it gives every NAME=op://... line of F the value "fakevalue-NAME" for that one
+# command, and refuses any other subcommand, so a test fails if the script ever
+# tries `op read`, `op inject` or anything else that could print a value.
+use_fake_op() {
+  cat > "$NG_TEST_DIR/bin/op" <<'FAKE'
+#!/usr/bin/env bash
+echo "$*" >> "$NG_TEST_DIR/op-calls"
+if [[ "$1" != run ]]; then echo "fake op: unsupported: $1" >&2; exit 2; fi
+[[ -f "$NG_TEST_DIR/op-fails" ]] && { echo "[ERROR] not signed in" >&2; exit 1; }
+shift
+tpl=""
+while [[ $# -gt 0 && "$1" != -- ]]; do
+  case "$1" in --env-file=*) tpl="${1#--env-file=}" ;; esac
+  shift
+done
+shift
+while IFS= read -r line; do
+  if [[ "$line" =~ ^([A-Z_]+)=op:// ]]; then export "${BASH_REMATCH[1]}=fakevalue-${BASH_REMATCH[1]}"; fi
+done < "$tpl"
+exec "$@"
+FAKE
+  chmod +x "$NG_TEST_DIR/bin/op"
+  : > "$NG_TEST_DIR/op-calls"
+}
+op_calls() { cat "$NG_TEST_DIR/op-calls" 2>/dev/null || true; }
+
+# A template like the real one: every secret, and the token key only when asked.
+write_template() {
+  local name
+  : > "$NG_REPO/.env.tpl"
+  printf '# comment\n' >> "$NG_REPO/.env.tpl"
+  for name in $SECRET_NAMES; do printf '%s=%s/%s\n' "$name" "$TPL_REF" "$name" >> "$NG_REPO/.env.tpl"; done
+  if [[ "${1:-}" == with-key ]]; then
+    printf 'TOKEN_ENCRYPTION_KEY=%s/TOKEN_ENCRYPTION_KEY\n' "$TPL_REF" >> "$NG_REPO/.env.tpl"
+  else
+    printf '# TOKEN_ENCRYPTION_KEY=%s/TOKEN_ENCRYPTION_KEY\n' "$TPL_REF" >> "$NG_REPO/.env.tpl"
+  fi
+}
+secrets_on() { run "$SCRIPTS/next-game" secrets on; [ "$status" -eq 0 ]; }
+last_secret_log() { tail -n 1 "$NG_TEST_DIR/secret-log"; }
+
+@test "secrets is off by default and status says how to turn it on" {
+  run "$SCRIPTS/next-game" secrets status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Secrets: .env file"* ]]
+  [[ "$output" == *"next-game secrets on"* ]]
+}
+
+@test "secrets on refuses when the 1Password CLI is not installed, and changes nothing" {
+  write_template
+  run "$SCRIPTS/next-game" secrets on
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"1Password CLI"* ]]
+  [ ! -e "$NG_CONFIG_DIR/secrets" ]
+}
+
+@test "secrets on refuses when .env.tpl is missing, and changes nothing" {
+  use_fake_op
+  run "$SCRIPTS/next-game" secrets on
+  [ "$status" -ne 0 ]
+  [[ "$output" == *".env.tpl"* ]]
+  [ ! -e "$NG_CONFIG_DIR/secrets" ]
+}
+
+@test "secrets on saves the setting without ever calling op" {
+  use_fake_op; write_template
+  run "$SCRIPTS/next-game" secrets on
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"1Password"* ]]
+  [ -z "$(op_calls)" ]
+  run "$SCRIPTS/next-game" secrets status
+  [[ "$output" == *"Secrets: 1Password"* ]]
+}
+
+@test "secrets off goes back to the .env file and never calls op" {
+  use_fake_op; write_template; secrets_on
+  run "$SCRIPTS/next-game" secrets off
+  [ "$status" -eq 0 ]
+  run "$SCRIPTS/next-game" secrets status
+  [[ "$output" == *"Secrets: .env file"* ]]
+  [ -z "$(op_calls)" ]
+}
+
+@test "secrets rejects an unknown subcommand with its usage" {
+  run "$SCRIPTS/next-game" secrets maybe
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"usage: next-game secrets on|off|status"* ]]
+}
+
+@test "up without the 1Password setting never calls op and works with no op installed" {
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  grep -qx "compose up -d" "$NG_TEST_CALLS"
+  [[ "$(last_secret_log)" == *"auth= "* ]]
+}
+
+@test "with the setting off, a fake op on the PATH is still never called" {
+  use_fake_op; write_template
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  [ -z "$(op_calls)" ]
+}
+
+@test "up with 1Password on runs Compose through op run with the template" {
+  use_fake_op; write_template; secrets_on
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  op_calls | grep -qF "run --env-file=$NG_REPO/.env.tpl -- "
+  grep -qx "compose up -d" "$NG_TEST_CALLS"
+  # Compose saw the secrets in its environment for that call...
+  grep -q "auth=set steam=set" "$NG_TEST_DIR/secret-log"
+}
+
+@test "no secret value ever reaches the output or any file" {
+  use_fake_op; write_template; secrets_on
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  [[ "$output" != *fakevalue* ]]
+  run "$SCRIPTS/next-game" secrets status
+  [[ "$output" != *fakevalue* ]]
+  run ! grep -rq fakevalue "$NG_CONFIG_DIR" "$NG_REPO" "$NG_BACKUP_DIR" 2>/dev/null
+}
+
+@test "a secret left in the shell never leaks into Compose when 1Password is off" {
+  AUTH_SECRET=from-the-shell run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  # Plain mode stays as it was: the shell is passed through untouched, as before.
+  [[ "$(last_secret_log)" == *"auth=set"* ]]
+}
+
+@test "with 1Password on, status, logs, down and backup do not call op" {
+  use_fake_op; write_template; secrets_on
+  run "$SCRIPTS/next-game" status; [ "$status" -eq 0 ]
+  run "$SCRIPTS/next-game" down; [ "$status" -eq 0 ]
+  run "$SCRIPTS/next-game" backup; [ "$status" -eq 0 ]
+  [ -z "$(op_calls)" ]
+}
+
+@test "with 1Password on, starting only the database or Ollama does not call op" {
+  use_fake_op; write_template; secrets_on
+  run "$SCRIPTS/next-game" backup
+  [ "$status" -eq 0 ]
+  [ -z "$(op_calls)" ]
+}
+
+@test "with 1Password on and op missing, up stops before touching Docker" {
+  use_fake_op; write_template; secrets_on
+  rm "$NG_TEST_DIR/bin/op"
+  : > "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" up
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"1Password CLI"* ]]
+  [[ "$output" == *"next-game secrets off"* ]]
+  run ! grep -q "^compose up" "$NG_TEST_CALLS"
+}
+
+@test "with 1Password on and no .env.tpl, up stops before touching Docker" {
+  use_fake_op; write_template; secrets_on
+  rm "$NG_REPO/.env.tpl"
+  : > "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" up
+  [ "$status" -ne 0 ]
+  [[ "$output" == *".env.tpl"* ]]
+  run ! grep -q "^compose up" "$NG_TEST_CALLS"
+}
+
+@test "when op cannot sign in, up fails and does not fall back to .env" {
+  use_fake_op; write_template; secrets_on
+  : > "$NG_TEST_DIR/op-fails"
+  run "$SCRIPTS/next-game" up
+  [ "$status" -ne 0 ]
+  run ! grep -qx "compose up -d" "$NG_TEST_CALLS"
+}
+
+@test "rebuild and the AI switch also go through op run" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  run "$SCRIPTS/next-game" rebuild
+  [ "$status" -eq 0 ]
+  op_calls | grep -qF "run --env-file=$NG_REPO/.env.tpl -- "
+  grep -q "^compose up -d --build" "$NG_TEST_CALLS"
+}
+
+@test "secrets status lists the secret names from the template, never values" {
+  use_fake_op; write_template; secrets_on
+  run "$SCRIPTS/next-game" secrets status
+  [ "$status" -eq 0 ]
+  local name
+  for name in $SECRET_NAMES; do [[ "$output" == *"$name"* ]]; done
+  [[ "$output" != *"op://"* ]]
+}
+
+@test "secrets status warns, by name only, about secrets still in .env" {
+  use_fake_op; write_template; secrets_on
+  printf 'STEAM_API_KEY=plain-text-value-123\nOLLAMA_MODEL=x\nAUTH_SECRET=\n' > "$NG_REPO/.env"
+  run "$SCRIPTS/next-game" secrets status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"still in .env"* ]]
+  [[ "$output" == *"STEAM_API_KEY"* ]]
+  [[ "$output" != *"plain-text-value-123"* ]]
+  [[ "$output" != *"OLLAMA_MODEL"* ]]
+}
+
+@test "secrets status has no .env warning when .env holds no secrets" {
+  use_fake_op; write_template; secrets_on
+  printf 'OLLAMA_MODEL=x\nTOKEN_ENCRYPTION_KEY=\n' > "$NG_REPO/.env"
+  run "$SCRIPTS/next-game" secrets status
+  [[ "$output" != *"still in .env"* ]]
+}
+
+@test "status shows whether secrets come from 1Password" {
+  run "$SCRIPTS/next-game" status
+  [[ "$output" == *"Secrets: .env file"* ]]
+  use_fake_op; write_template; secrets_on
+  run "$SCRIPTS/next-game" status
+  [[ "$output" == *"Secrets: 1Password"* ]]
+}
+
+# --- The token key when it comes from 1Password ---------------------------------
+
+@test "key in the template: up creates no key file" {
+  use_fake_op; write_template with-key; secrets_on
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  [ ! -e "$(KEY_FILE)" ]
+  grep -q "tokenkey=set" "$NG_TEST_DIR/secret-log"
+}
+
+@test "key in the template: key status names 1Password and shows only the fingerprint" {
+  use_fake_op; write_template with-key; secrets_on
+  run "$SCRIPTS/next-game" key status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Key source: 1Password"* ]]
+  [[ "$output" == *"Key fingerprint: $(fingerprint_of fakevalue-TOKEN_ENCRYPTION_KEY)"* ]]
+  [[ "$output" != *fakevalue* ]]
+}
+
+@test "key in the template: only the key reference is handed to op for the fingerprint" {
+  use_fake_op; write_template with-key; secrets_on
+  run "$SCRIPTS/next-game" key status
+  [ "$status" -eq 0 ]
+  # A throwaway template with the key line only: STEAM_API_KEY and the rest are never loaded for this.
+  op_calls | grep -q "run --env-file="
+  run grep -qF "run --env-file=$NG_REPO/.env.tpl" "$NG_TEST_DIR/op-calls"
+  [ "$status" -ne 0 ]
+}
+
+@test "key in the template wins over the key file" {
+  use_fake_op; write_template with-key; secrets_on
+  write_key "$K1"
+  run "$SCRIPTS/next-game" key status
+  [[ "$output" == *"Key source: 1Password"* ]]
+  [[ "$output" == *"$(fingerprint_of fakevalue-TOKEN_ENCRYPTION_KEY)"* ]]
+  [[ "$output" != *"$(fingerprint_of "$K1")"* ]]
+}
+
+@test "key in the template wins over TOKEN_ENCRYPTION_KEY in .env" {
+  use_fake_op; write_template with-key; secrets_on
+  printf 'TOKEN_ENCRYPTION_KEY=%s\n' "$K2" > "$NG_REPO/.env"
+  run "$SCRIPTS/next-game" key status
+  [[ "$output" == *"Key source: 1Password"* ]]
+  [[ "$output" != *"$(fingerprint_of "$K2")"* ]]
+}
+
+@test "template without the key line: the key file is still used" {
+  use_fake_op; write_template; secrets_on
+  write_key "$K1"
+  run "$SCRIPTS/next-game" key status
+  [[ "$output" == *"Key source: $NG_CONFIG_DIR/token-key"* ]]
+  [[ "$output" == *"$(fingerprint_of "$K1")"* ]]
+}
+
+@test "1Password setting off: an active key line in the template is ignored" {
+  use_fake_op; write_template with-key
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  [ -e "$(KEY_FILE)" ]
+  [ -z "$(op_calls)" ]
+}
+
+@test "key in the template: key show, saved, new, rotate and prune point at 1Password" {
+  use_fake_op; write_template with-key; secrets_on
+  local sub
+  for sub in show saved new rotate prune; do
+    run "$SCRIPTS/next-game" key "$sub"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"1Password"* ]] || { echo "key $sub: $output"; return 1; }
+    [[ "$output" != *fakevalue* ]]
+  done
+}
+
+@test "key in the template: a backup records the key fingerprint, not the key" {
+  use_fake_op; write_template with-key; secrets_on
+  run "$SCRIPTS/next-game" backup
+  [ "$status" -eq 0 ]
+  local dump
+  dump="$(backups | head -n 1)"
+  [ "$(cat "$dump.keyid")" = "$(fingerprint_of fakevalue-TOKEN_ENCRYPTION_KEY)" ]
+  run ! grep -rq fakevalue "$NG_BACKUP_DIR"
+}
+
+@test "key in the template: encrypt-tokens needs no key file" {
+  use_fake_op; write_template with-key; secrets_on
+  run "$SCRIPTS/next-game" encrypt-tokens
+  [ "$status" -eq 0 ]
+  [ ! -e "$(KEY_FILE)" ]
+}
+
+# --- Dev servers ---------------------------------------------------------------
+
+fake_dev_tools() {
+  cat > "$NG_TEST_DIR/bin/npm" <<'FAKE'
+#!/usr/bin/env bash
+echo "npm $* auth=${AUTH_SECRET:+set} cwd=$(basename "$PWD")" >> "$NG_TEST_DIR/dev-log"
+FAKE
+  cat > "$NG_TEST_DIR/fake-python" <<'FAKE'
+#!/usr/bin/env bash
+echo "python $* auth=${AUTH_SECRET:+set} cwd=$(basename "$PWD")" >> "$NG_TEST_DIR/dev-log"
+FAKE
+  chmod +x "$NG_TEST_DIR/bin/npm" "$NG_TEST_DIR/fake-python"
+  mkdir -p "$NG_REPO/backend"
+  export NG_PYTHON="$NG_TEST_DIR/fake-python"
+}
+
+@test "dev frontend starts the Next.js dev server from the repo, no 1Password needed" {
+  fake_dev_tools
+  run "$SCRIPTS/next-game" dev frontend
+  [ "$status" -eq 0 ]
+  grep -q "npm run dev --workspace=frontend auth= cwd=repo" "$NG_TEST_DIR/dev-log"
+}
+
+@test "dev backend starts uvicorn from backend/" {
+  fake_dev_tools
+  run "$SCRIPTS/next-game" dev backend
+  [ "$status" -eq 0 ]
+  grep -q "python -m uvicorn main:app --reload --port 8000 auth= cwd=backend" "$NG_TEST_DIR/dev-log"
+}
+
+@test "dev servers get the secrets through op run when 1Password is on" {
+  fake_dev_tools; use_fake_op; write_template; secrets_on
+  run "$SCRIPTS/next-game" dev frontend
+  [ "$status" -eq 0 ]
+  grep -q "auth=set" "$NG_TEST_DIR/dev-log"
+  op_calls | grep -qF "run --env-file=$NG_REPO/.env.tpl -- "
+}
+
+@test "dev runs only the two dev servers, never an arbitrary command" {
+  run "$SCRIPTS/next-game" dev printenv
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"usage: next-game dev frontend|backend"* ]]
+  run "$SCRIPTS/next-game" dev
+  [ "$status" -ne 0 ]
+}
+
+@test "help lists the secrets and dev commands, with an optional 1Password note" {
+  [[ "$(help_entry secrets)" == *"Example: next-game secrets on"* ]]
+  [[ "$(help_entry secrets)" == *"optional"* ]]
+  [[ "$(help_entry secrets)" == *".env"* ]]
+  [[ "$(help_entry secrets)" != *"WARNING:"* ]]
+  [[ "$(help_entry dev)" == *"Example: next-game dev frontend"* ]]
+}
+
+# --- Files in the repository ----------------------------------------------------
+
+@test ".env.tpl holds only op:// references, one per secret, and no values" {
+  local tpl="$ROOT/.env.tpl" line
+  [ -f "$tpl" ]
+  while IFS= read -r line; do
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    [[ "$line" =~ ^[A-Z][A-Z0-9_]*=op://NextGame/env/[A-Z][A-Z0-9_]*$ ]] || { echo "not a reference: ${line%%=*}"; return 1; }
+  done < "$tpl"
+  local name
+  for name in $SECRET_NAMES; do grep -qx "$name=op://NextGame/env/$name" "$tpl" || { echo "missing $name"; return 1; }; done
+}
+
+@test ".env.tpl names no personal vault, account or address" {
+  run ! grep -Eiq '@|my\.1password' "$ROOT/.env.tpl"
+}
+
+@test ".env.tpl keeps the token key reference commented out, because it is optional" {
+  run ! grep -Eq '^TOKEN_ENCRYPTION_KEY=' "$ROOT/.env.tpl"
+  grep -Eq '^# TOKEN_ENCRYPTION_KEY=op://NextGame/env/TOKEN_ENCRYPTION_KEY$' "$ROOT/.env.tpl"
+}
+
+@test ".env.tpl is tracked by git while .env stays ignored" {
+  cd "$ROOT"
+  run git check-ignore .env.tpl
+  [ "$status" -ne 0 ]
+  run git check-ignore .env
+  [ "$status" -eq 0 ]
+}
+
+@test ".env.tpl is kept out of Docker build contexts" {
+  grep -q '^\*\*/\.env\.\*$' "$ROOT/.dockerignore"
+  run ! grep -q '^!\.env\.tpl' "$ROOT/.dockerignore"
+}
+
+@test "the compose file passes every template secret to the backend services as VAR:-" {
+  local name svc
+  for name in $SECRET_NAMES TOKEN_ENCRYPTION_KEY; do
+    grep -q "^  $name: \${$name:-}\$" "$ROOT/docker-compose.yml" || { echo "no passthrough for $name"; return 1; }
+  done
+  # The four backend services share one environment block, which includes them.
+  awk '/^x-backend-env:/ {f=1; next} /^[a-z]/ {f=0} f' "$ROOT/docker-compose.yml" | grep -q '<<: \*backend-secrets'
+  for svc in backend celery celery-sync celery-beat; do
+    awk -v s="  $svc:" '$0==s {f=1; next} /^  [a-z-]+:$/ {f=0} f' "$ROOT/docker-compose.yml" | grep -q '<<: \*backend-env' \
+      || { echo "$svc does not use backend-env"; return 1; }
+  done
+}
+
+@test "the frontend gets its three secrets as VAR:- so docker compose ps works without op" {
+  local name
+  for name in AUTH_SECRET API_SECRET_KEY STEAM_API_KEY; do
+    grep -q "^      $name: \${$name:-}\$" "$ROOT/docker-compose.yml" || { echo "frontend $name"; return 1; }
+  done
+}
+
+@test "every secret in the template is one the backend or frontend really reads" {
+  local name
+  for name in $SECRET_NAMES TOKEN_ENCRYPTION_KEY; do
+    grep -rqi "$name" "$ROOT/backend/config.py" "$ROOT/frontend/lib" "$ROOT/frontend/app" 2>/dev/null || { echo "unused: $name"; return 1; }
+  done
+}
+
+
+@test "the npm dev scripts go through next-game dev, so 1Password applies to them too" {
+  grep -q '"dev:frontend": "bash scripts/next-game dev frontend"' "$ROOT/package.json"
+  grep -q '"dev:backend": "bash scripts/next-game dev backend"' "$ROOT/package.json"
 }

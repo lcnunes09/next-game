@@ -870,6 +870,8 @@ npm install
 npm run dev    # http://localhost:3000
 ```
 
+**Secrets from 1Password (optional):** `.env.tpl` maps each secret to an `op://` reference and `next-game secrets on` makes the app-starting commands run through `op run`. Agents never run `op` or `next-game secrets on`; the owner does. The test suite uses a fake `op`. See `docs/commands.md` and `specs/secrets-1password.md`.
+
 **Local env vars** (`.env` at repo root):
 - Use `BACKEND_URL=http://localhost:8000` (not `http://backend:8000`)
 - Use `OLLAMA_BASE_URL=http://localhost:11434`
@@ -878,7 +880,7 @@ npm run dev    # http://localhost:3000
 
 ## Environment variables
 
-All variables are documented in `.env.example`. Key ones:
+All variables are documented in `.env.example`; the secret ones are also listed, as 1Password references, in `.env.tpl` (keep the two in step when you add a secret). Key ones:
 
 | Variable | Notes |
 |---|---|
