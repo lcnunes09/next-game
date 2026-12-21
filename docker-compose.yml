@@ -38,6 +38,11 @@ x-backend-env: &backend-env
   # config.py's celery_redis_url docstring.
   CELERY_REDIS_URL: redis://redis:6379/1
   OLLAMA_BASE_URL: http://ollama:11434
+  # Embeddings come from the embedder service, so no API or Celery process
+  # loads PyTorch. The service starts its model on first use and releases it
+  # when idle (specs/model-lifecycle.md). Unset this to load the model in each
+  # process instead.
+  EMBEDDER_URL: http://embedder:8100
   # `next-game ai off` sets NG_AI_ENABLED=false. The backend then answers
   # "AI is turned off" and never contacts Ollama; /health is unaffected.
   # A plain `docker compose up` keeps the AI on.
@@ -159,6 +164,36 @@ services:
     volumes:
       - ollama_data:/root/.ollama
 
+  # Owns the embedding model for every other service. It listens only on the
+  # Compose network. The model sits in a child process that starts with the
+  # first request and exits after EMBEDDER_IDLE_SECONDS without use, so an idle
+  # app holds only this small web process. Never run more than one uvicorn
+  # worker here: each would start its own model process.
+  embedder:
+    build: *backend-build
+    command: uvicorn services.embedder_service:app --host 0.0.0.0 --port 8100
+    restart: unless-stopped
+    environment:
+      PYTHONPATH: /app
+      PYTHONDONTWRITEBYTECODE: "1"
+      # Only the shared key the service checks; it needs no other secret.
+      API_SECRET_KEY: ${API_SECRET_KEY:-}
+      EMBEDDER_IDLE_SECONDS: ${NG_EMBEDDER_IDLE_SECONDS:-600}
+    volumes:
+      - ./backend:/app
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=3); exit(0 if r.getcode()==200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    # The model process peaks near 0.5 GB while loaded; the rest is headroom.
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G
+
   backend:
     build: *backend-build
     restart: unless-stopped
@@ -179,16 +214,20 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
-    # 4 uvicorn workers (entrypoint.sh) plus the sentence-transformer model
-    # each now warms at boot (PR: perf/embedder-startup-warmup) — confirmed
-    # live at ~1.6GB at rest before this limit existed, so this is sized
-    # with real headroom above that, not the bare idle number.
+    # 4 uvicorn workers (entrypoint.sh). The embedding model lives in the
+    # embedder service, not here, so this limit is headroom, not a measured
+    # need; lower it only after watching `docker stats` on a real install.
     deploy:
       resources:
         limits:
           cpus: '2.0'
           memory: 2G
-    depends_on: *backend-depends
+    depends_on:
+      <<: *backend-depends
+      # Started, not healthy: the model loads on first use, so nothing here
+      # waits for it and /health never depends on it.
+      embedder:
+        condition: service_started
 
   celery:
     build: *backend-build
@@ -213,7 +252,12 @@ services:
         limits:
           cpus: '1.0'
           memory: 1G
-    depends_on: *backend-depends
+    depends_on:
+      <<: *backend-depends
+      # Started, not healthy: the model loads on first use, so nothing here
+      # waits for it and /health never depends on it.
+      embedder:
+        condition: service_started
 
   # Dedicated worker for user-triggered, latency-sensitive tasks (library
   # sync, recommendation refresh) — see tasks/celery_app.py's task_routes.
@@ -239,7 +283,12 @@ services:
         limits:
           cpus: '0.5'
           memory: 512M
-    depends_on: *backend-depends
+    depends_on:
+      <<: *backend-depends
+      # Started, not healthy: the model loads on first use, so nothing here
+      # waits for it and /health never depends on it.
+      embedder:
+        condition: service_started
 
   celery-beat:
     build: *backend-build

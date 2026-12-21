@@ -1,6 +1,6 @@
 # Spec: Model lifecycle (offline startup, on-demand LLM)
 
-> **Status**: `in progress` — Phases 1–2 shipped (#303, #304); Phase 4 (AI optional) in review; the "waking up" UI note and Phase 3 (embedder memory) remain open
+> **Status**: `in progress` — Phases 1–2 shipped (#303, #304); Phase 4 (AI optional) shipped; Phase 3 (embedder service) in review; the "waking up" UI note remains open
 > **Area**: `backend` | `ml` | `infra`
 > **Last updated**: 2026-12-21
 
@@ -53,7 +53,7 @@ to use it and unloaded when they stop.
 
 ### Nice-to-have
 - [ ] The UI shows "Waking up the assistant…" while the LLM loads (Phase 2).
-- [ ] Fewer copies of the embedding model in memory (Phase 3, see open questions).
+- [x] One copy of the embedding model for the whole app, and none while it is unused (Phase 3).
 
 ### Out of scope
 - Changing which models we use, or their quality.
@@ -202,14 +202,101 @@ frontend (`useAiEnabled`, `AiOffNotice`, Chat, Recommendations, ReviewForm),
 - Frontend: `useAiEnabled` is `false` only for `disabled` and counts a failed
   call as on; Chat shows the notice and never warms; the review writing check is hidden.
 
-### Phase 3 — Embedder memory (to decide)
+### Phase 3 — Embedder service
 
-Each uvicorn worker (4) and each Celery worker holds its own copy of the
-embedder plus the PyTorch runtime, about 400 MB each. Unloading the model in
-place frees little, because PyTorch keeps its runtime memory. Options to
-weigh once Phases 1 and 2 are measured: fewer uvicorn workers, one small
-embedding service the others call, or ONNX runtime instead of PyTorch. No
-work until we have numbers.
+**Goal**: the embedding model costs no memory while nobody searches, and one
+copy of it, not one per process, while someone does.
+
+**Measurements** (Linux, proportional memory so shared library pages are
+counted once; PyPI PyTorch build and a random-weight model of the same shape as
+`all-MiniLM-L6-v2`, because the Hugging Face Hub was not reachable from the
+measuring machine; absolute numbers differ in the CPU-only image, the ratios
+hold):
+
+| What | Memory |
+|---|---|
+| One API or Celery process with the embedder loaded in-process | ~650 to 850 MB (private part ~480 MB) |
+| The model's weights alone | ~90 MB |
+| Freed by deleting the model object inside a live process | ~50 MB |
+| 4 API workers + 3 Celery processes, in-process | ~5.9 GB on that build |
+| Same stack through the service, model in use | ~1.1 GB |
+| Same stack through the service, after the idle timeout | ~0.3 GB |
+
+PyTorch's runtime, not the weights, is almost all of the cost, and a running
+process does not give it back. Only a process that exits does. The
+`backend/tools/measure_embedder_memory.py` script reproduces the table.
+
+**Options considered**
+
+| Option | Memory at rest | First search after idle | Cost | Chosen |
+|---|---|---|---|---|
+| A. Unload the model inside each worker when idle | Saves ~50 MB per process | Slow, per worker | Almost no saving | No |
+| B. Fewer uvicorn workers (4 to 2) | Saves about 1 GB, model stays loaded | Fast | Halves parallel requests for no change in how the model is shared | No |
+| C. One always-on embedder service | Saves about 1.4 GB, one copy stays loaded | Fast | One new service | No |
+| **D. On-demand embedder service** | Web process only (~50 MB) while idle; one copy while in use | One model load (a few seconds) | One new service and a small stdin/stdout protocol | **Yes** |
+
+Why D: it is the only option that returns the memory at rest, and it behaves
+like the chat model already does (loads when used, leaves when idle). No new
+dependency and no Docker socket: the service starts and stops a child process
+with the standard library.
+
+**Design**
+
+- `embedder` service (same image, `uvicorn services.embedder_service:app`, one
+  worker). It never imports PyTorch itself.
+- On the first `POST /embed` it starts `services.embedder_worker` as a child
+  process. The worker loads the model offline (Phase 1), announces `ready`,
+  and answers one JSON line per request. A reaper stops the child after
+  `NG_EMBEDDER_IDLE_SECONDS` (600) without use. Process exit is what frees the
+  memory.
+- `services/embeddings.py` keeps `embed_text` and `embed_batch`. With
+  `EMBEDDER_URL` set they call the service (batches over 256 texts are split
+  and rejoined in order); with it unset, the model loads in the process as
+  before, so scripts and tests outside Docker are unchanged. The wire format is
+  the raw float32 matrix, so vectors are bit-for-bit what the worker computed.
+- Failures (service down, model files missing, wrong key, timeout) raise
+  `EmbeddingModelUnavailable`, a `RuntimeError`, so existing fallbacks apply.
+  A worker that dies between requests is replaced once, transparently.
+- `/health` of the backend does not call the service and the backend no longer
+  warms the model at startup. The service's own `/health` never starts the
+  model; it reports `idle` or `loaded`.
+- Security: `/embed` requires the app's `API_SECRET_KEY` (compared in constant
+  time), the service has no published port, receives only that one secret, and
+  caps the batch (512 texts) and text length (20,000 characters).
+- Compose: backend, celery and celery-sync depend on the embedder with
+  `service_started` (never `service_healthy`), so nothing waits for the model.
+
+**Changes**: `backend/services/embedder_service.py`, `embedder_worker.py`,
+`embeddings.py` (client mode), `main.py` (no warmup with a service),
+`docker-compose.yml` (`embedder`, `EMBEDDER_URL`), `scripts/next-game`
+(`embedder` in the service list), `.env.example`, `docs/architecture.md`,
+`docs/troubleshooting.md`, `docs/testing.md`, `docs/commands.md`,
+`docs/project-structure.md`, `backend/tools/measure_embedder_memory.py`.
+
+**Test plan** (written first)
+- Worker protocol: announces ready, answers in order, vectors survive the wire
+  exactly, a bad request is an error and not a crash, exits when input closes.
+- Process manager, against a real child process: nothing runs before the first
+  request; one child serves many requests; an idle child is stopped and its
+  process is gone; a request after idle starts a fresh child and returns the
+  same vectors; use keeps it alive; a crashed child is replaced; a load failure
+  or silent exit gives a clear error; a child that never becomes ready is
+  killed.
+- HTTP: `/health` never starts the model; `/embed` needs the key; oversize and
+  non-text input are rejected; load failure is a 503 with the reason; startup
+  fails loudly without the key.
+- Client: results equal local embedding for the same model (single and batch);
+  chunks are rejoined in order; empty batch makes no request; every failure
+  maps to `EmbeddingModelUnavailable`; a process in client mode never imports
+  PyTorch (checked in a fresh interpreter), and neither does the service.
+- Backend startup does not load or call the embedder when a service is set.
+- Compose (bats): not published, one web process, the service does not point at
+  itself, clients use one URL, dependencies are `service_started`.
+- Not covered here: a real Docker run of the new service and a real model load
+  (the build environment has no Docker daemon and no Hugging Face access). Run
+  `next-game rebuild`, search twice with a pause longer than the idle timeout
+  between them, and `python tools/measure_embedder_memory.py` in the backend
+  container.
 
 ---
 
@@ -220,8 +307,8 @@ work until we have numbers.
 - [ ] Phase 2: should "Continue playing" nudges or recommendation
       explanations (generated in Celery) also warm the model, or are they
       fine paying the cold load since nobody waits on them?
-- [ ] Phase 3: worth doing at all? Decide after measuring memory with
-      Phases 1 and 2 live.
+- [x] Phase 3: worth doing at all? Yes: measured ~480 MB private per process, ~5.9 GB across 7 processes on the measuring machine's build. Settled as option D.
+- [ ] Phase 3: is 10 minutes the right idle timeout for the embedder? It is cheap to reload (seconds), so shorter is fine; `NG_EMBEDDER_IDLE_SECONDS` changes it.
 
 ---
 
@@ -232,3 +319,4 @@ work until we have numbers.
 | 2026-12-17 | Initial draft: offline startup (Phase 1), LLM on demand (Phase 2), embedder memory (Phase 3, undecided) | Claude |
 | 2026-12-17 | Phase 1 merged (PR #303). Phase 2 built; "waking up" UI note deferred to nice-to-have | Claude |
 | 2026-12-21 | Phase 4 added: the AI is optional (`next-game ai on\|off\|status`), default on | Claude |
+| 2026-12-21 | Phase 3 built: on-demand embedder service (option D) after measuring memory | Claude |

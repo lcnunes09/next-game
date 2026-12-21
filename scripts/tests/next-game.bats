@@ -1249,6 +1249,40 @@ APP_ONLY="backend celery celery-sync celery-beat"
 }
 
 
+# --- Embedder service (specs/model-lifecycle.md, Phase 3) ----------------------
+
+# The body of one service in docker-compose.yml.
+compose_service() {
+  awk -v svc="  $1:" '$0 == svc {p=1; next} p && /^  [a-z-]+:$/ {exit} p' "$SCRIPTS/../docker-compose.yml"
+}
+
+@test "the embedder service is not published on the host" {
+  [ -n "$(compose_service embedder)" ]
+  if compose_service embedder | grep -q '^    ports:'; then return 1; fi
+}
+
+@test "the embedder service runs one web process, so one model process" {
+  compose_service embedder | grep -q 'command: uvicorn services.embedder_service:app'
+  if compose_service embedder | grep -q -- '--workers'; then return 1; fi
+}
+
+@test "the embedder service is not told to find itself, so its own process loads the model" {
+  if compose_service embedder | grep -q 'EMBEDDER_URL'; then return 1; fi
+}
+
+@test "the app services reach the embedder through one URL set in the shared environment" {
+  grep -q 'EMBEDDER_URL: http://embedder:8100' "$SCRIPTS/../docker-compose.yml"
+}
+
+@test "the app services start the embedder but never wait for its model to be healthy" {
+  for service in backend celery celery-sync; do
+    compose_service "$service" | grep -A1 '      embedder:' | grep -q 'condition: service_started' \
+      || { echo "$service must use service_started"; return 1; }
+  done
+  if compose_service backend | grep -A1 '      embedder:' | grep -q 'service_healthy'; then return 1; fi
+}
+
+
 # --- Token encryption (specs/token-encryption.md) ------------------------------
 
 KEY_FILE() { printf '%s/token-key' "$NG_CONFIG_DIR"; }

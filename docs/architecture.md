@@ -28,7 +28,7 @@ This document describes the technical architecture of NextGame, including system
 │  └── hybrid.py            Seed selection + backlog scoring      │
 │                                                                 │
 │  RAG pipeline                                                   │
-│  ├── services/embeddings.py  all-MiniLM-L6-v2 (384-dim)        │
+│  ├── services/embeddings.py  client for the embedder service    │
 │  └── services/rag.py         taste-profile retrieval            │
 └──────────────────┬──────────────────────────────────────────────┘
         ┌──────────┼──────────┐
@@ -334,7 +334,7 @@ For multi-user:
 ### ML/AI
 
 - **Ollama** — local LLM inference (`openhermes` or `mistral:7b`)
-- **sentence-transformers** — embedding model (`all-MiniLM-L6-v2`), baked into the backend image at build time and loaded offline (no Hugging Face Hub calls at runtime; see `specs/model-lifecycle.md`)
+- **sentence-transformers** — embedding model (`all-MiniLM-L6-v2`), baked into the backend image at build time and loaded offline (no Hugging Face Hub calls at runtime; see `specs/model-lifecycle.md`). It runs in the `embedder` service (see below), not in the API or Celery processes
 - **scikit-learn** — TF-IDF vectorization and cosine similarity
 - **implicit** — ALS collaborative filtering (unused in prod)
 
@@ -354,3 +354,40 @@ For multi-user:
 - [Testing Guide](testing.md) — running and writing tests
 - [Project Structure](project-structure.md) — file organization
 - [API Documentation](api.md) — backend endpoints
+
+---
+
+## Embedding service
+
+The embedding model needs about 0.5 GB of memory once PyTorch is loaded, and
+most of that is PyTorch itself, not the model's weights. When every API worker
+and Celery process loaded its own copy, an idle app held several gigabytes.
+Now one service owns it:
+
+```
+backend (4 workers) ─┐
+celery (2)           ├─ POST /embed ─▶ embedder (small web process)
+celery-sync (1)      ┘                   └─ model process: starts on the first
+                                            request, exits when idle
+```
+
+- `services/embeddings.py` keeps its public functions (`embed_text`,
+  `embed_batch`). With `EMBEDDER_URL` set (Compose does this) they call the
+  service and the calling process never imports PyTorch. With it unset (running
+  scripts or tests outside Docker) the model loads inside the process.
+- `services/embedder_service.py` is the web process. It starts
+  `services/embedder_worker.py` as a child process on the first request and
+  stops it after `NG_EMBEDDER_IDLE_SECONDS` (600 by default) without use.
+  Ending the process is what returns the memory; unloading the model inside a
+  running process frees very little.
+- The first request after an idle period waits a few seconds while the model
+  loads. Later ones are as fast as before, plus a local network hop.
+- `/embed` needs the same `API_SECRET_KEY` as the rest of the app, and the
+  service is not published outside the Compose network.
+- If the service is down, embedding calls raise `EmbeddingModelUnavailable`, so
+  the places that already fall back when embeddings are missing fall back the
+  same way. The backend's `/health` never calls the service.
+
+To see the saving on your own machine, run
+`python tools/measure_embedder_memory.py` where the model is installed (see
+[testing.md](testing.md)).

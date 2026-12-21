@@ -94,7 +94,9 @@ backend/
 │   └── hybrid.py                   # Seed selection, candidate pool, scoring
 ├── services/
 │   ├── steam_reviews.py            # Steam reviews fetcher + training pair builder
-│   ├── embeddings.py               # sentence-transformers wrapper (all-MiniLM-L6-v2)
+│   ├── embeddings.py               # embed_text/embed_batch: asks the embedder service, or loads all-MiniLM-L6-v2 in-process
+│   ├── embedder_service.py         # The embedder service: web process that starts/stops the model process
+│   ├── embedder_worker.py          # The model process (one JSON line in, one out)
 │   ├── rag.py                      # Taste-profile query builder + cosine retrieval
 │   └── igdb_catalog.py             # IGDB catalog ingestion
 ├── llm/

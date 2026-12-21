@@ -37,16 +37,18 @@ def verify_api_key(credentials: HTTPAuthorizationCredentials = Security(security
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Loads the sentence-transformer model once per worker at boot instead
-    # of stalling the first post-boot Discover/taste-profile request per
-    # `--workers 4` process. The load reads files baked into the image and
-    # never calls the Hugging Face Hub (specs/model-lifecycle.md), so it takes
-    # seconds, not minutes. A failure is logged and never fatal: the model
-    # lazy-loads on first real use, and /health stays about "this process
-    # accepts requests", not about any model being in memory.
+    # Without an embedder service (EMBEDDER_URL unset), loads the
+    # sentence-transformer model once per worker at boot instead of stalling
+    # the first Discover/taste-profile request. The load reads files baked into
+    # the image and never calls the Hugging Face Hub (specs/model-lifecycle.md),
+    # so it takes seconds. With the service, no API process holds the model, so
+    # there is nothing to warm and an idle model stays unloaded. A failure is
+    # logged and never fatal: /health stays about "this process accepts
+    # requests", not about any model being in memory.
     try:
-        from services.embeddings import get_embedder
-        get_embedder()
+        from services.embeddings import get_embedder, is_remote
+        if not is_remote():
+            get_embedder()
     except Exception:
         logging.getLogger("services.embeddings").warning(
             "Embedding model warmup failed at startup — will lazy-load on first use", exc_info=True
