@@ -1,6 +1,6 @@
 # Spec: Secrets in 1Password, injected at runtime
 
-> **Status**: `in-progress` (Phase 1 and Phase 2 built; the owner's own switch-over to 1Password is the remaining step)
+> **Status**: `done` (Phase 1 and Phase 2 built and merged; Phase 2 confirmed in real use on 2026-12-21, see the note under Phase 2. A few optional follow-ups remain, listed in §5.)
 > **Area**: `full-stack` (tooling: env files, Docker Compose, git hooks, agent guardrails)
 > **Last updated**: 2026-12-21
 
@@ -184,9 +184,10 @@ approve the prompt. `op run` masks secret values in the child's stdout/stderr.
 >   `x-backend-env`, so backend, celery, celery-sync and celery-beat share it) and
 >   the frontend's three, all written `${VAR:-}`. The shell's value (from `op run`)
 >   wins over `.env`'s, and `.env` still works when the shell has none.
-> - **Not tested against a real account.** The tests use a fake `op` that only
->   knows `op run`. A real sign-in, the approval prompt and masking are for the
->   owner to try.
+> - **Confirmed against a real account (2026-12-21).** The automated tests use a
+>   fake `op` that only knows `op run`. The owner then ran `next-game secrets on`
+>   and `next-game up` with a real 1Password account: the app started healthy and
+>   `next-game status` showed `Secrets: 1Password`.
 
 **Goal**: secrets come only from 1Password at runtime.
 
@@ -249,6 +250,21 @@ approve the prompt. `op run` masks secret values in the child's stdout/stderr.
       never run `git push`; they print the exact push command and the owner
       runs it from a signed-in terminal. Phase 1 adds this rule to AGENTS.md.
 
+### Optional follow-ups (not blocking "done")
+
+- [ ] Add `scripts/check-env-plaintext.sh` (the nice-to-have in §2), run in
+      pre-commit, to fail when `.env` holds a secret variable name. It only
+      makes sense for owners who have switched to 1Password, since the plain
+      path keeps secrets in `.env` by design.
+- [ ] Owner's manual step: once happy with 1Password, delete the secret lines
+      from the local `.env`.
+- [ ] Remaining Phase 2 test-plan checks not yet recorded as run: a
+      `gitleaks dir .` pass, and a plain `docker compose up -d` without `op`
+      failing fast on the missing field.
+- [ ] The must-have checkboxes in §2 describe the original always-on plan;
+      the shipped opt-in design meets them only when `secrets on` is set.
+      Tick or reword them if this spec is ever revisited.
+
 ### Running app: the remaining exposure
 
 The vault is safe at rest, but once the app is running, its secrets sit in
@@ -296,3 +312,4 @@ child process.
 | 2026-11-10 | Closed question 6: agents hand over the push command instead of pushing | Claude |
 | 2026-12-11 | The pre-push gate no longer needs `op run` for E2E/a11y: Playwright starts its own app with throwaway secrets (see `specs/agent-push-workflow.md` Phase 1). The `op run` wrapping of those steps in Phase 2 is dropped. | Claude |
 | 2026-12-21 | Phase 2 built as an opt-in (`next-game secrets`, `next-game dev`, `.env.tpl`, Compose `${VAR:-}` passthrough); `TOKEN_ENCRYPTION_KEY` can come from 1Password | Claude |
+| 2026-12-21 | Phase 2 confirmed working with a real 1Password account; spec marked done, leftovers listed as optional follow-ups | Claude |
