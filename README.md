@@ -181,7 +181,7 @@ back with nothing lost. See [docs/commands.md](docs/commands.md#the-ai-is-option
 
 ## License
 
-NextGame is released under the [Apache License 2.0](LICENSE). You may use, change and share it, including commercially, as long as you keep the license and copyright notices and state your changes. The license also includes a patent grant and comes with no warranty.
+NextGame is released under the [Apache License 2.0](LICENSE). You may use, change and share it, including commercially, as long as you keep the license and the copyright notices (see [NOTICE](NOTICE)) and state your changes. The license also includes a patent grant and comes with no warranty.
 
 ## Credits
 
