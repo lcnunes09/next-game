@@ -158,23 +158,12 @@ def update_user_game(
     db.commit()
     db.refresh(ug)
 
-    # The Continue Playing lane serves a cached batch; a status/favorite/
-    # rating change here can change what belongs in it (a game just marked
-    # "played" must not come back from the cache on the next visit). Discover
-    # and New Releases are cached the same way — hidden/status changes affect
-    # their own candidate filtering too.
-    from api.recommendations import invalidate_continue_playing_batch, invalidate_discover_batches
+    # A status/favorite/rating/hidden change can shift Stats, Continue Playing
+    # (a game just marked "played" must not come back from the cache) and
+    # Discover's candidate filtering, so every library-derived cache goes.
+    from services.library_cache import library_changed
 
-    invalidate_continue_playing_batch(user.id)
-    invalidate_discover_batches(user.id)
-
-    # A status/rating/hidden/favorite edit here can shift the stats the
-    # header shows (status breakdown, achievement counts, etc.) — without
-    # this, the 5-minute Redis cache kept serving whatever was there before
-    # the edit, the same staleness this decorator prevents for a full sync
-    # or a bulk "reset to auto" recompute.
-    from api.stats import _invalidate
-    _invalidate(user.id)
+    library_changed(user.id)
 
     return ug
 
@@ -221,6 +210,9 @@ def update_source_format(
             status_code=400,
             detail=f"This game already has a {format} entry for {platform_label}.",
         )
+
+    from services.library_cache import library_changed
+    library_changed(user.id)
 
     ug = (
         db.query(UserGame)
@@ -281,6 +273,9 @@ def correct_source_platform(
             status_code=400,
             detail=f"This game already has a {format_label} entry for {platform_label}.",
         )
+
+    from services.library_cache import library_changed
+    library_changed(user.id)
 
     ug = (
         db.query(UserGame)
@@ -347,8 +342,8 @@ def add_source(
     # recompute() above can shift playtime/status/achievement aggregates —
     # both feed the cached stats header (see update_user_game's own
     # invalidation for the same reasoning).
-    from api.stats import _invalidate
-    _invalidate(user.id)
+    from services.library_cache import library_changed
+    library_changed(user.id)
 
     ug = (
         db.query(UserGame)
@@ -405,8 +400,8 @@ def remove_source(
 
     # recompute() above can shift playtime/status/achievement aggregates —
     # see add_source's own invalidation for the same reasoning.
-    from api.stats import _invalidate
-    _invalidate(user.id)
+    from services.library_cache import library_changed
+    library_changed(user.id)
 
     ug = (
         db.query(UserGame)
@@ -454,6 +449,9 @@ def set_source_current(
     source.is_current = current
     db.commit()
 
+    from services.library_cache import library_changed
+    library_changed(user.id)
+
     ug = (
         db.query(UserGame)
         .options(joinedload(UserGame.game), joinedload(UserGame.sources))
@@ -492,8 +490,8 @@ def recalculate_statuses(user: User = Depends(current_user), db: Session = Depen
 
     db.commit()
 
-    from api.stats import _invalidate
-    _invalidate(user.id)
+    from services.library_cache import library_changed
+    library_changed(user.id)
 
     return {"updated": updated, "total": len(games)}
 
@@ -582,6 +580,7 @@ async def _sync_library_bg(steam_id: str) -> None:
 
     started = time.monotonic()
     db = SessionLocal()
+    user_id = None
     try:
         profile = await fetch_player_summary(steam_id)
         if not profile:
@@ -590,6 +589,7 @@ async def _sync_library_bg(steam_id: str) -> None:
             return
 
         user = upsert_user(db, steam_id, profile)
+        user_id = user.id
         games_raw = await fetch_owned_games(steam_id)
 
         # GetOwnedGames answers an empty list both for a private profile and
@@ -679,16 +679,6 @@ async def _sync_library_bg(steam_id: str) -> None:
             steam_id, len(games_raw), ach_fetched, ach_skipped, call_stats, time.monotonic() - started
         )
 
-        # Bust the stats cache so the next page load reflects fresh data
-        from api.stats import _invalidate
-        _invalidate(user.id)
-
-        # A sync can add/remove owned games, which changes Discover/New
-        # Releases' owned-edition exclusion — without this, a newly-synced
-        # game could keep showing up in Discover for up to 30 minutes.
-        from api.recommendations import invalidate_discover_batches
-        invalidate_discover_batches(user.id)
-
         try:
             await _enrich_batch(db)
         except Exception:
@@ -700,6 +690,12 @@ async def _sync_library_bg(steam_id: str) -> None:
             "Library sync failed. Check STEAM_API_KEY, Docker can reach the internet, and backend logs.",
         )
     finally:
+        # Games are committed every ten, so even a failed run leaves a changed
+        # library behind: Stats must show fresh numbers and Discover's
+        # owned-edition exclusion must see newly-synced games.
+        if user_id is not None:
+            from services.library_cache import library_changed
+            library_changed(user_id)
         try:
             db.close()
         except Exception:

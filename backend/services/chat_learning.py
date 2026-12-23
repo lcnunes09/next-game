@@ -17,7 +17,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from models import ChatFeedback, ChatTurn, Game, User
+from models import ChatFeedback, ChatGlossaryEntry, ChatTurn, Game, User
 
 DEFAULT_RETENTION_MONTHS = 12
 MAX_RETENTION_MONTHS = 120
@@ -115,8 +115,9 @@ def delete_all(db: Session, user: User) -> dict:
     feedback = db.query(ChatFeedback).filter(ChatFeedback.user_id == user.id).count()
     for turn in turns:
         db.delete(turn)
+    glossary = db.query(ChatGlossaryEntry).filter(ChatGlossaryEntry.user_id == user.id).delete()
     db.commit()
-    return {"turns": len(turns), "feedback": feedback}
+    return {"turns": len(turns), "feedback": feedback, "glossary": glossary}
 
 
 def status(db: Session, user: User) -> dict:
@@ -126,6 +127,7 @@ def status(db: Session, user: User) -> dict:
         "enabled": is_on(user),
         "turns": db.query(ChatTurn).filter(ChatTurn.user_id == user.id).count(),
         "feedback": db.query(ChatFeedback).filter(ChatFeedback.user_id == user.id).count(),
+        "glossary": db.query(ChatGlossaryEntry).filter(ChatGlossaryEntry.user_id == user.id).count(),
         "retention_months": RETENTION_MONTHS,
     }
 
@@ -186,3 +188,34 @@ def quality_report(db: Session, user: User) -> dict:
         "slowest_ms": sorted((t.model_ms for t in turns), reverse=True)[:5],
         "selectors": dict(sorted(selectors.items())),
     }
+
+
+# Worst first. Used to order and label the questions worth turning into
+# golden cases (backend/tests/chat/golden.py).
+_REASON_ORDER = ["note", "thumbs_down", "unreliable", "facts_only", "model_checked"]
+
+
+def golden_candidates(db: Session, user: User) -> list[dict]:
+    """Distinct questions whose answers had trouble, worst first, for review
+    offline. Each row is the question, why it is listed, the answer's kind, the
+    player's note if any, and how often it was asked. Never the answer text or
+    any id. The questions are the player's own words and may name games, so the
+    file stays outside the repository until someone has reviewed it. It only reads;
+    nothing is pruned here."""
+    rows: dict[str, dict] = {}
+    for turn in db.query(ChatTurn).filter(ChatTurn.user_id == user.id).order_by(ChatTurn.id).all():
+        note = next((f.correction for f in reversed(turn.feedback) if f.correction), None)
+        down = any(f.rating == -1 for f in turn.feedback)
+        if note:
+            reason = "note"
+        elif down:
+            reason = "thumbs_down"
+        elif turn.source in ("unreliable", "facts_only", "model_checked"):
+            reason = turn.source
+        else:
+            continue
+        row = rows.setdefault(turn.question, {"question": turn.question, "reason": reason, "source": turn.source, "note": note, "count": 0})
+        row["count"] += 1
+        if _REASON_ORDER.index(reason) < _REASON_ORDER.index(row["reason"]):
+            row.update(reason=reason, source=turn.source, note=note or row["note"])
+    return sorted(rows.values(), key=lambda r: (_REASON_ORDER.index(r["reason"]), -r["count"], r["question"]))

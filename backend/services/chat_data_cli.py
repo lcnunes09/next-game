@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from models import User
 from services import chat_learning
 
-USAGE = "usage: python -m services.chat_data_cli status|report|on|off|delete --yes|export"
+USAGE = "usage: python -m services.chat_data_cli status|report|on|off|delete --yes|export|candidates"
 
 
 def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
@@ -65,6 +65,9 @@ def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
         return 0, [f"deleted turns: {turns}", f"deleted feedback: {feedback}"]
     if command == "export":
         rows = [row for user in users for row in chat_learning.export_rows(db, user)]
+        return 0, [json.dumps(row, ensure_ascii=False) for row in rows]
+    if command == "candidates":
+        rows = [row for user in users for row in chat_learning.golden_candidates(db, user)]
         return 0, [json.dumps(row, ensure_ascii=False) for row in rows]
     return 2, [USAGE]
 
