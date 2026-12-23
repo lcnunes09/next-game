@@ -111,6 +111,20 @@ commit_in_repo() {
 }
 head_sha() { git -C "$NG_REPO" rev-parse --short HEAD; }
 
+# Makes the named tools unfindable even on a machine that really has them.
+# Removing a stub is not enough, because the PATH still reaches /usr/bin.
+# This points the PATH at the stubs plus links to every other system tool.
+hide_system_tools() {
+  local dir="$NG_TEST_DIR/system-tools" tool name hidden
+  mkdir -p "$dir"
+  for tool in /usr/bin/* /bin/*; do
+    name="${tool##*/}"
+    for hidden in "$@"; do [[ "$name" == "$hidden" ]] && continue 2; done
+    [[ -e "$dir/$name" ]] || ln -s "$tool" "$dir/$name"
+  done
+  export PATH="$NG_TEST_DIR/bin:$dir"
+}
+
 @test "up starts the stack and reports ready once the backend is healthy" {
   run "$SCRIPTS/next-game" up
   [ "$status" -eq 0 ]
@@ -521,6 +535,7 @@ head_sha() { git -C "$NG_REPO" rev-parse --short HEAD; }
 
 @test "status still works and says so when cron is not installed" {
   rm "$NG_TEST_DIR/bin/crontab"
+  hide_system_tools crontab
   run "$SCRIPTS/next-game" status
   [ "$status" -eq 0 ]
   [[ "$output" == *"Daily backup: unknown (crontab is not installed)"* ]]
@@ -1161,6 +1176,43 @@ APP_ONLY="backend celery celery-sync celery-beat"
   [[ "$output" == *"AI is off"* ]]
   run "$SCRIPTS/next-game" ai status
   [[ "$output" == *"AI: off"* ]]
+}
+
+@test "ai off with 1Password not signed in fails loudly and keeps the old setting" {
+  use_fake_op; write_template; secrets_on
+  : > "$NG_TEST_DIR/op-fails"
+  printf 'postgres\nfrontend\nbackend\nollama\n' > "$NG_TEST_DIR/running"
+  run "$SCRIPTS/next-game" ai off
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"1Password"* ]]
+  [[ "$output" == *"nothing was changed"* ]]
+  [[ "$output" == *"next-game ai off"* ]]
+  # Ollama is left alone and status agrees with what is really running.
+  run ! grep -qx "compose stop ollama" "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" ai status
+  [[ "$output" == *"AI: on"* ]]
+}
+
+@test "ai on with 1Password not signed in fails loudly and keeps the old setting" {
+  use_fake_op; write_template; secrets_on
+  "$SCRIPTS/next-game" ai off
+  : > "$NG_TEST_DIR/op-fails"
+  printf 'postgres\nfrontend\nbackend\n' > "$NG_TEST_DIR/running"
+  run "$SCRIPTS/next-game" ai on
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"nothing was changed"* ]]
+  run ! grep -qx "compose up -d ollama" "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" ai status
+  [[ "$output" == *"AI: off"* ]]
+}
+
+@test "ai off with 1Password signed in applies through op run" {
+  use_fake_op; write_template; secrets_on
+  printf 'postgres\nfrontend\nbackend\nollama\n' > "$NG_TEST_DIR/running"
+  run "$SCRIPTS/next-game" ai off
+  [ "$status" -eq 0 ]
+  op_calls | grep -qF "run --env-file="
+  grep -qx "compose stop ollama" "$NG_TEST_CALLS"
 }
 
 @test "ai off only changes the setting while the app is stopped" {
@@ -1833,6 +1885,7 @@ last_secret_log() { tail -n 1 "$NG_TEST_DIR/secret-log"; }
 }
 
 @test "secrets on refuses when the 1Password CLI is not installed, and changes nothing" {
+  hide_system_tools op
   write_template
   run "$SCRIPTS/next-game" secrets on
   [ "$status" -ne 0 ]
@@ -1932,6 +1985,7 @@ last_secret_log() { tail -n 1 "$NG_TEST_DIR/secret-log"; }
 @test "with 1Password on and op missing, up stops before touching Docker" {
   use_fake_op; write_template; secrets_on
   rm "$NG_TEST_DIR/bin/op"
+  hide_system_tools op
   : > "$NG_TEST_CALLS"
   run "$SCRIPTS/next-game" up
   [ "$status" -ne 0 ]
