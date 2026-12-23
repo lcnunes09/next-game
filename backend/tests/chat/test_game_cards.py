@@ -2,10 +2,11 @@
 can show cards (specs/chat-visible-grounding.md, phase 4)."""
 import pytest
 
+pytestmark = pytest.mark.asyncio
+
 from tests.chat.support import FakeOllama, ask, game_name, seed_library
 from tests.conftest import make_user
 
-pytestmark = pytest.mark.asyncio
 
 
 async def test_games_named_in_the_answer_come_back_as_cards(client, db):
@@ -47,6 +48,14 @@ async def test_a_dropped_sentence_does_not_leave_its_game_as_a_card(client, db):
 
 
 # ── matching rules (review of the first version) ─────────────────────────────
+
+def _library_sync(db, *specs):
+    from tests.conftest import make_game, make_user_game
+    user = make_user(db)
+    for appid, name in specs:
+        make_user_game(db, user, make_game(db, steam_appid=appid, name=name), playtime_minutes=60, status="played")
+    return user
+
 
 def _library(db, *specs):
     """A library holding exactly these (appid, name) games."""
@@ -103,3 +112,24 @@ async def test_a_removed_sentence_leaves_no_card(client, db):
     assert body["source"] == "model_checked"
     assert named not in body["response"]
     assert named not in [g["name"] for g in body["games"]]
+
+
+def test_the_apps_own_list_lines_keep_their_cards(db):
+    # Called directly: the model's own figures would be checked and removed,
+    # but the app's fact lines are shown as they are.
+    from services.chat_grounding import games_named_in, load_library_snapshot
+    user = _library_sync(db, (1, "Hades"), (2, "Portal"))
+    rows = load_library_snapshot(user, db)
+    for line, name in [
+        ("- Hades: 12.5h (played)", "Hades"), ("- Hades: 9/10 (played)", "Hades"),
+        ("- Portal: last played 2026-12-01, 3h", "Portal"), ("Hades 9/10 is the best.", "Hades"),
+        ("Hades 12.5 hours in total.", "Hades"), ("Hades 12 hours in total.", "Hades"),
+    ]:
+        assert [ug.game.name for ug in games_named_in(line, rows)] == [name], line
+
+
+async def test_a_pronoun_after_a_title_is_not_a_roman_numeral(client, db):
+    _library(db, (1, "Hades"))
+    assert await _cards(client, "Hades I think is great.") == ["Hades"]
+    assert await _cards(client, "Hades II is not here.") == []
+    assert await _cards(client, "Hades 2 is not here.") == []

@@ -908,7 +908,9 @@ def _pretty_label(label: str) -> str:
 # number or roman numeral ("Hades II", "Portal 3"), or a subtitle after a colon
 # or dash that starts with a capital or digit ("Half-Life 2: Episode One").
 _CONTINUES_TITLE = re.compile(
-    r"\s*(?:[:\-\u2013\u2014]\s*[A-Z0-9]|\s(?:[IVXivx]{1,5}|\d{1,3})\b(?!\s*(?:h\b|hours?\b|hrs?\b|%)))"
+    r"\s*[:\-\u2013\u2014]\s*[A-Z]"                     # a subtitle: "Half-Life 2: Episode One"
+    r"|\s(?:II|III|IV|VI|VII|VIII|IX|XI|XII|V|X)\b"        # a roman numeral ("I" is a pronoun)
+    r"|\s\d{1,3}\b(?![/.]\d)(?!\s*(?:h\b|hours?\b|hrs?\b|%|/))"  # "Portal 3", not "9/10" or "12.5h"
 )
 # A single-word title is also an ordinary word ("Control", "It", "Inside").
 # It only counts when written exactly as titled, and not as the first word of
