@@ -12,6 +12,7 @@ import { useSession } from "@/components/SessionProvider"
 import { warmAssistantSoon } from "@/lib/assistantWarmup"
 import { useAiEnabled } from "@/lib/hooks/useAiEnabled"
 import { AiOffNotice } from "@/components/AiOffNotice"
+import { AssistantWakeNote } from "@/components/AssistantWakeNote"
 
 interface Message {
   role: "user" | "assistant"
@@ -254,6 +255,8 @@ function ChatPageBody() {
         icon={navIcon("/chat")}
         subtitle="Powered by local LLM — ask anything about games"
       />
+
+      <AssistantWakeNote className="mb-3" />
 
       {sidebarOpen && (
         <div
