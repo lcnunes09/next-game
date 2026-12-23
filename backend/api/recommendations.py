@@ -33,6 +33,7 @@ from schemas import (
     RatingsSummaryRead,
     RatedReviewedGameEntry,
 )
+from services.outcome_tracking import record_strength_scores
 from recommender.rec_strength import calculate_strength_score, format_strength_factors
 from recommender.features import calculate_questionnaire_match_score
 from services.taste_profile import (
@@ -173,6 +174,7 @@ def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id
 
     # Enrich each recommendation with strength score
     enriched_recs = []
+    strength_by_delivered: dict[int, float] = {}
     for rec in recs:
         # Calculate strength score
         strength_score, strength_factors_obj = calculate_strength_score(
@@ -218,8 +220,11 @@ def get_recommendations(limit: int = 20, db: Session = Depends(get_db), steam_id
             "subscription_sources": subscription_sources_by_game.get(rec.game_id) or None,
             "game": rec.game,
         }
+        if rec_dict["delivered_id"] is not None:
+            strength_by_delivered[rec_dict["delivered_id"]] = strength_score
         enriched_recs.append(RecommendationRead(**rec_dict))
-    
+
+    record_strength_scores(db, strength_by_delivered)
     return enriched_recs
 
 
@@ -415,6 +420,7 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
     games_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(rec_game_ids)).all()}
 
     out = []
+    strength_by_delivered: dict[int, float] = {}
     for r in recs:
         game = games_by_id.get(r["game_id"])
         r["subscription_sources"] = subscription_sources_by_game.get(r["game_id"]) or None
@@ -441,9 +447,12 @@ def get_discover_recommendations(limit: int = 20, db: Session = Depends(get_db),
 
         # Add strength fields to the response
         r["strength_score"] = strength_score
+        if r.get("delivered_id") is not None:
+            strength_by_delivered[r["delivered_id"]] = strength_score
         r["strength_factors"] = strength_factors_dict
         
         out.append(DiscoverItemRead(**r, game=GameRead.model_validate(game) if game else None))
+    record_strength_scores(db, strength_by_delivered)
     if rc:
         try:
             rc.setex(cache_key, _DISCOVER_CACHE_TTL, json.dumps([i.model_dump(mode="json") for i in out]))
@@ -535,6 +544,7 @@ def get_new_releases_recommendations(limit: int = 10, db: Session = Depends(get_
     games_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(rec_game_ids)).all()}
 
     out = []
+    strength_by_delivered: dict[int, float] = {}
     for r in recs:
         game = games_by_id.get(r["game_id"])
         r["subscription_sources"] = subscription_sources_by_game.get(r["game_id"]) or None
@@ -555,9 +565,12 @@ def get_new_releases_recommendations(limit: int = 10, db: Session = Depends(get_
             ),
         )
         r["strength_score"] = strength_score
+        if r.get("delivered_id") is not None:
+            strength_by_delivered[r["delivered_id"]] = strength_score
         r["strength_factors"] = format_strength_factors(strength_factors_obj)
 
         out.append(DiscoverItemRead(**r, game=GameRead.model_validate(game) if game else None))
+    record_strength_scores(db, strength_by_delivered)
     if rc:
         try:
             rc.setex(cache_key, _NEW_RELEASES_CACHE_TTL, json.dumps([i.model_dump(mode="json") for i in out]))
@@ -644,6 +657,7 @@ def get_upcoming_releases_recommendations(limit: int = 30, db: Session = Depends
     games_by_id = {g.id: g for g in db.query(Game).filter(Game.id.in_(rec_game_ids)).all()}
 
     out = []
+    strength_by_delivered: dict[int, float] = {}
     for r in recs:
         game = games_by_id.get(r["game_id"])
         r["subscription_sources"] = subscription_sources_by_game.get(r["game_id"]) or None
@@ -664,9 +678,12 @@ def get_upcoming_releases_recommendations(limit: int = 30, db: Session = Depends
             ),
         )
         r["strength_score"] = strength_score
+        if r.get("delivered_id") is not None:
+            strength_by_delivered[r["delivered_id"]] = strength_score
         r["strength_factors"] = format_strength_factors(strength_factors_obj)
 
         out.append(DiscoverItemRead(**r, game=GameRead.model_validate(game) if game else None))
+    record_strength_scores(db, strength_by_delivered)
     if rc:
         try:
             rc.setex(cache_key, _UPCOMING_RELEASES_CACHE_TTL, json.dumps([i.model_dump(mode="json") for i in out]))
@@ -1348,6 +1365,18 @@ def measure_recommendation_outcomes(db: Session = Depends(get_db), steam_id: str
 
     user = get_or_create_user_for_session(db, steam_id)
     return measure_outcomes(db, user_id=user.id)
+
+
+@router.post("/outcomes/calibrate")
+def calibrate_recommendation_strength(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+    """
+    Fit how strength relates to real outcomes (played within 7 days). Reports
+    insufficient_data until enough measured recommendations exist.
+    """
+    from services.outcome_tracking import calibrate
+
+    user = get_or_create_user_for_session(db, steam_id)
+    return calibrate(db, user.id)
 
 
 @router.get("/outcomes/stats")

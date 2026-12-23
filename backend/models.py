@@ -448,6 +448,10 @@ class RecommendationDelivered(Base):
     game_id = Column(Integer, ForeignKey("games.id"), nullable=False)
     rank_position = Column(Integer, nullable=False)
     recommendation_batch_id = Column(String(64), nullable=False, index=True)
+    # Strength score (0-100) the user was shown, saved once at delivery so
+    # calibration compares outcomes with what was actually displayed. Null for
+    # rows delivered before this column existed.
+    strength_score = Column(Float, nullable=True)
     model_version = Column(String(32), nullable=False)
     ranking_config_version = Column(String(32), nullable=False)
     # Which lane delivered this row ("continue_playing", ...). NULL for the
@@ -521,6 +525,24 @@ class RecommendationOutcome(Base):
     measured_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     delivered = relationship("RecommendationDelivered")
+
+
+class ModelPerformance(Base):
+    """
+    One fitted measurement of how well a score matches real outcomes
+    (specs/enhanced-recommendations.md Phase 5). Rows are history: a new fit adds
+    a row so a later retrain can compare against, or roll back to, an earlier one.
+    """
+    __tablename__ = "model_performance"
+    __table_args__ = (Index("ix_model_performance_user_metric", "user_id", "metric_name"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    metric_name = Column(String(64), nullable=False)
+    sample_count = Column(Integer, nullable=False)
+    ece = Column(Float, nullable=True)  # expected calibration error, 0 = perfect
+    calibration_curve = Column(Text, nullable=True)  # JSON list of [strength, rate]
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class UserProfile(Base):

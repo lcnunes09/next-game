@@ -1,6 +1,6 @@
 # Spec: Enhanced Game Recommendation System
 
-> **Status**: `evolving` — Phases 0A–4 and 7–9 shipped; Phase 5 in progress (5a outcome tracking done; 5b calibration and retraining open); Phase 6 (model upgrade evaluation) open
+> **Status**: `evolving` — Phases 0A–4 and 7–9 shipped; Phase 5 in progress (5a outcome tracking and 5b calibration done; 5c retraining and the UI rename open); Phase 6 (model upgrade evaluation) open
 > **Area**: `full-stack`
 > **Last updated**: 2026-12-23
 
@@ -220,7 +220,8 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 
 **Status**: `in-progress` — split into small PRs.
 - **5a (done 2026-12-23)**: outcome tracking. `RecommendationOutcome` table (migration 0067), pure rules in `recommender/outcomes.py`, `services/outcome_tracking.py`, daily `measure_recommendation_outcomes_task`, `POST /api/recommendations/outcomes/measure`, `GET /api/recommendations/outcomes/stats`. A window still open is unknown (null), never a miss.
-- **5b (open)**: `ModelPerformance` table, calibration curve fitting, outcome-weighted retraining with rollback safety, rename "recommendation strength" to "confidence" once calibrated.
+- **5b (done 2026-12-23)**: calibration. Strength shown to the user is saved once on `RecommendationDelivered.strength_score` (nullable; rows delivered before migration 0068 have none and are ignored). `recommender/calibration.py` fits a monotonic curve (pool-adjacent-violators, no new dependency) and reports expected calibration error; `POST /api/recommendations/outcomes/calibrate` stores a `ModelPerformance` row once enough measured recommendations exist (default 30).
+- **5c (open)**: outcome-weighted retraining with rollback safety, and renaming "recommendation strength" to "confidence" in the UI once a fitted curve exists and its error is acceptable.
 
 **Goal**: Add outcome tracking, calibrate strength scores against real outcomes, implement continuous retraining.
 
@@ -376,3 +377,4 @@ This does not weaken `recommender-engine-enhancements.md`'s "no silent long wait
 | 2026-09-03 | Phase 9 added and shipped: user-reported live bugs — an already-owned game's edition (or a plain IGDB catalog duplicate under a different igdb_id) surfacing in New Releases, and a self-referential "why" explanation citing the candidate's own owned base game as a "similar" comparison. Fixed via Unicode-diacritic-aware name normalization, a curated bare-space edition-marker-word list, an exact-name-owned-duplicate exclusion, and a same-underlying-game guard on the shared comparison-seed selector. | Claude |
 | 2026-12-16 | Phase 1 revised (evolving): onboarding questionnaire paginated (≤2 questions per page, long multiple-choice lists alone) after a design review found the single-step modal overflowed the viewport. No API, schema or payload change. | Claude |
 | 2026-12-23 | Phase 5a shipped: outcome tracking (played within 7 days, finished within 30 days) with a daily measurement task and stats endpoints. Header and open question on "finished" updated. | Claude |
+| 2026-12-23 | Phase 5b shipped: strength saved at delivery, calibration curve and error stored in `model_performance`, calibrate endpoint. Retraining and UI rename split out as 5c. | Claude |
