@@ -147,3 +147,58 @@ def clear(db: Session, user: User) -> int:
     count = db.query(ChatGlossaryEntry).filter_by(user_id=user.id).delete()
     db.commit()
     return count
+
+
+#: The built-in wording each status entry is turned into before the question is read.
+_STATUS_WORDING = {"backlog": "backlog", "played": "finished", "playing": "currently playing",
+                   "paused": "paused", "abandoned": "abandoned"}
+
+
+def rewrite(db: Session, user: User, text: str, rows: Optional[list[UserGame]] = None) -> tuple[str, bool]:
+    """The question with the player's glossary phrases replaced by the words
+    the chat already understands, and whether anything changed. Only the copy
+    used to choose facts is rewritten; the question sent to the model is not.
+
+    Every replacement is a fixed value looked up now (a status word, a
+    platform key, a genre the library has, the exact title of an owned game),
+    never the stored text, and an entry is skipped if it has gone stale or now
+    collides with a built-in word or a game title. With learning off, or no
+    entries, the text comes back untouched."""
+    if not chat_learning.is_on(user) or not text:
+        return text, False
+    entries = db.query(ChatGlossaryEntry).filter_by(user_id=user.id).all()
+    if not entries:
+        return text, False
+    rows = rows if rows is not None else load_library_snapshot(user, db)
+    built_in, titles = _built_in_words(rows), _game_titles(rows)
+    genres = set(library_vocabulary(rows))
+    names = {ug.game_id: ug.game.name for ug in rows if ug.game is not None}
+    changed = False
+    for entry in sorted(entries, key=lambda e: len(e.phrase), reverse=True):
+        if entry.phrase in built_in or entry.phrase in titles:
+            continue
+        if entry.kind == "status" and entry.target in _STATUS_WORDING:
+            wording = _STATUS_WORDING[entry.target]
+        elif entry.kind == "platform" and entry.target in PLATFORM_KEYS:
+            wording = entry.target
+        elif entry.kind == "genre" and entry.target in genres:
+            wording = entry.target + " games"
+        elif entry.kind == "game" and entry.game_id in names:
+            wording = names[entry.game_id]
+        else:
+            continue
+        # a genre phrase already followed by "games" must not become "... games games"
+        suffix = r"(?!\s+(?:games?|titles?)\b)" if entry.kind == "genre" else ""
+        pattern = re.compile(
+            r"(?<![A-Za-z0-9])" + r"[\s'\u2019-]+".join(map(re.escape, entry.phrase.split())) + r"(?![A-Za-z0-9])" + suffix,
+            re.IGNORECASE)
+        if entry.kind == "genre":
+            followed = re.compile(
+                r"(?<![A-Za-z0-9])" + r"[\s'\u2019-]+".join(map(re.escape, entry.phrase.split())) + r"(?=\s+(?:games?|titles?)\b)",
+                re.IGNORECASE)
+            text, n1 = followed.subn(entry.target, text)
+        else:
+            n1 = 0
+        text, n2 = pattern.subn(lambda _m: wording, text)
+        changed = changed or bool(n1 or n2)
+    return text, changed
