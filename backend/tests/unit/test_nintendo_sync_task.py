@@ -183,3 +183,23 @@ class TestUnexpectedFailure:
         db.refresh(account)
         assert "connection reset" in account.sync_last_error
         assert account.sync_started_at is None  # cleared even on failure
+
+
+class TestStatsCache:
+    """A background sync changes playtime, so it must drop the cached Stats
+    totals; otherwise the Stats page lags behind the live library."""
+
+    def test_a_successful_sync_clears_the_cached_stats(self, db, monkeypatch):
+        user = make_user(db)
+        account = _account(db, user)
+        cleared = []
+        monkeypatch.setattr(
+            "services.nintendo.fetch_library",
+            lambda token, user_id: {"device_count": 1, "titles": []},
+        )
+        monkeypatch.setattr("services.nintendo_sync.import_library", lambda db_, user_, titles: {"imported": 0})
+        monkeypatch.setattr("api.stats._invalidate", lambda user_id: cleared.append(user_id))
+
+        run_switch_sync(db, account)
+
+        assert cleared == [user.id]

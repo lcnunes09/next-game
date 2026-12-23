@@ -41,6 +41,18 @@ def resolve_scheduled_steam_id() -> str | None:
         db.close()
 
 
+def bust_stats_cache(user_id: int) -> None:
+    """Drop the cached Stats and Patterns totals for a user.
+
+    A background sync changes playtime and status without anyone touching the
+    library screen, so without this the Stats page keeps serving numbers that
+    can be up to five minutes behind the library the assistant reads live.
+    """
+    from api.stats import _invalidate
+
+    _invalidate(user_id)
+
+
 def run_async(coro):
     """
     Run an async coroutine from a sync Celery task.
@@ -191,6 +203,7 @@ def sync_library_task(self, steam_id: str = None):
             target_steam_id, len(games_raw), ach_fetched, ach_skipped, call_stats,
             time.monotonic() - started,
         )
+        bust_stats_cache(user.id)
         result = {"synced": len(games_raw), "steam_id": target_steam_id}
         enrich_reviews_task.delay()
         enrich_steam_features_task.delay()  # Fetch Steam tags for library games
@@ -277,6 +290,7 @@ def sync_xbox_library_task(self, user_id: int = None):
             result = xbox_sync.import_library(db, account.user, snapshot["titles"])
             account.last_sync_at = datetime.now(timezone.utc)
             account.sync_last_error = None
+            bust_stats_cache(account.user_id)
             kick_details_enrichment()
             return result
         except xbox.XboxAuthExpired as exc:
@@ -343,6 +357,7 @@ def run_psn_sync(db, account) -> dict:
         result = psn_sync.import_library(db, account.user, snapshot["titles"])
         account.last_sync_at = datetime.now(timezone.utc)
         account.sync_last_error = None
+        bust_stats_cache(account.user_id)
         kick_details_enrichment()
         return result
     except psn.PSNAuthenticationError as exc:
@@ -443,6 +458,7 @@ def run_switch_sync(db, account) -> dict:
         result = nintendo_sync.import_library(db, account.user, snapshot["titles"])
         account.last_sync_at = datetime.now(timezone.utc)
         account.sync_last_error = None
+        bust_stats_cache(account.user_id)
         kick_details_enrichment()
         return result
     except nintendo.NintendoAuthenticationError as exc:
