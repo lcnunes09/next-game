@@ -475,7 +475,7 @@ class TestAiTurnedOff:
         with patch("api.llm_router.chat") as mock_chat:
             response = await client.post("/api/llm/chat", json={"message": "hi"})
         assert response.status_code == 503
-        assert response.json()["detail"] == "AI is turned off."
+        assert response.json()["detail"] == {"code": "ai_off", "message": "AI is turned off."}
         mock_chat.assert_not_called()
 
     async def test_mood_says_ai_is_off_and_never_searches(self, client: AsyncClient, ai_off):
@@ -535,4 +535,24 @@ class TestChatFailureStatuses:
         with patch("api.llm_router.chat", side_effect=__import__("llm.ollama_client", fromlist=["AiDisabled"]).AiDisabled("off")):
             response = await client.post("/api/llm/chat", json={"message": "hi"})
         assert response.status_code == 503
-        assert response.json()["detail"] == "AI is turned off."
+        assert response.json()["detail"] == {"code": "ai_off", "message": "AI is turned off."}
+
+    async def test_every_chat_failure_carries_a_short_code(self, client: AsyncClient, db):
+        from llm.ollama_client import ChatModelError
+
+        make_user(db)
+        for error, status, code in [(ChatModelError("unreachable"), 503, "unreachable"), (ChatModelError("timeout"), 504, "timeout")]:
+            with patch("api.llm_router.chat", side_effect=error):
+                response = await client.post("/api/llm/chat", json={"message": "hi"})
+            assert response.status_code == status
+            assert response.json()["detail"]["code"] == code
+            assert response.json()["detail"]["message"]
+
+    async def test_a_busy_model_is_coded_busy(self, client: AsyncClient, db):
+        from services.rate_limiter import RateLimitTimeout
+
+        make_user(db)
+        with patch("api.llm_router.acquire", side_effect=RateLimitTimeout("x")):
+            response = await client.post("/api/llm/chat", json={"message": "hi"})
+        assert response.status_code == 503
+        assert response.json()["detail"]["code"] == "busy"
