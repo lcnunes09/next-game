@@ -339,10 +339,12 @@ usage() {
     "(/mnt/c/...). 'now' copies the ones still missing. Nothing is deleted there."
 
   help_section "Chat learning data"
-  help_cmd "chat-data status|on|off|export [folder]|candidates [folder]|delete" "chat-data candidates" \
+  help_cmd "chat-data status|report|on|off|export [folder]|candidates [folder]|delete" "chat-data report" \
     "The AI chat keeps your questions, its answers and your thumbs on this computer" \
     "only, so its quality can be measured. Nothing is sent anywhere." \
     "status: whether it is on, and how many answers and notes are kept (counts only)." \
+    "report: how the chat is doing, as figures only: answers by kind, how many" \
+    "had a sentence removed or fell back to facts, thumbs, and the slowest answers." \
     "off / on: stop or resume keeping them. off keeps what is already saved." \
     "export: save them for review as a file in a folder outside the repository" \
     "(default ~/next-game-chat-review). The file has no names, ids or paths." \
@@ -642,13 +644,13 @@ require_folder_outside_repo() {
 run_recs_compare_cli() { compose exec -T backend python -m services.recs_compare_cli; }
 run_chat_data_cli() { compose exec -T backend python -m services.chat_data_cli "$@"; }
 
-# next-game chat-data status|on|off|export [folder]|candidates [folder]|delete
+# next-game chat-data status|report|on|off|export [folder]|candidates [folder]|delete
 cmd_chat_data() {
   local sub="${1:-status}"
   shift || true
   case "$sub" in
-    status)
-      run_chat_data_cli status || die "Could not read the chat data. Is the app running? Try: next-game up" ;;
+    status|report)
+      run_chat_data_cli "$sub" || die "Could not read the chat data. Is the app running? Try: next-game up" ;;
     on|off)
       run_chat_data_cli "$sub" || die "Could not change the setting. Is the app running? Try: next-game up" ;;
     export|candidates)
@@ -685,7 +687,7 @@ cmd_chat_data() {
         rm -f "$f" && removed=$((removed + 1))
       done
       say "Removed $removed exported or candidates file(s) from $(display_path "$export_dir"). Files you saved in another folder (chat-review-*.jsonl, chat-review-candidates-*.jsonl) are not touched; delete them yourself." ;;
-    *) die "Usage: next-game chat-data status|on|off|export [folder]|candidates [folder]|delete" ;;
+    *) die "Usage: next-game chat-data status|report|on|off|export [folder]|candidates [folder]|delete" ;;
   esac
 }
 

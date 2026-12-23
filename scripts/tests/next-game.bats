@@ -2312,6 +2312,16 @@ FAKE
   ! grep -q "chat_data_cli.*delete" "$NG_TEST_CALLS"
 }
 
+@test "chat-data report runs the report command in the backend" {
+  run "$SCRIPTS/next-game" chat-data report
+  [ "$status" -eq 0 ]
+  grep -q "services.chat_data_cli report" "$NG_TEST_CALLS"
+}
+
+@test "chat-data help lists report with the status example" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"chat-data status|report|on|off"* ]]
+
 
 @test "recs-compare saves a report outside the repo and prints where it went" {
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
