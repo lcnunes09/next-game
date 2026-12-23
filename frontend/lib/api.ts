@@ -324,10 +324,11 @@ export interface ChatTurn {
  *  against, since the backend keeps no conversation state of its own. */
 export function sendChat(
   message: string,
-  opts: { history?: ChatTurn[]; context_game_ids?: number[] } = {}
+  opts: { history?: ChatTurn[]; context_game_ids?: number[]; signal?: AbortSignal } = {}
 ): Promise<{ response: string }> {
   return apiFetch(`/api/llm/chat`, {
     method: "POST",
+    signal: opts.signal,
     body: JSON.stringify({ message, history: opts.history, context_game_ids: opts.context_game_ids }),
   })
 }

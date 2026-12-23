@@ -60,3 +60,19 @@ async def test_a_thirty_turn_thread_keeps_the_prompt_small_and_the_facts_current
     assert len(sent) <= 1 + 6 + 1  # system rules, at most 6 history turns, the question
     assert "turn 0 " not in " ".join(m["content"] for m in sent)
     assert "Games owned: 12" in sent[-1]["content"]
+
+
+async def test_a_pronoun_resolves_to_a_game_named_eight_turns_earlier(client, db):
+    from tests.chat.support import game_name
+
+    seed_library(db, make_user(db), n=12)
+    named = game_name(3)
+    history = [{"role": "user", "content": f"Tell me about {named}"}, {"role": "assistant", "content": "It is in your library."}]
+    history += [
+        {"role": "user" if i % 2 == 0 else "assistant", "content": f"filler {i}"} for i in range(6)
+    ]
+    fake = FakeOllama("ok")
+
+    await ask(client, "Have I finished it?", fake, history=history)
+
+    assert f"{named} — owned: yes" in fake.last_user_content

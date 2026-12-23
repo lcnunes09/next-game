@@ -10,6 +10,12 @@
 /** The longest message the backend accepts (ChatMessage.message). */
 export const MAX_CHAT_MESSAGE_CHARS = 500
 
+/** How long the page waits for an answer: a little over the backend's own 90
+ *  second model limit, so the backend's clearer error normally arrives first. */
+export const CHAT_TIMEOUT_MS = 100_000
+
+export const STOPPED_CHAT_MESSAGE = "You stopped this answer. Ask again whenever you like."
+
 export const GENERIC_CHAT_ERROR =
   "I couldn't get an answer just now. Please try again in a moment."
 

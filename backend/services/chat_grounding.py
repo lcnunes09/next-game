@@ -195,7 +195,7 @@ _ANAPHORA_RE = re.compile(
     re.IGNORECASE,
 )
 #: How many previous turns are searched for the referent, most recent first.
-REFERENT_HISTORY_TURNS = 4
+REFERENT_HISTORY_TURNS = 10
 
 
 @dataclass
@@ -729,6 +729,19 @@ def _is_personal(message: str, fired: list[str], history: Optional[list],
     return False
 
 
+def _catalog_referent(history: list, rows: list[UserGame], wishlist: dict[int, str], db: Session) -> list[Game]:
+    """The catalog game (not in the library or wishlist) the most recent turn
+    naming one is about, for a pronoun with no library game to point at."""
+    exclude_ids = frozenset(ug.game_id for ug in rows if ug.game is not None) | frozenset(wishlist.keys())
+    for turn in reversed(history[-REFERENT_HISTORY_TURNS:]):
+        if turn.get("role") != "user":
+            continue
+        found = resolve_catalog_game(turn.get("content") or "", db, exclude_ids=exclude_ids)
+        if found:
+            return found
+    return []
+
+
 def build_grounding(
     user: User,
     db: Session,
@@ -771,6 +784,16 @@ def build_grounding(
         # and a status list would only offer the model other games to pick.
         if genre is None:
             status = None
+    elif genre is None and status is None and history and _ANAPHORA_RE.search(message or "") and (
+        referent_catalog := _catalog_referent(history, rows, wishlist, db)
+    ):
+        blocks.append(
+            "Catalog game referred to earlier in this conversation (what \"it\"/\"that\" means here, "
+            "not in your library or wishlist):\n"
+            + "\n".join(f"- {catalog_game_fact_lines(g, on_wishlist=False)}" for g in referent_catalog)
+        )
+        names.extend(_safe(g.name) for g in referent_catalog)
+        fired.append("catalog_referent")
     elif genre is None and status is None:
         # A genre/status question ("any RPGs in my backlog?") is answered by
         # the filtered block below, never reported as a title that wasn't found.

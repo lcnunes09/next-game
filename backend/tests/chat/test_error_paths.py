@@ -76,3 +76,27 @@ class TestSlowModel:
         response = await ask(client, "How many games do I own?", fake)
         assert response.status_code == 200
         assert response.json()["response"] == "Your library has 12 games."
+
+
+class TestCutOffAnswers:
+    async def test_an_answer_cut_off_by_the_length_limit_ends_on_a_whole_sentence_and_says_so(self, client, db):
+        seed_library(db, make_user(db))
+        fake = FakeOllama("Hollow Knight is a metroidvania. It is known for its hand-drawn art and a haunting sc",
+                          done_reason="length")
+        response = await ask(client, "Tell me about Hollow Knight.", fake)
+        answer = response.json()["response"]
+        assert answer.startswith("Hollow Knight is a metroidvania.")
+        assert "haunting sc" not in answer
+        assert "cut short" in answer
+
+    async def test_a_complete_answer_is_left_alone(self, client, db):
+        seed_library(db, make_user(db))
+        response = await ask(client, "Tell me about Hollow Knight.", FakeOllama("A metroidvania.", done_reason="stop"))
+        assert response.json()["response"] == "A metroidvania."
+
+    async def test_a_cut_off_answer_with_no_whole_sentence_is_kept_and_flagged(self, client, db):
+        seed_library(db, make_user(db))
+        response = await ask(client, "Tell me about Hollow Knight.", FakeOllama("A long answer that never", done_reason="length"))
+        answer = response.json()["response"]
+        assert answer.startswith("A long answer that never")
+        assert "cut short" in answer

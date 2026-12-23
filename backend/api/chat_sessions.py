@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 from typing import Optional
 
@@ -17,10 +17,15 @@ from models import User, ChatSession
 router = APIRouter()
 
 
+#: A thread is stored whole as JSON on every save, so it is bounded.
+MAX_SESSION_MESSAGES = 500
+MAX_TITLE_CHARS = 200
+
+
 class ChatSessionWrite(BaseModel):
     id: str
-    title: str = "New chat"
-    messages: list = []
+    title: str = Field(default="New chat", max_length=MAX_TITLE_CHARS)
+    messages: list = Field(default=[], max_length=MAX_SESSION_MESSAGES)
 
 
 class ChatSessionRead(BaseModel):

@@ -29,6 +29,7 @@ Element.prototype.scrollIntoView = vi.fn()
 
 import { resetAiEnabledCache } from "@/lib/hooks/useAiEnabled"
 const ChatPage = (await import("@/app/(app)/chat/page")).default
+const { CHAT_TIMEOUT_MS } = await import("@/lib/chatErrors")
 
 async function renderReady() {
   render(<ChatPage />)
@@ -69,7 +70,7 @@ describe("ChatPage history", () => {
     await screen.findByText("Assassin's Creed Shadows, 225.7h.")
     await ask("Have I finished it?", 2)
 
-    expect(mockSendChat.mock.calls[0]).toEqual(["What's my most played game?", { history: [] }])
+    expect(mockSendChat.mock.calls[0]).toEqual(["What's my most played game?", { history: [], signal: expect.any(AbortSignal) }])
     expect(mockSendChat.mock.calls[1]).toEqual([
       "Have I finished it?",
       {
@@ -77,6 +78,7 @@ describe("ChatPage history", () => {
           { role: "user", content: "What's my most played game?" },
           { role: "assistant", content: "Assassin's Creed Shadows, 225.7h." },
         ],
+        signal: expect.any(AbortSignal),
       },
     ])
   })
@@ -89,9 +91,7 @@ describe("ChatPage history", () => {
     await screen.findByText(/couldn't get an answer/)
     await ask("How many games do I own?", 2)
 
-    expect(mockSendChat.mock.calls[1][1]).toEqual({
-      history: [{ role: "user", content: "How many games do I own?" }],
-    })
+    expect(mockSendChat.mock.calls[1][1].history).toEqual([{ role: "user", content: "How many games do I own?" }])
   })
 })
 
@@ -150,6 +150,62 @@ describe("ChatPage failures", () => {
     await userEvent.click(input)
     await userEvent.paste("x".repeat(450))
     expect(screen.getByText("450 / 500")).toBeInTheDocument()
+  })
+})
+
+describe("ChatPage waiting", () => {
+  beforeEach(() => {
+    mockSendChat.mockReset()
+    mockGetLlmStatus.mockReset().mockResolvedValue({ state: "unloaded", model: "m", expires_at: null })
+    resetAiEnabledCache()
+    localStorage.clear()
+  })
+
+  afterEach(async () => {
+    vi.useRealTimers()
+    await new Promise((resolve) => setTimeout(resolve, 900))
+  })
+
+  /** A request that only ends when the page aborts it. */
+  function hangingRequest() {
+    mockSendChat.mockImplementationOnce((_text: string, opts: { signal?: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        opts.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+      }),
+    )
+  }
+
+  it("lets the player stop a slow answer, and keeps the stop out of history", async () => {
+    hangingRequest()
+    mockSendChat.mockResolvedValueOnce({ response: "ok" })
+    await renderReady()
+
+    await ask("slow question", 1)
+    await userEvent.click(await screen.findByRole("button", { name: "Stop answer" }))
+    await screen.findByText(/You stopped this answer/)
+    await ask("next", 2)
+
+    expect(mockSendChat.mock.calls[1][1].history).toEqual([{ role: "user", content: "slow question" }])
+  })
+
+  it("gives up after the time limit instead of spinning forever", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    hangingRequest()
+    await renderReady()
+
+    await ask("slow question", 1)
+    await vi.advanceTimersByTimeAsync(CHAT_TIMEOUT_MS + 1000)
+
+    await screen.findByText(/took too long to answer/)
+    expect(screen.queryByRole("button", { name: "Stop answer" })).toBeNull()
+  })
+
+  it("sends up to ten earlier turns so a pronoun can reach further back", async () => {
+    for (let i = 0; i < 7; i++) mockSendChat.mockResolvedValueOnce({ response: `answer ${i}` })
+    await renderReady()
+    for (let i = 0; i < 7; i++) await ask(`question ${i}`, i + 1)
+
+    expect(mockSendChat.mock.calls[6][1].history).toHaveLength(10)
   })
 })
 

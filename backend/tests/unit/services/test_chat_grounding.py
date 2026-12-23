@@ -847,3 +847,15 @@ class TestHoursByGame:
         assert g.hours_by_name["hades ii"] == {100.0}
         assert g.hours_by_name["windbound"] == {1.0}
         assert 101.0 in g.sheet_hours and 100.0 not in g.sheet_hours
+
+
+class TestCatalogReferent:
+    def test_a_pronoun_can_point_at_a_catalog_game_named_earlier(self, db):
+        user = make_user(db)
+        make_user_game(db, user, make_game(db, steam_appid=1, name="Hades II"), playtime_minutes=60, status="played")
+        make_game(db, steam_appid=2, name="Hollow Knight", genres=["Adventure"])
+        history = [{"role": "user", "content": "What do you know about Hollow Knight?"},
+                   {"role": "assistant", "content": "It is a metroidvania."}]
+        grounding = build_grounding(user, db, "Is it long?", history=history)
+        assert "catalog_referent" in grounding.selectors_fired
+        assert "Hollow Knight — owned: no" in grounding.facts_text

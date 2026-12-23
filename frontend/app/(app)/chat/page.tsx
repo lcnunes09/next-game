@@ -1,13 +1,13 @@
 "use client"
 
 import { useState, useRef, useEffect, useCallback } from "react"
-import { Send, Bot, Plus, Trash2, MessageSquare, CloudOff, PanelLeft, X } from "lucide-react"
+import { Send, Bot, Plus, Trash2, MessageSquare, CloudOff, PanelLeft, X, Square } from "lucide-react"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { navIcon } from "@/lib/nav"
-import { chatErrorMessage, MAX_CHAT_MESSAGE_CHARS } from "@/lib/chatErrors"
+import { chatErrorMessage, CHAT_TIMEOUT_MS, MAX_CHAT_MESSAGE_CHARS, STOPPED_CHAT_MESSAGE } from "@/lib/chatErrors"
 import { sendChat, loadChatSessions, saveChatSession, deleteChatSession, type ChatTurn } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
 import { warmAssistantSoon } from "@/lib/assistantWarmup"
@@ -25,7 +25,9 @@ interface Message {
 
 //: How many prior turns go back with each message. The backend trims
 //: further; this only bounds the request.
-const HISTORY_TURNS = 6
+const HISTORY_TURNS = 10
+/** The backend refuses a thread longer than this; the oldest turns drop first. */
+const MAX_STORED_MESSAGES = 500
 
 interface ChatSession {
   id: string
@@ -71,6 +73,7 @@ function ChatPageBody() {
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([])
   const [activeId, setActiveId] = useState<string>("")
   const [input, setInput] = useState("")
+  const abortRef = useRef<AbortController | null>(null)
   const [loading, setLoading] = useState(false)
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
@@ -150,7 +153,7 @@ function ChatPageBody() {
     if (!steamId || offline) return
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
     saveTimerRef.current = setTimeout(() => {
-      saveChatSession(session).catch(() => setOffline(true))
+      saveChatSession({ ...session, messages: session.messages.slice(-MAX_STORED_MESSAGES) }).catch(() => setOffline(true))
     }, 800)
   }, [steamId, offline])
 
@@ -226,6 +229,10 @@ function ChatPageBody() {
     const title = isFirst ? text.slice(0, 50) + (text.length > 50 ? "…" : "") : undefined
     updateSession(activeId, newMessages, title)
     setLoading(true)
+    const controller = new AbortController()
+    abortRef.current = controller
+    let timedOut = false
+    const timer = setTimeout(() => { timedOut = true; controller.abort() }, CHAT_TIMEOUT_MS)
 
     const history: ChatTurn[] = activeMessages
       .filter((m) => !m.error && m.content.trim() !== "")
@@ -233,7 +240,7 @@ function ChatPageBody() {
       .map(({ role, content }) => ({ role, content }))
 
     try {
-      const { response } = await sendChat(text, { history })
+      const { response } = await sendChat(text, { history, signal: controller.signal })
       // An empty answer is stored as a failed turn, never as a real one:
       // sent back later as history it would be refused by the backend.
       const answer = (response ?? "").trim()
@@ -244,11 +251,14 @@ function ChatPageBody() {
           : { role: "assistant", content: EMPTY_REPLY_MESSAGE, error: true }],
       )
     } catch (err) {
-      updateSession(activeId, [
-        ...newMessages,
-        { role: "assistant", content: chatErrorMessage(err), error: true },
-      ])
+      const aborted = (err as { name?: string } | null)?.name === "AbortError"
+      const content = timedOut
+        ? chatErrorMessage({ status: 504 })
+        : aborted ? STOPPED_CHAT_MESSAGE : chatErrorMessage(err)
+      updateSession(activeId, [...newMessages, { role: "assistant", content, error: true }])
     } finally {
+      clearTimeout(timer)
+      abortRef.current = null
       setLoading(false)
     }
   }
@@ -446,9 +456,15 @@ function ChatPageBody() {
                 </span>
               )}
             </div>
-            <Button onClick={() => send(input)} disabled={loading || !input.trim()} size="icon" aria-label="Send message">
-              <Send className="h-4 w-4" />
-            </Button>
+            {loading ? (
+              <Button onClick={() => abortRef.current?.abort()} size="icon" variant="outline" aria-label="Stop answer">
+                <Square className="h-4 w-4" />
+              </Button>
+            ) : (
+              <Button onClick={() => send(input)} disabled={!input.trim()} size="icon" aria-label="Send message">
+                <Send className="h-4 w-4" />
+              </Button>
+            )}
           </div>
         </section>
       </div>

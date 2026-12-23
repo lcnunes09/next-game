@@ -1088,6 +1088,10 @@ CHAT_HISTORY_MAX_CHARS = 2400
 #: The fact sheet must never be what Ollama's default 2048-token window
 #: silently truncates from the FRONT of the prompt.
 CHAT_NUM_CTX = 4096
+#: The most the model may write in one answer. Ollama reports done_reason
+#: "length" when it stops here, in the middle of a sentence.
+CHAT_NUM_PREDICT = 400
+CHAT_CUT_OFF_NOTE = "\n\n(This answer was cut short. Ask me to continue, or ask a narrower question.)"
 
 _NUMBER_WORDS = {
     "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
@@ -1293,6 +1297,19 @@ class ChatModelError(RuntimeError):
 CHAT_EMPTY_REPLY_MESSAGE = "I didn't get an answer from the assistant that time. Please try asking again."
 
 
+def _was_cut_off(response) -> bool:
+    try:
+        return response["done_reason"] == "length"
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
+def _end_on_whole_sentence(text: str) -> str:
+    """The text up to its last full sentence; the whole text when it has none."""
+    ends = [m.end() for m in re.finditer(r"[.!?](?=\s|$)", text)]
+    return text[: ends[-1]].rstrip() if ends else text
+
+
 def _is_timeout(exc: BaseException) -> bool:
     import httpx
     return isinstance(exc, (TimeoutError, httpx.TimeoutException))
@@ -1317,9 +1334,10 @@ def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
         response = client.chat(
             model=_resolve_model(),
             messages=messages,
-            options={"temperature": 0.2, "num_predict": 400, "num_ctx": CHAT_NUM_CTX},
+            options={"temperature": 0.2, "num_predict": CHAT_NUM_PREDICT, "num_ctx": CHAT_NUM_CTX},
         )
         text = (response["message"]["content"] or "").strip()
+        cut_off = _was_cut_off(response)
     except AiDisabled:
         raise
     except Exception as exc:
@@ -1331,6 +1349,9 @@ def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
     if not text:
         logger.warning("[llm] chat_empty_reply")
         return CHAT_EMPTY_REPLY_MESSAGE
+    if cut_off:
+        logger.warning("[llm] chat_truncated num_predict=%d", CHAT_NUM_PREDICT)
+        text = _end_on_whole_sentence(text) + CHAT_CUT_OFF_NOTE
 
     if grounding is not None and grounding.is_personal:
         text, name_stats = _check_chat_names(text, grounding)
