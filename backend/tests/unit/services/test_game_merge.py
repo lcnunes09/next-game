@@ -571,3 +571,25 @@ def test_a_locked_status_survives_the_recompute(db):
     db.commit()
 
     assert db.query(UserGame).one().status == "abandoned"
+
+
+def test_a_match_that_merges_games_clears_the_owners_caches(db):
+    """A merge changes which game each owner's library entry points at, and
+    can fold two entries into one, so the owner's cached Stats (and the other
+    library-derived caches) are stale the moment it commits."""
+    from unittest.mock import patch
+
+    from api.igdb import _apply_igdb_match
+
+    user = make_user(db)
+    catalog = _catalog_game(db)
+    owned, _ = _owned_xbox_game(db, user)
+    db.commit()
+
+    with patch("services.library_cache.library_changed") as changed:
+        _apply_igdb_match(
+            owned, db, {"id": catalog.igdb_id, "name": catalog.name},
+            confidence=1.0, method="manual",
+        )
+
+    changed.assert_called_once_with(user.id)

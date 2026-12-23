@@ -42,15 +42,16 @@ def resolve_scheduled_steam_id() -> str | None:
 
 
 def bust_stats_cache(user_id: int) -> None:
-    """Drop the cached Stats and Patterns totals for a user.
+    """Drop every cache built from the user's library after a background sync.
 
-    A background sync changes playtime and status without anyone touching the
-    library screen, so without this the Stats page keeps serving numbers that
-    can be up to five minutes behind the library the assistant reads live.
+    A sync changes playtime, status and ownership without anyone touching the
+    library screen, so Stats, Discover and Continue Playing would otherwise
+    keep serving results built from the library as it was before the sync.
+    Kept under its old name for the existing call sites.
     """
-    from api.stats import _invalidate
+    from services.library_cache import library_changed
 
-    _invalidate(user_id)
+    library_changed(user_id)
 
 
 def run_async(coro):

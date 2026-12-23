@@ -14,8 +14,8 @@ from typing import Optional
 from database import get_db
 import logging
 
-from models import Game
-from services import game_merge, igdb_match
+from models import Game, UserGame
+from services import game_merge, igdb_match, library_cache
 from services.rate_limiter import acquire_async, Lane, RateLimitTimeout
 
 logger = logging.getLogger(__name__)
@@ -350,12 +350,14 @@ def _apply_igdb_match(game: Game, db: Session, igdb_data: dict, confidence: floa
     # duplicate: "Ori and the Blind Forest" and its Definitive Edition are two
     # Steam purchases whose names are identical once edition noise is stripped.
     blocked = game_merge.conflicts(db, loser=loser, winner=winner) if winner is not None else None
+    merged = False
 
     if winner is not None and blocked is None:
         logger.info(
             "IGDB: %r already exists as game %s — merging", original.name, winner.id
         )
         game = game_merge.merge(db, loser=loser, winner=winner)
+        merged = True
 
     parsed = parse_igdb_data(igdb_data)
     if blocked is not None:
@@ -383,7 +385,17 @@ def _apply_igdb_match(game: Game, db: Session, igdb_data: dict, confidence: floa
             if value or getattr(game, key, None) in (None, [], ""):
                 setattr(game, key, value)
     game.igdb_enriched_at = datetime.now(timezone.utc)
+    owner_ids = (
+        [uid for (uid,) in db.query(UserGame.user_id).filter(UserGame.game_id == game.id)]
+        if merged
+        else []
+    )
     db.commit()
+    if owner_ids:
+        # A merge re-points or folds the owners' library entries, so their
+        # cached Stats and recommendation lanes describe the pre-merge library.
+        # Cleared after the commit so a rebuild can't read the old rows.
+        library_cache.library_changed_for_users(owner_ids)
     logger.info("IGDB: matched %r via %s (%.2f)", game.name, method, confidence)
     return game
 
