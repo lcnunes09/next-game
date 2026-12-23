@@ -12,6 +12,7 @@ from tests.conftest import (
     make_game,
     make_recommendation_delivered,
     make_user,
+    make_user_game,
 )
 
 
@@ -182,3 +183,55 @@ async def test_log_interacted_unknown_delivered_id_after_user_bootstrap(client: 
     )
     assert response.status_code == 404
     assert response.json()["detail"] == "Delivered event not found"
+
+
+@pytest.mark.asyncio
+async def test_measure_outcomes_endpoint_and_stats(client: AsyncClient, db: Session):
+    from datetime import datetime, timedelta, timezone
+
+    user = make_user(db)
+    game = make_game(db, steam_appid=777, name="Old Rec")
+    delivered = make_recommendation_delivered(db, user, game)
+    delivered.delivered_at = datetime.now(timezone.utc) - timedelta(days=10)
+    db.commit()
+
+    measured = await client.post("/api/recommendations/outcomes/measure")
+    assert measured.status_code == 200
+    assert measured.json()["measured"] == 1
+
+    stats = await client.get("/api/recommendations/outcomes/stats")
+    assert stats.status_code == 200
+    body = stats.json()
+    assert body["played_7d_decided"] == 1
+    assert body["played_7d_count"] == 0
+    assert body["played_7d_rate"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_calibration_endpoint_reports_insufficient_data(client: AsyncClient, db: Session):
+    make_user(db)
+    response = await client.post("/api/recommendations/outcomes/calibrate")
+    assert response.status_code == 200
+    assert response.json()["status"] == "insufficient_data"
+
+
+@pytest.mark.asyncio
+async def test_discover_response_stores_the_strength_it_showed(client: AsyncClient, db: Session):
+    from models import RecommendationDelivered
+
+    from unittest.mock import patch
+
+    user = make_user(db)
+    make_user_game(db, user, make_game(db, steam_appid=1, genres=["Action"]), playtime_minutes=60)
+    catalog = make_game(db, steam_appid=None, igdb_id=100, name="Catalog Game", genres=["Action"], igdb_rating=80.0)
+    with patch("recommender.hybrid.generate_discover_recommendations", return_value=[
+        {"game_id": catalog.id, "steam_appid": None, "name": catalog.name, "header_image": None,
+         "score": 0.85, "als_score": 0.0, "content_score": 0.85}
+    ]):
+        response = await client.get("/api/recommendations/discover?limit=10")
+    assert response.status_code == 200
+    items = response.json()
+    assert items, "fixture must produce at least one recommendation"
+    for item in items:
+        row = db.query(RecommendationDelivered).get(item["delivered_id"])
+        assert row.strength_score == item["strength_score"]
