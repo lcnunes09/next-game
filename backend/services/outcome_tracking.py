@@ -14,7 +14,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from models import RecommendationDelivered, RecommendationOutcome, UserGame
+from models import ModelPerformance, RecommendationDelivered, RecommendationOutcome, UserGame
 from recommender.outcomes import evaluate_outcome
 
 logger = logging.getLogger(__name__)
@@ -112,4 +112,73 @@ def outcome_stats(db: Session, user_id: int) -> dict:
         "finished_30d_decided": finished_decided,
         "finished_30d_count": finished_count,
         "finished_30d_rate": finished_rate,
+    }
+
+
+def record_strength_scores(db: Session, scores: dict[int, float]) -> None:
+    """
+    Save the strength each delivered item was shown with, keyed by delivered id.
+    Written once: a row that already has a score keeps it, so a repeat view
+    cannot rewrite what the user originally saw. Failures are logged, never raised,
+    because this is bookkeeping and must not break the recommendation response.
+    """
+    if not scores:
+        return
+    try:
+        rows = (
+            db.query(RecommendationDelivered)
+            .filter(RecommendationDelivered.id.in_(list(scores)), RecommendationDelivered.strength_score.is_(None))
+            .all()
+        )
+        for row in rows:
+            row.strength_score = scores[row.id]
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Could not store strength scores for %d deliveries (calibration will miss them): %s", len(scores), exc)
+        db.rollback()
+
+
+CALIBRATION_METRIC = "strength_calibration_played_7d"
+
+
+def calibrate(db: Session, user_id: int, min_samples: Optional[int] = None) -> dict:
+    """
+    Fit strength -> played-within-7-days calibration from stored outcomes and
+    save it (with its error) as a new ModelPerformance row. Rows without a
+    stored strength, or with an open window, are ignored.
+    """
+    from recommender.calibration import DEFAULT_MIN_SAMPLES, expected_calibration_error, fit_calibration
+
+    min_samples = DEFAULT_MIN_SAMPLES if min_samples is None else min_samples
+    pairs = (
+        db.query(RecommendationDelivered.strength_score, RecommendationOutcome.played_within_7d)
+        .join(RecommendationOutcome, RecommendationOutcome.delivered_id == RecommendationDelivered.id)
+        .filter(
+            RecommendationOutcome.user_id == user_id,
+            RecommendationDelivered.strength_score.isnot(None),
+            RecommendationOutcome.played_within_7d.isnot(None),
+        )
+        .all()
+    )
+    samples = [(float(strength), bool(played)) for strength, played in pairs]
+    curve = fit_calibration(samples, min_samples=min_samples)
+    if curve is None:
+        return {"status": "insufficient_data", "sample_count": len(samples), "min_samples": min_samples}
+
+    # Error of the raw score read as a probability vs. the fitted curve's reading.
+    raw_ece = expected_calibration_error([(s / 100.0, o) for s, o in samples])
+    calibrated_ece = expected_calibration_error([(curve.predict(s), o) for s, o in samples])
+    db.add(ModelPerformance(
+        user_id=user_id,
+        metric_name=CALIBRATION_METRIC,
+        sample_count=len(samples),
+        ece=calibrated_ece,
+        calibration_curve=curve.to_json(),
+    ))
+    db.commit()
+    return {
+        "status": "fitted",
+        "sample_count": len(samples),
+        "raw_ece": raw_ece,
+        "calibrated_ece": calibrated_ece,
     }
