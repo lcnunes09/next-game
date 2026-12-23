@@ -204,3 +204,29 @@ class TestStatsCache:
 
         # A sync can fail after part of the library was already saved.
         assert cleared == [user.id]
+
+    def test_the_cache_is_cleared_even_when_the_final_save_fails(self, db, monkeypatch):
+        """The clear must not depend on the closing commit succeeding."""
+        user = make_user(db)
+        account = _account(db, user)
+        cleared = []
+        monkeypatch.setattr("services.psn.fetch_library", lambda token: {"titles": []})
+        monkeypatch.setattr("services.psn_sync.import_library", lambda db_, user_, titles: {"imported": 0})
+        monkeypatch.setattr("api.stats._invalidate", lambda user_id: cleared.append(user_id))
+
+        class FailingCommit:
+            """Wraps the real session; the commit after the sync raises."""
+            def __init__(self, real):
+                self._real, self._calls = real, 0
+            def commit(self):
+                self._calls += 1
+                if self._calls > 1:  # the first commit marks the sync as started
+                    raise RuntimeError("database went away")
+                self._real.commit()
+            def __getattr__(self, name):
+                return getattr(self._real, name)
+
+        with pytest.raises(RuntimeError):
+            run_psn_sync(FailingCommit(db), account)
+
+        assert cleared == [user.id]

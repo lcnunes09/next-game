@@ -108,13 +108,16 @@ def sync_library_task(self, steam_id: str = None):
 
     db = SessionLocal()
     own_sync = False
-    user = None
+    user_id = None
     try:
         profile = run_async(fetch_player_summary(target_steam_id))
         if not profile:
             return {"error": "Steam profile not found or private"}
 
         user = upsert_user(db, target_steam_id, profile)
+        # Plain int, read now: after a failed commit, user.id would reload from
+        # the database inside the finally block below and could raise there.
+        user_id = user.id
         now = datetime.now(timezone.utc)
         # Claim the sync on the account row, so a lock held here cannot block
         # another platform's sync for the same user.
@@ -214,8 +217,8 @@ def sync_library_task(self, steam_id: str = None):
     finally:
         # Steam commits every 10 games, so even a failed or retried run can
         # leave new playtime behind; clear the cache whatever the outcome.
-        if user is not None:
-            bust_stats_cache(user.id)
+        if user_id is not None:
+            bust_stats_cache(user_id)
         if own_sync:
             try:
                 sync_state.clear_steam_started(target_steam_id)
@@ -305,9 +308,9 @@ def sync_xbox_library_task(self, user_id: int = None):
             logger.exception("Xbox sync failed for user %s", account.user_id)
             return {"error": "sync_failed"}
         finally:
+            bust_stats_cache(account.user_id)
             account.sync_started_at = None
             db.commit()
-            bust_stats_cache(account.user_id)
     except Exception as exc:  # noqa: BLE001
         # Anything that escapes the inner handler — a bug in this task, not in
         # Xbox. Record it anyway: a sync that vanishes without a trace is worse
@@ -372,9 +375,9 @@ def run_psn_sync(db, account) -> dict:
         logger.exception("PSN sync failed for user %s", account.user_id)
         return {"error": "sync_failed"}
     finally:
+        bust_stats_cache(account.user_id)
         account.sync_started_at = None
         db.commit()
-        bust_stats_cache(account.user_id)
 
 
 @celery_app.task(name="tasks.sync_tasks.sync_psn_library_task", bind=True, max_retries=2)
@@ -473,9 +476,9 @@ def run_switch_sync(db, account) -> dict:
         logger.exception("Switch sync failed for user %s", account.user_id)
         return {"error": "sync_failed"}
     finally:
+        bust_stats_cache(account.user_id)
         account.sync_started_at = None
         db.commit()
-        bust_stats_cache(account.user_id)
 
 
 @celery_app.task(name="tasks.sync_tasks.sync_switch_library_task", bind=True, max_retries=2)
