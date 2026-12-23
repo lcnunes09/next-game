@@ -17,6 +17,7 @@ from services.chat_grounding import (
     library_vocabulary,
     detect_aggregate_intent,
     detect_time_window,
+    detect_top_n,
     detect_platforms,
     detect_unrecognised_filter,
     detect_status,
@@ -1278,3 +1279,68 @@ class TestTimeWindows:
         make_user_game(db, user, game, status="played", playtime_minutes=60, last_played=datetime(2025, 1, 1))
         answer = build_grounding(user, db, "What did I play last week?", now=self.NOW).aggregate_answer
         assert "no games" in answer.lower()
+
+
+class TestListQuestions:
+    """QA findings: "top 5 most played", "which genres do I play most" and
+    "which of those are RPGs?" got refusals or answers about the whole library."""
+
+    def _library(self, db):
+        user = make_user(db)
+        specs = [
+            ("Alpha RPG", 6000, ["Role-playing (RPG)"]),
+            ("Beta Shooter", 5000, ["Shooter"]),
+            ("Gamma RPG", 4000, ["Role-playing (RPG)", "Adventure"]),
+            ("Delta Puzzle", 3000, ["Puzzle"]),
+            ("Epsilon Adventure", 2000, ["Adventure"]),
+            ("Zeta Puzzle", 1000, ["Puzzle"]),
+        ]
+        for i, (name, minutes, genres) in enumerate(specs):
+            game = make_game(db, steam_appid=1100 + i, name=name, genres=genres)
+            make_user_game(db, user, game, status="playing", playtime_minutes=minutes)
+        return user
+
+    @pytest.mark.parametrize("message,n", [
+        ("What are my top 5 most played games?", 5),
+        ("Which are my top five most played games?", 5),
+        ("Top 3 most played", 3),
+        ("List my 4 most played games", 4),
+    ])
+    def test_top_n_is_recognised(self, message, n):
+        assert detect_top_n(message) == n
+
+    def test_other_questions_are_not_top_n(self):
+        assert detect_top_n("What is my most played game?") is None
+        assert detect_top_n("Top 3 most played RPGs and why") is None
+
+    def test_top_n_is_listed_by_hours_exactly(self, db):
+        user = self._library(db)
+        answer = build_grounding(user, db, "What are my top 3 most played games?").aggregate_answer
+        assert answer.index("Alpha RPG") < answer.index("Beta Shooter") < answer.index("Gamma RPG")
+        assert "Delta Puzzle" not in answer and "100.0h" in answer
+
+    def test_genres_played_most_sum_the_hours(self, db):
+        user = self._library(db)
+        answer = build_grounding(user, db, "Which genres do I play most?").aggregate_answer
+        # RPG 6000+4000 min = 166.7h, Adventure 4000+2000 = 100.0h, Shooter 83.3h, Puzzle 66.7h
+        assert answer.index("Role-playing (RPG)") < answer.index("Adventure") < answer.index("Shooter")
+        assert "166.7h" in answer and "100.0h" in answer
+
+    def test_which_of_those_is_a_subset_of_the_previous_list(self, db):
+        user = self._library(db)
+        history = [
+            {"role": "user", "content": "What are my top 3 most played games?"},
+            {"role": "assistant", "content": "Your top 3: Alpha RPG (100.0h), Beta Shooter (83.3h), Gamma RPG (66.7h)."},
+        ]
+        answer = build_grounding(user, db, "Which of those are RPGs?", history=history).aggregate_answer
+        assert "Alpha RPG" in answer and "Gamma RPG" in answer
+        assert "Beta Shooter" not in answer and "Delta Puzzle" not in answer
+
+    def test_which_of_those_with_none_matching_says_none(self, db):
+        user = self._library(db)
+        history = [
+            {"role": "user", "content": "x"},
+            {"role": "assistant", "content": "Beta Shooter (83.3h), Delta Puzzle (50.0h)."},
+        ]
+        answer = build_grounding(user, db, "Which of those are RPGs?", history=history).aggregate_answer
+        assert answer.startswith("None of those")

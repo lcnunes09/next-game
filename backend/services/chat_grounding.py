@@ -793,6 +793,90 @@ def direct_time_window_answer(window: str, rows: list[UserGame], now: datetime) 
             "I only have the date each game was last played, not hours per week.")
 
 
+# ── Direct answers for lists ────────────────────────────────────────────────
+
+_NUMBER_WORDS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten".split())}
+_TOP_N_RE = re.compile(
+    r"\b(?:top|list|show|give)?\s*(?:my\s+)?(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+"
+    r"(?:most played|most-played|longest played)(?:\s+games?)?\b")
+_TOP_N_FILLER = frozenset("""
+    what which are is my the a an of list show give me top games game please tell i have
+""".split())
+_GENRES_Q_RE = re.compile(
+    r"\b(?:which|what) genres? do i (?:play|spend (?:the )?(?:most )?(?:time|hours) (?:on|in))(?: the)? most\b"
+    r"|\bmy (?:most played|top|favou?rite) genres?\b")
+_THOSE_RE = re.compile(r"\b(?:those|these|them)\b")
+TOP_N_CAP = 10
+
+
+def detect_top_n(message: str) -> Optional[int]:
+    """N in "my top 5 most played games", else None. Anything more in the
+    question (a genre, a reason, a second request) is left to the model."""
+    text = _norm_term(re.sub(r"[?!.,]", " ", message or ""))
+    match = _TOP_N_RE.search(text)
+    if not match:
+        return None
+    leftover = (text[:match.start()] + " " + text[match.end():]).split()
+    if any(w not in _TOP_N_FILLER for w in leftover):
+        return None
+    word = match.group(1)
+    n = int(word) if word.isdigit() else _NUMBER_WORDS[word]
+    return n if 1 <= n <= TOP_N_CAP else None
+
+
+def direct_top_n_answer(n: int, rows: list[UserGame]) -> str:
+    rows = [ug for ug in rows if ug.game is not None and (ug.playtime_minutes or 0) > 0]
+    top = sorted(rows, key=lambda ug: ug.playtime_minutes or 0, reverse=True)[:n]
+    if not top:
+        return "You have no recorded playtime yet."
+    items = ", ".join(f"{_safe(ug.game.name)} ({_fmt_hours(ug.playtime_minutes)})" for ug in top)
+    return f"Your top {len(top)} most played games: {items}."
+
+
+def detect_genres_question(message: str) -> bool:
+    return bool(_GENRES_Q_RE.search(_norm_term(re.sub(r"[?!.,]", " ", message or ""))))
+
+
+def direct_genres_answer(rows: list[UserGame]) -> str:
+    """Hours per genre. A game with several genres counts toward each, so the
+    figures can add up to more than the total, and the answer says so."""
+    minutes: dict[str, int] = {}
+    for ug in rows:
+        if ug.game is None:
+            continue
+        for genre in ug.game.genres or []:
+            minutes[genre] = minutes.get(genre, 0) + (ug.playtime_minutes or 0)
+    ranked = sorted((g for g in minutes.items() if g[1] > 0), key=lambda g: g[1], reverse=True)[:5]
+    if not ranked:
+        return "You have no recorded playtime with a genre yet."
+    items = ", ".join(f"{_safe(g)} ({_fmt_hours(m)})" for g, m in ranked)
+    return f"Your most played genres by hours: {items}. A game with several genres counts toward each."
+
+
+def _names_in_last_answer(history: Optional[list], rows: list[UserGame]) -> list[UserGame]:
+    for turn in reversed(history or []):
+        if isinstance(turn, dict) and turn.get("role") == "assistant":
+            content = turn.get("content") or ""
+            found = [ug for ug in rows if ug.game is not None and re.search(
+                rf"(?<![A-Za-z0-9]){re.escape(_safe(ug.game.name))}(?![A-Za-z0-9])", content)]
+            return found
+    return []
+
+
+def direct_subset_answer(message: str, genre: GenreMatch, history: Optional[list], rows: list[UserGame]) -> Optional[str]:
+    """"Which of those are RPGs?": the games named in the previous answer that
+    carry the genre, never the whole library. None when there was no list."""
+    if not _THOSE_RE.search(_norm_term(message)):
+        return None
+    previous = _names_in_last_answer(history, rows)
+    if len(previous) < 2:
+        return None
+    matched = [ug for ug in previous if _game_matches(ug.game, genre.needles)]
+    if not matched:
+        return f"None of those are {genre.label}."
+    return f"Of those, {genre.label}: " + ", ".join(_safe(ug.game.name) for ug in matched) + "."
+
+
 def requests_recency(message: str) -> bool:
     return bool(_RECENCY_RE.search(message or ""))
 
@@ -1290,6 +1374,18 @@ def build_grounding(
     if window is not None and not resolved and genre is None and platform is None and not (_NOT_PLAIN_AGGREGATE & set(_norm_term(message).split()) - {"it", "that", "this"}):
         aggregate_answer = direct_time_window_answer(window, rows, now or datetime.now())
         fired.append("direct_time_window")
+    if genre is not None and platform is None and (not resolved or "history_referent" in fired):
+        aggregate_answer = direct_subset_answer(message, genre, history, rows)
+        if aggregate_answer is not None:
+            fired.append("direct_subset")
+    if aggregate_answer is None and not resolved and platform is None:
+        top_n = detect_top_n(message) if genre is None else None
+        if top_n is not None:
+            aggregate_answer = direct_top_n_answer(top_n, rows)
+            fired.append("direct_top_n")
+        elif genre is None and detect_genres_question(message):
+            aggregate_answer = direct_genres_answer(rows)
+            fired.append("direct_genres")
     if aggregate_answer is None and resolved and genre is None and platform is None:
         aggregate_answer = direct_title_answer(message, resolved, from_history="history_referent" in fired)
         if aggregate_answer is not None:
