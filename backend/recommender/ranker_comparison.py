@@ -9,6 +9,13 @@ The candidate is scikit-learn's histogram gradient boosting, which ships with
 the scikit-learn the project already depends on, so this adds no dependency.
 It is a stand-in for the spec's XGBoost: same family (boosted trees), so the
 result answers the same question. Pure computation, no database access.
+
+Known limits: the holdout is a seeded random split because training examples
+carry no timestamp, so results on real data can look more optimistic than a
+time-ordered split would; treat a close result as "no clear gain". The baseline
+is built here with the same settings as logistic_ranker.train_logistic_ranker
+rather than by calling it, because that function returns only a model without
+exposing held-out scoring; align them once the retrain labeling is extracted.
 """
 
 from dataclasses import dataclass

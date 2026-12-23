@@ -44,7 +44,9 @@ def test_good_baseline_means_no_upgrade_is_considered():
 
 def test_nonlinear_pattern_that_the_baseline_misses_recommends_the_upgrade():
     # Relevant only when exactly one of the two features is high (XOR):
-    # a linear model cannot separate it, a tree ensemble can.
+    # a linear model cannot separate it, a tree ensemble can. k=30 because
+    # half of a 180-example holdout is relevant, so nDCG@10 would be near 1.0
+    # for any ranker that gets a few top picks right; a deeper cut separates them.
     result = compare_rankers(_examples(600, lambda a, b: (a > 0.5) != (b > 0.5)), k=30)
     assert result.baseline_ndcg < NDCG_GATE
     assert result.candidate_ndcg > result.baseline_ndcg * (1 + MATERIAL_IMPROVEMENT)
