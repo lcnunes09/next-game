@@ -1,8 +1,8 @@
 # Spec: Model lifecycle (offline startup, on-demand LLM)
 
-> **Status**: `in progress` — Phases 1–2 shipped (#303, #304); Phase 4 (AI optional) and the "waking up" UI note shipped; Phase 3 (embedder service) in review
+> **Status**: `done` — all four phases shipped: Phase 1 (#303), Phase 2 (#304), Phase 4 and the "waking up" note (#335, #342), Phase 3 (#343). Tuning questions in section 5 stay open, and a real Docker run of the embedder service is not recorded
 > **Area**: `backend` | `ml` | `infra`
-> **Last updated**: 2026-12-21
+> **Last updated**: 2026-12-23
 
 ---
 
@@ -171,7 +171,7 @@ to use it.
 - Integration: `/health` returns 200 with Ollama unreachable.
 - Frontend unit: warm is called on chat mount; the throttle sends once per window and never throws.
 
-### Phase 4 — AI optional
+### Phase 4 — AI optional ✅ (PR #335)
 
 **Goal**: people whose computers cannot run a 7B model can use everything
 else.
@@ -212,7 +212,7 @@ frontend (`useAiEnabled`, `AiOffNotice`, Chat, Recommendations, ReviewForm),
 - Frontend: `useAiEnabled` is `false` only for `disabled` and counts a failed
   call as on; Chat shows the notice and never warms; the review writing check is hidden.
 
-### Phase 3 — Embedder service
+### Phase 3 — Embedder service ✅ (PR #343)
 
 **Goal**: the embedding model costs no memory while nobody searches, and one
 copy of it, not one per process, while someone does.
@@ -331,3 +331,4 @@ with the standard library.
 | 2026-12-21 | Phase 4 added: the AI is optional (`next-game ai on\|off\|status`), default on | Claude |
 | 2026-12-21 | Phase 3 built: on-demand embedder service (option D) after measuring memory | Claude |
 | 2026-12-21 | "Waking up" UI note built (Chat and Mood Search) | Claude |
+| 2026-12-23 | Status set to done: Phase 3 (#343) and the waking-up note (#342) are merged | Claude |

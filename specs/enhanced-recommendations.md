@@ -242,6 +242,8 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 
 ### Phase 6 — Model Upgrade Evaluation (If Needed)
 
+**Status**: `not started`, and conditional on Phase 5's metrics (no `xgboost_ranker.py`; checked 2026-12-23)
+
 **Goal**: Evaluate XGBoost or LightFM upgrade if logistic baseline underperforms on offline metrics.
 
 **Changes**:
@@ -259,7 +261,7 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 
 ### Phase 7 — Grounded Continue-Playing Nudges
 
-**Status**: `in-progress` (2026-09-01)
+**Status**: `done` (checked against the code on 2026-12-23: completion tiers, `services/nudge_reasons.py`, `reason_chips` and the Round 3 lane weights are on `main`; the individual live-verification notes below were not re-run)
 
 **Goal**: The "Continue Playing" tab's AI-generated nudge had zero grounding — no achievement data, no HLTB data, no game description ever reached its prompt, and its one attempt at personalization (naming the "closest match" library game) had no minimum-similarity gate, producing a confirmed non-sequitur: "You've got over 200 hours in Assassin's Creed Shadows, but Indiana Jones has been sitting idle... maybe it's time to explore that adventure again!" — another game's playtime is never a reason to resume a different one. Separately, the user asked whether real achievement/DLC data could differentiate a genuinely-abandoned game from one that's effectively finished (e.g. sitting at 92% because the last achievements are DLC-gated) — investigation found the raw data exists (every platform sync fetches it) but was discarded after being rolled into aggregate counts, and IGDB's own DLC fields were never queried at all.
 
@@ -303,7 +305,7 @@ Three PRs, in order:
 
 ### Phase 8 — Discover/New-Releases Response Caching
 
-**Status**: `planned` (2026-09-03)
+**Status**: `done` (checked against the code on 2026-12-23: `_discover_redis()` and `invalidate_discover_batches()` exist in `backend/api/recommendations.py` and are called from `backend/api/library.py`; the other call sites listed below were not each re-checked)
 
 **Goal**: Part of a broader app-wide performance pass (backend N+1s, frontend rendering, infra). `get_discover_recommendations`/`get_new_releases_recommendations` are the single most expensive request path in the app — the full hybrid pipeline (candidate query, TF-IDF, a ≤300-candidate scoring loop with per-candidate embedding/quality/learned-ranker inference, MMR rerank, diversity badges) runs synchronously and **uncached on every single GET** (confirmed live: ~10-11s per call against the real dev account). Every sibling recommendation surface already caches: `get_continue_playing` (Redis, 24h TTL, `?refresh=1` bypass, `invalidate_continue_playing_batch` on the library status PATCH — Phase 7 Round 3a, above) and `/api/stats` (`api/stats.py`, same `safe_redis_from_url` pattern). Discover/New-Releases are the two recommendation endpoints that never got this treatment.
 

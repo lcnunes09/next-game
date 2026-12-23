@@ -2,7 +2,7 @@
 
 > **Status**: `done` — Phases 1, 1b and 2 are built and shipped
 > **Area**: `full-stack`
-> **Last updated**: 2026-12-20 (Phase 2b: detail view)
+> **Last updated**: 2026-12-23
 
 ---
 
@@ -36,27 +36,27 @@ it does not redesign it.
 ## 2. Requirements
 
 ### Must-have (PR 1)
-- [ ] **Source list.** The Library page shows a "Library sources" card with one
+- [x] **Source list.** The Library page shows a "Library sources" card with one
       chip per store: Steam, Xbox, PlayStation, Nintendo Switch. Each chip has
       an icon and a word (Synced with game count, Syncing, Needs attention, Not
       connected), never colour alone.
-- [ ] **Details progress.** While details load, the card shows "Loading game
+- [x] **Details progress.** While details load, the card shows "Loading game
       details: N of M" with a progress bar, where N and M count only the
       owner's library (not the whole catalogue). The line disappears when done.
-- [ ] **Friendly words.** The UI says "details". The words "IGDB" and
+- [x] **Friendly words.** The UI says "details". The words "IGDB" and
       "HowLongToBeat" never appear on screen.
-- [ ] **Plain-language errors with one next step**, using the approved copy
+- [x] **Plain-language errors with one next step**, using the approved copy
       (for example "Steam can't see your games" with a Try again button; "Xbox
       needs you to sign in again" with a Reconnect button).
-- [ ] **Private Steam profile.** A Steam sync that finds no games because the
+- [x] **Private Steam profile.** A Steam sync that finds no games because the
       profile is private ends in a clear error (`steam_profile_private`), not a
       silent empty success.
-- [ ] **Live refresh.** The card refreshes every few seconds while any source is
+- [x] **Live refresh.** The card refreshes every few seconds while any source is
       syncing or details are loading, and stops polling when everything is idle.
-- [ ] **Link to other accounts.** The card always shows a short, visible link
+- [x] **Link to other accounts.** The card always shows a short, visible link
       "Manage accounts" to Settings, Platforms tab (`/settings?tab=platforms`).
       A Not connected chip links to the same place.
-- [ ] **Collapsible card.** The whole card has a Collapse / Show sources button
+- [x] **Collapsible card.** (Replaced by the hide toggle in Phase 1b-1; the text below is the original wording.) The whole card has a Collapse / Show sources button
       (`aria-expanded`, `aria-controls`). The collapsed or expanded choice is
       remembered per browser in `localStorage`, same pattern as
       `frontend/lib/statuses.ts`. With no remembered choice the card is
@@ -67,13 +67,13 @@ it does not redesign it.
       set of failing sources changes or the page reloads. The card collapses
       on its own only after the "ready" notice is dismissed (PR 2). The collapsed form still shows a
       one-line summary and any error.
-- [ ] **Announcements.** One `role="status"` region announces milestones only
+- [x] **Announcements.** One `role="status"` region announces milestones only
       (started, finished, failed), never every count tick.
-- [ ] **Design system additions.** `Progress` gets an `indeterminate` variant
+- [x] **Design system additions.** `Progress` gets an `indeterminate` variant
       and `Card` gets a `tone` variant (success, danger), each with a unit test.
-- [ ] **Reduced motion.** With `prefers-reduced-motion`, there is no shimmer,
+- [x] **Reduced motion.** With `prefers-reduced-motion`, there is no shimmer,
       spinner rotation, sliding bar or count-up; a static bar and text instead.
-- [ ] **Accessibility.** The Library page passes the axe WCAG 2.1 AA scan in
+- [x] **Accessibility.** The Library page passes the axe WCAG 2.1 AA scan in
       every card state; all controls work by keyboard and show `FOCUS_RING`.
 
 ### Must-have (PR 2)
@@ -339,3 +339,4 @@ sources synced" line is removed (#297).
 | 2026-12-12 | Phase 1 and Phase 1b marked done (PRs #295 to #301); Phase 2 not started | Claude |
 | 2026-12-20 | Phase 2 built: per-game `details_state` derived without a migration; one-time ready notice that holds the card open until dismissed, then hides a quiet card and moves focus; library cards reserve the genre row and show a placeholder while details load | Claude |
 | 2026-12-20 | Phase 2 marked done after checking the code on main (ready notice, per-card placeholders, per-game `details_state`, all with tests); noted that the game detail view has no per-game loading states and is outside this spec | Claude |
+| 2026-12-23 | Phase 1 requirement boxes ticked after checking main (Phase 1 shipped in #295 to #301); the collapsible card was replaced by the hide toggle in Phase 1b-1 | Claude |
