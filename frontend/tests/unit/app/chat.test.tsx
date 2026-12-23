@@ -288,6 +288,78 @@ describe("ChatPage answer source", () => {
   })
 })
 
+describe("ChatPage cards and retry", () => {
+  beforeEach(() => {
+    mockSendChat.mockReset()
+    mockGetLlmStatus.mockReset().mockResolvedValue({ state: "unloaded", model: "m", expires_at: null })
+    resetAiEnabledCache()
+    localStorage.clear()
+  })
+
+  afterEach(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900))
+  })
+
+  it("shows a card for each game the answer names", async () => {
+    mockSendChat.mockResolvedValueOnce({
+      response: "Hades is your most played.", source: "model", dropped_sentences: 0,
+      games: [{ game_id: 1, name: "Hades", status: "played", hours: 42.5, steam_appid: 1145360, header_image: null, igdb_cover_url: null }],
+    })
+    await renderReady()
+    await ask("What is my most played game?", 1)
+    await screen.findByRole("list", { name: /games in this answer/i })
+    expect(screen.getByText("42.5 h")).toBeInTheDocument()
+  })
+
+  it("offers Try again after a failed answer and resends the same question once", async () => {
+    mockSendChat
+      .mockRejectedValueOnce({ status: 503, code: "unreachable" })
+      .mockResolvedValueOnce({ response: "You own 12 games.", source: "model", dropped_sentences: 0 })
+    await renderReady()
+    await ask("How many games do I own?", 1)
+    const retry = await screen.findByRole("button", { name: /try again/i })
+
+    await userEvent.click(retry)
+    await waitFor(() => expect(mockSendChat).toHaveBeenCalledTimes(2))
+    expect(mockSendChat.mock.calls[1][0]).toBe("How many games do I own?")
+    await screen.findByText("You own 12 games.")
+
+    // the failed turn and its question were replaced, not repeated: nothing
+    // from the failed attempt goes back as history
+    expect(mockSendChat.mock.calls[1][1].history).toEqual([])
+    expect(screen.queryByText(/couldn't reach|taking a break|isn't running/i)).toBeNull()
+    expect(screen.queryByRole("button", { name: /try again/i })).toBeNull()
+  })
+
+  it("does not offer Try again when sending the same message again cannot work", async () => {
+    const err = Object.assign(new Error('API error 503: {"detail":{"code":"ai_off"}}'), { status: 503 })
+    mockSendChat.mockRejectedValueOnce(err)
+    await renderReady()
+    await ask("How many games do I own?", 1)
+    await screen.findByText(/turned off/i)
+    expect(screen.queryByRole("button", { name: /try again/i })).toBeNull()
+  })
+
+  it("puts focus back in the message box after Try again", async () => {
+    mockSendChat
+      .mockRejectedValueOnce({ status: 503, code: "unreachable" })
+      .mockResolvedValueOnce({ response: "You own 12 games.", source: "model", dropped_sentences: 0 })
+    await renderReady()
+    await ask("How many games do I own?", 1)
+    await userEvent.click(await screen.findByRole("button", { name: /try again/i }))
+    await screen.findByText("You own 12 games.")
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveFocus())
+  })
+
+  it("does not offer Try again after the player stopped an answer", async () => {
+    mockSendChat.mockRejectedValueOnce(Object.assign(new Error("aborted"), { name: "AbortError" }))
+    await renderReady()
+    await ask("How many games do I own?", 1)
+    await screen.findByText(/You stopped this answer/)
+    expect(screen.queryByRole("button", { name: /try again/i })).toBeNull()
+  })
+})
+
 describe("ChatPage scrolling", () => {
   beforeEach(() => {
     mockSendChat.mockReset()

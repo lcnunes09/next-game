@@ -83,7 +83,7 @@ Constraints: the response shape change is additive (`response` stays), the proxy
 **Changes**: intent table in `chat_grounding` (owned, total hours, status counts, rated, wishlist, most played, highest rated); the router skips the model and returns `source: facts_only`-style `direct`.
 **Test plan**: each intent from the golden set returns exactly the fact line; a two-intent or unsure question still calls the model.
 
-### Phase 4 — Cards and Retry
+### Phase 4 — Cards and Retry (done)
 **Goal**: referenced games as cards; Retry on a failed turn; a stage hint.
 **Changes**: `referenced_games` built from the names the answer survives with; page component modelled on `MoodResultCard`.
 **Test plan**: cards match the facts; no card for a dropped name; Retry re-sends once and never duplicates the turn.

@@ -10,11 +10,11 @@ from config import get_settings
 from database import get_db
 from api.deps import current_user
 from models import User
-from schemas import ChatMessage, ChatResponse, LlmStatusRead, LlmWarmRead, MoodSearchRead
+from schemas import ChatGameRef, ChatMessage, ChatResponse, LlmStatusRead, LlmWarmRead, MoodSearchRead
 from llm.chat_call import ChatCall
 from llm.chat_guard import BLANK_MESSAGE_REPLY, INSTRUCTIONS_REPLY, asks_for_instructions, has_no_question
 from llm.ollama_client import AiDisabled, ChatCancelled, ChatModelError, ChatReport, chat, model_status, warm_model
-from services.chat_grounding import build_grounding
+from services.chat_grounding import build_grounding, games_named_in, load_library_snapshot
 from services.mood_search import build_mood_search_results
 from services.rate_limiter import acquire, Lane, RateLimitTimeout
 
@@ -81,6 +81,23 @@ async def run_cancellable(request, work: Callable[[ChatCall], T], poll_seconds: 
         return None
 
 
+MAX_CHAT_CARDS = 5
+
+
+def _game_cards(user: User, db: Session, text: str) -> list[ChatGameRef]:
+    """The library games `text` names, as data for the cards under the answer.
+    Built from the answer the player sees, so a game in a removed sentence has
+    no card."""
+    rows = load_library_snapshot(user, db)
+    return [
+        ChatGameRef(
+            game_id=ug.game_id, name=ug.game.name, status=ug.status, hours=round((ug.playtime_minutes or 0) / 60, 1),
+            steam_appid=ug.game.steam_appid, header_image=ug.game.header_image, igdb_cover_url=ug.game.igdb_cover_url,
+        )
+        for ug in games_named_in(text, rows, cap=MAX_CHAT_CARDS)
+    ]
+
+
 @router.post("/chat", response_model=ChatResponse)
 async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends(get_db), user: User = Depends(current_user)):
     report = ChatReport()
@@ -134,7 +151,10 @@ async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends
     response = await run_cancellable(request, answer)
     if response is None:
         return Response(status_code=499)  # the browser is gone; nobody reads this
-    return ChatResponse(response=response, source=report.source, dropped_sentences=report.dropped_sentences)
+    return ChatResponse(
+        response=response, source=report.source, dropped_sentences=report.dropped_sentences,
+        games=_game_cards(user, db, response),
+    )
 
 
 @router.post("/mood", response_model=MoodSearchRead)

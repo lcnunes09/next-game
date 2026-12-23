@@ -374,12 +374,25 @@ class ChatMessage(BaseModel):
     # only bounds the request body.
     history: Optional[List[ChatTurn]] = Field(default=None, max_length=10)
 
+class ChatGameRef(BaseModel):
+    """A library game an answer names, for the card under the answer."""
+    game_id: int
+    name: str
+    status: str
+    hours: float
+    steam_appid: Optional[int] = None
+    header_image: Optional[str] = None
+    igdb_cover_url: Optional[str] = None
+
+
 class ChatResponse(BaseModel):
     response: str
     # How the answer was made: "model", "model_checked", "facts_only" or
     # "notice" or "direct" (see llm.ollama_client.ChatReport).
     source: str = "model"
     dropped_sentences: int = 0
+    # Up to five library games the answer names (never games it does not).
+    games: List[ChatGameRef] = []
 
 class ExplainRequest(BaseModel):
     steam_appid: int
