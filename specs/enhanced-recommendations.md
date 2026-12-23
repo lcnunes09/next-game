@@ -1,6 +1,6 @@
 # Spec: Enhanced Game Recommendation System
 
-> **Status**: `evolving` — Phases 0A–4 and 7–9 shipped; Phase 5 in progress (5a outcome tracking, 5b calibration and 5c outcome-weighted retraining done; 5d UI rename open); Phase 6 (model upgrade evaluation) open
+> **Status**: `evolving` — Phases 0A–4 and 7–9 shipped; Phase 5 in progress (5a outcome tracking, 5b calibration and 5c outcome-weighted retraining done; 5d UI rename open); Phase 6 (model upgrade evaluation) harness built, not yet run on real data
 > **Area**: `full-stack`
 > **Last updated**: 2026-12-23
 
@@ -244,6 +244,10 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 
 ### Phase 6 — Model Upgrade Evaluation (If Needed)
 
+**Status**: `in-progress` (2026-12-23) — comparison harness built; not yet run on real data.
+- Built: `recommender/ranker_comparison.py` compares the logistic baseline with scikit-learn's histogram gradient boosting (already a dependency, so no XGBoost added) on a seeded holdout, applying the spec's rule: consider an upgrade only if baseline nDCG@10 < 0.60, recommend it only if the candidate improves nDCG@10 by more than 5%.
+- Open: running it on a real account's training examples (needs the labeling in `retrain_models` pulled into a reusable function), and a decision on XGBoost or LightFM only if the harness shows a gap the built-in boosting cannot close.
+
 **Goal**: Evaluate XGBoost or LightFM upgrade if logistic baseline underperforms on offline metrics.
 
 **Changes**:
@@ -380,3 +384,4 @@ This does not weaken `recommender-engine-enhancements.md`'s "no silent long wait
 | 2026-12-23 | Phase 5a shipped: outcome tracking (played within 7 days, finished within 30 days) with a daily measurement task and stats endpoints. Header and open question on "finished" updated. | Claude |
 | 2026-12-23 | Phase 5b shipped: strength saved at delivery, calibration curve and error stored in `model_performance`, calibrate endpoint. Retraining and UI rename split out as 5c. | Claude |
 | 2026-12-23 | Phase 5c shipped: outcome-weighted retraining (positive signal only; existing eval gate is the rollback safety). UI rename split out as 5d, waiting on real calibration data. | Claude |
+| 2026-12-23 | Phase 6 harness added: offline logistic vs boosted-tree comparison with the spec's gate and 5% rule, using scikit-learn (no new dependency). Not yet run on real data. | Claude |
