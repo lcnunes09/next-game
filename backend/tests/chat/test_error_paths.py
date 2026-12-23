@@ -9,24 +9,22 @@ from tests.conftest import make_user
 
 pytestmark = pytest.mark.asyncio
 
-NOT_FIXED_YET = "fixed in the error-path change of the grounded-chat work"
-
 
 class TestModelUnavailable:
-    @pytest.mark.xfail(strict=True, reason=NOT_FIXED_YET)
+    @pytest.mark.xfail(strict=True, reason="assessment improvement 1: model failure returned as a normal answer")
     async def test_a_failing_model_is_an_error_status_not_a_normal_answer(self, client, db):
         seed_library(db, make_user(db))
         response = await ask(client, "How many games do I own?", FakeOllama(error=ConnectionError("refused")))
         assert response.status_code == 503
 
-    @pytest.mark.xfail(strict=True, reason=NOT_FIXED_YET)
+    @pytest.mark.xfail(strict=True, reason="assessment improvement 1: address leaked in the reply")
     async def test_the_internal_model_address_is_never_shown(self, client, db):
         seed_library(db, make_user(db))
         response = await ask(client, "How many games do I own?", FakeOllama(error=ConnectionError("refused")))
         assert "test-ollama" not in response.text
         assert "11434" not in response.text
 
-    @pytest.mark.xfail(strict=True, reason=NOT_FIXED_YET)
+    @pytest.mark.xfail(strict=True, reason="assessment improvement 1: timeout and outage look the same")
     async def test_a_timeout_and_an_outage_are_told_apart(self, client, db):
         seed_library(db, make_user(db))
         down = await ask(client, "How many games do I own?", FakeOllama(error=ConnectionError("refused")))
@@ -37,7 +35,7 @@ class TestModelUnavailable:
 
 
 class TestEmptyReply:
-    @pytest.mark.xfail(strict=True, reason=NOT_FIXED_YET)
+    @pytest.mark.xfail(strict=True, reason="assessment improvement 2: empty model reply returned as the answer")
     @pytest.mark.parametrize("reply", ["", "   \n  "])
     async def test_an_empty_model_reply_is_never_returned_as_the_answer(self, client, db, reply):
         seed_library(db, make_user(db))

@@ -42,3 +42,21 @@ async def test_the_facts_are_in_the_last_message_even_with_a_huge_library(client
 
     assert "Games owned: 300" in fake.last_user_content
     assert fake.last_user_content.rstrip().endswith("Question: How many games do I own?")
+
+
+async def test_a_thirty_turn_thread_keeps_the_prompt_small_and_the_facts_current(client, db):
+    """Only the last turns go back to the model, however long the thread is."""
+    seed_library(db, make_user(db), n=12)
+    history = [
+        {"role": "user" if i % 2 == 0 else "assistant", "content": f"turn {i} " + "y" * 90}
+        for i in range(10)  # the request schema caps history at 10 turns; the page sends the last 10 of 30
+    ]
+    fake = FakeOllama("ok")
+
+    response = await ask(client, "How many games do I own?", fake, history=history)
+
+    assert response.status_code == 200
+    sent = fake.last_messages
+    assert len(sent) <= 1 + 6 + 1  # system rules, at most 6 history turns, the question
+    assert "turn 0 " not in " ".join(m["content"] for m in sent)
+    assert "Games owned: 12" in sent[-1]["content"]

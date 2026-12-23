@@ -33,7 +33,7 @@ LIVE_OLLAMA_URL=http://localhost:11434 LIVE_OLLAMA_MODEL=openhermes \
   python -m pytest tests/chat -m live_model -s
 ```
 
-`LIVE_OLLAMA_MODEL` is optional (the configured model is used otherwise). Each case prints the question, the answer and the wait in seconds, and fails if the answer is empty, the request errors, or the wait passes the app's 90 second client timeout. Save the lines of any case that looks wrong: the question, the facts sent and the answer become a new golden case.
+`LIVE_OLLAMA_MODEL` is optional (the configured model is used otherwise). Each case prints the question, the answer and the wait in seconds, and fails if the model call raised any error, the answer is empty, or the wait passes the app's 90 second client timeout. Save the lines of any case that looks wrong: the question, the facts sent and the answer become a new golden case.
 
 ## Adding a golden case
 
