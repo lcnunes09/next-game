@@ -44,6 +44,7 @@ from recommender.diversity import mmr_rerank, calculate_diversity_badge_multifac
 from services.embeddings import embed_text
 from services.game_embeddings import get_game_embedding, embed_game_metadata
 from services.completion import completion_signal
+from services.outcome_tracking import positive_outcome_game_ids
 
 logger = logging.getLogger(__name__)
 
@@ -2662,6 +2663,11 @@ def retrain_models(db: Session, trigger: str = "unknown"):
             # Create feedback lookup for quick access
             feedback_lookup = {fb.game_id: fb.feedback_type for fb in feedbacks}
 
+            # Recommended games the user then played or finished (Phase 5
+            # outcomes) — real evidence of a hit even while total playtime is
+            # still short. Only ever raises a label to positive, never lowers.
+            outcome_positive_game_ids = positive_outcome_game_ids(db, user.id)
+
             for ug in user_games:
                 game = ug.game
                 if not game:
@@ -2736,6 +2742,10 @@ def retrain_models(db: Session, trigger: str = "unknown"):
                     label = 1
                 elif ug.status in ('abandoned', 'paused'):
                     label = 0
+                elif ug.game_id in outcome_positive_game_ids:
+                    # Only lifts the plain short-playtime negative below; an
+                    # explicit dislike, low rating or abandon above still wins.
+                    label = 1
                 elif ug.playtime_minutes < 60:
                     label = 0
                 else:
