@@ -131,3 +131,44 @@ async def test_the_model_still_gets_the_question_as_written(client, db):
     assert response.status_code == 200
     assert "binned" in fake.last_user_content
     assert "glossary" not in fake.last_user_content.lower()
+
+
+class TestRewriteKeepsTitlesAndStaysSafe:
+    def _rewrite(self, db, user, text):
+        return chat_glossary.rewrite(db, user, text)
+
+    def test_a_word_inside_a_game_title_does_not_change_the_title(self, db, lib):
+        chat_glossary.add_entry(db, lib, "souls", "status", "abandoned")
+        text, changed = self._rewrite(db, lib, "how long did I play Dark Souls III?")
+        assert text == "how long did I play Dark Souls III?" and not changed
+
+    def test_the_word_still_works_outside_a_title(self, db, lib):
+        chat_glossary.add_entry(db, lib, "souls", "status", "abandoned")
+        text, changed = self._rewrite(db, lib, "show my souls and Dark Souls III")
+        assert changed and text == "show my abandoned and Dark Souls III"
+
+    def test_a_replacement_is_not_rewritten_by_a_later_entry(self, db, lib):
+        game_id = db.query(chat_glossary.Game).filter_by(name="Dark Souls III").one().id
+        chat_glossary.add_entry(db, lib, "ds3", "game", None, game_id=game_id)
+        chat_glossary.add_entry(db, lib, "iii", "status", "abandoned")
+        text, _ = self._rewrite(db, lib, "how long did I play ds3?")
+        assert text == "how long did I play Dark Souls III?"
+
+    def test_a_genre_with_a_backslash_does_not_break_the_turn(self, db, lib):
+        odd = make_game(db, steam_appid=9, name="Odd One", genres=["Dungeon\\Crawler"])
+        make_user_game(db, lib, odd, playtime_minutes=5, status="backlog")
+        chat_glossary.add_entry(db, lib, "crawlers", "genre", "dungeon\\crawler")
+        text, changed = self._rewrite(db, lib, "show my crawlers")
+        assert changed and "dungeon\\crawler games" in text
+        assert build_grounding(lib, db, "show my crawlers")  # no exception in the chat path
+
+    def test_a_failure_inside_the_glossary_never_reaches_the_chat(self, db, lib, monkeypatch):
+        chat_glossary.add_entry(db, lib, "binned", "status", "abandoned")
+        monkeypatch.setattr(chat_glossary, "_built_in_words", lambda rows: (_ for _ in ()).throw(RuntimeError("boom")))
+        text, changed = self._rewrite(db, lib, "show binned games")
+        assert (text, changed) == ("show binned games", False)
+
+    def test_accented_neighbours_are_not_word_boundaries(self, db, lib):
+        chat_glossary.add_entry(db, lib, "binned", "status", "abandoned")
+        text, changed = self._rewrite(db, lib, "naïvebinned and binnedé")
+        assert not changed and text == "naïvebinned and binnedé"
