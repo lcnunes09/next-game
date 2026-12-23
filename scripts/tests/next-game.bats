@@ -2379,3 +2379,28 @@ FAKE
   run "$SCRIPTS/next-game" chat-data nope
   [[ "$output" == *"candidates [folder]"* ]]
 }
+
+@test "export and candidates refuse a .. that climbs back into the repo through a missing folder" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
+  ln -s "$NG_REPO" "$NG_TEST_DIR/repo-link"
+  for sub in export candidates; do
+    run "$SCRIPTS/next-game" chat-data "$sub" "$NG_TEST_DIR/new/../repo/x"
+    [ "$status" -ne 0 ]
+    [ ! -e "$NG_REPO/x" ]
+    run "$SCRIPTS/next-game" chat-data "$sub" "$NG_TEST_DIR/missing/../repo-link/x"
+    [ "$status" -ne 0 ]
+    [ ! -e "$NG_REPO/x" ]
+    ( cd "$NG_TEST_DIR" && run "$SCRIPTS/next-game" chat-data "$sub" "new/../repo/x" && [ "$status" -ne 0 ] )
+    [ ! -e "$NG_REPO/x" ]
+    ( cd "$NG_TEST_DIR" && run "$SCRIPTS/next-game" chat-data "$sub" "new/../../$(basename "$NG_TEST_DIR")/repo/x" && [ "$status" -ne 0 ] )
+    [ ! -e "$NG_REPO/x" ]
+  done
+}
+
+@test "a folder with .. that stays outside the repo is refused too, so the rule stays simple" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
+  run "$SCRIPTS/next-game" chat-data export "$NG_TEST_DIR/a/../b"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *".."* ]]
+  [ ! -e "$NG_TEST_DIR/b" ]
+}

@@ -628,6 +628,12 @@ cmd_chat_data() {
       run_chat_data_cli "$sub" || die "Could not change the setting. Is the app running? Try: next-game up" ;;
     export|candidates)
       local folder="${1:-$HOME/next-game-chat-review}" resolved repo_real
+      # A ".." could climb back into the repository after a folder that does
+      # not exist yet, where the real path cannot be resolved. Refuse it
+      # outright; the folder can always be written without one.
+      case "/$folder/" in
+        */../*) die "Write the folder without \"..\" (for example ~/next-game-chat-review), so it cannot end up inside the repository." ;;
+      esac
       resolved="$(real_path_of "$folder")/"
       repo_real="$(cd "$REPO" && pwd -P)/"
       case "$resolved" in
