@@ -945,6 +945,29 @@ def direct_subset_answer(message: str, genre: GenreMatch, history: Optional[list
     return f"Of those, {label}: " + ", ".join(_safe(ug.game.name) for ug in matched) + "."
 
 
+# ── Recommendations ─────────────────────────────────────────────────────────
+
+_RECOMMEND_RE = re.compile(
+    r"\bwhat (?:should|shall|can) i (?:play|start|pick)\b|\bwhich (?:games? )?(?:should|shall) i (?:play|start|pick)\b"
+    r"|\brecommend\b|\bsuggest(?:ion|ions)?\b|\bwhat to play\b|\bplay next\b|\bsomething (?:to play|like)\b"
+    r"|\bwhat(?:'s| is) next\b", re.IGNORECASE)
+CANDIDATE_CAP = 10
+_CANDIDATE_ORDER = {"playing": 0, "paused": 1, "backlog": 2}
+
+
+def asks_for_recommendation(message: str) -> bool:
+    return bool(_RECOMMEND_RE.search((message or "").replace("\u2019", "'")))
+
+
+def recommendation_candidates(rows: list[UserGame], exclude_ids: frozenset[int] = frozenset()) -> list[UserGame]:
+    """Games worth suggesting: started or waiting, never finished or dropped,
+    never the game the question is "like". Ordered by status, then name, so
+    the same library always gives the same list."""
+    picks = [ug for ug in rows if ug.game is not None and ug.status in _CANDIDATE_ORDER and ug.game_id not in exclude_ids]
+    picks.sort(key=lambda ug: (_CANDIDATE_ORDER[ug.status], _safe(ug.game.name).lower()))
+    return picks[:CANDIDATE_CAP]
+
+
 def requests_recency(message: str) -> bool:
     return bool(_RECENCY_RE.search(message or ""))
 
@@ -1193,7 +1216,7 @@ def resolve_referent(message: str, history: Optional[list], rows: list[UserGame]
 #: one of them is about the player's data even with no first-person word
 #: ("Which of those are RPGs?"). A catalog lookup is general knowledge.
 _PERSONAL_SELECTORS = frozenset({
-    "title_lookup", "history_referent", "title_not_found", "subscription", "context_game_ids",
+    "title_lookup", "history_referent", "title_not_found", "subscription", "context_game_ids", "recommendation",
 })
 
 
@@ -1374,6 +1397,16 @@ def build_grounding(
     # not a legitimate answer, however real the game is elsewhere in the
     # sheet.
     restricted: Optional[set[str]] = None
+    recommendation_block: Optional[str] = None
+    if asks_for_recommendation(message) and genre is None and status is None and platform is None:
+        candidates = recommendation_candidates(rows, frozenset(r.game_id for r in resolved))
+        lines = [f"- {_safe(ug.game.name)} ({ug.status}, {_fmt_hours(ug.playtime_minutes)})" for ug in candidates]
+        recommendation_block = (
+            "Games you could pick next (in your library and not finished or dropped; suggest only from this list, "
+            "never a game marked played or abandoned):\n" + ("\n".join(lines) if lines else "- none")
+        )
+        restricted = {r.name for r in resolved} | {_safe(ug.game.name) for ug in candidates}
+        fired.append("recommendation")
     # Built now but appended to blocks last (see below, after subscription/
     # context_game_ids) — right next to the question, since this is the
     # single most relevant block for a scoped question and a small local
@@ -1460,6 +1493,8 @@ def build_grounding(
 
     if filtered_block is not None:
         blocks.append(filtered_block)
+    if recommendation_block is not None:
+        blocks.append(recommendation_block)
 
     aggregate_answer = None
     window = detect_time_window(message)
