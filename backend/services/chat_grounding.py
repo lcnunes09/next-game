@@ -455,11 +455,38 @@ def _norm_term(text: str) -> str:
     return " ".join(text.split())
 
 
-def detect_genre(message: str) -> Optional[GenreMatch]:
+#: Shortest library term allowed as a filter word ("vr", "2d" are too easy to
+#: hit by accident).
+VOCABULARY_MIN_CHARS = 3
+
+
+def library_vocabulary(rows: list[UserGame]) -> dict[str, tuple[str, ...]]:
+    """Filter words for this player: every genre, theme and tag in their own
+    library (and its plural), then the hand-written synonyms on top, which win
+    where the two disagree ("rpg" means "role playing"). Built from rows
+    already in memory for the question, so it costs no query."""
+    vocab: dict[str, tuple[str, ...]] = {}
+    for ug in rows:
+        game = ug.game
+        if game is None:
+            continue
+        for raw in (game.genres or []) + (game.themes or []) + (game.steam_tags or []):
+            term = _norm_term(raw)
+            if len(term) < VOCABULARY_MIN_CHARS:
+                continue
+            vocab.setdefault(term, (term,))
+            vocab.setdefault(term + "s", (term,))
+    vocab.update(_GENRE_TERMS)
+    return vocab
+
+
+def detect_genre(message: str, vocabulary: Optional[dict[str, tuple[str, ...]]] = None) -> Optional[GenreMatch]:
     text = _norm_term(message)
-    for phrase in _GENRE_PHRASES_LONGEST_FIRST:
+    terms = vocabulary if vocabulary is not None else _GENRE_TERMS
+    phrases = sorted(terms, key=len, reverse=True) if vocabulary is not None else _GENRE_PHRASES_LONGEST_FIRST
+    for phrase in phrases:
         if re.search(rf"\b{re.escape(phrase)}\b", text):
-            return GenreMatch(label=phrase, needles=_GENRE_TERMS[phrase])
+            return GenreMatch(label=phrase, needles=terms[phrase])
     return None
 
 
@@ -502,15 +529,15 @@ _FILTER_WORD_RE = re.compile(
 )
 
 
-def detect_unrecognised_filter(message: str) -> Optional[str]:
+def detect_unrecognised_filter(message: str, vocabulary: Optional[dict[str, tuple[str, ...]]] = None) -> Optional[str]:
     """The word before "games" in "my zombie games" when it is not a genre
     or platform the selectors know, so the answer can say so instead
     of quietly covering the whole library as if it had been filtered."""
-    if detect_genre(message) or detect_platforms(message):
+    if detect_genre(message, vocabulary) or detect_platforms(message):
         return None
     for match in _FILTER_WORD_RE.finditer(message or ""):
         word = match.group(1).lower()
-        if word not in _NOT_A_FILTER_WORDS and word not in _GENRE_TERMS:
+        if word not in _NOT_A_FILTER_WORDS and word not in (vocabulary or _GENRE_TERMS):
             return word
     return None
 
@@ -817,7 +844,8 @@ def build_grounding(
     fired = ["fact_sheet"]
     direct: list[str] = []
 
-    genre = detect_genre(message)
+    vocabulary = library_vocabulary(rows)
+    genre = detect_genre(message, vocabulary)
     status = detect_status(message)
 
     resolved = resolve_library_games(message, rows, wishlist)
@@ -881,7 +909,7 @@ def build_grounding(
     platform = detect_platforms(message)
     recency = requests_recency(message)
     if genre is None and platform is None:
-        unknown = detect_unrecognised_filter(message)
+        unknown = detect_unrecognised_filter(message, vocabulary)
         if unknown and _names_a_game_or_developer(unknown, rows, db):
             unknown = None  # a series or developer ("Zelda", "FromSoftware"), not a missing filter
         if unknown:

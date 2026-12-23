@@ -14,6 +14,7 @@ from services.chat_grounding import (
     detect_genre,
     detect_ownership_question,
     clean_fact_text,
+    library_vocabulary,
     detect_platforms,
     detect_unrecognised_filter,
     detect_status,
@@ -956,3 +957,52 @@ class TestTopicsSoFar:
         from services.chat_grounding import HISTORY_SHOWN_TURNS
 
         assert HISTORY_SHOWN_TURNS == CHAT_HISTORY_MAX_TURNS
+
+
+class TestLibraryVocabulary:
+    def _library(self, db):
+        user = make_user(db)
+        make_user_game(db, user, make_game(db, steam_appid=1, name="Balatro", genres=["Card & Board Game"]),
+                       playtime_minutes=600, status="played")
+        game = make_game(db, steam_appid=2, name="Slay the Spire", genres=["Strategy"])
+        game.steam_tags = ["Deckbuilder", "Roguelike Deckbuilder", "Great Soundtrack"]
+        make_user_game(db, user, game, playtime_minutes=1200, status="backlog")
+        db.commit()
+        return user
+
+    def test_every_genre_theme_and_tag_in_the_library_becomes_a_word(self, db):
+        user = self._library(db)
+        vocab = library_vocabulary(load_library_snapshot(user, db))
+        assert {"deckbuilder", "great soundtrack", "strategy"} <= set(vocab)
+
+    def test_a_plural_finds_the_singular_term(self, db):
+        user = self._library(db)
+        vocab = library_vocabulary(load_library_snapshot(user, db))
+        assert "deckbuilders" in vocab
+
+    def test_a_tag_only_in_the_library_filters_without_anyone_editing_a_list(self, db):
+        user = self._library(db)
+        grounding = build_grounding(user, db, "Which of my deckbuilder games are in my backlog?")
+        assert "unrecognised_filter" not in grounding.selectors_fired
+        assert "Slay the Spire" in grounding.facts_text.split("with status backlog")[1]
+        assert "Games matching 'deckbuilder' with status backlog: 1" in grounding.facts_text
+
+    def test_the_hand_written_synonyms_still_win(self, db):
+        user = self._library(db)
+        vocab = library_vocabulary(load_library_snapshot(user, db))
+        assert vocab["rpg"] == ("role playing",)
+
+    def test_a_word_in_no_game_is_still_reported(self, db):
+        user = self._library(db)
+        grounding = build_grounding(user, db, "Which of my zombie games are in my backlog?")
+        assert "unrecognised_filter" in grounding.selectors_fired
+
+    def test_very_short_terms_are_not_words(self, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=9, name="X")
+        game.steam_tags = ["2D", "VR", "Co-op"]
+        make_user_game(db, user, game, playtime_minutes=60, status="played")
+        db.commit()
+        vocab = library_vocabulary(load_library_snapshot(user, db))
+        assert "vr" not in vocab and "2d" not in vocab
+        assert "co op" in vocab
