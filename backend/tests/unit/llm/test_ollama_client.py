@@ -11,6 +11,9 @@ import pytest
 from unittest.mock import MagicMock, patch
 
 from llm.ollama_client import (
+    AiDisabled,
+    CHAT_EMPTY_REPLY_MESSAGE,
+    ChatModelError,
     _resolve_model,
     _strip_cross_attributed_sentences,
     _strip_taste_only_trait_claims,
@@ -1862,13 +1865,32 @@ class TestChat:
             response = chat("Tell me about Hollow Knight", grounding=_grounding(is_personal=False))
         assert response == "Hollow Knight has 4 DLC packs."
 
-    def test_failure_logs_and_returns_fallback(self, caplog) -> None:
-        with patch("llm.ollama_client._get_client", side_effect=Exception("Connection failed")):
+    def test_failure_logs_and_raises_a_typed_error_without_the_address(self, caplog) -> None:
+        with patch("llm.ollama_client._get_client", side_effect=Exception("Connection failed to http://secret-host:11434")):
             with caplog.at_level("WARNING", logger="llm.ollama_client"):
-                response = chat("Test message", grounding=_grounding())
-        assert "couldn't process" in response
-        assert "Ollama" in response
+                with pytest.raises(ChatModelError) as caught:
+                    chat("Test message", grounding=_grounding())
+        assert caught.value.kind == "unreachable"
+        assert "secret-host" not in str(caught.value)
         assert "chat_failed" in caplog.text
+
+    def test_a_timeout_is_told_apart_from_an_outage(self) -> None:
+        with patch("llm.ollama_client._get_client", side_effect=TimeoutError("read timed out")):
+            with pytest.raises(ChatModelError) as caught:
+                chat("Test message", grounding=_grounding())
+        assert caught.value.kind == "timeout"
+
+    def test_the_ai_off_switch_is_not_reported_as_an_outage(self) -> None:
+        with patch("llm.ollama_client._get_client", side_effect=AiDisabled("off")):
+            with pytest.raises(AiDisabled):
+                chat("Test message", grounding=_grounding())
+
+    def test_an_empty_reply_becomes_a_clear_message(self) -> None:
+        client = _mock_ollama("   ")
+        with patch("llm.ollama_client._get_client", return_value=client), \
+             patch("llm.ollama_client._resolve_model", return_value="m"):
+            response = chat("Tell me about Hollow Knight", grounding=_grounding(is_personal=False))
+        assert response == CHAT_EMPTY_REPLY_MESSAGE
 
 
 class TestTrimHistory:
@@ -2269,9 +2291,10 @@ class TestAiTurnedOff:
             assert warm_model() is False
         ollama_mod.Client.assert_not_called()
 
-    def test_chat_falls_back_without_calling_ollama(self):
+    def test_chat_raises_ai_disabled_without_calling_ollama(self):
         with patch("llm.ollama_client.ollama") as ollama_mod:
-            assert isinstance(chat("hi"), str)
+            with pytest.raises(AiDisabled):
+                chat("hi")
         ollama_mod.Client.assert_not_called()
 
     def test_improve_review_text_raises_instead_of_echoing(self):

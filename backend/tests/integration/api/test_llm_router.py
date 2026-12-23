@@ -526,3 +526,13 @@ class TestAiTurnedOff:
             response = await client.post("/api/llm/chat", json={"message": "hi"})
         assert response.status_code == 200
         assert response.json() == {"response": "back"}
+
+
+@pytest.mark.asyncio
+class TestChatFailureStatuses:
+    async def test_ai_switched_off_mid_request_is_the_off_message(self, client: AsyncClient, db):
+        make_user(db)
+        with patch("api.llm_router.chat", side_effect=__import__("llm.ollama_client", fromlist=["AiDisabled"]).AiDisabled("off")):
+            response = await client.post("/api/llm/chat", json={"message": "hi"})
+        assert response.status_code == 503
+        assert response.json()["detail"] == "AI is turned off."

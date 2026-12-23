@@ -9,24 +9,18 @@ from tests.conftest import make_user
 
 pytestmark = pytest.mark.asyncio
 
-NOT_FIXED_YET = "fixed in the error-path change of the grounded-chat work"
-
-
 class TestModelUnavailable:
-    @pytest.mark.xfail(strict=True, reason=NOT_FIXED_YET)
     async def test_a_failing_model_is_an_error_status_not_a_normal_answer(self, client, db):
         seed_library(db, make_user(db))
         response = await ask(client, "How many games do I own?", FakeOllama(error=ConnectionError("refused")))
         assert response.status_code == 503
 
-    @pytest.mark.xfail(strict=True, reason=NOT_FIXED_YET)
     async def test_the_internal_model_address_is_never_shown(self, client, db):
         seed_library(db, make_user(db))
         response = await ask(client, "How many games do I own?", FakeOllama(error=ConnectionError("refused")))
         assert "test-ollama" not in response.text
         assert "11434" not in response.text
 
-    @pytest.mark.xfail(strict=True, reason=NOT_FIXED_YET)
     async def test_a_timeout_and_an_outage_are_told_apart(self, client, db):
         seed_library(db, make_user(db))
         down = await ask(client, "How many games do I own?", FakeOllama(error=ConnectionError("refused")))
@@ -37,7 +31,6 @@ class TestModelUnavailable:
 
 
 class TestEmptyReply:
-    @pytest.mark.xfail(strict=True, reason=NOT_FIXED_YET)
     @pytest.mark.parametrize("reply", ["", "   \n  "])
     async def test_an_empty_model_reply_is_never_returned_as_the_answer(self, client, db, reply):
         seed_library(db, make_user(db))
@@ -45,13 +38,14 @@ class TestEmptyReply:
         assert response.status_code == 200
         assert response.json()["response"].strip() != ""
 
-    async def test_verified_an_empty_turn_in_history_breaks_the_next_message_today(self, client, db):
-        """The assessment's first "verify" item: the page stores an empty
-        assistant turn and sends it back, and the schema refuses it."""
+    async def test_an_empty_turn_in_history_no_longer_breaks_the_next_message(self, client, db):
+        """The assessment's first "verify" item: it was real (the schema
+        refused the empty turn with a 422, so a thread stayed broken for up
+        to six messages). The server now accepts the turn and drops it."""
         seed_library(db, make_user(db))
         history = [{"role": "user", "content": "hello"}, {"role": "assistant", "content": ""}]
         response = await ask(client, "How many games do I own?", FakeOllama("ok"), history=history)
-        assert response.status_code == 422  # wrong for the player; the fix flips this to 200
+        assert response.status_code == 200
 
 
 class TestOversizedInput:

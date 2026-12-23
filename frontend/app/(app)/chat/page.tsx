@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { navIcon } from "@/lib/nav"
+import { chatErrorMessage, MAX_CHAT_MESSAGE_CHARS } from "@/lib/chatErrors"
 import { sendChat, loadChatSessions, saveChatSession, deleteChatSession, type ChatTurn } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
 import { warmAssistantSoon } from "@/lib/assistantWarmup"
@@ -227,21 +228,25 @@ function ChatPageBody() {
     setLoading(true)
 
     const history: ChatTurn[] = activeMessages
-      .filter((m) => !m.error)
+      .filter((m) => !m.error && m.content.trim() !== "")
       .slice(-HISTORY_TURNS)
       .map(({ role, content }) => ({ role, content }))
 
     try {
       const { response } = await sendChat(text, { history })
-      updateSession(activeId, [...newMessages, { role: "assistant", content: response }])
-    } catch {
+      // An empty answer is stored as a failed turn, never as a real one:
+      // sent back later as history it would be refused by the backend.
+      const answer = (response ?? "").trim()
+      updateSession(
+        activeId,
+        [...newMessages, answer
+          ? { role: "assistant", content: response }
+          : { role: "assistant", content: EMPTY_REPLY_MESSAGE, error: true }],
+      )
+    } catch (err) {
       updateSession(activeId, [
         ...newMessages,
-        {
-          role: "assistant",
-          content: "Our AI assistant is taking a break right now. Please try again in a moment.",
-          error: true,
-        },
+        { role: "assistant", content: chatErrorMessage(err), error: true },
       ])
     } finally {
       setLoading(false)
@@ -425,14 +430,22 @@ function ChatPageBody() {
 
           {/* Input */}
           <div className="flex gap-2 px-6 py-4 border-t border-bg-border">
-            <Input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && send(input)}
-              placeholder="Ask about any game…"
-              disabled={loading}
-              className="flex-1"
-            />
+            <div className="flex flex-1 flex-col gap-1">
+              <Input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && send(input)}
+                placeholder="Ask about any game…"
+                disabled={loading}
+                maxLength={MAX_CHAT_MESSAGE_CHARS}
+                aria-describedby="chat-char-count"
+              />
+              {input.length >= CHAR_COUNT_FROM && (
+                <span id="chat-char-count" className="self-end text-xs text-text-muted" aria-live="polite">
+                  {input.length} / {MAX_CHAT_MESSAGE_CHARS}
+                </span>
+              )}
+            </div>
             <Button onClick={() => send(input)} disabled={loading || !input.trim()} size="icon" aria-label="Send message">
               <Send className="h-4 w-4" />
             </Button>
@@ -449,6 +462,10 @@ function ChatPageBody() {
  * mounts once the AI is known to be on, so a turned-off AI is never asked to
  * warm up.
  */
+/** The counter appears once the message is close to the limit. */
+const CHAR_COUNT_FROM = 400
+const EMPTY_REPLY_MESSAGE = "I didn't get an answer from the assistant that time. Please try asking again."
+
 export default function ChatPage() {
   const aiEnabled = useAiEnabled()
   if (aiEnabled === false) {
