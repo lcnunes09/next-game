@@ -274,6 +274,18 @@ describe("ChatPage answer source", () => {
 
     expect(screen.getAllByRole("note")).toHaveLength(1)
   })
+
+  it("says no answer is shown, not plain facts, when nothing could be matched", async () => {
+    mockSendChat.mockResolvedValueOnce({
+      response: "I couldn't answer that reliably from your library data.", source: "unreliable", dropped_sentences: 1,
+    })
+    await renderReady()
+
+    await ask("How many games do I own, and what should I play?", 1)
+    await screen.findByText(/no answer is shown/)
+
+    expect(screen.queryByText(/plain facts/)).toBeNull()
+  })
 })
 
 describe("ChatPage scrolling", () => {
