@@ -1,5 +1,5 @@
 """
-Unit tests for recommendation outcome evaluation (enhanced-recommendations Phase 5).
+Unit tests for recommendation outcome evaluation (specs/enhanced-recommendations.md Phase 5).
 
 An outcome is what the user actually did with a recommended game after it was
 delivered: did they play it within 7 days, did they finish it within 30 days.

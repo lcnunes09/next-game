@@ -1616,7 +1616,7 @@ def ingest_master_database_task(self):
 
 @celery_app.task(name="tasks.sync_tasks.measure_recommendation_outcomes_task")
 def measure_recommendation_outcomes_task():
-    """Daily: record what users did with past recommendations (Phase 5 outcomes)."""
+    """Daily: record what users did with past recommendations (specs/enhanced-recommendations.md Phase 5)."""
     from database import SessionLocal
     from services.outcome_tracking import measure_outcomes
 
