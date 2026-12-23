@@ -202,3 +202,35 @@ def rewrite(db: Session, user: User, text: str, rows: Optional[list[UserGame]] =
         text, n2 = pattern.subn(lambda _m: wording, text)
         changed = changed or bool(n1 or n2)
     return text, changed
+
+
+def genre_options(rows: list[UserGame], limit: int = 80) -> list[str]:
+    """The genre, theme and tag words of this library a player can map a phrase
+    to, most common first: the same terms the chat filters by."""
+    from collections import Counter
+    from services.chat_grounding import _EVERYDAY_WORDS, VOCABULARY_MAX_CHARS, VOCABULARY_MIN_CHARS
+    counts: Counter = Counter()
+    known = set(library_vocabulary(rows))
+    for ug in rows:
+        game = ug.game
+        if game is None:
+            continue
+        for raw in (game.genres or []) + (game.themes or []) + (game.steam_tags or []):
+            term = _norm_term(raw)
+            if VOCABULARY_MIN_CHARS <= len(term) <= VOCABULARY_MAX_CHARS and term not in _NOT_A_FILTER_WORDS \
+                    and term not in _EVERYDAY_WORDS and term in known:
+                counts[term] += 1
+    return [term for term, _n in counts.most_common(limit)]
+
+
+def options(db: Session, user: User) -> dict:
+    rows = load_library_snapshot(user, db)
+    return {"genres": genre_options(rows), "statuses": list(STATUSES), "platforms": list(PLATFORM_KEYS)}
+
+
+def is_known_phrase(db: Session, user: User, phrase: str) -> bool:
+    return db.query(ChatGlossaryEntry).filter_by(user_id=user.id, phrase=normalise_phrase(phrase)).first() is not None
+
+
+def refusal_code_message(err: GlossaryRefused) -> dict:
+    return {"code": err.reason, "message": str(err)}
