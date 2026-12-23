@@ -38,10 +38,10 @@ async def test_the_facts_are_in_the_last_message_even_with_a_huge_library(client
     seed_library(db, make_user(db), n=300)
     fake = FakeOllama("ok")
 
-    await ask(client, "How many games do I own, and what should I play?", fake, history=_long_history())
+    await ask(client, "How many games do I own, and why?", fake, history=_long_history())
 
     assert "Games owned: 300" in fake.last_user_content
-    assert fake.last_user_content.rstrip().endswith("Question: How many games do I own, and what should I play?")
+    assert fake.last_user_content.rstrip().endswith("Question: How many games do I own, and why?")
 
 
 async def test_a_thirty_turn_thread_keeps_the_prompt_small_and_the_facts_current(client, db):
@@ -53,7 +53,7 @@ async def test_a_thirty_turn_thread_keeps_the_prompt_small_and_the_facts_current
     ]
     fake = FakeOllama("ok")
 
-    response = await ask(client, "How many games do I own, and what should I play?", fake, history=history)
+    response = await ask(client, "How many games do I own, and why?", fake, history=history)
 
     assert response.status_code == 200
     sent = fake.last_messages

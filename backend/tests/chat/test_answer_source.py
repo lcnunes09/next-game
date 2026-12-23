@@ -10,7 +10,7 @@ pytestmark = pytest.mark.asyncio
 
 async def test_an_untouched_answer_is_from_the_model(client, db):
     truth = seed_library(db, make_user(db))
-    response = await ask(client, "How many games do I own, and what should I play?", FakeOllama(f"You own {truth.total} games."))
+    response = await ask(client, "How many games do I own, and why?", FakeOllama(f"You own {truth.total} games."))
     body = response.json()
     assert body["source"] == "model"
     assert body["dropped_sentences"] == 0
@@ -25,7 +25,7 @@ async def test_a_general_answer_is_from_the_model_and_never_checked(client, db):
 async def test_a_sentence_removed_makes_the_answer_checked(client, db):
     truth = seed_library(db, make_user(db))
     reply = f"You own {truth.total} games. You also own 7777 DLC packs."
-    response = await ask(client, "How many games do I own, and what should I play?", FakeOllama(reply))
+    response = await ask(client, "How many games do I own, and why?", FakeOllama(reply))
     body = response.json()
     assert body["source"] == "model_checked"
     assert body["dropped_sentences"] == 1
@@ -43,7 +43,7 @@ async def test_nothing_surviving_gives_facts_only_when_there_are_fact_lines(clie
 
 async def test_nothing_surviving_and_no_fact_lines_is_unreliable_not_facts(client, db):
     seed_library(db, make_user(db))
-    response = await ask(client, "How many games do I own, and what should I play?", FakeOllama("You own 7777 games."))
+    response = await ask(client, "How many games do I own, and why?", FakeOllama("You own 7777 games."))
     body = response.json()
     assert body["source"] == "unreliable"
     assert "couldn't answer that reliably" in body["response"]

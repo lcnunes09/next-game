@@ -961,13 +961,18 @@ def asks_for_recommendation(message: str) -> bool:
     return bool(_RECOMMEND_RE.search((message or "").replace("\u2019", "'")))
 
 
-def recommendation_candidates(rows: list[UserGame], exclude_ids: frozenset[int] = frozenset()) -> list[UserGame]:
+def recommendation_candidates(rows: list[UserGame], exclude_ids: frozenset[int] = frozenset(), *,
+                              genre: Optional["GenreMatch"] = None, status: Optional[str] = None,
+                              platform_values: Optional[tuple[str, ...]] = None) -> list[UserGame]:
     """Games worth suggesting: started or waiting, never finished or dropped,
     never the game the question is "like". Ordered by status, then name, so
     the same library always gives the same list."""
-    picks = [ug for ug in rows if ug.game is not None and ug.status in _CANDIDATE_ORDER and ug.game_id not in exclude_ids]
+    picks = [ug for ug in rows if ug.game is not None and ug.status in _CANDIDATE_ORDER and ug.game_id not in exclude_ids
+             and (status is None or ug.status == status)
+             and (genre is None or _game_matches(ug.game, genre.needles))
+             and (platform_values is None or set(ug.platforms) & set(platform_values))]
     picks.sort(key=lambda ug: (_CANDIDATE_ORDER[ug.status], _safe(ug.game.name).lower()))
-    return picks[:CANDIDATE_CAP]
+    return picks
 
 
 def requests_recency(message: str) -> bool:
@@ -1400,15 +1405,7 @@ def build_grounding(
     # sheet.
     restricted: Optional[set[str]] = None
     recommendation_block: Optional[str] = None
-    if asks_for_recommendation(message) and genre is None and status is None and platform is None:
-        candidates = recommendation_candidates(rows, frozenset(r.game_id for r in resolved))
-        lines = [f"- {_safe(ug.game.name)} ({ug.status}, {_fmt_hours(ug.playtime_minutes)})" for ug in candidates]
-        recommendation_block = (
-            "Games you could pick next (in your library and not finished or dropped; suggest only from this list, "
-            "never a game marked played or abandoned):\n" + ("\n".join(lines) if lines else "- none")
-        )
-        restricted = {r.name for r in resolved} | {_safe(ug.game.name) for ug in candidates}
-        fired.append("recommendation")
+    recommendation_empty: Optional[str] = None
     # Built now but appended to blocks last (see below, after subscription/
     # context_game_ids) — right next to the question, since this is the
     # single most relevant block for a scoped question and a small local
@@ -1493,12 +1490,35 @@ def build_grounding(
             names.extend(_safe(ug.game.name) for ug in selected)
             fired.append("context_game_ids")
 
+    if asks_for_recommendation(message):
+        # Every valid candidate may be named; ten are shown. The filtered
+        # block (which lists played games too) is replaced by the candidates.
+        platform_values = platform[0] if platform is not None else None
+        candidates = recommendation_candidates(
+            rows, frozenset(r.game_id for r in resolved), genre=genre, status=status, platform_values=platform_values)
+        shown = candidates[:CANDIDATE_CAP]
+        lines = [f"- {_safe(ug.game.name)} ({ug.status}, {_fmt_hours(ug.playtime_minutes)})" for ug in shown]
+        more = f"\n({len(candidates) - len(shown)} more not shown)" if len(candidates) > len(shown) else ""
+        recommendation_block = (
+            "Games you could pick next (in your library and not finished or dropped; choose only from this list, "
+            "never a game marked played or abandoned):\n" + ("\n".join(lines) if lines else "- none") + more
+        )
+        filtered_block = None
+        restricted = {r.name for r in resolved} | {_safe(ug.game.name) for ug in candidates}
+        direct.clear()
+        if shown:
+            direct.append("You could pick one of these next: " + ", ".join(_safe(ug.game.name) for ug in shown) + ".")
+        fired.append("recommendation")
+        if not candidates:
+            scoped = genre is not None or status is not None or platform is not None
+            recommendation_empty = ("Nothing unfinished in your library matches that right now."
+                                    if scoped else "Nothing unfinished in your library right now.")
     if filtered_block is not None:
         blocks.append(filtered_block)
     if recommendation_block is not None:
         blocks.append(recommendation_block)
 
-    aggregate_answer = None
+    aggregate_answer = recommendation_empty
     window = detect_time_window(message)
     if window is not None and not resolved and genre is None and platform is None and not _has_extra_request(message):
         aggregate_answer = direct_time_window_answer(window, rows, now or _utcnow())
