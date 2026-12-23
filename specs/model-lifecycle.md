@@ -1,6 +1,6 @@
 # Spec: Model lifecycle (offline startup, on-demand LLM)
 
-> **Status**: `in progress` — Phases 1–2 shipped (#303, #304); Phase 4 (AI optional) shipped; Phase 3 (embedder service) in review; the "waking up" UI note remains open
+> **Status**: `in progress` — Phases 1–2 shipped (#303, #304); Phase 4 (AI optional) and the "waking up" UI note shipped; Phase 3 (embedder service) in review
 > **Area**: `backend` | `ml` | `infra`
 > **Last updated**: 2026-12-21
 
@@ -52,7 +52,7 @@ to use it and unloaded when they stop.
       instead of failing (Phase 4).
 
 ### Nice-to-have
-- [ ] The UI shows "Waking up the assistant…" while the LLM loads (Phase 2).
+- [x] The UI shows "Waking up the assistant…" while the LLM loads, with clear messages when the load is slow or the assistant cannot be reached (Phase 2).
 - [x] One copy of the embedding model for the whole app, and none while it is unused (Phase 3).
 
 ### Out of scope
@@ -151,6 +151,16 @@ to use it.
   and when the mood-search box gets focus (throttled to one request per 60 s,
   shared across pages; failures are ignored). The "waking up" note stays a
   nice-to-have: `GET /api/llm/status` is ready for it, the UI does not read it yet.
+- Frontend, "waking up" note (done): `useAssistantReadiness` reads
+  `GET /api/llm/status` every 3 s while the model is `unloaded`. States:
+  `waking` (note: "Waking up the assistant, the first answer can take a
+  minute."), `ready` (hidden), `slow` (still unloaded after 2 minutes; polling
+  stops, note says it is taking longer than usual), `unavailable` (note says
+  the assistant cannot be reached and points to `next-game status`). A failed
+  status call counts as ready. `AssistantWakeNote` shows it on Chat and above
+  the Mood Search box, only when the AI is on. It is a `role="status"` live
+  region with an icon and words in every state (not color-only), and its
+  spinner stops for reduced motion.
 
 **Test plan**:
 - Unit: `model_status()` maps `/api/ps` output to `loaded`/`unloaded`;
@@ -320,3 +330,4 @@ with the standard library.
 | 2026-12-17 | Phase 1 merged (PR #303). Phase 2 built; "waking up" UI note deferred to nice-to-have | Claude |
 | 2026-12-21 | Phase 4 added: the AI is optional (`next-game ai on\|off\|status`), default on | Claude |
 | 2026-12-21 | Phase 3 built: on-demand embedder service (option D) after measuring memory | Claude |
+| 2026-12-21 | "Waking up" UI note built (Chat and Mood Search) | Claude |
