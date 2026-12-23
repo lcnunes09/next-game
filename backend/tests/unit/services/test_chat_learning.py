@@ -42,7 +42,7 @@ def test_turning_it_off_keeps_what_was_already_stored_until_deleted(db):
     _turn(db, user)
     chat_learning.set_enabled(db, user, False)
     assert db.query(ChatTurn).count() == 1
-    assert chat_learning.delete_all(db, user) == {"turns": 1, "feedback": 0}
+    assert chat_learning.delete_all(db, user) == {"turns": 1, "feedback": 0, "glossary": 0}
     assert db.query(ChatTurn).count() == 0
 
 
@@ -105,7 +105,7 @@ def test_status_counts_without_showing_text(db):
     turn = _turn(db, user)
     chat_learning.record_feedback(db, user, turn.id, rating=1)
     status = chat_learning.status(db, user)
-    assert status == {"enabled": True, "turns": 1, "feedback": 1, "retention_months": chat_learning.RETENTION_MONTHS}
+    assert status == {"enabled": True, "turns": 1, "feedback": 1, "glossary": 0, "retention_months": chat_learning.RETENTION_MONTHS}
 
 
 def test_the_export_holds_no_user_ids_or_paths(db):

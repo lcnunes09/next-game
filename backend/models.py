@@ -352,6 +352,23 @@ class ChatFeedback(Base):
     turn = relationship("ChatTurn", back_populates="feedback")
 
 
+class ChatGlossaryEntry(Base):
+    """A phrase the player uses, mapped to one fixed thing the chat already
+    understands (specs/chat-visible-grounding.md, L2). The target is a library
+    genre or tag, a status, a platform, or one game; never free text, and the
+    phrase is only compared with the question, never put in a prompt."""
+    __tablename__ = "chat_glossary"
+    __table_args__ = (UniqueConstraint("user_id", "phrase", name="uq_chat_glossary_user_phrase"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    phrase = Column(String(40), nullable=False)
+    kind = Column(String(10), nullable=False)              # genre | status | platform | game
+    target = Column(String(60), nullable=True)             # genre term, status or platform key
+    game_id = Column(Integer, ForeignKey("games.id", ondelete="CASCADE"), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
 class GameReview(Base):
     """
     Stores Steam community reviews used to build the LLM training dataset.
