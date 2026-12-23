@@ -12,19 +12,19 @@ pytestmark = pytest.mark.asyncio
 class TestModelUnavailable:
     async def test_a_failing_model_is_an_error_status_not_a_normal_answer(self, client, db):
         seed_library(db, make_user(db))
-        response = await ask(client, "How many games do I own, and what should I play?", FakeOllama(error=ConnectionError("refused")))
+        response = await ask(client, "How many games do I own, and why?", FakeOllama(error=ConnectionError("refused")))
         assert response.status_code == 503
 
     async def test_the_internal_model_address_is_never_shown(self, client, db):
         seed_library(db, make_user(db))
-        response = await ask(client, "How many games do I own, and what should I play?", FakeOllama(error=ConnectionError("refused")))
+        response = await ask(client, "How many games do I own, and why?", FakeOllama(error=ConnectionError("refused")))
         assert "test-ollama" not in response.text
         assert "11434" not in response.text
 
     async def test_a_timeout_and_an_outage_are_told_apart(self, client, db):
         seed_library(db, make_user(db))
-        down = await ask(client, "How many games do I own, and what should I play?", FakeOllama(error=ConnectionError("refused")))
-        slow = await ask(client, "How many games do I own, and what should I play?", FakeOllama(error=TimeoutError("read timed out")))
+        down = await ask(client, "How many games do I own, and why?", FakeOllama(error=ConnectionError("refused")))
+        slow = await ask(client, "How many games do I own, and why?", FakeOllama(error=TimeoutError("read timed out")))
         assert down.status_code == 503
         assert slow.status_code == 504
         assert down.json()["detail"] != slow.json()["detail"]
@@ -44,7 +44,7 @@ class TestEmptyReply:
         to six messages). The server now accepts the turn and drops it."""
         seed_library(db, make_user(db))
         history = [{"role": "user", "content": "hello"}, {"role": "assistant", "content": ""}]
-        response = await ask(client, "How many games do I own, and what should I play?", FakeOllama("ok"), history=history)
+        response = await ask(client, "How many games do I own, and why?", FakeOllama("ok"), history=history)
         assert response.status_code == 200
 
 
@@ -61,10 +61,11 @@ class TestOversizedInput:
         response = await ask(client, "x" * 500, FakeOllama("ok"))
         assert response.status_code == 200
 
-    async def test_an_empty_message_is_refused(self, client, db):
+    async def test_an_empty_message_gets_a_friendly_reply_without_the_model(self, client, db):
         seed_library(db, make_user(db))
-        response = await ask(client, "", FakeOllama("ok"))
-        assert response.status_code == 422
+        fake = FakeOllama("ok")
+        response = await ask(client, "", fake)
+        assert response.status_code == 200 and fake.calls == []
 
 
 class TestSlowModel:
@@ -73,7 +74,7 @@ class TestSlowModel:
         add its own failure on a reply that did arrive."""
         seed_library(db, make_user(db))
         fake = FakeOllama("Your library has 12 games.", simulated_seconds=85)
-        response = await ask(client, "How many games do I own, and what should I play?", fake)
+        response = await ask(client, "How many games do I own, and why?", fake)
         assert response.status_code == 200
         assert response.json()["response"] == "Your library has 12 games."
 
