@@ -73,4 +73,36 @@ describe("GlossarySuggestion", () => {
     await userEvent.click(screen.getByRole("button", { name: /no thanks/i }))
     await waitFor(() => expect(screen.queryByText(/didn.t recognise/i)).not.toBeInTheDocument())
   })
+
+  it("moves focus to the first field when the form opens", async () => {
+    setup()
+    await userEvent.click(screen.getByRole("button", { name: /remember/i }))
+    await waitFor(() => expect(screen.getByLabelText(/kind/i)).toHaveFocus())
+  })
+
+  it("announces the saved word in a status region and tells the page it is done", async () => {
+    const onDone = vi.fn()
+    setup({ onDone })
+    await userEvent.click(screen.getByRole("button", { name: /remember/i }))
+    await userEvent.selectOptions(await screen.findByLabelText(/means/i), "card battler")
+    await userEvent.click(screen.getByRole("button", { name: /^save$/i }))
+    expect(await screen.findByRole("status")).toHaveTextContent(/remembered/i)
+    expect(onDone).toHaveBeenCalledTimes(1)
+  })
+
+  it("tells the page when the player says no thanks", async () => {
+    const onDone = vi.fn()
+    setup({ onDone })
+    await userEvent.click(screen.getByRole("button", { name: /no thanks/i }))
+    expect(onDone).toHaveBeenCalledTimes(1)
+  })
+
+  it("offers a retry when the choices could not be loaded", async () => {
+    const loadOptions = vi.fn().mockRejectedValueOnce(new Error("down")).mockResolvedValue(options)
+    setup({ loadOptions })
+    await userEvent.click(screen.getByRole("button", { name: /remember/i }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(/could not be loaded/i)
+    await userEvent.click(screen.getByRole("button", { name: /try again/i }))
+    expect(await screen.findByLabelText(/means/i)).toBeInTheDocument()
+  })
 })

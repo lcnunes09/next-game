@@ -309,6 +309,11 @@ function ChatPageBody() {
     }
   }
 
+  function clearSuggestion(index: number) {
+    if (!activeId) return
+    updateSession(activeId, activeMessages.map((m, j) => (j === index ? { ...m, suggestWord: undefined } : m)))
+  }
+
   async function openWords() {
     setWordsOpen(true)
     setGlossaryFailed(false)
@@ -320,7 +325,13 @@ function ChatPageBody() {
   }
 
   async function removeWord(id: number) {
-    await deleteGlossaryEntry(id)
+    try {
+      await deleteGlossaryEntry(id)
+    } catch (err) {
+      // The word may already be gone (another tab, the command line): show the real list.
+      await openWords()
+      throw err
+    }
     setGlossary((g) => (g ? { ...g, entries: g.entries.filter((e) => e.id !== id) } : g))
   }
 
@@ -491,7 +502,7 @@ function ChatPageBody() {
                   {msg.role === "assistant" && <AnswerBadge source={msg.source} dropped={msg.dropped} />}
                   {msg.role === "assistant" && <ChatGameCards games={msg.games} />}
                   {msg.role === "assistant" && !msg.error && i === activeMessages.length - 1 && (
-                    <GlossarySuggestion word={msg.suggestWord} games={msg.games} loadOptions={async () => (await getGlossary()).options} onSave={addGlossaryEntry} />
+                    <GlossarySuggestion word={msg.suggestWord} games={msg.games} loadOptions={async () => (await getGlossary()).options} onSave={addGlossaryEntry} onDone={() => clearSuggestion(i)} />
                   )}
                   {msg.role === "assistant" && !msg.error && <AnswerFeedback turnId={msg.turnId} games={msg.games} onSend={sendChatFeedback} />}
                   {msg.retryable && i === activeMessages.length - 1 && !loading && (
@@ -561,7 +572,10 @@ function ChatPageBody() {
                 <DialogDescription>Saved on this computer only. They never change a figure; they only help the chat understand your wording.</DialogDescription>
               </DialogHeader>
               {glossaryFailed ? (
-                <p role="alert" className="text-sm text-red-400">Your words could not be loaded. Try again.</p>
+                <div role="alert" className="text-sm text-red-400">
+                  <p>Your words could not be loaded.</p>
+                  <Button size="sm" variant="ghost" onClick={openWords}>Try again</Button>
+                </div>
               ) : glossary ? (
                 <GlossaryPanel enabled={glossary.enabled} entries={glossary.entries} onDelete={removeWord} />
               ) : (

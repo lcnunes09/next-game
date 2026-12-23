@@ -84,3 +84,11 @@ async def test_a_word_already_in_the_glossary_is_not_suggested_again(client, db,
     await client.post("/api/llm/chat/glossary", json={"phrase": "deckbuilder", "kind": "genre", "target": "card battler"})
     r = await ask(client, "which of my deckbuilder games have I finished?", FakeOllama("ok"))
     assert r.json()["suggest_word"] is None
+
+
+async def test_only_words_that_could_be_saved_are_suggested(db, user):
+    from api.llm_router import _suggestion
+    assert _suggestion(db, user, "deckbuilder") == "deckbuilder"
+    assert _suggestion(db, user, "4-") is None
+    assert _suggestion(db, user, "x-") is None
+    assert _suggestion(db, user, "a" * 41) is None
