@@ -61,10 +61,11 @@ class TestOversizedInput:
         response = await ask(client, "x" * 500, FakeOllama("ok"))
         assert response.status_code == 200
 
-    async def test_an_empty_message_is_refused(self, client, db):
+    async def test_an_empty_message_gets_a_friendly_reply_without_the_model(self, client, db):
         seed_library(db, make_user(db))
-        response = await ask(client, "", FakeOllama("ok"))
-        assert response.status_code == 422
+        fake = FakeOllama("ok")
+        response = await ask(client, "", fake)
+        assert response.status_code == 200 and fake.calls == []
 
 
 class TestSlowModel:
