@@ -1996,6 +1996,18 @@ class TestChatHoursChecks:
         assert "114.9" not in wrong
         assert "225.7 hours" in right
 
+    def test_a_short_name_inside_a_longer_one_does_not_borrow_its_hours(self) -> None:
+        grounding = _grounding(
+            hours_by_name={"hades": {12.0}, "hades ii": {100.0}},
+            sheet_hours={4005.5}, injected_names=["Hades", "Hades II"],
+        )
+        wrong, _ = _check_chat_numbers("Hades II has 12 hours.", grounding)
+        right, _ = _check_chat_numbers("Hades II has 100 hours.", grounding)
+        plain, _ = _check_chat_numbers("Hades has 12 hours.", grounding)
+        assert "12 hours" not in wrong
+        assert "100 hours" in right
+        assert "12 hours" in plain
+
     def test_a_game_sentence_may_still_cite_the_library_total(self) -> None:
         grounding = _grounding(hours_by_name={"assassin's creed shadows": {225.7}}, sheet_hours={4005.5})
         text, _ = _check_chat_numbers("Assassin's Creed Shadows has 225.7 hours of your 4,005.5 total.", grounding)

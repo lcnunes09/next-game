@@ -1151,9 +1151,13 @@ def _hours_allowed_in(sentence: str, grounding: "GroundingContext") -> set:
         return grounding.known_hours
     text = _normalize_apostrophes(sentence).lower()
     named: set = set()
-    for name, game_hours in grounding.hours_by_name.items():
-        if _normalize_apostrophes(name) in text:
-            named |= game_hours
+    # Longest name first, each match removed, so "Hades" inside "Hades II"
+    # does not count as the shorter game being named too.
+    for name in sorted(grounding.hours_by_name, key=len, reverse=True):
+        pattern = re.compile(rf"(?<!\w){re.escape(_normalize_apostrophes(name))}(?!\w)")
+        if pattern.search(text):
+            named |= grounding.hours_by_name[name]
+            text = pattern.sub(" ", text)
     return (named | grounding.sheet_hours) if named else grounding.known_hours
 
 

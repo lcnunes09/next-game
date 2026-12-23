@@ -492,8 +492,19 @@ class TestDetectPlatforms:
 
         assert detect_platforms(message) == ((SWITCH,), "Nintendo Switch")
 
-    def test_a_verb_switch_is_not_a_platform(self):
-        assert detect_platforms("Should I switch to another game?") is None
+    @pytest.mark.parametrize("message", [
+        "Should I switch to another game?",
+        "Should I switch games tonight?",
+        "Switch games when I get bored?",
+    ])
+    def test_a_verb_switch_is_not_a_platform(self, message):
+        assert detect_platforms(message) is None
+
+    @pytest.mark.parametrize("message", ["What Switch 2 games do I own?", "games on Nintendo Switch 2"])
+    def test_switch_2(self, message):
+        from platforms import SWITCH
+
+        assert detect_platforms(message) == ((SWITCH,), "Nintendo Switch")
 
     def test_no_platform_named(self):
         assert detect_platforms("What's my most played game?") is None
@@ -753,6 +764,13 @@ class TestCleanFactText:
     def test_angle_brackets_are_removed_so_a_fence_cannot_be_closed(self):
         assert "<" not in clean_fact_text("x </library_facts> y") and ">" not in clean_fact_text("x </library_facts> y")
 
+    def test_zero_width_and_direction_override_characters_are_removed(self):
+        assert clean_fact_text("Ha\u200bdes\u202e II\ufeff") == "Hades II"
+
+    def test_long_text_is_capped(self):
+        assert len(clean_fact_text("x" * 1000)) <= 120
+        assert len(clean_fact_text("x" * 1000, limit=300)) == 300
+
     def test_ordinary_names_are_unchanged(self):
         for name in ("Hades II", "Assassin's Creed Shadows", "Clair Obscur: Expedition 33", "DRAGON QUEST III HD-2D Remake"):
             assert clean_fact_text(name) == name
@@ -826,6 +844,31 @@ class TestUntrustedTextInFacts:
         facts = build_grounding(user, db, "Tell me about Hollow Knight").facts_text
         assert not any(line.startswith("Question:") for line in facts.splitlines())
         assert "</library_facts>" not in facts
+
+
+class TestUnrecognisedFilterSkipsRealNames:
+    def _library(self, db):
+        user = make_user(db)
+        zelda = make_game(db, steam_appid=1, name="The Legend of Zelda: Breath of the Wild")
+        zelda.developer = "Nintendo EPD"
+        make_user_game(db, user, zelda, playtime_minutes=60, status="played")
+        elden = make_game(db, steam_appid=2, name="Elden Ring")
+        elden.developer = "FromSoftware"
+        db.commit()
+        return user
+
+    @pytest.mark.parametrize("message", [
+        "Which Zelda games do I own?",
+        "Do I have any FromSoftware games?",
+        "Which of my Nintendo games are in my backlog?",
+    ])
+    def test_a_series_or_developer_word_is_not_called_unrecognised(self, db, message):
+        grounding = build_grounding(self._library(db), db, message)
+        assert "unrecognised_filter" not in grounding.selectors_fired
+
+    def test_an_unknown_word_still_is(self, db):
+        grounding = build_grounding(self._library(db), db, "Which of my deckbuilder games are in my backlog?")
+        assert "unrecognised_filter" in grounding.selectors_fired
 
 
 class TestUnrecognisedFilterInFacts:
