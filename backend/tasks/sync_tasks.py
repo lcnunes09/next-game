@@ -402,6 +402,7 @@ def sync_psn_library_task(self, user_id: int = None):
     """
     from database import SessionLocal
     from models import PlatformAccount
+    from services import sync_state
     import platforms
 
     db = SessionLocal()
@@ -505,6 +506,7 @@ def sync_switch_library_task(self, user_id: int = None):
     """
     from database import SessionLocal
     from models import PlatformAccount
+    from services import sync_state
     import platforms
 
     db = SessionLocal()
