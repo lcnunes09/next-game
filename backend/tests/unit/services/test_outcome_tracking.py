@@ -1,6 +1,6 @@
 """
 Tests for services/outcome_tracking.py — turning delivered recommendations
-into stored outcomes (enhanced-recommendations Phase 5).
+into stored outcomes (specs/enhanced-recommendations.md Phase 5).
 """
 from datetime import datetime, timedelta, timezone
 
