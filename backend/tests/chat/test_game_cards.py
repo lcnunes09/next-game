@@ -114,6 +114,16 @@ async def test_a_removed_sentence_leaves_no_card(client, db):
     assert named not in [g["name"] for g in body["games"]]
 
 
+def test_a_common_word_title_leading_a_list_line_keeps_its_card(db):
+    from services.chat_grounding import games_named_in, load_library_snapshot
+    user = _library_sync(db, (1, "Control"), (2, "Inside"))
+    rows = load_library_snapshot(user, db)
+    text = "- Control: 12.5h (playing)\n- Inside: 3h (played)"
+    assert sorted(ug.game.name for ug in games_named_in(text, rows)) == ["Control", "Inside"]
+    # still no card for the plain word opening a sentence
+    assert games_named_in("Control is a feeling.", rows) == []
+
+
 def test_the_apps_own_list_lines_keep_their_cards(db):
     # Called directly: the model's own figures would be checked and removed,
     # but the app's fact lines are shown as they are.

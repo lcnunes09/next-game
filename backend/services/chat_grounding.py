@@ -955,7 +955,8 @@ def games_named_in(text: str, rows: list[UserGame], cap: Optional[int] = None) -
                 continue
             before = content[:match.start()]
             quoted = bool(before) and before[-1] in _QUOTES
-            if plain and not quoted and name.lower() in _COMMON_TITLE_WORDS and _SENTENCE_START.search(before):
+            label = content[match.end():match.end() + 1] == ":"  # "- Control: 12.5h", the app's own list line
+            if plain and not quoted and not label and name.lower() in _COMMON_TITLE_WORDS and _SENTENCE_START.search(before):
                 continue
             hit = match
             break

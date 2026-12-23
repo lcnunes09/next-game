@@ -53,4 +53,12 @@ describe("AnswerFeedback", () => {
     await userEvent.click(screen.getByRole("button", { name: /good answer/i }))
     await waitFor(() => expect(screen.getByText(/thanks/i)).toBeInTheDocument())
   })
+
+  it("says so when learning has been turned off, instead of a generic error", async () => {
+    const off = Object.assign(new Error("API error 409: {}"), { status: 409 })
+    render(<AnswerFeedback turnId={5} onSend={vi.fn().mockRejectedValue(off)} />)
+    await userEvent.click(screen.getByRole("button", { name: /good answer/i }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(/turned off/i)
+    expect(screen.queryByRole("button", { name: /good answer/i })).not.toBeInTheDocument()
+  })
 })
