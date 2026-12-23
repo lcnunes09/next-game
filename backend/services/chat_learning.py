@@ -11,6 +11,7 @@ fact the app computed.
 from __future__ import annotations
 
 import os
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -148,6 +149,45 @@ def export_rows(db: Session, user: User) -> list[dict]:
             "month": turn.created_at.strftime("%Y-%m") if turn.created_at else None,
         })
     return out
+
+
+def quality_report(db: Session, user: User) -> dict:
+    """How the chat has been doing, as figures only: no question, answer or
+    note text. It only reads; nothing is pruned or changed here.
+
+    The rates are over answers the model wrote (not direct answers or
+    notices), because those are the ones that can need correcting.
+    corrected_rate: share where the checks removed at least one sentence,
+    including answers that then fell back to facts. facts_only_rate: share
+    that fell back to plain fact lines or "I couldn't answer that reliably".
+    Thumbs count the latest thumb on each answer."""
+    turns = db.query(ChatTurn).filter(ChatTurn.user_id == user.id).all()
+    by_source = dict(sorted(Counter(t.source for t in turns).items()))
+    modelled = [t for t in turns if t.source in ("model", "model_checked", "facts_only", "unreliable")]
+
+    def rate(count: int) -> float:
+        return round(count / len(modelled), 3) if modelled else 0.0
+
+    latest_thumb: dict[int, int] = {}
+    notes = 0
+    for f in db.query(ChatFeedback).filter(ChatFeedback.user_id == user.id).order_by(ChatFeedback.id).all():
+        if f.rating in (1, -1):
+            latest_thumb[f.turn_id] = f.rating
+        if f.correction:
+            notes += 1
+    selectors = Counter(name for t in turns for name in t.selectors.split(",") if name)
+    return {
+        "enabled": is_on(user),
+        "turns": len(turns),
+        "by_source": by_source,
+        "corrected_rate": rate(sum(1 for t in modelled if t.dropped_sentences > 0)),
+        "facts_only_rate": rate(sum(1 for t in modelled if t.source in ("facts_only", "unreliable"))),
+        "thumbs_up": sum(1 for v in latest_thumb.values() if v == 1),
+        "thumbs_down": sum(1 for v in latest_thumb.values() if v == -1),
+        "notes": notes,
+        "slowest_ms": sorted((t.model_ms for t in turns), reverse=True)[:5],
+        "selectors": dict(sorted(selectors.items())),
+    }
 
 
 # Worst first. Used to order and label the questions worth turning into
