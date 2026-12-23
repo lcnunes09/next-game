@@ -35,12 +35,15 @@ def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
                    f"retention_months: {chat_learning.RETENTION_MONTHS}"]
     if command == "report":
         lines: list[str] = []
-        for user in users:
+        for number, user in enumerate(users, start=1):
             report = chat_learning.quality_report(db, user)
+            if len(users) > 1:
+                lines.append(f"account {number} of {len(users)}")
             lines += [
+                f"learning: {'on' if report['enabled'] else 'off'}",
                 f"turns: {report['turns']}",
                 "by source: " + (", ".join(f"{k} {v}" for k, v in report["by_source"].items()) or "none"),
-                f"answers with a sentence removed: {report['corrected_rate']:.1%}",
+                f"answers with a sentence removed (including fallbacks): {report['corrected_rate']:.1%}",
                 f"answers that fell back to facts: {report['facts_only_rate']:.1%}",
                 f"thumbs up {report['thumbs_up']}, thumbs down {report['thumbs_down']}, notes {report['notes']}",
                 "slowest (ms): " + (", ".join(map(str, report["slowest_ms"])) or "none"),

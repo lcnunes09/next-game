@@ -174,8 +174,8 @@ def test_old_turns_are_also_removed_when_reading_status_or_exporting(db):
 
 
 class TestQualityReport:
-    def _add(self, db, user, source, ms=100, rating=None, question="q"):
-        turn = _turn(db, user, source=source, model_ms=ms, question=question)
+    def _add(self, db, user, source, ms=100, rating=None, question="q", dropped=0):
+        turn = _turn(db, user, source=source, model_ms=ms, question=question, dropped_sentences=dropped)
         if rating is not None:
             chat_learning.record_feedback(db, user, turn.id, rating=rating)
         return turn
@@ -188,14 +188,23 @@ class TestQualityReport:
 
     def test_it_counts_sources_and_rates(self, db):
         user = make_user(db)
-        for source in ["model", "model", "model_checked", "facts_only", "direct", "direct", "unreliable", "notice"]:
+        for source in ["model", "model", "direct", "direct", "notice"]:
             self._add(db, user, source)
+        self._add(db, user, "model_checked", dropped=1)
+        self._add(db, user, "facts_only", dropped=2)
+        self._add(db, user, "unreliable", dropped=1)
         report = chat_learning.quality_report(db, user)
         assert report["turns"] == 8
         assert report["by_source"] == {"direct": 2, "facts_only": 1, "model": 2, "model_checked": 1, "notice": 1, "unreliable": 1}
-        # rates are over the answers the model wrote or that were checked, not direct ones
-        assert report["corrected_rate"] == round(1 / 5, 3)
+        # over the 5 answers the model wrote: direct answers and notices are excluded
+        assert report["corrected_rate"] == round(3 / 5, 3)
         assert report["facts_only_rate"] == round(2 / 5, 3)
+
+    def test_a_removed_sentence_counts_even_when_the_answer_fell_back_to_facts(self, db):
+        user = make_user(db)
+        self._add(db, user, "facts_only", dropped=3)
+        self._add(db, user, "model")
+        assert chat_learning.quality_report(db, user)["corrected_rate"] == 0.5
 
     def test_it_counts_thumbs_and_notes(self, db):
         user = make_user(db)
@@ -205,6 +214,13 @@ class TestQualityReport:
         chat_learning.record_feedback(db, user, turn.id, rating=-1, correction="wrong")
         report = chat_learning.quality_report(db, user)
         assert (report["thumbs_up"], report["thumbs_down"], report["notes"]) == (1, 2, 1)
+
+    def test_a_flipped_thumb_counts_once_by_its_latest_value(self, db):
+        user = make_user(db)
+        turn = self._add(db, user, "model", rating=1)
+        chat_learning.record_feedback(db, user, turn.id, rating=-1)
+        report = chat_learning.quality_report(db, user)
+        assert (report["thumbs_up"], report["thumbs_down"]) == (0, 1)
 
     def test_slowest_turns_are_figures_only(self, db):
         user = make_user(db)
@@ -226,6 +242,21 @@ class TestQualityReport:
         self._add(db, other, "model")
         assert chat_learning.quality_report(db, user)["turns"] == 0
 
+    def test_it_deletes_nothing(self, db):
+        user = make_user(db)
+        old = self._add(db, user, "model")
+        old.created_at = datetime.now(timezone.utc) - timedelta(days=31 * 13)
+        db.commit()
+        chat_learning.quality_report(db, user)
+        assert db.query(ChatTurn).count() == 1
+
+    def test_it_says_whether_learning_is_on(self, db):
+        user = make_user(db)
+        assert chat_learning.quality_report(db, user)["enabled"] is True
+        chat_learning.set_enabled(db, user, False)
+        report = chat_learning.quality_report(db, user)
+        assert report["enabled"] is False and report["turns"] == 0
+
 
 class TestReportCli:
     def test_report_prints_plain_lines_without_text(self, db):
@@ -235,3 +266,14 @@ class TestReportCli:
         assert code == 0
         text = "\n".join(lines)
         assert "turns: 1" in text and "secret" not in text
+
+    def test_several_accounts_are_labelled(self, db):
+        make_user(db)
+        make_user(db, steam_id="76561198000000005", name="Second")
+        code, lines = run_cli(["report"], db)
+        assert code == 0
+        assert [line for line in lines if line.startswith("account ")] == ["account 1 of 2", "account 2 of 2"]
+
+    def test_one_account_has_no_label(self, db):
+        make_user(db)
+        assert not [line for line in run_cli(["report"], db)[1] if line.startswith("account ")]

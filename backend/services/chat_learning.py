@@ -151,30 +151,38 @@ def export_rows(db: Session, user: User) -> list[dict]:
 
 def quality_report(db: Session, user: User) -> dict:
     """How the chat has been doing, as figures only: no question, answer or
-    note text. The rates are over answers the model wrote (not direct answers
-    or notices), because those are the ones that can need correcting.
+    note text. It only reads; nothing is pruned or changed here.
 
-    corrected_rate: share of model answers with a sentence removed by the
-    checks. facts_only_rate: share that fell back to plain fact lines or "I
-    couldn't answer that reliably"."""
-    prune(db, RETENTION_MONTHS)
+    The rates are over answers the model wrote (not direct answers or
+    notices), because those are the ones that can need correcting.
+    corrected_rate: share where the checks removed at least one sentence,
+    including answers that then fell back to facts. facts_only_rate: share
+    that fell back to plain fact lines or "I couldn't answer that reliably".
+    Thumbs count the latest thumb on each answer."""
     turns = db.query(ChatTurn).filter(ChatTurn.user_id == user.id).all()
     by_source = dict(sorted(Counter(t.source for t in turns).items()))
-    modelled = sum(by_source.get(k, 0) for k in ("model", "model_checked", "facts_only", "unreliable"))
+    modelled = [t for t in turns if t.source in ("model", "model_checked", "facts_only", "unreliable")]
 
     def rate(count: int) -> float:
-        return round(count / modelled, 3) if modelled else 0.0
+        return round(count / len(modelled), 3) if modelled else 0.0
 
-    feedback = db.query(ChatFeedback).filter(ChatFeedback.user_id == user.id).all()
+    latest_thumb: dict[int, int] = {}
+    notes = 0
+    for f in db.query(ChatFeedback).filter(ChatFeedback.user_id == user.id).order_by(ChatFeedback.id).all():
+        if f.rating in (1, -1):
+            latest_thumb[f.turn_id] = f.rating
+        if f.correction:
+            notes += 1
     selectors = Counter(name for t in turns for name in t.selectors.split(",") if name)
     return {
+        "enabled": is_on(user),
         "turns": len(turns),
         "by_source": by_source,
-        "corrected_rate": rate(by_source.get("model_checked", 0)),
-        "facts_only_rate": rate(by_source.get("facts_only", 0) + by_source.get("unreliable", 0)),
-        "thumbs_up": sum(1 for f in feedback if f.rating == 1),
-        "thumbs_down": sum(1 for f in feedback if f.rating == -1),
-        "notes": sum(1 for f in feedback if f.correction),
+        "corrected_rate": rate(sum(1 for t in modelled if t.dropped_sentences > 0)),
+        "facts_only_rate": rate(sum(1 for t in modelled if t.source in ("facts_only", "unreliable"))),
+        "thumbs_up": sum(1 for v in latest_thumb.values() if v == 1),
+        "thumbs_down": sum(1 for v in latest_thumb.values() if v == -1),
+        "notes": notes,
         "slowest_ms": sorted((t.model_ms for t in turns), reverse=True)[:5],
         "selectors": dict(sorted(selectors.items())),
     }
