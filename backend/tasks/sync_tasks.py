@@ -42,15 +42,16 @@ def resolve_scheduled_steam_id() -> str | None:
 
 
 def bust_stats_cache(user_id: int) -> None:
-    """Drop the cached Stats and Patterns totals for a user.
+    """Drop every cache built from the user's library after a background sync.
 
-    A background sync changes playtime and status without anyone touching the
-    library screen, so without this the Stats page keeps serving numbers that
-    can be up to five minutes behind the library the assistant reads live.
+    A sync changes playtime, status and ownership without anyone touching the
+    library screen, so Stats, Discover and Continue Playing would otherwise
+    keep serving results built from the library as it was before the sync.
+    Kept under its old name for the existing call sites.
     """
-    from api.stats import _invalidate
+    from services.library_cache import library_changed
 
-    _invalidate(user_id)
+    library_changed(user_id)
 
 
 def run_async(coro):
@@ -272,6 +273,8 @@ def sync_xbox_library_task(self, user_id: int = None):
 
         if account is None:
             return {"skipped": "no_xbox_account_linked"}
+        # Plain value, read before any commit can fail and expire the row.
+        account_user_id = account.user_id
         unreadable = sync_state.skip_if_token_unreadable(db, account)
         if unreadable:
             return unreadable
@@ -308,7 +311,7 @@ def sync_xbox_library_task(self, user_id: int = None):
             logger.exception("Xbox sync failed for user %s", account.user_id)
             return {"error": "sync_failed"}
         finally:
-            bust_stats_cache(account.user_id)
+            bust_stats_cache(account_user_id)
             account.sync_started_at = None
             db.commit()
     except Exception as exc:  # noqa: BLE001
@@ -356,6 +359,8 @@ def run_psn_sync(db, account) -> dict:
     now = datetime.now(timezone.utc)
     if account.sync_started_at is not None and not sync_state.is_stale(account, now):
         return {"skipped": "sync_already_in_progress"}
+    # Plain value, read before any commit can fail and expire the row.
+    account_user_id = account.user_id
     account.sync_started_at = now
     db.commit()
 
@@ -375,7 +380,7 @@ def run_psn_sync(db, account) -> dict:
         logger.exception("PSN sync failed for user %s", account.user_id)
         return {"error": "sync_failed"}
     finally:
-        bust_stats_cache(account.user_id)
+        bust_stats_cache(account_user_id)
         account.sync_started_at = None
         db.commit()
 
@@ -450,6 +455,8 @@ def run_switch_sync(db, account) -> dict:
     now = datetime.now(timezone.utc)
     if account.sync_started_at is not None and not sync_state.is_stale(account, now):
         return {"skipped": "sync_already_in_progress"}
+    # Plain value, read before any commit can fail and expire the row.
+    account_user_id = account.user_id
     account.sync_started_at = now
     db.commit()
 
@@ -476,7 +483,7 @@ def run_switch_sync(db, account) -> dict:
         logger.exception("Switch sync failed for user %s", account.user_id)
         return {"error": "sync_failed"}
     finally:
-        bust_stats_cache(account.user_id)
+        bust_stats_cache(account_user_id)
         account.sync_started_at = None
         db.commit()
 

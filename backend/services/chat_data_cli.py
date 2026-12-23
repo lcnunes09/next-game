@@ -49,6 +49,9 @@ def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
     if command == "export":
         rows = [row for user in users for row in chat_learning.export_rows(db, user)]
         return 0, [json.dumps(row, ensure_ascii=False) for row in rows]
+    if command == "candidates":
+        rows = [row for user in users for row in chat_learning.golden_candidates(db, user)]
+        return 0, [json.dumps(row, ensure_ascii=False) for row in rows]
     return 2, [USAGE]
 
 
