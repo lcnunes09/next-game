@@ -77,3 +77,16 @@ def test_calibrate_stores_a_performance_row_with_curve_and_error(db: Session):
     assert row.metric_name == "strength_calibration_played_7d"
     assert row.calibration_curve
     assert 0.0 <= row.ece <= 1.0
+
+
+def test_a_failed_save_is_logged_as_an_error_and_does_not_raise(db: Session, caplog, monkeypatch):
+    import logging
+
+    user = make_user(db)
+    delivered = make_recommendation_delivered(db, user, make_game(db, steam_appid=3, name="C"))
+    monkeypatch.setattr(db, "commit", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+
+    with caplog.at_level(logging.ERROR):
+        outcome_tracking.record_strength_scores(db, {delivered.id: 50.0})
+
+    assert any(r.levelno == logging.ERROR and "calibration will miss" in r.message for r in caplog.records)

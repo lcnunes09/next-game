@@ -134,7 +134,7 @@ def record_strength_scores(db: Session, scores: dict[int, float]) -> None:
             row.strength_score = scores[row.id]
         db.commit()
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Could not store strength scores: %s", exc)
+        logger.error("Could not store strength scores for %d deliveries (calibration will miss them): %s", len(scores), exc)
         db.rollback()
 
 
