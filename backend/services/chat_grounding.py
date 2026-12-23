@@ -56,6 +56,19 @@ CATALOG_LOOKUP_CANDIDATE_CAP = 200
 #: so one game's blurb can't dominate the token budget.
 CATALOG_DESCRIPTION_CHARS = 200
 
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f\u2028\u2029<>]")
+
+
+def clean_fact_text(text: Optional[str]) -> str:
+    """Third-party text (a game's name, genres, description) as it is allowed
+    into the prompt: on one line, without control characters or angle
+    brackets. A name that carried a line break could otherwise forge a
+    "Question:" line or close the fence around the facts."""
+    return " ".join(_CONTROL_CHARS_RE.sub(" ", text or "").split())
+
+
+_safe = clean_fact_text
+
 #: A question is about this player's own data when it carries one of these
 #: cues. The strict number validator applies only then — a general gaming
 #: question ("what makes From Software games special?") keeps its
@@ -150,6 +163,11 @@ _PLATFORM_GROUPS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("ps vita", (platform_defs.PS_VITA,), "PS Vita"),
     ("vita", (platform_defs.PS_VITA,), "PS Vita"),
     ("playstation", (platform_defs.PLAYSTATION,) + platform_defs.PS_CONSOLES, "PlayStation"),
+    ("nintendo switch", (platform_defs.SWITCH,), "Nintendo Switch"),
+    ("switch games", (platform_defs.SWITCH,), "Nintendo Switch"),
+    ("on my switch", (platform_defs.SWITCH,), "Nintendo Switch"),
+    ("on switch", (platform_defs.SWITCH,), "Nintendo Switch"),
+    ("my switch", (platform_defs.SWITCH,), "Nintendo Switch"),
     ("xbox", (platform_defs.XBOX,), "Xbox"),
     ("steam", (platform_defs.STEAM,), "Steam"),
     ("pc", (platform_defs.STEAM,), "PC"),
@@ -198,6 +216,11 @@ class GroundingContext:
     # An empty frozenset is a real, meaningful answer too: the filter
     # matched nothing, so no name may be mentioned at all.
     restricted_names: Optional[frozenset[str]] = None
+    # Hours stated per game (lower-cased name -> hours) and hours stated
+    # outside any game's line (the library total). Both empty means "not
+    # known per game", and the validator then accepts any known hours figure.
+    hours_by_name: dict[str, set[float]] = field(default_factory=dict)
+    sheet_hours: set[float] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -240,7 +263,7 @@ def load_wishlist_names(user: User, db: Session) -> dict[int, str]:
         .filter(UserWishlist.user_id == user.id)
         .all()
     )
-    return {w.game_id: w.game.name for w in rows if w.game is not None}
+    return {w.game_id: _safe(w.game.name) for w in rows if w.game is not None}
 
 
 def load_subscription_sources(db: Session, user: User, game_ids: list[int]) -> dict[int, list[str]]:
@@ -282,7 +305,7 @@ def game_fact_lines(ug: UserGame, subscription_sources: Optional[list[str]] = No
     """One owned game's real facts, for a per-game card in the sheet."""
     game = ug.game
     parts = [
-        f"{game.name} — owned: yes",
+        f"{_safe(game.name)} — owned: yes",
         f"status: {ug.status}",
         f"played: {_fmt_hours(ug.playtime_minutes)}",
         f"rating: {ug.personal_rating}/10" if ug.personal_rating is not None else "rating: not rated",
@@ -301,9 +324,9 @@ def game_fact_lines(ug: UserGame, subscription_sources: Optional[list[str]] = No
         parts.append(f"main story length: {signal.hltb_main_hours}h")
     platforms = ug.platforms
     if platforms:
-        parts.append(f"owned on: {', '.join(platforms)}")
+        parts.append(f"owned on: {_safe(', '.join(platforms))}")
     if game.igdb_platforms:
-        parts.append(f"released on: {', '.join(game.igdb_platforms)}")
+        parts.append(f"released on: {_safe(', '.join(game.igdb_platforms))}")
     if subscription_sources:
         parts.append("in subscription: " + ", ".join(subscriptions.LABELS.get(s, s) for s in subscription_sources))
     if on_wishlist:
@@ -342,8 +365,8 @@ def render_fact_sheet(rows: list[UserGame], wishlist: dict[int, str]) -> tuple[s
     if most_played:
         lines.append("Most played, highest first:")
         for ug in most_played:
-            lines.append(f"- {ug.game.name}: {_fmt_hours(ug.playtime_minutes)} ({ug.status})")
-            names.append(ug.game.name)
+            lines.append(f"- {_safe(ug.game.name)}: {_fmt_hours(ug.playtime_minutes)} ({ug.status})")
+            names.append(_safe(ug.game.name))
 
     top_rated = sorted(
         rated, key=lambda ug: (ug.personal_rating, ug.playtime_minutes or 0), reverse=True,
@@ -351,8 +374,8 @@ def render_fact_sheet(rows: list[UserGame], wishlist: dict[int, str]) -> tuple[s
     if top_rated:
         lines.append("Highest rated, highest first:")
         for ug in top_rated:
-            lines.append(f"- {ug.game.name}: {ug.personal_rating}/10 ({ug.status})")
-            names.append(ug.game.name)
+            lines.append(f"- {_safe(ug.game.name)}: {ug.personal_rating}/10 ({ug.status})")
+            names.append(_safe(ug.game.name))
 
     recent = sorted(
         (ug for ug in rows if ug.last_played is not None),
@@ -363,10 +386,10 @@ def render_fact_sheet(rows: list[UserGame], wishlist: dict[int, str]) -> tuple[s
         lines.append("Most recently played, most recent first:")
         for ug in recent:
             lines.append(
-                f"- {ug.game.name}: last played {_fmt_date(ug.last_played)}, "
+                f"- {_safe(ug.game.name)}: last played {_fmt_date(ug.last_played)}, "
                 f"{_fmt_hours(ug.playtime_minutes)} total ({ug.status})"
             )
-            names.append(ug.game.name)
+            names.append(_safe(ug.game.name))
 
     return "\n".join(lines), names
 
@@ -388,6 +411,29 @@ def numbers_in(text: str, names: tuple[str, ...] | list[str] = ()) -> tuple[set[
     stripped = _HOURS_TOKEN_RE.sub(" ", stripped)
     counts = {float(m.group(0).replace(",", "")) for m in _NUMERAL_RE.finditer(stripped)}
     return counts, hours_, ratings
+
+
+def hours_by_game(facts_text: str, names: list[str]) -> tuple[dict[str, set[float]], set[float]]:
+    """(hours stated on each game's own line, hours stated on lines that name
+    no game). Line by line, because every fact line states one game or none."""
+    by_name: dict[str, set[float]] = {}
+    sheet: set[float] = set()
+    ordered = sorted({n for n in names if n}, key=len, reverse=True)
+    for line in facts_text.splitlines():
+        rest = line
+        present = []
+        for name in ordered:
+            pattern = re.compile(re.escape(name), re.IGNORECASE)
+            if pattern.search(rest):
+                present.append(name)
+                rest = pattern.sub(" ", rest)
+        found = {float(m.group(1).replace(",", "")) for m in _HOURS_TOKEN_RE.finditer(rest)}
+        if present:
+            for name in present:
+                by_name.setdefault(name.lower(), set()).update(found)
+        else:
+            sheet.update(found)
+    return by_name, sheet
 
 
 # ── Selectors ──────────────────────────────────────────────────────────────
@@ -428,6 +474,35 @@ def detect_platforms(message: str) -> Optional[tuple[tuple[str, ...], str]]:
     return None
 
 
+#: Words that sit before "games" without naming a genre or platform. Anything
+#: else there, once genre, status and platform detection all missed, is
+#: probably a filter the assistant cannot apply.
+_NOT_A_FILTER_WORDS = frozenset("""
+    my the any all other some these those many most least more fewer few couple
+    played unplayed owned own favorite favourite favorites recent recently latest
+    best worst top new newest old oldest free good great long longest short shortest
+    highest lowest rated completed finished beaten paused abandoned wishlist wishlisted
+    backlog recommended similar popular upcoming big small hard easy fun same
+    i you we game library steam what which how
+""".split())
+_FILTER_WORD_RE = re.compile(
+    r"\b(?:my|any|which|what|the|of my)\s+([a-z][a-z\-']{3,24})\s+games\b", re.IGNORECASE,
+)
+
+
+def detect_unrecognised_filter(message: str) -> Optional[str]:
+    """The word before "games" in "my zombie games" when it is not a genre
+    or platform the selectors know, so the answer can say so instead
+    of quietly covering the whole library as if it had been filtered."""
+    if detect_genre(message) or detect_platforms(message):
+        return None
+    for match in _FILTER_WORD_RE.finditer(message or ""):
+        word = match.group(1).lower()
+        if word not in _NOT_A_FILTER_WORDS and word not in _GENRE_TERMS:
+            return word
+    return None
+
+
 def requests_recency(message: str) -> bool:
     return bool(_RECENCY_RE.search(message or ""))
 
@@ -437,12 +512,17 @@ def requests_recency(message: str) -> bool:
 _NOT_A_TITLE_RE = re.compile(r"^(in|on|any|a|an|the|some|more|many|games?)\b", re.IGNORECASE)
 
 
+#: A bare pronoun after "do I own" points at a title named elsewhere in the
+#: message ("Elden Ring, do I own it?"), it is not a title itself.
+_PRONOUNS = frozenset({"it", "that", "this", "them", "those", "these", "that one", "this one"})
+
+
 def detect_ownership_question(message: str) -> Optional[str]:
     for pattern in _OWNERSHIP_RES:
         match = pattern.search(message or "")
         if match:
             phrase = re.split(r"[?.!,]| and | or ", match.group(1))[0].strip(" \"'“”‘’")
-            if not phrase or _NOT_A_TITLE_RE.match(phrase):
+            if not phrase or _NOT_A_TITLE_RE.match(phrase) or phrase.lower() in _PRONOUNS:
                 return None
             return phrase
     return None
@@ -531,7 +611,7 @@ def resolve_library_games(message: str, rows: list[UserGame], wishlist: dict[int
     msg_tokens = {w for w in msg_words if len(w) >= 4}
 
     candidates: list[tuple[int, str, Optional[UserGame], bool]] = [
-        (ug.game_id, ug.game.name, ug, ug.game_id in wishlist) for ug in rows if ug.game is not None
+        (ug.game_id, _safe(ug.game.name), ug, ug.game_id in wishlist) for ug in rows if ug.game is not None
     ]
     seen_ids = {c[0] for c in candidates}
     candidates.extend((gid, name, None, True) for gid, name in wishlist.items() if gid not in seen_ids)
@@ -589,13 +669,13 @@ def catalog_game_fact_lines(game: Game, on_wishlist: bool) -> str:
     genre/rating/length/where it's released, from the same IGDB/HLTB data
     already shown elsewhere in this app, never anything personal (no
     status/hours/rating-by-you, since there is none)."""
-    parts = [f"{game.name} — owned: no"]
+    parts = [f"{_safe(game.name)} — owned: no"]
     if game.genres:
-        parts.append(f"genres: {', '.join(game.genres)}")
+        parts.append(f"genres: {_safe(', '.join(game.genres))}")
     if game.themes:
-        parts.append(f"themes: {', '.join(game.themes)}")
+        parts.append(f"themes: {_safe(', '.join(game.themes))}")
     if game.developer:
-        parts.append(f"developer: {game.developer}")
+        parts.append(f"developer: {_safe(game.developer)}")
     if game.release_year:
         parts.append(f"released: {game.release_year}")
     if game.igdb_rating is not None:
@@ -603,10 +683,10 @@ def catalog_game_fact_lines(game: Game, on_wishlist: bool) -> str:
     if game.hltb_main:
         parts.append(f"main story length: ~{round(game.hltb_main)}h")
     if game.igdb_platforms:
-        parts.append(f"available on: {', '.join(game.igdb_platforms)}")
+        parts.append(f"available on: {_safe(', '.join(game.igdb_platforms))}")
     parts.append(f"on wishlist: {'yes' if on_wishlist else 'no'}")
     if game.description:
-        parts.append(f"description: {game.description[:CATALOG_DESCRIPTION_CHARS]}")
+        parts.append(f"description: {_safe(game.description[:CATALOG_DESCRIPTION_CHARS])}")
     return "; ".join(parts)
 
 
@@ -624,6 +704,29 @@ def resolve_referent(message: str, history: Optional[list], rows: list[UserGame]
         if found:
             return found
     return []
+
+
+#: Selectors whose block holds this player's own rows. A question that fires
+#: one of them is about the player's data even with no first-person word
+#: ("Which of those are RPGs?"). A catalog lookup is general knowledge.
+_PERSONAL_SELECTORS = frozenset({
+    "title_lookup", "history_referent", "title_not_found", "subscription", "context_game_ids",
+})
+
+
+def _is_personal(message: str, fired: list[str], history: Optional[list],
+                 library_scoped: bool = False) -> bool:
+    """Personal when the question says so, when a selector pulled the
+    player's own rows in, or when the previous question in the thread was
+    personal (a follow-up inherits it)."""
+    # A genre alone ("fun facts about RPGs") is general knowledge; a status or
+    # platform ("paused", "on Switch") only means something for this library.
+    if is_personal_data_question(message) or _PERSONAL_SELECTORS & set(fired) or library_scoped:
+        return True
+    for turn in reversed(history or []):
+        if turn.get("role") == "user":
+            return is_personal_data_question(turn.get("content") or "")
+    return False
 
 
 def build_grounding(
@@ -682,7 +785,7 @@ def build_grounding(
                 "Catalog lookup for games named in the question (not in your library or wishlist):\n"
                 + "\n".join(f"- {c}" for c in cards)
             )
-            names.extend(g.name for g in catalog_hits)
+            names.extend(_safe(g.name) for g in catalog_hits)
             fired.append("catalog_lookup")
         else:
             asked = detect_ownership_question(message)
@@ -694,6 +797,17 @@ def build_grounding(
 
     platform = detect_platforms(message)
     recency = requests_recency(message)
+    if genre is None and platform is None:
+        unknown = detect_unrecognised_filter(message)
+        if unknown:
+            blocks.append(
+                f"Note: '{unknown}' is not a genre, status or platform this assistant can filter by, "
+                "so the facts here cover the whole library, not a '" + unknown + "' subset."
+            )
+            direct.append(
+                f"I don't recognise '{unknown}' as a genre or platform, so I can't filter your library by it."
+            )
+            fired.append("unrecognised_filter")
     # None: the question is broad, so any real name in facts_text is fair
     # game. Set below the moment a genre/status/platform filter scopes the
     # question to a subset — from then on, a name outside that subset is
@@ -730,13 +844,13 @@ def build_grounding(
         # subset, which is not reliably the true most-recent entries.
         cap = LIST_CAP if recency else FILTER_LIST_CAP
         for ug in matches[:cap]:
-            line = f"- {ug.game.name} ({ug.status}, {_fmt_hours(ug.playtime_minutes)}"
+            line = f"- {_safe(ug.game.name)} ({ug.status}, {_fmt_hours(ug.playtime_minutes)}"
             if show_date:
                 line += f", last played {_fmt_date(ug.last_played)}"
             line += ")"
             lines.append(line)
-            names.append(ug.game.name)
-            restricted.add(ug.game.name)
+            names.append(_safe(ug.game.name))
+            restricted.add(_safe(ug.game.name))
         filtered_block = "\n".join(lines)
         fired.append("filtered_library")
         # Built straight from the same matches, not from anything the model
@@ -749,7 +863,7 @@ def build_grounding(
                 (lambda ug: f"last played {_fmt_date(ug.last_played)}") if show_date
                 else (lambda ug: _fmt_hours(ug.playtime_minutes))
             )
-            items = "; ".join(f"{ug.game.name} ({detail(ug)})" for ug in matches[:cap])
+            items = "; ".join(f"{_safe(ug.game.name)} ({detail(ug)})" for ug in matches[:cap])
             more = f", and {len(matches) - cap} more" if len(matches) > cap else ""
             direct.append(f"{label} ({len(matches)} total): {items}{more}.")
         else:
@@ -763,10 +877,10 @@ def build_grounding(
                  + (" (examples, not all):" if in_sub else "")]
         for ug in in_sub[:FILTER_LIST_CAP]:
             labels = ", ".join(subscriptions.LABELS.get(s, s) for s in sub_sources[ug.game_id])
-            lines.append(f"- {ug.game.name} ({labels}; {ug.status})")
-            names.append(ug.game.name)
+            lines.append(f"- {_safe(ug.game.name)} ({labels}; {ug.status})")
+            names.append(_safe(ug.game.name))
             if restricted is not None:
-                restricted.add(ug.game.name)
+                restricted.add(_safe(ug.game.name))
         blocks.append("\n".join(lines))
         fired.append("subscription")
 
@@ -775,7 +889,7 @@ def build_grounding(
         selected = [ug for ug in rows if ug.game_id in wanted and ug.game is not None]
         if selected:
             blocks.append("Selected games:\n" + "\n".join(f"- {game_fact_lines(ug)}" for ug in selected))
-            names.extend(ug.game.name for ug in selected)
+            names.extend(_safe(ug.game.name) for ug in selected)
             fired.append("context_game_ids")
 
     if filtered_block is not None:
@@ -783,6 +897,7 @@ def build_grounding(
 
     facts_text = "\n\n".join(blocks)
     counts, hours_, ratings = numbers_in(facts_text, names)
+    by_name, sheet_hours = hours_by_game(facts_text, names)
     return GroundingContext(
         facts_text=facts_text,
         known_counts=counts,
@@ -792,5 +907,7 @@ def build_grounding(
         direct_answers=direct,
         selectors_fired=fired,
         restricted_names=frozenset(restricted) if restricted is not None else None,
-        is_personal=is_personal_data_question(message),
+        is_personal=_is_personal(message, fired, history, library_scoped=status is not None or platform is not None),
+        hours_by_name=by_name,
+        sheet_hours=sheet_hours,
     )
