@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache
 from typing import Optional
 
@@ -745,6 +745,54 @@ def _without_titles(message: str, resolved: list) -> str:
     return out
 
 
+# ── Direct answers for a time window ────────────────────────────────────────
+
+_WINDOW_RES: tuple[tuple[str, re.Pattern], ...] = (
+    ("2weeks", re.compile(r"\b(?:last|past|previous) (?:two|2) weeks\b|\bfortnight\b")),
+    ("week", re.compile(r"\b(?:last|past|this) week\b|\blast 7 days\b|\bpast seven days\b")),
+    ("month", re.compile(r"\b(?:last|past|this) month\b|\blast 30 days\b")),
+)
+_WINDOW_DAYS = {"week": 7, "month": 30}
+_WINDOW_LABEL = {"2weeks": "the last two weeks", "week": "the last 7 days", "month": "the last 30 days"}
+
+
+def detect_time_window(message: str) -> Optional[str]:
+    """"2weeks", "week" or "month" when the question names one of those
+    periods, else None. "Recently" is not a window."""
+    text = _norm_term(message)
+    for window, pattern in _WINDOW_RES:
+        if pattern.search(text):
+            return window
+    return None
+
+
+def direct_time_window_answer(window: str, rows: list[UserGame], now: datetime) -> str:
+    """Games played in a window, from the data the app really has: Steam's own
+    last-two-weeks minutes for "2weeks", and each game's last-played date for
+    the others (there are no hours per week, and the answer says so)."""
+    rows = [ug for ug in rows if ug.game is not None]
+    label = _WINDOW_LABEL[window]
+    if window == "2weeks":
+        recent = sorted((ug for ug in rows if (ug.playtime_2weeks or 0) > 0),
+                        key=lambda ug: ug.playtime_2weeks, reverse=True)
+        if not recent:
+            return f"You have no games with playtime recorded in {label}."
+        total = sum(ug.playtime_2weeks for ug in recent)
+        items = ", ".join(f"{_safe(ug.game.name)} ({_fmt_hours(ug.playtime_2weeks)})" for ug in recent[:LIST_CAP])
+        more = f" and {len(recent) - LIST_CAP} more" if len(recent) > LIST_CAP else ""
+        return (f"You played {len(recent)} games in {label}, {_fmt_hours(total)[:-1]} hours in total: "
+                f"{items}{more}.")
+    cutoff = now - timedelta(days=_WINDOW_DAYS[window])
+    recent = sorted((ug for ug in rows if ug.last_played is not None and ug.last_played >= cutoff),
+                    key=lambda ug: ug.last_played, reverse=True)
+    if not recent:
+        return f"You have no games last played in {label}."
+    items = ", ".join(f"{_safe(ug.game.name)} ({_fmt_date(ug.last_played)})" for ug in recent[:LIST_CAP])
+    more = f" and {len(recent) - LIST_CAP} more" if len(recent) > LIST_CAP else ""
+    return (f"{len(recent)} games were last played in {label}: {items}{more}. "
+            "I only have the date each game was last played, not hours per week.")
+
+
 def requests_recency(message: str) -> bool:
     return bool(_RECENCY_RE.search(message or ""))
 
@@ -1055,6 +1103,7 @@ def build_grounding(
     message: str,
     context_game_ids: Optional[list[int]] = None,
     history: Optional[list] = None,
+    now: Optional[datetime] = None,
 ) -> GroundingContext:
     rows = load_library_snapshot(user, db)
     wishlist = load_wishlist_names(user, db)
@@ -1237,7 +1286,11 @@ def build_grounding(
         blocks.append(filtered_block)
 
     aggregate_answer = None
-    if resolved and genre is None and platform is None:
+    window = detect_time_window(message)
+    if window is not None and not resolved and genre is None and platform is None and not (_NOT_PLAIN_AGGREGATE & set(_norm_term(message).split()) - {"it", "that", "this"}):
+        aggregate_answer = direct_time_window_answer(window, rows, now or datetime.now())
+        fired.append("direct_time_window")
+    if aggregate_answer is None and resolved and genre is None and platform is None:
         aggregate_answer = direct_title_answer(message, resolved, from_history="history_referent" in fired)
         if aggregate_answer is not None:
             fired.append("direct_title")

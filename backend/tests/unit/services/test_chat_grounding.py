@@ -16,6 +16,7 @@ from services.chat_grounding import (
     clean_fact_text,
     library_vocabulary,
     detect_aggregate_intent,
+    detect_time_window,
     detect_platforms,
     detect_unrecognised_filter,
     detect_status,
@@ -1216,3 +1217,64 @@ class TestStatusWordsAreNotOwnedFiller:
     def test_a_status_count_is_still_recognised(self):
         assert detect_aggregate_intent("How many games are in my backlog?") == "status:backlog"
         assert detect_aggregate_intent("How many games am I playing right now?") == "status:playing"
+
+
+class TestTimeWindows:
+    """QA finding: "last week" and "last two weeks" had data but got a refusal
+    or a recency claim the dates contradicted."""
+
+    NOW = datetime(2026, 12, 23, 12, 0)
+
+    def _library(self, db):
+        user = make_user(db)
+        specs = [
+            ("Fresh One", 600, 120, datetime(2026, 12, 22)),
+            ("Fresh Two", 900, 60, datetime(2026, 12, 20)),
+            ("Ten Days Ago", 3000, 30, datetime(2026, 12, 13)),
+            ("Long Ago", 300, 0, datetime(2026, 9, 1)),
+        ]
+        for i, (name, minutes, recent, last) in enumerate(specs):
+            game = make_game(db, steam_appid=700 + i, name=name)
+            ug = make_user_game(db, user, game, status="playing", playtime_minutes=minutes, last_played=last)
+            ug.playtime_2weeks = recent
+            db.commit()
+        return user
+
+    @pytest.mark.parametrize("message,window", [
+        ("How many hours did I play in the last two weeks?", "2weeks"),
+        ("Which games did I play in the past 2 weeks?", "2weeks"),
+        ("What did I play last week?", "week"),
+        ("Which games did I play this week?", "week"),
+        ("What did I play last month?", "month"),
+    ])
+    def test_windows_are_recognised(self, message, window):
+        assert detect_time_window(message) == window
+
+    def test_other_questions_have_no_window(self):
+        assert detect_time_window("How many hours have I played in total?") is None
+        assert detect_time_window("What did I play recently?") is None
+
+    def test_two_weeks_uses_the_recent_playtime_figure(self, db):
+        user = self._library(db)
+        answer = build_grounding(user, db, "How many hours did I play in the last two weeks?", now=self.NOW).aggregate_answer
+        assert "3.5 hours" in answer  # 120 + 60 + 30 minutes
+        assert "Fresh One" in answer and "Long Ago" not in answer
+
+    def test_last_week_lists_only_games_played_within_seven_days(self, db):
+        user = self._library(db)
+        answer = build_grounding(user, db, "What did I play last week?", now=self.NOW).aggregate_answer
+        assert "Fresh One" in answer and "Fresh Two" in answer
+        assert "Ten Days Ago" not in answer and "Long Ago" not in answer
+        assert "hours" not in answer.split("per week")[0] or "only" in answer  # no invented weekly hours
+
+    def test_last_month_lists_games_within_thirty_days(self, db):
+        user = self._library(db)
+        answer = build_grounding(user, db, "What did I play last month?", now=self.NOW).aggregate_answer
+        assert "Ten Days Ago" in answer and "Long Ago" not in answer
+
+    def test_nothing_in_the_window_says_so(self, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=800, name="Old")
+        make_user_game(db, user, game, status="played", playtime_minutes=60, last_played=datetime(2025, 1, 1))
+        answer = build_grounding(user, db, "What did I play last week?", now=self.NOW).aggregate_answer
+        assert "no games" in answer.lower()
