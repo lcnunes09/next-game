@@ -1178,6 +1178,43 @@ APP_ONLY="backend celery celery-sync celery-beat"
   [[ "$output" == *"AI: off"* ]]
 }
 
+@test "ai off with 1Password not signed in fails loudly and keeps the old setting" {
+  use_fake_op; write_template; secrets_on
+  : > "$NG_TEST_DIR/op-fails"
+  printf 'postgres\nfrontend\nbackend\nollama\n' > "$NG_TEST_DIR/running"
+  run "$SCRIPTS/next-game" ai off
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"1Password"* ]]
+  [[ "$output" == *"nothing was changed"* ]]
+  [[ "$output" == *"next-game ai off"* ]]
+  # Ollama is left alone and status agrees with what is really running.
+  run ! grep -qx "compose stop ollama" "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" ai status
+  [[ "$output" == *"AI: on"* ]]
+}
+
+@test "ai on with 1Password not signed in fails loudly and keeps the old setting" {
+  use_fake_op; write_template; secrets_on
+  "$SCRIPTS/next-game" ai off
+  : > "$NG_TEST_DIR/op-fails"
+  printf 'postgres\nfrontend\nbackend\n' > "$NG_TEST_DIR/running"
+  run "$SCRIPTS/next-game" ai on
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"nothing was changed"* ]]
+  run ! grep -qx "compose up -d ollama" "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" ai status
+  [[ "$output" == *"AI: off"* ]]
+}
+
+@test "ai off with 1Password signed in applies through op run" {
+  use_fake_op; write_template; secrets_on
+  printf 'postgres\nfrontend\nbackend\nollama\n' > "$NG_TEST_DIR/running"
+  run "$SCRIPTS/next-game" ai off
+  [ "$status" -eq 0 ]
+  op_calls | grep -qF "run --env-file="
+  grep -qx "compose stop ollama" "$NG_TEST_CALLS"
+}
+
 @test "ai off only changes the setting while the app is stopped" {
   run "$SCRIPTS/next-game" ai off
   [ "$status" -eq 0 ]
