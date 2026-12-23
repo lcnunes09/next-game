@@ -1284,6 +1284,7 @@ def _check_chat_numbers(text: str, grounding: "GroundingContext") -> tuple[str, 
     if result:
         return result, stats
     stats["used_fallback"] = True
+    stats["fallback_has_facts"] = bool(grounding.direct_answers)
     fallback = "\n".join(grounding.direct_answers) if grounding.direct_answers \
         else "I couldn't answer that reliably from your library data."
     return fallback, stats
@@ -1293,7 +1294,8 @@ def _check_chat_numbers(text: str, grounding: "GroundingContext") -> tuple[str, 
 class ChatReport:
     """How a chat answer was made, filled in by chat(). `source` is "model"
     (as the model wrote it), "model_checked" (sentences were removed because
-    their figures or names were not in the facts), "facts_only" (nothing
+    their figures or names were not in the facts), "unreliable" (nothing survived and there were no fact lines to show, so the
+    player got "I couldn't answer that reliably"), "facts_only" (nothing
     survived, so the answer is the plain fact lines) or "notice" (the model
     said nothing and the player got a plain message)."""
     source: str = "model"
@@ -1407,7 +1409,8 @@ def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
         if report is not None:
             report.dropped_sentences = name_stats["sentences_dropped"] + stats["sentences_dropped"]
             if stats.get("used_fallback"):
-                report.source = "facts_only"
+                # Plain fact lines are an answer; the generic apology is not.
+                report.source = "facts_only" if stats.get("fallback_has_facts") else "unreliable"
             elif report.dropped_sentences > 0:
                 report.source = "model_checked"
         logger.info(

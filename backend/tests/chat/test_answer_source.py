@@ -32,12 +32,21 @@ async def test_a_sentence_removed_makes_the_answer_checked(client, db):
     assert "7777" not in body["response"]
 
 
-async def test_nothing_surviving_gives_facts_only(client, db):
+async def test_nothing_surviving_gives_facts_only_when_there_are_fact_lines(client, db):
     seed_library(db, make_user(db))
-    response = await ask(client, "How many games do I own?", FakeOllama("You own 7777 games."))
+    response = await ask(client, "Which RPGs are in my backlog?", FakeOllama("You have 7777 of those."))
     body = response.json()
     assert body["source"] == "facts_only"
     assert body["dropped_sentences"] == 1
+    assert "backlog" in body["response"]
+
+
+async def test_nothing_surviving_and_no_fact_lines_is_unreliable_not_facts(client, db):
+    seed_library(db, make_user(db))
+    response = await ask(client, "How many games do I own?", FakeOllama("You own 7777 games."))
+    body = response.json()
+    assert body["source"] == "unreliable"
+    assert "couldn't answer that reliably" in body["response"]
 
 
 async def test_an_empty_model_reply_is_a_notice_not_a_model_answer(client, db):
