@@ -58,3 +58,39 @@ def test_a_cache_failure_does_not_fail_the_sync(db, monkeypatch):
 
     assert "error" not in result
     assert account.sync_started_at is None
+
+
+def test_a_playstation_sync_clears_every_cache_even_when_it_fails(db, monkeypatch):
+    from tasks.sync_tasks import run_psn_sync
+
+    user = make_user(db)
+    account = PlatformAccount(
+        user_id=user.id, platform=platforms.PLAYSTATION,
+        platform_user_id="psn-id", oauth_token="fake-npsso",
+    )
+    db.add(account)
+    db.commit()
+    monkeypatch.setattr("services.psn.fetch_library", lambda token: (_ for _ in ()).throw(RuntimeError("psn down")))
+
+    with patch("services.library_cache.library_changed") as changed:
+        result = run_psn_sync(db, account)
+
+    assert result == {"error": "sync_failed"}
+    changed.assert_called_once_with(user.id)
+
+
+def test_the_shared_background_hook_clears_every_cache():
+    """Steam and Xbox run inside Celery tasks the test stub makes unreachable;
+    both finish through this function."""
+    from tasks.sync_tasks import bust_stats_cache
+
+    with (
+        patch("api.stats._invalidate") as stats,
+        patch("api.recommendations.invalidate_discover_batches") as discover,
+        patch("api.recommendations.invalidate_continue_playing_batch") as playing,
+    ):
+        bust_stats_cache(4)
+
+    stats.assert_called_once_with(4)
+    discover.assert_called_once_with(4)
+    playing.assert_called_once_with(4)

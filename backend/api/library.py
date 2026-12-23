@@ -211,6 +211,9 @@ def update_source_format(
             detail=f"This game already has a {format} entry for {platform_label}.",
         )
 
+    from services.library_cache import library_changed
+    library_changed(user.id)
+
     ug = (
         db.query(UserGame)
         .options(joinedload(UserGame.game), joinedload(UserGame.sources))
@@ -270,6 +273,9 @@ def correct_source_platform(
             status_code=400,
             detail=f"This game already has a {format_label} entry for {platform_label}.",
         )
+
+    from services.library_cache import library_changed
+    library_changed(user.id)
 
     ug = (
         db.query(UserGame)
@@ -443,6 +449,9 @@ def set_source_current(
     source.is_current = current
     db.commit()
 
+    from services.library_cache import library_changed
+    library_changed(user.id)
+
     ug = (
         db.query(UserGame)
         .options(joinedload(UserGame.game), joinedload(UserGame.sources))
@@ -571,6 +580,7 @@ async def _sync_library_bg(steam_id: str) -> None:
 
     started = time.monotonic()
     db = SessionLocal()
+    user_id = None
     try:
         profile = await fetch_player_summary(steam_id)
         if not profile:
@@ -579,6 +589,7 @@ async def _sync_library_bg(steam_id: str) -> None:
             return
 
         user = upsert_user(db, steam_id, profile)
+        user_id = user.id
         games_raw = await fetch_owned_games(steam_id)
 
         # GetOwnedGames answers an empty list both for a private profile and
@@ -668,11 +679,6 @@ async def _sync_library_bg(steam_id: str) -> None:
             steam_id, len(games_raw), ach_fetched, ach_skipped, call_stats, time.monotonic() - started
         )
 
-        # A sync changes playtime and ownership: Stats must show fresh numbers
-        # and Discover's owned-edition exclusion must see newly-synced games.
-        from services.library_cache import library_changed
-        library_changed(user.id)
-
         try:
             await _enrich_batch(db)
         except Exception:
@@ -684,6 +690,12 @@ async def _sync_library_bg(steam_id: str) -> None:
             "Library sync failed. Check STEAM_API_KEY, Docker can reach the internet, and backend logs.",
         )
     finally:
+        # Games are committed every ten, so even a failed run leaves a changed
+        # library behind: Stats must show fresh numbers and Discover's
+        # owned-edition exclusion must see newly-synced games.
+        if user_id is not None:
+            from services.library_cache import library_changed
+            library_changed(user_id)
         try:
             db.close()
         except Exception:

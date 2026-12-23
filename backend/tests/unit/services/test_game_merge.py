@@ -593,3 +593,24 @@ def test_a_match_that_merges_games_clears_the_owners_caches(db):
         )
 
     changed.assert_called_once_with(user.id)
+
+
+def test_a_merge_clears_the_caches_of_every_owner(db):
+    """Two people can own the two rows; both libraries change."""
+    from unittest.mock import patch
+
+    from api.igdb import _apply_igdb_match
+
+    first, second = make_user(db), make_user(db, steam_id="76561198000000002", name="Second")
+    catalog = _catalog_game(db)
+    owned, _ = _owned_xbox_game(db, first)
+    db.add(UserGame(user_id=second.id, game_id=owned.id))
+    db.commit()
+
+    with patch("services.library_cache.library_changed") as changed:
+        _apply_igdb_match(
+            owned, db, {"id": catalog.igdb_id, "name": catalog.name},
+            confidence=1.0, method="manual",
+        )
+
+    assert sorted(c.args[0] for c in changed.call_args_list) == sorted([first.id, second.id])

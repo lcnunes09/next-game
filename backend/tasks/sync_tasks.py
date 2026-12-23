@@ -273,6 +273,8 @@ def sync_xbox_library_task(self, user_id: int = None):
 
         if account is None:
             return {"skipped": "no_xbox_account_linked"}
+        # Plain value, read before any commit can fail and expire the row.
+        account_user_id = account.user_id
         unreadable = sync_state.skip_if_token_unreadable(db, account)
         if unreadable:
             return unreadable
@@ -309,7 +311,7 @@ def sync_xbox_library_task(self, user_id: int = None):
             logger.exception("Xbox sync failed for user %s", account.user_id)
             return {"error": "sync_failed"}
         finally:
-            bust_stats_cache(account.user_id)
+            bust_stats_cache(account_user_id)
             account.sync_started_at = None
             db.commit()
     except Exception as exc:  # noqa: BLE001
@@ -357,6 +359,8 @@ def run_psn_sync(db, account) -> dict:
     now = datetime.now(timezone.utc)
     if account.sync_started_at is not None and not sync_state.is_stale(account, now):
         return {"skipped": "sync_already_in_progress"}
+    # Plain value, read before any commit can fail and expire the row.
+    account_user_id = account.user_id
     account.sync_started_at = now
     db.commit()
 
@@ -376,7 +380,7 @@ def run_psn_sync(db, account) -> dict:
         logger.exception("PSN sync failed for user %s", account.user_id)
         return {"error": "sync_failed"}
     finally:
-        bust_stats_cache(account.user_id)
+        bust_stats_cache(account_user_id)
         account.sync_started_at = None
         db.commit()
 
@@ -451,6 +455,8 @@ def run_switch_sync(db, account) -> dict:
     now = datetime.now(timezone.utc)
     if account.sync_started_at is not None and not sync_state.is_stale(account, now):
         return {"skipped": "sync_already_in_progress"}
+    # Plain value, read before any commit can fail and expire the row.
+    account_user_id = account.user_id
     account.sync_started_at = now
     db.commit()
 
@@ -477,7 +483,7 @@ def run_switch_sync(db, account) -> dict:
         logger.exception("Switch sync failed for user %s", account.user_id)
         return {"error": "sync_failed"}
     finally:
-        bust_stats_cache(account.user_id)
+        bust_stats_cache(account_user_id)
         account.sync_started_at = None
         db.commit()
 

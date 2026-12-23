@@ -1369,3 +1369,33 @@ class TestEnrichBatch:
             patch("api.hltb.enrich_game_hltb", new=AsyncMock()),
         ):
             await _enrich_batch(db)
+
+
+@pytest.mark.asyncio
+class TestInAppSyncCacheClearing:
+    async def test_a_sync_that_fails_part_way_still_clears_the_caches(self, db):
+        """The in-app sync commits every ten games, so a failure after some
+        commits has already changed the library the caches were built from."""
+        from unittest.mock import AsyncMock, patch
+        from api.library import _sync_library_bg
+
+        profile = {"personaname": "Gamer", "avatarfull": "", "profileurl": ""}
+        games_raw = [{"appid": 1000 + i, "name": f"Game {i}", "playtime_forever": 5} for i in range(12)]
+        calls = {"n": 0}
+
+        async def flaky_achievements(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 11:
+                raise RuntimeError("steam went away")
+            return None
+
+        with (
+            patch("api.steam.fetch_player_summary", new=AsyncMock(return_value=profile)),
+            patch("api.steam.fetch_owned_games", new=AsyncMock(return_value=games_raw)),
+            patch("api.steam.fetch_achievements", new=flaky_achievements),
+            patch("api.library._enrich_batch", new=AsyncMock()),
+            patch("services.library_cache.library_changed") as changed,
+        ):
+            await _sync_library_bg(STEAM_ID)
+
+        changed.assert_called_once()
