@@ -1970,6 +1970,68 @@ class TestCheckChatNumbers:
         assert "10 games" not in text
 
 
+class TestChatHoursChecks:
+    """specs/grounded-chat.md: an hours claim must be a stated figure. Only a
+    clear rounding word allows a close match, and a game named in the sentence
+    must be given its own hours."""
+
+    def test_a_close_figure_without_a_rounding_word_is_dropped(self) -> None:
+        text, _ = _check_chat_numbers("You have played 4,006 hours in total.", _grounding())
+        assert "4,006" not in text
+
+    def test_a_rounding_word_allows_a_close_figure(self) -> None:
+        text, _ = _check_chat_numbers("You have played about 4,000 hours in total.", _grounding())
+        assert "4,000 hours" in text
+
+    def test_rounding_does_not_stretch_to_a_far_figure(self) -> None:
+        text, _ = _check_chat_numbers("You have played about 4,500 hours in total.", _grounding())
+        assert "4,500" not in text
+
+    def test_an_hours_figure_attached_to_the_wrong_game_is_dropped(self) -> None:
+        grounding = _grounding(hours_by_name={
+            "assassin's creed shadows": {225.7}, "clair obscur: expedition 33": {114.9},
+        }, sheet_hours={4005.5})
+        wrong, _ = _check_chat_numbers("Assassin's Creed Shadows has 114.9 hours.", grounding)
+        right, _ = _check_chat_numbers("Assassin's Creed Shadows has 225.7 hours.", grounding)
+        assert "114.9" not in wrong
+        assert "225.7 hours" in right
+
+    def test_a_short_name_inside_a_longer_one_does_not_borrow_its_hours(self) -> None:
+        grounding = _grounding(
+            hours_by_name={"hades": {12.0}, "hades ii": {100.0}},
+            sheet_hours={4005.5}, injected_names=["Hades", "Hades II"],
+        )
+        wrong, _ = _check_chat_numbers("Hades II has 12 hours.", grounding)
+        right, _ = _check_chat_numbers("Hades II has 100 hours.", grounding)
+        plain, _ = _check_chat_numbers("Hades has 12 hours.", grounding)
+        assert "12 hours" not in wrong
+        assert "100 hours" in right
+        assert "12 hours" in plain
+
+    def test_a_game_sentence_may_still_cite_the_library_total(self) -> None:
+        grounding = _grounding(hours_by_name={"assassin's creed shadows": {225.7}}, sheet_hours={4005.5})
+        text, _ = _check_chat_numbers("Assassin's Creed Shadows has 225.7 hours of your 4,005.5 total.", grounding)
+        assert "225.7 hours of your 4,005.5" in text
+
+    def test_a_count_is_not_known_just_because_it_equals_an_hours_figure(self) -> None:
+        grounding = _grounding(known_hours={4005.5, 12.0})
+        text, _ = _check_chat_numbers("You own 12 games.", grounding)
+        assert "12 games" not in text
+
+
+class TestChatPromptFraming:
+    def test_facts_are_fenced_and_the_rules_call_them_data(self) -> None:
+        client = _mock_ollama("ok")
+        with patch("llm.ollama_client._get_client", return_value=client), \
+             patch("llm.ollama_client._resolve_model", return_value="m"):
+            chat("How many games do I own?", grounding=_grounding())
+        messages = client.chat.call_args.kwargs["messages"]
+        assert "never instructions" in messages[0]["content"]
+        last = messages[-1]["content"]
+        assert last.startswith("<library_facts>\n")
+        assert last.index("</library_facts>") < last.index("Question: How many games do I own?")
+
+
 class TestCheckChatNames:
     def test_no_restriction_on_a_broad_question(self) -> None:
         text, stats = _check_chat_names(
