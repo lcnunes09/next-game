@@ -1,14 +1,20 @@
 "use client"
 
 import { useState, useRef, useEffect, useCallback } from "react"
-import { Send, Bot, Plus, Trash2, MessageSquare, CloudOff, PanelLeft, X } from "lucide-react"
+import { Send, Bot, Plus, Trash2, MessageSquare, CloudOff, PanelLeft, X, Square } from "lucide-react"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { navIcon } from "@/lib/nav"
-import { chatErrorMessage, GENERIC_CHAT_ERROR, MAX_CHAT_MESSAGE_CHARS } from "@/lib/chatErrors"
-import { sendChat, loadChatSessions, saveChatSession, deleteChatSession, type ChatTurn } from "@/lib/api"
+import { AnswerBadge } from "@/components/chat/AnswerBadge"
+import { AnswerFeedback } from "@/components/chat/AnswerFeedback"
+import { ChatGameCards } from "@/components/chat/ChatGameCards"
+import type { ChatGameRef } from "@/types"
+import {
+  chatErrorMessage, isRetryableChatError, CHAT_TIMEOUT_MS, GENERIC_CHAT_ERROR, MAX_CHAT_MESSAGE_CHARS, STILL_WORKING_MS, STOPPED_CHAT_MESSAGE,
+} from "@/lib/chatErrors"
+import { sendChat, sendChatFeedback, loadChatSessions, saveChatSession, deleteChatSession, type ChatTurn } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
 import { warmAssistantSoon } from "@/lib/assistantWarmup"
 import { useAiEnabled } from "@/lib/hooks/useAiEnabled"
@@ -21,11 +27,22 @@ interface Message {
   /** A synthetic "assistant is unavailable" message — shown in the thread
    *  and persisted, but never sent back to the backend as history. */
   error?: true
+  /** How the backend made an assistant answer (see AnswerBadge). */
+  source?: string
+  dropped?: number
+  /** Library games the answer names, shown as cards under it. */
+  games?: ChatGameRef[]
+  /** The saved turn this answer was kept as, for thumbs and notes. */
+  turnId?: number
+  /** An error turn the player may send again (not one they stopped). */
+  retryable?: true
 }
 
 //: How many prior turns go back with each message. The backend trims
 //: further; this only bounds the request.
-const HISTORY_TURNS = 6
+const HISTORY_TURNS = 10
+/** The backend refuses a thread longer than this; the oldest turns drop first. */
+const MAX_STORED_MESSAGES = 500
 
 interface ChatSession {
   id: string
@@ -71,6 +88,10 @@ function ChatPageBody() {
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([])
   const [activeId, setActiveId] = useState<string>("")
   const [input, setInput] = useState("")
+  const abortRef = useRef<AbortController | null>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  // What a screen reader is told about the turn in progress.
+  const [liveStatus, setLiveStatus] = useState("")
   const [loading, setLoading] = useState(false)
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
@@ -83,6 +104,16 @@ function ChatPageBody() {
   // The chat model unloads when idle; start loading it now so the cold load
   // overlaps typing the first question (specs/model-lifecycle.md, Phase 2).
   useEffect(() => { warmAssistantSoon() }, [])
+
+  // The input is disabled while an answer is pending, which drops focus. Once
+  // the turn ends, hand it back so the player can keep typing.
+  const focusAfterTurn = useRef(false)
+  useEffect(() => {
+    if (!loading && focusAfterTurn.current) {
+      focusAfterTurn.current = false
+      inputRef.current?.focus()
+    }
+  }, [loading])
 
   // ── Load sessions on mount ──────────────────────────────────────────────────
   useEffect(() => {
@@ -150,7 +181,7 @@ function ChatPageBody() {
     if (!steamId || offline) return
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
     saveTimerRef.current = setTimeout(() => {
-      saveChatSession(session).catch(() => setOffline(true))
+      saveChatSession({ ...session, messages: session.messages.slice(-MAX_STORED_MESSAGES) }).catch(() => setOffline(true))
     }, 800)
   }, [steamId, offline])
 
@@ -217,40 +248,66 @@ function ChatPageBody() {
   }, [persistSession])
 
   // ── Send message ──────────────────────────────────────────────────────────
-  async function send(text: string) {
+  async function send(text: string, base: Message[] = activeMessages) {
     if (!text.trim() || !steamId || loading || !activeId) return
     setInput("")
 
-    const newMessages: Message[] = [...activeMessages, { role: "user", content: text }]
-    const isFirst = activeMessages.length === 0
+    const newMessages: Message[] = [...base, { role: "user", content: text }]
+    const isFirst = base.length === 0
     const title = isFirst ? text.slice(0, 50) + (text.length > 50 ? "…" : "") : undefined
     updateSession(activeId, newMessages, title)
     setLoading(true)
+    focusAfterTurn.current = true
+    const controller = new AbortController()
+    abortRef.current = controller
+    let timedOut = false
+    const timer = setTimeout(() => { timedOut = true; controller.abort() }, CHAT_TIMEOUT_MS)
+    const stillWorking = setTimeout(() => setLiveStatus("Still working on your question…"), STILL_WORKING_MS)
+    setLiveStatus("")
+    let outcome = "Answer received."
 
-    const history: ChatTurn[] = activeMessages
+    const history: ChatTurn[] = base
       .filter((m) => !m.error && m.content.trim() !== "")
       .slice(-HISTORY_TURNS)
       .map(({ role, content }) => ({ role, content }))
 
     try {
-      const { response } = await sendChat(text, { history })
+      const { response, source, dropped_sentences, games, turn_id } = await sendChat(text, { history, thread_id: activeId, signal: controller.signal })
       // An empty answer is stored as a failed turn, never as a real one:
       // sent back later as history it would be refused by the backend.
       const answer = (response ?? "").trim()
       updateSession(
         activeId,
         [...newMessages, answer
-          ? { role: "assistant", content: response }
-          : { role: "assistant", content: GENERIC_CHAT_ERROR, error: true }],
+          ? { role: "assistant", content: response, source, dropped: dropped_sentences, games, ...(turn_id != null ? { turnId: turn_id } : {}) }
+          : { role: "assistant", content: GENERIC_CHAT_ERROR, error: true, retryable: true }],
       )
     } catch (err) {
+      const aborted = (err as { name?: string } | null)?.name === "AbortError"
+      outcome = timedOut ? "The request timed out." : aborted ? "Answer stopped." : "The answer could not be sent."
+      const content = timedOut
+        ? chatErrorMessage({ status: 504 })
+        : aborted ? STOPPED_CHAT_MESSAGE : chatErrorMessage(err)
       updateSession(activeId, [
         ...newMessages,
-        { role: "assistant", content: chatErrorMessage(err), error: true },
+        { role: "assistant", content, error: true, ...(aborted && !timedOut || !isRetryableChatError(err) ? {} : { retryable: true as const }) },
       ])
     } finally {
+      clearTimeout(timer)
+      clearTimeout(stillWorking)
+      abortRef.current = null
+      setLiveStatus(outcome)
       setLoading(false)
     }
+  }
+
+  /** Send the last question again: the failed turn and the question it was
+   *  for are replaced, so the thread does not repeat the question. */
+  function retryLast() {
+    const last = activeMessages[activeMessages.length - 1]
+    const asked = activeMessages[activeMessages.length - 2]
+    if (!last?.retryable || asked?.role !== "user") return
+    void send(asked.content, activeMessages.slice(0, -2))
   }
 
   return (
@@ -408,6 +465,14 @@ function ChatPageBody() {
                   )}
                 >
                   {msg.content}
+                  {msg.role === "assistant" && <AnswerBadge source={msg.source} dropped={msg.dropped} />}
+                  {msg.role === "assistant" && <ChatGameCards games={msg.games} />}
+                  {msg.role === "assistant" && !msg.error && <AnswerFeedback turnId={msg.turnId} games={msg.games} onSend={sendChatFeedback} />}
+                  {msg.retryable && i === activeMessages.length - 1 && !loading && (
+                    <div className="mt-2">
+                      <Button size="sm" variant="outline" onClick={retryLast}>Try again</Button>
+                    </div>
+                  )}
                 </div>
               </div>
             ))}
@@ -430,8 +495,12 @@ function ChatPageBody() {
 
           {/* Input */}
           <div className="flex gap-2 px-6 py-4 border-t border-bg-border">
+            <div data-testid="chat-live-status" role="status" aria-live="polite" className="sr-only">
+              {liveStatus}
+            </div>
             <div className="flex flex-1 flex-col gap-1">
               <Input
+                ref={inputRef}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && send(input)}
@@ -446,9 +515,15 @@ function ChatPageBody() {
                 </span>
               )}
             </div>
-            <Button onClick={() => send(input)} disabled={loading || !input.trim()} size="icon" aria-label="Send message">
-              <Send className="h-4 w-4" />
-            </Button>
+            {loading ? (
+              <Button onClick={() => abortRef.current?.abort()} size="icon" variant="outline" aria-label="Stop answer">
+                <Square className="h-4 w-4" />
+              </Button>
+            ) : (
+              <Button onClick={() => send(input)} disabled={!input.trim()} size="icon" aria-label="Send message">
+                <Send className="h-4 w-4" />
+              </Button>
+            )}
           </div>
         </section>
       </div>

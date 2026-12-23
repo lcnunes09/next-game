@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Optional, TYPE_CHECKING
 from config import get_settings
+from llm.chat_guard import LEAK_REPLY, leaks_instructions
 
 if TYPE_CHECKING:  # services imports llm, never the reverse at runtime
     from services.chat_grounding import GroundingContext
@@ -430,7 +431,7 @@ class AiDisabled(RuntimeError):
     back when Ollama is unreachable fall back the same way here."""
 
 
-def _get_client():
+def _get_client(call=None):
     if not settings.ai_enabled:
         raise AiDisabled("AI is turned off (AI_ENABLED=false)")
     # ollama.Client passes timeout=None to httpx by default, i.e. no timeout
@@ -438,6 +439,9 @@ def _get_client():
     # forever instead of raising, so callers relying on a graceful fallback
     # (generate_explanation's callers all catch failures and substitute a
     # simple message) would spin indefinitely rather than ever reaching it.
+    if call is not None:
+        # A request that can be stopped from outside (llm.chat_call).
+        return ollama.Client(host=settings.ollama_base_url, timeout=90.0, transport=call.transport())
     return ollama.Client(host=settings.ollama_base_url, timeout=90.0)
 
 
@@ -1088,6 +1092,10 @@ CHAT_HISTORY_MAX_CHARS = 2400
 #: The fact sheet must never be what Ollama's default 2048-token window
 #: silently truncates from the FRONT of the prompt.
 CHAT_NUM_CTX = 4096
+#: The most the model may write in one answer. Ollama reports done_reason
+#: "length" when it stops here, in the middle of a sentence.
+CHAT_NUM_PREDICT = 400
+CHAT_CUT_OFF_NOTE = "\n\n(This answer was cut short. Ask me to continue, or ask a narrower question.)"
 
 _NUMBER_WORDS = {
     "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
@@ -1276,9 +1284,28 @@ def _check_chat_numbers(text: str, grounding: "GroundingContext") -> tuple[str, 
     stats = {"sentences_total": total, "sentences_dropped": dropped}
     if result:
         return result, stats
+    stats["used_fallback"] = True
+    stats["fallback_has_facts"] = bool(grounding.direct_answers)
     fallback = "\n".join(grounding.direct_answers) if grounding.direct_answers \
         else "I couldn't answer that reliably from your library data."
     return fallback, stats
+
+
+@dataclass
+class ChatReport:
+    """How a chat answer was made, filled in by chat(). `source` is "model"
+    (as the model wrote it), "model_checked" (sentences were removed because
+    their figures or names were not in the facts), "unreliable" (nothing survived and there were no fact lines to show, so the
+    player got "I couldn't answer that reliably"), "facts_only" (nothing
+    survived, so the answer is the plain fact lines) or "notice" (the model
+    said nothing and the player got a plain message). The router sets "direct"
+    for a plain count or total it computed without calling the model."""
+    source: str = "model"
+    dropped_sentences: int = 0
+
+
+class ChatCancelled(RuntimeError):
+    """The player stopped the request (or left) while the model was working."""
 
 
 class ChatModelError(RuntimeError):
@@ -1297,13 +1324,40 @@ class ChatModelError(RuntimeError):
 CHAT_EMPTY_REPLY_MESSAGE = "I didn't get an answer from the assistant that time. Please try asking again."
 
 
+def _was_cut_off(response) -> bool:
+    try:
+        return response["done_reason"] == "length"
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
+#: Words that end in a full stop without ending a sentence.
+_NOT_A_SENTENCE_END = frozenset({"e.g", "i.e", "vs", "dr", "mr", "mrs", "ms", "st", "no", "approx"})
+_LIST_NUMBER_RE = re.compile(r"(?:^|\n)\s*\d{1,3}$")
+
+
+def _end_on_whole_sentence(text: str) -> str:
+    """The text up to its last full sentence; the whole text when it has none.
+    A list number ("2.") and an abbreviation ("e.g.") are not sentence ends."""
+    ends = []
+    for match in re.finditer(r"[.!?](?=\s|$)", text):
+        before = text[: match.start()]
+        if match.group() == "." and _LIST_NUMBER_RE.search(before):
+            continue
+        last_word = re.split(r"\s", before)[-1].lower() if before else ""
+        if match.group() == "." and last_word in _NOT_A_SENTENCE_END:
+            continue
+        ends.append(match.end())
+    return text[: ends[-1]].rstrip() if ends else text
+
+
 def _is_timeout(exc: BaseException) -> bool:
     import httpx
     return isinstance(exc, (TimeoutError, httpx.TimeoutException))
 
 
 def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
-         history: Optional[list] = None) -> str:
+         history: Optional[list] = None, call=None, report: Optional[ChatReport] = None) -> str:
     """Gaming Q&A grounded in the player's own library. `grounding` carries
     the facts the answer may cite (services/chat_grounding); they go in
     the same final user message as the question, not the system prompt —
@@ -1317,16 +1371,20 @@ def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
     messages.append({"role": "user", "content": user_content})
 
     try:
-        client = _get_client()
+        client = _get_client(call) if call is not None else _get_client()
         response = client.chat(
             model=_resolve_model(),
             messages=messages,
-            options={"temperature": 0.2, "num_predict": 400, "num_ctx": CHAT_NUM_CTX},
+            options={"temperature": 0.2, "num_predict": CHAT_NUM_PREDICT, "num_ctx": CHAT_NUM_CTX},
         )
         text = (response["message"]["content"] or "").strip()
+        cut_off = _was_cut_off(response)
     except AiDisabled:
         raise
     except Exception as exc:
+        if call is not None and call.cancelled:
+            # A stop, however it surfaced (a closed socket, a dead model).
+            raise ChatCancelled() from exc
         # The raw error (which can carry the server address) goes to the log
         # only; the caller gets a typed error with a safe message.
         logger.warning("[llm] chat_failed error=%s", exc, exc_info=True)
@@ -1334,7 +1392,18 @@ def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
 
     if not text:
         logger.warning("[llm] chat_empty_reply")
+        if report is not None:
+            report.source = "notice"
         return CHAT_EMPTY_REPLY_MESSAGE
+    if cut_off:
+        logger.warning("[llm] chat_truncated num_predict=%d", CHAT_NUM_PREDICT)
+        text = _end_on_whole_sentence(text) + CHAT_CUT_OFF_NOTE
+
+    if leaks_instructions(text):
+        logger.warning("[llm] chat_answer_replaced reason=instructions_leak")
+        if report is not None:
+            report.source = "notice"
+        return LEAK_REPLY
 
     if grounding is not None and grounding.is_personal:
         text, name_stats = _check_chat_names(text, grounding)
@@ -1345,6 +1414,13 @@ def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
             # not safe to keep either, so nothing here is trusted further.
             text = ""
         text, stats = _check_chat_numbers(text, grounding)
+        if report is not None:
+            report.dropped_sentences = name_stats["sentences_dropped"] + stats["sentences_dropped"]
+            if stats.get("used_fallback"):
+                # Plain fact lines are an answer; the generic apology is not.
+                report.source = "facts_only" if stats.get("fallback_has_facts") else "unreliable"
+            elif report.dropped_sentences > 0:
+                report.source = "model_checked"
         logger.info(
             "[llm] chat_number_check sentences_total=%d sentences_dropped=%d name_drops=%d",
             stats["sentences_total"], stats["sentences_dropped"], name_stats["sentences_dropped"],

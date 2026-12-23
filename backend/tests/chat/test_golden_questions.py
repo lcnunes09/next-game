@@ -5,7 +5,9 @@ test_live_model.py.
 """
 import pytest
 
-from tests.chat.golden import CASES, INVENTED
+import re
+
+from tests.chat.golden import CASES, INVENTED, is_direct
 from tests.chat.support import FakeOllama, ask, seed_library
 from tests.conftest import make_user
 
@@ -24,6 +26,14 @@ async def test_facts_reach_the_model_and_true_answers_survive(client, db, case):
     response = await ask(client, _question(case, truth), fake)
 
     assert response.status_code == 200
+    if is_direct(_question(case, truth)):
+        # A plain count or total is computed from the rows and never sent to
+        # the model: every figure a true answer has must be in the reply.
+        assert fake.calls == []
+        assert response.json()["source"] == "direct"
+        for figure in re.findall(r"\d+(?:\.\d+)?", case.faithful(truth)):
+            assert figure in response.json()["response"]
+        return
     for expected in case.prompt_has(truth):
         assert expected in fake.last_user_content
     assert response.json()["response"] == case.faithful(truth)

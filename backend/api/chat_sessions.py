@@ -6,21 +6,27 @@ import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 from typing import Optional
 
 from database import get_db
 from api.deps import current_user
 from models import User, ChatSession
+from services import chat_learning
 
 router = APIRouter()
 
 
+#: A thread is stored whole as JSON on every save, so it is bounded.
+MAX_SESSION_MESSAGES = 500
+MAX_TITLE_CHARS = 200
+
+
 class ChatSessionWrite(BaseModel):
     id: str
-    title: str = "New chat"
-    messages: list = []
+    title: str = Field(default="New chat", max_length=MAX_TITLE_CHARS)
+    messages: list = Field(default=[], max_length=MAX_SESSION_MESSAGES)
 
 
 class ChatSessionRead(BaseModel):
@@ -98,6 +104,8 @@ def upsert_session(
 
 @router.delete("/{session_id}", status_code=204)
 def delete_session(session_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    # The turns kept for learning go with the thread (services.chat_learning).
+    chat_learning.delete_thread(db, user, session_id)
     db.query(ChatSession).filter(
         ChatSession.id == session_id,
         ChatSession.user_id == user.id,

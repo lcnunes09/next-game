@@ -150,3 +150,24 @@ class TestDeleteSession:
         # Session should still exist for user1
         sessions = (await client.get(f"/api/chats/111111111111111111")).json()
         assert len(sessions) == 1
+
+
+@pytest.mark.asyncio
+class TestSessionSizeCaps:
+    async def test_a_session_of_500_messages_is_accepted(self, client: AsyncClient, db):
+        make_user(db)
+        messages = [{"role": "user", "content": "x"}] * 500
+        response = await client.put(f"/api/chats/{SESSION_ID}", json={"id": SESSION_ID, "title": "t", "messages": messages})
+        assert response.status_code == 200
+
+    async def test_more_than_500_messages_is_refused(self, client: AsyncClient, db):
+        make_user(db)
+        messages = [{"role": "user", "content": "x"}] * 501
+        response = await client.put(f"/api/chats/{SESSION_ID}", json={"id": SESSION_ID, "title": "t", "messages": messages})
+        assert response.status_code == 422
+
+    async def test_a_very_long_title_is_refused(self, client: AsyncClient, db):
+        make_user(db)
+        response = await client.put(f"/api/chats/{SESSION_ID}", json={"id": SESSION_ID, "title": "t" * 201, "messages": []})
+        assert response.status_code == 422
+

@@ -14,6 +14,10 @@ from services.chat_grounding import (
     detect_genre,
     detect_ownership_question,
     clean_fact_text,
+    library_vocabulary,
+    detect_aggregate_intent,
+    detect_time_window,
+    detect_top_n,
     detect_platforms,
     detect_unrecognised_filter,
     detect_status,
@@ -199,7 +203,7 @@ class TestBuildGrounding:
         assert 435.0 in ctx.known_hours
         assert ctx.known_ratings == {10.0, 4.0}
         assert ctx.is_personal is True
-        assert ctx.selectors_fired == ["fact_sheet"]
+        assert ctx.selectors_fired == ["fact_sheet", "direct_aggregate"]
         assert "Assassin's Creed Shadows" in ctx.injected_names
 
     def test_general_question_is_not_personal(self, db):
@@ -890,3 +894,664 @@ class TestHoursByGame:
         assert g.hours_by_name["hades ii"] == {100.0}
         assert g.hours_by_name["windbound"] == {1.0}
         assert 101.0 in g.sheet_hours and 100.0 not in g.sheet_hours
+
+
+class TestCatalogReferent:
+    def test_a_pronoun_can_point_at_a_catalog_game_named_earlier(self, db):
+        user = make_user(db)
+        make_user_game(db, user, make_game(db, steam_appid=1, name="Hades II"), playtime_minutes=60, status="played")
+        make_game(db, steam_appid=2, name="Hollow Knight", genres=["Adventure"])
+        history = [{"role": "user", "content": "What do you know about Hollow Knight?"},
+                   {"role": "assistant", "content": "It is a metroidvania."}]
+        grounding = build_grounding(user, db, "Is it long?", history=history)
+        assert "catalog_referent" in grounding.selectors_fired
+        assert "Hollow Knight — owned: no" in grounding.facts_text
+
+
+class TestTopicsSoFar:
+    def _library(self, db):
+        user = make_user(db)
+        for i, name in enumerate(["Hades II", "Windbound", "Disco Elysium", "Stray"]):
+            make_user_game(db, user, make_game(db, steam_appid=i + 1, name=name, genres=["Role-playing (RPG)"]),
+                           playtime_minutes=60 * (i + 1), status="played")
+        return user
+
+    def _history(self, first_turns):
+        filler = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"filler {i}"} for i in range(6)]
+        return first_turns + filler
+
+    def test_games_and_filters_from_turns_the_model_no_longer_sees_are_summarised(self, db):
+        user = self._library(db)
+        older = [{"role": "user", "content": "Tell me about Windbound"},
+                 {"role": "assistant", "content": "It is a survival game."},
+                 {"role": "user", "content": "Which RPGs are in my backlog?"},
+                 {"role": "assistant", "content": "None."}]
+        grounding = build_grounding(user, db, "How many games do I own?", history=self._history(older))
+        assert "topics_so_far" in grounding.selectors_fired
+        assert "games asked about: Windbound" in grounding.facts_text
+        assert "RPGs" in grounding.facts_text.split("filters used:")[1].splitlines()[0] or "rpg" in grounding.facts_text.lower()
+
+    def test_nothing_is_added_when_the_whole_thread_is_still_visible(self, db):
+        user = self._library(db)
+        history = [{"role": "user", "content": "Tell me about Windbound"}, {"role": "assistant", "content": "ok"}]
+        grounding = build_grounding(user, db, "How many games do I own?", history=history)
+        assert "topics_so_far" not in grounding.selectors_fired
+
+    def test_at_most_three_games_newest_first(self, db):
+        user = self._library(db)
+        older = []
+        for name in ["Hades II", "Windbound", "Disco Elysium", "Stray"]:
+            older += [{"role": "user", "content": f"Tell me about {name}"}, {"role": "assistant", "content": "ok"}]
+        grounding = build_grounding(user, db, "How many games do I own?", history=self._history(older))
+        line = [ln for ln in grounding.facts_text.splitlines() if "games asked about" in ln][0]
+        assert "Hades II" not in line
+        assert line.index("Stray") < line.index("Disco Elysium") < line.index("Windbound")
+
+    def test_the_summary_carries_no_numbers_the_model_could_copy(self, db):
+        user = self._library(db)
+        older = [{"role": "user", "content": "Tell me about Windbound, I have 50 hours in it"},
+                 {"role": "assistant", "content": "ok"}]
+        grounding = build_grounding(user, db, "How many games do I own?", history=self._history(older))
+        line = [ln for ln in grounding.facts_text.splitlines() if "games asked about" in ln][0]
+        assert not any(ch.isdigit() for ch in line)
+
+    def test_the_cutoff_matches_what_the_model_is_given(self):
+        from llm.ollama_client import CHAT_HISTORY_MAX_TURNS
+        from services.chat_grounding import HISTORY_SHOWN_TURNS
+
+        assert HISTORY_SHOWN_TURNS == CHAT_HISTORY_MAX_TURNS
+
+
+class TestLibraryVocabulary:
+    def _library(self, db):
+        user = make_user(db)
+        make_user_game(db, user, make_game(db, steam_appid=1, name="Balatro", genres=["Card & Board Game"]),
+                       playtime_minutes=600, status="played")
+        game = make_game(db, steam_appid=2, name="Slay the Spire", genres=["Strategy"])
+        game.steam_tags = ["Deckbuilder", "Roguelike Deckbuilder", "Great Soundtrack"]
+        make_user_game(db, user, game, playtime_minutes=1200, status="backlog")
+        db.commit()
+        return user
+
+    def test_every_genre_theme_and_tag_in_the_library_becomes_a_word(self, db):
+        user = self._library(db)
+        vocab = library_vocabulary(load_library_snapshot(user, db))
+        assert {"deckbuilder", "great soundtrack", "strategy"} <= set(vocab)
+
+    def test_a_plural_finds_the_singular_term(self, db):
+        user = self._library(db)
+        vocab = library_vocabulary(load_library_snapshot(user, db))
+        assert "deckbuilders" in vocab
+
+    def test_a_tag_only_in_the_library_filters_without_anyone_editing_a_list(self, db):
+        user = self._library(db)
+        grounding = build_grounding(user, db, "Which of my deckbuilder games are in my backlog?")
+        assert "unrecognised_filter" not in grounding.selectors_fired
+        assert "Slay the Spire" in grounding.facts_text.split("with status backlog")[1]
+        assert "Games matching 'deckbuilder' with status backlog: 1" in grounding.facts_text
+
+    def test_the_hand_written_synonyms_still_win(self, db):
+        user = self._library(db)
+        vocab = library_vocabulary(load_library_snapshot(user, db))
+        assert vocab["rpg"] == ("role playing",)
+
+    def test_a_word_in_no_game_is_still_reported(self, db):
+        user = self._library(db)
+        grounding = build_grounding(user, db, "Which of my zombie games are in my backlog?")
+        assert "unrecognised_filter" in grounding.selectors_fired
+
+    def test_very_short_terms_are_not_words(self, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=9, name="X")
+        game.steam_tags = ["2D", "VR", "Co-op"]
+        make_user_game(db, user, game, playtime_minutes=60, status="played")
+        db.commit()
+        vocab = library_vocabulary(load_library_snapshot(user, db))
+        assert "vr" not in vocab and "2d" not in vocab
+        assert "co op" in vocab
+
+
+class TestDetectAggregateIntent:
+    @pytest.mark.parametrize("message,intent", [
+        ("How many games do I own?", "owned"),
+        ("How many games do I own in my library?", "owned"),
+        ("Hi! Quick one: how many games do I own?", "owned"),
+        ("Could you tell me the number of games in my library?", "owned"),
+        ("What's the size of my library?", "owned"),
+        ("Count my games please", "owned"),
+        ("How big is my collection?", "owned"),
+        ("How many hours have I played in total?", "hours"),
+        ("What is my total playtime?", "hours"),
+        ("HOW MANY HOURS HAVE I PLAYED IN TOTAL?", "hours"),
+        ("How long have I spent gaming overall?", "hours"),
+        ("How many games are in my backlog?", "status:backlog"),
+        ("How many games am I playing right now?", "status:playing"),
+        ("How many of my games are paused?", "status:paused"),
+        ("How many games have I abandoned in my library?", "status:abandoned"),
+        ("How many of my games have I rated?", "rated"),
+        ("How many games in my library have a rating?", "rated"),
+        ("How many games are on my wishlist?", "wishlist"),
+        ("What is my most played game?", "most_played"),
+        ("Which game do I have the most hours in?", "most_played"),
+        ("What are my highest rated games?", "top_rated"),
+        ("Which game did I rate the highest?", "top_rated"),
+    ])
+    def test_one_clear_aggregate_is_recognised(self, message, intent):
+        assert detect_aggregate_intent(message) == intent
+
+    @pytest.mark.parametrize("message", [
+        "How many games do I own and how many hours have I played?",
+        "Round my total hours for me.",
+        "Roughly how many unplayed games do I have in my backlog?",
+        "Is my backlog getting out of hand?",
+        "Compare my two most played games.",
+        "How many hours have I played in Hades II?",
+        "How many games do I own on PlayStation?",
+        "How many RPGs do I have in my backlog?",
+        "I own 1000 games, correct?",
+        "how mny games do i own in my libary",
+        "What should I play next?",
+        "Have I finished it?",
+        "Which RPGs are in my backlog?",
+    ])
+    def test_anything_else_goes_to_the_model(self, message):
+        assert detect_aggregate_intent(message) is None
+
+
+class TestDirectAggregateAnswer:
+    def _library(self, db):
+        user = make_user(db)
+        for i, (name, minutes, status, rating) in enumerate([
+            ("Hades II", 6000, "playing", 10), ("Windbound", 120, "abandoned", 9),
+            ("Disco Elysium", 0, "backlog", None), ("Stray", 0, "backlog", None),
+        ]):
+            make_user_game(db, user, make_game(db, steam_appid=i + 1, name=name), playtime_minutes=minutes,
+                           status=status, personal_rating=rating)
+        return user
+
+    @pytest.mark.parametrize("message,expected", [
+        ("How many games do I own?", "You own 4 games in your library."),
+        ("How many hours have I played in total?", "You have played 102.0 hours in total."),
+        ("How many games are in my backlog?", "You have 2 games in your backlog."),
+        ("How many of my games have I rated?", "You have rated 2 games."),
+        ("How many games are on my wishlist?", "You have 0 games on your wishlist."),
+        ("What is my most played game?", "Your most played game is Hades II with 100.0 hours (playing)."),
+    ])
+    def test_the_answer_is_built_from_the_rows(self, db, message, expected):
+        assert build_grounding(self._library(db), db, message).aggregate_answer == expected
+
+    def test_a_named_game_is_not_an_aggregate(self, db):
+        grounding = build_grounding(self._library(db), db, "What is my most played game, Hades II?")
+        assert grounding.aggregate_answer is None
+
+    def test_a_pronoun_follow_up_is_not_an_aggregate(self, db):
+        history = [{"role": "user", "content": "Tell me about Windbound"}, {"role": "assistant", "content": "ok"}]
+        user = self._library(db)
+        assert build_grounding(user, db, "How many games do I own?", history=history).aggregate_answer is not None
+        # "it" is the game from the thread, so the answer is that game's own
+        # row, never a library total.
+        answer = build_grounding(user, db, "Have I finished it?", history=history).aggregate_answer
+        assert answer is not None and "Windbound" in answer and "games" not in answer
+
+    def test_hours_and_counts_match_the_stats_arithmetic(self, db):
+        user = self._library(db)
+        sheet = build_grounding(user, db, "What should I play?").facts_text
+        answer = build_grounding(user, db, "How many hours have I played in total?").aggregate_answer
+        assert "Total hours played: 102.0h" in sheet and "102.0" in answer
+
+
+class TestOneGameQuestions:
+    """QA findings: a status or an hours figure for one named game comes from
+    its own row, and a title is not matched by an ordinary question word."""
+
+    def _truck_library(self, db):
+        user = make_user(db)
+        for i, (name, minutes, status) in enumerate([
+            ("American Truck Simulator", 15828, "playing"),
+            ("Vampire Survivors", 6210, "played"),
+            ("The Long Dark", 0, "backlog"),
+        ]):
+            game = make_game(db, steam_appid=50 + i, name=name)
+            make_user_game(db, user, game, status=status, playtime_minutes=minutes, last_played=datetime(2026, 12, 23))
+        return user
+
+    def test_finished_uses_the_real_status(self, db):
+        user = self._truck_library(db)
+        answer = build_grounding(user, db, "Have I finished American Truck Simulator?").aggregate_answer
+        assert answer.startswith("Not yet.") and "playing" in answer and "263.8h" in answer
+
+    def test_finished_is_yes_only_for_played(self, db):
+        user = self._truck_library(db)
+        answer = build_grounding(user, db, "Have I finished Vampire Survivors?").aggregate_answer
+        assert answer.startswith("Yes.")
+
+    def test_a_pronoun_keeps_the_game_from_the_thread(self, db):
+        user = self._truck_library(db)
+        history = [
+            {"role": "user", "content": "Tell me about American Truck Simulator"},
+            {"role": "assistant", "content": "American Truck Simulator is a game you are playing."},
+        ]
+        ctx = build_grounding(user, db, "How long have I played it?", history=history)
+        assert "263.8h" in ctx.aggregate_answer
+        assert "The Long Dark — owned" not in ctx.facts_text
+
+    def test_how_long_does_not_find_the_long_dark(self, db):
+        user = self._truck_library(db)
+        ctx = build_grounding(user, db, "How long have I played it?")
+        assert "The Long Dark — owned" not in ctx.facts_text
+        assert "title_lookup" not in ctx.selectors_fired
+
+    def test_a_title_can_still_be_asked_for_by_its_full_name(self, db):
+        user = self._truck_library(db)
+        ctx = build_grounding(user, db, "Tell me about The Long Dark")
+        assert "The Long Dark — owned: yes" in ctx.facts_text
+
+    def test_a_word_in_the_title_is_not_a_genre_filter(self, db):
+        user = self._truck_library(db)
+        ctx = build_grounding(user, db, "Have I finished American Truck Simulator, and is it good?")
+        assert "filtered_library" not in ctx.selectors_fired
+        assert "American Truck Simulator — owned: yes; status: playing" in ctx.facts_text
+
+    def test_extra_requests_go_to_the_model(self, db):
+        user = self._truck_library(db)
+        ctx = build_grounding(user, db, "Have I finished American Truck Simulator and what should I play next?")
+        assert ctx.aggregate_answer is None
+class TestLibraryWordsAreCarefulFilters:
+    """Review findings: a library word filters only where a filter is meant."""
+
+    def _vocab(self, db, tags):
+        user = make_user(db)
+        for i, (name, tag_list) in enumerate(tags):
+            game = make_game(db, steam_appid=900 + i, name=name)
+            game.steam_tags = tag_list
+            db.commit()
+            make_user_game(db, user, game, status="backlog", playtime_minutes=0)
+        rows = load_library_snapshot(user, db)
+        return library_vocabulary(rows), rows
+
+    @pytest.mark.parametrize("message", [
+        "Something relaxing to play tonight",
+        "A good game for a space trip",
+        "What is good for early access",
+        "How are my short games doing",
+        "Tell me about classic games",
+    ])
+    def test_everyday_words_do_not_filter(self, db, message):
+        vocab, _ = self._vocab(db, [("A", ["Relaxing", "Space", "Early Access", "Short", "Classic"])])
+        assert detect_genre(message, vocab) is None
+
+    def test_a_library_word_filters_before_games_or_after_tagged(self, db):
+        vocab, _ = self._vocab(db, [("A", ["Cyberpunk", "Strategy"])])
+        assert detect_genre("Which of my cyberpunk games are in my backlog?", vocab).label == "cyberpunk"
+        assert detect_genre("Show games tagged cyberpunk", vocab).label == "cyberpunk"
+        assert detect_genre("Is cyberpunk fun?", vocab) is None
+
+    def test_tags_match_as_whole_words(self, db):
+        vocab, rows = self._vocab(db, [("Star Wars Pack", ["Star Wars"]), ("Plain", ["War"]), ("Tool", ["Moddable"])])
+        match = detect_genre("my war games", vocab)
+        matched = {ug.game.name for ug in rows if _game_matches_for_test(ug.game, match)}
+        assert matched == {"Plain"}
+
+    def test_y_plurals(self, db):
+        vocab, _ = self._vocab(db, [("B", ["Mystery"])])
+        assert "mysteries" in vocab
+
+    def test_very_long_tags_are_not_words(self, db):
+        vocab, _ = self._vocab(db, [("A", ["x" * 60])])
+        assert not any(len(k) > 40 for k in vocab)
+
+
+def _game_matches_for_test(game, match):
+    from services.chat_grounding import _game_matches
+    return _game_matches(game, match.needles)
+
+
+class TestStatusWordsAreNotOwnedFiller:
+    @pytest.mark.parametrize("message", [
+        "How many games have I played?",
+        "How many games do I have playing?",
+        "How many games do I own and have played?",
+    ])
+    def test_a_status_word_beside_own_or_have_is_not_a_plain_owned_count(self, message):
+        assert detect_aggregate_intent(message) != "owned"
+
+    def test_a_status_count_is_still_recognised(self):
+        assert detect_aggregate_intent("How many games are in my backlog?") == "status:backlog"
+        assert detect_aggregate_intent("How many games am I playing right now?") == "status:playing"
+
+
+class TestTimeWindows:
+    """QA finding: "last week" and "last two weeks" had data but got a refusal
+    or a recency claim the dates contradicted."""
+
+    NOW = datetime(2026, 12, 23, 12, 0)
+
+    def _library(self, db):
+        user = make_user(db)
+        specs = [
+            ("Fresh One", 600, 120, datetime(2026, 12, 22)),
+            ("Fresh Two", 900, 60, datetime(2026, 12, 20)),
+            ("Ten Days Ago", 3000, 30, datetime(2026, 12, 13)),
+            ("Long Ago", 300, 0, datetime(2026, 9, 1)),
+        ]
+        for i, (name, minutes, recent, last) in enumerate(specs):
+            game = make_game(db, steam_appid=700 + i, name=name)
+            ug = make_user_game(db, user, game, status="playing", playtime_minutes=minutes, last_played=last)
+            ug.playtime_2weeks = recent
+            db.commit()
+        return user
+
+    @pytest.mark.parametrize("message,window", [
+        ("How many hours did I play in the last two weeks?", "2weeks"),
+        ("Which games did I play in the past 2 weeks?", "2weeks"),
+        ("What did I play last week?", "week"),
+        ("What did I play last month?", "month"),
+    ])
+    def test_windows_are_recognised(self, message, window):
+        assert detect_time_window(message) == window
+
+    def test_other_questions_have_no_window(self):
+        assert detect_time_window("How many hours have I played in total?") is None
+        assert detect_time_window("What did I play recently?") is None
+
+    def test_two_weeks_uses_the_recent_playtime_figure(self, db):
+        user = self._library(db)
+        answer = build_grounding(user, db, "How many hours did I play in the last two weeks?", now=self.NOW).aggregate_answer
+        assert "3.5 hours" in answer  # 120 + 60 + 30 minutes
+        assert "Fresh One" in answer and "Long Ago" not in answer
+
+    def test_last_week_lists_only_games_played_within_seven_days(self, db):
+        user = self._library(db)
+        answer = build_grounding(user, db, "What did I play last week?", now=self.NOW).aggregate_answer
+        assert "Fresh One" in answer and "Fresh Two" in answer
+        assert "Ten Days Ago" not in answer and "Long Ago" not in answer
+        assert answer.endswith("I only have the date each game was last played, not hours per week.")
+
+    def test_last_month_lists_games_within_thirty_days(self, db):
+        user = self._library(db)
+        answer = build_grounding(user, db, "What did I play last month?", now=self.NOW).aggregate_answer
+        assert "Ten Days Ago" in answer and "Long Ago" not in answer
+
+    def test_nothing_in_the_window_says_so(self, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=800, name="Old")
+        make_user_game(db, user, game, status="played", playtime_minutes=60, last_played=datetime(2025, 1, 1))
+        answer = build_grounding(user, db, "What did I play last week?", now=self.NOW).aggregate_answer
+        assert "no games" in answer.lower()
+
+
+class TestListQuestions:
+    """QA findings: "top 5 most played", "which genres do I play most" and
+    "which of those are RPGs?" got refusals or answers about the whole library."""
+
+    def _library(self, db):
+        user = make_user(db)
+        specs = [
+            ("Alpha RPG", 6000, ["Role-playing (RPG)"]),
+            ("Beta Shooter", 5000, ["Shooter"]),
+            ("Gamma RPG", 4000, ["Role-playing (RPG)", "Adventure"]),
+            ("Delta Puzzle", 3000, ["Puzzle"]),
+            ("Epsilon Adventure", 2000, ["Adventure"]),
+            ("Zeta Puzzle", 1000, ["Puzzle"]),
+        ]
+        for i, (name, minutes, genres) in enumerate(specs):
+            game = make_game(db, steam_appid=1100 + i, name=name, genres=genres)
+            make_user_game(db, user, game, status="playing", playtime_minutes=minutes)
+        return user
+
+    @pytest.mark.parametrize("message,n", [
+        ("What are my top 5 most played games?", 5),
+        ("Which are my top five most played games?", 5),
+        ("Top 3 most played", 3),
+        ("List my 4 most played games", 4),
+    ])
+    def test_top_n_is_recognised(self, message, n):
+        assert detect_top_n(message) == n
+
+    def test_other_questions_are_not_top_n(self):
+        assert detect_top_n("What is my most played game?") is None
+        assert detect_top_n("Top 3 most played RPGs and why") is None
+
+    def test_top_n_is_listed_by_hours_exactly(self, db):
+        user = self._library(db)
+        answer = build_grounding(user, db, "What are my top 3 most played games?").aggregate_answer
+        assert answer.index("Alpha RPG") < answer.index("Beta Shooter") < answer.index("Gamma RPG")
+        assert "Delta Puzzle" not in answer and "100.0h" in answer
+
+    def test_genres_played_most_sum_the_hours(self, db):
+        user = self._library(db)
+        answer = build_grounding(user, db, "Which genres do I play most?").aggregate_answer
+        # RPG 6000+4000 min = 166.7h, Adventure 4000+2000 = 100.0h, Shooter 83.3h, Puzzle 66.7h
+        assert answer.index("Role-playing (RPG)") < answer.index("Adventure") < answer.index("Shooter")
+        assert "166.7h" in answer and "100.0h" in answer
+
+    def test_which_of_those_is_a_subset_of_the_previous_list(self, db):
+        user = self._library(db)
+        history = [
+            {"role": "user", "content": "What are my top 3 most played games?"},
+            {"role": "assistant", "content": "Your top 3: Alpha RPG (100.0h), Beta Shooter (83.3h), Gamma RPG (66.7h)."},
+        ]
+        answer = build_grounding(user, db, "Which of those are RPGs?", history=history).aggregate_answer
+        assert "Alpha RPG" in answer and "Gamma RPG" in answer
+        assert "Beta Shooter" not in answer and "Delta Puzzle" not in answer
+
+    def test_which_of_those_with_none_matching_says_none(self, db):
+        user = self._library(db)
+        history = [
+            {"role": "user", "content": "x"},
+            {"role": "assistant", "content": "Beta Shooter (83.3h), Delta Puzzle (50.0h)."},
+        ]
+        answer = build_grounding(user, db, "Which of those are RPGs?", history=history).aggregate_answer
+        assert answer.startswith("None of those")
+class TestOneGameReferentAndWording:
+    def _library(self, db):
+        user = make_user(db)
+        for i, (name, status, minutes) in enumerate([
+            ("American Truck Simulator", "playing", 600), ("Vampire Survivors", "played", 300),
+            ("Hades", "abandoned", 60), ("Hades II", "paused", 120), ("The Backlog One", "backlog", 0),
+        ]):
+            make_user_game(db, user, make_game(db, steam_appid=1200 + i, name=name), status=status, playtime_minutes=minutes)
+        return user
+
+    def test_an_assistant_reply_naming_another_game_sends_it_to_the_model(self, db):
+        user = self._library(db)
+        history = [
+            {"role": "user", "content": "Tell me about American Truck Simulator"},
+            {"role": "assistant", "content": "American Truck Simulator is one you are playing. Vampire Survivors is another."},
+        ]
+        assert build_grounding(user, db, "Have I finished it?", history=history).aggregate_answer is None
+
+    def test_a_user_turn_naming_one_game_is_used_when_the_reply_names_only_it(self, db):
+        user = self._library(db)
+        history = [
+            {"role": "user", "content": "Tell me about Vampire Survivors"},
+            {"role": "assistant", "content": "Vampire Survivors is marked as played."},
+        ]
+        assert "Vampire Survivors" in build_grounding(user, db, "Have I finished it?", history=history).aggregate_answer
+
+    def test_the_latest_user_turn_wins_over_an_older_game(self, db):
+        user = self._library(db)
+        history = [
+            {"role": "user", "content": "Tell me about Vampire Survivors"},
+            {"role": "assistant", "content": "Vampire Survivors is played."},
+            {"role": "user", "content": "And American Truck Simulator?"},
+            {"role": "assistant", "content": "American Truck Simulator is playing."},
+        ]
+        assert "American Truck Simulator" in build_grounding(user, db, "How long have I played it?", history=history).aggregate_answer
+
+    @pytest.mark.parametrize("title,lead", [
+        ("Hades", "No."), ("Hades II", "Not yet."), ("The Backlog One", "Not yet."), ("American Truck Simulator", "Not yet."),
+    ])
+    def test_wording_by_status(self, db, title, lead):
+        user = self._library(db)
+        answer = build_grounding(user, db, f"Have I finished {title}?").aggregate_answer
+        assert answer.startswith(lead) and title in answer
+
+    def test_hades_is_not_hades_ii(self, db):
+        user = self._library(db)
+        assert "Hades II" not in build_grounding(user, db, "Have I finished Hades?").aggregate_answer.replace("Hades II is", "")
+        assert "abandoned" in build_grounding(user, db, "Have I finished Hades?").aggregate_answer
+
+    def test_a_wishlist_only_game_is_left_to_the_model(self, db):
+        user = self._library(db)
+        wished = make_game(db, steam_appid=1300, name="Wished Game")
+        make_wishlist(db, user, wished)
+        assert build_grounding(user, db, "Have I finished Wished Game?").aggregate_answer is None
+
+    def test_an_unowned_game_is_left_to_the_model(self, db):
+        user = self._library(db)
+        history = [{"role": "user", "content": "Do I own Nothing Like It?"}, {"role": "assistant", "content": "No."}]
+        assert build_grounding(user, db, "Have I finished it?", history=history).aggregate_answer is None
+class TestSingularAndPluralTags:
+    def _vocab(self, db, tag):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1400, name="Some Game")
+        game.steam_tags = [tag]
+        db.commit()
+        make_user_game(db, user, game, status="backlog", playtime_minutes=0)
+        return library_vocabulary(load_library_snapshot(user, db))
+
+    def test_a_plural_only_tag_is_found_by_the_singular(self, db):
+        vocab = self._vocab(db, "Zombies")
+        assert detect_genre("my zombie games", vocab).label == "zombie"
+        assert detect_genre("my zombies games", vocab) is not None
+
+    def test_a_singular_tag_is_found_by_the_plural(self, db):
+        vocab = self._vocab(db, "Pirate")
+        assert detect_genre("my pirate games", vocab) is not None
+        assert detect_genre("my pirates games", vocab) is not None
+
+    def test_y_plural_both_ways(self, db):
+        vocab = self._vocab(db, "Strategies")
+        assert detect_genre("my strategy games", vocab) is not None or "strategy" in vocab
+
+    @pytest.mark.parametrize("message,word", [("Show my 2d games", "2d"), ("my vr games", "vr")])
+    def test_a_short_or_digit_word_is_reported_not_silently_ignored(self, db, message, word):
+        vocab = self._vocab(db, "Zombies")
+        assert detect_unrecognised_filter(message, vocab) == word
+
+
+class TestTimeWindowEdges:
+    NOW = datetime(2026, 12, 23, 12, 0)
+
+    def _one(self, db, last_played, *, minutes_2w=60, hidden=False, name="Edge"):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1500, name=name)
+        ug = make_user_game(db, user, game, status="playing", playtime_minutes=600, last_played=last_played)
+        ug.playtime_2weeks = minutes_2w
+        ug.hidden = hidden
+        db.commit()
+        return user
+
+    def test_a_game_exactly_at_the_cutoff_is_included(self, db):
+        user = self._one(db, datetime(2026, 12, 16, 12, 0))
+        assert "Edge" in build_grounding(user, db, "What did I play last week?", now=self.NOW).aggregate_answer
+
+    def test_a_game_a_minute_before_the_cutoff_is_not(self, db):
+        user = self._one(db, datetime(2026, 12, 16, 11, 59))
+        assert "Edge" not in build_grounding(user, db, "What did I play last week?", now=self.NOW).aggregate_answer
+
+    def test_a_hidden_game_is_left_out(self, db):
+        user = self._one(db, datetime(2026, 12, 22), hidden=True)
+        assert "Edge" not in build_grounding(user, db, "What did I play last week?", now=self.NOW).aggregate_answer
+
+    def test_stale_two_week_minutes_are_not_listed(self, db):
+        user = self._one(db, datetime(2026, 10, 1), minutes_2w=300)
+        answer = build_grounding(user, db, "How many hours did I play in the last two weeks?", now=self.NOW).aggregate_answer
+        assert "Edge" not in answer and "no games" in answer.lower()
+
+    def test_this_week_is_left_to_the_model(self, db):
+        user = self._one(db, datetime(2026, 12, 22))
+        assert build_grounding(user, db, "What did I play this week?", now=self.NOW).aggregate_answer is None
+
+    def test_the_default_clock_is_utc(self, db, monkeypatch):
+        import services.chat_grounding as cg
+        user = self._one(db, datetime(2026, 12, 22, 23, 0))
+        monkeypatch.setattr(cg, "_utcnow", lambda: datetime(2026, 12, 23, 1, 0))
+        assert "Edge" in build_grounding(user, db, "What did I play last week?").aggregate_answer
+
+
+class TestListQuestionEdges:
+    def _lib(self, db, specs):
+        user = make_user(db)
+        for i, (name, minutes, genres, hidden) in enumerate(specs):
+            ug = make_user_game(db, user, make_game(db, steam_appid=1600 + i, name=name, genres=genres),
+                                status="playing", playtime_minutes=minutes)
+            ug.hidden = hidden
+        db.commit()
+        return user
+
+    @pytest.mark.parametrize("message", [
+        "Which of those are NOT RPGs?",
+        "How many of those are RPGs?",
+        "How many hours in those RPGs?",
+        "Recommend something like those RPGs",
+    ])
+    def test_a_subset_question_with_anything_extra_goes_to_the_model(self, db, message):
+        user = self._lib(db, [("Skyrim", 600, ["Role-playing (RPG)"], False), ("Portal", 300, ["Puzzle"], False)])
+        history = [{"role": "user", "content": "x"}, {"role": "assistant", "content": "Skyrim, Portal."}]
+        assert build_grounding(user, db, message, history=history).aggregate_answer is None
+
+    def test_portal_is_not_found_inside_portal_2(self, db):
+        user = self._lib(db, [("Portal", 300, ["Puzzle"], False), ("Portal 2", 900, ["Puzzle"], False),
+                              ("Skyrim", 600, ["Role-playing (RPG)"], False)])
+        history = [{"role": "user", "content": "x"}, {"role": "assistant", "content": "Portal 2 and Skyrim."}]
+        answer = build_grounding(user, db, "Which of those are puzzle games?", history=history).aggregate_answer
+        assert "Portal 2" in answer and "Portal," not in answer and "Portal." not in answer.replace("Portal 2.", "")
+
+    def test_a_hidden_game_is_left_out_of_top_n_and_genres(self, db):
+        user = self._lib(db, [("Seen", 600, ["Puzzle"], False), ("Secret", 9000, ["Horror"], True)])
+        top = build_grounding(user, db, "What are my top 3 most played games?").aggregate_answer
+        genres = build_grounding(user, db, "Which genres do I play most?").aggregate_answer
+        assert "Secret" not in top and "Horror" not in genres
+
+    def test_ties_are_ordered_by_name(self, db):
+        user = self._lib(db, [("Zed", 600, ["Puzzle"], False), ("Abe", 600, ["Puzzle"], False), ("Mid", 600, ["Puzzle"], False)])
+        answer = build_grounding(user, db, "What are my top 2 most played games?").aggregate_answer
+        assert answer.index("Abe") < answer.index("Mid") and "Zed" not in answer
+
+    def test_a_genres_question_with_a_second_request_goes_to_the_model(self, db):
+        user = self._lib(db, [("Seen", 600, ["Puzzle"], False)])
+        assert build_grounding(user, db, "Which genres do I play most, and what should I buy next?").aggregate_answer is None
+
+    def test_top_one_is_singular_and_the_label_reads_well(self, db):
+        user = self._lib(db, [("Skyrim", 600, ["Role-playing (RPG)"], False), ("Portal", 300, ["Puzzle"], False)])
+        assert build_grounding(user, db, "What is my top 1 most played game?").aggregate_answer.startswith("Your most played game:")
+        history = [{"role": "user", "content": "x"}, {"role": "assistant", "content": "Skyrim, Portal."}]
+        assert "RPGs" in build_grounding(user, db, "Which of those are RPGs?", history=history).aggregate_answer
+class TestReferentWithOneOtherGame:
+    def test_a_reply_naming_exactly_one_other_game_goes_to_the_model(self, db):
+        user = make_user(db)
+        for i, (name, status) in enumerate([("Windbound", "abandoned"), ("Hades", "played")]):
+            make_user_game(db, user, make_game(db, steam_appid=1700 + i, name=name),
+                           status=status, playtime_minutes=60)
+        history = [
+            {"role": "user", "content": "Tell me about Windbound"},
+            {"role": "assistant", "content": "Compare it with Hades, which you loved."},
+        ]
+        assert build_grounding(user, db, "Have I finished it?", history=history).aggregate_answer is None
+
+    def test_one_game_in_a_window_is_singular(self, db):
+        user = make_user(db)
+        ug = make_user_game(db, user, make_game(db, steam_appid=1800, name="Solo"), status="playing",
+                            playtime_minutes=600, last_played=datetime(2026, 12, 22))
+        ug.playtime_2weeks = 60
+        db.commit()
+        now = datetime(2026, 12, 23, 12, 0)
+        assert "You played 1 game in" in build_grounding(user, db, "How many hours did I play in the last two weeks?", now=now).aggregate_answer
+        assert "1 game was last played" in build_grounding(user, db, "What did I play last week?", now=now).aggregate_answer
+class TestSingularCounts:
+    def test_one_game_reads_as_one_game(self, db):
+        user = make_user(db)
+        ug = make_user_game(db, user, make_game(db, steam_appid=1900, name="Only"), status="backlog",
+                            playtime_minutes=0, personal_rating=8)
+        for message, expected in [
+            ("How many games do I own?", "You own 1 game in your library."),
+            ("How many games are in my backlog?", "You have 1 game in your backlog."),
+            ("How many games have I rated?", "You have rated 1 game."),
+        ]:
+            assert build_grounding(user, db, message).aggregate_answer == expected
+
+    def test_zero_games_stays_plural(self, db):
+        user = make_user(db)
+        assert build_grounding(user, db, "How many games do I own?").aggregate_answer == "You own 0 games in your library."

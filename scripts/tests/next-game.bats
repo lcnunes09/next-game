@@ -51,6 +51,12 @@ case "$*" in
     [[ -f "$NG_TEST_DIR/token-cli-fails" ]] && { echo "error: boom" >&2; exit 1; }
     cmd="${*: -1}"
     [[ -f "$NG_TEST_DIR/token-cli-$cmd" ]] && cat "$NG_TEST_DIR/token-cli-$cmd" || true ;;
+  # The chat learning data commands; export prints one JSON line.
+  "compose exec -T backend python -m services.chat_data_cli "*)
+    case "${*: -1}" in
+      export) echo '{"question":"q"}' ;;
+      *) echo "chat-data: ${*: -1}" ;;
+    esac ;;
   "volume inspect "*) [[ ! -f "$NG_TEST_DIR/no-volume" ]] ;;
   # A build stamps the images with what the script exported; ps reads it back.
   "compose up -d --build "*)
@@ -2266,4 +2272,37 @@ FAKE
 @test "the npm dev scripts go through next-game dev, so 1Password applies to them too" {
   grep -q '"dev:frontend": "bash scripts/next-game dev frontend"' "$ROOT/package.json"
   grep -q '"dev:backend": "bash scripts/next-game dev backend"' "$ROOT/package.json"
+}
+
+
+@test "chat-data export saves a file outside the repo and refuses a folder inside it" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
+  run "$SCRIPTS/next-game" chat-data export
+  [ "$status" -eq 0 ]
+  [ "$(ls "$HOME/next-game-chat-review"/chat-review-*.jsonl | wc -l)" -eq 1 ]
+  run "$SCRIPTS/next-game" chat-data export "$NG_REPO/review"
+  [ "$status" -ne 0 ]
+  [ ! -e "$NG_REPO/review" ]
+}
+
+@test "chat-data delete removes exports in the default folder and leaves other folders alone" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME/next-game-chat-review" "$NG_TEST_DIR/elsewhere"
+  : > "$HOME/next-game-chat-review/chat-review-20261201-000000.jsonl"
+  : > "$HOME/next-game-chat-review/notes.txt"
+  : > "$NG_TEST_DIR/elsewhere/chat-review-20261201-000000.jsonl"
+  run bash -c "printf 'delete\n' | '$SCRIPTS/next-game' chat-data delete"
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/next-game-chat-review/chat-review-20261201-000000.jsonl" ]
+  [ -e "$HOME/next-game-chat-review/notes.txt" ]
+  [ -e "$NG_TEST_DIR/elsewhere/chat-review-20261201-000000.jsonl" ]
+  [[ "$output" == *"another folder"* ]]
+}
+
+@test "chat-data delete without typing delete removes nothing" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME/next-game-chat-review"
+  : > "$HOME/next-game-chat-review/chat-review-20261201-000000.jsonl"
+  run bash -c "printf 'no\n' | '$SCRIPTS/next-game' chat-data delete"
+  [ "$status" -ne 0 ]
+  [ -e "$HOME/next-game-chat-review/chat-review-20261201-000000.jsonl" ]
+  ! grep -q "chat_data_cli.*delete" "$NG_TEST_CALLS"
 }

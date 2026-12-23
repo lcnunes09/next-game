@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult } from "@/types"
+import type { UserGame, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult, ChatGameRef } from "@/types"
 export type { FeedbackStats } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
@@ -324,12 +324,18 @@ export interface ChatTurn {
  *  against, since the backend keeps no conversation state of its own. */
 export function sendChat(
   message: string,
-  opts: { history?: ChatTurn[]; context_game_ids?: number[] } = {}
-): Promise<{ response: string }> {
+  opts: { history?: ChatTurn[]; context_game_ids?: number[]; thread_id?: string; signal?: AbortSignal } = {}
+): Promise<{ response: string; source?: string; dropped_sentences?: number; games?: ChatGameRef[]; turn_id?: number | null }> {
   return apiFetch(`/api/llm/chat`, {
     method: "POST",
-    body: JSON.stringify({ message, history: opts.history, context_game_ids: opts.context_game_ids }),
+    signal: opts.signal,
+    body: JSON.stringify({ message, history: opts.history, context_game_ids: opts.context_game_ids, thread_id: opts.thread_id }),
   })
+}
+
+/** A thumbs up or down, or a "this is wrong" note, on one saved answer. */
+export function sendChatFeedback(body: { turn_id: number; rating?: 1 | -1; correction?: string; correction_game_id?: number }): Promise<void> {
+  return apiFetch<void>(`/api/llm/chat/feedback`, { method: "POST", body: JSON.stringify(body) })
 }
 
 export function moodSearch(query: string): Promise<MoodSearchResult> {

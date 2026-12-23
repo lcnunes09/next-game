@@ -149,3 +149,9 @@ CASES = [
     GoldenCase("typo", "how mny games do i own in my libary", _owned,
                lambda t: f"You own {t.total} games."),
 ]
+
+
+def is_direct(question: str) -> bool:
+    """True for a plain count or total, which the app answers without the model."""
+    from services.chat_grounding import detect_aggregate_intent
+    return detect_aggregate_intent(question) is not None

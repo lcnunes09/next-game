@@ -1,15 +1,22 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
+import asyncio
 import logging
+import threading
+import time
+from typing import Callable, Optional, TypeVar
 
 from config import get_settings
 from database import get_db
 from api.deps import current_user
 from models import User
-from schemas import ChatMessage, ChatResponse, LlmStatusRead, LlmWarmRead, MoodSearchRead
-from llm.ollama_client import AiDisabled, ChatModelError, chat, model_status, warm_model
-from services.chat_grounding import build_grounding
+from schemas import ChatFeedbackIn, ChatGameRef, ChatMessage, ChatResponse, LlmStatusRead, LlmWarmRead, MoodSearchRead
+from llm.chat_call import ChatCall
+from llm.chat_guard import BLANK_MESSAGE_REPLY, INSTRUCTIONS_REPLY, asks_for_instructions, has_no_question
+from llm.ollama_client import AiDisabled, ChatCancelled, ChatModelError, ChatReport, chat, model_status, warm_model
+from services import chat_learning
+from services.chat_grounding import build_grounding, games_named_in, load_library_snapshot
 from services.mood_search import build_mood_search_results
 from services.rate_limiter import acquire, Lane, RateLimitTimeout
 
@@ -27,7 +34,7 @@ _OLLAMA_BUCKET = "ollama"
 AI_OFF_DETAIL = "AI is turned off."
 BUSY_DETAIL = "The AI assistant is busy right now — try again in a moment."
 CHAT_UNREACHABLE_DETAIL = "The assistant can't be reached right now. Make sure it is running, then try again."
-CHAT_TIMEOUT_DETAIL = "The assistant took too long to answer. Try again, or ask a shorter question."
+CHAT_TIMEOUT_DETAIL = "The assistant took too long to answer. It may still have been loading, so trying again is usually faster."
 
 
 def require_ai_enabled() -> None:
@@ -52,32 +59,130 @@ def _chat_error(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
 
 
+T = TypeVar("T")
+
+#: How often a running chat request checks that the browser is still there.
+DISCONNECT_POLL_SECONDS = 0.5
+
+
+async def run_cancellable(request, work: Callable[[ChatCall], T], poll_seconds: float = DISCONNECT_POLL_SECONDS) -> Optional[T]:
+    """Run blocking `work` in a thread and cancel its model call if the
+    browser goes away (Stop, a closed tab, a page timeout). Returns None
+    when it was cancelled. Without this the model would keep generating for
+    an answer nobody will read, and the next question would wait behind it."""
+    call = ChatCall()
+    task = asyncio.ensure_future(asyncio.to_thread(work, call))
+    try:
+        while not task.done():
+            await asyncio.wait({task}, timeout=poll_seconds)
+            if not task.done() and await request.is_disconnected():
+                call.cancel()
+                break
+        return await task
+    except ChatCancelled:
+        return None
+
+
+MAX_CHAT_CARDS = 5
+
+
+def _game_cards(user: User, db: Session, text: str) -> list[ChatGameRef]:
+    """The library games `text` names, as data for the cards under the answer.
+    Built from the answer the player sees, so a game in a removed sentence has
+    no card."""
+    rows = load_library_snapshot(user, db)
+    return [
+        ChatGameRef(
+            game_id=ug.game_id, name=ug.game.name, status=ug.status, hours=round((ug.playtime_minutes or 0) / 60, 1),
+            steam_appid=ug.game.steam_appid, header_image=ug.game.header_image, igdb_cover_url=ug.game.igdb_cover_url,
+        )
+        for ug in games_named_in(text, rows, cap=MAX_CHAT_CARDS)
+    ]
+
+
 @router.post("/chat", response_model=ChatResponse)
-def gaming_chat(body: ChatMessage, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    try:
-        _acquire_ollama_or_503()
-    except HTTPException as exc:
-        raise _chat_error(exc.status_code, "ai_off" if exc.detail == AI_OFF_DETAIL else "busy", exc.detail)
-    # The facts the answer may cite are computed here, from the user's own
-    # rows, before the model sees the question — see services/chat_grounding.
-    history = [turn.model_dump() for turn in (body.history or [])]
-    grounding = build_grounding(user, db, body.message, body.context_game_ids, history=history)
-    logger.info(
-        "[llm] chat_grounding selectors=%s personal=%s history_turns=%d",
-        grounding.selectors_fired, grounding.is_personal, len(history),
+async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    report = ChatReport()
+    seen: dict = {"selectors": ""}
+
+    def answer(call: ChatCall) -> str:
+        # Nothing to answer, or a request for the assistant's own instructions:
+        # a fixed reply, no library read and no model call.
+        if has_no_question(body.message):
+            report.source = "notice"
+            return BLANK_MESSAGE_REPLY
+        if asks_for_instructions(body.message):
+            report.source = "notice"
+            return INSTRUCTIONS_REPLY
+        try:
+            require_ai_enabled()
+        except HTTPException as exc:
+            raise _chat_error(exc.status_code, "ai_off", exc.detail)
+        # The facts the answer may cite are computed here, from the user's own
+        # rows, before the model sees the question — see services/chat_grounding.
+        history = [turn.model_dump() for turn in (body.history or [])]
+        grounding = build_grounding(user, db, body.message, body.context_game_ids, history=history)
+        seen["selectors"] = ",".join(map(str, grounding.selectors_fired))
+        logger.info(
+            "[llm] chat_grounding selectors=%s personal=%s history_turns=%d",
+            grounding.selectors_fired, grounding.is_personal, len(history),
+        )
+        if grounding.aggregate_answer is not None:
+            # One plain count or total: the sentence is computed from the rows,
+            # so there is nothing for a model to add and no slot to wait for.
+            report.source = "direct"
+            return grounding.aggregate_answer
+        try:
+            _acquire_ollama_or_503()
+        except HTTPException as exc:
+            raise _chat_error(exc.status_code, "ai_off" if exc.detail == AI_OFF_DETAIL else "busy", exc.detail)
+        try:
+            return chat(body.message, grounding=grounding, history=history, call=call, report=report)
+        except AiDisabled:
+            raise _chat_error(503, "ai_off", AI_OFF_DETAIL)
+        except ChatModelError as exc:
+            # 504 when the model was too slow, 503 when it could not be reached:
+            # the page shows different advice for each, and neither is stored as
+            # a turn of the conversation.
+            if exc.kind == "timeout":
+                # A timeout usually means the model was still loading, and
+                # Ollama drops that load with the request. Start it again so
+                # the retry finds a warm model.
+                threading.Thread(target=warm_model, daemon=True).start()
+                raise _chat_error(504, "timeout", CHAT_TIMEOUT_DETAIL)
+            raise _chat_error(503, "unreachable", CHAT_UNREACHABLE_DETAIL)
+
+    started = time.monotonic()
+    response = await run_cancellable(request, answer)
+    if response is None:
+        return Response(status_code=499)  # the browser is gone; nobody reads this
+    turn = None
+    if not has_no_question(body.message):
+        # Kept on this machine only, and only while the player's switch is on.
+        turn = chat_learning.record_turn(
+            db, user, thread_id=body.thread_id, question=body.message, answer=response, source=report.source,
+            dropped_sentences=report.dropped_sentences, selectors=seen["selectors"],
+            model_ms=int((time.monotonic() - started) * 1000),
+        )
+    return ChatResponse(
+        response=response, source=report.source, dropped_sentences=report.dropped_sentences,
+        games=_game_cards(user, db, response), turn_id=turn.id if turn else None,
     )
+
+
+@router.post("/chat/feedback", status_code=204)
+def chat_feedback(body: ChatFeedbackIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """A thumbs up or down, or a "this is wrong" note, on one saved turn. The
+    note is stored for review only; it never changes an answer."""
     try:
-        response = chat(body.message, grounding=grounding, history=history)
-    except AiDisabled:
-        raise _chat_error(503, "ai_off", AI_OFF_DETAIL)
-    except ChatModelError as exc:
-        # 504 when the model was too slow, 503 when it could not be reached:
-        # the page shows different advice for each, and neither is stored as
-        # a turn of the conversation.
-        if exc.kind == "timeout":
-            raise _chat_error(504, "timeout", CHAT_TIMEOUT_DETAIL)
-        raise _chat_error(503, "unreachable", CHAT_UNREACHABLE_DETAIL)
-    return ChatResponse(response=response)
+        chat_learning.record_feedback(
+            db, user, body.turn_id, rating=body.rating, correction=body.correction, game_id=body.correction_game_id,
+        )
+    except chat_learning.TurnNotFound:
+        raise HTTPException(status_code=404, detail="That answer was not found.")
+    except chat_learning.LearningOff:
+        raise HTTPException(status_code=409, detail="Learning is turned off, so nothing was saved.")
+    return Response(status_code=204)
 
 
 @router.post("/mood", response_model=MoodSearchRead)

@@ -364,16 +364,48 @@ class ChatTurn(BaseModel):
     content: str = Field(max_length=2000)
 
 class ChatMessage(BaseModel):
-    message: str = Field(min_length=1, max_length=500)
+    # An empty message is allowed through validation so the chat can answer it
+    # with a friendly reply instead of a raw 422 (see llm.chat_guard).
+    message: str = Field(min_length=0, max_length=500)
     context_game_ids: Optional[List[int]] = None
     # Prior turns of the same thread, oldest first, so a follow-up ("which
     # of those have I started?") has something to resolve against. The
     # server trims further (see llm.ollama_client._trim_history); this cap
     # only bounds the request body.
     history: Optional[List[ChatTurn]] = Field(default=None, max_length=10)
+    # The saved thread this message belongs to (ChatSession.id), so deleting the
+    # thread can also delete the turns kept for it (services.chat_learning).
+    thread_id: Optional[str] = Field(default=None, max_length=64)
+
+class ChatGameRef(BaseModel):
+    """A library game an answer names, for the card under the answer."""
+    game_id: int
+    name: str
+    status: str
+    hours: float
+    steam_appid: Optional[int] = None
+    header_image: Optional[str] = None
+    igdb_cover_url: Optional[str] = None
+
 
 class ChatResponse(BaseModel):
     response: str
+    # How the answer was made: "model", "model_checked", "facts_only" or
+    # "notice" or "direct" (see llm.ollama_client.ChatReport).
+    source: str = "model"
+    dropped_sentences: int = 0
+    # Up to five library games the answer names (never games it does not).
+    games: List[ChatGameRef] = []
+    # The saved turn, for thumbs and corrections; None when learning is off.
+    turn_id: Optional[int] = None
+
+
+class ChatFeedbackIn(BaseModel):
+    turn_id: int
+    rating: Optional[int] = Field(default=None, ge=-1, le=1)
+    correction: Optional[str] = Field(default=None, max_length=500)
+    correction_game_id: Optional[int] = None
+
 
 class ExplainRequest(BaseModel):
     steam_appid: int

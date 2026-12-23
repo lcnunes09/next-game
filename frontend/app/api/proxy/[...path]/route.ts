@@ -46,6 +46,10 @@ async function proxy(request: NextRequest, { params }: { params: Promise<{ path:
       headers,
       body,
       cache: "no-store",
+      // The browser's own abort (the chat's Stop button, a closed tab). Without
+      // it the backend never learns the player left and the model keeps
+      // working on an answer nobody will read.
+      signal: request.signal,
     })
 
     const data = await upstream.text()
@@ -54,6 +58,10 @@ async function proxy(request: NextRequest, { params }: { params: Promise<{ path:
       headers: { "Content-Type": "application/json" },
     })
   } catch (err) {
+    if (request.signal.aborted) {
+      // 499: the client closed the request. Nobody reads this response.
+      return new NextResponse(null, { status: 499 })
+    }
     console.error("[proxy] upstream fetch failed:", upstreamUrl, err)
     return NextResponse.json(
       { detail: "Backend unreachable" },

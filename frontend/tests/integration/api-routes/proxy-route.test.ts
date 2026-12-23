@@ -65,6 +65,32 @@ describe("Proxy route (app/api/proxy/[...path]/route.ts)", () => {
     })
   }
 
+  it("passes the browser's abort on to the backend, so Stop reaches the model", async () => {
+    await withSession()
+    const browser = new AbortController()
+    const request = new NextRequest("http://localhost:3000/api/proxy/llm/chat", {
+      method: "POST", body: "{}", signal: browser.signal,
+    })
+    let upstreamSignal: AbortSignal | undefined
+    mockFetch.mockImplementation((_url: string, init: RequestInit) => {
+      upstreamSignal = init.signal as AbortSignal
+      return new Promise((_resolve, reject) => {
+        upstreamSignal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+      })
+    })
+    const { POST } = await import("@/app/api/proxy/[...path]/route")
+
+    const pending = POST(request, { params: Promise.resolve({ path: ["llm", "chat"] }) })
+    await vi.waitFor(() => expect(upstreamSignal).toBeDefined())
+    expect(upstreamSignal?.aborted).toBe(false)
+    browser.abort()
+    const response = await pending
+
+    expect(upstreamSignal?.aborted).toBe(true)
+    expect(response.status).toBe(499)
+    expect(errorSpy).not.toHaveBeenCalled() // a stop is not a backend failure
+  })
+
   it("returns 401 and never calls fetch when there is no session", async () => {
     const { getSession } = await import("@/lib/auth")
     ;(getSession as ReturnType<typeof vi.fn>).mockResolvedValue(null)

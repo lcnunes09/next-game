@@ -2363,3 +2363,19 @@ class TestAiTurnedOff:
         from llm.ollama_client import AiDisabled
         with pytest.raises(AiDisabled):
             improve_review_text("some draft")
+
+
+class TestEndOnWholeSentence:
+    @pytest.mark.parametrize("text,expected", [
+        ("Hollow Knight is great. It is known for its hand-drawn art and a haun", "Hollow Knight is great."),
+        ("Your top games:\n1. Hades II\n2. Wind", "Your top games:\n1. Hades II\n2. Wind"),
+        ("Many RPGs, e.g. Disco Elysium and Per", "Many RPGs, e.g. Disco Elysium and Per"),
+        ("It is long, i.e. about ten ho", "It is long, i.e. about ten ho"),
+        ("Dr. Mario is fun. Another ga", "Dr. Mario is fun."),
+        ("Yes! Then it gets har", "Yes!"),
+        ("No whole sentence here", "No whole sentence here"),
+    ])
+    def test_a_numbered_item_or_an_abbreviation_is_not_a_sentence_end(self, text, expected):
+        from llm.ollama_client import _end_on_whole_sentence
+
+        assert _end_on_whole_sentence(text) == expected

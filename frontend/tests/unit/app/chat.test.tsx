@@ -9,8 +9,10 @@ import userEvent from "@testing-library/user-event"
 
 const mockSendChat = vi.fn()
 const mockGetLlmStatus = vi.fn()
+const mockSendChatFeedback = vi.fn().mockResolvedValue(undefined)
 vi.mock("@/lib/api", () => ({
   sendChat: (...args: unknown[]) => mockSendChat(...args),
+  sendChatFeedback: (...args: unknown[]) => mockSendChatFeedback(...args),
   loadChatSessions: vi.fn().mockResolvedValue([]),
   saveChatSession: vi.fn().mockResolvedValue({}),
   deleteChatSession: vi.fn().mockResolvedValue(undefined),
@@ -29,6 +31,7 @@ Element.prototype.scrollIntoView = vi.fn()
 
 import { resetAiEnabledCache } from "@/lib/hooks/useAiEnabled"
 const ChatPage = (await import("@/app/(app)/chat/page")).default
+const { CHAT_TIMEOUT_MS, STILL_WORKING_MS } = await import("@/lib/chatErrors")
 
 async function renderReady() {
   render(<ChatPage />)
@@ -69,7 +72,7 @@ describe("ChatPage history", () => {
     await screen.findByText("Assassin's Creed Shadows, 225.7h.")
     await ask("Have I finished it?", 2)
 
-    expect(mockSendChat.mock.calls[0]).toEqual(["What's my most played game?", { history: [] }])
+    expect(mockSendChat.mock.calls[0]).toEqual(["What's my most played game?", { history: [], thread_id: expect.any(String), signal: expect.any(AbortSignal) }])
     expect(mockSendChat.mock.calls[1]).toEqual([
       "Have I finished it?",
       {
@@ -77,6 +80,8 @@ describe("ChatPage history", () => {
           { role: "user", content: "What's my most played game?" },
           { role: "assistant", content: "Assassin's Creed Shadows, 225.7h." },
         ],
+        thread_id: expect.any(String),
+        signal: expect.any(AbortSignal),
       },
     ])
   })
@@ -89,9 +94,7 @@ describe("ChatPage history", () => {
     await screen.findByText(/couldn't get an answer/)
     await ask("How many games do I own?", 2)
 
-    expect(mockSendChat.mock.calls[1][1]).toEqual({
-      history: [{ role: "user", content: "How many games do I own?" }],
-    })
+    expect(mockSendChat.mock.calls[1][1].history).toEqual([{ role: "user", content: "How many games do I own?" }])
   })
 })
 
@@ -150,6 +153,231 @@ describe("ChatPage failures", () => {
     await userEvent.click(input)
     await userEvent.paste("x".repeat(450))
     expect(screen.getByText("450 / 500")).toBeInTheDocument()
+  })
+})
+
+describe("ChatPage waiting", () => {
+  beforeEach(() => {
+    mockSendChat.mockReset()
+    mockGetLlmStatus.mockReset().mockResolvedValue({ state: "unloaded", model: "m", expires_at: null })
+    resetAiEnabledCache()
+    localStorage.clear()
+  })
+
+  afterEach(async () => {
+    vi.useRealTimers()
+    await new Promise((resolve) => setTimeout(resolve, 900))
+  })
+
+  /** A request that only ends when the page aborts it. */
+  function hangingRequest() {
+    mockSendChat.mockImplementationOnce((_text: string, opts: { signal?: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        opts.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+      }),
+    )
+  }
+
+  it("lets the player stop a slow answer, and keeps the stop out of history", async () => {
+    hangingRequest()
+    mockSendChat.mockResolvedValueOnce({ response: "ok" })
+    await renderReady()
+
+    await ask("slow question", 1)
+    await userEvent.click(await screen.findByRole("button", { name: "Stop answer" }))
+    await screen.findByText(/You stopped this answer/)
+    await ask("next", 2)
+
+    expect(mockSendChat.mock.calls[1][1].history).toEqual([{ role: "user", content: "slow question" }])
+  })
+
+  it("gives up after the time limit instead of spinning forever", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    hangingRequest()
+    await renderReady()
+
+    await ask("slow question", 1)
+    await vi.advanceTimersByTimeAsync(CHAT_TIMEOUT_MS + 1000)
+
+    await screen.findByText(/took too long to answer/)
+    expect(screen.queryByRole("button", { name: "Stop answer" })).toBeNull()
+  })
+
+  it("announces a stop politely and puts focus back on the input", async () => {
+    hangingRequest()
+    await renderReady()
+
+    await ask("slow question", 1)
+    await userEvent.click(await screen.findByRole("button", { name: "Stop answer" }))
+
+    const live = screen.getByTestId("chat-live-status")
+    expect(live).toHaveAttribute("aria-live", "polite")
+    await waitFor(() => expect(live).toHaveTextContent(/stopped/i))
+    await waitFor(() => expect(screen.getByPlaceholderText("Ask about any game…")).toHaveFocus())
+  })
+
+  it("announces a timeout", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    hangingRequest()
+    await renderReady()
+
+    await ask("slow question", 1)
+    await vi.advanceTimersByTimeAsync(CHAT_TIMEOUT_MS + 1000)
+
+    await waitFor(() => expect(screen.getByTestId("chat-live-status")).toHaveTextContent(/timed out/i))
+  })
+
+  it("says it is still working after a while, and announces the answer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let finish: (v: { response: string }) => void = () => {}
+    mockSendChat.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    await renderReady()
+
+    await ask("slow question", 1)
+    await vi.advanceTimersByTimeAsync(STILL_WORKING_MS + 500)
+    await waitFor(() => expect(screen.getByTestId("chat-live-status")).toHaveTextContent(/still working/i))
+
+    finish({ response: "Done." })
+    await screen.findByText("Done.")
+    await waitFor(() => expect(screen.getByTestId("chat-live-status")).toHaveTextContent(/answer received/i))
+    expect(screen.getByPlaceholderText("Ask about any game…")).toHaveFocus()
+  })
+
+  it("sends up to ten earlier turns so a pronoun can reach further back", async () => {
+    for (let i = 0; i < 7; i++) mockSendChat.mockResolvedValueOnce({ response: `answer ${i}` })
+    await renderReady()
+    for (let i = 0; i < 7; i++) await ask(`question ${i}`, i + 1)
+
+    expect(mockSendChat.mock.calls[6][1].history).toHaveLength(10)
+  })
+})
+
+describe("ChatPage answer source", () => {
+  beforeEach(() => {
+    mockSendChat.mockReset()
+    mockGetLlmStatus.mockReset().mockResolvedValue({ state: "unloaded", model: "m", expires_at: null })
+    resetAiEnabledCache()
+    localStorage.clear()
+  })
+
+  afterEach(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900))
+  })
+
+  it("shows a badge on a corrected answer and none on a plain one", async () => {
+    mockSendChat
+      .mockResolvedValueOnce({ response: "You own 12 games.", source: "model_checked", dropped_sentences: 1 })
+      .mockResolvedValueOnce({ response: "Hades.", source: "model", dropped_sentences: 0 })
+    await renderReady()
+
+    await ask("How many games do I own?", 1)
+    await screen.findByText(/1 sentence was removed/)
+    await ask("What should I play?", 2)
+    await screen.findByText("Hades.")
+
+    expect(screen.getAllByRole("note")).toHaveLength(1)
+  })
+
+  it("says no answer is shown, not plain facts, when nothing could be matched", async () => {
+    mockSendChat.mockResolvedValueOnce({
+      response: "I couldn't answer that reliably from your library data.", source: "unreliable", dropped_sentences: 1,
+    })
+    await renderReady()
+
+    await ask("How many games do I own, and what should I play?", 1)
+    await screen.findByText(/no answer is shown/)
+
+    expect(screen.queryByText(/plain facts/)).toBeNull()
+  })
+})
+
+describe("ChatPage cards and retry", () => {
+  beforeEach(() => {
+    mockSendChat.mockReset()
+    mockGetLlmStatus.mockReset().mockResolvedValue({ state: "unloaded", model: "m", expires_at: null })
+    resetAiEnabledCache()
+    localStorage.clear()
+  })
+
+  afterEach(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900))
+  })
+
+  it("shows a card for each game the answer names", async () => {
+    mockSendChat.mockResolvedValueOnce({
+      response: "Hades is your most played.", source: "model", dropped_sentences: 0,
+      games: [{ game_id: 1, name: "Hades", status: "played", hours: 42.5, steam_appid: 1145360, header_image: null, igdb_cover_url: null }],
+    })
+    await renderReady()
+    await ask("What is my most played game?", 1)
+    await screen.findByRole("list", { name: /games in this answer/i })
+    expect(screen.getByText("42.5 h")).toBeInTheDocument()
+  })
+
+  it("offers Try again after a failed answer and resends the same question once", async () => {
+    mockSendChat
+      .mockRejectedValueOnce({ status: 503, code: "unreachable" })
+      .mockResolvedValueOnce({ response: "You own 12 games.", source: "model", dropped_sentences: 0 })
+    await renderReady()
+    await ask("How many games do I own?", 1)
+    const retry = await screen.findByRole("button", { name: /try again/i })
+
+    await userEvent.click(retry)
+    await waitFor(() => expect(mockSendChat).toHaveBeenCalledTimes(2))
+    expect(mockSendChat.mock.calls[1][0]).toBe("How many games do I own?")
+    await screen.findByText("You own 12 games.")
+
+    // the failed turn and its question were replaced, not repeated: nothing
+    // from the failed attempt goes back as history
+    expect(mockSendChat.mock.calls[1][1].history).toEqual([])
+    expect(screen.queryByText(/couldn't reach|taking a break|isn't running/i)).toBeNull()
+    expect(screen.queryByRole("button", { name: /try again/i })).toBeNull()
+  })
+
+  it("sends the thread id and shows thumbs only for an answer that was saved", async () => {
+    mockSendChat.mockResolvedValueOnce({ response: "You own 12 games.", source: "direct", turn_id: 41 })
+    await renderReady()
+    await ask("How many games do I own?", 1)
+    await screen.findByText("You own 12 games.")
+    expect(mockSendChat.mock.calls[0][1].thread_id).toBeTruthy()
+    await userEvent.click(screen.getByRole("button", { name: /good answer/i }))
+    expect(mockSendChatFeedback).toHaveBeenCalledWith({ turn_id: 41, rating: 1 })
+  })
+
+  it("shows no thumbs when the answer was not saved", async () => {
+    mockSendChat.mockResolvedValueOnce({ response: "You own 12 games.", source: "direct", turn_id: null })
+    await renderReady()
+    await ask("How many games do I own?", 1)
+    await screen.findByText("You own 12 games.")
+    expect(screen.queryByRole("button", { name: /good answer/i })).toBeNull()
+  })
+
+  it("does not offer Try again when sending the same message again cannot work", async () => {
+    const err = Object.assign(new Error('API error 503: {"detail":{"code":"ai_off"}}'), { status: 503 })
+    mockSendChat.mockRejectedValueOnce(err)
+    await renderReady()
+    await ask("How many games do I own?", 1)
+    await screen.findByText(/turned off/i)
+    expect(screen.queryByRole("button", { name: /try again/i })).toBeNull()
+  })
+
+  it("puts focus back in the message box after Try again", async () => {
+    mockSendChat
+      .mockRejectedValueOnce({ status: 503, code: "unreachable" })
+      .mockResolvedValueOnce({ response: "You own 12 games.", source: "model", dropped_sentences: 0 })
+    await renderReady()
+    await ask("How many games do I own?", 1)
+    await userEvent.click(await screen.findByRole("button", { name: /try again/i }))
+    await screen.findByText("You own 12 games.")
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveFocus())
+  })
+
+  it("does not offer Try again after the player stopped an answer", async () => {
+    mockSendChat.mockRejectedValueOnce(Object.assign(new Error("aborted"), { name: "AbortError" }))
+    await renderReady()
+    await ask("How many games do I own?", 1)
+    await screen.findByText(/You stopped this answer/)
+    expect(screen.queryByRole("button", { name: /try again/i })).toBeNull()
   })
 })
 
@@ -276,7 +504,7 @@ describe("ChatPage waking-up note", () => {
   it("shows the note while the model is unloaded", async () => {
     mockGetLlmStatus.mockReset().mockResolvedValue({ state: "unloaded", model: "m", expires_at: null })
     render(<ChatPage />)
-    expect(await screen.findByRole("status")).toHaveTextContent("Waking up the assistant")
+    expect(await screen.findByText(/Waking up the assistant/)).toBeInTheDocument()
   })
 
   it("shows no note when the model is already loaded", async () => {
