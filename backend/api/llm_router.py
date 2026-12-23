@@ -12,7 +12,7 @@ from api.deps import current_user
 from models import User
 from schemas import ChatMessage, ChatResponse, LlmStatusRead, LlmWarmRead, MoodSearchRead
 from llm.chat_call import ChatCall
-from llm.ollama_client import AiDisabled, ChatCancelled, ChatModelError, chat, model_status, warm_model
+from llm.ollama_client import AiDisabled, ChatCancelled, ChatModelError, ChatReport, chat, model_status, warm_model
 from services.chat_grounding import build_grounding
 from services.mood_search import build_mood_search_results
 from services.rate_limiter import acquire, Lane, RateLimitTimeout
@@ -82,6 +82,8 @@ async def run_cancellable(request, work: Callable[[ChatCall], T], poll_seconds: 
 
 @router.post("/chat", response_model=ChatResponse)
 async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    report = ChatReport()
+
     def answer(call: ChatCall) -> str:
         try:
             _acquire_ollama_or_503()
@@ -96,7 +98,7 @@ async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends
             grounding.selectors_fired, grounding.is_personal, len(history),
         )
         try:
-            return chat(body.message, grounding=grounding, history=history, call=call)
+            return chat(body.message, grounding=grounding, history=history, call=call, report=report)
         except AiDisabled:
             raise _chat_error(503, "ai_off", AI_OFF_DETAIL)
         except ChatModelError as exc:
@@ -114,7 +116,7 @@ async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends
     response = await run_cancellable(request, answer)
     if response is None:
         return Response(status_code=499)  # the browser is gone; nobody reads this
-    return ChatResponse(response=response)
+    return ChatResponse(response=response, source=report.source, dropped_sentences=report.dropped_sentences)
 
 
 @router.post("/mood", response_model=MoodSearchRead)

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { navIcon } from "@/lib/nav"
+import { AnswerBadge } from "@/components/chat/AnswerBadge"
 import {
   chatErrorMessage, CHAT_TIMEOUT_MS, GENERIC_CHAT_ERROR, MAX_CHAT_MESSAGE_CHARS, STILL_WORKING_MS, STOPPED_CHAT_MESSAGE,
 } from "@/lib/chatErrors"
@@ -23,6 +24,9 @@ interface Message {
   /** A synthetic "assistant is unavailable" message — shown in the thread
    *  and persisted, but never sent back to the backend as history. */
   error?: true
+  /** How the backend made an assistant answer (see AnswerBadge). */
+  source?: string
+  dropped?: number
 }
 
 //: How many prior turns go back with each message. The backend trims
@@ -259,14 +263,14 @@ function ChatPageBody() {
       .map(({ role, content }) => ({ role, content }))
 
     try {
-      const { response } = await sendChat(text, { history, signal: controller.signal })
+      const { response, source, dropped_sentences } = await sendChat(text, { history, signal: controller.signal })
       // An empty answer is stored as a failed turn, never as a real one:
       // sent back later as history it would be refused by the backend.
       const answer = (response ?? "").trim()
       updateSession(
         activeId,
         [...newMessages, answer
-          ? { role: "assistant", content: response }
+          ? { role: "assistant", content: response, source, dropped: dropped_sentences }
           : { role: "assistant", content: GENERIC_CHAT_ERROR, error: true }],
       )
     } catch (err) {
@@ -440,6 +444,7 @@ function ChatPageBody() {
                   )}
                 >
                   {msg.content}
+                  {msg.role === "assistant" && <AnswerBadge source={msg.source} dropped={msg.dropped} />}
                 </div>
               </div>
             ))}

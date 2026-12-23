@@ -325,7 +325,7 @@ export interface ChatTurn {
 export function sendChat(
   message: string,
   opts: { history?: ChatTurn[]; context_game_ids?: number[]; signal?: AbortSignal } = {}
-): Promise<{ response: string }> {
+): Promise<{ response: string; source?: string; dropped_sentences?: number }> {
   return apiFetch(`/api/llm/chat`, {
     method: "POST",
     signal: opts.signal,

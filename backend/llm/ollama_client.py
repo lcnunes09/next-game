@@ -1283,9 +1283,21 @@ def _check_chat_numbers(text: str, grounding: "GroundingContext") -> tuple[str, 
     stats = {"sentences_total": total, "sentences_dropped": dropped}
     if result:
         return result, stats
+    stats["used_fallback"] = True
     fallback = "\n".join(grounding.direct_answers) if grounding.direct_answers \
         else "I couldn't answer that reliably from your library data."
     return fallback, stats
+
+
+@dataclass
+class ChatReport:
+    """How a chat answer was made, filled in by chat(). `source` is "model"
+    (as the model wrote it), "model_checked" (sentences were removed because
+    their figures or names were not in the facts), "facts_only" (nothing
+    survived, so the answer is the plain fact lines) or "notice" (the model
+    said nothing and the player got a plain message)."""
+    source: str = "model"
+    dropped_sentences: int = 0
 
 
 class ChatCancelled(RuntimeError):
@@ -1341,7 +1353,7 @@ def _is_timeout(exc: BaseException) -> bool:
 
 
 def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
-         history: Optional[list] = None, call=None) -> str:
+         history: Optional[list] = None, call=None, report: Optional[ChatReport] = None) -> str:
     """Gaming Q&A grounded in the player's own library. `grounding` carries
     the facts the answer may cite (services/chat_grounding); they go in
     the same final user message as the question, not the system prompt —
@@ -1376,6 +1388,8 @@ def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
 
     if not text:
         logger.warning("[llm] chat_empty_reply")
+        if report is not None:
+            report.source = "notice"
         return CHAT_EMPTY_REPLY_MESSAGE
     if cut_off:
         logger.warning("[llm] chat_truncated num_predict=%d", CHAT_NUM_PREDICT)
@@ -1390,6 +1404,12 @@ def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
             # not safe to keep either, so nothing here is trusted further.
             text = ""
         text, stats = _check_chat_numbers(text, grounding)
+        if report is not None:
+            report.dropped_sentences = name_stats["sentences_dropped"] + stats["sentences_dropped"]
+            if stats.get("used_fallback"):
+                report.source = "facts_only"
+            elif report.dropped_sentences > 0:
+                report.source = "model_checked"
         logger.info(
             "[llm] chat_number_check sentences_total=%d sentences_dropped=%d name_drops=%d",
             stats["sentences_total"], stats["sentences_dropped"], name_stats["sentences_dropped"],

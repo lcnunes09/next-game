@@ -249,6 +249,33 @@ describe("ChatPage waiting", () => {
   })
 })
 
+describe("ChatPage answer source", () => {
+  beforeEach(() => {
+    mockSendChat.mockReset()
+    mockGetLlmStatus.mockReset().mockResolvedValue({ state: "unloaded", model: "m", expires_at: null })
+    resetAiEnabledCache()
+    localStorage.clear()
+  })
+
+  afterEach(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900))
+  })
+
+  it("shows a badge on a corrected answer and none on a plain one", async () => {
+    mockSendChat
+      .mockResolvedValueOnce({ response: "You own 12 games.", source: "model_checked", dropped_sentences: 1 })
+      .mockResolvedValueOnce({ response: "Hades.", source: "model", dropped_sentences: 0 })
+    await renderReady()
+
+    await ask("How many games do I own?", 1)
+    await screen.findByText(/1 sentence was removed/)
+    await ask("What should I play?", 2)
+    await screen.findByText("Hades.")
+
+    expect(screen.getAllByRole("note")).toHaveLength(1)
+  })
+})
+
 describe("ChatPage scrolling", () => {
   beforeEach(() => {
     mockSendChat.mockReset()

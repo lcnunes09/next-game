@@ -525,7 +525,7 @@ class TestAiTurnedOff:
         with patch("api.llm_router.chat", return_value="back"):
             response = await client.post("/api/llm/chat", json={"message": "hi"})
         assert response.status_code == 200
-        assert response.json() == {"response": "back"}
+        assert response.json()["response"] == "back"
 
 
 @pytest.mark.asyncio
