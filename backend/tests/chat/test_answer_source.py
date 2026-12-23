@@ -84,3 +84,13 @@ async def test_a_plain_count_still_respects_the_ai_switch(client, db, monkeypatc
     response = await ask(client, "How many games do I own?", FakeOllama("unused"))
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == "ai_off"
+
+
+async def test_a_one_game_answer_still_respects_the_ai_switch(client, db, monkeypatch):
+    from config import get_settings
+    from tests.chat.support import game_name
+
+    seed_library(db, make_user(db))
+    monkeypatch.setattr(get_settings(), "ai_enabled", False)
+    response = await ask(client, f"Have I finished {game_name(3)}?", FakeOllama("unused"))
+    assert response.status_code == 503

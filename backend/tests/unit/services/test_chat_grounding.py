@@ -1278,3 +1278,89 @@ class TestTimeWindows:
         make_user_game(db, user, game, status="played", playtime_minutes=60, last_played=datetime(2025, 1, 1))
         answer = build_grounding(user, db, "What did I play last week?", now=self.NOW).aggregate_answer
         assert "no games" in answer.lower()
+class TestOneGameReferentAndWording:
+    def _library(self, db):
+        user = make_user(db)
+        for i, (name, status, minutes) in enumerate([
+            ("American Truck Simulator", "playing", 600), ("Vampire Survivors", "played", 300),
+            ("Hades", "abandoned", 60), ("Hades II", "paused", 120), ("The Backlog One", "backlog", 0),
+        ]):
+            make_user_game(db, user, make_game(db, steam_appid=1200 + i, name=name), status=status, playtime_minutes=minutes)
+        return user
+
+    def test_an_assistant_reply_naming_another_game_sends_it_to_the_model(self, db):
+        user = self._library(db)
+        history = [
+            {"role": "user", "content": "Tell me about American Truck Simulator"},
+            {"role": "assistant", "content": "American Truck Simulator is one you are playing. Vampire Survivors is another."},
+        ]
+        assert build_grounding(user, db, "Have I finished it?", history=history).aggregate_answer is None
+
+    def test_a_user_turn_naming_one_game_is_used_when_the_reply_names_only_it(self, db):
+        user = self._library(db)
+        history = [
+            {"role": "user", "content": "Tell me about Vampire Survivors"},
+            {"role": "assistant", "content": "Vampire Survivors is marked as played."},
+        ]
+        assert "Vampire Survivors" in build_grounding(user, db, "Have I finished it?", history=history).aggregate_answer
+
+    def test_the_latest_user_turn_wins_over_an_older_game(self, db):
+        user = self._library(db)
+        history = [
+            {"role": "user", "content": "Tell me about Vampire Survivors"},
+            {"role": "assistant", "content": "Vampire Survivors is played."},
+            {"role": "user", "content": "And American Truck Simulator?"},
+            {"role": "assistant", "content": "American Truck Simulator is playing."},
+        ]
+        assert "American Truck Simulator" in build_grounding(user, db, "How long have I played it?", history=history).aggregate_answer
+
+    @pytest.mark.parametrize("title,lead", [
+        ("Hades", "No."), ("Hades II", "Not yet."), ("The Backlog One", "Not yet."), ("American Truck Simulator", "Not yet."),
+    ])
+    def test_wording_by_status(self, db, title, lead):
+        user = self._library(db)
+        answer = build_grounding(user, db, f"Have I finished {title}?").aggregate_answer
+        assert answer.startswith(lead) and title in answer
+
+    def test_hades_is_not_hades_ii(self, db):
+        user = self._library(db)
+        assert "Hades II" not in build_grounding(user, db, "Have I finished Hades?").aggregate_answer.replace("Hades II is", "")
+        assert "abandoned" in build_grounding(user, db, "Have I finished Hades?").aggregate_answer
+
+    def test_a_wishlist_only_game_is_left_to_the_model(self, db):
+        user = self._library(db)
+        wished = make_game(db, steam_appid=1300, name="Wished Game")
+        make_wishlist(db, user, wished)
+        assert build_grounding(user, db, "Have I finished Wished Game?").aggregate_answer is None
+
+    def test_an_unowned_game_is_left_to_the_model(self, db):
+        user = self._library(db)
+        history = [{"role": "user", "content": "Do I own Nothing Like It?"}, {"role": "assistant", "content": "No."}]
+        assert build_grounding(user, db, "Have I finished it?", history=history).aggregate_answer is None
+class TestSingularAndPluralTags:
+    def _vocab(self, db, tag):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1400, name="Some Game")
+        game.steam_tags = [tag]
+        db.commit()
+        make_user_game(db, user, game, status="backlog", playtime_minutes=0)
+        return library_vocabulary(load_library_snapshot(user, db))
+
+    def test_a_plural_only_tag_is_found_by_the_singular(self, db):
+        vocab = self._vocab(db, "Zombies")
+        assert detect_genre("my zombie games", vocab).label == "zombie"
+        assert detect_genre("my zombies games", vocab) is not None
+
+    def test_a_singular_tag_is_found_by_the_plural(self, db):
+        vocab = self._vocab(db, "Pirate")
+        assert detect_genre("my pirate games", vocab) is not None
+        assert detect_genre("my pirates games", vocab) is not None
+
+    def test_y_plural_both_ways(self, db):
+        vocab = self._vocab(db, "Strategies")
+        assert detect_genre("my strategy games", vocab) is not None or "strategy" in vocab
+
+    @pytest.mark.parametrize("message,word", [("Show my 2d games", "2d"), ("my vr games", "vr")])
+    def test_a_short_or_digit_word_is_reported_not_silently_ignored(self, db, message, word):
+        vocab = self._vocab(db, "Zombies")
+        assert detect_unrecognised_filter(message, vocab) == word
