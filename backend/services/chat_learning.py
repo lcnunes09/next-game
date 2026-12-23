@@ -16,7 +16,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from models import ChatFeedback, ChatTurn, Game, User
+from models import ChatFeedback, ChatGlossaryEntry, ChatTurn, Game, User
 
 DEFAULT_RETENTION_MONTHS = 12
 MAX_RETENTION_MONTHS = 120
@@ -114,8 +114,9 @@ def delete_all(db: Session, user: User) -> dict:
     feedback = db.query(ChatFeedback).filter(ChatFeedback.user_id == user.id).count()
     for turn in turns:
         db.delete(turn)
+    glossary = db.query(ChatGlossaryEntry).filter(ChatGlossaryEntry.user_id == user.id).delete()
     db.commit()
-    return {"turns": len(turns), "feedback": feedback}
+    return {"turns": len(turns), "feedback": feedback, "glossary": glossary}
 
 
 def status(db: Session, user: User) -> dict:
@@ -125,6 +126,7 @@ def status(db: Session, user: User) -> dict:
         "enabled": is_on(user),
         "turns": db.query(ChatTurn).filter(ChatTurn.user_id == user.id).count(),
         "feedback": db.query(ChatFeedback).filter(ChatFeedback.user_id == user.id).count(),
+        "glossary": db.query(ChatGlossaryEntry).filter(ChatGlossaryEntry.user_id == user.id).count(),
         "retention_months": RETENTION_MONTHS,
     }
 
