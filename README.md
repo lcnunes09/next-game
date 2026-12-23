@@ -168,6 +168,7 @@ deletes its entries.
 - `next-game chat-data status` shows whether it is on and how many entries exist.
 - `next-game chat-data off` stops keeping new ones; `on` resumes it.
 - `next-game chat-data delete` removes everything after you type `delete`, including the exported files in the default folder (exports you saved in another folder are yours to remove). Backups made earlier keep their own copy.
+- `next-game chat-data glossary` lists the words you taught the chat; `glossary delete <word>` removes one and `glossary clear` removes all of them (after you type `clear`).
 - `next-game chat-data export` saves the entries to a file in a folder outside
   the repository (`~/next-game-chat-review`), with no names, ids or paths, for
   you to review. Your regular backups include this data, like the rest of the

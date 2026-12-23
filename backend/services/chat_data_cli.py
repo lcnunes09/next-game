@@ -2,6 +2,7 @@
 backend container:
 
     python -m services.chat_data_cli status | on | off | delete --yes | export
+    python -m services.chat_data_cli glossary [delete <word> | clear --yes]
 
 Output is plain lines. `status` prints counts only. `export` prints one JSON
 object per line and nothing else, so `next-game chat-data export` can save it
@@ -18,7 +19,7 @@ from sqlalchemy.orm import Session
 from models import User
 from services import chat_learning
 
-USAGE = "usage: python -m services.chat_data_cli status|on|off|delete --yes|export"
+USAGE = "usage: python -m services.chat_data_cli status|on|off|delete --yes|export|glossary"
 
 
 def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
@@ -48,10 +49,34 @@ def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
             feedback += removed["feedback"]
             glossary += removed["glossary"]
         return 0, [f"deleted turns: {turns}", f"deleted feedback: {feedback}", f"deleted glossary entries: {glossary}"]
+    if command == "glossary":
+        return _glossary(argv[1:], db, users)
     if command == "export":
         rows = [row for user in users for row in chat_learning.export_rows(db, user)]
         return 0, [json.dumps(row, ensure_ascii=False) for row in rows]
     return 2, [USAGE]
+
+
+def _glossary(args: list[str], db: Session, users: list[User]) -> tuple[int, list[str]]:
+    """`glossary` lists the saved words, `glossary delete <word>` removes one,
+    `glossary clear --yes` removes them all."""
+    from services import chat_glossary
+
+    if not args:
+        lines = [f"{e['phrase']} -> {e['kind']}: {e['target_label']}" + ("  (no longer matches)" if e["state"] != "ok" else "")
+                 for user in users for e in chat_glossary.list_entries(db, user)]
+        return 0, lines or ["No saved words."]
+    if args[0] == "delete":
+        word = " ".join(args[1:]).strip()
+        if not word:
+            return 2, ["usage: glossary delete <word>"]
+        removed = [chat_glossary.normalise_phrase(word) for user in users if chat_glossary.delete_entry(db, user, word)]
+        return (0, [f"Removed: {removed[0]}"]) if removed else (1, [f"No saved word '{word}'. List them with: glossary"])
+    if args[0] == "clear":
+        if "--yes" not in args[1:]:
+            return 2, ["This removes every saved word. Run again with --yes to confirm."]
+        return 0, [f"Removed {sum(chat_glossary.clear(db, user) for user in users)} saved word(s)."]
+    return 2, ["usage: glossary | glossary delete <word> | glossary clear --yes"]
 
 
 def main(argv: list[str]) -> int:

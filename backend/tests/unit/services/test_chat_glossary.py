@@ -213,3 +213,41 @@ class TestChatDataCommandsMentionTheGlossary:
         code, lines = run_cli(["delete", "--yes"], db)
         assert code == 0 and "deleted glossary entries: 1" in lines
         assert "glossary entries: 0" in run_cli(["status"], db)[1]
+
+
+class TestGlossaryCommands:
+    def _run(self, db, *argv):
+        from services.chat_data_cli import run
+        return run(list(argv), db)
+
+    def test_list_shows_each_word_with_what_it_means(self, db, lib):
+        chat_glossary.add_entry(db, lib[0], "binned", "status", "abandoned")
+        chat_glossary.add_entry(db, lib[0], "hd", "game", None, game_id=lib[1].id)
+        code, lines = self._run(db, "glossary")
+        assert code == 0
+        assert "binned -> status: abandoned" in lines and "hd -> game: Hades" in lines
+
+    def test_an_empty_list_says_so(self, db, lib):
+        assert self._run(db, "glossary") == (0, ["No saved words."])
+
+    def test_a_word_is_removed_by_its_text_even_written_differently(self, db, lib):
+        chat_glossary.add_entry(db, lib[0], "on the go", "status", "playing")
+        code, lines = self._run(db, "glossary", "delete", "On-The-Go")
+        assert code == 0 and lines == ["Removed: on the go"]
+        assert db.query(ChatGlossaryEntry).count() == 0
+
+    def test_removing_an_unknown_word_fails_and_changes_nothing(self, db, lib):
+        chat_glossary.add_entry(db, lib[0], "binned", "status", "abandoned")
+        code, lines = self._run(db, "glossary", "delete", "nothing")
+        assert code == 1 and "No saved word" in lines[0]
+        assert db.query(ChatGlossaryEntry).count() == 1
+
+    def test_clear_needs_confirmation_then_empties_the_list(self, db, lib):
+        chat_glossary.add_entry(db, lib[0], "binned", "status", "abandoned")
+        code, _ = self._run(db, "glossary", "clear")
+        assert code == 2 and db.query(ChatGlossaryEntry).count() == 1
+        assert self._run(db, "glossary", "clear", "--yes") == (0, ["Removed 1 saved word(s)."])
+        assert db.query(ChatGlossaryEntry).count() == 0
+
+    def test_delete_without_a_word_is_a_usage_error(self, db, lib):
+        assert self._run(db, "glossary", "delete")[0] == 2
