@@ -29,7 +29,7 @@ Element.prototype.scrollIntoView = vi.fn()
 
 import { resetAiEnabledCache } from "@/lib/hooks/useAiEnabled"
 const ChatPage = (await import("@/app/(app)/chat/page")).default
-const { CHAT_TIMEOUT_MS } = await import("@/lib/chatErrors")
+const { CHAT_TIMEOUT_MS, STILL_WORKING_MS } = await import("@/lib/chatErrors")
 
 async function renderReady() {
   render(<ChatPage />)
@@ -200,6 +200,46 @@ describe("ChatPage waiting", () => {
     expect(screen.queryByRole("button", { name: "Stop answer" })).toBeNull()
   })
 
+  it("announces a stop politely and puts focus back on the input", async () => {
+    hangingRequest()
+    await renderReady()
+
+    await ask("slow question", 1)
+    await userEvent.click(await screen.findByRole("button", { name: "Stop answer" }))
+
+    const live = screen.getByTestId("chat-live-status")
+    expect(live).toHaveAttribute("aria-live", "polite")
+    await waitFor(() => expect(live).toHaveTextContent(/stopped/i))
+    await waitFor(() => expect(screen.getByPlaceholderText("Ask about any game…")).toHaveFocus())
+  })
+
+  it("announces a timeout", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    hangingRequest()
+    await renderReady()
+
+    await ask("slow question", 1)
+    await vi.advanceTimersByTimeAsync(CHAT_TIMEOUT_MS + 1000)
+
+    await waitFor(() => expect(screen.getByTestId("chat-live-status")).toHaveTextContent(/timed out/i))
+  })
+
+  it("says it is still working after a while, and announces the answer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let finish: (v: { response: string }) => void = () => {}
+    mockSendChat.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    await renderReady()
+
+    await ask("slow question", 1)
+    await vi.advanceTimersByTimeAsync(STILL_WORKING_MS + 500)
+    await waitFor(() => expect(screen.getByTestId("chat-live-status")).toHaveTextContent(/still working/i))
+
+    finish({ response: "Done." })
+    await screen.findByText("Done.")
+    await waitFor(() => expect(screen.getByTestId("chat-live-status")).toHaveTextContent(/answer received/i))
+    expect(screen.getByPlaceholderText("Ask about any game…")).toHaveFocus()
+  })
+
   it("sends up to ten earlier turns so a pronoun can reach further back", async () => {
     for (let i = 0; i < 7; i++) mockSendChat.mockResolvedValueOnce({ response: `answer ${i}` })
     await renderReady()
@@ -332,7 +372,7 @@ describe("ChatPage waking-up note", () => {
   it("shows the note while the model is unloaded", async () => {
     mockGetLlmStatus.mockReset().mockResolvedValue({ state: "unloaded", model: "m", expires_at: null })
     render(<ChatPage />)
-    expect(await screen.findByRole("status")).toHaveTextContent("Waking up the assistant")
+    expect(await screen.findByText(/Waking up the assistant/)).toBeInTheDocument()
   })
 
   it("shows no note when the model is already loaded", async () => {

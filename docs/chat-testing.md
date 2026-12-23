@@ -12,6 +12,7 @@ The chat answers questions about a player's library, so its tests check three th
 | Hostile text in the question, a game name or history | `test_hostile_input.py` | scripted | yes |
 | Validator properties (any reply, any history) | `test_validator_properties.py` | none | yes |
 | Known gaps in the answer checks | `test_validation_gaps.py` | none | yes |
+| Stop, disconnect and dead model mid-request (`tests/unit/llm/test_chat_call.py`, real sockets to a local slow server) | `test_chat_call.py` | none | yes |
 | The golden questions on a real model, with timings | `test_live_model.py` | real | no, opt-in |
 
 A test marked `xfail(strict=True)` describes a behaviour that is wrong today. The change that fixes it removes the mark, so a fix that does not work, or a mark nobody removed, fails the suite.

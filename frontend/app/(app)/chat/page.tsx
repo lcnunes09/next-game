@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { navIcon } from "@/lib/nav"
 import {
-  chatErrorMessage, CHAT_TIMEOUT_MS, GENERIC_CHAT_ERROR, MAX_CHAT_MESSAGE_CHARS, STOPPED_CHAT_MESSAGE,
+  chatErrorMessage, CHAT_TIMEOUT_MS, GENERIC_CHAT_ERROR, MAX_CHAT_MESSAGE_CHARS, STILL_WORKING_MS, STOPPED_CHAT_MESSAGE,
 } from "@/lib/chatErrors"
 import { sendChat, loadChatSessions, saveChatSession, deleteChatSession, type ChatTurn } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
@@ -76,6 +76,9 @@ function ChatPageBody() {
   const [activeId, setActiveId] = useState<string>("")
   const [input, setInput] = useState("")
   const abortRef = useRef<AbortController | null>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  // What a screen reader is told about the turn in progress.
+  const [liveStatus, setLiveStatus] = useState("")
   const [loading, setLoading] = useState(false)
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
@@ -88,6 +91,16 @@ function ChatPageBody() {
   // The chat model unloads when idle; start loading it now so the cold load
   // overlaps typing the first question (specs/model-lifecycle.md, Phase 2).
   useEffect(() => { warmAssistantSoon() }, [])
+
+  // The input is disabled while an answer is pending, which drops focus. Once
+  // the turn ends, hand it back so the player can keep typing.
+  const focusAfterTurn = useRef(false)
+  useEffect(() => {
+    if (!loading && focusAfterTurn.current) {
+      focusAfterTurn.current = false
+      inputRef.current?.focus()
+    }
+  }, [loading])
 
   // ── Load sessions on mount ──────────────────────────────────────────────────
   useEffect(() => {
@@ -231,10 +244,14 @@ function ChatPageBody() {
     const title = isFirst ? text.slice(0, 50) + (text.length > 50 ? "…" : "") : undefined
     updateSession(activeId, newMessages, title)
     setLoading(true)
+    focusAfterTurn.current = true
     const controller = new AbortController()
     abortRef.current = controller
     let timedOut = false
     const timer = setTimeout(() => { timedOut = true; controller.abort() }, CHAT_TIMEOUT_MS)
+    const stillWorking = setTimeout(() => setLiveStatus("Still working on your question…"), STILL_WORKING_MS)
+    setLiveStatus("")
+    let outcome = "Answer received."
 
     const history: ChatTurn[] = activeMessages
       .filter((m) => !m.error && m.content.trim() !== "")
@@ -254,13 +271,16 @@ function ChatPageBody() {
       )
     } catch (err) {
       const aborted = (err as { name?: string } | null)?.name === "AbortError"
+      outcome = timedOut ? "The request timed out." : aborted ? "Answer stopped." : "The answer could not be sent."
       const content = timedOut
         ? chatErrorMessage({ status: 504 })
         : aborted ? STOPPED_CHAT_MESSAGE : chatErrorMessage(err)
       updateSession(activeId, [...newMessages, { role: "assistant", content, error: true }])
     } finally {
       clearTimeout(timer)
+      clearTimeout(stillWorking)
       abortRef.current = null
+      setLiveStatus(outcome)
       setLoading(false)
     }
   }
@@ -442,8 +462,12 @@ function ChatPageBody() {
 
           {/* Input */}
           <div className="flex gap-2 px-6 py-4 border-t border-bg-border">
+            <div data-testid="chat-live-status" role="status" aria-live="polite" className="sr-only">
+              {liveStatus}
+            </div>
             <div className="flex flex-1 flex-col gap-1">
               <Input
+                ref={inputRef}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && send(input)}

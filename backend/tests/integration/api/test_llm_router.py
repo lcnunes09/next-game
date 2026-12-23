@@ -556,3 +556,69 @@ class TestChatFailureStatuses:
             response = await client.post("/api/llm/chat", json={"message": "hi"})
         assert response.status_code == 503
         assert response.json()["detail"]["code"] == "busy"
+
+
+class _FakeRequest:
+    """Only what the router asks a request: is the browser still there?"""
+
+    def __init__(self, gone_after: float | None):
+        import time
+        self._gone_at = None if gone_after is None else time.monotonic() + gone_after
+
+    async def is_disconnected(self) -> bool:
+        import time
+        return self._gone_at is not None and time.monotonic() >= self._gone_at
+
+
+@pytest.mark.asyncio
+class TestCancellableChat:
+    async def test_a_browser_that_leaves_cancels_the_model_call(self):
+        import threading
+
+        from api.llm_router import run_cancellable
+        from llm.ollama_client import ChatCancelled
+
+        seen = {}
+
+        def work(call):
+            seen["call"] = call
+            threading.Event().wait(timeout=5) if not call.cancelled else None
+            for _ in range(50):  # the model call ends once the call is cancelled
+                if call.cancelled:
+                    raise ChatCancelled()
+                threading.Event().wait(0.05)
+            return "late"
+
+        result = await run_cancellable(_FakeRequest(gone_after=0.1), work, poll_seconds=0.05)
+
+        assert result is None
+        assert seen["call"].cancelled
+
+    async def test_a_browser_that_stays_gets_the_answer(self):
+        from api.llm_router import run_cancellable
+
+        assert await run_cancellable(_FakeRequest(gone_after=None), lambda call: "answer", poll_seconds=0.05) == "answer"
+
+    async def test_a_timeout_starts_loading_the_model_again(self, client: AsyncClient, db):
+        from llm.ollama_client import ChatModelError
+
+        make_user(db)
+        with patch("api.llm_router.chat", side_effect=ChatModelError("timeout")), \
+             patch("api.llm_router.warm_model") as warm:
+            response = await client.post("/api/llm/chat", json={"message": "hi"})
+            import time
+            for _ in range(40):
+                if warm.called:
+                    break
+                time.sleep(0.05)
+        assert response.status_code == 504
+        warm.assert_called_once()
+
+    async def test_an_outage_does_not_start_loading(self, client: AsyncClient, db):
+        from llm.ollama_client import ChatModelError
+
+        make_user(db)
+        with patch("api.llm_router.chat", side_effect=ChatModelError("unreachable")), \
+             patch("api.llm_router.warm_model") as warm:
+            await client.post("/api/llm/chat", json={"message": "hi"})
+        warm.assert_not_called()

@@ -1,14 +1,18 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
+import asyncio
 import logging
+import threading
+from typing import Callable, Optional, TypeVar
 
 from config import get_settings
 from database import get_db
 from api.deps import current_user
 from models import User
 from schemas import ChatMessage, ChatResponse, LlmStatusRead, LlmWarmRead, MoodSearchRead
-from llm.ollama_client import AiDisabled, ChatModelError, chat, model_status, warm_model
+from llm.chat_call import ChatCall
+from llm.ollama_client import AiDisabled, ChatCancelled, ChatModelError, chat, model_status, warm_model
 from services.chat_grounding import build_grounding
 from services.mood_search import build_mood_search_results
 from services.rate_limiter import acquire, Lane, RateLimitTimeout
@@ -27,7 +31,7 @@ _OLLAMA_BUCKET = "ollama"
 AI_OFF_DETAIL = "AI is turned off."
 BUSY_DETAIL = "The AI assistant is busy right now — try again in a moment."
 CHAT_UNREACHABLE_DETAIL = "The assistant can't be reached right now. Make sure it is running, then try again."
-CHAT_TIMEOUT_DETAIL = "The assistant took too long to answer. Try again, or ask a shorter question."
+CHAT_TIMEOUT_DETAIL = "The assistant took too long to answer. It may still have been loading, so trying again is usually faster."
 
 
 def require_ai_enabled() -> None:
@@ -52,31 +56,64 @@ def _chat_error(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
 
 
+T = TypeVar("T")
+
+#: How often a running chat request checks that the browser is still there.
+DISCONNECT_POLL_SECONDS = 0.5
+
+
+async def run_cancellable(request, work: Callable[[ChatCall], T], poll_seconds: float = DISCONNECT_POLL_SECONDS) -> Optional[T]:
+    """Run blocking `work` in a thread and cancel its model call if the
+    browser goes away (Stop, a closed tab, a page timeout). Returns None
+    when it was cancelled. Without this the model would keep generating for
+    an answer nobody will read, and the next question would wait behind it."""
+    call = ChatCall()
+    task = asyncio.ensure_future(asyncio.to_thread(work, call))
+    try:
+        while not task.done():
+            await asyncio.wait({task}, timeout=poll_seconds)
+            if not task.done() and await request.is_disconnected():
+                call.cancel()
+                break
+        return await task
+    except ChatCancelled:
+        return None
+
+
 @router.post("/chat", response_model=ChatResponse)
-def gaming_chat(body: ChatMessage, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    try:
-        _acquire_ollama_or_503()
-    except HTTPException as exc:
-        raise _chat_error(exc.status_code, "ai_off" if exc.detail == AI_OFF_DETAIL else "busy", exc.detail)
-    # The facts the answer may cite are computed here, from the user's own
-    # rows, before the model sees the question — see services/chat_grounding.
-    history = [turn.model_dump() for turn in (body.history or [])]
-    grounding = build_grounding(user, db, body.message, body.context_game_ids, history=history)
-    logger.info(
-        "[llm] chat_grounding selectors=%s personal=%s history_turns=%d",
-        grounding.selectors_fired, grounding.is_personal, len(history),
-    )
-    try:
-        response = chat(body.message, grounding=grounding, history=history)
-    except AiDisabled:
-        raise _chat_error(503, "ai_off", AI_OFF_DETAIL)
-    except ChatModelError as exc:
-        # 504 when the model was too slow, 503 when it could not be reached:
-        # the page shows different advice for each, and neither is stored as
-        # a turn of the conversation.
-        if exc.kind == "timeout":
-            raise _chat_error(504, "timeout", CHAT_TIMEOUT_DETAIL)
-        raise _chat_error(503, "unreachable", CHAT_UNREACHABLE_DETAIL)
+async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def answer(call: ChatCall) -> str:
+        try:
+            _acquire_ollama_or_503()
+        except HTTPException as exc:
+            raise _chat_error(exc.status_code, "ai_off" if exc.detail == AI_OFF_DETAIL else "busy", exc.detail)
+        # The facts the answer may cite are computed here, from the user's own
+        # rows, before the model sees the question — see services/chat_grounding.
+        history = [turn.model_dump() for turn in (body.history or [])]
+        grounding = build_grounding(user, db, body.message, body.context_game_ids, history=history)
+        logger.info(
+            "[llm] chat_grounding selectors=%s personal=%s history_turns=%d",
+            grounding.selectors_fired, grounding.is_personal, len(history),
+        )
+        try:
+            return chat(body.message, grounding=grounding, history=history, call=call)
+        except AiDisabled:
+            raise _chat_error(503, "ai_off", AI_OFF_DETAIL)
+        except ChatModelError as exc:
+            # 504 when the model was too slow, 503 when it could not be reached:
+            # the page shows different advice for each, and neither is stored as
+            # a turn of the conversation.
+            if exc.kind == "timeout":
+                # A timeout usually means the model was still loading, and
+                # Ollama drops that load with the request. Start it again so
+                # the retry finds a warm model.
+                threading.Thread(target=warm_model, daemon=True).start()
+                raise _chat_error(504, "timeout", CHAT_TIMEOUT_DETAIL)
+            raise _chat_error(503, "unreachable", CHAT_UNREACHABLE_DETAIL)
+
+    response = await run_cancellable(request, answer)
+    if response is None:
+        return Response(status_code=499)  # the browser is gone; nobody reads this
     return ChatResponse(response=response)
 
 

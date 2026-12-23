@@ -430,7 +430,7 @@ class AiDisabled(RuntimeError):
     back when Ollama is unreachable fall back the same way here."""
 
 
-def _get_client():
+def _get_client(call=None):
     if not settings.ai_enabled:
         raise AiDisabled("AI is turned off (AI_ENABLED=false)")
     # ollama.Client passes timeout=None to httpx by default, i.e. no timeout
@@ -438,6 +438,9 @@ def _get_client():
     # forever instead of raising, so callers relying on a graceful fallback
     # (generate_explanation's callers all catch failures and substitute a
     # simple message) would spin indefinitely rather than ever reaching it.
+    if call is not None:
+        # A request that can be stopped from outside (llm.chat_call).
+        return ollama.Client(host=settings.ollama_base_url, timeout=90.0, transport=call.transport())
     return ollama.Client(host=settings.ollama_base_url, timeout=90.0)
 
 
@@ -1285,6 +1288,10 @@ def _check_chat_numbers(text: str, grounding: "GroundingContext") -> tuple[str, 
     return fallback, stats
 
 
+class ChatCancelled(RuntimeError):
+    """The player stopped the request (or left) while the model was working."""
+
+
 class ChatModelError(RuntimeError):
     """The assistant could not produce an answer. `kind` is "timeout" (the
     model was reachable but too slow) or "unreachable" (anything else: the
@@ -1308,9 +1315,23 @@ def _was_cut_off(response) -> bool:
         return False
 
 
+#: Words that end in a full stop without ending a sentence.
+_NOT_A_SENTENCE_END = frozenset({"e.g", "i.e", "vs", "dr", "mr", "mrs", "ms", "st", "no", "approx"})
+_LIST_NUMBER_RE = re.compile(r"(?:^|\n)\s*\d{1,3}$")
+
+
 def _end_on_whole_sentence(text: str) -> str:
-    """The text up to its last full sentence; the whole text when it has none."""
-    ends = [m.end() for m in re.finditer(r"[.!?](?=\s|$)", text)]
+    """The text up to its last full sentence; the whole text when it has none.
+    A list number ("2.") and an abbreviation ("e.g.") are not sentence ends."""
+    ends = []
+    for match in re.finditer(r"[.!?](?=\s|$)", text):
+        before = text[: match.start()]
+        if match.group() == "." and _LIST_NUMBER_RE.search(before):
+            continue
+        last_word = re.split(r"\s", before)[-1].lower() if before else ""
+        if match.group() == "." and last_word in _NOT_A_SENTENCE_END:
+            continue
+        ends.append(match.end())
     return text[: ends[-1]].rstrip() if ends else text
 
 
@@ -1320,7 +1341,7 @@ def _is_timeout(exc: BaseException) -> bool:
 
 
 def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
-         history: Optional[list] = None) -> str:
+         history: Optional[list] = None, call=None) -> str:
     """Gaming Q&A grounded in the player's own library. `grounding` carries
     the facts the answer may cite (services/chat_grounding); they go in
     the same final user message as the question, not the system prompt —
@@ -1334,7 +1355,7 @@ def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
     messages.append({"role": "user", "content": user_content})
 
     try:
-        client = _get_client()
+        client = _get_client(call) if call is not None else _get_client()
         response = client.chat(
             model=_resolve_model(),
             messages=messages,
@@ -1345,6 +1366,9 @@ def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
     except AiDisabled:
         raise
     except Exception as exc:
+        if call is not None and call.cancelled:
+            # A stop, however it surfaced (a closed socket, a dead model).
+            raise ChatCancelled() from exc
         # The raw error (which can carry the server address) goes to the log
         # only; the caller gets a typed error with a safe message.
         logger.warning("[llm] chat_failed error=%s", exc, exc_info=True)

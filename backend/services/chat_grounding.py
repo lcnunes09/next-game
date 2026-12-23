@@ -203,6 +203,11 @@ _ANAPHORA_RE = re.compile(
 )
 #: How many previous turns are searched for the referent, most recent first.
 REFERENT_HISTORY_TURNS = 10
+#: How many of the latest turns the model is given (llm.ollama_client
+#: CHAT_HISTORY_MAX_TURNS); older ones are only summarised by topics_so_far.
+HISTORY_SHOWN_TURNS = 6
+TOPICS_MAX_GAMES = 3
+TOPICS_MAX_FILTERS = 3
 
 
 @dataclass
@@ -762,6 +767,41 @@ def _names_a_game_or_developer(word: str, rows: list[UserGame], db: Session) -> 
     ).first() is not None
 
 
+def topics_so_far(history: Optional[list], rows: list[UserGame], wishlist: dict[int, str]) -> Optional[tuple[str, list[str]]]:
+    """(one line, game names in it) naming what the older turns of a long
+    thread were about, or None when the model still sees the whole thread.
+    Deterministic: library games found by name in the player's own older
+    questions and the genre, status and platform words they used. Never any
+    number, so there is nothing for the model to copy wrongly."""
+    older = [t for t in (history or [])][:-HISTORY_SHOWN_TURNS] if history and len(history) > HISTORY_SHOWN_TURNS else []
+    user_turns = [t.get("content") or "" for t in older if t.get("role") == "user"]
+    if not user_turns:
+        return None
+    games: list[str] = []
+    filters: list[str] = []
+    for content in reversed(user_turns):  # newest first
+        for hit in resolve_library_games(content, rows, wishlist):
+            name = _safe(hit.name)
+            if name not in games:
+                games.append(name)
+        for label in (
+            (detect_genre(content).label if detect_genre(content) else None),
+            detect_status(content),
+            (detect_platforms(content)[1] if detect_platforms(content) else None),
+        ):
+            if label and label not in filters:
+                filters.append(label)
+    games, filters = games[:TOPICS_MAX_GAMES], filters[:TOPICS_MAX_FILTERS]
+    if not games and not filters:
+        return None
+    parts = []
+    if games:
+        parts.append("games asked about: " + ", ".join(games))
+    if filters:
+        parts.append("filters used: " + ", ".join(filters))
+    return "Earlier in this conversation (older turns are no longer shown): " + "; ".join(parts) + ".", games
+
+
 def build_grounding(
     user: User,
     db: Session,
@@ -928,6 +968,12 @@ def build_grounding(
                 restricted.add(_safe(ug.game.name))
         blocks.append("\n".join(lines))
         fired.append("subscription")
+
+    topics = topics_so_far(history, rows, wishlist)
+    if topics is not None:
+        blocks.append(topics[0])
+        names.extend(topics[1])
+        fired.append("topics_so_far")
 
     if context_game_ids:
         wanted = set(context_game_ids)

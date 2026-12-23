@@ -902,3 +902,57 @@ class TestCatalogReferent:
         grounding = build_grounding(user, db, "Is it long?", history=history)
         assert "catalog_referent" in grounding.selectors_fired
         assert "Hollow Knight — owned: no" in grounding.facts_text
+
+
+class TestTopicsSoFar:
+    def _library(self, db):
+        user = make_user(db)
+        for i, name in enumerate(["Hades II", "Windbound", "Disco Elysium", "Stray"]):
+            make_user_game(db, user, make_game(db, steam_appid=i + 1, name=name, genres=["Role-playing (RPG)"]),
+                           playtime_minutes=60 * (i + 1), status="played")
+        return user
+
+    def _history(self, first_turns):
+        filler = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"filler {i}"} for i in range(6)]
+        return first_turns + filler
+
+    def test_games_and_filters_from_turns_the_model_no_longer_sees_are_summarised(self, db):
+        user = self._library(db)
+        older = [{"role": "user", "content": "Tell me about Windbound"},
+                 {"role": "assistant", "content": "It is a survival game."},
+                 {"role": "user", "content": "Which RPGs are in my backlog?"},
+                 {"role": "assistant", "content": "None."}]
+        grounding = build_grounding(user, db, "How many games do I own?", history=self._history(older))
+        assert "topics_so_far" in grounding.selectors_fired
+        assert "games asked about: Windbound" in grounding.facts_text
+        assert "RPGs" in grounding.facts_text.split("filters used:")[1].splitlines()[0] or "rpg" in grounding.facts_text.lower()
+
+    def test_nothing_is_added_when_the_whole_thread_is_still_visible(self, db):
+        user = self._library(db)
+        history = [{"role": "user", "content": "Tell me about Windbound"}, {"role": "assistant", "content": "ok"}]
+        grounding = build_grounding(user, db, "How many games do I own?", history=history)
+        assert "topics_so_far" not in grounding.selectors_fired
+
+    def test_at_most_three_games_newest_first(self, db):
+        user = self._library(db)
+        older = []
+        for name in ["Hades II", "Windbound", "Disco Elysium", "Stray"]:
+            older += [{"role": "user", "content": f"Tell me about {name}"}, {"role": "assistant", "content": "ok"}]
+        grounding = build_grounding(user, db, "How many games do I own?", history=self._history(older))
+        line = [ln for ln in grounding.facts_text.splitlines() if "games asked about" in ln][0]
+        assert "Hades II" not in line
+        assert line.index("Stray") < line.index("Disco Elysium") < line.index("Windbound")
+
+    def test_the_summary_carries_no_numbers_the_model_could_copy(self, db):
+        user = self._library(db)
+        older = [{"role": "user", "content": "Tell me about Windbound, I have 50 hours in it"},
+                 {"role": "assistant", "content": "ok"}]
+        grounding = build_grounding(user, db, "How many games do I own?", history=self._history(older))
+        line = [ln for ln in grounding.facts_text.splitlines() if "games asked about" in ln][0]
+        assert not any(ch.isdigit() for ch in line)
+
+    def test_the_cutoff_matches_what_the_model_is_given(self):
+        from llm.ollama_client import CHAT_HISTORY_MAX_TURNS
+        from services.chat_grounding import HISTORY_SHOWN_TURNS
+
+        assert HISTORY_SHOWN_TURNS == CHAT_HISTORY_MAX_TURNS

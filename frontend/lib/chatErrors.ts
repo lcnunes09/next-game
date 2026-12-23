@@ -14,7 +14,13 @@ export const MAX_CHAT_MESSAGE_CHARS = 500
  *  second model limit, so the backend's clearer error normally arrives first. */
 export const CHAT_TIMEOUT_MS = 100_000
 
+/** After this long without an answer the page says it is still working. */
+export const STILL_WORKING_MS = 20_000
+
 export const STOPPED_CHAT_MESSAGE = "You stopped this answer. Ask again whenever you like."
+
+const TIMEOUT_MESSAGE =
+  "The assistant took too long to answer. It may still have been loading, so trying again is usually faster."
 
 export const GENERIC_CHAT_ERROR =
   "I couldn't get an answer just now. Please try again in a moment."
@@ -56,10 +62,10 @@ export function chatErrorMessage(err: unknown): string {
     case "ai_off": return "The AI assistant is turned off right now."
     case "busy": return "The assistant is busy with another task. Try again in a moment."
     case "unreachable": return "I can't reach the assistant right now. Make sure it is running, then try again."
-    case "timeout": return "The assistant took too long to answer. Try again, or ask a shorter question."
+    case "timeout": return TIMEOUT_MESSAGE
   }
   if (status === 503) return "I can't reach the assistant right now. Make sure it is running, then try again."
-  if (status === 504) return "The assistant took too long to answer. Try again, or ask a shorter question."
+  if (status === 504) return TIMEOUT_MESSAGE
   if (status === 422 && isTooLong(detail)) {
     return `That message is too long. Messages can be up to ${MAX_CHAT_MESSAGE_CHARS} characters.`
   }
