@@ -1469,3 +1469,53 @@ class TestTimeWindowEdges:
         user = self._one(db, datetime(2026, 12, 22, 23, 0))
         monkeypatch.setattr(cg, "_utcnow", lambda: datetime(2026, 12, 23, 1, 0))
         assert "Edge" in build_grounding(user, db, "What did I play last week?").aggregate_answer
+
+
+class TestListQuestionEdges:
+    def _lib(self, db, specs):
+        user = make_user(db)
+        for i, (name, minutes, genres, hidden) in enumerate(specs):
+            ug = make_user_game(db, user, make_game(db, steam_appid=1600 + i, name=name, genres=genres),
+                                status="playing", playtime_minutes=minutes)
+            ug.hidden = hidden
+        db.commit()
+        return user
+
+    @pytest.mark.parametrize("message", [
+        "Which of those are NOT RPGs?",
+        "How many of those are RPGs?",
+        "How many hours in those RPGs?",
+        "Recommend something like those RPGs",
+    ])
+    def test_a_subset_question_with_anything_extra_goes_to_the_model(self, db, message):
+        user = self._lib(db, [("Skyrim", 600, ["Role-playing (RPG)"], False), ("Portal", 300, ["Puzzle"], False)])
+        history = [{"role": "user", "content": "x"}, {"role": "assistant", "content": "Skyrim, Portal."}]
+        assert build_grounding(user, db, message, history=history).aggregate_answer is None
+
+    def test_portal_is_not_found_inside_portal_2(self, db):
+        user = self._lib(db, [("Portal", 300, ["Puzzle"], False), ("Portal 2", 900, ["Puzzle"], False),
+                              ("Skyrim", 600, ["Role-playing (RPG)"], False)])
+        history = [{"role": "user", "content": "x"}, {"role": "assistant", "content": "Portal 2 and Skyrim."}]
+        answer = build_grounding(user, db, "Which of those are puzzle games?", history=history).aggregate_answer
+        assert "Portal 2" in answer and "Portal," not in answer and "Portal." not in answer.replace("Portal 2.", "")
+
+    def test_a_hidden_game_is_left_out_of_top_n_and_genres(self, db):
+        user = self._lib(db, [("Seen", 600, ["Puzzle"], False), ("Secret", 9000, ["Horror"], True)])
+        top = build_grounding(user, db, "What are my top 3 most played games?").aggregate_answer
+        genres = build_grounding(user, db, "Which genres do I play most?").aggregate_answer
+        assert "Secret" not in top and "Horror" not in genres
+
+    def test_ties_are_ordered_by_name(self, db):
+        user = self._lib(db, [("Zed", 600, ["Puzzle"], False), ("Abe", 600, ["Puzzle"], False), ("Mid", 600, ["Puzzle"], False)])
+        answer = build_grounding(user, db, "What are my top 2 most played games?").aggregate_answer
+        assert answer.index("Abe") < answer.index("Mid") and "Zed" not in answer
+
+    def test_a_genres_question_with_a_second_request_goes_to_the_model(self, db):
+        user = self._lib(db, [("Seen", 600, ["Puzzle"], False)])
+        assert build_grounding(user, db, "Which genres do I play most, and what should I buy next?").aggregate_answer is None
+
+    def test_top_one_is_singular_and_the_label_reads_well(self, db):
+        user = self._lib(db, [("Skyrim", 600, ["Role-playing (RPG)"], False), ("Portal", 300, ["Puzzle"], False)])
+        assert build_grounding(user, db, "What is my top 1 most played game?").aggregate_answer.startswith("Your most played game:")
+        history = [{"role": "user", "content": "x"}, {"role": "assistant", "content": "Skyrim, Portal."}]
+        assert "RPGs" in build_grounding(user, db, "Which of those are RPGs?", history=history).aggregate_answer

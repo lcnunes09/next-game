@@ -855,15 +855,26 @@ def detect_top_n(message: str) -> Optional[int]:
 
 def direct_top_n_answer(n: int, rows: list[UserGame]) -> str:
     rows = [ug for ug in rows if ug.game is not None and (ug.playtime_minutes or 0) > 0]
-    top = sorted(rows, key=lambda ug: ug.playtime_minutes or 0, reverse=True)[:n]
+    # Equal minutes are ordered by name, so the same library always gives the
+    # same list.
+    top = sorted(rows, key=lambda ug: (-(ug.playtime_minutes or 0), _safe(ug.game.name).lower()))[:n]
     if not top:
         return "You have no recorded playtime yet."
     items = ", ".join(f"{_safe(ug.game.name)} ({_fmt_hours(ug.playtime_minutes)})" for ug in top)
+    if len(top) == 1:
+        return f"Your most played game: {items}."
     return f"Your top {len(top)} most played games: {items}."
 
 
 def detect_genres_question(message: str) -> bool:
-    return bool(_GENRES_Q_RE.search(_norm_term(re.sub(r"[?!.,]", " ", message or ""))))
+    """"Which genres do I play most?" and nothing else: a second request in the
+    same message is left to the model."""
+    text = _norm_term(re.sub(r"[?!.,]", " ", message or ""))
+    match = _GENRES_Q_RE.search(text)
+    if not match:
+        return False
+    leftover = (text[:match.start()] + " " + text[match.end():]).split()
+    return all(w in _TOP_N_FILLER for w in leftover)
 
 
 def direct_genres_answer(rows: list[UserGame]) -> str:
@@ -875,35 +886,63 @@ def direct_genres_answer(rows: list[UserGame]) -> str:
             continue
         for genre in ug.game.genres or []:
             minutes[genre] = minutes.get(genre, 0) + (ug.playtime_minutes or 0)
-    ranked = sorted((g for g in minutes.items() if g[1] > 0), key=lambda g: g[1], reverse=True)[:5]
+    ranked = sorted((g for g in minutes.items() if g[1] > 0), key=lambda g: (-g[1], g[0].lower()))[:5]
     if not ranked:
         return "You have no recorded playtime with a genre yet."
     items = ", ".join(f"{_safe(g)} ({_fmt_hours(m)})" for g, m in ranked)
     return f"Your most played genres by hours: {items}. A game with several genres counts toward each."
 
 
+def _pretty_label(label: str) -> str:
+    """"rpgs" reads as "RPGs"; other words keep their case."""
+    return {"rpg": "RPG", "rpgs": "RPGs", "fps": "FPS", "rts": "RTS", "tbs": "TBS", "moba": "MOBA"}.get(label, label)
+
+
 def _names_in_last_answer(history: Optional[list], rows: list[UserGame]) -> list[UserGame]:
+    """Library games named in the assistant's latest reply. Longer names are
+    matched first and their text blanked out, so "Portal" is not found inside
+    "Portal 2"."""
     for turn in reversed(history or []):
         if isinstance(turn, dict) and turn.get("role") == "assistant":
             content = turn.get("content") or ""
-            found = [ug for ug in rows if ug.game is not None and re.search(
-                rf"(?<![A-Za-z0-9]){re.escape(_safe(ug.game.name))}(?![A-Za-z0-9])", content)]
+            lowered = content.lower()
+            found = []
+            candidates = sorted(
+                (ug for ug in rows if ug.game is not None and _safe(ug.game.name).lower() in lowered),
+                key=lambda ug: len(_safe(ug.game.name)), reverse=True)
+            for ug in candidates:
+                pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(_safe(ug.game.name))}(?![A-Za-z0-9])", re.IGNORECASE)
+                if pattern.search(content):
+                    found.append(ug)
+                    content = pattern.sub(" ", content)
             return found
     return []
+
+
+_SUBSET_FILLER = frozenset("""
+    which of those these them are is the my games game ones one that do any what
+""".split())
 
 
 def direct_subset_answer(message: str, genre: GenreMatch, history: Optional[list], rows: list[UserGame]) -> Optional[str]:
     """"Which of those are RPGs?": the games named in the previous answer that
     carry the genre, never the whole library. None when there was no list."""
-    if not _THOSE_RE.search(_norm_term(message)):
+    text = _norm_term(re.sub(r"[?!.,]", " ", message or ""))
+    if not _THOSE_RE.search(text):
+        return None
+    # Only "which of those are <genre>?" is a plain subset question; a
+    # negation, a count, hours or a recommendation is the model's.
+    rest = set(text.split()) - _SUBSET_FILLER - set(_norm_term(genre.label).split())
+    if rest or _NOT_PLAIN_AGGREGATE & set(text.split()) - {"those", "these", "them", "it", "that", "this"}:
         return None
     previous = _names_in_last_answer(history, rows)
     if len(previous) < 2:
         return None
     matched = [ug for ug in previous if _game_matches(ug.game, genre.needles)]
+    label = _pretty_label(genre.label)
     if not matched:
-        return f"None of those are {genre.label}."
-    return f"Of those, {genre.label}: " + ", ".join(_safe(ug.game.name) for ug in matched) + "."
+        return f"None of those are {label}."
+    return f"Of those, {label}: " + ", ".join(_safe(ug.game.name) for ug in matched) + "."
 
 
 def requests_recency(message: str) -> bool:
