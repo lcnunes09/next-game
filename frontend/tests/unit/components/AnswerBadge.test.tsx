@@ -29,6 +29,12 @@ describe("AnswerBadge", () => {
     expect(screen.getByText(/From your library data only/)).toBeInTheDocument()
   })
 
+  it("does not call an unreliable answer the plain facts", () => {
+    render(<AnswerBadge source="unreliable" dropped={1} />)
+    expect(screen.getByText(/no answer is shown/)).toBeInTheDocument()
+    expect(screen.queryByText(/plain facts/)).toBeNull()
+  })
+
   it("carries its meaning in words, not only an icon or a colour", () => {
     render(<AnswerBadge source="facts_only" dropped={1} />)
     expect(screen.getByRole("note")).toHaveTextContent(/library data only/)
