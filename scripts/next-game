@@ -339,13 +339,16 @@ usage() {
     "(/mnt/c/...). 'now' copies the ones still missing. Nothing is deleted there."
 
   help_section "Chat learning data"
-  help_cmd "chat-data status|on|off|export [folder]|delete" "chat-data status" \
+  help_cmd "chat-data status|on|off|export [folder]|candidates [folder]|delete" "chat-data candidates" \
     "The AI chat keeps your questions, its answers and your thumbs on this computer" \
     "only, so its quality can be measured. Nothing is sent anywhere." \
     "status: whether it is on, and how many answers and notes are kept (counts only)." \
     "off / on: stop or resume keeping them. off keeps what is already saved." \
     "export: save them for review as a file in a folder outside the repository" \
     "(default ~/next-game-chat-review). The file has no names, ids or paths." \
+    "candidates: save only the questions that went badly (a note, a thumbs down," \
+    "or a fallback to facts), worst first, as a file in the same kind of folder," \
+    "to turn into test cases. Review it before copying anything into the repository." \
     "delete: remove all of them, after you type delete, and the exported files in" \
     "the default folder. Exports saved in another folder are left for you to remove."
   help_cmd "chat-data glossary [delete <word>|clear]" "chat-data glossary delete binned" \
@@ -353,6 +356,13 @@ usage() {
     "With no word it lists them; delete removes one; clear removes all of them," \
     "after you type clear. They are also removed by chat-data delete and kept off" \
     "while chat learning is off."
+  help_section "Recommendation checks"
+  help_cmd "recs-compare [folder]" "recs-compare" \
+    "Check whether a heavier ranking method would pick your games better than the" \
+    "simple one the app uses today, using your own library and history. It only" \
+    "reads: nothing in the database changes. Saves a plain-language report as a" \
+    "file in a folder outside the repository (default ~/next-game-recs-reports)," \
+    "with counts and scores only, no game names. The app must be running."
   help_section "Sign-in tokens and the key"
   help_cmd "encrypt-tokens" "encrypt-tokens" \
     "Back up, then encrypt any platform sign-in tokens still stored as plain" \
@@ -604,9 +614,40 @@ ensure_backend() {
 }
 
 run_token_cli() { compose exec -T backend python -m services.token_cli "$@"; }
+# Prints the real path of $1 even when it does not exist yet: the deepest
+# existing ancestor is resolved with symlinks followed, then the missing
+# parts are appended. Used to keep saved chat text out of the repository.
+real_path_of() {
+  local path="$1" tail=""
+  case "$path" in /*) ;; *) path="$PWD/$path" ;; esac
+  while [ ! -d "$path" ] && [ "$path" != "/" ]; do
+    tail="/$(basename "$path")$tail"
+    path="$(dirname "$path")"
+  done
+  printf '%s%s\n' "$(cd "$path" && pwd -P)" "$tail"
+}
+
+# Dies unless folder $1 is outside the repository, so what is saved there
+# ($2, for the message) can never be committed. A ".." could climb back into
+# the repository after a folder that does not exist yet, where the real path
+# cannot be resolved, so it is refused outright; the folder can always be
+# written without one. A symlink into the repository is caught by real_path_of.
+require_folder_outside_repo() {
+  local folder="$1" what="$2" resolved repo_real
+  case "/$folder/" in
+    */../*) die "Write the folder without \"..\" (for example ~/next-game-chat-review), so it cannot end up inside the repository." ;;
+  esac
+  resolved="$(real_path_of "$folder")/"
+  repo_real="$(cd "$REPO" && pwd -P)/"
+  case "$resolved" in
+    "$repo_real"*) die "Pick a folder outside the repository, so $what can never be committed." ;;
+  esac
+}
+
+run_recs_compare_cli() { compose exec -T backend python -m services.recs_compare_cli; }
 run_chat_data_cli() { compose exec -T backend python -m services.chat_data_cli "$@"; }
 
-# next-game chat-data status|on|off|export [folder]|glossary [delete <word>|clear]|delete
+# next-game chat-data status|on|off|export [folder]|candidates [folder]|glossary [delete <word>|clear]|delete
 cmd_chat_data() {
   local sub="${1:-status}"
   shift || true
@@ -615,16 +656,24 @@ cmd_chat_data() {
       run_chat_data_cli status || die "Could not read the chat data. Is the app running? Try: next-game up" ;;
     on|off)
       run_chat_data_cli "$sub" || die "Could not change the setting. Is the app running? Try: next-game up" ;;
-    export)
+    export|candidates)
       local folder="${1:-$HOME/next-game-chat-review}"
-      case "$(cd "$(dirname "$folder")" 2>/dev/null && pwd)/$(basename "$folder")/" in
-        "$REPO"/*) die "Pick a folder outside the repository, so chat text can never be committed." ;;
-      esac
-      mkdir -p "$folder" || die "Could not create $(display_path "$folder")"
+      require_folder_outside_repo "$folder" "chat text"
+      local prefix="chat-review"
+      [ "$sub" = "candidates" ] && prefix="chat-review-candidates"
+      local tmp; tmp="$(mktemp)" || die "Could not create a temporary file."
+      ( umask 077; run_chat_data_cli "$sub" > "$tmp" ) || { rm -f "$tmp"; die "Could not save the file; nothing was saved."; }
+      if [ ! -s "$tmp" ]; then
+        rm -f "$tmp"
+        say "Nothing to save."
+        return 0
+      fi
+      mkdir -p "$folder" || { rm -f "$tmp"; die "Could not create $(display_path "$folder")"; }
       chmod 700 "$folder" 2>/dev/null || true
-      local file="$folder/chat-review-$(date +%Y%m%d-%H%M%S).jsonl"
-      ( umask 077; run_chat_data_cli export > "$file" ) || { rm -f "$file"; die "Export failed; nothing was saved."; }
-      say "Saved $(wc -l < "$file" | tr -d ' ') answers to $(display_path "$file")" ;;
+      local file="$folder/$prefix-$(date +%Y%m%d-%H%M%S).jsonl"
+      mv "$tmp" "$file" && chmod 600 "$file" 2>/dev/null
+      say "Saved $(wc -l < "$file" | tr -d ' ') lines to $(display_path "$file")"
+      say "This file holds your own words, so keep it outside the repository and never commit or share it." ;;
     delete)
       say "This permanently deletes every saved chat question, answer and note. Backups keep their own copy."
       printf 'Type delete to continue: '
@@ -636,11 +685,11 @@ cmd_chat_data() {
       # Only the default folder is known; an export saved elsewhere is listed
       # by name in the help so it can be removed by hand.
       local export_dir="$HOME/next-game-chat-review" removed=0 f
-      for f in "$export_dir"/chat-review-*.jsonl; do
+      for f in "$export_dir"/chat-review-*.jsonl; do  # also matches chat-review-candidates-*
         [ -e "$f" ] || continue
         rm -f "$f" && removed=$((removed + 1))
       done
-      say "Removed $removed exported file(s) from $(display_path "$export_dir"). Exports you saved in another folder (chat-review-*.jsonl) are not touched; delete them yourself." ;;
+      say "Removed $removed exported or candidates file(s) from $(display_path "$export_dir"). Files you saved in another folder (chat-review-*.jsonl, chat-review-candidates-*.jsonl) are not touched; delete them yourself." ;;
     glossary)
       case "${1:-}" in
         "") run_chat_data_cli glossary || die "Could not read the saved words. Is the app running? Try: next-game up" ;;
@@ -656,8 +705,26 @@ cmd_chat_data() {
           run_chat_data_cli glossary clear --yes || die "Could not remove them. Is the app running? Try: next-game up" ;;
         *) die "Usage: next-game chat-data glossary [delete <word>|clear]" ;;
       esac ;;
-    *) die "Usage: next-game chat-data status|on|off|export [folder]|glossary|delete" ;;
+    *) die "Usage: next-game chat-data status|on|off|export [folder]|candidates [folder]|glossary [delete <word>|clear]|delete" ;;
   esac
+}
+
+# next-game recs-compare [folder]
+cmd_recs_compare() {
+  [[ $# -le 1 ]] || die "Usage: next-game recs-compare [folder]"
+  local folder="${1:-$HOME/next-game-recs-reports}"
+  require_folder_outside_repo "$folder" "a report about your library"
+  ensure_backend
+  # Only a folder this command creates gets locked down; one the owner passed
+  # in keeps its own permissions.
+  if [[ ! -d "$folder" ]]; then
+    mkdir -p "$folder" || die "Could not create $(display_path "$folder")"
+    chmod 700 "$folder" 2>/dev/null || true
+  fi
+  local file
+  file="$folder/recs-compare-$(date +%Y%m%d-%H%M%S).txt"
+  ( umask 077; run_recs_compare_cli > "$file" ) || { rm -f "$file"; die "The comparison failed; no report was saved. Is the app running? Try: next-game up"; }
+  say "Saved the report to $(display_path "$file")"
 }
 
 # Runs after update and rebuild. A failure is reported and never undoes the
@@ -1494,6 +1561,7 @@ main() {
     llm) cmd_llm "$@" ;;
     ai) cmd_ai "$@" ;;
     chat-data) cmd_chat_data "$@" ;;
+    recs-compare) cmd_recs_compare "$@" ;;
     secrets) cmd_secrets "$@" ;;
     dev) cmd_dev "$@" ;;
     lan) cmd_lan "$@" ;;

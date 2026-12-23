@@ -390,3 +390,21 @@ async def test_improve_review_returns_503_when_ollama_fails(client: AsyncClient,
         )
 
     assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_rating_a_game_clears_the_library_caches(client: AsyncClient, db: Session):
+    """The rating is mirrored onto the library entry, which Patterns reads."""
+    user = make_user(db)
+    game = make_game(db, steam_appid=570, name="Dota 2")
+    make_user_game(db, user, game)
+
+    with patch("services.library_cache.library_changed") as changed:
+        created = await client.post("/api/reviews", json={"game_id": game.id, "review_text": "Great", "rating": 9})
+        assert created.status_code == 200
+        changed.assert_called_once_with(user.id)
+
+        changed.reset_mock()
+        updated = await client.patch(f"/api/reviews/game/{game.id}", json={"rating": 4})
+        assert updated.status_code == 200
+        changed.assert_called_once_with(user.id)

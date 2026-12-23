@@ -2547,6 +2547,219 @@ def _record_eval_run(db: Session, user: User, details: dict, trigger: str) -> No
     db.commit()
 
 
+def build_training_examples(db: Session, user: User) -> list[dict]:
+    """Label one account's library as {"features", "label"} training examples.
+
+    The single source of truth for how a library becomes ranker training data.
+    `retrain_models` trains on it and the offline ranker comparison
+    (`next-game recs-compare`) evaluates on it, so both label a real library the
+    same way. Read-only: it queries and never writes, flushes or commits.
+    """
+    # Build user profile
+    played_games_data = []
+    # Parallel to played_games_data (same index i) — lets the
+    # labeling loop below exclude a game's own contribution to
+    # genre_prefs/theme_prefs before using them as that game's own
+    # training features (see the leave-one-out comment below).
+    played_games_game_ids: list[int] = []
+    played_game_ids: set[int] = set()
+    user_games = db.query(UserGame).filter(UserGame.user_id == user.id).all()
+    would_recommend_by_game = _would_recommend_by_game(user, db)
+
+    for ug in user_games:
+        if ug.playtime_minutes < 30:
+            continue
+        game = ug.game
+        if not game:
+            continue
+        played_game_ids.add(ug.game_id)
+        # Real implicit_score, not just playtime_minutes — this key
+        # is what extract_user_genre_preferences/theme_preferences
+        # actually read (`game.get("implicit_score", 0)`); passing
+        # playtime_minutes here made every genre/theme preference
+        # train on a flat 0.0, silently zeroing the learned ranker's
+        # genre_match/theme_match features for every user.
+        implicit_score = calculate_implicit_score(
+            playtime_minutes=ug.playtime_minutes,
+            is_favorite=ug.is_favorite,
+            personal_rating=ug.personal_rating,
+            status=ug.status,
+            # 0-100 scale — see build_user_profile_dict's own call
+            # for why this must be divided down to calculate_
+            # implicit_score's documented 0-1 contract.
+            achievement_progress=(ug.achievement_score or 0.0) / 100.0,
+            would_recommend=would_recommend_by_game.get(ug.game_id),
+            hltb_main=game.hltb_main,
+        )
+        played_games_data.append({
+            "genres": game.genres or [],
+            "themes": game.themes or [],
+            "implicit_score": implicit_score,
+        })
+        played_games_game_ids.append(ug.game_id)
+
+    wishlist_games_data = _wishlist_pseudo_games(user, db, played_game_ids)
+    genre_prefs = extract_user_genre_preferences(played_games_data + wishlist_games_data)
+    theme_prefs = extract_user_theme_preferences(played_games_data + wishlist_games_data)
+    
+    # Get feedback data (Phase 0A-v2). feedback_lookup below needs
+    # every feedback type (including dismiss, for labeling); the
+    # genre/developer affinity signal is the same one build_user_
+    # profile_dict now computes at inference — shared via
+    # _feedback_signals so training and inference agree.
+    from models import RecommendationFeedback
+
+    feedbacks = db.query(RecommendationFeedback).options(
+        joinedload(RecommendationFeedback.game)
+    ).filter(
+        RecommendationFeedback.user_id == user.id,
+        RecommendationFeedback.removed_at == None
+    ).all()
+
+    user_profile_row = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    questionnaire_responses = user_profile_row.questionnaire_responses if user_profile_row else None
+
+    user_profile_dict = {
+        "genre_prefs": genre_prefs,
+        "theme_prefs": theme_prefs,
+        "questionnaire_responses": questionnaire_responses,
+        **_feedback_signals(user, db),
+    }
+    
+    # Build training examples. Kept as (ug, features, label) rather
+    # than the final {"features", "label"} dicts so a cold-start
+    # account (see the weak-negative fallback below) can look back at
+    # playtime after the fact without a second query.
+    labeled_games: list[tuple[UserGame, dict, int]] = []
+
+    # Create feedback lookup for quick access
+    feedback_lookup = {fb.game_id: fb.feedback_type for fb in feedbacks}
+
+    # Recommended games the user then played or finished (see
+    # specs/enhanced-recommendations.md Phase 5 outcomes) — real evidence of a hit even while total playtime is
+    # still short. Only ever raises a label to positive, never lowers.
+    outcome_positive_game_ids = positive_outcome_game_ids(db, user.id)
+
+    for ug in user_games:
+        game = ug.game
+        if not game:
+            continue
+
+        feedback_type = feedback_lookup.get(game.id)
+
+        # Skip games with no meaningful taste signal. A "dismiss"
+        # (e.g. suppressing a duplicate/wrong edition) is deliberately
+        # excluded here too: without this, a dismissed 0-playtime
+        # game falls through to the playtime<60 branch below and
+        # becomes a negative training LABEL, contradicting this
+        # file's own documented rule (see extract_feedback_genre_
+        # preferences' docstring) that dismiss carries no taste signal.
+        if ug.playtime_minutes == 0 and feedback_type not in ("like", "dislike"):
+            continue
+
+        candidate_dict = {
+            "genres": game.genres or [],
+            "themes": game.themes or [],
+            "game_modes": game.game_modes or [],
+            "developer": game.developer,
+            "popularity_score": game.popularity_score or 0.0,
+            "review_sentiment_score": game.review_sentiment_score or 0.0,
+            "igdb_rating": game.igdb_rating or 0.0,
+            "hltb_main": game.hltb_main or 0.0,
+        }
+
+        # Leave-one-out: a game with playtime >= 30 also fed
+        # played_games_data above, so the GLOBAL genre_prefs/
+        # theme_prefs already contain this exact game's own
+        # genres/themes — using them unmodified as this example's
+        # own features means the label leaks into its own input.
+        # Recompute excluding just this game's contribution; a game
+        # that never reached played_games_data (playtime < 30) never
+        # leaked anything, so the global prefs are already correct
+        # for it and recomputing would be a no-op — skip the work.
+        if ug.game_id in played_game_ids:
+            loo_played_games_data = [
+                d for d, gid in zip(played_games_data, played_games_game_ids)
+                if gid != ug.game_id
+            ]
+            example_genre_prefs = extract_user_genre_preferences(loo_played_games_data + wishlist_games_data)
+            example_theme_prefs = extract_user_theme_preferences(loo_played_games_data + wishlist_games_data)
+            example_profile_dict = {**user_profile_dict, "genre_prefs": example_genre_prefs, "theme_prefs": example_theme_prefs}
+        else:
+            example_profile_dict = user_profile_dict
+
+        features = build_feature_vector(example_profile_dict, candidate_dict)
+        
+        # Labeling strategy (Phase 0A-v2: includes explicit feedback):
+        # Positive (1): 
+        #   - Explicit like feedback
+        #   - Games with significant playtime (≥60 min)
+        #   - Marked as played/playing/favorite
+        #   - High rating (≥8)
+        # Negative (0):
+        #   - Explicit dislike feedback
+        #   - Minimal playtime (<60 min) and not favorite
+        #   - Abandoned/paused status
+        #   - Low rating (≤4)
+
+        if feedback_type == "like":
+            label = 1
+        elif feedback_type == "dislike":
+            label = 0
+        elif ug.personal_rating and ug.personal_rating >= 8:
+            label = 1
+        elif ug.personal_rating and ug.personal_rating <= 4:
+            label = 0
+        elif ug.playtime_minutes >= 60 or ug.status in ('played', 'playing') or ug.is_favorite:
+            label = 1
+        elif ug.status in ('abandoned', 'paused'):
+            label = 0
+        elif ug.game_id in outcome_positive_game_ids:
+            # Only lifts the plain short-playtime negative below; an
+            # explicit dislike, low rating or abandon above still wins.
+            label = 1
+        elif ug.playtime_minutes < 60:
+            label = 0
+        else:
+            continue  # Skip ambiguous cases
+
+        labeled_games.append((ug, features, label))
+
+    # Cold start: an account with no dislikes, no abandons, and no
+    # low ratings produces zero negative examples above, and
+    # train_logistic_ranker refuses single-class data outright — the
+    # ranker never trains, and every recommendation silently falls
+    # back to raw content similarity forever, with no way for a new
+    # account to ever get a personalized ranking. Stand in with the
+    # account's own weakest real signal — its bottom-quartile-
+    # playtime played games — until genuine negative signal exists.
+    # This only ever fires when there are zero natural negatives, so
+    # a single real dislike/abandon/low rating/questionnaire answer
+    # reverts to natural labeling on the next retrain.
+    if not any(label == 0 for _, _, label in labeled_games):
+        played_positive_indices = sorted(
+            (
+                i for i, (ug, _, label) in enumerate(labeled_games)
+                if label == 1 and ug.playtime_minutes > 0
+            ),
+            key=lambda i: labeled_games[i][0].playtime_minutes,
+        )
+        weak_negative_count = len(played_positive_indices) // 4
+        if weak_negative_count >= 2:
+            for i in played_positive_indices[:weak_negative_count]:
+                ug, features, _ = labeled_games[i]
+                labeled_games[i] = (ug, features, 0)
+            logger.info(
+                "User %s has no negative training signal — using %d "
+                "bottom-playtime played games as weak negatives so the "
+                "ranker can train (a real dislike, abandon, low rating, "
+                "or the questionnaire replaces this on the next retrain)",
+                user.id, weak_negative_count,
+            )
+
+    return [{"features": f, "label": l} for _, f, l in labeled_games]
+
+
 def retrain_models(db: Session, trigger: str = "unknown"):
     """Retrain content model, learned ranker, and ALS (if enough data) from current DB state.
 
@@ -2583,209 +2796,7 @@ def retrain_models(db: Session, trigger: str = "unknown"):
     users = db.query(User).all()
     for user in users:
         try:
-            # Build user profile
-            played_games_data = []
-            # Parallel to played_games_data (same index i) — lets the
-            # labeling loop below exclude a game's own contribution to
-            # genre_prefs/theme_prefs before using them as that game's own
-            # training features (see the leave-one-out comment below).
-            played_games_game_ids: list[int] = []
-            played_game_ids: set[int] = set()
-            user_games = db.query(UserGame).filter(UserGame.user_id == user.id).all()
-            would_recommend_by_game = _would_recommend_by_game(user, db)
-
-            for ug in user_games:
-                if ug.playtime_minutes < 30:
-                    continue
-                game = ug.game
-                if not game:
-                    continue
-                played_game_ids.add(ug.game_id)
-                # Real implicit_score, not just playtime_minutes — this key
-                # is what extract_user_genre_preferences/theme_preferences
-                # actually read (`game.get("implicit_score", 0)`); passing
-                # playtime_minutes here made every genre/theme preference
-                # train on a flat 0.0, silently zeroing the learned ranker's
-                # genre_match/theme_match features for every user.
-                implicit_score = calculate_implicit_score(
-                    playtime_minutes=ug.playtime_minutes,
-                    is_favorite=ug.is_favorite,
-                    personal_rating=ug.personal_rating,
-                    status=ug.status,
-                    # 0-100 scale — see build_user_profile_dict's own call
-                    # for why this must be divided down to calculate_
-                    # implicit_score's documented 0-1 contract.
-                    achievement_progress=(ug.achievement_score or 0.0) / 100.0,
-                    would_recommend=would_recommend_by_game.get(ug.game_id),
-                    hltb_main=game.hltb_main,
-                )
-                played_games_data.append({
-                    "genres": game.genres or [],
-                    "themes": game.themes or [],
-                    "implicit_score": implicit_score,
-                })
-                played_games_game_ids.append(ug.game_id)
-
-            wishlist_games_data = _wishlist_pseudo_games(user, db, played_game_ids)
-            genre_prefs = extract_user_genre_preferences(played_games_data + wishlist_games_data)
-            theme_prefs = extract_user_theme_preferences(played_games_data + wishlist_games_data)
-            
-            # Get feedback data (Phase 0A-v2). feedback_lookup below needs
-            # every feedback type (including dismiss, for labeling); the
-            # genre/developer affinity signal is the same one build_user_
-            # profile_dict now computes at inference — shared via
-            # _feedback_signals so training and inference agree.
-            from models import RecommendationFeedback
-
-            feedbacks = db.query(RecommendationFeedback).options(
-                joinedload(RecommendationFeedback.game)
-            ).filter(
-                RecommendationFeedback.user_id == user.id,
-                RecommendationFeedback.removed_at == None
-            ).all()
-
-            user_profile_row = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
-            questionnaire_responses = user_profile_row.questionnaire_responses if user_profile_row else None
-
-            user_profile_dict = {
-                "genre_prefs": genre_prefs,
-                "theme_prefs": theme_prefs,
-                "questionnaire_responses": questionnaire_responses,
-                **_feedback_signals(user, db),
-            }
-            
-            # Build training examples. Kept as (ug, features, label) rather
-            # than the final {"features", "label"} dicts so a cold-start
-            # account (see the weak-negative fallback below) can look back at
-            # playtime after the fact without a second query.
-            labeled_games: list[tuple[UserGame, dict, int]] = []
-
-            # Create feedback lookup for quick access
-            feedback_lookup = {fb.game_id: fb.feedback_type for fb in feedbacks}
-
-            # Recommended games the user then played or finished (see
-            # specs/enhanced-recommendations.md Phase 5 outcomes) — real evidence of a hit even while total playtime is
-            # still short. Only ever raises a label to positive, never lowers.
-            outcome_positive_game_ids = positive_outcome_game_ids(db, user.id)
-
-            for ug in user_games:
-                game = ug.game
-                if not game:
-                    continue
-
-                feedback_type = feedback_lookup.get(game.id)
-
-                # Skip games with no meaningful taste signal. A "dismiss"
-                # (e.g. suppressing a duplicate/wrong edition) is deliberately
-                # excluded here too: without this, a dismissed 0-playtime
-                # game falls through to the playtime<60 branch below and
-                # becomes a negative training LABEL, contradicting this
-                # file's own documented rule (see extract_feedback_genre_
-                # preferences' docstring) that dismiss carries no taste signal.
-                if ug.playtime_minutes == 0 and feedback_type not in ("like", "dislike"):
-                    continue
-
-                candidate_dict = {
-                    "genres": game.genres or [],
-                    "themes": game.themes or [],
-                    "game_modes": game.game_modes or [],
-                    "developer": game.developer,
-                    "popularity_score": game.popularity_score or 0.0,
-                    "review_sentiment_score": game.review_sentiment_score or 0.0,
-                    "igdb_rating": game.igdb_rating or 0.0,
-                    "hltb_main": game.hltb_main or 0.0,
-                }
-
-                # Leave-one-out: a game with playtime >= 30 also fed
-                # played_games_data above, so the GLOBAL genre_prefs/
-                # theme_prefs already contain this exact game's own
-                # genres/themes — using them unmodified as this example's
-                # own features means the label leaks into its own input.
-                # Recompute excluding just this game's contribution; a game
-                # that never reached played_games_data (playtime < 30) never
-                # leaked anything, so the global prefs are already correct
-                # for it and recomputing would be a no-op — skip the work.
-                if ug.game_id in played_game_ids:
-                    loo_played_games_data = [
-                        d for d, gid in zip(played_games_data, played_games_game_ids)
-                        if gid != ug.game_id
-                    ]
-                    example_genre_prefs = extract_user_genre_preferences(loo_played_games_data + wishlist_games_data)
-                    example_theme_prefs = extract_user_theme_preferences(loo_played_games_data + wishlist_games_data)
-                    example_profile_dict = {**user_profile_dict, "genre_prefs": example_genre_prefs, "theme_prefs": example_theme_prefs}
-                else:
-                    example_profile_dict = user_profile_dict
-
-                features = build_feature_vector(example_profile_dict, candidate_dict)
-                
-                # Labeling strategy (Phase 0A-v2: includes explicit feedback):
-                # Positive (1): 
-                #   - Explicit like feedback
-                #   - Games with significant playtime (≥60 min)
-                #   - Marked as played/playing/favorite
-                #   - High rating (≥8)
-                # Negative (0):
-                #   - Explicit dislike feedback
-                #   - Minimal playtime (<60 min) and not favorite
-                #   - Abandoned/paused status
-                #   - Low rating (≤4)
-
-                if feedback_type == "like":
-                    label = 1
-                elif feedback_type == "dislike":
-                    label = 0
-                elif ug.personal_rating and ug.personal_rating >= 8:
-                    label = 1
-                elif ug.personal_rating and ug.personal_rating <= 4:
-                    label = 0
-                elif ug.playtime_minutes >= 60 or ug.status in ('played', 'playing') or ug.is_favorite:
-                    label = 1
-                elif ug.status in ('abandoned', 'paused'):
-                    label = 0
-                elif ug.game_id in outcome_positive_game_ids:
-                    # Only lifts the plain short-playtime negative below; an
-                    # explicit dislike, low rating or abandon above still wins.
-                    label = 1
-                elif ug.playtime_minutes < 60:
-                    label = 0
-                else:
-                    continue  # Skip ambiguous cases
-
-                labeled_games.append((ug, features, label))
-
-            # Cold start: an account with no dislikes, no abandons, and no
-            # low ratings produces zero negative examples above, and
-            # train_logistic_ranker refuses single-class data outright — the
-            # ranker never trains, and every recommendation silently falls
-            # back to raw content similarity forever, with no way for a new
-            # account to ever get a personalized ranking. Stand in with the
-            # account's own weakest real signal — its bottom-quartile-
-            # playtime played games — until genuine negative signal exists.
-            # This only ever fires when there are zero natural negatives, so
-            # a single real dislike/abandon/low rating/questionnaire answer
-            # reverts to natural labeling on the next retrain.
-            if not any(label == 0 for _, _, label in labeled_games):
-                played_positive_indices = sorted(
-                    (
-                        i for i, (ug, _, label) in enumerate(labeled_games)
-                        if label == 1 and ug.playtime_minutes > 0
-                    ),
-                    key=lambda i: labeled_games[i][0].playtime_minutes,
-                )
-                weak_negative_count = len(played_positive_indices) // 4
-                if weak_negative_count >= 2:
-                    for i in played_positive_indices[:weak_negative_count]:
-                        ug, features, _ = labeled_games[i]
-                        labeled_games[i] = (ug, features, 0)
-                    logger.info(
-                        "User %s has no negative training signal — using %d "
-                        "bottom-playtime played games as weak negatives so the "
-                        "ranker can train (a real dislike, abandon, low rating, "
-                        "or the questionnaire replaces this on the next retrain)",
-                        user.id, weak_negative_count,
-                    )
-
-            training_examples = [{"features": f, "label": l} for _, f, l in labeled_games]
+            training_examples = build_training_examples(db, user)
 
             if len(training_examples) >= 4:
                 model, feature_names, metrics, scaler = train_logistic_ranker(training_examples)
