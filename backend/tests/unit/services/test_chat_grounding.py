@@ -1540,3 +1540,18 @@ class TestReferentWithOneOtherGame:
         now = datetime(2026, 12, 23, 12, 0)
         assert "You played 1 game in" in build_grounding(user, db, "How many hours did I play in the last two weeks?", now=now).aggregate_answer
         assert "1 game was last played" in build_grounding(user, db, "What did I play last week?", now=now).aggregate_answer
+class TestSingularCounts:
+    def test_one_game_reads_as_one_game(self, db):
+        user = make_user(db)
+        ug = make_user_game(db, user, make_game(db, steam_appid=1900, name="Only"), status="backlog",
+                            playtime_minutes=0, personal_rating=8)
+        for message, expected in [
+            ("How many games do I own?", "You own 1 game in your library."),
+            ("How many games are in my backlog?", "You have 1 game in your backlog."),
+            ("How many games have I rated?", "You have rated 1 game."),
+        ]:
+            assert build_grounding(user, db, message).aggregate_answer == expected
+
+    def test_zero_games_stays_plural(self, db):
+        user = make_user(db)
+        assert build_grounding(user, db, "How many games do I own?").aggregate_answer == "You own 0 games in your library."

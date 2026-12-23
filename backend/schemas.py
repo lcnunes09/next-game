@@ -364,7 +364,9 @@ class ChatTurn(BaseModel):
     content: str = Field(max_length=2000)
 
 class ChatMessage(BaseModel):
-    message: str = Field(min_length=1, max_length=500)
+    # An empty message is allowed through validation so the chat can answer it
+    # with a friendly reply instead of a raw 422 (see llm.chat_guard).
+    message: str = Field(min_length=0, max_length=500)
     context_game_ids: Optional[List[int]] = None
     # Prior turns of the same thread, oldest first, so a follow-up ("which
     # of those have I started?") has something to resolve against. The
