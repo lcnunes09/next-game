@@ -670,18 +670,22 @@ def detect_aggregate_intent(message: str) -> Optional[str]:
     return None
 
 
+def _games(n: int) -> str:
+    return "1 game" if n == 1 else f"{n} games"
+
+
 def direct_aggregate_answer(intent: str, rows: list[UserGame], wishlist: dict[int, str]) -> str:
     """The sentence for an aggregate intent, from the same rows and arithmetic
     as the fact sheet and GET /stats, with no model involved."""
     rows = [ug for ug in rows if ug.game is not None]
     if intent == "owned":
-        return f"You own {len(rows)} games in your library."
+        return f"You own {_games(len(rows))} in your library."
     if intent == "hours":
         return f"You have played {_fmt_hours(sum(ug.playtime_minutes or 0 for ug in rows))[:-1]} hours in total."
     if intent == "rated":
-        return f"You have rated {sum(1 for ug in rows if ug.personal_rating is not None)} games."
+        return f"You have rated {_games(sum(1 for ug in rows if ug.personal_rating is not None))}."
     if intent == "wishlist":
-        return f"You have {len(wishlist)} games on your wishlist."
+        return f"You have {_games(len(wishlist))} on your wishlist."
     if intent == "most_played":
         played = [ug for ug in rows if (ug.playtime_minutes or 0) > 0]
         if not played:
@@ -697,12 +701,12 @@ def direct_aggregate_answer(intent: str, rows: list[UserGame], wishlist: dict[in
     status = intent.split(":", 1)[1]
     n = sum(1 for ug in rows if ug.status == status)
     return {
-        "backlog": f"You have {n} games in your backlog.",
-        "playing": f"You are playing {n} games right now.",
-        "played": f"{n} of your games are marked played.",
-        "paused": f"{n} of your games are paused.",
-        "abandoned": f"You have abandoned {n} games.",
-    }.get(status, f"{n} games have the status {status}.")
+        "backlog": f"You have {_games(n)} in your backlog.",
+        "playing": f"You are playing {_games(n)} right now.",
+        "played": f"{n} of your games {'is' if n == 1 else 'are'} marked played.",
+        "paused": f"{n} of your games {'is' if n == 1 else 'are'} paused.",
+        "abandoned": f"You have abandoned {_games(n)}.",
+    }.get(status, f"{_games(n)} {'has' if n == 1 else 'have'} the status {status}.")
 
 
 def requests_recency(message: str) -> bool:
