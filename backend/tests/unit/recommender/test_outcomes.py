@@ -95,3 +95,15 @@ def test_is_complete_once_both_windows_are_known():
     done = evaluate_outcome(T0, _days(31), None, None, "backlog", None)
     assert open_.is_complete is False
     assert done.is_complete is True
+
+
+def test_play_exactly_on_the_seven_day_boundary_counts():
+    result = evaluate_outcome(T0, _days(8), last_played=_days(7), completed_at=None,
+                              status="playing", status_updated_at=None)
+    assert result.played_within_7d is True
+
+
+def test_play_just_after_the_boundary_does_not_count():
+    result = evaluate_outcome(T0, _days(8), last_played=_days(7) + timedelta(seconds=1), completed_at=None,
+                              status="playing", status_updated_at=None)
+    assert result.played_within_7d is False
