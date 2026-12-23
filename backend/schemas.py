@@ -373,6 +373,9 @@ class ChatMessage(BaseModel):
     # server trims further (see llm.ollama_client._trim_history); this cap
     # only bounds the request body.
     history: Optional[List[ChatTurn]] = Field(default=None, max_length=10)
+    # The saved thread this message belongs to (ChatSession.id), so deleting the
+    # thread can also delete the turns kept for it (services.chat_learning).
+    thread_id: Optional[str] = Field(default=None, max_length=64)
 
 class ChatGameRef(BaseModel):
     """A library game an answer names, for the card under the answer."""
@@ -393,6 +396,16 @@ class ChatResponse(BaseModel):
     dropped_sentences: int = 0
     # Up to five library games the answer names (never games it does not).
     games: List[ChatGameRef] = []
+    # The saved turn, for thumbs and corrections; None when learning is off.
+    turn_id: Optional[int] = None
+
+
+class ChatFeedbackIn(BaseModel):
+    turn_id: int
+    rating: Optional[int] = Field(default=None, ge=-1, le=1)
+    correction: Optional[str] = Field(default=None, max_length=500)
+    correction_game_id: Optional[int] = None
+
 
 class ExplainRequest(BaseModel):
     steam_appid: int

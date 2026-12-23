@@ -13,6 +13,7 @@ from typing import Optional
 from database import get_db
 from api.deps import current_user
 from models import User, ChatSession
+from services import chat_learning
 
 router = APIRouter()
 
@@ -103,6 +104,8 @@ def upsert_session(
 
 @router.delete("/{session_id}", status_code=204)
 def delete_session(session_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    # The turns kept for learning go with the thread (services.chat_learning).
+    chat_learning.delete_thread(db, user, session_id)
     db.query(ChatSession).filter(
         ChatSession.id == session_id,
         ChatSession.user_id == user.id,

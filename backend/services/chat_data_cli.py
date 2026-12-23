@@ -1,0 +1,69 @@
+"""Commands for the chat-learning data, run by `next-game chat-data` inside the
+backend container:
+
+    python -m services.chat_data_cli status | on | off | delete --yes | export
+
+Output is plain lines. `status` prints counts only. `export` prints one JSON
+object per line and nothing else, so `next-game chat-data export` can save it
+to a folder on the computer, outside the repository
+(specs/chat-visible-grounding.md, L1).
+"""
+from __future__ import annotations
+
+import json
+import sys
+
+from sqlalchemy.orm import Session
+
+from models import User
+from services import chat_learning
+
+USAGE = "usage: python -m services.chat_data_cli status|on|off|delete --yes|export"
+
+
+def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
+    """Run one command for every account on this machine. Returns the exit
+    code and the lines to print."""
+    command = argv[0] if argv else ""
+    users = db.query(User).order_by(User.id).all()
+    if command == "status":
+        states = {chat_learning.is_on(u) for u in users} or {True}
+        label = "on" if states == {True} else "off" if states == {False} else "mixed"
+        turns = sum(chat_learning.status(db, u)["turns"] for u in users)
+        feedback = sum(chat_learning.status(db, u)["feedback"] for u in users)
+        return 0, [f"learning: {label}", f"turns: {turns}", f"feedback: {feedback}",
+                   f"retention_months: {chat_learning.RETENTION_MONTHS}"]
+    if command in ("on", "off"):
+        for user in users:
+            chat_learning.set_enabled(db, user, command == "on")
+        return 0, [f"learning: {command}"]
+    if command == "delete":
+        if "--yes" not in argv[1:]:
+            return 2, ["This deletes every saved chat question, answer and note. Run again with --yes to confirm."]
+        turns = feedback = 0
+        for user in users:
+            removed = chat_learning.delete_all(db, user)
+            turns += removed["turns"]
+            feedback += removed["feedback"]
+        return 0, [f"deleted turns: {turns}", f"deleted feedback: {feedback}"]
+    if command == "export":
+        rows = [row for user in users for row in chat_learning.export_rows(db, user)]
+        return 0, [json.dumps(row, ensure_ascii=False) for row in rows]
+    return 2, [USAGE]
+
+
+def main(argv: list[str]) -> int:
+    from database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        code, lines = run(argv, db)
+    finally:
+        db.close()
+    for line in lines:
+        print(line)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

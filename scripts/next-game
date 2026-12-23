@@ -289,7 +289,8 @@ usage() {
     "Turn the AI (chat, mood search, AI explanations, review check) on or off." \
     "Off stops Ollama and keeps it stopped, so no model is run or kept in" \
     "memory; the rest of the app works the same. Your data and the downloaded" \
-    "model are kept. On by default."
+    "model are kept. On by default. If the secrets come from 1Password and you" \
+    "are not signed in, the command stops, changes nothing and says what to do."
 
   help_cmd "secrets on|off|status" "secrets on" \
     "This is optional. Get your secrets (API keys, the auth secrets, the token key) from" \
@@ -337,6 +338,16 @@ usage() {
     "Also copy every backup to another folder, such as one on Windows" \
     "(/mnt/c/...). 'now' copies the ones still missing. Nothing is deleted there."
 
+  help_section "Chat learning data"
+  help_cmd "chat-data status|on|off|export [folder]|delete" "chat-data status" \
+    "The AI chat keeps your questions, its answers and your thumbs on this computer" \
+    "only, so its quality can be measured. Nothing is sent anywhere." \
+    "status: whether it is on, and how many answers and notes are kept (counts only)." \
+    "off / on: stop or resume keeping them. off keeps what is already saved." \
+    "export: save them for review as a file in a folder outside the repository" \
+    "(default ~/next-game-chat-review). The file has no names, ids or paths." \
+    "delete: remove all of them, after you type delete, and the exported files in" \
+    "the default folder. Exports saved in another folder are left for you to remove."
   help_section "Sign-in tokens and the key"
   help_cmd "encrypt-tokens" "encrypt-tokens" \
     "Back up, then encrypt any platform sign-in tokens still stored as plain" \
@@ -588,6 +599,46 @@ ensure_backend() {
 }
 
 run_token_cli() { compose exec -T backend python -m services.token_cli "$@"; }
+run_chat_data_cli() { compose exec -T backend python -m services.chat_data_cli "$@"; }
+
+# next-game chat-data status|on|off|export [folder]|delete
+cmd_chat_data() {
+  local sub="${1:-status}"
+  shift || true
+  case "$sub" in
+    status)
+      run_chat_data_cli status || die "Could not read the chat data. Is the app running? Try: next-game up" ;;
+    on|off)
+      run_chat_data_cli "$sub" || die "Could not change the setting. Is the app running? Try: next-game up" ;;
+    export)
+      local folder="${1:-$HOME/next-game-chat-review}"
+      case "$(cd "$(dirname "$folder")" 2>/dev/null && pwd)/$(basename "$folder")/" in
+        "$REPO"/*) die "Pick a folder outside the repository, so chat text can never be committed." ;;
+      esac
+      mkdir -p "$folder" || die "Could not create $(display_path "$folder")"
+      chmod 700 "$folder" 2>/dev/null || true
+      local file="$folder/chat-review-$(date +%Y%m%d-%H%M%S).jsonl"
+      ( umask 077; run_chat_data_cli export > "$file" ) || { rm -f "$file"; die "Export failed; nothing was saved."; }
+      say "Saved $(wc -l < "$file" | tr -d ' ') answers to $(display_path "$file")" ;;
+    delete)
+      say "This permanently deletes every saved chat question, answer and note. Backups keep their own copy."
+      printf 'Type delete to continue: '
+      local reply
+      read -r reply
+      [ "$reply" = "delete" ] || die "Nothing was deleted."
+      run_chat_data_cli delete --yes || die "Could not delete. Is the app running? Try: next-game up"
+      # Files saved by `export` are copies of the same text, so they go too.
+      # Only the default folder is known; an export saved elsewhere is listed
+      # by name in the help so it can be removed by hand.
+      local export_dir="$HOME/next-game-chat-review" removed=0 f
+      for f in "$export_dir"/chat-review-*.jsonl; do
+        [ -e "$f" ] || continue
+        rm -f "$f" && removed=$((removed + 1))
+      done
+      say "Removed $removed exported file(s) from $(display_path "$export_dir"). Exports you saved in another folder (chat-review-*.jsonl) are not touched; delete them yourself." ;;
+    *) die "Usage: next-game chat-data status|on|off|export [folder]|delete" ;;
+  esac
+}
 
 # Runs after update and rebuild. A failure is reported and never undoes the
 # rebuild: the tokens stay readable as plain text until this succeeds.
@@ -1031,18 +1082,25 @@ cmd_llm() {
 cmd_ai() {
   case "${1:-}" in
     off|on)
-      local mode="$1"
+      local mode="$1" previous=""
+      [[ -f "$AI_FILE" ]] && previous="$(cat "$AI_FILE")"
       mkdir -p "$(dirname "$AI_FILE")"
       if [[ "$mode" == off ]]; then printf 'off\n' > "$AI_FILE"; else rm -f "$AI_FILE"; fi
       if docker_ready && grep -qx backend < <(compose ps --status running --services 2>/dev/null); then
+        # Recreating the app services is the step that needs the secrets (and
+        # so 1Password). It runs first: if it fails, the saved setting goes
+        # back to what it was and nothing else is touched, so `ai status`
+        # never says something the running app does not do.
+        if ! compose up -d --no-deps "${AI_SERVICES[@]}"; then
+          if [[ -n "$previous" ]]; then printf '%s\n' "$previous" > "$AI_FILE"; else rm -f "$AI_FILE"; fi
+          die "Could not restart the app with AI $mode, so nothing was changed: AI is still $(ai_state). If the secrets come from 1Password, sign in to it (open the 1Password app, or run: op signin) and run: next-game ai $mode. To avoid 1Password, run: next-game secrets off"
+        fi
         if [[ "$mode" == off ]]; then
-          compose up -d --no-deps "${AI_SERVICES[@]}"
           say "Stopping Ollama (the downloaded model is kept)"
           compose stop ollama
         else
           say "Starting Ollama"
           compose up -d ollama
-          compose up -d --no-deps "${AI_SERVICES[@]}"
         fi
         wait_backend
       else
@@ -1415,6 +1473,7 @@ main() {
     logs) cmd_logs "$@" ;;
     llm) cmd_llm "$@" ;;
     ai) cmd_ai "$@" ;;
+    chat-data) cmd_chat_data "$@" ;;
     secrets) cmd_secrets "$@" ;;
     dev) cmd_dev "$@" ;;
     lan) cmd_lan "$@" ;;

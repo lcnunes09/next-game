@@ -155,6 +155,24 @@ downloaded, run or kept in memory; chat, Mood Search and the AI explanations
 pause, and the rest of the app works as before. `next-game ai on` brings it
 back with nothing lost. See [docs/commands.md](docs/commands.md#the-ai-is-optional).
 
+### Chat learning data
+
+To measure and improve the chat, the app keeps each chat question, the answer,
+how it was made, and any thumbs or "this is wrong" note you give, **in your own
+database on your computer**. Nothing is sent anywhere, and the app never reads
+these notes back into an answer, so they cannot change a figure the app
+computes. It is on by default, and old entries are removed after 12 months
+(`CHAT_LEARNING_RETENTION_MONTHS` changes that). Deleting a saved chat also
+deletes its entries.
+
+- `next-game chat-data status` shows whether it is on and how many entries exist.
+- `next-game chat-data off` stops keeping new ones; `on` resumes it.
+- `next-game chat-data delete` removes everything after you type `delete`, including the exported files in the default folder (exports you saved in another folder are yours to remove). Backups made earlier keep their own copy.
+- `next-game chat-data export` saves the entries to a file in a folder outside
+  the repository (`~/next-game-chat-review`), with no names, ids or paths, for
+  you to review. Your regular backups include this data, like the rest of the
+  database.
+
 ### What is never sent
 
 - Your database contents: your ratings, likes, chat messages, notes and

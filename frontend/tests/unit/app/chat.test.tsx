@@ -9,8 +9,10 @@ import userEvent from "@testing-library/user-event"
 
 const mockSendChat = vi.fn()
 const mockGetLlmStatus = vi.fn()
+const mockSendChatFeedback = vi.fn().mockResolvedValue(undefined)
 vi.mock("@/lib/api", () => ({
   sendChat: (...args: unknown[]) => mockSendChat(...args),
+  sendChatFeedback: (...args: unknown[]) => mockSendChatFeedback(...args),
   loadChatSessions: vi.fn().mockResolvedValue([]),
   saveChatSession: vi.fn().mockResolvedValue({}),
   deleteChatSession: vi.fn().mockResolvedValue(undefined),
@@ -70,7 +72,7 @@ describe("ChatPage history", () => {
     await screen.findByText("Assassin's Creed Shadows, 225.7h.")
     await ask("Have I finished it?", 2)
 
-    expect(mockSendChat.mock.calls[0]).toEqual(["What's my most played game?", { history: [], signal: expect.any(AbortSignal) }])
+    expect(mockSendChat.mock.calls[0]).toEqual(["What's my most played game?", { history: [], thread_id: expect.any(String), signal: expect.any(AbortSignal) }])
     expect(mockSendChat.mock.calls[1]).toEqual([
       "Have I finished it?",
       {
@@ -78,6 +80,7 @@ describe("ChatPage history", () => {
           { role: "user", content: "What's my most played game?" },
           { role: "assistant", content: "Assassin's Creed Shadows, 225.7h." },
         ],
+        thread_id: expect.any(String),
         signal: expect.any(AbortSignal),
       },
     ])
@@ -329,6 +332,24 @@ describe("ChatPage cards and retry", () => {
     expect(mockSendChat.mock.calls[1][1].history).toEqual([])
     expect(screen.queryByText(/couldn't reach|taking a break|isn't running/i)).toBeNull()
     expect(screen.queryByRole("button", { name: /try again/i })).toBeNull()
+  })
+
+  it("sends the thread id and shows thumbs only for an answer that was saved", async () => {
+    mockSendChat.mockResolvedValueOnce({ response: "You own 12 games.", source: "direct", turn_id: 41 })
+    await renderReady()
+    await ask("How many games do I own?", 1)
+    await screen.findByText("You own 12 games.")
+    expect(mockSendChat.mock.calls[0][1].thread_id).toBeTruthy()
+    await userEvent.click(screen.getByRole("button", { name: /good answer/i }))
+    expect(mockSendChatFeedback).toHaveBeenCalledWith({ turn_id: 41, rating: 1 })
+  })
+
+  it("shows no thumbs when the answer was not saved", async () => {
+    mockSendChat.mockResolvedValueOnce({ response: "You own 12 games.", source: "direct", turn_id: null })
+    await renderReady()
+    await ask("How many games do I own?", 1)
+    await screen.findByText("You own 12 games.")
+    expect(screen.queryByRole("button", { name: /good answer/i })).toBeNull()
   })
 
   it("does not offer Try again when sending the same message again cannot work", async () => {

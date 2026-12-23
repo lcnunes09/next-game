@@ -39,6 +39,9 @@ class User(Base):
     avatar_url = Column(String(500))
     profile_url = Column(String(500))
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    # Whether the AI chat keeps its turns on this machine (see ChatTurn). On by
+    # default; `next-game chat-data off` turns it off.
+    chat_learning = Column(Boolean, nullable=False, default=True, server_default=text("true"))
     # Sync state lives on PlatformAccount — see services/sync_state.py. It is
     # per-account by necessity: one platform failing must not mark another stale.
 
@@ -313,6 +316,42 @@ class ChatSession(Base):
     user = relationship("User", back_populates="chat_sessions")
 
 
+class ChatTurn(Base):
+    """One question and answer of the AI chat, kept on this machine so quality
+    can be measured and the golden set can grow (specs/chat-visible-grounding.md,
+    L1). Written only while the user's `chat_learning` switch is on, removed
+    with its thread, and pruned after the retention period."""
+    __tablename__ = "chat_turns"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    thread_id = Column(String(64), nullable=True, index=True)   # ChatSession.id, when the page sent one
+    question = Column(Text, nullable=False)
+    answer = Column(Text, nullable=False)
+    source = Column(String(20), nullable=False, default="model")
+    dropped_sentences = Column(Integer, nullable=False, default=0)
+    selectors = Column(String(300), nullable=False, default="")  # which fact selectors fired, comma separated
+    model_ms = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc), index=True)
+
+    feedback = relationship("ChatFeedback", back_populates="turn", cascade="all, delete-orphan")
+
+
+class ChatFeedback(Base):
+    """A thumbs up or down, and an optional "this is wrong" note, on one turn."""
+    __tablename__ = "chat_feedback"
+
+    id = Column(Integer, primary_key=True, index=True)
+    turn_id = Column(Integer, ForeignKey("chat_turns.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    rating = Column(Integer, nullable=True)                     # 1 or -1
+    correction = Column(Text, nullable=True)
+    correction_game_id = Column(Integer, ForeignKey("games.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    turn = relationship("ChatTurn", back_populates="feedback")
+
+
 class GameReview(Base):
     """
     Stores Steam community reviews used to build the LLM training dataset.
@@ -448,6 +487,10 @@ class RecommendationDelivered(Base):
     game_id = Column(Integer, ForeignKey("games.id"), nullable=False)
     rank_position = Column(Integer, nullable=False)
     recommendation_batch_id = Column(String(64), nullable=False, index=True)
+    # Strength score (0-100) the user was shown, saved once at delivery so
+    # calibration compares outcomes with what was actually displayed. Null for
+    # rows delivered before this column existed.
+    strength_score = Column(Float, nullable=True)
     model_version = Column(String(32), nullable=False)
     ranking_config_version = Column(String(32), nullable=False)
     # Which lane delivered this row ("continue_playing", ...). NULL for the
@@ -498,6 +541,47 @@ class RecommendationInteracted(Base):
     interacted_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     delivered = relationship("RecommendationDelivered")
+
+
+class RecommendationOutcome(Base):
+    """
+    What the user did with a delivered recommendation (see
+    specs/enhanced-recommendations.md Phase 5). One row per delivered item.
+    A null flag means that question's time window is still open.
+    """
+    __tablename__ = "recommendation_outcomes"
+    __table_args__ = (
+        UniqueConstraint("delivered_id", name="uq_rec_outcome_delivered"),
+        Index("ix_rec_outcome_user_id", "user_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    delivered_id = Column(Integer, ForeignKey("recommendation_delivered.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    game_id = Column(Integer, ForeignKey("games.id"), nullable=False)
+    played_within_7d = Column(Boolean, nullable=True)
+    finished_within_30d = Column(Boolean, nullable=True)
+    measured_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    delivered = relationship("RecommendationDelivered")
+
+
+class ModelPerformance(Base):
+    """
+    One fitted measurement of how well a score matches real outcomes
+    (specs/enhanced-recommendations.md Phase 5). Rows are history: a new fit adds
+    a row so a later retrain can compare against, or roll back to, an earlier one.
+    """
+    __tablename__ = "model_performance"
+    __table_args__ = (Index("ix_model_performance_user_metric", "user_id", "metric_name"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    metric_name = Column(String(64), nullable=False)
+    sample_count = Column(Integer, nullable=False)
+    ece = Column(Float, nullable=True)  # expected calibration error, 0 = perfect
+    calibration_curve = Column(Text, nullable=True)  # JSON list of [strength, rate]
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class UserProfile(Base):

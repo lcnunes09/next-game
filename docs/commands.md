@@ -25,6 +25,7 @@ on your home network, see [lan-access.md](lan-access.md).
 | `next-game restart [service]` | Restarts one service (default `backend`) |
 | `next-game llm up\|down\|status` | Starts, stops or checks Ollama on its own |
 | `next-game ai on\|off\|status` | Turns the AI (chat, mood search, AI explanations, the review writing check) on or off. On by default. See [The AI is optional](#the-ai-is-optional) |
+| `next-game chat-data status\|on\|off\|export [folder]\|delete` | The AI chat keeps your questions, its answers and your thumbs on this computer only, so its quality can be measured. `status` shows counts, `off`/`on` stop or resume it, `export` saves a review file outside the repository (default `~/next-game-chat-review`), `delete` removes everything after you type `delete`. See [Chat learning data](../README.md#chat-learning-data) |
 | `next-game secrets on\|off\|status` | Optional: get the secrets from 1Password instead of `.env`. Off by default. See [Secrets from 1Password](#secrets-from-1password-optional) |
 | `next-game dev frontend\|backend` | Starts the frontend or backend dev server outside Docker (also `npm run dev:frontend` and `npm run dev:backend`), with secrets from 1Password when that is on |
 | `next-game lan on <address>\|off\|status` | Lets another device on your home network open the app (the app only; off by default). See [lan-access.md](lan-access.md) |
@@ -63,6 +64,8 @@ While it is off:
 - Chat, Mood Search and the writing check in reviews are paused. The Chat page, and the Mood Search box on Recommendations, say "AI is turned off" instead of failing, and the writing check button is hidden. "Why you'd like this" explanations show their plain fallback text.
 - Everything else works the same: syncing, library, stats, backups and recommendations (they rank games with the embedding model that ships inside the app, not with Ollama). `/health` never depends on the AI.
 - Nothing is deleted. Your database and the downloaded model stay where they are, so `next-game ai on` brings the AI back with no re-download and no lost data (the first question after a quiet spell takes up to a minute while the model loads).
+
+If the app is running and its secrets come from 1Password (`next-game secrets on`), `ai on` and `ai off` need 1Password to be signed in, because they recreate the app's services. When it is not, the command stops with a message, leaves the setting as it was (so `ai status` stays true) and starts or stops nothing. Sign in to 1Password and run the command again, or switch to the `.env` file with `next-game secrets off`.
 
 The choice is saved on your computer (in `~/.config/next-game`, next to the LAN setting) and survives restarts and updates. The app reads it as `AI_ENABLED`, which `docker-compose.yml` fills from `NG_AI_ENABLED` (the command sets it for you). A plain `docker compose up`, without the `next-game` command, keeps the AI on.
 
