@@ -1093,3 +1093,65 @@ class TestDirectAggregateAnswer:
         sheet = build_grounding(user, db, "What should I play?").facts_text
         answer = build_grounding(user, db, "How many hours have I played in total?").aggregate_answer
         assert "Total hours played: 102.0h" in sheet and "102.0" in answer
+class TestLibraryWordsAreCarefulFilters:
+    """Review findings: a library word filters only where a filter is meant."""
+
+    def _vocab(self, db, tags):
+        user = make_user(db)
+        for i, (name, tag_list) in enumerate(tags):
+            game = make_game(db, steam_appid=900 + i, name=name)
+            game.steam_tags = tag_list
+            db.commit()
+            make_user_game(db, user, game, status="backlog", playtime_minutes=0)
+        rows = load_library_snapshot(user, db)
+        return library_vocabulary(rows), rows
+
+    @pytest.mark.parametrize("message", [
+        "Something relaxing to play tonight",
+        "A good game for a space trip",
+        "What is good for early access",
+        "How are my short games doing",
+        "Tell me about classic games",
+    ])
+    def test_everyday_words_do_not_filter(self, db, message):
+        vocab, _ = self._vocab(db, [("A", ["Relaxing", "Space", "Early Access", "Short", "Classic"])])
+        assert detect_genre(message, vocab) is None
+
+    def test_a_library_word_filters_before_games_or_after_tagged(self, db):
+        vocab, _ = self._vocab(db, [("A", ["Cyberpunk", "Strategy"])])
+        assert detect_genre("Which of my cyberpunk games are in my backlog?", vocab).label == "cyberpunk"
+        assert detect_genre("Show games tagged cyberpunk", vocab).label == "cyberpunk"
+        assert detect_genre("Is cyberpunk fun?", vocab) is None
+
+    def test_tags_match_as_whole_words(self, db):
+        vocab, rows = self._vocab(db, [("Star Wars Pack", ["Star Wars"]), ("Plain", ["War"]), ("Tool", ["Moddable"])])
+        match = detect_genre("my war games", vocab)
+        matched = {ug.game.name for ug in rows if _game_matches_for_test(ug.game, match)}
+        assert matched == {"Plain"}
+
+    def test_y_plurals(self, db):
+        vocab, _ = self._vocab(db, [("B", ["Mystery"])])
+        assert "mysteries" in vocab
+
+    def test_very_long_tags_are_not_words(self, db):
+        vocab, _ = self._vocab(db, [("A", ["x" * 60])])
+        assert not any(len(k) > 40 for k in vocab)
+
+
+def _game_matches_for_test(game, match):
+    from services.chat_grounding import _game_matches
+    return _game_matches(game, match.needles)
+
+
+class TestStatusWordsAreNotOwnedFiller:
+    @pytest.mark.parametrize("message", [
+        "How many games have I played?",
+        "How many games do I have playing?",
+        "How many games do I own and have played?",
+    ])
+    def test_a_status_word_beside_own_or_have_is_not_a_plain_owned_count(self, message):
+        assert detect_aggregate_intent(message) != "owned"
+
+    def test_a_status_count_is_still_recognised(self):
+        assert detect_aggregate_intent("How many games are in my backlog?") == "status:backlog"
+        assert detect_aggregate_intent("How many games am I playing right now?") == "status:playing"
