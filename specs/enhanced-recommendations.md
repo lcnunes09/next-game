@@ -1,6 +1,6 @@
 # Spec: Enhanced Game Recommendation System
 
-> **Status**: `evolving` — Phases 0A–4 and 7–9 shipped; Phase 5 in progress (5a outcome tracking and 5b calibration done; 5c retraining and the UI rename open); Phase 6 (model upgrade evaluation) open
+> **Status**: `evolving` — Phases 0A–4 and 7–9 shipped; Phase 5 in progress (5a outcome tracking, 5b calibration and 5c outcome-weighted retraining done; 5d UI rename open); Phase 6 (model upgrade evaluation) harness built, not yet run on real data
 > **Area**: `full-stack`
 > **Last updated**: 2026-12-23
 
@@ -221,7 +221,8 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 **Status**: `in-progress` — split into small PRs.
 - **5a (done 2026-12-23)**: outcome tracking. `RecommendationOutcome` table (migration 0067), pure rules in `recommender/outcomes.py`, `services/outcome_tracking.py`, daily `measure_recommendation_outcomes_task`, `POST /api/recommendations/outcomes/measure`, `GET /api/recommendations/outcomes/stats`. A window still open is unknown (null), never a miss.
 - **5b (done 2026-12-23)**: calibration. Strength shown to the user is saved once on `RecommendationDelivered.strength_score` (nullable; rows delivered before migration 0068 have none and are ignored). `recommender/calibration.py` fits a monotonic curve (pool-adjacent-violators, no new dependency) and reports expected calibration error; `POST /api/recommendations/outcomes/calibrate` stores a `ModelPerformance` row once enough measured recommendations exist (default 30).
-- **5c (open)**: outcome-weighted retraining with rollback safety, and renaming "recommendation strength" to "confidence" in the UI once a fitted curve exists and its error is acceptable.
+- **5c (done 2026-12-23)**: outcome-weighted retraining. A recommended game the user then played (within 7 days) or finished (within 30 days) becomes a positive training example even while its total playtime is short (`services/outcome_tracking.positive_outcome_game_ids`, used in `retrain_models`). Misses are never turned into negatives. Rollback safety is the existing eval gate: a candidate model that does not beat the previous accepted one is not saved and the previous model stays on disk (`RankerEvalRun`).
+- **5d (open)**: rename "recommendation strength" to "confidence" in the UI. Waits until a calibration fit exists with enough real outcomes and an acceptable calibration error; until then the label stays uncalibrated.
 
 **Goal**: Add outcome tracking, calibrate strength scores against real outcomes, implement continuous retraining.
 
@@ -243,7 +244,9 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 
 ### Phase 6 — Model Upgrade Evaluation (If Needed)
 
-**Status**: `not started`, and conditional on Phase 5's metrics (no `xgboost_ranker.py`; checked 2026-12-23)
+**Status**: `in-progress` (2026-12-23) — comparison harness built; not yet run on real data.
+- Built: `recommender/ranker_comparison.py` compares the logistic baseline with scikit-learn's histogram gradient boosting (already a dependency, so no XGBoost added) on a seeded holdout, applying the spec's rule: consider an upgrade only if baseline nDCG@10 < 0.60, recommend it only if the candidate improves nDCG@10 by more than 5%.
+- Open: running it on a real account's training examples (needs the labeling in `retrain_models` pulled into a reusable function), and a decision on XGBoost or LightFM only if the harness shows a gap the built-in boosting cannot close.
 
 **Goal**: Evaluate XGBoost or LightFM upgrade if logistic baseline underperforms on offline metrics.
 
@@ -380,3 +383,5 @@ This does not weaken `recommender-engine-enhancements.md`'s "no silent long wait
 | 2026-12-16 | Phase 1 revised (evolving): onboarding questionnaire paginated (≤2 questions per page, long multiple-choice lists alone) after a design review found the single-step modal overflowed the viewport. No API, schema or payload change. | Claude |
 | 2026-12-23 | Phase 5a shipped: outcome tracking (played within 7 days, finished within 30 days) with a daily measurement task and stats endpoints. Header and open question on "finished" updated. | Claude |
 | 2026-12-23 | Phase 5b shipped: strength saved at delivery, calibration curve and error stored in `model_performance`, calibrate endpoint. Retraining and UI rename split out as 5c. | Claude |
+| 2026-12-23 | Phase 5c shipped: outcome-weighted retraining (positive signal only; existing eval gate is the rollback safety). UI rename split out as 5d, waiting on real calibration data. | Claude |
+| 2026-12-23 | Phase 6 harness added: offline logistic vs boosted-tree comparison with the spec's gate and 5% rule, using scikit-learn (no new dependency). Not yet run on real data. | Claude |

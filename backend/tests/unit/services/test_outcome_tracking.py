@@ -112,3 +112,20 @@ def test_stats_report_rates_over_decided_rows_only(db: Session):
     assert round(stats["played_7d_rate"], 2) == 0.67
     assert stats["finished_30d_decided"] == 0
     assert stats["finished_30d_rate"] is None
+
+
+def test_positive_outcome_game_ids_only_returns_games_that_were_played_or_finished(db: Session):
+    from models import RecommendationOutcome
+
+    user = make_user(db)
+    expected = set()
+    for i, (played, finished) in enumerate([(True, None), (None, True), (False, False), (None, None)]):
+        game = make_game(db, steam_appid=500 + i, name=f"P{i}")
+        delivered = make_recommendation_delivered(db, user, game)
+        db.add(RecommendationOutcome(delivered_id=delivered.id, user_id=user.id, game_id=game.id,
+                                     played_within_7d=played, finished_within_30d=finished))
+        if played or finished:
+            expected.add(game.id)
+    db.commit()
+
+    assert outcome_tracking.positive_outcome_game_ids(db, user.id) == expected
