@@ -2,6 +2,8 @@
 # Tests for scripts/next-game with fake docker and sleep on PATH, so no
 # Docker daemon is needed and nothing waits for real.
 
+bats_require_minimum_version 1.5.0
+
 SCRIPTS="$BATS_TEST_DIRNAME/.."
 
 setup() {
@@ -1003,6 +1005,7 @@ last_env() { tail -n 1 "$NG_TEST_DIR/env-log"; }
 
 @test "lan on rejects anything that is not a plain host name or IPv4 address" {
   local bad
+  # shellcheck disable=SC2016 # the literal text a$(b) is a test input, not an expansion
   for bad in "http://192.168.1.50" "192.168.1.50:3000" "a b" "x;rm" 'a$(b)' "192.168.1.50/" "0.0.0.0" "127.0.0.1" "localhost" "999.1.1.1" "-evil"; do
     run "$SCRIPTS/next-game" lan on "$bad"
     [ "$status" -eq 1 ] || { echo "accepted: $bad"; return 1; }
@@ -1038,8 +1041,8 @@ next_state() { cat "$NG_CONFIG_DIR/lan-host" 2>/dev/null || true; }
 @test "lan on does not start the app when it is stopped" {
   run "$SCRIPTS/next-game" lan on 192.168.1.50
   [ "$status" -eq 0 ]
-  ! grep -q "compose up" "$NG_TEST_CALLS"
   [[ "$output" == *"next time you run: next-game up"* ]]
+  run ! grep -q "compose up" "$NG_TEST_CALLS"
 }
 
 @test "up passes the LAN settings once lan is on" {
@@ -1097,6 +1100,7 @@ next_state() { cat "$NG_CONFIG_DIR/lan-host" 2>/dev/null || true; }
 @test "the compose file publishes every port on loopback unless the LAN switch says otherwise" {
   local compose="$SCRIPTS/../docker-compose.yml" line
   while IFS= read -r line; do
+    # shellcheck disable=SC2016 # matching literal text from the compose file
     case "$line" in
       *'"127.0.0.1:'*) ;;
       *'"${NG_FRONTEND_BIND:-127.0.0.1}:3000:3000"'*) ;;
@@ -1172,7 +1176,7 @@ APP_ONLY="backend celery celery-sync celery-beat"
   printf 'postgres\nfrontend\nbackend\nollama\n' > "$NG_TEST_DIR/running"
   "$SCRIPTS/next-game" ai off
   "$SCRIPTS/next-game" ai on
-  ! grep -E "(^| )(down|rm|-v|--volumes)( |$)|volume rm|dropdb" "$NG_TEST_CALLS"
+  run ! grep -E "(^| )(down|rm|-v|--volumes)( |$)|volume rm|dropdb" "$NG_TEST_CALLS"
 }
 
 @test "up leaves Ollama out while AI is off" {
@@ -1245,6 +1249,7 @@ APP_ONLY="backend celery celery-sync celery-beat"
 }
 
 @test "the compose file passes the AI setting to the backend and celery, on by default" {
+  # shellcheck disable=SC2016 # matching literal text from the compose file
   grep -q 'AI_ENABLED: ${NG_AI_ENABLED:-true}' "$SCRIPTS/../docker-compose.yml"
 }
 
@@ -1395,7 +1400,7 @@ K2="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="
   run "$SCRIPTS/next-game" key show
   [ "$status" -eq 1 ]
   [[ "$output" != *"$K1"* ]]
-  ! grep -qF "$K1" "$NG_TTY"
+  run ! grep -qF "$K1" "$NG_TTY"
 }
 
 @test "key show is refused when there is no terminal" {
@@ -1413,8 +1418,8 @@ K2="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="
   [ -f "$(KEY_FILE).saved" ]
   [ "$(stat -c %a "$(KEY_FILE).saved")" = 600 ]
   [[ "$(cat "$(KEY_FILE).saved")" == "$(fingerprint_of "$K1")"* ]]
-  ! grep -qF "$K1" "$(KEY_FILE).saved"
   [[ "$output" != *"$K1"* ]]
+  run ! grep -qF "$K1" "$(KEY_FILE).saved"
 }
 
 @test "key saved changes nothing on a wrong answer or without a terminal" {
@@ -1448,7 +1453,7 @@ K2="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="
   [ "$status" -eq 1 ]
   [[ "$output" == *"marked as saved"* && "$output" == *"key show --force"* ]]
   [[ "$output" != *"$K1"* ]]
-  ! grep -qF "$K1" "$NG_TTY"
+  run ! grep -qF "$K1" "$NG_TTY"
 }
 
 @test "key show --force prints a saved key again, after its own confirmation" {
@@ -1458,7 +1463,7 @@ K2="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="
   answer nope
   run "$SCRIPTS/next-game" key show --force
   [ "$status" -eq 1 ]
-  ! grep -qF "$K1" "$NG_TTY"
+  run ! grep -qF "$K1" "$NG_TTY"
   answer show
   run "$SCRIPTS/next-game" key show --force
   [ "$status" -eq 0 ]
@@ -1524,7 +1529,7 @@ K2="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="
   run "$SCRIPTS/next-game" key show
   [ "$status" -eq 1 ]
   [[ "$output" == *"chmod 600"* && "$output" != *"$K1"* ]]
-  ! grep -qF "$K1" "$NG_TTY"
+  run ! grep -qF "$K1" "$NG_TTY"
 }
 
 @test "key status warns about loose permissions and shows the saved state, never a key" {
