@@ -1418,8 +1418,8 @@ K2="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="
   [ -f "$(KEY_FILE).saved" ]
   [ "$(stat -c %a "$(KEY_FILE).saved")" = 600 ]
   [[ "$(cat "$(KEY_FILE).saved")" == "$(fingerprint_of "$K1")"* ]]
-  run ! grep -qF "$K1" "$(KEY_FILE).saved"
   [[ "$output" != *"$K1"* ]]
+  run ! grep -qF "$K1" "$(KEY_FILE).saved"
 }
 
 @test "key saved changes nothing on a wrong answer or without a terminal" {
