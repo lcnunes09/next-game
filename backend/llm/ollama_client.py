@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Optional, TYPE_CHECKING
 from config import get_settings
+from llm.chat_guard import LEAK_REPLY, leaks_instructions
 
 if TYPE_CHECKING:  # services imports llm, never the reverse at runtime
     from services.chat_grounding import GroundingContext
@@ -1320,8 +1321,6 @@ class ChatModelError(RuntimeError):
 
 #: Shown instead of an empty model reply. A normal turn, so storing it in the
 #: thread and sending it back as history is harmless.
-from llm.chat_guard import LEAK_REPLY, leaks_instructions  # noqa: E402
-
 CHAT_EMPTY_REPLY_MESSAGE = "I didn't get an answer from the assistant that time. Please try asking again."
 
 
