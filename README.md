@@ -166,6 +166,7 @@ computes. It is on by default, and old entries are removed after 12 months
 deletes its entries.
 
 - `next-game chat-data status` shows whether it is on and how many entries exist.
+- `next-game chat-data report` shows how the chat is doing as figures only: answers by kind, how many had a sentence removed or fell back to plain facts, thumbs, and the slowest answers. It shows no question or answer text.
 - `next-game chat-data off` stops keeping new ones; `on` resumes it.
 - `next-game chat-data delete` removes everything after you type `delete`, including the exported files in the default folder (exports you saved in another folder are yours to remove). Backups made earlier keep their own copy.
 - `next-game chat-data export` saves the entries to a file in a folder outside

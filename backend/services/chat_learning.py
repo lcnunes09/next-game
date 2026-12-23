@@ -11,6 +11,7 @@ fact the app computed.
 from __future__ import annotations
 
 import os
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -146,3 +147,34 @@ def export_rows(db: Session, user: User) -> list[dict]:
             "month": turn.created_at.strftime("%Y-%m") if turn.created_at else None,
         })
     return out
+
+
+def quality_report(db: Session, user: User) -> dict:
+    """How the chat has been doing, as figures only: no question, answer or
+    note text. The rates are over answers the model wrote (not direct answers
+    or notices), because those are the ones that can need correcting.
+
+    corrected_rate: share of model answers with a sentence removed by the
+    checks. facts_only_rate: share that fell back to plain fact lines or "I
+    couldn't answer that reliably"."""
+    prune(db, RETENTION_MONTHS)
+    turns = db.query(ChatTurn).filter(ChatTurn.user_id == user.id).all()
+    by_source = dict(sorted(Counter(t.source for t in turns).items()))
+    modelled = sum(by_source.get(k, 0) for k in ("model", "model_checked", "facts_only", "unreliable"))
+
+    def rate(count: int) -> float:
+        return round(count / modelled, 3) if modelled else 0.0
+
+    feedback = db.query(ChatFeedback).filter(ChatFeedback.user_id == user.id).all()
+    selectors = Counter(name for t in turns for name in t.selectors.split(",") if name)
+    return {
+        "turns": len(turns),
+        "by_source": by_source,
+        "corrected_rate": rate(by_source.get("model_checked", 0)),
+        "facts_only_rate": rate(by_source.get("facts_only", 0) + by_source.get("unreliable", 0)),
+        "thumbs_up": sum(1 for f in feedback if f.rating == 1),
+        "thumbs_down": sum(1 for f in feedback if f.rating == -1),
+        "notes": sum(1 for f in feedback if f.correction),
+        "slowest_ms": sorted((t.model_ms for t in turns), reverse=True)[:5],
+        "selectors": dict(sorted(selectors.items())),
+    }

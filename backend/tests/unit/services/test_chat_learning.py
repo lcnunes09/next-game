@@ -171,3 +171,67 @@ def test_old_turns_are_also_removed_when_reading_status_or_exporting(db):
     old2.created_at = datetime.now(timezone.utc) - timedelta(days=31 * 13)
     db.commit()
     assert chat_learning.export_rows(db, user) == []
+
+
+class TestQualityReport:
+    def _add(self, db, user, source, ms=100, rating=None, question="q"):
+        turn = _turn(db, user, source=source, model_ms=ms, question=question)
+        if rating is not None:
+            chat_learning.record_feedback(db, user, turn.id, rating=rating)
+        return turn
+
+    def test_an_empty_store_reports_zeros_not_errors(self, db):
+        report = chat_learning.quality_report(db, make_user(db))
+        assert report["turns"] == 0
+        assert report["corrected_rate"] == report["facts_only_rate"] == 0.0
+        assert report["slowest_ms"] == []
+
+    def test_it_counts_sources_and_rates(self, db):
+        user = make_user(db)
+        for source in ["model", "model", "model_checked", "facts_only", "direct", "direct", "unreliable", "notice"]:
+            self._add(db, user, source)
+        report = chat_learning.quality_report(db, user)
+        assert report["turns"] == 8
+        assert report["by_source"] == {"direct": 2, "facts_only": 1, "model": 2, "model_checked": 1, "notice": 1, "unreliable": 1}
+        # rates are over the answers the model wrote or that were checked, not direct ones
+        assert report["corrected_rate"] == round(1 / 5, 3)
+        assert report["facts_only_rate"] == round(2 / 5, 3)
+
+    def test_it_counts_thumbs_and_notes(self, db):
+        user = make_user(db)
+        self._add(db, user, "model", rating=1)
+        self._add(db, user, "model", rating=-1)
+        turn = self._add(db, user, "model")
+        chat_learning.record_feedback(db, user, turn.id, rating=-1, correction="wrong")
+        report = chat_learning.quality_report(db, user)
+        assert (report["thumbs_up"], report["thumbs_down"], report["notes"]) == (1, 2, 1)
+
+    def test_slowest_turns_are_figures_only(self, db):
+        user = make_user(db)
+        for ms in (50, 9000, 300, 70, 4000, 10, 20):
+            self._add(db, user, "model", ms=ms, question="a private question")
+        report = chat_learning.quality_report(db, user)
+        assert report["slowest_ms"] == [9000, 4000, 300, 70, 50]
+        assert "private" not in str(report)
+
+    def test_selector_usage_lists_names_only(self, db):
+        user = make_user(db)
+        _turn(db, user, selectors="fact_sheet,top_played")
+        _turn(db, user, selectors="fact_sheet")
+        report = chat_learning.quality_report(db, user)
+        assert report["selectors"] == {"fact_sheet": 2, "top_played": 1}
+
+    def test_it_is_scoped_to_the_user(self, db):
+        user, other = make_user(db), make_user(db, steam_id="76561198000000003", name="Other")
+        self._add(db, other, "model")
+        assert chat_learning.quality_report(db, user)["turns"] == 0
+
+
+class TestReportCli:
+    def test_report_prints_plain_lines_without_text(self, db):
+        user = make_user(db)
+        _turn(db, user, question="my secret question")
+        code, lines = run_cli(["report"], db)
+        assert code == 0
+        text = "\n".join(lines)
+        assert "turns: 1" in text and "secret" not in text
