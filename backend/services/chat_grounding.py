@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from typing import Optional
 
@@ -763,11 +763,22 @@ def _without_titles(message: str, resolved: list) -> str:
 
 _WINDOW_RES: tuple[tuple[str, re.Pattern], ...] = (
     ("2weeks", re.compile(r"\b(?:last|past|previous) (?:two|2) weeks\b|\bfortnight\b")),
-    ("week", re.compile(r"\b(?:last|past|this) week\b|\blast 7 days\b|\bpast seven days\b")),
-    ("month", re.compile(r"\b(?:last|past|this) month\b|\blast 30 days\b")),
+    ("week", re.compile(r"\b(?:last|past) week\b|\blast 7 days\b|\bpast seven days\b")),
+    ("month", re.compile(r"\b(?:last|past) month\b|\blast 30 days\b")),
 )
 _WINDOW_DAYS = {"week": 7, "month": 30}
 _WINDOW_LABEL = {"2weeks": "the last two weeks", "week": "the last 7 days", "month": "the last 30 days"}
+
+
+def _utcnow() -> datetime:
+    """Now as a naive UTC time, the way last_played is stored."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _has_extra_request(message: str) -> bool:
+    """True when the question carries a second request, a comparison or a
+    reason ("and", "why", "should"...), which only a model can answer."""
+    return bool(_NOT_PLAIN_AGGREGATE & set(_norm_term(message).split()) - {"it", "that", "this"})
 
 
 def detect_time_window(message: str) -> Optional[str]:
@@ -787,7 +798,11 @@ def direct_time_window_answer(window: str, rows: list[UserGame], now: datetime) 
     rows = [ug for ug in rows if ug.game is not None]
     label = _WINDOW_LABEL[window]
     if window == "2weeks":
-        recent = sorted((ug for ug in rows if (ug.playtime_2weeks or 0) > 0),
+        # Steam's two-week figure refreshes only when the library syncs, so a
+        # game is listed only when its own last-played date agrees.
+        cutoff = now - timedelta(days=14)
+        recent = sorted((ug for ug in rows if (ug.playtime_2weeks or 0) > 0
+                         and ug.last_played is not None and ug.last_played >= cutoff),
                         key=lambda ug: ug.playtime_2weeks, reverse=True)
         if not recent:
             return f"You have no games with playtime recorded in {label}."
@@ -1325,8 +1340,8 @@ def build_grounding(
 
     aggregate_answer = None
     window = detect_time_window(message)
-    if window is not None and not resolved and genre is None and platform is None and not (_NOT_PLAIN_AGGREGATE & set(_norm_term(message).split()) - {"it", "that", "this"}):
-        aggregate_answer = direct_time_window_answer(window, rows, now or datetime.now())
+    if window is not None and not resolved and genre is None and platform is None and not _has_extra_request(message):
+        aggregate_answer = direct_time_window_answer(window, rows, now or _utcnow())
         fired.append("direct_time_window")
     if aggregate_answer is None and resolved and genre is None and platform is None:
         aggregate_answer = direct_title_answer(message, resolved, from_history="history_referent" in fired)

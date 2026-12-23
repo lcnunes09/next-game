@@ -1244,7 +1244,6 @@ class TestTimeWindows:
         ("How many hours did I play in the last two weeks?", "2weeks"),
         ("Which games did I play in the past 2 weeks?", "2weeks"),
         ("What did I play last week?", "week"),
-        ("Which games did I play this week?", "week"),
         ("What did I play last month?", "month"),
     ])
     def test_windows_are_recognised(self, message, window):
@@ -1265,7 +1264,7 @@ class TestTimeWindows:
         answer = build_grounding(user, db, "What did I play last week?", now=self.NOW).aggregate_answer
         assert "Fresh One" in answer and "Fresh Two" in answer
         assert "Ten Days Ago" not in answer and "Long Ago" not in answer
-        assert "hours" not in answer.split("per week")[0] or "only" in answer  # no invented weekly hours
+        assert answer.endswith("I only have the date each game was last played, not hours per week.")
 
     def test_last_month_lists_games_within_thirty_days(self, db):
         user = self._library(db)
@@ -1364,3 +1363,43 @@ class TestSingularAndPluralTags:
     def test_a_short_or_digit_word_is_reported_not_silently_ignored(self, db, message, word):
         vocab = self._vocab(db, "Zombies")
         assert detect_unrecognised_filter(message, vocab) == word
+
+
+class TestTimeWindowEdges:
+    NOW = datetime(2026, 12, 23, 12, 0)
+
+    def _one(self, db, last_played, *, minutes_2w=60, hidden=False, name="Edge"):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1500, name=name)
+        ug = make_user_game(db, user, game, status="playing", playtime_minutes=600, last_played=last_played)
+        ug.playtime_2weeks = minutes_2w
+        ug.hidden = hidden
+        db.commit()
+        return user
+
+    def test_a_game_exactly_at_the_cutoff_is_included(self, db):
+        user = self._one(db, datetime(2026, 12, 16, 12, 0))
+        assert "Edge" in build_grounding(user, db, "What did I play last week?", now=self.NOW).aggregate_answer
+
+    def test_a_game_a_minute_before_the_cutoff_is_not(self, db):
+        user = self._one(db, datetime(2026, 12, 16, 11, 59))
+        assert "Edge" not in build_grounding(user, db, "What did I play last week?", now=self.NOW).aggregate_answer
+
+    def test_a_hidden_game_is_left_out(self, db):
+        user = self._one(db, datetime(2026, 12, 22), hidden=True)
+        assert "Edge" not in build_grounding(user, db, "What did I play last week?", now=self.NOW).aggregate_answer
+
+    def test_stale_two_week_minutes_are_not_listed(self, db):
+        user = self._one(db, datetime(2026, 10, 1), minutes_2w=300)
+        answer = build_grounding(user, db, "How many hours did I play in the last two weeks?", now=self.NOW).aggregate_answer
+        assert "Edge" not in answer and "no games" in answer.lower()
+
+    def test_this_week_is_left_to_the_model(self, db):
+        user = self._one(db, datetime(2026, 12, 22))
+        assert build_grounding(user, db, "What did I play this week?", now=self.NOW).aggregate_answer is None
+
+    def test_the_default_clock_is_utc(self, db, monkeypatch):
+        import services.chat_grounding as cg
+        user = self._one(db, datetime(2026, 12, 22, 23, 0))
+        monkeypatch.setattr(cg, "_utcnow", lambda: datetime(2026, 12, 23, 1, 0))
+        assert "Edge" in build_grounding(user, db, "What did I play last week?").aggregate_answer
