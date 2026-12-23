@@ -233,7 +233,7 @@ class TestGroundedChatRegression:
         with patch("llm.ollama_client._get_client", return_value=ollama), \
              patch("llm.ollama_client._resolve_model", return_value="m"):
             response = await client.post(
-                "/api/llm/chat", json={"message": "Have I finished it?", "history": history},
+                "/api/llm/chat", json={"message": "Have I finished it, and is it good?", "history": history},
             )
         assert response.status_code == 200
         sent = ollama.chat.call_args.kwargs["messages"][-1]["content"]

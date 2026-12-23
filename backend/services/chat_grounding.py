@@ -646,6 +646,59 @@ def direct_aggregate_answer(intent: str, rows: list[UserGame], wishlist: dict[in
     }.get(status, f"{n} games have the status {status}.")
 
 
+# ── Direct answers about one named game ─────────────────────────────────────
+
+_FINISHED_Q = re.compile(r"\b(?:have|did) i (?:finished|completed|beaten|beat|finish|complete)\b")
+_HOURS_Q = re.compile(
+    r"\bhow long (?:have|did) i (?:played|spent|put)\b|\bhow many hours (?:have|did) i (?:played|spent|put in)\b"
+    r"|\bmy (?:playtime|hours)\b")
+_TITLE_FILLER = frozenset("""
+    hi hey please quick one just tell me my the a an in on of for to it that this game is are i have did do
+    ive thanks thank finished completed finish complete beaten beat how long many hours hour played spent put
+    playtime total overall so far already yet ever
+""".split())
+
+
+def direct_title_answer(message: str, resolved: list, *, from_history: bool) -> Optional[str]:
+    """The answer to "have I finished X?" or "how long have I played X?" when
+    exactly one owned game is meant, built from its own row. A status is a
+    fact about the row, so a model is never asked to restate it. Anything
+    else in the question (a second request, a comparison, a reason) returns
+    None and goes to the model."""
+    if len(resolved) != 1 or resolved[0].user_game is None:
+        return None
+    ug = resolved[0].user_game
+    text = " ".join(re.sub(r"[^a-z0-9 ]", " ", (message or "").lower().replace("'", "")).split())
+    if not text or set(text.split()) & _NOT_PLAIN_AGGREGATE - {"it", "that", "this"}:
+        return None
+    if not from_history:
+        title = normalise(resolved[0].name)
+        if title not in normalise(message):
+            return None  # fuzzy match only: leave it to the model
+        text = text.replace(title, " ")
+    leftover = set(text.split()) - _TITLE_FILLER
+    if leftover:
+        return None
+    name = _safe(ug.game.name)
+    played = _fmt_hours(ug.playtime_minutes)
+    if _FINISHED_Q.search(message.lower().replace("\u2019", "'")):
+        if ug.status == "played":
+            return f"Yes. {name} is marked as played in your library ({played})."
+        return f"Not yet. {name} is marked as {ug.status} in your library ({played})."
+    if _HOURS_Q.search(text):
+        return f"You have played {name} for {played}."
+    return None
+
+
+def _without_titles(message: str, resolved: list) -> str:
+    """The question with every exactly-named game title taken out."""
+    out = message or ""
+    for r in resolved:
+        if r.score == 1.0:
+            out = re.sub(rf"(?<![A-Za-z0-9]){re.escape(r.name)}(?![A-Za-z0-9])", " ", out, flags=re.IGNORECASE)
+    return out
+
+
 def requests_recency(message: str) -> bool:
     return bool(_RECENCY_RE.search(message or ""))
 
@@ -695,6 +748,16 @@ def filtered_library(rows: list[UserGame], *, genre: Optional[GenreMatch],
     if sort_by_recency:
         return sorted(out, key=lambda ug: ug.last_played or datetime.min, reverse=True)
     return sorted(out, key=lambda ug: ug.playtime_minutes or 0, reverse=True)
+
+
+#: Ordinary question words. A title that shares only one of these with the
+#: question ("How long have I played it?" and "The Long Dark") is not named by
+#: it; a title written out in full is still found by the exact match.
+_QUESTION_WORDS = frozenset("""
+    long many much play played playing hours hour time times game games most
+    last have been does with what that this which when where finish finished
+    complete completed beat beaten tell about from there their they them
+""".split())
 
 
 def _score_name_against_message(name: str, msg: str, msg_words: list[str], msg_tokens: set[str]) -> Optional[float]:
@@ -751,7 +814,7 @@ def resolve_library_games(message: str, rows: list[UserGame], wishlist: dict[int
     if not msg:
         return []
     msg_words = msg.split()
-    msg_tokens = {w for w in msg_words if len(w) >= 4}
+    msg_tokens = {w for w in msg_words if len(w) >= 4 and w not in _QUESTION_WORDS}
 
     candidates: list[tuple[int, str, Optional[UserGame], bool]] = [
         (ug.game_id, _safe(ug.game.name), ug, ug.game_id in wishlist) for ug in rows if ug.game is not None
@@ -787,7 +850,7 @@ def resolve_catalog_game(message: str, db: Session, *, exclude_ids: frozenset[in
     if not msg:
         return []
     msg_words = msg.split()
-    msg_tokens = {w for w in msg_words if len(w) >= 4}
+    msg_tokens = {w for w in msg_words if len(w) >= 4 and w not in _QUESTION_WORDS}
     if not msg_tokens:
         return []
 
@@ -949,10 +1012,12 @@ def build_grounding(
     direct: list[str] = []
 
     vocabulary = library_vocabulary(rows)
-    genre = detect_genre(message, vocabulary)
-    status = detect_status(message)
-
     resolved = resolve_library_games(message, rows, wishlist)
+    # A word inside a game's own name ("Simulator" in "American Truck
+    # Simulator") is part of the title, not a request to filter by genre.
+    without_titles = _without_titles(message, resolved)
+    genre = detect_genre(without_titles, vocabulary)
+    status = detect_status(message)
     header = "Lookup for games named in the question:"
     if not resolved:
         resolved = resolve_referent(message, history, rows, wishlist)
@@ -1119,8 +1184,12 @@ def build_grounding(
         blocks.append(filtered_block)
 
     aggregate_answer = None
+    if resolved and genre is None and platform is None:
+        aggregate_answer = direct_title_answer(message, resolved, from_history="history_referent" in fired)
+        if aggregate_answer is not None:
+            fired.append("direct_title")
     # One plain aggregate, with no title, filter or earlier turn involved.
-    if genre is None and platform is None and set(fired) <= {"fact_sheet", "filtered_library"}:
+    if aggregate_answer is None and genre is None and platform is None and set(fired) <= {"fact_sheet", "filtered_library"}:
         intent = detect_aggregate_intent(message)
         if intent is not None:
             aggregate_answer = direct_aggregate_answer(intent, rows, wishlist)

@@ -1086,10 +1086,71 @@ class TestDirectAggregateAnswer:
         history = [{"role": "user", "content": "Tell me about Windbound"}, {"role": "assistant", "content": "ok"}]
         user = self._library(db)
         assert build_grounding(user, db, "How many games do I own?", history=history).aggregate_answer is not None
-        assert build_grounding(user, db, "Have I finished it?", history=history).aggregate_answer is None
+        # "it" is the game from the thread, so the answer is that game's own
+        # row, never a library total.
+        answer = build_grounding(user, db, "Have I finished it?", history=history).aggregate_answer
+        assert answer is not None and "Windbound" in answer and "games" not in answer
 
     def test_hours_and_counts_match_the_stats_arithmetic(self, db):
         user = self._library(db)
         sheet = build_grounding(user, db, "What should I play?").facts_text
         answer = build_grounding(user, db, "How many hours have I played in total?").aggregate_answer
         assert "Total hours played: 102.0h" in sheet and "102.0" in answer
+
+
+class TestOneGameQuestions:
+    """QA findings: a status or an hours figure for one named game comes from
+    its own row, and a title is not matched by an ordinary question word."""
+
+    def _truck_library(self, db):
+        user = make_user(db)
+        for i, (name, minutes, status) in enumerate([
+            ("American Truck Simulator", 15828, "playing"),
+            ("Vampire Survivors", 6210, "played"),
+            ("The Long Dark", 0, "backlog"),
+        ]):
+            game = make_game(db, steam_appid=50 + i, name=name)
+            make_user_game(db, user, game, status=status, playtime_minutes=minutes, last_played=datetime(2026, 12, 23))
+        return user
+
+    def test_finished_uses_the_real_status(self, db):
+        user = self._truck_library(db)
+        answer = build_grounding(user, db, "Have I finished American Truck Simulator?").aggregate_answer
+        assert answer.startswith("Not yet.") and "playing" in answer and "263.8h" in answer
+
+    def test_finished_is_yes_only_for_played(self, db):
+        user = self._truck_library(db)
+        answer = build_grounding(user, db, "Have I finished Vampire Survivors?").aggregate_answer
+        assert answer.startswith("Yes.")
+
+    def test_a_pronoun_keeps_the_game_from_the_thread(self, db):
+        user = self._truck_library(db)
+        history = [
+            {"role": "user", "content": "Tell me about American Truck Simulator"},
+            {"role": "assistant", "content": "American Truck Simulator is a game you are playing."},
+        ]
+        ctx = build_grounding(user, db, "How long have I played it?", history=history)
+        assert "263.8h" in ctx.aggregate_answer
+        assert "The Long Dark — owned" not in ctx.facts_text
+
+    def test_how_long_does_not_find_the_long_dark(self, db):
+        user = self._truck_library(db)
+        ctx = build_grounding(user, db, "How long have I played it?")
+        assert "The Long Dark — owned" not in ctx.facts_text
+        assert "title_lookup" not in ctx.selectors_fired
+
+    def test_a_title_can_still_be_asked_for_by_its_full_name(self, db):
+        user = self._truck_library(db)
+        ctx = build_grounding(user, db, "Tell me about The Long Dark")
+        assert "The Long Dark — owned: yes" in ctx.facts_text
+
+    def test_a_word_in_the_title_is_not_a_genre_filter(self, db):
+        user = self._truck_library(db)
+        ctx = build_grounding(user, db, "Have I finished American Truck Simulator, and is it good?")
+        assert "filtered_library" not in ctx.selectors_fired
+        assert "American Truck Simulator — owned: yes; status: playing" in ctx.facts_text
+
+    def test_extra_requests_go_to_the_model(self, db):
+        user = self._truck_library(db)
+        ctx = build_grounding(user, db, "Have I finished American Truck Simulator and what should I play next?")
+        assert ctx.aggregate_answer is None

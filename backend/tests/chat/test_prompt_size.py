@@ -73,6 +73,6 @@ async def test_a_pronoun_resolves_to_a_game_named_eight_turns_earlier(client, db
     ]
     fake = FakeOllama("ok")
 
-    await ask(client, "Have I finished it?", fake, history=history)
+    await ask(client, "Have I finished it, and is it good?", fake, history=history)
 
     assert f"{named} — owned: yes" in fake.last_user_content
