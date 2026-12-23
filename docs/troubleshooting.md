@@ -6,11 +6,31 @@ was built from. Logs: `next-game logs [service]`, or `docker compose logs backen
 
 ## The app is slow to start
 
-The backend can take about two minutes to become healthy after `next-game up`,
-because it loads the embedding model first. `next-game up` waits for it and, if the
+The backend can take a while to become healthy after `next-game up` (it runs
+database migrations first, and a slow disk or a busy computer adds to that).
+`next-game up` waits for it and, if the
 backend is still unhealthy after 3 minutes, restarts it (at most twice) before
 pointing you to the logs. The limits are `NG_HEALTH_TIMEOUT` and `NG_MAX_RESTARTS`
 ([commands.md](commands.md)).
+
+## The first search after a break is slow, or search says embeddings are unavailable
+
+The embedding model (used by Discover, Mood Search and recommendations) runs in
+its own `embedder` service and is released after 10 minutes without use. The next
+search starts it again, which takes a few seconds once. To keep it loaded longer
+(or free the memory sooner), set `NG_EMBEDDER_IDLE_SECONDS` in `.env`.
+
+If searches report that embeddings are unavailable, check the service:
+
+```bash
+docker compose ps embedder
+docker compose logs embedder
+```
+
+A message that the model files are missing means the image needs a rebuild:
+`next-game rebuild`. A message that the shared key was rejected means
+`API_SECRET_KEY` differs between services; after editing `.env`, run
+`docker compose up -d --force-recreate`.
 
 ## Can't sign in with Steam
 

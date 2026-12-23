@@ -25,3 +25,17 @@ class TestLifespan:
         with patch("services.embeddings.get_embedder", side_effect=Exception("model load failed")):
             async with lifespan(app):
                 pass  # must not raise
+
+    @pytest.mark.asyncio
+    async def test_startup_never_wakes_the_embedder_service(self, monkeypatch):
+        """With an embedder service configured, no process holds the model, so
+        startup neither loads it nor calls the service: /health must not
+        depend on it, and an idle model must stay unloaded."""
+        monkeypatch.setenv("EMBEDDER_URL", "http://embedder:8100")
+        with patch("services.embeddings.get_embedder") as mock_get_embedder, patch(
+            "services.embeddings.embed_batch"
+        ) as mock_embed_batch:
+            async with lifespan(app):
+                pass
+        mock_get_embedder.assert_not_called()
+        mock_embed_batch.assert_not_called()

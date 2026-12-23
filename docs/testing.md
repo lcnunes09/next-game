@@ -272,6 +272,21 @@ python -m pytest tests/ -x
 python -m pytest tests/ -v
 ```
 
+### Embedder memory
+
+The embedder service tests (`tests/unit/services/test_embedder_service.py`,
+`test_embeddings_remote.py`) start a real child process that runs the real
+worker loop around a small stand-in model, so they need no PyTorch and no model
+files. To measure the actual memory saving, run this where the model is
+installed (Linux only; it prints a table and exits non-zero if the service does
+not save memory):
+
+```bash
+docker compose exec backend python tools/measure_embedder_memory.py
+# or, from a checkout with the model cached locally:
+cd backend && python tools/measure_embedder_memory.py
+```
+
 ### E2E
 
 ```bash

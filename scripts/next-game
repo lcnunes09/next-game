@@ -10,7 +10,7 @@ REPO="${NG_REPO:-$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)}"
 APP_SERVICES=(frontend backend celery celery-sync celery-beat)
 # Every service in docker-compose.yml, for the help screen; a test keeps the
 # two lists the same.
-ALL_SERVICES=(postgres redis ollama "${APP_SERVICES[@]}")
+ALL_SERVICES=(postgres redis ollama embedder "${APP_SERVICES[@]}")
 HEALTH_TIMEOUT="${NG_HEALTH_TIMEOUT:-180}"
 POLL_SECONDS="${NG_POLL_SECONDS:-5}"
 MAX_RESTARTS="${NG_MAX_RESTARTS:-2}"
@@ -428,8 +428,8 @@ wait_healthy() {
   [[ "$(backend_health)" == "healthy" ]]
 }
 
-# /health means the API accepts requests and the embedding model has loaded.
-# It never depends on Ollama, so a stopped LLM does not trigger a restart.
+# /health means the API accepts requests. It never depends on Ollama or on the
+# embedding model, so a stopped LLM or an unloaded model does not trigger a restart.
 wait_backend() {
   say "Waiting for the backend to be healthy (usually about 2 minutes)"
   local restarts=0
