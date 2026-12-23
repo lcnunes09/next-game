@@ -23,6 +23,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from typing import Optional
 
 from sqlalchemy import or_
@@ -455,12 +456,46 @@ def _norm_term(text: str) -> str:
     return " ".join(text.split())
 
 
-#: Shortest library term allowed as a filter word ("vr", "2d" are too easy to
-#: hit by accident).
+#: Shortest and longest library term allowed as a filter word ("vr", "2d" are
+#: too easy to hit by accident; a long tag is a sentence, not a word).
 VOCABULARY_MIN_CHARS = 3
+VOCABULARY_MAX_CHARS = 30
+
+#: A needle that starts with this matches only as a whole word in a game's own
+#: genres, themes and tags ("war" is not "Star Wars"). Hand-written needles are
+#: word-start stems ("platform" finds "platformer").
+EXACT = "="
+
+#: Everyday words that are also tags in some libraries. They only ever filter
+#: when a hand-written synonym says so, never because a tag has that spelling.
+_EVERYDAY_WORDS = frozenset("classic dark relaxing casual cute".split())
 
 
-def library_vocabulary(rows: list[UserGame]) -> dict[str, tuple[str, ...]]:
+class Vocabulary(dict):
+    """The filter words of one library: phrase -> needles. Library-derived
+    phrases (not in the hand-written list) are kept apart because they count
+    only right before "game(s)" or after "tagged"/"genre"; one compiled
+    pattern per kind serves every question."""
+
+    def __init__(self, entries: dict, library_only: frozenset[str]):
+        super().__init__(entries)
+        plain = sorted((k for k in entries if k not in library_only), key=len, reverse=True)
+        contextual = sorted(library_only, key=len, reverse=True)
+        self.plain = re.compile(r"\b(" + "|".join(map(re.escape, plain)) + r")\b") if plain else None
+        alt = "|".join(map(re.escape, contextual))
+        self.contextual = re.compile(
+            r"(?:\b(?:tagged|tag|genre|theme)\s+(?:as\s+)?(" + alt + r")\b)"
+            r"|(?:\b(" + alt + r")\s+(?:games?|titles?)\b)"
+        ) if contextual else None
+
+
+def _plurals(term: str) -> list[str]:
+    if re.search(r"[^aeiou]y$", term):
+        return [term[:-1] + "ies"]
+    return [term + "s"]
+
+
+def library_vocabulary(rows: list[UserGame]) -> Vocabulary:
     """Filter words for this player: every genre, theme and tag in their own
     library (and its plural), then the hand-written synonyms on top, which win
     where the two disagree ("rpg" means "role playing"). Built from rows
@@ -472,21 +507,29 @@ def library_vocabulary(rows: list[UserGame]) -> dict[str, tuple[str, ...]]:
             continue
         for raw in (game.genres or []) + (game.themes or []) + (game.steam_tags or []):
             term = _norm_term(raw)
-            if len(term) < VOCABULARY_MIN_CHARS:
+            if not (VOCABULARY_MIN_CHARS <= len(term) <= VOCABULARY_MAX_CHARS):
                 continue
-            vocab.setdefault(term, (term,))
-            vocab.setdefault(term + "s", (term,))
+            if term in _NOT_A_FILTER_WORDS or term in _EVERYDAY_WORDS:
+                continue
+            for phrase in [term, *_plurals(term)]:
+                vocab.setdefault(phrase, (EXACT + term,))
+    library_only = frozenset(k for k in vocab if k not in _GENRE_TERMS)
     vocab.update(_GENRE_TERMS)
-    return vocab
+    return Vocabulary(vocab, library_only)
 
 
 def detect_genre(message: str, vocabulary: Optional[dict[str, tuple[str, ...]]] = None) -> Optional[GenreMatch]:
     text = _norm_term(message)
-    terms = vocabulary if vocabulary is not None else _GENRE_TERMS
-    phrases = sorted(terms, key=len, reverse=True) if vocabulary is not None else _GENRE_PHRASES_LONGEST_FIRST
-    for phrase in phrases:
-        if re.search(rf"\b{re.escape(phrase)}\b", text):
-            return GenreMatch(label=phrase, needles=terms[phrase])
+    if not isinstance(vocabulary, Vocabulary):
+        for phrase in _GENRE_PHRASES_LONGEST_FIRST:
+            if re.search(rf"\b{re.escape(phrase)}\b", text):
+                return GenreMatch(label=phrase, needles=_GENRE_TERMS[phrase])
+        return None
+    if vocabulary.plain is not None and (m := vocabulary.plain.search(text)):
+        return GenreMatch(label=m.group(1), needles=vocabulary[m.group(1)])
+    if vocabulary.contextual is not None and (m := vocabulary.contextual.search(text)):
+        phrase = m.group(1) or m.group(2)
+        return GenreMatch(label=phrase, needles=vocabulary[phrase])
     return None
 
 
@@ -567,9 +610,16 @@ def detect_ownership_question(message: str) -> Optional[str]:
     return None
 
 
+@lru_cache(maxsize=512)
+def _needle_re(needle: str) -> re.Pattern:
+    if needle.startswith(EXACT):
+        return re.compile(rf"\b{re.escape(needle[len(EXACT):])}\b")
+    return re.compile(rf"\b{re.escape(needle)}")
+
+
 def _game_matches(game, needles: tuple[str, ...]) -> bool:
     haystack = [_norm_term(x) for x in (game.genres or []) + (game.themes or []) + (game.steam_tags or [])]
-    return any(needle in h for needle in needles for h in haystack)
+    return any(_needle_re(n).search(h) for n in needles for h in haystack)
 
 
 def filtered_library(rows: list[UserGame], *, genre: Optional[GenreMatch],
