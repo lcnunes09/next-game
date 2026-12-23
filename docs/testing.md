@@ -60,6 +60,10 @@ npm run test:new MyComponent  # scaffold a failing test file (TDD red phase)
 
 > **Note:** E2E and accessibility tests start their own app on `http://localhost:3100` with throwaway secrets, so no `.env` or running server is needed. Stop a local `npm run dev` first: both use `frontend/.next`. On Linux distributions Playwright does not list yet, install the browser with `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=<nearest supported platform> npx playwright install --with-deps chromium`.
 
+### AI chat
+
+The chat has its own harness (golden questions, error paths, prompt size, a real-model run): see [chat-testing.md](chat-testing.md).
+
 ### Backend
 
 Make sure the virtual environment is active before running tests:
