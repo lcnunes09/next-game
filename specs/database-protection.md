@@ -2,7 +2,7 @@
 
 > **Status**: `done` — hook, backups, restore, wipe, external volume and guarded `down` shipped (#306, #307, #309); pruning (newest 5, changeable with `next-game retention`), daily backup and the off-machine copy shipped
 > **Area**: `tooling` (Claude Code hook, `scripts/next-game`, `docker-compose.yml`)
-> **Last updated**: 2026-12-20
+> **Last updated**: 2026-12-23
 
 ---
 
@@ -23,20 +23,20 @@ The owner wants a blocker so that does not happen.
 ## 2. Requirements
 
 ### Must-have
-- [ ] A Claude Code `PreToolUse` hook refuses Bash commands that would delete
+- [x] A Claude Code `PreToolUse` hook refuses Bash commands that would delete
       or wipe the database, and tells the agent why and what to do instead.
-- [ ] `next-game backup` writes a verified `pg_dump` to a folder outside the
+- [x] `next-game backup` writes a verified `pg_dump` to a folder outside the
       repo.
-- [ ] `next-game restore <file>` and `next-game wipe-db` are the only
+- [x] `next-game restore <file>` and `next-game wipe-db` are the only
       sanctioned destructive paths. Each takes a fresh backup first, and only
       goes on after the owner types the database name at the terminal.
-- [ ] `next-game update` and `next-game rebuild` take a backup before
+- [x] `next-game update` and `next-game rebuild` take a backup before
       rebuilding, because new migrations run when the backend starts.
-- [ ] `next-game down` refuses extra arguments, so `next-game down -v` cannot
+- [x] `next-game down` refuses extra arguments, so `next-game down -v` cannot
       be passed through to Compose.
-- [ ] The Postgres volume is `external` in `docker-compose.yml`, so
+- [x] The Postgres volume is `external` in `docker-compose.yml`, so
       `docker compose down -v` typed in any terminal leaves it alone.
-- [ ] The docs say plainly what each layer covers and what it does not.
+- [x] The docs say plainly what each layer covers and what it does not.
 
 ### Nice-to-have
 - [x] Prune old backups (keep the newest N).
@@ -158,3 +158,4 @@ outside the backup folder and the off-machine copy, and each dump has a
 | 2026-12-20 | Built pruning, hourly-checked daily backup and the Windows-folder copy; tests in `next-game.bats` | Claude |
 | 2026-12-20 | Reorganized `next-game help` into sections with examples, warnings and colors; a test keeps it complete | Claude |
 | 2026-12-20 | Help lists services first and shows home folders as `~`; `status` shows the daily backup schedule | Claude |
+| 2026-12-23 | Must-have boxes ticked after checking main: hook in `.claude/settings.json`, external volume in `docker-compose.yml`, commands and tests in `next-game.bats` | Claude |
