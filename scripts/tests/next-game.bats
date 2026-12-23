@@ -51,11 +51,11 @@ case "$*" in
     [[ -f "$NG_TEST_DIR/token-cli-fails" ]] && { echo "error: boom" >&2; exit 1; }
     cmd="${*: -1}"
     [[ -f "$NG_TEST_DIR/token-cli-$cmd" ]] && cat "$NG_TEST_DIR/token-cli-$cmd" || true ;;
-  # The chat learning data commands; export prints one JSON line.
   # The ranker comparison prints a report; a flag file makes it fail.
   "compose exec -T backend python -m services.recs_compare_cli"*)
     [[ -f "$NG_TEST_DIR/recs-compare-fails" ]] && { echo "error: boom" >&2; exit 1; }
     echo "Recommendation ranker comparison" ;;
+  # The chat learning data commands; export prints one JSON line.
   "compose exec -T backend python -m services.chat_data_cli "*)
     case "${*: -1}" in
       export) echo '{"question":"q"}' ;;

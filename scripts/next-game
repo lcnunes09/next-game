@@ -656,8 +656,12 @@ cmd_recs_compare() {
     "$REPO"/*) die "Pick a folder outside the repository, so a report about your library can never be committed." ;;
   esac
   ensure_backend
-  mkdir -p "$folder" || die "Could not create $(display_path "$folder")"
-  chmod 700 "$folder" 2>/dev/null || true
+  # Only a folder this command creates gets locked down; one the owner passed
+  # in keeps its own permissions.
+  if [[ ! -d "$folder" ]]; then
+    mkdir -p "$folder" || die "Could not create $(display_path "$folder")"
+    chmod 700 "$folder" 2>/dev/null || true
+  fi
   local file
   file="$folder/recs-compare-$(date +%Y%m%d-%H%M%S).txt"
   ( umask 077; run_recs_compare_cli > "$file" ) || { rm -f "$file"; die "The comparison failed; no report was saved. Is the app running? Try: next-game up"; }
