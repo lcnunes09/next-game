@@ -68,12 +68,12 @@ Constraints: the response shape change is additive (`response` stays), the proxy
 
 ## 4. Implementation plan
 
-### Phase 1 — Say how the answer was made
+### Phase 1 — Say how the answer was made (done)
 **Goal**: the player can tell a checked or fact-only answer from a plain one.
 **Changes**: `chat()` returns text plus `source` and `dropped`; `ChatResponse` gains `source` and `dropped_sentences`; the page shows the badge; one structured log line.
-**Test plan**: unit tests for each source; harness cases (fabricated reply gives `model_checked`, all-dropped gives `facts_only`); page test for the badge text.
+**Test plan**: unit tests for each source; harness cases (fabricated reply gives `model_checked`, all-dropped with fact lines gives `facts_only`, all-dropped without them gives `unreliable` and the badge says no answer is shown rather than "plain facts"); page test for the badge text.
 
-### Phase 2 — Genre vocabulary from the library
+### Phase 2 — Genre vocabulary from the library (done)
 **Goal**: any genre, theme or tag in the library filters.
 **Changes**: `detect_genre` takes the vocabulary built from `rows` (normalised, plural-aware) plus the synonym table; the unrecognised-filter note stays for words in no source.
 **Test plan**: a library with a "Deckbuilder" tag answers "my deckbuilder games"; synonyms still work; a word not in the library is still reported.
