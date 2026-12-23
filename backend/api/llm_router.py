@@ -175,7 +175,7 @@ async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends
 def _suggestion(db: Session, user: User, word: Optional[str]) -> Optional[str]:
     """The unrecognised word, when the player may teach it: learning is on and
     it is not already in their glossary."""
-    if not word or not chat_learning.is_on(user) or chat_glossary.is_known_phrase(db, user, word):
+    if not word or not chat_glossary.is_savable(word) or not chat_learning.is_on(user) or chat_glossary.is_known_phrase(db, user, word):
         return None
     return word
 

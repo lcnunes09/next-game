@@ -75,6 +75,12 @@ def _game_titles(rows: list[UserGame]) -> set[str]:
     return {_norm_term(ug.game.name) for ug in rows if ug.game is not None}
 
 
+def is_savable(word: str) -> bool:
+    """Whether `add_entry` would accept this text as a phrase (its shape only)."""
+    text = normalise_phrase(word)
+    return bool(_RAW_PHRASE_RE.fullmatch(word or "") and MIN_PHRASE_CHARS <= len(text) <= MAX_PHRASE_CHARS and _PHRASE_RE.fullmatch(text))
+
+
 def add_entry(db: Session, user: User, phrase: str, kind: str, target: Optional[str], *,
               game_id: Optional[int] = None) -> ChatGlossaryEntry:
     """Save one entry, or raise GlossaryRefused with the reason."""
@@ -166,7 +172,9 @@ _SEPARATORS = re.compile(r"[\s'\u2019-]+")
 
 
 def _phrase_pattern(phrase: str) -> str:
-    return r"[\s'\u2019-]+".join(re.escape(word) for word in phrase.split())
+    """Words joined by spaces or hyphens; an apostrophe may sit inside a word,
+    because saving drops apostrophes ("can't" is stored as "cant")."""
+    return r"[\s'\u2019-]+".join(r"['\u2019]?".join(re.escape(ch) for ch in word) for word in phrase.split())
 
 
 def _spans(pattern: str, text: str) -> list[tuple[int, int]]:
@@ -230,7 +238,10 @@ def _rewrite(db: Session, user: User, text: str, rows: Optional[list[UserGame]])
         start, end = m.span()
         if any(start < p_end and p_start < end for p_start, p_end in protected):
             continue
-        wording, is_genre = wording_for[_SEPARATORS.sub(" ", m.group(0).lower())]
+        found = wording_for.get(_SEPARATORS.sub(" ", re.sub(r"['\u2019]", "", m.group(0)).lower()))
+        if found is None:
+            continue
+        wording, is_genre = found
         if is_genre and not games_after.match(text, end):
             wording += " games"
         pieces += [text[cursor:start], wording]

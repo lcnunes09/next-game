@@ -363,6 +363,31 @@ describe("ChatPage cards and retry", () => {
     expect(mockAddGlossaryEntry).toHaveBeenCalledWith({ phrase: "deckbuilder", kind: "genre", target: "card battler" })
   })
 
+  it("does not offer the word again once it was saved", async () => {
+    mockSendChat.mockResolvedValueOnce({ response: "I don't recognise 'deckbuilder'.", source: "direct", turn_id: 9, suggest_word: "deckbuilder" })
+    await renderReady()
+    await ask("which deckbuilder games have I finished?", 1)
+    await userEvent.click(await screen.findByRole("button", { name: /remember it/i }))
+    await userEvent.selectOptions(await screen.findByLabelText(/means/i), "card battler")
+    await userEvent.click(screen.getByRole("button", { name: /^save$/i }))
+    await screen.findByText(/^Remembered\./)
+    const saved = JSON.parse(localStorage.getItem("ng_chat_sessions") ?? "[]")
+    expect(JSON.stringify(saved)).not.toContain("suggestWord")
+  })
+
+  it("lets the player retry loading their words and drops a row that is already gone", async () => {
+    mockGetGlossary.mockRejectedValueOnce(new Error("down"))
+    await renderReady()
+    await userEvent.click(screen.getByRole("button", { name: /my words/i }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(/could not be loaded/i)
+    await userEvent.click(screen.getByRole("button", { name: /try again/i }))
+    expect(await screen.findByText("binned")).toBeInTheDocument()
+    mockDeleteGlossaryEntry.mockRejectedValueOnce(new Error("404"))
+    mockGetGlossary.mockResolvedValueOnce({ ...glossaryState, entries: [] })
+    await userEvent.click(screen.getByRole("button", { name: /remove binned/i }))
+    await waitFor(() => expect(screen.queryByText("binned")).not.toBeInTheDocument())
+  })
+
   it("shows the saved words and removes one", async () => {
     await renderReady()
     await userEvent.click(screen.getByRole("button", { name: /my words/i }))

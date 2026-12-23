@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import type { ChatGameRef } from "@/types"
 
@@ -45,26 +45,40 @@ export function GlossarySuggestion({
   games = [],
   loadOptions,
   onSave,
+  onDone,
 }: {
   word?: string | null
   games?: ChatGameRef[]
   loadOptions: () => Promise<GlossaryOptions>
   onSave: (body: GlossaryEntryBody) => Promise<void>
+  /** Called once the player saved the word or said no thanks, so it is not offered again. */
+  onDone?: () => void
 }) {
   const [open, setOpen] = useState(false)
   const [dismissed, setDismissed] = useState(false)
-  const [saved, setSaved] = useState(false)
+  const [saved, setSaved] = useState<string | null>(null)
   const [options, setOptions] = useState<GlossaryOptions | null>(null)
   const [kind, setKind] = useState<Kind>("genre")
   const [target, setTarget] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const firstField = useRef<HTMLSelectElement>(null)
 
+  useEffect(() => {
+    if (open) firstField.current?.focus()
+  }, [open])
+
+  function dismiss() {
+    setDismissed(true)
+    onDone?.()
+  }
+
+  if (saved) return <p role="status" className="mt-2 text-xs text-text-muted">Remembered. I will understand &ldquo;{saved}&rdquo; from now on.</p>
   if (!word || dismissed) return null
-  if (saved) return <p className="mt-2 text-xs text-text-muted">Remembered. I will understand &ldquo;{word}&rdquo; from now on.</p>
 
   async function start() {
     setOpen(true)
+    setError(null)
     try {
       setOptions(await loadOptions())
     } catch {
@@ -84,7 +98,8 @@ export function GlossarySuggestion({
     setError(null)
     try {
       await onSave(kind === "game" ? { phrase: word, kind, game_id: Number(target) } : { phrase: word, kind, target })
-      setSaved(true)
+      setSaved(word)
+      onDone?.()
     } catch (err) {
       setError(refusalMessage(err))
     } finally {
@@ -98,13 +113,13 @@ export function GlossarySuggestion({
       {!open ? (
         <div className="mt-2 flex gap-2">
           <Button size="sm" onClick={start}>Remember it</Button>
-          <Button size="sm" variant="ghost" onClick={() => setDismissed(true)}>No thanks</Button>
+          <Button size="sm" variant="ghost" onClick={dismiss}>No thanks</Button>
         </div>
       ) : (
         <form className="mt-2 space-y-2" onSubmit={(e) => { e.preventDefault(); void save() }}>
           <label className="block">
             Kind
-            <select value={kind} onChange={(e) => { setKind(e.target.value as Kind); setTarget("") }}
+            <select ref={firstField} value={kind} onChange={(e) => { setKind(e.target.value as Kind); setTarget("") }}
               className="mt-1 w-full rounded-md border border-bg-border bg-bg-card p-2 text-sm text-text-primary">
               <option value="genre">A genre or tag</option>
               <option value="status">A status</option>
@@ -122,11 +137,16 @@ export function GlossarySuggestion({
           </label>
           <div className="flex gap-2">
             <Button type="submit" size="sm" disabled={busy || !target}>Save</Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setDismissed(true)}>No thanks</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={dismiss}>No thanks</Button>
           </div>
         </form>
       )}
-      {error && <p role="alert" className="mt-2 text-red-400">{error}</p>}
+      {error && (
+        <div role="alert" className="mt-2 text-red-400">
+          <p>{error}</p>
+          {!options && <Button type="button" size="sm" variant="ghost" onClick={start}>Try again</Button>}
+        </div>
+      )}
     </div>
   )
 }
