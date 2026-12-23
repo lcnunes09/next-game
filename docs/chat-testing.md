@@ -36,6 +36,10 @@ LIVE_OLLAMA_URL=http://localhost:11434 LIVE_OLLAMA_MODEL=openhermes \
 
 `LIVE_OLLAMA_MODEL` is optional (the configured model is used otherwise). Each case prints the question, the answer and the wait in seconds, and fails if the model call raised any error, the answer is empty, or the wait passes the app's 90 second client timeout. Save the lines of any case that looks wrong: the question, the facts sent and the answer become a new golden case.
 
+## Finding new golden cases from real use
+
+`next-game chat-data candidates` saves the questions that went badly (a "this is wrong" note, a thumbs down, a fallback to plain facts) to a file outside the repository, worst first. Read it, pick the ones worth keeping, and turn each into a golden case as below. The file holds the player's own words and may name games from their library: never copy it into the repository. Rewrite the question with made-up titles, and take the expected figures from `LibraryTruth`, not from the stored answer. Nothing in that file is ever read by the app, so a note cannot change an answer.
+
 ## Adding a golden case
 
 Add a `GoldenCase` to `backend/tests/chat/golden.py` with the question, the facts the prompt must contain, a true reply and, if the default invented reply does not fit, a fabricated one. Expected figures come from `LibraryTruth` (computed from the seeded rows), never copied from the app's output. Write the case first and watch it fail before changing the app.

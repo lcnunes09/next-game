@@ -6,7 +6,7 @@ const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   {
-    files: ["**/*.{js,jsx,ts,tsx}"],
+    files: ["**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
     settings: {
       react: { version: "19.0" }, // Override: avoid getFilename() in eslint-plugin-react (ESLint 10 flat config)
     },
