@@ -108,6 +108,7 @@ def sync_library_task(self, steam_id: str = None):
 
     db = SessionLocal()
     own_sync = False
+    user = None
     try:
         profile = run_async(fetch_player_summary(target_steam_id))
         if not profile:
@@ -203,7 +204,6 @@ def sync_library_task(self, steam_id: str = None):
             target_steam_id, len(games_raw), ach_fetched, ach_skipped, call_stats,
             time.monotonic() - started,
         )
-        bust_stats_cache(user.id)
         result = {"synced": len(games_raw), "steam_id": target_steam_id}
         enrich_reviews_task.delay()
         enrich_steam_features_task.delay()  # Fetch Steam tags for library games
@@ -212,6 +212,10 @@ def sync_library_task(self, steam_id: str = None):
     except Exception as exc:
         raise self.retry(exc=exc, countdown=60)
     finally:
+        # Steam commits every 10 games, so even a failed or retried run can
+        # leave new playtime behind; clear the cache whatever the outcome.
+        if user is not None:
+            bust_stats_cache(user.id)
         if own_sync:
             try:
                 sync_state.clear_steam_started(target_steam_id)
@@ -290,7 +294,6 @@ def sync_xbox_library_task(self, user_id: int = None):
             result = xbox_sync.import_library(db, account.user, snapshot["titles"])
             account.last_sync_at = datetime.now(timezone.utc)
             account.sync_last_error = None
-            bust_stats_cache(account.user_id)
             kick_details_enrichment()
             return result
         except xbox.XboxAuthExpired as exc:
@@ -304,6 +307,7 @@ def sync_xbox_library_task(self, user_id: int = None):
         finally:
             account.sync_started_at = None
             db.commit()
+            bust_stats_cache(account.user_id)
     except Exception as exc:  # noqa: BLE001
         # Anything that escapes the inner handler — a bug in this task, not in
         # Xbox. Record it anyway: a sync that vanishes without a trace is worse
@@ -357,7 +361,6 @@ def run_psn_sync(db, account) -> dict:
         result = psn_sync.import_library(db, account.user, snapshot["titles"])
         account.last_sync_at = datetime.now(timezone.utc)
         account.sync_last_error = None
-        bust_stats_cache(account.user_id)
         kick_details_enrichment()
         return result
     except psn.PSNAuthenticationError as exc:
@@ -371,6 +374,7 @@ def run_psn_sync(db, account) -> dict:
     finally:
         account.sync_started_at = None
         db.commit()
+        bust_stats_cache(account.user_id)
 
 
 @celery_app.task(name="tasks.sync_tasks.sync_psn_library_task", bind=True, max_retries=2)
@@ -458,7 +462,6 @@ def run_switch_sync(db, account) -> dict:
         result = nintendo_sync.import_library(db, account.user, snapshot["titles"])
         account.last_sync_at = datetime.now(timezone.utc)
         account.sync_last_error = None
-        bust_stats_cache(account.user_id)
         kick_details_enrichment()
         return result
     except nintendo.NintendoAuthenticationError as exc:
@@ -472,6 +475,7 @@ def run_switch_sync(db, account) -> dict:
     finally:
         account.sync_started_at = None
         db.commit()
+        bust_stats_cache(account.user_id)
 
 
 @celery_app.task(name="tasks.sync_tasks.sync_switch_library_task", bind=True, max_retries=2)

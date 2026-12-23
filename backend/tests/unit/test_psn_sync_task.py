@@ -189,7 +189,7 @@ class TestStatsCache:
 
         assert cleared == [user.id]
 
-    def test_a_failed_sync_leaves_the_cached_stats_alone(self, db, monkeypatch):
+    def test_a_failed_sync_still_clears_the_cached_stats(self, db, monkeypatch):
         user = make_user(db)
         account = _account(db, user)
         cleared = []
@@ -202,4 +202,5 @@ class TestStatsCache:
 
         run_psn_sync(db, account)
 
-        assert cleared == []
+        # A sync can fail after part of the library was already saved.
+        assert cleared == [user.id]

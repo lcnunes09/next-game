@@ -203,3 +203,18 @@ class TestStatsCache:
         run_switch_sync(db, account)
 
         assert cleared == [user.id]
+
+    def test_a_failed_sync_still_clears_the_cached_stats(self, db, monkeypatch):
+        user = make_user(db)
+        account = _account(db, user)
+        cleared = []
+
+        def boom(token, user_id):
+            raise RuntimeError("Nintendo unreachable")
+
+        monkeypatch.setattr("services.nintendo.fetch_library", boom)
+        monkeypatch.setattr("api.stats._invalidate", lambda user_id: cleared.append(user_id))
+
+        run_switch_sync(db, account)
+
+        assert cleared == [user.id]
