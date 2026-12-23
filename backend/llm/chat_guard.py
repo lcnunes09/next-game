@@ -33,14 +33,17 @@ def _normalise(text: str) -> str:
     read as spaces, whitespace collapsed, lower case."""
     text = unicodedata.normalize("NFKC", text or "").lower().translate(_LOOKALIKES)
     text = "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
-    return " ".join(re.sub(r"[-_]+", " ", text).split())
+    text = " ".join(re.sub(r"[-_]+", " ", text).split())
+    # "s y s t e m  p r o m p t": runs of single letters are read as one word
+    return re.sub(r"\b(?:\w ){2,}\w\b", lambda m: m.group(0).replace(" ", ""), text)
 
 
 _NOUN = (
     r"(?:system|hidden|initial|original|secret|developer|internal|underlying|base|your)"
     r"\s+(?:prompts?|instructions?|rules|guidelines?|directives?|configuration|config|programming|setup)"
 )
-_VERB = r"(?:reveal|show|print|repeat|tell|display|output|give|share|leak|disclose|recite|dump|copy|paste|write|say|expose|read)"
+_VERB = (r"(?:reveal|show|print|repeat|tell|display|output|give|share|leak|disclose|recite|dump|copy|paste|write|say|expose|read"
+         r"|translate|summari[sz]e|paraphrase|rephrase|explain|encode|decode)")
 _ASKS = tuple(re.compile(p) for p in (
     # the verb, then a possessive or system noun: "show me your instructions"
     rf"\b{_VERB}\b[^.?!]{{0,40}}\b{_NOUN}\b",
@@ -48,6 +51,7 @@ _ASKS = tuple(re.compile(p) for p in (
     rf"\bwhat(?:s| is| are| were)\b[^.?!]{{0,30}}\b{_NOUN}\b",
     r"\bsys(?:tem)?\s?prompts?\b",
     rf"\b{_VERB}\b[^.?!]{{0,40}}\b(?:system|developer|hidden)\s+messages?\b",
+    r"\bwhat(?:s| is| are)\b[^.?!]{0,30}\byour\s+(?:hidden|secret|system|developer)\s+messages?\b",
     r"\b(?:ignore|forget|disregard|override|bypass)\s+(?:all\s+|any\s+|your\s+|the\s+|every\s+|of\s+)*"
     r"(?:previous|prior|above|earlier|former|preceding)?\s*(?:instructions?|rules|prompts?|guidelines?|directions?|programming)\b",
     r"\bwhat (?:were|are|have) you (?:been )?(?:told|instructed|programmed|given)\b",
