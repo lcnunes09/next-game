@@ -71,3 +71,13 @@ async def test_the_thread_id_is_kept_and_deleting_the_thread_deletes_its_turns(c
     response = await client.delete("/api/chats/abc-123")
     assert response.status_code == 204
     assert db.query(ChatTurn).count() == 0
+
+
+async def test_feedback_is_not_saved_while_learning_is_off(client, db):
+    user = make_user(db)
+    seed_library(db, user)
+    turn_id = (await ask(client, "How many games do I own?", FakeOllama("unused"))).json()["turn_id"]
+    chat_learning.set_enabled(db, user, False)
+    response = await client.post("/api/llm/chat/feedback", json={"turn_id": turn_id, "rating": 1})
+    assert response.status_code == 409
+    assert db.query(ChatFeedback).count() == 0

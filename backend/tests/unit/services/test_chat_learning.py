@@ -145,3 +145,29 @@ class TestCli:
     def test_an_unknown_command_prints_the_usage(self, db):
         code, lines = run_cli(["nope"], db)
         assert code == 2 and "usage" in lines[0]
+
+
+def test_feedback_is_refused_while_learning_is_off(db):
+    user = make_user(db)
+    turn = _turn(db, user)
+    chat_learning.set_enabled(db, user, False)
+    with pytest.raises(chat_learning.LearningOff):
+        chat_learning.record_feedback(db, user, turn.id, rating=1)
+    assert db.query(ChatFeedback).count() == 0
+
+
+@pytest.mark.parametrize("raw,expected", [(None, 12), ("6", 6), ("", 12), ("abc", 12), ("0", 12), ("-3", 12), ("9999", 12), ("24", 24)])
+def test_the_retention_setting_is_validated(raw, expected):
+    assert chat_learning.parse_retention(raw) == expected
+
+
+def test_old_turns_are_also_removed_when_reading_status_or_exporting(db):
+    user = make_user(db)
+    old = _turn(db, user)
+    old.created_at = datetime.now(timezone.utc) - timedelta(days=31 * 13)
+    db.commit()
+    assert chat_learning.status(db, user)["turns"] == 0
+    old2 = _turn(db, user)
+    old2.created_at = datetime.now(timezone.utc) - timedelta(days=31 * 13)
+    db.commit()
+    assert chat_learning.export_rows(db, user) == []

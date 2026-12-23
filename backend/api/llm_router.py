@@ -180,6 +180,8 @@ def chat_feedback(body: ChatFeedbackIn, db: Session = Depends(get_db), user: Use
         )
     except chat_learning.TurnNotFound:
         raise HTTPException(status_code=404, detail="That answer was not found.")
+    except chat_learning.LearningOff:
+        raise HTTPException(status_code=409, detail="Learning is turned off, so nothing was saved.")
     return Response(status_code=204)
 
 

@@ -346,7 +346,8 @@ usage() {
     "off / on: stop or resume keeping them. off keeps what is already saved." \
     "export: save them for review as a file in a folder outside the repository" \
     "(default ~/next-game-chat-review). The file has no names, ids or paths." \
-    "delete: remove all of them, after you type delete."
+    "delete: remove all of them, after you type delete, and the exported files in" \
+    "the default folder. Exports saved in another folder are left for you to remove."
   help_section "Sign-in tokens and the key"
   help_cmd "encrypt-tokens" "encrypt-tokens" \
     "Back up, then encrypt any platform sign-in tokens still stored as plain" \
@@ -625,7 +626,16 @@ cmd_chat_data() {
       local reply
       read -r reply
       [ "$reply" = "delete" ] || die "Nothing was deleted."
-      run_chat_data_cli delete --yes || die "Could not delete. Is the app running? Try: next-game up" ;;
+      run_chat_data_cli delete --yes || die "Could not delete. Is the app running? Try: next-game up"
+      # Files saved by `export` are copies of the same text, so they go too.
+      # Only the default folder is known; an export saved elsewhere is listed
+      # by name in the help so it can be removed by hand.
+      local export_dir="$HOME/next-game-chat-review" removed=0 f
+      for f in "$export_dir"/chat-review-*.jsonl; do
+        [ -e "$f" ] || continue
+        rm -f "$f" && removed=$((removed + 1))
+      done
+      say "Removed $removed exported file(s) from $(display_path "$export_dir"). Exports you saved in another folder (chat-review-*.jsonl) are not touched; delete them yourself." ;;
     *) die "Usage: next-game chat-data status|on|off|export [folder]|delete" ;;
   esac
 }

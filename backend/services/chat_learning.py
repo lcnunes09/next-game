@@ -18,14 +18,33 @@ from sqlalchemy.orm import Session
 
 from models import ChatFeedback, ChatTurn, Game, User
 
+DEFAULT_RETENTION_MONTHS = 12
+MAX_RETENTION_MONTHS = 120
+
+
+def parse_retention(raw: Optional[str]) -> int:
+    """Months to keep a turn, from CHAT_LEARNING_RETENTION_MONTHS. Anything that
+    is not a whole number from 1 to 120 gives the default, so a typo can never
+    keep data forever or delete it all at once."""
+    try:
+        months = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return DEFAULT_RETENTION_MONTHS
+    return months if 1 <= months <= MAX_RETENTION_MONTHS else DEFAULT_RETENTION_MONTHS
+
+
 #: Months a turn is kept. Change it with CHAT_LEARNING_RETENTION_MONTHS.
-RETENTION_MONTHS = int(os.environ.get("CHAT_LEARNING_RETENTION_MONTHS", "12"))
+RETENTION_MONTHS = parse_retention(os.environ.get("CHAT_LEARNING_RETENTION_MONTHS"))
 MAX_CORRECTION_CHARS = 500
 MAX_TEXT_CHARS = 4000
 
 
 class TurnNotFound(LookupError):
     """The turn does not exist or is not this user's."""
+
+
+class LearningOff(RuntimeError):
+    """The player turned learning off, so nothing new is kept."""
 
 
 def is_on(user: User) -> bool:
@@ -56,6 +75,8 @@ def record_turn(db: Session, user: User, *, thread_id: Optional[str], question: 
 
 def record_feedback(db: Session, user: User, turn_id: int, *, rating: Optional[int] = None,
                     correction: Optional[str] = None, game_id: Optional[int] = None) -> ChatFeedback:
+    if not is_on(user):
+        raise LearningOff()
     turn = db.query(ChatTurn).filter(ChatTurn.id == turn_id, ChatTurn.user_id == user.id).first()
     if turn is None:
         raise TurnNotFound(turn_id)
@@ -99,6 +120,7 @@ def delete_all(db: Session, user: User) -> dict:
 
 def status(db: Session, user: User) -> dict:
     """Counts only; never any text."""
+    prune(db, RETENTION_MONTHS)
     return {
         "enabled": is_on(user),
         "turns": db.query(ChatTurn).filter(ChatTurn.user_id == user.id).count(),
@@ -110,6 +132,7 @@ def status(db: Session, user: User) -> dict:
 def export_rows(db: Session, user: User) -> list[dict]:
     """The turns for offline review. No user id, thread id or row id, and the
     date is the month only, so the file says nothing about who or when."""
+    prune(db, RETENTION_MONTHS)
     out = []
     for turn in db.query(ChatTurn).filter(ChatTurn.user_id == user.id).order_by(ChatTurn.id).all():
         feedback = turn.feedback[-1] if turn.feedback else None
