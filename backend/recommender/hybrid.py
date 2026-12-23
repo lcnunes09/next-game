@@ -2663,8 +2663,8 @@ def retrain_models(db: Session, trigger: str = "unknown"):
             # Create feedback lookup for quick access
             feedback_lookup = {fb.game_id: fb.feedback_type for fb in feedbacks}
 
-            # Recommended games the user then played or finished (Phase 5
-            # outcomes) — real evidence of a hit even while total playtime is
+            # Recommended games the user then played or finished (see
+            # specs/enhanced-recommendations.md Phase 5 outcomes) — real evidence of a hit even while total playtime is
             # still short. Only ever raises a label to positive, never lowers.
             outcome_positive_game_ids = positive_outcome_game_ids(db, user.id)
 

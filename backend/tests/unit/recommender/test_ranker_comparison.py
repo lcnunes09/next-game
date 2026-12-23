@@ -1,5 +1,5 @@
 """
-Tests for the offline ranker comparison (enhanced-recommendations Phase 6).
+Tests for the offline ranker comparison (see specs/enhanced-recommendations.md Phase 6).
 
 The rule from the spec: only consider a heavier ranker when the logistic
 baseline underperforms (nDCG@10 below 0.60), and only recommend it when it
