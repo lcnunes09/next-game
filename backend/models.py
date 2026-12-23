@@ -500,6 +500,29 @@ class RecommendationInteracted(Base):
     delivered = relationship("RecommendationDelivered")
 
 
+class RecommendationOutcome(Base):
+    """
+    What the user did with a delivered recommendation (see
+    specs/enhanced-recommendations.md Phase 5). One row per delivered item.
+    A null flag means that question's time window is still open.
+    """
+    __tablename__ = "recommendation_outcomes"
+    __table_args__ = (
+        UniqueConstraint("delivered_id", name="uq_rec_outcome_delivered"),
+        Index("ix_rec_outcome_user_id", "user_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    delivered_id = Column(Integer, ForeignKey("recommendation_delivered.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    game_id = Column(Integer, ForeignKey("games.id"), nullable=False)
+    played_within_7d = Column(Boolean, nullable=True)
+    finished_within_30d = Column(Boolean, nullable=True)
+    measured_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    delivered = relationship("RecommendationDelivered")
+
+
 class UserProfile(Base):
     """
     User taste profile and preferences (see specs/enhanced-recommendations.md Phase 1).
