@@ -10,9 +10,16 @@ import userEvent from "@testing-library/user-event"
 const mockSendChat = vi.fn()
 const mockGetLlmStatus = vi.fn()
 const mockSendChatFeedback = vi.fn().mockResolvedValue(undefined)
+const glossaryState = { enabled: true, entries: [{ id: 3, phrase: "binned", kind: "status", target_label: "abandoned", state: "ok" }], options: { genres: ["card battler"], statuses: ["abandoned"], platforms: ["xbox"] } }
+const mockGetGlossary = vi.fn().mockResolvedValue(glossaryState)
+const mockAddGlossaryEntry = vi.fn().mockResolvedValue(undefined)
+const mockDeleteGlossaryEntry = vi.fn().mockResolvedValue(undefined)
 vi.mock("@/lib/api", () => ({
   sendChat: (...args: unknown[]) => mockSendChat(...args),
   sendChatFeedback: (...args: unknown[]) => mockSendChatFeedback(...args),
+  getGlossary: (...args: unknown[]) => mockGetGlossary(...args),
+  addGlossaryEntry: (...args: unknown[]) => mockAddGlossaryEntry(...args),
+  deleteGlossaryEntry: (...args: unknown[]) => mockDeleteGlossaryEntry(...args),
   loadChatSessions: vi.fn().mockResolvedValue([]),
   saveChatSession: vi.fn().mockResolvedValue({}),
   deleteChatSession: vi.fn().mockResolvedValue(undefined),
@@ -342,6 +349,27 @@ describe("ChatPage cards and retry", () => {
     expect(mockSendChat.mock.calls[0][1].thread_id).toBeTruthy()
     await userEvent.click(screen.getByRole("button", { name: /good answer/i }))
     expect(mockSendChatFeedback).toHaveBeenCalledWith({ turn_id: 41, rating: 1 })
+  })
+
+  it("offers to remember an unrecognised word and saves it only after the player picks a meaning", async () => {
+    mockSendChat.mockResolvedValueOnce({ response: "I don't recognise 'deckbuilder'.", source: "direct", turn_id: 9, suggest_word: "deckbuilder" })
+    await renderReady()
+    await ask("which deckbuilder games have I finished?", 1)
+    await screen.findByText(/didn.t recognise/i)
+    expect(mockAddGlossaryEntry).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole("button", { name: /remember it/i }))
+    await userEvent.selectOptions(await screen.findByLabelText(/means/i), "card battler")
+    await userEvent.click(screen.getByRole("button", { name: /^save$/i }))
+    expect(mockAddGlossaryEntry).toHaveBeenCalledWith({ phrase: "deckbuilder", kind: "genre", target: "card battler" })
+  })
+
+  it("shows the saved words and removes one", async () => {
+    await renderReady()
+    await userEvent.click(screen.getByRole("button", { name: /my words/i }))
+    expect(await screen.findByText("binned")).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: /remove binned/i }))
+    expect(mockDeleteGlossaryEntry).toHaveBeenCalledWith(3)
+    await waitFor(() => expect(screen.queryByText("binned")).not.toBeInTheDocument())
   })
 
   it("shows no thumbs when the answer was not saved", async () => {

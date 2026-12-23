@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from models import ChatGlossaryEntry, Game, User, UserGame
@@ -79,7 +80,7 @@ def add_entry(db: Session, user: User, phrase: str, kind: str, target: Optional[
     if not chat_learning.is_on(user):
         raise GlossaryRefused("learning_off")
     text = normalise_phrase(phrase)
-    if not _RAW_PHRASE_RE.match(phrase or "") or not (MIN_PHRASE_CHARS <= len(text) <= MAX_PHRASE_CHARS) or not _PHRASE_RE.match(text):
+    if not _RAW_PHRASE_RE.fullmatch(phrase or "") or not (MIN_PHRASE_CHARS <= len(text) <= MAX_PHRASE_CHARS) or not _PHRASE_RE.match(text):
         raise GlossaryRefused("bad_phrase")
     if kind not in KINDS:
         raise GlossaryRefused("bad_target")
@@ -110,7 +111,12 @@ def add_entry(db: Session, user: User, phrase: str, kind: str, target: Optional[
             raise GlossaryRefused("bad_target")
     entry = ChatGlossaryEntry(user_id=user.id, phrase=text, kind=kind, target=value, game_id=game_id_to_store)
     db.add(entry)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Another save of the same phrase landed first; the unique rule held.
+        db.rollback()
+        raise GlossaryRefused("exists")
     return entry
 
 

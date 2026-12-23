@@ -325,7 +325,7 @@ export interface ChatTurn {
 export function sendChat(
   message: string,
   opts: { history?: ChatTurn[]; context_game_ids?: number[]; thread_id?: string; signal?: AbortSignal } = {}
-): Promise<{ response: string; source?: string; dropped_sentences?: number; games?: ChatGameRef[]; turn_id?: number | null }> {
+): Promise<{ response: string; source?: string; dropped_sentences?: number; games?: ChatGameRef[]; turn_id?: number | null; suggest_word?: string | null }> {
   return apiFetch(`/api/llm/chat`, {
     method: "POST",
     signal: opts.signal,
@@ -336,6 +336,25 @@ export function sendChat(
 /** A thumbs up or down, or a "this is wrong" note, on one saved answer. */
 export function sendChatFeedback(body: { turn_id: number; rating?: 1 | -1; correction?: string; correction_game_id?: number }): Promise<void> {
   return apiFetch<void>(`/api/llm/chat/feedback`, { method: "POST", body: JSON.stringify(body) })
+}
+
+export interface GlossaryState {
+  enabled: boolean
+  entries: { id: number; phrase: string; kind: string; target_label: string | null; state: string }[]
+  options: { genres: string[]; statuses: string[]; platforms: string[] }
+}
+
+/** The player's saved words for the chat, with the choices the form offers. */
+export function getGlossary(): Promise<GlossaryState> {
+  return apiFetch<GlossaryState>(`/api/llm/chat/glossary`)
+}
+
+export function addGlossaryEntry(body: { phrase: string; kind: string; target?: string; game_id?: number }): Promise<void> {
+  return apiFetch<void>(`/api/llm/chat/glossary`, { method: "POST", body: JSON.stringify(body) })
+}
+
+export function deleteGlossaryEntry(id: number): Promise<void> {
+  return apiFetch<void>(`/api/llm/chat/glossary/${id}`, { method: "DELETE" })
 }
 
 export function moodSearch(query: string): Promise<MoodSearchResult> {
