@@ -809,7 +809,8 @@ def direct_time_window_answer(window: str, rows: list[UserGame], now: datetime) 
         total = sum(ug.playtime_2weeks for ug in recent)
         items = ", ".join(f"{_safe(ug.game.name)} ({_fmt_hours(ug.playtime_2weeks)})" for ug in recent[:LIST_CAP])
         more = f" and {len(recent) - LIST_CAP} more" if len(recent) > LIST_CAP else ""
-        return (f"You played {len(recent)} games in {label}, {_fmt_hours(total)[:-1]} hours in total: "
+        noun = "game" if len(recent) == 1 else "games"
+        return (f"You played {len(recent)} {noun} in {label}, {_fmt_hours(total)[:-1]} hours in total: "
                 f"{items}{more}.")
     cutoff = now - timedelta(days=_WINDOW_DAYS[window])
     recent = sorted((ug for ug in rows if ug.last_played is not None and ug.last_played >= cutoff),
@@ -818,7 +819,8 @@ def direct_time_window_answer(window: str, rows: list[UserGame], now: datetime) 
         return f"You have no games last played in {label}."
     items = ", ".join(f"{_safe(ug.game.name)} ({_fmt_date(ug.last_played)})" for ug in recent[:LIST_CAP])
     more = f" and {len(recent) - LIST_CAP} more" if len(recent) > LIST_CAP else ""
-    return (f"{len(recent)} games were last played in {label}: {items}{more}. "
+    verb = "game was" if len(recent) == 1 else "games were"
+    return (f"{len(recent)} {verb} last played in {label}: {items}{more}. "
             "I only have the date each game was last played, not hours per week.")
 
 
@@ -1479,8 +1481,6 @@ def build_grounding(
             aggregate_answer = direct_genres_answer(rows)
             fired.append("direct_genres")
     if aggregate_answer is None and resolved and genre is None and platform is None:
-        aggregate_answer = direct_title_answer(message, resolved, from_history="history_referent" in fired)
-    if resolved and genre is None and platform is None:
         from_history = "history_referent" in fired
         if not from_history or referent_is_unambiguous(history, resolved, rows, wishlist):
             aggregate_answer = direct_title_answer(message, resolved, from_history=from_history)

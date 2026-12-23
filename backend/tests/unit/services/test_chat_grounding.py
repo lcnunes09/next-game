@@ -1519,3 +1519,24 @@ class TestListQuestionEdges:
         assert build_grounding(user, db, "What is my top 1 most played game?").aggregate_answer.startswith("Your most played game:")
         history = [{"role": "user", "content": "x"}, {"role": "assistant", "content": "Skyrim, Portal."}]
         assert "RPGs" in build_grounding(user, db, "Which of those are RPGs?", history=history).aggregate_answer
+class TestReferentWithOneOtherGame:
+    def test_a_reply_naming_exactly_one_other_game_goes_to_the_model(self, db):
+        user = make_user(db)
+        for i, (name, status) in enumerate([("Windbound", "abandoned"), ("Hades", "played")]):
+            make_user_game(db, user, make_game(db, steam_appid=1700 + i, name=name),
+                           status=status, playtime_minutes=60)
+        history = [
+            {"role": "user", "content": "Tell me about Windbound"},
+            {"role": "assistant", "content": "Compare it with Hades, which you loved."},
+        ]
+        assert build_grounding(user, db, "Have I finished it?", history=history).aggregate_answer is None
+
+    def test_one_game_in_a_window_is_singular(self, db):
+        user = make_user(db)
+        ug = make_user_game(db, user, make_game(db, steam_appid=1800, name="Solo"), status="playing",
+                            playtime_minutes=600, last_played=datetime(2026, 12, 22))
+        ug.playtime_2weeks = 60
+        db.commit()
+        now = datetime(2026, 12, 23, 12, 0)
+        assert "You played 1 game in" in build_grounding(user, db, "How many hours did I play in the last two weeks?", now=now).aggregate_answer
+        assert "1 game was last played" in build_grounding(user, db, "What did I play last week?", now=now).aggregate_answer
