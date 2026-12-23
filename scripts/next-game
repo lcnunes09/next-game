@@ -346,6 +346,9 @@ usage() {
     "off / on: stop or resume keeping them. off keeps what is already saved." \
     "export: save them for review as a file in a folder outside the repository" \
     "(default ~/next-game-chat-review). The file has no names, ids or paths." \
+    "candidates: save only the questions that went badly (a note, a thumbs down," \
+    "or a fallback to facts), worst first, as a file in the same kind of folder," \
+    "to turn into test cases. Review it before copying anything into the repository." \
     "delete: remove all of them, after you type delete, and the exported files in" \
     "the default folder. Exports saved in another folder are left for you to remove."
   help_section "Sign-in tokens and the key"
@@ -610,16 +613,18 @@ cmd_chat_data() {
       run_chat_data_cli status || die "Could not read the chat data. Is the app running? Try: next-game up" ;;
     on|off)
       run_chat_data_cli "$sub" || die "Could not change the setting. Is the app running? Try: next-game up" ;;
-    export)
+    export|candidates)
       local folder="${1:-$HOME/next-game-chat-review}"
       case "$(cd "$(dirname "$folder")" 2>/dev/null && pwd)/$(basename "$folder")/" in
         "$REPO"/*) die "Pick a folder outside the repository, so chat text can never be committed." ;;
       esac
       mkdir -p "$folder" || die "Could not create $(display_path "$folder")"
       chmod 700 "$folder" 2>/dev/null || true
-      local file="$folder/chat-review-$(date +%Y%m%d-%H%M%S).jsonl"
-      ( umask 077; run_chat_data_cli export > "$file" ) || { rm -f "$file"; die "Export failed; nothing was saved."; }
-      say "Saved $(wc -l < "$file" | tr -d ' ') answers to $(display_path "$file")" ;;
+      local prefix="chat-review"
+      [ "$sub" = "candidates" ] && prefix="chat-review-candidates"
+      local file="$folder/$prefix-$(date +%Y%m%d-%H%M%S).jsonl"
+      ( umask 077; run_chat_data_cli "$sub" > "$file" ) || { rm -f "$file"; die "Could not save the file; nothing was saved."; }
+      say "Saved $(wc -l < "$file" | tr -d ' ') lines to $(display_path "$file")" ;;
     delete)
       say "This permanently deletes every saved chat question, answer and note. Backups keep their own copy."
       printf 'Type delete to continue: '

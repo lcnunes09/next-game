@@ -146,3 +146,34 @@ def export_rows(db: Session, user: User) -> list[dict]:
             "month": turn.created_at.strftime("%Y-%m") if turn.created_at else None,
         })
     return out
+
+
+# Worst first. Used to order and label the questions worth turning into
+# golden cases (backend/tests/chat/golden.py).
+_REASON_ORDER = ["note", "thumbs_down", "unreliable", "facts_only", "model_checked"]
+
+
+def golden_candidates(db: Session, user: User) -> list[dict]:
+    """Distinct questions whose answers had trouble, worst first, for review
+    offline. Each row is the question, why it is listed, the answer's kind, the
+    player's note if any, and how often it was asked. Never the answer text or
+    any id. The questions are the player's own words and may name games, so the
+    file stays outside the repository until someone has reviewed it."""
+    prune(db, RETENTION_MONTHS)
+    rows: dict[str, dict] = {}
+    for turn in db.query(ChatTurn).filter(ChatTurn.user_id == user.id).order_by(ChatTurn.id).all():
+        note = next((f.correction for f in reversed(turn.feedback) if f.correction), None)
+        down = any(f.rating == -1 for f in turn.feedback)
+        if note:
+            reason = "note"
+        elif down:
+            reason = "thumbs_down"
+        elif turn.source in ("unreliable", "facts_only", "model_checked"):
+            reason = turn.source
+        else:
+            continue
+        row = rows.setdefault(turn.question, {"question": turn.question, "reason": reason, "source": turn.source, "note": note, "count": 0})
+        row["count"] += 1
+        if _REASON_ORDER.index(reason) < _REASON_ORDER.index(row["reason"]):
+            row.update(reason=reason, source=turn.source, note=note or row["note"])
+    return sorted(rows.values(), key=lambda r: (_REASON_ORDER.index(r["reason"]), -r["count"], r["question"]))

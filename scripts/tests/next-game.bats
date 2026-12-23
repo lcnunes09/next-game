@@ -54,7 +54,7 @@ case "$*" in
   # The chat learning data commands; export prints one JSON line.
   "compose exec -T backend python -m services.chat_data_cli "*)
     case "${*: -1}" in
-      export) echo '{"question":"q"}' ;;
+      export|candidates) echo '{"question":"q"}' ;;
       *) echo "chat-data: ${*: -1}" ;;
     esac ;;
   "volume inspect "*) [[ ! -f "$NG_TEST_DIR/no-volume" ]] ;;
@@ -2305,4 +2305,14 @@ FAKE
   [ "$status" -ne 0 ]
   [ -e "$HOME/next-game-chat-review/chat-review-20261201-000000.jsonl" ]
   ! grep -q "chat_data_cli.*delete" "$NG_TEST_CALLS"
+}
+
+@test "chat-data candidates saves a separate file outside the repo" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
+  run "$SCRIPTS/next-game" chat-data candidates
+  [ "$status" -eq 0 ]
+  ls "$HOME/next-game-chat-review"/chat-review-candidates-*.jsonl
+  run "$SCRIPTS/next-game" chat-data candidates "$NG_REPO/review"
+  [ "$status" -ne 0 ]
+  [ ! -e "$NG_REPO/review" ]
 }
