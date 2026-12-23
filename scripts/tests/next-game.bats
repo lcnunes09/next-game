@@ -51,6 +51,10 @@ case "$*" in
     [[ -f "$NG_TEST_DIR/token-cli-fails" ]] && { echo "error: boom" >&2; exit 1; }
     cmd="${*: -1}"
     [[ -f "$NG_TEST_DIR/token-cli-$cmd" ]] && cat "$NG_TEST_DIR/token-cli-$cmd" || true ;;
+  # The ranker comparison prints a report; a flag file makes it fail.
+  "compose exec -T backend python -m services.recs_compare_cli"*)
+    [[ -f "$NG_TEST_DIR/recs-compare-fails" ]] && { echo "error: boom" >&2; exit 1; }
+    echo "Recommendation ranker comparison" ;;
   # The chat learning data commands; export prints one JSON line.
   "compose exec -T backend python -m services.chat_data_cli "*)
     case "${*: -1}" in
@@ -2308,6 +2312,34 @@ FAKE
   ! grep -q "chat_data_cli.*delete" "$NG_TEST_CALLS"
 }
 
+
+@test "recs-compare saves a report outside the repo and prints where it went" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
+  run "$SCRIPTS/next-game" recs-compare
+  [ "$status" -eq 0 ]
+  [ "$(find "$HOME/next-game-recs-reports" -name 'recs-compare-*.txt' | wc -l)" -eq 1 ]
+  grep -q "Recommendation ranker comparison" "$HOME/next-game-recs-reports"/recs-compare-*.txt
+  [[ "$output" == *"next-game-recs-reports"* ]]
+}
+
+@test "recs-compare takes another folder and refuses one inside the repo" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
+  run "$SCRIPTS/next-game" recs-compare "$NG_TEST_DIR/elsewhere"
+  [ "$status" -eq 0 ]
+  [ "$(find "$NG_TEST_DIR/elsewhere" -name 'recs-compare-*.txt' | wc -l)" -eq 1 ]
+  run "$SCRIPTS/next-game" recs-compare "$NG_REPO/reports"
+  [ "$status" -ne 0 ]
+  [ ! -e "$NG_REPO/reports" ]
+}
+
+@test "recs-compare leaves no report behind when the comparison fails" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
+  : > "$NG_TEST_DIR/recs-compare-fails"
+  run "$SCRIPTS/next-game" recs-compare
+  [ "$status" -ne 0 ]
+  [ -z "$(ls "$HOME/next-game-recs-reports" 2>/dev/null)" ]
+}
+
 @test "chat-data candidates saves a separate file outside the repo" {
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
   run "$SCRIPTS/next-game" chat-data candidates
@@ -2403,4 +2435,33 @@ FAKE
   [ "$status" -ne 0 ]
   [[ "$output" == *".."* ]]
   [ ! -e "$NG_TEST_DIR/b" ]
+}
+
+@test "recs-compare refuses a new folder inside the repo, even several levels deep" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
+  run "$SCRIPTS/next-game" recs-compare "$NG_REPO/not/yet/there"
+  [ "$status" -ne 0 ]
+  [ ! -e "$NG_REPO/not" ]
+}
+
+@test "recs-compare refuses a symlink that points into the repo" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME" "$NG_REPO/inside"
+  ln -s "$NG_REPO/inside" "$NG_TEST_DIR/sneaky"
+  run "$SCRIPTS/next-game" recs-compare "$NG_TEST_DIR/sneaky/reports"
+  [ "$status" -ne 0 ]
+  [ -z "$(find "$NG_REPO/inside" -type f)" ]
+}
+
+@test "recs-compare refuses a folder written with .. that could climb into the repo" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
+  run "$SCRIPTS/next-game" recs-compare "$NG_TEST_DIR/a/../b"
+  [ "$status" -ne 0 ]
+  [ ! -e "$NG_TEST_DIR/b" ]
+}
+
+@test "recs-compare saves into a deep new folder outside the repo" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
+  run "$SCRIPTS/next-game" recs-compare "$NG_TEST_DIR/deep/new/folder"
+  [ "$status" -eq 0 ]
+  [ "$(find "$NG_TEST_DIR/deep/new/folder" -name 'recs-compare-*.txt' | wc -l)" -eq 1 ]
 }
