@@ -8,12 +8,13 @@ import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { navIcon } from "@/lib/nav"
 import { AnswerBadge } from "@/components/chat/AnswerBadge"
+import { AnswerFeedback } from "@/components/chat/AnswerFeedback"
 import { ChatGameCards } from "@/components/chat/ChatGameCards"
 import type { ChatGameRef } from "@/types"
 import {
   chatErrorMessage, isRetryableChatError, CHAT_TIMEOUT_MS, GENERIC_CHAT_ERROR, MAX_CHAT_MESSAGE_CHARS, STILL_WORKING_MS, STOPPED_CHAT_MESSAGE,
 } from "@/lib/chatErrors"
-import { sendChat, loadChatSessions, saveChatSession, deleteChatSession, type ChatTurn } from "@/lib/api"
+import { sendChat, sendChatFeedback, loadChatSessions, saveChatSession, deleteChatSession, type ChatTurn } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
 import { warmAssistantSoon } from "@/lib/assistantWarmup"
 import { useAiEnabled } from "@/lib/hooks/useAiEnabled"
@@ -31,6 +32,8 @@ interface Message {
   dropped?: number
   /** Library games the answer names, shown as cards under it. */
   games?: ChatGameRef[]
+  /** The saved turn this answer was kept as, for thumbs and notes. */
+  turnId?: number
   /** An error turn the player may send again (not one they stopped). */
   retryable?: true
 }
@@ -269,14 +272,14 @@ function ChatPageBody() {
       .map(({ role, content }) => ({ role, content }))
 
     try {
-      const { response, source, dropped_sentences, games } = await sendChat(text, { history, signal: controller.signal })
+      const { response, source, dropped_sentences, games, turn_id } = await sendChat(text, { history, thread_id: activeId, signal: controller.signal })
       // An empty answer is stored as a failed turn, never as a real one:
       // sent back later as history it would be refused by the backend.
       const answer = (response ?? "").trim()
       updateSession(
         activeId,
         [...newMessages, answer
-          ? { role: "assistant", content: response, source, dropped: dropped_sentences, games }
+          ? { role: "assistant", content: response, source, dropped: dropped_sentences, games, ...(turn_id != null ? { turnId: turn_id } : {}) }
           : { role: "assistant", content: GENERIC_CHAT_ERROR, error: true, retryable: true }],
       )
     } catch (err) {
@@ -464,6 +467,7 @@ function ChatPageBody() {
                   {msg.content}
                   {msg.role === "assistant" && <AnswerBadge source={msg.source} dropped={msg.dropped} />}
                   {msg.role === "assistant" && <ChatGameCards games={msg.games} />}
+                  {msg.role === "assistant" && !msg.error && <AnswerFeedback turnId={msg.turnId} games={msg.games} onSend={sendChatFeedback} />}
                   {msg.retryable && i === activeMessages.length - 1 && !loading && (
                     <div className="mt-2">
                       <Button size="sm" variant="outline" onClick={retryLast}>Try again</Button>

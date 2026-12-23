@@ -131,3 +131,18 @@ Open, with a recommendation each (the first three gate phase L1; none blocks pha
 |---|---|---|
 | 2026-12-23 | Initial draft: design choices, phases and the owner's decisions | Claude Sonnet 5.5 |
 | 2026-12-23 | Owner decisions recorded; added the local learning system (3b, phases L1 to L4) and its open questions | Claude Sonnet 5.5 |
+
+## Learning from use (L1: local capture and feedback)
+
+Decisions, each easy to change later:
+
+| Question | Default | Where to change it |
+|---|---|---|
+| Learning on or off | On, per account; `next-game chat-data off` / `on` | `users.chat_learning` |
+| Retention | 12 months, pruned when a turn is saved | `CHAT_LEARNING_RETENTION_MONTHS` |
+| What a correction holds | Free text (500 characters) plus an optional game from the answer | `services/chat_learning.py` |
+| Review and export | `next-game chat-data export [folder]`, default outside the repository; no ids, thread ids or paths in the file | `services/chat_data_cli.py` |
+| Personal glossary | Later phase; limited to genre, status, platform and game nicknames | not started |
+| Ranking from feedback | None yet | not started |
+
+Rules: everything stays on this machine; nothing stored is ever read back into an answer, so it cannot override a validated fact; deleting a saved chat deletes its turns; the tables are part of the normal database backups.

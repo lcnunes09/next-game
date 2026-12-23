@@ -39,6 +39,9 @@ class User(Base):
     avatar_url = Column(String(500))
     profile_url = Column(String(500))
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    # Whether the AI chat keeps its turns on this machine (see ChatTurn). On by
+    # default; `next-game chat-data off` turns it off.
+    chat_learning = Column(Boolean, nullable=False, default=True, server_default=text("true"))
     # Sync state lives on PlatformAccount — see services/sync_state.py. It is
     # per-account by necessity: one platform failing must not mark another stale.
 
@@ -311,6 +314,42 @@ class ChatSession(Base):
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     user = relationship("User", back_populates="chat_sessions")
+
+
+class ChatTurn(Base):
+    """One question and answer of the AI chat, kept on this machine so quality
+    can be measured and the golden set can grow (specs/chat-visible-grounding.md,
+    L1). Written only while the user's `chat_learning` switch is on, removed
+    with its thread, and pruned after the retention period."""
+    __tablename__ = "chat_turns"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    thread_id = Column(String(64), nullable=True, index=True)   # ChatSession.id, when the page sent one
+    question = Column(Text, nullable=False)
+    answer = Column(Text, nullable=False)
+    source = Column(String(20), nullable=False, default="model")
+    dropped_sentences = Column(Integer, nullable=False, default=0)
+    selectors = Column(String(300), nullable=False, default="")  # which fact selectors fired, comma separated
+    model_ms = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc), index=True)
+
+    feedback = relationship("ChatFeedback", back_populates="turn", cascade="all, delete-orphan")
+
+
+class ChatFeedback(Base):
+    """A thumbs up or down, and an optional "this is wrong" note, on one turn."""
+    __tablename__ = "chat_feedback"
+
+    id = Column(Integer, primary_key=True, index=True)
+    turn_id = Column(Integer, ForeignKey("chat_turns.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    rating = Column(Integer, nullable=True)                     # 1 or -1
+    correction = Column(Text, nullable=True)
+    correction_game_id = Column(Integer, ForeignKey("games.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    turn = relationship("ChatTurn", back_populates="feedback")
 
 
 class GameReview(Base):

@@ -4,16 +4,18 @@ from sqlalchemy.orm import Session
 import asyncio
 import logging
 import threading
+import time
 from typing import Callable, Optional, TypeVar
 
 from config import get_settings
 from database import get_db
 from api.deps import current_user
 from models import User
-from schemas import ChatGameRef, ChatMessage, ChatResponse, LlmStatusRead, LlmWarmRead, MoodSearchRead
+from schemas import ChatFeedbackIn, ChatGameRef, ChatMessage, ChatResponse, LlmStatusRead, LlmWarmRead, MoodSearchRead
 from llm.chat_call import ChatCall
 from llm.chat_guard import BLANK_MESSAGE_REPLY, INSTRUCTIONS_REPLY, asks_for_instructions, has_no_question
 from llm.ollama_client import AiDisabled, ChatCancelled, ChatModelError, ChatReport, chat, model_status, warm_model
+from services import chat_learning
 from services.chat_grounding import build_grounding, games_named_in, load_library_snapshot
 from services.mood_search import build_mood_search_results
 from services.rate_limiter import acquire, Lane, RateLimitTimeout
@@ -101,6 +103,7 @@ def _game_cards(user: User, db: Session, text: str) -> list[ChatGameRef]:
 @router.post("/chat", response_model=ChatResponse)
 async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends(get_db), user: User = Depends(current_user)):
     report = ChatReport()
+    seen: dict = {"selectors": ""}
 
     def answer(call: ChatCall) -> str:
         # Nothing to answer, or a request for the assistant's own instructions:
@@ -119,6 +122,7 @@ async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends
         # rows, before the model sees the question — see services/chat_grounding.
         history = [turn.model_dump() for turn in (body.history or [])]
         grounding = build_grounding(user, db, body.message, body.context_game_ids, history=history)
+        seen["selectors"] = ",".join(map(str, grounding.selectors_fired))
         logger.info(
             "[llm] chat_grounding selectors=%s personal=%s history_turns=%d",
             grounding.selectors_fired, grounding.is_personal, len(history),
@@ -148,13 +152,35 @@ async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends
                 raise _chat_error(504, "timeout", CHAT_TIMEOUT_DETAIL)
             raise _chat_error(503, "unreachable", CHAT_UNREACHABLE_DETAIL)
 
+    started = time.monotonic()
     response = await run_cancellable(request, answer)
     if response is None:
         return Response(status_code=499)  # the browser is gone; nobody reads this
+    turn = None
+    if not has_no_question(body.message):
+        # Kept on this machine only, and only while the player's switch is on.
+        turn = chat_learning.record_turn(
+            db, user, thread_id=body.thread_id, question=body.message, answer=response, source=report.source,
+            dropped_sentences=report.dropped_sentences, selectors=seen["selectors"],
+            model_ms=int((time.monotonic() - started) * 1000),
+        )
     return ChatResponse(
         response=response, source=report.source, dropped_sentences=report.dropped_sentences,
-        games=_game_cards(user, db, response),
+        games=_game_cards(user, db, response), turn_id=turn.id if turn else None,
     )
+
+
+@router.post("/chat/feedback", status_code=204)
+def chat_feedback(body: ChatFeedbackIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """A thumbs up or down, or a "this is wrong" note, on one saved turn. The
+    note is stored for review only; it never changes an answer."""
+    try:
+        chat_learning.record_feedback(
+            db, user, body.turn_id, rating=body.rating, correction=body.correction, game_id=body.correction_game_id,
+        )
+    except chat_learning.TurnNotFound:
+        raise HTTPException(status_code=404, detail="That answer was not found.")
+    return Response(status_code=204)
 
 
 @router.post("/mood", response_model=MoodSearchRead)
