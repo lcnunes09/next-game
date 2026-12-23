@@ -24,18 +24,44 @@ function statusOf(err: unknown): number | null {
   return typeof status === "number" ? status : null
 }
 
+/** The `detail` of the backend's JSON error body. ApiError carries it inside
+ *  its message ("API error 503: {...}"). */
+function detailOf(err: unknown): unknown {
+  if (!(err instanceof Error)) return undefined
+  const start = err.message.indexOf("{")
+  if (start < 0) return undefined
+  try {
+    return (JSON.parse(err.message.slice(start)) as { detail?: unknown }).detail
+  } catch {
+    return undefined
+  }
+}
+
+function codeOf(detail: unknown): string | null {
+  const code = (detail as { code?: unknown } | null)?.code
+  return typeof code === "string" ? code : null
+}
+
+/** FastAPI's validation error for a message over the limit. */
+function isTooLong(detail: unknown): boolean {
+  return Array.isArray(detail) && detail.some((item) =>
+    item?.type === "string_too_long" && Array.isArray(item.loc) && item.loc.includes("message"))
+}
+
 export function chatErrorMessage(err: unknown): string {
   const status = statusOf(err)
-  const text = err instanceof Error ? err.message.toLowerCase() : ""
+  const detail = detailOf(err)
 
-  if (status === 503) {
-    if (text.includes("turned off")) return "The AI assistant is turned off right now."
-    if (text.includes("busy")) return "The assistant is busy with another task. Try again in a moment."
-    return "I can't reach the assistant right now. Make sure it is running, then try again."
+  switch (codeOf(detail)) {
+    case "ai_off": return "The AI assistant is turned off right now."
+    case "busy": return "The assistant is busy with another task. Try again in a moment."
+    case "unreachable": return "I can't reach the assistant right now. Make sure it is running, then try again."
+    case "timeout": return "The assistant took too long to answer. Try again, or ask a shorter question."
   }
+  if (status === 503) return "I can't reach the assistant right now. Make sure it is running, then try again."
   if (status === 504) return "The assistant took too long to answer. Try again, or ask a shorter question."
-  if (status === 422) {
-    return `That message couldn't be sent. Messages can be up to ${MAX_CHAT_MESSAGE_CHARS} characters.`
+  if (status === 422 && isTooLong(detail)) {
+    return `That message is too long. Messages can be up to ${MAX_CHAT_MESSAGE_CHARS} characters.`
   }
   return GENERIC_CHAT_ERROR
 }

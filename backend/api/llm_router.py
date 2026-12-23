@@ -25,6 +25,7 @@ _OLLAMA_BUCKET = "ollama"
 
 
 AI_OFF_DETAIL = "AI is turned off."
+BUSY_DETAIL = "The AI assistant is busy right now — try again in a moment."
 CHAT_UNREACHABLE_DETAIL = "The assistant can't be reached right now. Make sure it is running, then try again."
 CHAT_TIMEOUT_DETAIL = "The assistant took too long to answer. Try again, or ask a shorter question."
 
@@ -42,12 +43,21 @@ def _acquire_ollama_or_503() -> None:
     try:
         acquire(settings.redis_url, _OLLAMA_BUCKET, lane=Lane.INTERACTIVE, timeout=10)
     except RateLimitTimeout:
-        raise HTTPException(status_code=503, detail="The AI assistant is busy right now — try again in a moment.")
+        raise HTTPException(status_code=503, detail=BUSY_DETAIL)
+
+
+def _chat_error(status_code: int, code: str, message: str) -> HTTPException:
+    """The chat page picks its wording from `code`, never from the message
+    text: codes are ai_off, busy, unreachable and timeout."""
+    return HTTPException(status_code=status_code, detail={"code": code, "message": message})
 
 
 @router.post("/chat", response_model=ChatResponse)
 def gaming_chat(body: ChatMessage, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    _acquire_ollama_or_503()
+    try:
+        _acquire_ollama_or_503()
+    except HTTPException as exc:
+        raise _chat_error(exc.status_code, "ai_off" if exc.detail == AI_OFF_DETAIL else "busy", exc.detail)
     # The facts the answer may cite are computed here, from the user's own
     # rows, before the model sees the question — see services/chat_grounding.
     history = [turn.model_dump() for turn in (body.history or [])]
@@ -59,14 +69,14 @@ def gaming_chat(body: ChatMessage, db: Session = Depends(get_db), user: User = D
     try:
         response = chat(body.message, grounding=grounding, history=history)
     except AiDisabled:
-        raise HTTPException(status_code=503, detail=AI_OFF_DETAIL)
+        raise _chat_error(503, "ai_off", AI_OFF_DETAIL)
     except ChatModelError as exc:
         # 504 when the model was too slow, 503 when it could not be reached:
         # the page shows different advice for each, and neither is stored as
         # a turn of the conversation.
         if exc.kind == "timeout":
-            raise HTTPException(status_code=504, detail=CHAT_TIMEOUT_DETAIL)
-        raise HTTPException(status_code=503, detail=CHAT_UNREACHABLE_DETAIL)
+            raise _chat_error(504, "timeout", CHAT_TIMEOUT_DETAIL)
+        raise _chat_error(503, "unreachable", CHAT_UNREACHABLE_DETAIL)
     return ChatResponse(response=response)
 
 

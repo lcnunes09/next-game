@@ -1,31 +1,42 @@
 import { describe, it, expect } from "vitest"
 import { chatErrorMessage, MAX_CHAT_MESSAGE_CHARS } from "@/lib/chatErrors"
 
-function apiError(status: number, detail: string) {
+/** The shape ApiError carries: "API error <status>: <response body>". */
+function apiError(status: number, detail: unknown) {
   const err = new Error(`API error ${status}: ${JSON.stringify({ detail })}`) as Error & { status: number }
   err.status = status
   return err
 }
+const coded = (status: number, code: string) => apiError(status, { code, message: "ignored wording" })
 
 describe("chatErrorMessage", () => {
-  it("says the AI is turned off when the backend says so", () => {
-    expect(chatErrorMessage(apiError(503, "AI is turned off."))).toMatch(/turned off/i)
+  it("picks the wording from the error code, not from the message text", () => {
+    expect(chatErrorMessage(coded(503, "ai_off"))).toMatch(/turned off/i)
+    expect(chatErrorMessage(coded(503, "busy"))).toMatch(/busy/i)
+    expect(chatErrorMessage(coded(503, "unreachable"))).toMatch(/can't reach/i)
+    expect(chatErrorMessage(coded(504, "timeout"))).toMatch(/too long/i)
   })
 
-  it("tells a busy assistant apart from an unreachable one", () => {
-    const busy = chatErrorMessage(apiError(503, "The AI assistant is busy right now — try again in a moment."))
-    const down = chatErrorMessage(apiError(503, "The assistant can't be reached right now. Make sure it is running, then try again."))
-    expect(busy).toMatch(/busy/i)
-    expect(down).toMatch(/can't reach/i)
-    expect(busy).not.toEqual(down)
+  it("ignores words in the message when the code says otherwise", () => {
+    const err = apiError(503, { code: "unreachable", message: "AI is turned off and busy" })
+    expect(chatErrorMessage(err)).toMatch(/can't reach/i)
   })
 
-  it("explains a timeout", () => {
-    expect(chatErrorMessage(apiError(504, "The assistant took too long to answer."))).toMatch(/too long/i)
+  it("tells every cause apart", () => {
+    const texts = [coded(503, "ai_off"), coded(503, "busy"), coded(503, "unreachable"), coded(504, "timeout")].map(chatErrorMessage)
+    expect(new Set(texts).size).toBe(4)
   })
 
-  it("explains an over-long message with the limit", () => {
-    expect(chatErrorMessage(apiError(422, "x"))).toContain(String(MAX_CHAT_MESSAGE_CHARS))
+  it("falls back on the status when there is no code", () => {
+    expect(chatErrorMessage({ status: 504 })).toMatch(/too long/i)
+    expect(chatErrorMessage(apiError(503, "plain text"))).toMatch(/can't reach/i)
+  })
+
+  it("explains an over-long message, with the limit, only for the length error", () => {
+    const tooLong = apiError(422, [{ type: "string_too_long", loc: ["body", "message"], msg: "too long" }])
+    expect(chatErrorMessage(tooLong)).toContain(String(MAX_CHAT_MESSAGE_CHARS))
+    const other = apiError(422, [{ type: "missing", loc: ["body", "message"], msg: "required" }])
+    expect(chatErrorMessage(other)).not.toContain(String(MAX_CHAT_MESSAGE_CHARS))
   })
 
   it("falls back to a neutral message and never repeats raw error text", () => {

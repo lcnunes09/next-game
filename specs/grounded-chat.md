@@ -54,6 +54,9 @@ never a source of them.
 - [ ] A direct, LLM-free answer for pure aggregate questions.
 
 ### Out of scope
+- Cleaning or fencing the earlier turns sent as history. They come from the
+  player's own browser, carry no tools, and their numbers are never treated
+  as known (see section 3), so a forged turn cannot make a figure pass.
 - A second LLM round-trip per message (intent classification or tool
   calling by the model). The model is a local 7B; the design must not
   depend on it being reliable at JSON or function-calling.
@@ -131,3 +134,4 @@ prompts; the synthetic error message is never sent back as history.
 | 2026-12-23 | Error states: when the model is unreachable the endpoint answers 503, when it is too slow 504 (neither names an address, neither is kept as thread history); an empty model reply becomes a plain "try again" message; an empty turn in history no longer fails the request; the page shows one message per cause and stops input at the 500 character limit | Claude Sonnet 5.5 |
 | 2026-12-23 | Validation: a follow-up with no first-person word is checked when it filters by status or platform, pulls in the player's own rows, or follows a personal question; an hours figure must be one the facts state (a close figure passes only with a rounding word such as "about", within 5%), and when a game is named it must be that game's hours or a library-wide one; a count is no longer "known" because it equals an hours figure; Nintendo Switch is a platform word; a genre or platform word the assistant cannot filter by is reported instead of silently covering the whole library; "X, do I own it?" no longer looks up "it"; game names, tags and descriptions are flattened to one line and the facts are fenced in `<library_facts>` with a rule that they are data | Claude Sonnet 5.5 |
 | 2026-12-23 | Long and slow threads: an answer stopped by the length limit ends on its last whole sentence and says it was cut short; the page gives up after 100 seconds, has a Stop button, and keeps stops and failures out of history; a pronoun can point at a game named up to ten turns back, including a catalog game; a saved thread is capped at 500 messages and a 200 character title. The chat already takes the interactive lane of the shared model bucket, so a background batch cannot starve it (the wait behind a running batch is Ollama's own queue) | Claude Sonnet 5.5 |
+| 2026-12-23 | Review follow-ups: bare "switch games" is no longer the Nintendo Switch ("Switch 2" is); a series or developer word ("Zelda", "FromSoftware") is not reported as an unrecognised filter; fact text is capped in length and loses zero-width and direction-override characters; an hours figure is matched to the longest game name named, on word boundaries | Claude Sonnet 5.5 |

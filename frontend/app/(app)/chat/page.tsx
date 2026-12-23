@@ -7,7 +7,11 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { navIcon } from "@/lib/nav"
+<<<<<<< HEAD
 import { chatErrorMessage, CHAT_TIMEOUT_MS, MAX_CHAT_MESSAGE_CHARS, STOPPED_CHAT_MESSAGE } from "@/lib/chatErrors"
+=======
+import { chatErrorMessage, GENERIC_CHAT_ERROR, MAX_CHAT_MESSAGE_CHARS } from "@/lib/chatErrors"
+>>>>>>> fix/chat-validation
 import { sendChat, loadChatSessions, saveChatSession, deleteChatSession, type ChatTurn } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
 import { warmAssistantSoon } from "@/lib/assistantWarmup"
@@ -248,7 +252,7 @@ function ChatPageBody() {
         activeId,
         [...newMessages, answer
           ? { role: "assistant", content: response }
-          : { role: "assistant", content: EMPTY_REPLY_MESSAGE, error: true }],
+          : { role: "assistant", content: GENERIC_CHAT_ERROR, error: true }],
       )
     } catch (err) {
       const aborted = (err as { name?: string } | null)?.name === "AbortError"
@@ -480,7 +484,6 @@ function ChatPageBody() {
  */
 /** The counter appears once the message is close to the limit. */
 const CHAR_COUNT_FROM = 400
-const EMPTY_REPLY_MESSAGE = "I didn't get an answer from the assistant that time. Please try asking again."
 
 export default function ChatPage() {
   const aiEnabled = useAiEnabled()

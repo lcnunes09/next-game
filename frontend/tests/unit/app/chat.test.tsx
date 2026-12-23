@@ -107,16 +107,16 @@ describe("ChatPage failures", () => {
     await new Promise((resolve) => setTimeout(resolve, 900))
   })
 
-  function failure(status: number, detail: string) {
-    const err = new Error(`API error ${status}: ${JSON.stringify({ detail })}`) as Error & { status: number }
+  function failure(status: number, code: string) {
+    const err = new Error(`API error ${status}: ${JSON.stringify({ detail: { code, message: "x" } })}`) as Error & { status: number }
     err.status = status
     return err
   }
 
   it("shows a different message for a busy assistant and a timeout", async () => {
     mockSendChat
-      .mockRejectedValueOnce(failure(503, "The AI assistant is busy right now"))
-      .mockRejectedValueOnce(failure(504, "took too long"))
+      .mockRejectedValueOnce(failure(503, "busy"))
+      .mockRejectedValueOnce(failure(504, "timeout"))
     await renderReady()
 
     await ask("first", 1)
@@ -127,7 +127,7 @@ describe("ChatPage failures", () => {
 
   it("never sends a failed turn, or an empty one, back as history", async () => {
     mockSendChat
-      .mockRejectedValueOnce(failure(503, "down"))
+      .mockRejectedValueOnce(failure(503, "unreachable"))
       .mockResolvedValueOnce({ response: "" })
       .mockResolvedValueOnce({ response: "ok" })
     await renderReady()

@@ -56,15 +56,22 @@ CATALOG_LOOKUP_CANDIDATE_CAP = 200
 #: so one game's blurb can't dominate the token budget.
 CATALOG_DESCRIPTION_CHARS = 200
 
-_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f\u2028\u2029<>]")
+#: Control characters, angle brackets, zero-width characters and the
+#: bidirectional overrides that can make text read differently from how it
+#: is stored.
+_INVISIBLE_CHARS_RE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+_CONTROL_CHARS_RE = re.compile("[\x00-\x1f\x7f<>\u2028\u2029]")
+#: Longest third-party name or tag list allowed into the prompt.
+FACT_TEXT_LIMIT = 120
 
 
-def clean_fact_text(text: Optional[str]) -> str:
+def clean_fact_text(text: Optional[str], limit: int = FACT_TEXT_LIMIT) -> str:
     """Third-party text (a game's name, genres, description) as it is allowed
     into the prompt: on one line, without control characters or angle
     brackets. A name that carried a line break could otherwise forge a
     "Question:" line or close the fence around the facts."""
-    return " ".join(_CONTROL_CHARS_RE.sub(" ", text or "").split())
+    visible = _INVISIBLE_CHARS_RE.sub("", text or "")  # removed, not spaced: they sit inside words
+    return " ".join(_CONTROL_CHARS_RE.sub(" ", visible).split())[:limit].rstrip()
 
 
 _safe = clean_fact_text
@@ -164,7 +171,7 @@ _PLATFORM_GROUPS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("vita", (platform_defs.PS_VITA,), "PS Vita"),
     ("playstation", (platform_defs.PLAYSTATION,) + platform_defs.PS_CONSOLES, "PlayStation"),
     ("nintendo switch", (platform_defs.SWITCH,), "Nintendo Switch"),
-    ("switch games", (platform_defs.SWITCH,), "Nintendo Switch"),
+    ("switch 2", (platform_defs.SWITCH,), "Nintendo Switch"),
     ("on my switch", (platform_defs.SWITCH,), "Nintendo Switch"),
     ("on switch", (platform_defs.SWITCH,), "Nintendo Switch"),
     ("my switch", (platform_defs.SWITCH,), "Nintendo Switch"),
@@ -324,9 +331,9 @@ def game_fact_lines(ug: UserGame, subscription_sources: Optional[list[str]] = No
         parts.append(f"main story length: {signal.hltb_main_hours}h")
     platforms = ug.platforms
     if platforms:
-        parts.append(f"owned on: {_safe(', '.join(platforms))}")
+        parts.append(f"owned on: {_safe(', '.join(platforms), 300)}")
     if game.igdb_platforms:
-        parts.append(f"released on: {_safe(', '.join(game.igdb_platforms))}")
+        parts.append(f"released on: {_safe(', '.join(game.igdb_platforms), 300)}")
     if subscription_sources:
         parts.append("in subscription: " + ", ".join(subscriptions.LABELS.get(s, s) for s in subscription_sources))
     if on_wishlist:
@@ -423,7 +430,7 @@ def hours_by_game(facts_text: str, names: list[str]) -> tuple[dict[str, set[floa
         rest = line
         present = []
         for name in ordered:
-            pattern = re.compile(re.escape(name), re.IGNORECASE)
+            pattern = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)", re.IGNORECASE)
             if pattern.search(rest):
                 present.append(name)
                 rest = pattern.sub(" ", rest)
@@ -671,9 +678,9 @@ def catalog_game_fact_lines(game: Game, on_wishlist: bool) -> str:
     status/hours/rating-by-you, since there is none)."""
     parts = [f"{_safe(game.name)} — owned: no"]
     if game.genres:
-        parts.append(f"genres: {_safe(', '.join(game.genres))}")
+        parts.append(f"genres: {_safe(', '.join(game.genres), 300)}")
     if game.themes:
-        parts.append(f"themes: {_safe(', '.join(game.themes))}")
+        parts.append(f"themes: {_safe(', '.join(game.themes), 300)}")
     if game.developer:
         parts.append(f"developer: {_safe(game.developer)}")
     if game.release_year:
@@ -683,10 +690,10 @@ def catalog_game_fact_lines(game: Game, on_wishlist: bool) -> str:
     if game.hltb_main:
         parts.append(f"main story length: ~{round(game.hltb_main)}h")
     if game.igdb_platforms:
-        parts.append(f"available on: {_safe(', '.join(game.igdb_platforms))}")
+        parts.append(f"available on: {_safe(', '.join(game.igdb_platforms), 300)}")
     parts.append(f"on wishlist: {'yes' if on_wishlist else 'no'}")
     if game.description:
-        parts.append(f"description: {_safe(game.description[:CATALOG_DESCRIPTION_CHARS])}")
+        parts.append(f"description: {_safe(game.description[:CATALOG_DESCRIPTION_CHARS], CATALOG_DESCRIPTION_CHARS)}")
     return "; ".join(parts)
 
 
@@ -729,6 +736,7 @@ def _is_personal(message: str, fired: list[str], history: Optional[list],
     return False
 
 
+<<<<<<< HEAD
 def _catalog_referent(history: list, rows: list[UserGame], wishlist: dict[int, str], db: Session) -> list[Game]:
     """The catalog game (not in the library or wishlist) the most recent turn
     naming one is about, for a pronoun with no library game to point at."""
@@ -740,6 +748,19 @@ def _catalog_referent(history: list, rows: list[UserGame], wishlist: dict[int, s
         if found:
             return found
     return []
+=======
+def _names_a_game_or_developer(word: str, rows: list[UserGame], db: Session) -> bool:
+    """Whether `word` is part of a game's name or a developer's, in the
+    library or the catalog."""
+    needle = word.lower()
+    for ug in rows:
+        game = ug.game
+        if game is not None and (needle in (game.name or "").lower() or needle in (game.developer or "").lower()):
+            return True
+    return db.query(Game.id).filter(
+        or_(Game.name.ilike(f"%{needle}%"), Game.developer.ilike(f"%{needle}%"))
+    ).first() is not None
+>>>>>>> fix/chat-validation
 
 
 def build_grounding(
@@ -822,6 +843,8 @@ def build_grounding(
     recency = requests_recency(message)
     if genre is None and platform is None:
         unknown = detect_unrecognised_filter(message)
+        if unknown and _names_a_game_or_developer(unknown, rows, db):
+            unknown = None  # a series or developer ("Zelda", "FromSoftware"), not a missing filter
         if unknown:
             blocks.append(
                 f"Note: '{unknown}' is not a genre, status or platform this assistant can filter by, "
