@@ -21,3 +21,16 @@ async def test_a_window_question_is_answered_without_the_model(client, db, messa
     assert fake.calls == []
     assert response.json()["source"] == "direct"
     assert "7777" not in response.json()["response"]
+
+
+async def test_the_answer_content_matches_the_data(client, db):
+    from datetime import datetime, timedelta
+    from models import UserGame
+
+    seed_library(db, make_user(db))
+    row = db.query(UserGame).first()
+    row.last_played = datetime.utcnow() - timedelta(days=1)
+    db.commit()
+    response = await ask(client, "What did I play last week?", FakeOllama("unused"))
+    assert row.game.name in response.json()["response"]
+    assert "not hours per week" in response.json()["response"]

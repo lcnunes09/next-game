@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from typing import Optional
 
@@ -492,10 +492,21 @@ class Vocabulary(dict):
         ) if contextual else None
 
 
-def _plurals(term: str) -> list[str]:
+def _variants(term: str) -> list[str]:
+    """The spellings a player might use for a tag: the tag itself, its plural
+    and its singular ("Zombies" is found by "zombie games", "Strategy" by
+    "strategies")."""
+    out = [term]
     if re.search(r"[^aeiou]y$", term):
-        return [term[:-1] + "ies"]
-    return [term + "s"]
+        out.append(term[:-1] + "ies")
+    else:
+        out.append(term + "s")
+    if term.endswith("ies") and len(term) > 4:
+        # "strategies" -> "strategy", but "zombies" -> "zombie": keep both
+        out.extend([term[:-3] + "y", term[:-1]])
+    elif term.endswith("s") and not term.endswith("ss") and len(term) > 3:
+        out.append(term[:-1])
+    return out
 
 
 def library_vocabulary(rows: list[UserGame]) -> Vocabulary:
@@ -514,8 +525,10 @@ def library_vocabulary(rows: list[UserGame]) -> Vocabulary:
                 continue
             if term in _NOT_A_FILTER_WORDS or term in _EVERYDAY_WORDS:
                 continue
-            for phrase in [term, *_plurals(term)]:
-                vocab.setdefault(phrase, (EXACT + term,))
+            for phrase in _variants(term):
+                known = vocab.get(phrase, ())
+                if EXACT + term not in known:
+                    vocab[phrase] = (*known, EXACT + term)
     library_only = frozenset(k for k in vocab if k not in _GENRE_TERMS)
     vocab.update(_GENRE_TERMS)
     return Vocabulary(vocab, library_only)
@@ -571,7 +584,7 @@ _NOT_A_FILTER_WORDS = frozenset("""
     i you we game library steam what which how
 """.split())
 _FILTER_WORD_RE = re.compile(
-    r"\b(?:my|any|which|what|the|of my)\s+([a-z][a-z\-']{3,24})\s+games\b", re.IGNORECASE,
+    r"\b(?:my|any|which|what|the|of my)\s+([a-z0-9][a-z0-9\-']{1,24})\s+games\b", re.IGNORECASE,
 )
 
 
@@ -730,7 +743,8 @@ def direct_title_answer(message: str, resolved: list, *, from_history: bool) -> 
     if _FINISHED_Q.search(message.lower().replace("\u2019", "'")):
         if ug.status == "played":
             return f"Yes. {name} is marked as played in your library ({played})."
-        return f"Not yet. {name} is marked as {ug.status} in your library ({played})."
+        lead = "No." if ug.status == "abandoned" else "Not yet."
+        return f"{lead} {name} is marked as {ug.status} in your library ({played})."
     if _HOURS_Q.search(text):
         return f"You have played {name} for {played}."
     return None
@@ -749,11 +763,22 @@ def _without_titles(message: str, resolved: list) -> str:
 
 _WINDOW_RES: tuple[tuple[str, re.Pattern], ...] = (
     ("2weeks", re.compile(r"\b(?:last|past|previous) (?:two|2) weeks\b|\bfortnight\b")),
-    ("week", re.compile(r"\b(?:last|past|this) week\b|\blast 7 days\b|\bpast seven days\b")),
-    ("month", re.compile(r"\b(?:last|past|this) month\b|\blast 30 days\b")),
+    ("week", re.compile(r"\b(?:last|past) week\b|\blast 7 days\b|\bpast seven days\b")),
+    ("month", re.compile(r"\b(?:last|past) month\b|\blast 30 days\b")),
 )
 _WINDOW_DAYS = {"week": 7, "month": 30}
 _WINDOW_LABEL = {"2weeks": "the last two weeks", "week": "the last 7 days", "month": "the last 30 days"}
+
+
+def _utcnow() -> datetime:
+    """Now as a naive UTC time, the way last_played is stored."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _has_extra_request(message: str) -> bool:
+    """True when the question carries a second request, a comparison or a
+    reason ("and", "why", "should"...), which only a model can answer."""
+    return bool(_NOT_PLAIN_AGGREGATE & set(_norm_term(message).split()) - {"it", "that", "this"})
 
 
 def detect_time_window(message: str) -> Optional[str]:
@@ -773,7 +798,11 @@ def direct_time_window_answer(window: str, rows: list[UserGame], now: datetime) 
     rows = [ug for ug in rows if ug.game is not None]
     label = _WINDOW_LABEL[window]
     if window == "2weeks":
-        recent = sorted((ug for ug in rows if (ug.playtime_2weeks or 0) > 0),
+        # Steam's two-week figure refreshes only when the library syncs, so a
+        # game is listed only when its own last-played date agrees.
+        cutoff = now - timedelta(days=14)
+        recent = sorted((ug for ug in rows if (ug.playtime_2weeks or 0) > 0
+                         and ug.last_played is not None and ug.last_played >= cutoff),
                         key=lambda ug: ug.playtime_2weeks, reverse=True)
         if not recent:
             return f"You have no games with playtime recorded in {label}."
@@ -939,8 +968,8 @@ def filtered_library(rows: list[UserGame], *, genre: Optional[GenreMatch],
 #: question ("How long have I played it?" and "The Long Dark") is not named by
 #: it; a title written out in full is still found by the exact match.
 _QUESTION_WORDS = frozenset("""
-    long many much play played playing hours hour time times game games most
-    last have been does with what that this which when where finish finished
+    long many much play played playing hours hour times games most
+    have been does with what that this which when where finish finished
     complete completed beat beaten tell about from there their they them
 """.split())
 
@@ -1082,6 +1111,30 @@ def catalog_game_fact_lines(game: Game, on_wishlist: bool) -> str:
 
 
 # ── Assembly ───────────────────────────────────────────────────────────────
+
+def referent_is_unambiguous(history: Optional[list], resolved: list, rows: list[UserGame],
+                            wishlist: dict[int, str]) -> bool:
+    """True when "it" can only mean `resolved`: the latest user turn that names
+    a game names exactly those games, and the assistant's latest reply names
+    no other game. A model answers an ambiguous follow-up; a direct answer
+    must not guess which game was meant."""
+    wanted = {r.game_id for r in resolved}
+    for turn in reversed((history or [])[-REFERENT_HISTORY_TURNS:]):
+        if turn.get("role") != "user":
+            continue
+        found = resolve_library_games(turn.get("content") or "", rows, wishlist)
+        if found:
+            if {r.game_id for r in found} != wanted:
+                return False
+            break
+    else:
+        return False
+    for turn in reversed(history or []):
+        if turn.get("role") == "assistant":
+            named = {r.game_id for r in resolve_library_games(turn.get("content") or "", rows, wishlist)}
+            return named <= wanted
+    return True
+
 
 def resolve_referent(message: str, history: Optional[list], rows: list[UserGame],
                      wishlist: dict[int, str]) -> list[ResolvedTitle]:
@@ -1371,8 +1424,8 @@ def build_grounding(
 
     aggregate_answer = None
     window = detect_time_window(message)
-    if window is not None and not resolved and genre is None and platform is None and not (_NOT_PLAIN_AGGREGATE & set(_norm_term(message).split()) - {"it", "that", "this"}):
-        aggregate_answer = direct_time_window_answer(window, rows, now or datetime.now())
+    if window is not None and not resolved and genre is None and platform is None and not _has_extra_request(message):
+        aggregate_answer = direct_time_window_answer(window, rows, now or _utcnow())
         fired.append("direct_time_window")
     if genre is not None and platform is None and (not resolved or "history_referent" in fired):
         aggregate_answer = direct_subset_answer(message, genre, history, rows)
@@ -1388,6 +1441,10 @@ def build_grounding(
             fired.append("direct_genres")
     if aggregate_answer is None and resolved and genre is None and platform is None:
         aggregate_answer = direct_title_answer(message, resolved, from_history="history_referent" in fired)
+    if resolved and genre is None and platform is None:
+        from_history = "history_referent" in fired
+        if not from_history or referent_is_unambiguous(history, resolved, rows, wishlist):
+            aggregate_answer = direct_title_answer(message, resolved, from_history=from_history)
         if aggregate_answer is not None:
             fired.append("direct_title")
     # One plain aggregate, with no title, filter or earlier turn involved.
