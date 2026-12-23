@@ -3624,3 +3624,61 @@ class TestScoreWishlistDiscoverGames:
 
         assert len(out) == 1
         mock_get_embedding.assert_called_once()
+
+
+class TestRetrainUsesOutcomes:
+    """A recommended game the user went on to play counts as a positive example,
+    even when its total playtime is still short (enhanced-recommendations Phase 5c).
+    Passive misses are never turned into negatives (spec: only active negative
+    feedback is penalised)."""
+
+    def _setup(self, db, outcome: dict | None):
+        from models import RecommendationOutcome
+
+        user = make_user(db)
+        for i in range(2):
+            g = make_game(db, steam_appid=100 + i, name=f"Liked {i}")
+            make_user_game(db, user, g, playtime_minutes=200, status="played")
+        for i in range(2):
+            g = make_game(db, steam_appid=200 + i, name=f"Abandoned {i}")
+            make_user_game(db, user, g, playtime_minutes=45, status="abandoned")
+        started = make_game(db, steam_appid=300, name="Just started")
+        make_user_game(db, user, started, playtime_minutes=20, status="backlog")
+        if outcome is not None:
+            delivered = make_recommendation_delivered(db, user, started)
+            db.add(RecommendationOutcome(
+                delivered_id=delivered.id, user_id=user.id, game_id=started.id, **outcome,
+            ))
+            db.commit()
+        return started
+
+    def _labels_by_game(self, db, started):
+        captured = {}
+
+        def fake_gate(training_examples, previous_ndcg=None):
+            captured["examples"] = training_examples
+            return True, {"outcome": "accepted"}
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch("recommender.hybrid._evaluate_ranker_candidate", side_effect=fake_gate),
+            patch("recommender.logistic_ranker.save_ranker_model"),
+        ):
+            retrain_models(db)
+        return captured["examples"]
+
+    def test_played_outcome_makes_a_short_playtime_game_positive(self, db: Session):
+        started = self._setup(db, {"played_within_7d": True, "finished_within_30d": None})
+        examples = self._labels_by_game(db, started)
+        assert sum(e["label"] for e in examples) == 3  # 2 liked + the played recommendation
+
+    def test_without_an_outcome_the_same_game_stays_negative(self, db: Session):
+        started = self._setup(db, None)
+        examples = self._labels_by_game(db, started)
+        assert sum(e["label"] for e in examples) == 2
+
+    def test_a_missed_outcome_does_not_create_an_extra_negative_signal(self, db: Session):
+        started = self._setup(db, {"played_within_7d": False, "finished_within_30d": None})
+        examples = self._labels_by_game(db, started)
+        assert sum(e["label"] for e in examples) == 2

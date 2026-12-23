@@ -12,6 +12,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from models import ModelPerformance, RecommendationDelivered, RecommendationOutcome, UserGame
@@ -182,3 +183,21 @@ def calibrate(db: Session, user_id: int, min_samples: Optional[int] = None) -> d
         "raw_ece": raw_ece,
         "calibrated_ece": calibrated_ece,
     }
+
+
+def positive_outcome_game_ids(db: Session, user_id: int) -> set[int]:
+    """
+    Games this user went on to play (within 7 days) or finish (within 30 days)
+    after being recommended them. Used as extra positive training signal.
+    Misses are deliberately not returned: passive non-engagement is not a
+    negative signal (specs/enhanced-recommendations.md, open questions).
+    """
+    rows = (
+        db.query(RecommendationOutcome.game_id)
+        .filter(
+            RecommendationOutcome.user_id == user_id,
+            or_(RecommendationOutcome.played_within_7d.is_(True), RecommendationOutcome.finished_within_30d.is_(True)),
+        )
+        .all()
+    )
+    return {game_id for (game_id,) in rows}
