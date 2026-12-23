@@ -71,3 +71,11 @@ export function chatErrorMessage(err: unknown): string {
   }
   return GENERIC_CHAT_ERROR
 }
+
+/** Whether sending the same message again could work. Not for an AI that is
+ *  switched off, a message that is too long, or any other refused request:
+ *  the player has to change something first. */
+export function isRetryableChatError(err: unknown): boolean {
+  if (codeOf(detailOf(err)) === "ai_off") return false
+  return statusOf(err) !== 422
+}

@@ -320,6 +320,17 @@ export type WishlistItem = DiscoverItem
 
 /** One Mood Search result — a real, retrieved game the model picked from a
  *  bounded candidate list, never a name it invented. */
+/** A library game a chat answer names, for the card under the answer. */
+export interface ChatGameRef {
+  game_id: number
+  name: string
+  status: string
+  hours: number
+  steam_appid: number | null
+  header_image: string | null
+  igdb_cover_url: string | null
+}
+
 export interface MoodMatch {
   game_id: number
   name: string

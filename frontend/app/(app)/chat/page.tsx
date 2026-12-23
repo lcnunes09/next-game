@@ -8,8 +8,10 @@ import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { navIcon } from "@/lib/nav"
 import { AnswerBadge } from "@/components/chat/AnswerBadge"
+import { ChatGameCards } from "@/components/chat/ChatGameCards"
+import type { ChatGameRef } from "@/types"
 import {
-  chatErrorMessage, CHAT_TIMEOUT_MS, GENERIC_CHAT_ERROR, MAX_CHAT_MESSAGE_CHARS, STILL_WORKING_MS, STOPPED_CHAT_MESSAGE,
+  chatErrorMessage, isRetryableChatError, CHAT_TIMEOUT_MS, GENERIC_CHAT_ERROR, MAX_CHAT_MESSAGE_CHARS, STILL_WORKING_MS, STOPPED_CHAT_MESSAGE,
 } from "@/lib/chatErrors"
 import { sendChat, loadChatSessions, saveChatSession, deleteChatSession, type ChatTurn } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
@@ -27,6 +29,10 @@ interface Message {
   /** How the backend made an assistant answer (see AnswerBadge). */
   source?: string
   dropped?: number
+  /** Library games the answer names, shown as cards under it. */
+  games?: ChatGameRef[]
+  /** An error turn the player may send again (not one they stopped). */
+  retryable?: true
 }
 
 //: How many prior turns go back with each message. The backend trims
@@ -239,12 +245,12 @@ function ChatPageBody() {
   }, [persistSession])
 
   // ── Send message ──────────────────────────────────────────────────────────
-  async function send(text: string) {
+  async function send(text: string, base: Message[] = activeMessages) {
     if (!text.trim() || !steamId || loading || !activeId) return
     setInput("")
 
-    const newMessages: Message[] = [...activeMessages, { role: "user", content: text }]
-    const isFirst = activeMessages.length === 0
+    const newMessages: Message[] = [...base, { role: "user", content: text }]
+    const isFirst = base.length === 0
     const title = isFirst ? text.slice(0, 50) + (text.length > 50 ? "…" : "") : undefined
     updateSession(activeId, newMessages, title)
     setLoading(true)
@@ -257,21 +263,21 @@ function ChatPageBody() {
     setLiveStatus("")
     let outcome = "Answer received."
 
-    const history: ChatTurn[] = activeMessages
+    const history: ChatTurn[] = base
       .filter((m) => !m.error && m.content.trim() !== "")
       .slice(-HISTORY_TURNS)
       .map(({ role, content }) => ({ role, content }))
 
     try {
-      const { response, source, dropped_sentences } = await sendChat(text, { history, signal: controller.signal })
+      const { response, source, dropped_sentences, games } = await sendChat(text, { history, signal: controller.signal })
       // An empty answer is stored as a failed turn, never as a real one:
       // sent back later as history it would be refused by the backend.
       const answer = (response ?? "").trim()
       updateSession(
         activeId,
         [...newMessages, answer
-          ? { role: "assistant", content: response, source, dropped: dropped_sentences }
-          : { role: "assistant", content: GENERIC_CHAT_ERROR, error: true }],
+          ? { role: "assistant", content: response, source, dropped: dropped_sentences, games }
+          : { role: "assistant", content: GENERIC_CHAT_ERROR, error: true, retryable: true }],
       )
     } catch (err) {
       const aborted = (err as { name?: string } | null)?.name === "AbortError"
@@ -279,7 +285,10 @@ function ChatPageBody() {
       const content = timedOut
         ? chatErrorMessage({ status: 504 })
         : aborted ? STOPPED_CHAT_MESSAGE : chatErrorMessage(err)
-      updateSession(activeId, [...newMessages, { role: "assistant", content, error: true }])
+      updateSession(activeId, [
+        ...newMessages,
+        { role: "assistant", content, error: true, ...(aborted && !timedOut || !isRetryableChatError(err) ? {} : { retryable: true as const }) },
+      ])
     } finally {
       clearTimeout(timer)
       clearTimeout(stillWorking)
@@ -287,6 +296,15 @@ function ChatPageBody() {
       setLiveStatus(outcome)
       setLoading(false)
     }
+  }
+
+  /** Send the last question again: the failed turn and the question it was
+   *  for are replaced, so the thread does not repeat the question. */
+  function retryLast() {
+    const last = activeMessages[activeMessages.length - 1]
+    const asked = activeMessages[activeMessages.length - 2]
+    if (!last?.retryable || asked?.role !== "user") return
+    void send(asked.content, activeMessages.slice(0, -2))
   }
 
   return (
@@ -445,6 +463,12 @@ function ChatPageBody() {
                 >
                   {msg.content}
                   {msg.role === "assistant" && <AnswerBadge source={msg.source} dropped={msg.dropped} />}
+                  {msg.role === "assistant" && <ChatGameCards games={msg.games} />}
+                  {msg.retryable && i === activeMessages.length - 1 && !loading && (
+                    <div className="mt-2">
+                      <Button size="sm" variant="outline" onClick={retryLast}>Try again</Button>
+                    </div>
+                  )}
                 </div>
               </div>
             ))}

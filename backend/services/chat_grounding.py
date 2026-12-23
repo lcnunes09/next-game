@@ -904,24 +904,72 @@ def _pretty_label(label: str) -> str:
     return {"rpg": "RPG", "rpgs": "RPGs", "fps": "FPS", "rts": "RTS", "tbs": "TBS", "moba": "MOBA"}.get(label, label)
 
 
+# What may follow a title without making it a different (unowned) title: a
+# number or roman numeral ("Hades II", "Portal 3"), or a subtitle after a colon
+# or dash that starts with a capital or digit ("Half-Life 2: Episode One").
+_CONTINUES_TITLE = re.compile(
+    r"\s*(?:[:\-\u2013\u2014]\s*[A-Z0-9]|\s(?:[IVXivx]{1,5}|\d{1,3})\b(?!\s*(?:h\b|hours?\b|hrs?\b|%)))"
+)
+# A single-word title is also an ordinary word ("Control", "It", "Inside").
+# It only counts when written exactly as titled, and not as the first word of
+# a sentence or list item, unless the answer quotes or bolds it.
+_SENTENCE_START = re.compile(r"(?:^|[.!?:\n]\s*|^\s*(?:[-*\u2022]|\d+[.)])\s*)$")
+_QUOTES = "\"'\u201c\u2018*_`"
+
+
+def _is_plain_word_title(name: str) -> bool:
+    return len(name.split()) == 1 and name.isalpha()
+
+
+# One-word titles that are also everyday words. At the start of a sentence they
+# are far more likely to be the word than the game, so they get no card there.
+# Extend this list when a real title turns out to read as a plain word.
+_COMMON_TITLE_WORDS = frozenset("""
+    it inside control journey limbo return unpacked firewatch stray flow inscryption observation
+    dishonored remember alone them us tomorrow before after again always never together
+    life dust fuel hunt pressure rise brothers
+""".split())
+
+
+def games_named_in(text: str, rows: list[UserGame], cap: Optional[int] = None) -> list[UserGame]:
+    """Library games named in `text`, in the order they appear. Longer names
+    are matched first and their text blanked out, so "Portal" is not found
+    inside "Portal 2". A name followed by what reads as a longer title ("Hades
+    II") is not that game, and a one-word title that is also an everyday word
+    only counts when it is written like a title."""
+    content = text or ""
+    lowered = content.lower()
+    candidates = sorted(
+        (ug for ug in rows if ug.game is not None and _safe(ug.game.name).lower() in lowered),
+        key=lambda ug: len(_safe(ug.game.name)), reverse=True)
+    found: list[tuple[int, UserGame]] = []
+    for ug in candidates:
+        name = _safe(ug.game.name)
+        plain = _is_plain_word_title(name)
+        pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", 0 if plain else re.IGNORECASE)
+        hit = None
+        for match in pattern.finditer(content):
+            if _CONTINUES_TITLE.match(content, match.end()):
+                continue
+            before = content[:match.start()]
+            quoted = bool(before) and before[-1] in _QUOTES
+            if plain and not quoted and name.lower() in _COMMON_TITLE_WORDS and _SENTENCE_START.search(before):
+                continue
+            hit = match
+            break
+        if hit is not None:
+            found.append((hit.start(), ug))
+            content = pattern.sub(lambda m: " " * len(m.group(0)), content)
+    found.sort(key=lambda item: item[0])
+    games = [ug for _pos, ug in found]
+    return games[:cap] if cap is not None else games
+
+
 def _names_in_last_answer(history: Optional[list], rows: list[UserGame]) -> list[UserGame]:
-    """Library games named in the assistant's latest reply. Longer names are
-    matched first and their text blanked out, so "Portal" is not found inside
-    "Portal 2"."""
+    """Library games named in the assistant's latest reply."""
     for turn in reversed(history or []):
         if isinstance(turn, dict) and turn.get("role") == "assistant":
-            content = turn.get("content") or ""
-            lowered = content.lower()
-            found = []
-            candidates = sorted(
-                (ug for ug in rows if ug.game is not None and _safe(ug.game.name).lower() in lowered),
-                key=lambda ug: len(_safe(ug.game.name)), reverse=True)
-            for ug in candidates:
-                pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(_safe(ug.game.name))}(?![A-Za-z0-9])", re.IGNORECASE)
-                if pattern.search(content):
-                    found.append(ug)
-                    content = pattern.sub(" ", content)
-            return found
+            return games_named_in(turn.get("content") or "", rows)
     return []
 
 

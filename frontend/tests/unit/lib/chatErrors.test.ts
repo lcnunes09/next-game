@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { chatErrorMessage, MAX_CHAT_MESSAGE_CHARS } from "@/lib/chatErrors"
+import { chatErrorMessage, isRetryableChatError, MAX_CHAT_MESSAGE_CHARS } from "@/lib/chatErrors"
 
 /** The shape ApiError carries: "API error <status>: <response body>". */
 function apiError(status: number, detail: unknown) {
@@ -43,5 +43,21 @@ describe("chatErrorMessage", () => {
     const text = chatErrorMessage(new Error("TypeError: failed to fetch http://internal-host:11434"))
     expect(text).not.toContain("internal-host")
     expect(text.length).toBeGreaterThan(10)
+  })
+})
+
+
+describe("isRetryableChatError", () => {
+  it("offers Try again when waiting or retrying can help", () => {
+    expect(isRetryableChatError(coded(503, "busy"))).toBe(true)
+    expect(isRetryableChatError(coded(503, "unreachable"))).toBe(true)
+    expect(isRetryableChatError(coded(504, "timeout"))).toBe(true)
+    expect(isRetryableChatError(new Error("network down"))).toBe(true)
+  })
+
+  it("does not offer it when sending the same message again cannot work", () => {
+    expect(isRetryableChatError(coded(503, "ai_off"))).toBe(false)
+    expect(isRetryableChatError(apiError(422, [{ type: "string_too_long", loc: ["body", "message"] }]))).toBe(false)
+    expect(isRetryableChatError(apiError(422, "bad"))).toBe(false)
   })
 })

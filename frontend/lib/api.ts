@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult } from "@/types"
+import type { UserGame, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult, ChatGameRef } from "@/types"
 export type { FeedbackStats } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
@@ -325,7 +325,7 @@ export interface ChatTurn {
 export function sendChat(
   message: string,
   opts: { history?: ChatTurn[]; context_game_ids?: number[]; signal?: AbortSignal } = {}
-): Promise<{ response: string; source?: string; dropped_sentences?: number }> {
+): Promise<{ response: string; source?: string; dropped_sentences?: number; games?: ChatGameRef[] }> {
   return apiFetch(`/api/llm/chat`, {
     method: "POST",
     signal: opts.signal,
