@@ -33,22 +33,27 @@ export function AnswerFeedback({
   const [open, setOpen] = useState(false)
   const [note, setNote] = useState("")
   const [gameId, setGameId] = useState("")
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<"error" | "off" | null>(null)
   const [busy, setBusy] = useState(false)
 
   if (turnId == null) return null
 
   async function submit(body: ChatFeedbackBody) {
     setBusy(true)
-    setFailed(false)
+    setFailed(null)
     try {
       await onSend(body)
       setDone(true)
-    } catch {
-      setFailed(true)
+    } catch (err) {
+      // 409: the player turned learning off since this answer was shown.
+      setFailed((err as { status?: number } | null)?.status === 409 ? "off" : "error")
     } finally {
       setBusy(false)
     }
+  }
+
+  if (failed === "off") {
+    return <p role="alert" className="mt-2 text-xs text-text-muted">Chat learning is turned off, so this was not saved. Turn it on with `next-game chat-data on`.</p>
   }
 
   if (done) return <p className="mt-2 text-xs text-text-muted">Thanks, noted. It stays on this computer.</p>
@@ -110,7 +115,7 @@ export function AnswerFeedback({
           <Button type="submit" size="sm" disabled={busy || !note.trim()}>Send note</Button>
         </form>
       )}
-      {failed && <p role="alert" className="mt-1 text-xs text-red-400">That could not be saved. Try again.</p>}
+      {failed === "error" && <p role="alert" className="mt-1 text-xs text-red-400">That could not be saved. Try again.</p>}
     </div>
   )
 }
