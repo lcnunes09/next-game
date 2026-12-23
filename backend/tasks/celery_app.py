@@ -52,6 +52,10 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(hour=6, minute=0),
         "args": [],
     },
+    "measure-recommendation-outcomes-daily": {
+        "task": "tasks.sync_tasks.measure_recommendation_outcomes_task",
+        "schedule": crontab(hour=7, minute=0),
+    },
     "enrich-igdb-hourly": {
         "task": "tasks.sync_tasks.enrich_igdb_task",
         "schedule": crontab(minute=0),
