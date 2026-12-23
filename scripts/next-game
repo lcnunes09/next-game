@@ -289,7 +289,8 @@ usage() {
     "Turn the AI (chat, mood search, AI explanations, review check) on or off." \
     "Off stops Ollama and keeps it stopped, so no model is run or kept in" \
     "memory; the rest of the app works the same. Your data and the downloaded" \
-    "model are kept. On by default."
+    "model are kept. On by default. If the secrets come from 1Password and you" \
+    "are not signed in, the command stops, changes nothing and says what to do."
 
   help_cmd "secrets on|off|status" "secrets on" \
     "This is optional. Get your secrets (API keys, the auth secrets, the token key) from" \
@@ -1031,18 +1032,25 @@ cmd_llm() {
 cmd_ai() {
   case "${1:-}" in
     off|on)
-      local mode="$1"
+      local mode="$1" previous=""
+      [[ -f "$AI_FILE" ]] && previous="$(cat "$AI_FILE")"
       mkdir -p "$(dirname "$AI_FILE")"
       if [[ "$mode" == off ]]; then printf 'off\n' > "$AI_FILE"; else rm -f "$AI_FILE"; fi
       if docker_ready && grep -qx backend < <(compose ps --status running --services 2>/dev/null); then
+        # Recreating the app services is the step that needs the secrets (and
+        # so 1Password). It runs first: if it fails, the saved setting goes
+        # back to what it was and nothing else is touched, so `ai status`
+        # never says something the running app does not do.
+        if ! compose up -d --no-deps "${AI_SERVICES[@]}"; then
+          if [[ -n "$previous" ]]; then printf '%s\n' "$previous" > "$AI_FILE"; else rm -f "$AI_FILE"; fi
+          die "Could not restart the app with AI $mode, so nothing was changed: AI is still $(ai_state). If the secrets come from 1Password, sign in to it (open the 1Password app, or run: op signin) and run: next-game ai $mode. To avoid 1Password, run: next-game secrets off"
+        fi
         if [[ "$mode" == off ]]; then
-          compose up -d --no-deps "${AI_SERVICES[@]}"
           say "Stopping Ollama (the downloaded model is kept)"
           compose stop ollama
         else
           say "Starting Ollama"
           compose up -d ollama
-          compose up -d --no-deps "${AI_SERVICES[@]}"
         fi
         wait_backend
       else
