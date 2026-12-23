@@ -1,8 +1,8 @@
 # Spec: Encrypt stored platform tokens
 
-> **Status**: `implemented` (Phases 1 to 3 built; pull request awaits the owner)
+> **Status**: `done` (Phases 1 to 3 built and merged: #336, with the one-time key display in #337; documentation wording in the same changes)
 > **Area**: `full-stack` (backend model layer, `scripts/next-game`, `docker-compose.yml`, docs)
-> **Last updated**: 2026-12-20
+> **Last updated**: 2026-12-23
 
 ---
 
@@ -39,29 +39,29 @@ enough to cover a future secret column by changing its column type.
 ## 2. Requirements
 
 ### Must-have
-- [ ] `platform_accounts.oauth_token` is stored as authenticated ciphertext.
+- [x] `platform_accounts.oauth_token` is stored as authenticated ciphertext.
       A dump or a raw `SELECT` shows no usable token.
-- [ ] The key never lives in the database, in `pg_dump` output, in the off-machine
+- [x] The key never lives in the database, in `pg_dump` output, in the off-machine
       backup folder, in git, or in logs.
-- [ ] The key is created automatically on first run, mode `600`, by the tooling
+- [x] The key is created automatically on first run, mode `600`, by the tooling
       (not by app containers racing each other).
-- [ ] Fail closed: with no usable key the app never writes a plain-text token and
+- [x] Fail closed: with no usable key the app never writes a plain-text token and
       never silently creates a different key over data already encrypted.
-- [ ] Existing plain-text rows are migrated by an idempotent, verified step that
+- [x] Existing plain-text rows are migrated by an idempotent, verified step that
       takes a backup first.
-- [ ] A lost or wrong key never loses the library: the affected accounts show a
+- [x] A lost or wrong key never loses the library: the affected accounts show a
       "reconnect" state and the rest of the app keeps working.
-- [ ] `next-game backup`, `restore`, `update` and `rebuild` stay safe: a restore
+- [x] `next-game backup`, `restore`, `update` and `rebuild` stay safe: a restore
       warns when the dump was written under a different key.
-- [ ] Key rotation without downtime or re-linking accounts.
-- [ ] Tokens never appear in API responses, logs, error messages or Celery task
+- [x] Key rotation without downtime or re-linking accounts.
+- [x] Tokens never appear in API responses, logs, error messages or Celery task
       arguments. A test proves it.
-- [ ] README and docs wording is corrected in the implementing change.
+- [x] README and docs wording is corrected in the implementing change.
 
 ### Nice-to-have
-- [ ] `next-game key status` shows a short key fingerprint and how many rows are
+- [x] `next-game key status` shows a short key fingerprint and how many rows are
       encrypted, plain, or unreadable, without printing any secret.
-- [ ] The key can come from the 1Password flow in `specs/secrets-1password.md`
+- [x] The key can come from the 1Password flow in `specs/secrets-1password.md`
       as an environment variable instead of a file.
 
 ### Out of scope
@@ -299,3 +299,4 @@ word "unencrypted" no longer describes tokens.
 | 2026-12-20 | Key source decided: file plus env var override | Claude |
 | 2026-12-20 | Built: `services/token_crypto.py`, `services/token_cli.py`, the `EncryptedText` column, `next-game key` and `encrypt-tokens`, backup sidecars, restore warning, db-guard rules, docs. Decisions made while building: the key file is mounted read-only from `NG_TOKEN_KEY_FILE` (`/dev/null` when absent, so a plain `docker compose up` still starts); the file is rewritten in place on rotation so containers see it; database engines hide bound parameters so a failed write never puts a token in an error; `/health` carries the counts; a link request is refused up front (503) when no key is usable because its one-time code would otherwise be spent for nothing; `key rotate`, `prune` and `show` leave a key set in `.env` to the owner | Claude |
 | 2026-12-20 | Questions 2 to 5 decided as recommended (direct `cryptography` dependency, chat history left in clear, automatic migration on update/rebuild after a backup, start in "reconnect needed" if the key is lost) | Claude |
+| 2026-12-23 | Status set to done and requirement boxes ticked after checking main (#336, #337); a real-stack key rotation run is not recorded | Claude |
