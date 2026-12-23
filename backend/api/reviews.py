@@ -99,6 +99,10 @@ def create_review(payload: UserReviewCreate, db: Session = Depends(get_db), stea
     db.add(review)
     _mirror_rating_to_library(db, user.id, payload.game_id, payload.rating)
     db.commit()
+    from services.library_cache import library_changed
+
+    # The rating is mirrored onto the library entry, which Patterns reads.
+    library_changed(user.id)
     db.refresh(review)
     
     # Eager load game for response
@@ -134,6 +138,10 @@ def update_review(game_id: int, payload: UserReviewUpdate, db: Session = Depends
         review.would_recommend = payload.would_recommend
 
     db.commit()
+    from services.library_cache import library_changed
+
+    # The rating is mirrored onto the library entry, which Patterns reads.
+    library_changed(user.id)
     db.refresh(review)
     
     # Eager load game for response

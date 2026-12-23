@@ -34,7 +34,8 @@ export function AssistantWakeNote({ className = "" }: { className?: string }) {
           "The assistant is taking longer than usual to wake up. You can still ask; the answer may be slow."}
         {readiness === "unavailable" && (
           <>
-            Can&apos;t reach the assistant right now. Run <code className="text-text-primary">next-game status</code> on
+            Can&apos;t reach the assistant right now. Run <code className="text-text-primary">next-game status</code>{" "}
+            on
             the computer that runs the app to check it.
           </>
         )}
