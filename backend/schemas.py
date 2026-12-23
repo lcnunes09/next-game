@@ -358,7 +358,10 @@ class LibraryStats(BaseModel):
 
 class ChatTurn(BaseModel):
     role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=2000)
+    # Empty is allowed: an old thread may hold an empty assistant turn, and
+    # one such turn must not make every later message a 422. The server
+    # drops empty turns before they reach the model (_trim_history).
+    content: str = Field(max_length=2000)
 
 class ChatMessage(BaseModel):
     message: str = Field(min_length=1, max_length=500)

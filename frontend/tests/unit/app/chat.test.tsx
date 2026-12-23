@@ -86,12 +86,70 @@ describe("ChatPage history", () => {
     await renderReady()
 
     await ask("How many games do I own?", 1)
-    await screen.findByText(/taking a break/)
+    await screen.findByText(/couldn't get an answer/)
     await ask("How many games do I own?", 2)
 
     expect(mockSendChat.mock.calls[1][1]).toEqual({
       history: [{ role: "user", content: "How many games do I own?" }],
     })
+  })
+})
+
+describe("ChatPage failures", () => {
+  beforeEach(() => {
+    mockSendChat.mockReset()
+    mockGetLlmStatus.mockReset().mockResolvedValue({ state: "unloaded", model: "m", expires_at: null })
+    resetAiEnabledCache()
+    localStorage.clear()
+  })
+
+  afterEach(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900))
+  })
+
+  function failure(status: number, code: string) {
+    const err = new Error(`API error ${status}: ${JSON.stringify({ detail: { code, message: "x" } })}`) as Error & { status: number }
+    err.status = status
+    return err
+  }
+
+  it("shows a different message for a busy assistant and a timeout", async () => {
+    mockSendChat
+      .mockRejectedValueOnce(failure(503, "busy"))
+      .mockRejectedValueOnce(failure(504, "timeout"))
+    await renderReady()
+
+    await ask("first", 1)
+    await screen.findByText(/busy with another task/)
+    await ask("second", 2)
+    await screen.findByText(/took too long to answer/)
+  })
+
+  it("never sends a failed turn, or an empty one, back as history", async () => {
+    mockSendChat
+      .mockRejectedValueOnce(failure(503, "unreachable"))
+      .mockResolvedValueOnce({ response: "" })
+      .mockResolvedValueOnce({ response: "ok" })
+    await renderReady()
+
+    await ask("one", 1)
+    await screen.findByText(/can't reach the assistant/)
+    await ask("two", 2)
+    await ask("three", 3)
+
+    const history = mockSendChat.mock.calls[2][1].history
+    expect(history.every((t: { content: string }) => t.content.trim() !== "")).toBe(true)
+    expect(JSON.stringify(history)).not.toContain("can't reach")
+  })
+
+  it("stops a paste past the backend limit and shows how close the player is", async () => {
+    await renderReady()
+    const input = screen.getByPlaceholderText("Ask about any game…") as HTMLInputElement
+    expect(input.maxLength).toBe(500)
+
+    await userEvent.click(input)
+    await userEvent.paste("x".repeat(450))
+    expect(screen.getByText("450 / 500")).toBeInTheDocument()
   })
 })
 

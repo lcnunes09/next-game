@@ -1244,6 +1244,27 @@ def _check_chat_numbers(text: str, grounding: "GroundingContext") -> tuple[str, 
     return fallback, stats
 
 
+class ChatModelError(RuntimeError):
+    """The assistant could not produce an answer. `kind` is "timeout" (the
+    model was reachable but too slow) or "unreachable" (anything else: the
+    server is down, refused, or the model is missing). The message is safe
+    to show: it never names an address or carries the raw error."""
+
+    def __init__(self, kind: str):
+        super().__init__(kind)
+        self.kind = kind
+
+
+#: Shown instead of an empty model reply. A normal turn, so storing it in the
+#: thread and sending it back as history is harmless.
+CHAT_EMPTY_REPLY_MESSAGE = "I didn't get an answer from the assistant that time. Please try asking again."
+
+
+def _is_timeout(exc: BaseException) -> bool:
+    import httpx
+    return isinstance(exc, (TimeoutError, httpx.TimeoutException))
+
+
 def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
          history: Optional[list] = None) -> str:
     """Gaming Q&A grounded in the player's own library. `grounding` carries
@@ -1265,10 +1286,18 @@ def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
             messages=messages,
             options={"temperature": 0.2, "num_predict": 400, "num_ctx": CHAT_NUM_CTX},
         )
-        text = response["message"]["content"].strip()
+        text = (response["message"]["content"] or "").strip()
+    except AiDisabled:
+        raise
     except Exception as exc:
+        # The raw error (which can carry the server address) goes to the log
+        # only; the caller gets a typed error with a safe message.
         logger.warning("[llm] chat_failed error=%s", exc, exc_info=True)
-        return f"Sorry, I couldn't process that request. Is Ollama running at {settings.ollama_base_url}?"
+        raise ChatModelError("timeout" if _is_timeout(exc) else "unreachable") from exc
+
+    if not text:
+        logger.warning("[llm] chat_empty_reply")
+        return CHAT_EMPTY_REPLY_MESSAGE
 
     if grounding is not None and grounding.is_personal:
         text, name_stats = _check_chat_names(text, grounding)
