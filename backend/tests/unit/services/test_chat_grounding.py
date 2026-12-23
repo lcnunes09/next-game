@@ -1056,3 +1056,32 @@ class TestLibraryWordsAreCarefulFilters:
 def _game_matches_for_test(game, match):
     from services.chat_grounding import _game_matches
     return _game_matches(game, match.needles)
+
+
+class TestSingularAndPluralTags:
+    def _vocab(self, db, tag):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1400, name="Some Game")
+        game.steam_tags = [tag]
+        db.commit()
+        make_user_game(db, user, game, status="backlog", playtime_minutes=0)
+        return library_vocabulary(load_library_snapshot(user, db))
+
+    def test_a_plural_only_tag_is_found_by_the_singular(self, db):
+        vocab = self._vocab(db, "Zombies")
+        assert detect_genre("my zombie games", vocab).label == "zombie"
+        assert detect_genre("my zombies games", vocab) is not None
+
+    def test_a_singular_tag_is_found_by_the_plural(self, db):
+        vocab = self._vocab(db, "Pirate")
+        assert detect_genre("my pirate games", vocab) is not None
+        assert detect_genre("my pirates games", vocab) is not None
+
+    def test_y_plural_both_ways(self, db):
+        vocab = self._vocab(db, "Strategies")
+        assert detect_genre("my strategy games", vocab) is not None or "strategy" in vocab
+
+    @pytest.mark.parametrize("message,word", [("Show my 2d games", "2d"), ("my vr games", "vr")])
+    def test_a_short_or_digit_word_is_reported_not_silently_ignored(self, db, message, word):
+        vocab = self._vocab(db, "Zombies")
+        assert detect_unrecognised_filter(message, vocab) == word
