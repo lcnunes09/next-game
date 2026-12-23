@@ -730,7 +730,8 @@ def direct_title_answer(message: str, resolved: list, *, from_history: bool) -> 
     if _FINISHED_Q.search(message.lower().replace("\u2019", "'")):
         if ug.status == "played":
             return f"Yes. {name} is marked as played in your library ({played})."
-        return f"Not yet. {name} is marked as {ug.status} in your library ({played})."
+        lead = "No." if ug.status == "abandoned" else "Not yet."
+        return f"{lead} {name} is marked as {ug.status} in your library ({played})."
     if _HOURS_Q.search(text):
         return f"You have played {name} for {played}."
     return None
@@ -807,8 +808,8 @@ def filtered_library(rows: list[UserGame], *, genre: Optional[GenreMatch],
 #: question ("How long have I played it?" and "The Long Dark") is not named by
 #: it; a title written out in full is still found by the exact match.
 _QUESTION_WORDS = frozenset("""
-    long many much play played playing hours hour time times game games most
-    last have been does with what that this which when where finish finished
+    long many much play played playing hours hour times games most
+    have been does with what that this which when where finish finished
     complete completed beat beaten tell about from there their they them
 """.split())
 
@@ -950,6 +951,30 @@ def catalog_game_fact_lines(game: Game, on_wishlist: bool) -> str:
 
 
 # ── Assembly ───────────────────────────────────────────────────────────────
+
+def referent_is_unambiguous(history: Optional[list], resolved: list, rows: list[UserGame],
+                            wishlist: dict[int, str]) -> bool:
+    """True when "it" can only mean `resolved`: the latest user turn that names
+    a game names exactly those games, and the assistant's latest reply names
+    no other game. A model answers an ambiguous follow-up; a direct answer
+    must not guess which game was meant."""
+    wanted = {r.game_id for r in resolved}
+    for turn in reversed((history or [])[-REFERENT_HISTORY_TURNS:]):
+        if turn.get("role") != "user":
+            continue
+        found = resolve_library_games(turn.get("content") or "", rows, wishlist)
+        if found:
+            if {r.game_id for r in found} != wanted:
+                return False
+            break
+    else:
+        return False
+    for turn in reversed(history or []):
+        if turn.get("role") == "assistant":
+            named = {r.game_id for r in resolve_library_games(turn.get("content") or "", rows, wishlist)}
+            return named <= wanted
+    return True
+
 
 def resolve_referent(message: str, history: Optional[list], rows: list[UserGame],
                      wishlist: dict[int, str]) -> list[ResolvedTitle]:
@@ -1238,7 +1263,9 @@ def build_grounding(
 
     aggregate_answer = None
     if resolved and genre is None and platform is None:
-        aggregate_answer = direct_title_answer(message, resolved, from_history="history_referent" in fired)
+        from_history = "history_referent" in fired
+        if not from_history or referent_is_unambiguous(history, resolved, rows, wishlist):
+            aggregate_answer = direct_title_answer(message, resolved, from_history=from_history)
         if aggregate_answer is not None:
             fired.append("direct_title")
     # One plain aggregate, with no title, filter or earlier turn involved.
