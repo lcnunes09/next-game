@@ -3682,3 +3682,117 @@ class TestRetrainUsesOutcomes:
         started = self._setup(db, {"played_within_7d": False, "finished_within_30d": None})
         examples = self._labels_by_game(db, started)
         assert sum(e["label"] for e in examples) == 2
+
+
+class TestBuildTrainingExamples:
+    """The labeling shared by retraining and the offline ranker comparison.
+
+    retrain_models used to hold this logic inline; it now lives in
+    build_training_examples so the comparison (`next-game recs-compare`) labels
+    a real library exactly the way retraining does. These tests pin the labeling
+    rules so neither caller can drift from the other.
+    """
+
+    def _labels(self, db, user):
+        from recommender.hybrid import build_training_examples
+        return [e["label"] for e in build_training_examples(db, user)]
+
+    def test_returns_features_and_a_label_per_example(self, db: Session):
+        from recommender.hybrid import build_training_examples
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, genres=["RPG"])
+        make_user_game(db, user, game, playtime_minutes=600, status="played")
+
+        examples = build_training_examples(db, user)
+
+        assert len(examples) == 1
+        assert set(examples[0]) == {"features", "label"}
+        assert isinstance(examples[0]["features"], dict)
+
+    def test_long_playtime_is_positive_and_short_playtime_is_negative(self, db: Session):
+        user = make_user(db)
+        make_user_game(db, user, make_game(db, steam_appid=1), playtime_minutes=600, status="backlog")
+        make_user_game(db, user, make_game(db, steam_appid=2), playtime_minutes=10, status="backlog")
+
+        assert sorted(self._labels(db, user)) == [0, 1]
+
+    def test_explicit_feedback_beats_playtime(self, db: Session):
+        from models import RecommendationFeedback
+        user = make_user(db)
+        liked = make_game(db, steam_appid=1)
+        disliked = make_game(db, steam_appid=2)
+        make_user_game(db, user, liked, playtime_minutes=5, status="backlog")
+        make_user_game(db, user, disliked, playtime_minutes=900, status="played")
+        db.add(RecommendationFeedback(user_id=user.id, game_id=liked.id, feedback_type="like"))
+        db.add(RecommendationFeedback(user_id=user.id, game_id=disliked.id, feedback_type="dislike"))
+        db.commit()
+
+        assert sorted(self._labels(db, user)) == [0, 1]
+
+    def test_a_dismissed_zero_playtime_game_is_not_an_example(self, db: Session):
+        from models import RecommendationFeedback
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        make_user_game(db, user, game, playtime_minutes=0, status="backlog")
+        db.add(RecommendationFeedback(user_id=user.id, game_id=game.id, feedback_type="dismiss"))
+        db.commit()
+
+        assert self._labels(db, user) == []
+
+    def test_a_played_outcome_lifts_a_short_playtime_game_to_positive(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        make_user_game(db, user, game, playtime_minutes=20, status="backlog")
+
+        with patch("recommender.hybrid.positive_outcome_game_ids", return_value={game.id}):
+            assert self._labels(db, user) == [1]
+        assert self._labels(db, user) == [0]
+
+    def test_an_account_with_no_natural_negatives_gets_weak_negatives(self, db: Session):
+        """Cold start: eight played games and no dislike/abandon/low rating
+        would be single-class data, so the bottom quartile by playtime becomes
+        negative (see the comment in build_training_examples)."""
+        user = make_user(db)
+        for i in range(8):
+            make_user_game(db, user, make_game(db, steam_appid=i + 1), playtime_minutes=100 * (i + 1), status="played")
+
+        labels = self._labels(db, user)
+
+        assert labels.count(0) == 2
+        assert labels.count(1) == 6
+
+    def test_an_account_with_no_games_has_no_examples(self, db: Session):
+        assert self._labels(db, make_user(db)) == []
+
+    def test_it_only_reads_the_database(self, db: Session):
+        """The comparison runs on a real library and must change nothing: no
+        row may be added, changed or deleted while examples are built."""
+        from sqlalchemy import event
+        user = make_user(db)
+        for i in range(4):
+            make_user_game(db, user, make_game(db, steam_appid=i + 1), playtime_minutes=100 * i, status="played")
+        flushed = []
+        event.listen(db, "before_flush", lambda *a: flushed.append(True))
+
+        self._labels(db, user)
+
+        assert flushed == []
+        assert not db.new and not db.dirty and not db.deleted
+
+    def test_retraining_trains_on_exactly_these_examples(self, db: Session):
+        """One source of truth: retrain_models hands train_logistic_ranker the
+        very examples build_training_examples returns, and nothing else."""
+        from recommender.hybrid import build_training_examples
+        user = make_user(db)
+        for i in range(6):
+            make_user_game(db, user, make_game(db, steam_appid=i + 1), playtime_minutes=50 * (i + 1), status="played")
+        expected = build_training_examples(db, user)
+
+        with (
+            patch("recommender.hybrid.train_content_model", return_value=(MagicMock(), MagicMock(), [])),
+            patch("recommender.hybrid.save_content_model"),
+            patch("recommender.logistic_ranker.train_logistic_ranker", return_value=(None, [], {}, None)) as mock_train,
+        ):
+            retrain_models(db)
+
+        assert mock_train.call_args[0][0] == expected

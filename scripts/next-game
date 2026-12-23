@@ -348,6 +348,13 @@ usage() {
     "(default ~/next-game-chat-review). The file has no names, ids or paths." \
     "delete: remove all of them, after you type delete, and the exported files in" \
     "the default folder. Exports saved in another folder are left for you to remove."
+  help_section "Recommendation checks"
+  help_cmd "recs-compare [folder]" "recs-compare" \
+    "Check whether a heavier ranking method would pick your games better than the" \
+    "simple one the app uses today, using your own library and history. It only" \
+    "reads: nothing in the database changes. Saves a plain-language report as a" \
+    "file in a folder outside the repository (default ~/next-game-recs-reports)," \
+    "with counts and scores only, no game names. The app must be running."
   help_section "Sign-in tokens and the key"
   help_cmd "encrypt-tokens" "encrypt-tokens" \
     "Back up, then encrypt any platform sign-in tokens still stored as plain" \
@@ -599,6 +606,7 @@ ensure_backend() {
 }
 
 run_token_cli() { compose exec -T backend python -m services.token_cli "$@"; }
+run_recs_compare_cli() { compose exec -T backend python -m services.recs_compare_cli; }
 run_chat_data_cli() { compose exec -T backend python -m services.chat_data_cli "$@"; }
 
 # next-game chat-data status|on|off|export [folder]|delete
@@ -638,6 +646,22 @@ cmd_chat_data() {
       say "Removed $removed exported file(s) from $(display_path "$export_dir"). Exports you saved in another folder (chat-review-*.jsonl) are not touched; delete them yourself." ;;
     *) die "Usage: next-game chat-data status|on|off|export [folder]|delete" ;;
   esac
+}
+
+# next-game recs-compare [folder]
+cmd_recs_compare() {
+  [[ $# -le 1 ]] || die "Usage: next-game recs-compare [folder]"
+  local folder="${1:-$HOME/next-game-recs-reports}"
+  case "$(cd "$(dirname "$folder")" 2>/dev/null && pwd)/$(basename "$folder")/" in
+    "$REPO"/*) die "Pick a folder outside the repository, so a report about your library can never be committed." ;;
+  esac
+  ensure_backend
+  mkdir -p "$folder" || die "Could not create $(display_path "$folder")"
+  chmod 700 "$folder" 2>/dev/null || true
+  local file
+  file="$folder/recs-compare-$(date +%Y%m%d-%H%M%S).txt"
+  ( umask 077; run_recs_compare_cli > "$file" ) || { rm -f "$file"; die "The comparison failed; no report was saved. Is the app running? Try: next-game up"; }
+  say "Saved the report to $(display_path "$file")"
 }
 
 # Runs after update and rebuild. A failure is reported and never undoes the
@@ -1474,6 +1498,7 @@ main() {
     llm) cmd_llm "$@" ;;
     ai) cmd_ai "$@" ;;
     chat-data) cmd_chat_data "$@" ;;
+    recs-compare) cmd_recs_compare "$@" ;;
     secrets) cmd_secrets "$@" ;;
     dev) cmd_dev "$@" ;;
     lan) cmd_lan "$@" ;;

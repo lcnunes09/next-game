@@ -52,6 +52,10 @@ case "$*" in
     cmd="${*: -1}"
     [[ -f "$NG_TEST_DIR/token-cli-$cmd" ]] && cat "$NG_TEST_DIR/token-cli-$cmd" || true ;;
   # The chat learning data commands; export prints one JSON line.
+  # The ranker comparison prints a report; a flag file makes it fail.
+  "compose exec -T backend python -m services.recs_compare_cli"*)
+    [[ -f "$NG_TEST_DIR/recs-compare-fails" ]] && { echo "error: boom" >&2; exit 1; }
+    echo "Recommendation ranker comparison" ;;
   "compose exec -T backend python -m services.chat_data_cli "*)
     case "${*: -1}" in
       export) echo '{"question":"q"}' ;;
@@ -2305,4 +2309,32 @@ FAKE
   [ "$status" -ne 0 ]
   [ -e "$HOME/next-game-chat-review/chat-review-20261201-000000.jsonl" ]
   ! grep -q "chat_data_cli.*delete" "$NG_TEST_CALLS"
+}
+
+
+@test "recs-compare saves a report outside the repo and prints where it went" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
+  run "$SCRIPTS/next-game" recs-compare
+  [ "$status" -eq 0 ]
+  [ "$(find "$HOME/next-game-recs-reports" -name 'recs-compare-*.txt' | wc -l)" -eq 1 ]
+  grep -q "Recommendation ranker comparison" "$HOME/next-game-recs-reports"/recs-compare-*.txt
+  [[ "$output" == *"next-game-recs-reports"* ]]
+}
+
+@test "recs-compare takes another folder and refuses one inside the repo" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
+  run "$SCRIPTS/next-game" recs-compare "$NG_TEST_DIR/elsewhere"
+  [ "$status" -eq 0 ]
+  [ "$(find "$NG_TEST_DIR/elsewhere" -name 'recs-compare-*.txt' | wc -l)" -eq 1 ]
+  run "$SCRIPTS/next-game" recs-compare "$NG_REPO/reports"
+  [ "$status" -ne 0 ]
+  [ ! -e "$NG_REPO/reports" ]
+}
+
+@test "recs-compare leaves no report behind when the comparison fails" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
+  : > "$NG_TEST_DIR/recs-compare-fails"
+  run "$SCRIPTS/next-game" recs-compare
+  [ "$status" -ne 0 ]
+  [ -z "$(ls "$HOME/next-game-recs-reports" 2>/dev/null)" ]
 }
