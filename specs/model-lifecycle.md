@@ -329,5 +329,5 @@ with the standard library.
 | 2026-12-17 | Initial draft: offline startup (Phase 1), LLM on demand (Phase 2), embedder memory (Phase 3, undecided) | Claude |
 | 2026-12-17 | Phase 1 merged (PR #303). Phase 2 built; "waking up" UI note deferred to nice-to-have | Claude |
 | 2026-12-21 | Phase 4 added: the AI is optional (`next-game ai on\|off\|status`), default on | Claude |
-| 2026-12-21 | "Waking up" UI note built (Chat and Mood Search) | Claude |
 | 2026-12-21 | Phase 3 built: on-demand embedder service (option D) after measuring memory | Claude |
+| 2026-12-21 | "Waking up" UI note built (Chat and Mood Search) | Claude |
