@@ -339,7 +339,7 @@ usage() {
     "(/mnt/c/...). 'now' copies the ones still missing. Nothing is deleted there."
 
   help_section "Chat learning data"
-  help_cmd "chat-data status|on|off|export [folder]|delete" "chat-data status" \
+  help_cmd "chat-data status|on|off|export [folder]|candidates [folder]|delete" "chat-data candidates" \
     "The AI chat keeps your questions, its answers and your thumbs on this computer" \
     "only, so its quality can be measured. Nothing is sent anywhere." \
     "status: whether it is on, and how many answers and notes are kept (counts only)." \
@@ -602,9 +602,22 @@ ensure_backend() {
 }
 
 run_token_cli() { compose exec -T backend python -m services.token_cli "$@"; }
+# Prints the real path of $1 even when it does not exist yet: the deepest
+# existing ancestor is resolved with symlinks followed, then the missing
+# parts are appended. Used to keep saved chat text out of the repository.
+real_path_of() {
+  local path="$1" tail=""
+  case "$path" in /*) ;; *) path="$PWD/$path" ;; esac
+  while [ ! -d "$path" ] && [ "$path" != "/" ]; do
+    tail="/$(basename "$path")$tail"
+    path="$(dirname "$path")"
+  done
+  printf '%s%s\n' "$(cd "$path" && pwd -P)" "$tail"
+}
+
 run_chat_data_cli() { compose exec -T backend python -m services.chat_data_cli "$@"; }
 
-# next-game chat-data status|on|off|export [folder]|delete
+# next-game chat-data status|on|off|export [folder]|candidates [folder]|delete
 cmd_chat_data() {
   local sub="${1:-status}"
   shift || true
@@ -614,17 +627,27 @@ cmd_chat_data() {
     on|off)
       run_chat_data_cli "$sub" || die "Could not change the setting. Is the app running? Try: next-game up" ;;
     export|candidates)
-      local folder="${1:-$HOME/next-game-chat-review}"
-      case "$(cd "$(dirname "$folder")" 2>/dev/null && pwd)/$(basename "$folder")/" in
-        "$REPO"/*) die "Pick a folder outside the repository, so chat text can never be committed." ;;
+      local folder="${1:-$HOME/next-game-chat-review}" resolved repo_real
+      resolved="$(real_path_of "$folder")/"
+      repo_real="$(cd "$REPO" && pwd -P)/"
+      case "$resolved" in
+        "$repo_real"*) die "Pick a folder outside the repository, so chat text can never be committed." ;;
       esac
-      mkdir -p "$folder" || die "Could not create $(display_path "$folder")"
-      chmod 700 "$folder" 2>/dev/null || true
       local prefix="chat-review"
       [ "$sub" = "candidates" ] && prefix="chat-review-candidates"
+      local tmp; tmp="$(mktemp)" || die "Could not create a temporary file."
+      ( umask 077; run_chat_data_cli "$sub" > "$tmp" ) || { rm -f "$tmp"; die "Could not save the file; nothing was saved."; }
+      if [ ! -s "$tmp" ]; then
+        rm -f "$tmp"
+        say "Nothing to save."
+        return 0
+      fi
+      mkdir -p "$folder" || { rm -f "$tmp"; die "Could not create $(display_path "$folder")"; }
+      chmod 700 "$folder" 2>/dev/null || true
       local file="$folder/$prefix-$(date +%Y%m%d-%H%M%S).jsonl"
-      ( umask 077; run_chat_data_cli "$sub" > "$file" ) || { rm -f "$file"; die "Could not save the file; nothing was saved."; }
-      say "Saved $(wc -l < "$file" | tr -d ' ') lines to $(display_path "$file")" ;;
+      mv "$tmp" "$file" && chmod 600 "$file" 2>/dev/null
+      say "Saved $(wc -l < "$file" | tr -d ' ') lines to $(display_path "$file")"
+      say "This file holds your own words, so keep it outside the repository and never commit or share it." ;;
     delete)
       say "This permanently deletes every saved chat question, answer and note. Backups keep their own copy."
       printf 'Type delete to continue: '
@@ -636,12 +659,12 @@ cmd_chat_data() {
       # Only the default folder is known; an export saved elsewhere is listed
       # by name in the help so it can be removed by hand.
       local export_dir="$HOME/next-game-chat-review" removed=0 f
-      for f in "$export_dir"/chat-review-*.jsonl; do
+      for f in "$export_dir"/chat-review-*.jsonl; do  # also matches chat-review-candidates-*
         [ -e "$f" ] || continue
         rm -f "$f" && removed=$((removed + 1))
       done
-      say "Removed $removed exported file(s) from $(display_path "$export_dir"). Exports you saved in another folder (chat-review-*.jsonl) are not touched; delete them yourself." ;;
-    *) die "Usage: next-game chat-data status|on|off|export [folder]|delete" ;;
+      say "Removed $removed exported or candidates file(s) from $(display_path "$export_dir"). Files you saved in another folder (chat-review-*.jsonl, chat-review-candidates-*.jsonl) are not touched; delete them yourself." ;;
+    *) die "Usage: next-game chat-data status|on|off|export [folder]|candidates [folder]|delete" ;;
   esac
 }
 

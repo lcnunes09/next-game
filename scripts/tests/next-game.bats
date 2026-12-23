@@ -54,7 +54,8 @@ case "$*" in
   # The chat learning data commands; export prints one JSON line.
   "compose exec -T backend python -m services.chat_data_cli "*)
     case "${*: -1}" in
-      export|candidates) echo '{"question":"q"}' ;;
+      export) echo '{"question":"q"}' ;;
+      candidates) [[ -f "$NG_TEST_DIR/no-candidates" ]] || echo '{"question":"q"}' ;;
       *) echo "chat-data: ${*: -1}" ;;
     esac ;;
   "volume inspect "*) [[ ! -f "$NG_TEST_DIR/no-volume" ]] ;;
@@ -2315,4 +2316,66 @@ FAKE
   run "$SCRIPTS/next-game" chat-data candidates "$NG_REPO/review"
   [ "$status" -ne 0 ]
   [ ! -e "$NG_REPO/review" ]
+}
+
+@test "export and candidates refuse a not-yet-existing folder inside the repo" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
+  for sub in export candidates; do
+    run "$SCRIPTS/next-game" chat-data "$sub" "$NG_REPO/out/sub"
+    [ "$status" -ne 0 ]
+    [ ! -e "$NG_REPO/out" ]
+  done
+}
+
+@test "export and candidates refuse a folder reached through a symlink into the repo" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME" "$NG_REPO/inside"
+  ln -s "$NG_REPO/inside" "$NG_TEST_DIR/link"
+  for sub in export candidates; do
+    run "$SCRIPTS/next-game" chat-data "$sub" "$NG_TEST_DIR/link/deeper"
+    [ "$status" -ne 0 ]
+    [ ! -e "$NG_REPO/inside/deeper" ]
+    run "$SCRIPTS/next-game" chat-data "$sub" "$NG_TEST_DIR/link"
+    [ "$status" -ne 0 ]
+  done
+}
+
+@test "export and candidates accept a new folder outside the repo, even several levels deep" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
+  run "$SCRIPTS/next-game" chat-data export "$NG_TEST_DIR/outside/a/b"
+  [ "$status" -eq 0 ]
+  [ -d "$NG_TEST_DIR/outside/a/b" ]
+}
+
+@test "candidates with nothing to save writes no file and says so" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
+  : > "$NG_TEST_DIR/no-candidates"
+  run "$SCRIPTS/next-game" chat-data candidates
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Nothing to save"* ]]
+  [ -z "$(ls "$HOME/next-game-chat-review" 2>/dev/null)" ]
+}
+
+@test "a saved candidates file says it holds the player's own words and belongs outside the repo" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
+  run "$SCRIPTS/next-game" chat-data candidates
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"your own words"* ]]
+  [[ "$output" == *"outside the repository"* ]]
+}
+
+@test "chat-data delete also removes saved candidates files in the default folder" {
+  export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME/next-game-chat-review"
+  : > "$HOME/next-game-chat-review/chat-review-candidates-20261201-000000.jsonl"
+  run bash -c "printf 'delete\\n' | '$SCRIPTS/next-game' chat-data delete"
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/next-game-chat-review/chat-review-candidates-20261201-000000.jsonl" ]
+  [[ "$output" == *"candidates"* ]]
+}
+
+@test "chat-data help and usage list candidates" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"candidates [folder]"* ]]
+  [[ "$output" == *"next-game chat-data candidates"* ]]
+  run "$SCRIPTS/next-game" chat-data nope
+  [[ "$output" == *"candidates [folder]"* ]]
 }

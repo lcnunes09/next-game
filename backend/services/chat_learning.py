@@ -158,8 +158,8 @@ def golden_candidates(db: Session, user: User) -> list[dict]:
     offline. Each row is the question, why it is listed, the answer's kind, the
     player's note if any, and how often it was asked. Never the answer text or
     any id. The questions are the player's own words and may name games, so the
-    file stays outside the repository until someone has reviewed it."""
-    prune(db, RETENTION_MONTHS)
+    file stays outside the repository until someone has reviewed it. It only reads;
+    nothing is pruned here."""
     rows: dict[str, dict] = {}
     for turn in db.query(ChatTurn).filter(ChatTurn.user_id == user.id).order_by(ChatTurn.id).all():
         note = next((f.correction for f in reversed(turn.feedback) if f.correction), None)

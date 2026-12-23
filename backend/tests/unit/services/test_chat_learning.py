@@ -217,6 +217,14 @@ class TestGoldenCandidates:
         row = chat_learning.golden_candidates(db, user)[0]
         assert set(row) == {"question", "reason", "source", "note", "count"}
 
+    def test_it_deletes_nothing(self, db):
+        user = make_user(db)
+        old = self._add(db, user, "ancient", "facts_only")
+        old.created_at = datetime.now(timezone.utc) - timedelta(days=31 * 13)
+        db.commit()
+        chat_learning.golden_candidates(db, user)
+        assert db.query(ChatTurn).count() == 1
+
     def test_it_is_scoped_to_the_user(self, db):
         user, other = make_user(db), make_user(db, steam_id="76561198000000004", name="Other")
         self._add(db, other, "theirs", "facts_only")
