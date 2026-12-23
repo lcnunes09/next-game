@@ -15,6 +15,7 @@ from services.chat_grounding import (
     detect_ownership_question,
     clean_fact_text,
     library_vocabulary,
+    detect_aggregate_intent,
     detect_platforms,
     detect_unrecognised_filter,
     detect_status,
@@ -200,7 +201,7 @@ class TestBuildGrounding:
         assert 435.0 in ctx.known_hours
         assert ctx.known_ratings == {10.0, 4.0}
         assert ctx.is_personal is True
-        assert ctx.selectors_fired == ["fact_sheet"]
+        assert ctx.selectors_fired == ["fact_sheet", "direct_aggregate"]
         assert "Assassin's Creed Shadows" in ctx.injected_names
 
     def test_general_question_is_not_personal(self, db):
@@ -1006,3 +1007,89 @@ class TestLibraryVocabulary:
         vocab = library_vocabulary(load_library_snapshot(user, db))
         assert "vr" not in vocab and "2d" not in vocab
         assert "co op" in vocab
+
+
+class TestDetectAggregateIntent:
+    @pytest.mark.parametrize("message,intent", [
+        ("How many games do I own?", "owned"),
+        ("How many games do I own in my library?", "owned"),
+        ("Hi! Quick one: how many games do I own?", "owned"),
+        ("Could you tell me the number of games in my library?", "owned"),
+        ("What's the size of my library?", "owned"),
+        ("Count my games please", "owned"),
+        ("How big is my collection?", "owned"),
+        ("How many hours have I played in total?", "hours"),
+        ("What is my total playtime?", "hours"),
+        ("HOW MANY HOURS HAVE I PLAYED IN TOTAL?", "hours"),
+        ("How long have I spent gaming overall?", "hours"),
+        ("How many games are in my backlog?", "status:backlog"),
+        ("How many games am I playing right now?", "status:playing"),
+        ("How many of my games are paused?", "status:paused"),
+        ("How many games have I abandoned in my library?", "status:abandoned"),
+        ("How many of my games have I rated?", "rated"),
+        ("How many games in my library have a rating?", "rated"),
+        ("How many games are on my wishlist?", "wishlist"),
+        ("What is my most played game?", "most_played"),
+        ("Which game do I have the most hours in?", "most_played"),
+        ("What are my highest rated games?", "top_rated"),
+        ("Which game did I rate the highest?", "top_rated"),
+    ])
+    def test_one_clear_aggregate_is_recognised(self, message, intent):
+        assert detect_aggregate_intent(message) == intent
+
+    @pytest.mark.parametrize("message", [
+        "How many games do I own and how many hours have I played?",
+        "Round my total hours for me.",
+        "Roughly how many unplayed games do I have in my backlog?",
+        "Is my backlog getting out of hand?",
+        "Compare my two most played games.",
+        "How many hours have I played in Hades II?",
+        "How many games do I own on PlayStation?",
+        "How many RPGs do I have in my backlog?",
+        "I own 1000 games, correct?",
+        "how mny games do i own in my libary",
+        "What should I play next?",
+        "Have I finished it?",
+        "Which RPGs are in my backlog?",
+    ])
+    def test_anything_else_goes_to_the_model(self, message):
+        assert detect_aggregate_intent(message) is None
+
+
+class TestDirectAggregateAnswer:
+    def _library(self, db):
+        user = make_user(db)
+        for i, (name, minutes, status, rating) in enumerate([
+            ("Hades II", 6000, "playing", 10), ("Windbound", 120, "abandoned", 9),
+            ("Disco Elysium", 0, "backlog", None), ("Stray", 0, "backlog", None),
+        ]):
+            make_user_game(db, user, make_game(db, steam_appid=i + 1, name=name), playtime_minutes=minutes,
+                           status=status, personal_rating=rating)
+        return user
+
+    @pytest.mark.parametrize("message,expected", [
+        ("How many games do I own?", "You own 4 games in your library."),
+        ("How many hours have I played in total?", "You have played 102.0 hours in total."),
+        ("How many games are in my backlog?", "You have 2 games in your backlog."),
+        ("How many of my games have I rated?", "You have rated 2 games."),
+        ("How many games are on my wishlist?", "You have 0 games on your wishlist."),
+        ("What is my most played game?", "Your most played game is Hades II with 100.0 hours (playing)."),
+    ])
+    def test_the_answer_is_built_from_the_rows(self, db, message, expected):
+        assert build_grounding(self._library(db), db, message).aggregate_answer == expected
+
+    def test_a_named_game_is_not_an_aggregate(self, db):
+        grounding = build_grounding(self._library(db), db, "What is my most played game, Hades II?")
+        assert grounding.aggregate_answer is None
+
+    def test_a_pronoun_follow_up_is_not_an_aggregate(self, db):
+        history = [{"role": "user", "content": "Tell me about Windbound"}, {"role": "assistant", "content": "ok"}]
+        user = self._library(db)
+        assert build_grounding(user, db, "How many games do I own?", history=history).aggregate_answer is not None
+        assert build_grounding(user, db, "Have I finished it?", history=history).aggregate_answer is None
+
+    def test_hours_and_counts_match_the_stats_arithmetic(self, db):
+        user = self._library(db)
+        sheet = build_grounding(user, db, "What should I play?").facts_text
+        answer = build_grounding(user, db, "How many hours have I played in total?").aggregate_answer
+        assert "Total hours played: 102.0h" in sheet and "102.0" in answer

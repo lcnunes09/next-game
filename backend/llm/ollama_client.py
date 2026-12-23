@@ -1295,7 +1295,8 @@ class ChatReport:
     (as the model wrote it), "model_checked" (sentences were removed because
     their figures or names were not in the facts), "facts_only" (nothing
     survived, so the answer is the plain fact lines) or "notice" (the model
-    said nothing and the player got a plain message)."""
+    said nothing and the player got a plain message). The router sets "direct"
+    for a plain count or total it computed without calling the model."""
     source: str = "model"
     dropped_sentences: int = 0
 

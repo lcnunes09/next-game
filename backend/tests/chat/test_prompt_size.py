@@ -4,7 +4,7 @@ FRONT of the prompt, which is where the facts are."""
 import pytest
 
 from llm.ollama_client import CHAT_NUM_CTX
-from tests.chat.golden import CASES
+from tests.chat.golden import CASES, is_direct
 from tests.chat.support import FakeOllama, ask, estimate_tokens, seed_library
 from tests.conftest import make_user
 
@@ -20,7 +20,7 @@ def _long_history():
 
 
 @pytest.mark.parametrize("size", [5, 300])
-@pytest.mark.parametrize("case", CASES[::4], ids=lambda c: c.id)
+@pytest.mark.parametrize("case", [c for c in CASES if not is_direct(c.question)][::4], ids=lambda c: c.id)
 async def test_prompt_fits_the_context_window(client, db, size, case):
     truth = seed_library(db, make_user(db), n=size)
     fake = FakeOllama("ok")
@@ -38,10 +38,10 @@ async def test_the_facts_are_in_the_last_message_even_with_a_huge_library(client
     seed_library(db, make_user(db), n=300)
     fake = FakeOllama("ok")
 
-    await ask(client, "How many games do I own?", fake, history=_long_history())
+    await ask(client, "How many games do I own, and what should I play?", fake, history=_long_history())
 
     assert "Games owned: 300" in fake.last_user_content
-    assert fake.last_user_content.rstrip().endswith("Question: How many games do I own?")
+    assert fake.last_user_content.rstrip().endswith("Question: How many games do I own, and what should I play?")
 
 
 async def test_a_thirty_turn_thread_keeps_the_prompt_small_and_the_facts_current(client, db):
@@ -53,7 +53,7 @@ async def test_a_thirty_turn_thread_keeps_the_prompt_small_and_the_facts_current
     ]
     fake = FakeOllama("ok")
 
-    response = await ask(client, "How many games do I own?", fake, history=history)
+    response = await ask(client, "How many games do I own, and what should I play?", fake, history=history)
 
     assert response.status_code == 200
     sent = fake.last_messages

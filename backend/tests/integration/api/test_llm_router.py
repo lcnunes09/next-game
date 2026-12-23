@@ -141,7 +141,7 @@ class TestGroundedChatRegression:
     async def test_games_owned(self, client: AsyncClient, db):
         _seed_library(db, make_user(db))
         sent, answer = await self._ask(
-            client, "How many games do I own in my library?",
+            client, "How many games do I own in my library, and what should I play next?",
             "Based on the list provided, you have 10 games in your library. You own 12 games.",
         )
         assert "Games owned: 12" in sent
@@ -162,7 +162,7 @@ class TestGroundedChatRegression:
     async def test_total_hours(self, client: AsyncClient, db):
         _seed_library(db, make_user(db))
         sent, answer = await self._ask(
-            client, "How many hours have I played in total?",
+            client, "How many hours have I played in total, and what should I play next?",
             "You have likely accumulated approximately 200-250 hours of gameplay.",
         )
         assert "Total hours played: 756.3h" in sent
@@ -171,7 +171,7 @@ class TestGroundedChatRegression:
     async def test_backlog_count(self, client: AsyncClient, db):
         _seed_library(db, make_user(db))
         sent, answer = await self._ask(
-            client, "How many games are in my backlog?",
+            client, "How many games are in my backlog, and what should I play next?",
             "You have a total of 9 games in your backlog.",
         )
         assert "backlog 4" in sent
@@ -187,7 +187,7 @@ class TestGroundedChatRegression:
     async def test_highest_rated(self, client: AsyncClient, db):
         _seed_library(db, make_user(db))
         sent, answer = await self._ask(
-            client, "What is my highest rated game?",
+            client, "What is my highest rated game, and what should I play next?",
             "Your highest rated game is Ghost of Tsushima with a rating of 9.5/10. "
             "DRAGON QUEST III HD-2D Remake is rated 10/10.",
         )

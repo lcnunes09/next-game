@@ -220,6 +220,9 @@ class GroundingContext:
     direct_answers: list[str] = field(default_factory=list)
     selectors_fired: list[str] = field(default_factory=list)
     is_personal: bool = False
+    # Set when the question is one plain aggregate: the complete answer,
+    # computed from the rows. The model is not asked.
+    aggregate_answer: Optional[str] = None
     # None: no restriction — a broad question may cite any name in
     # facts_text. A frozenset: the question was scoped (a genre/status/
     # platform filter fired), so a game named in the answer must be one of
@@ -540,6 +543,107 @@ def detect_unrecognised_filter(message: str, vocabulary: Optional[dict[str, tupl
         if word not in _NOT_A_FILTER_WORDS and word not in (vocabulary or _GENRE_TERMS):
             return word
     return None
+
+
+# ── Direct answers for a single aggregate question ─────────────────────────
+
+#: Words that make a question more than one plain aggregate: a combination, a
+#: rounding request, a comparison, advice, or a pointer back to an earlier turn.
+_NOT_PLAIN_AGGREGATE = frozenset("""
+    and also or round roughly approximately about compare versus vs why should
+    recommend recommendations it that this those them these
+""".split())
+#: Words that may surround an aggregate core without changing what it asks.
+_AGGREGATE_FILLER = frozenset("""
+    which did hi hey hello please quick one just tell me my the a an in total overall altogether so far all
+    library collection can you could would what whats is are i have ive do did of games game how many
+    much number size count right now currently there own owned got thanks thank to for with am been
+    long big spent played gaming backlog playing paused abandoned
+""".split())
+_AGGREGATE_CORES: tuple[tuple[str, re.Pattern], ...] = (
+    ("wishlist", re.compile(r"how many (?:games )?(?:are )?(?:on|in) my wishlist|number of games on my wishlist")),
+    ("rated", re.compile(r"how many (?:of )?(?:my )?games (?:in my library )?(?:have i rated|did i rate|have a rating|are rated)")),
+    ("hours", re.compile(
+        r"total (?:hours|playtime)|how many hours (?:have i|did i|do i have) (?:played|spent|put in|in total)"
+        r"|how long have i (?:spent|played)|my playtime")),
+    ("most_played", re.compile(
+        r"most played game|which game do i have the most hours in|game do i have the most hours in"
+        r"|which game have i played the most")),
+    ("top_rated", re.compile(r"highest rated|top rated|best rated|rate the highest|rated the highest")),
+)
+_OWNED_CORE = re.compile(
+    r"how many games (?:do i |have i |am i |did i )?(?:currently |actually )?(?:own|have|got)\b"
+    r"|number of games|size of my (?:library|collection)|how big is my (?:library|collection)"
+    r"|count my games|how many games (?:are )?in my (?:library|collection)"
+)
+_STATUS_CORE = re.compile(r"how many (?:of )?(?:my )?games")
+
+
+def detect_aggregate_intent(message: str) -> Optional[str]:
+    """The one plain aggregate a question asks ("owned", "hours", "rated",
+    "wishlist", "most_played", "top_rated" or "status:<status>"), or None when
+    it asks anything else or anything more. Strict on purpose: unsure means
+    None, which sends the question to the model, so a missed phrasing costs
+    speed and never correctness."""
+    text = " ".join(re.sub(r"[^a-z0-9 ]", " ", (message or "").lower().replace("'", "")).split())
+    if not text or any(ch.isdigit() for ch in text):
+        return None
+    tokens = set(text.split())
+    if tokens & _NOT_PLAIN_AGGREGATE:
+        return None
+
+    def clean(span: re.Match) -> Optional[bool]:
+        leftover = (text[:span.start()] + " " + text[span.end():]).split()
+        return all(word in _AGGREGATE_FILLER for word in leftover)
+
+    for intent, core in _AGGREGATE_CORES:
+        match = core.search(text)
+        if match:
+            return intent if clean(match) else None
+    status = detect_status(message)
+    if status is not None:
+        match = _STATUS_CORE.search(text)
+        # the status words themselves are filler, so only a stray word fails
+        return f"status:{status}" if match and clean(match) else None
+    match = _OWNED_CORE.search(text)
+    if match and clean(match):
+        return "owned"
+    return None
+
+
+def direct_aggregate_answer(intent: str, rows: list[UserGame], wishlist: dict[int, str]) -> str:
+    """The sentence for an aggregate intent, from the same rows and arithmetic
+    as the fact sheet and GET /stats, with no model involved."""
+    rows = [ug for ug in rows if ug.game is not None]
+    if intent == "owned":
+        return f"You own {len(rows)} games in your library."
+    if intent == "hours":
+        return f"You have played {_fmt_hours(sum(ug.playtime_minutes or 0 for ug in rows))[:-1]} hours in total."
+    if intent == "rated":
+        return f"You have rated {sum(1 for ug in rows if ug.personal_rating is not None)} games."
+    if intent == "wishlist":
+        return f"You have {len(wishlist)} games on your wishlist."
+    if intent == "most_played":
+        played = [ug for ug in rows if (ug.playtime_minutes or 0) > 0]
+        if not played:
+            return "You have no recorded playtime yet."
+        top = max(played, key=lambda ug: ug.playtime_minutes or 0)
+        return f"Your most played game is {_safe(top.game.name)} with {_fmt_hours(top.playtime_minutes)[:-1]} hours ({top.status})."
+    if intent == "top_rated":
+        rated = sorted((ug for ug in rows if ug.personal_rating is not None),
+                       key=lambda ug: (ug.personal_rating, ug.playtime_minutes or 0), reverse=True)[:LIST_CAP]
+        if not rated:
+            return "You haven't rated any games yet."
+        return "Your highest rated games: " + ", ".join(f"{_safe(ug.game.name)} ({ug.personal_rating}/10)" for ug in rated) + "."
+    status = intent.split(":", 1)[1]
+    n = sum(1 for ug in rows if ug.status == status)
+    return {
+        "backlog": f"You have {n} games in your backlog.",
+        "playing": f"You are playing {n} games right now.",
+        "played": f"{n} of your games are marked played.",
+        "paused": f"{n} of your games are paused.",
+        "abandoned": f"You have abandoned {n} games.",
+    }.get(status, f"{n} games have the status {status}.")
 
 
 def requests_recency(message: str) -> bool:
@@ -1014,6 +1118,14 @@ def build_grounding(
     if filtered_block is not None:
         blocks.append(filtered_block)
 
+    aggregate_answer = None
+    # One plain aggregate, with no title, filter or earlier turn involved.
+    if genre is None and platform is None and set(fired) <= {"fact_sheet", "filtered_library"}:
+        intent = detect_aggregate_intent(message)
+        if intent is not None:
+            aggregate_answer = direct_aggregate_answer(intent, rows, wishlist)
+            fired.append("direct_aggregate")
+
     facts_text = "\n\n".join(blocks)
     counts, hours_, ratings = numbers_in(facts_text, names)
     by_name, sheet_hours = hours_by_game(facts_text, names)
@@ -1027,6 +1139,7 @@ def build_grounding(
         selectors_fired=fired,
         restricted_names=frozenset(restricted) if restricted is not None else None,
         is_personal=_is_personal(message, fired, history, library_scoped=status is not None or platform is not None),
+        aggregate_answer=aggregate_answer,
         hours_by_name=by_name,
         sheet_hours=sheet_hours,
     )

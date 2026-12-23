@@ -86,9 +86,9 @@ async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends
 
     def answer(call: ChatCall) -> str:
         try:
-            _acquire_ollama_or_503()
+            require_ai_enabled()
         except HTTPException as exc:
-            raise _chat_error(exc.status_code, "ai_off" if exc.detail == AI_OFF_DETAIL else "busy", exc.detail)
+            raise _chat_error(exc.status_code, "ai_off", exc.detail)
         # The facts the answer may cite are computed here, from the user's own
         # rows, before the model sees the question — see services/chat_grounding.
         history = [turn.model_dump() for turn in (body.history or [])]
@@ -97,6 +97,15 @@ async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends
             "[llm] chat_grounding selectors=%s personal=%s history_turns=%d",
             grounding.selectors_fired, grounding.is_personal, len(history),
         )
+        if grounding.aggregate_answer is not None:
+            # One plain count or total: the sentence is computed from the rows,
+            # so there is nothing for a model to add and no slot to wait for.
+            report.source = "direct"
+            return grounding.aggregate_answer
+        try:
+            _acquire_ollama_or_503()
+        except HTTPException as exc:
+            raise _chat_error(exc.status_code, "ai_off" if exc.detail == AI_OFF_DETAIL else "busy", exc.detail)
         try:
             return chat(body.message, grounding=grounding, history=history, call=call, report=report)
         except AiDisabled:

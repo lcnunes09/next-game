@@ -375,7 +375,7 @@ class ChatMessage(BaseModel):
 class ChatResponse(BaseModel):
     response: str
     # How the answer was made: "model", "model_checked", "facts_only" or
-    # "notice" (see llm.ollama_client.ChatReport).
+    # "notice" or "direct" (see llm.ollama_client.ChatReport).
     source: str = "model"
     dropped_sentences: int = 0
 
