@@ -170,3 +170,63 @@ class TestUnexpectedFailure:
 
         db.refresh(account)
         assert account.sync_started_at is None
+
+
+class TestStatsCache:
+    """The Stats page caches its totals for a few minutes. A background sync
+    changes playtime without anyone touching the library screen, so the sync
+    itself must drop the cached totals, or Stats lags behind the live data."""
+
+    def test_a_successful_sync_clears_the_cached_stats(self, db, monkeypatch):
+        user = make_user(db)
+        account = _account(db, user)
+        cleared = []
+        monkeypatch.setattr("services.psn.fetch_library", lambda token: {"titles": []})
+        monkeypatch.setattr("services.psn_sync.import_library", lambda db_, user_, titles: {"imported": 0})
+        monkeypatch.setattr("api.stats._invalidate", lambda user_id: cleared.append(user_id))
+
+        run_psn_sync(db, account)
+
+        assert cleared == [user.id]
+
+    def test_a_failed_sync_still_clears_the_cached_stats(self, db, monkeypatch):
+        user = make_user(db)
+        account = _account(db, user)
+        cleared = []
+
+        def boom(token):
+            raise RuntimeError("PSN unreachable")
+
+        monkeypatch.setattr("services.psn.fetch_library", boom)
+        monkeypatch.setattr("api.stats._invalidate", lambda user_id: cleared.append(user_id))
+
+        run_psn_sync(db, account)
+
+        # A sync can fail after part of the library was already saved.
+        assert cleared == [user.id]
+
+    def test_the_cache_is_cleared_even_when_the_final_save_fails(self, db, monkeypatch):
+        """The clear must not depend on the closing commit succeeding."""
+        user = make_user(db)
+        account = _account(db, user)
+        cleared = []
+        monkeypatch.setattr("services.psn.fetch_library", lambda token: {"titles": []})
+        monkeypatch.setattr("services.psn_sync.import_library", lambda db_, user_, titles: {"imported": 0})
+        monkeypatch.setattr("api.stats._invalidate", lambda user_id: cleared.append(user_id))
+
+        class FailingCommit:
+            """Wraps the real session; the commit after the sync raises."""
+            def __init__(self, real):
+                self._real, self._calls = real, 0
+            def commit(self):
+                self._calls += 1
+                if self._calls > 1:  # the first commit marks the sync as started
+                    raise RuntimeError("database went away")
+                self._real.commit()
+            def __getattr__(self, name):
+                return getattr(self._real, name)
+
+        with pytest.raises(RuntimeError):
+            run_psn_sync(FailingCommit(db), account)
+
+        assert cleared == [user.id]
