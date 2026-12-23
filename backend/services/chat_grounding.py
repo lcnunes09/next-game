@@ -736,7 +736,6 @@ def _is_personal(message: str, fired: list[str], history: Optional[list],
     return False
 
 
-<<<<<<< HEAD
 def _catalog_referent(history: list, rows: list[UserGame], wishlist: dict[int, str], db: Session) -> list[Game]:
     """The catalog game (not in the library or wishlist) the most recent turn
     naming one is about, for a pronoun with no library game to point at."""
@@ -748,7 +747,8 @@ def _catalog_referent(history: list, rows: list[UserGame], wishlist: dict[int, s
         if found:
             return found
     return []
-=======
+
+
 def _names_a_game_or_developer(word: str, rows: list[UserGame], db: Session) -> bool:
     """Whether `word` is part of a game's name or a developer's, in the
     library or the catalog."""
@@ -760,7 +760,6 @@ def _names_a_game_or_developer(word: str, rows: list[UserGame], db: Session) -> 
     return db.query(Game.id).filter(
         or_(Game.name.ilike(f"%{needle}%"), Game.developer.ilike(f"%{needle}%"))
     ).first() is not None
->>>>>>> fix/chat-validation
 
 
 def build_grounding(

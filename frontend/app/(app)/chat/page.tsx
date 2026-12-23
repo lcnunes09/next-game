@@ -7,11 +7,9 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { navIcon } from "@/lib/nav"
-<<<<<<< HEAD
-import { chatErrorMessage, CHAT_TIMEOUT_MS, MAX_CHAT_MESSAGE_CHARS, STOPPED_CHAT_MESSAGE } from "@/lib/chatErrors"
-=======
-import { chatErrorMessage, GENERIC_CHAT_ERROR, MAX_CHAT_MESSAGE_CHARS } from "@/lib/chatErrors"
->>>>>>> fix/chat-validation
+import {
+  chatErrorMessage, CHAT_TIMEOUT_MS, GENERIC_CHAT_ERROR, MAX_CHAT_MESSAGE_CHARS, STOPPED_CHAT_MESSAGE,
+} from "@/lib/chatErrors"
 import { sendChat, loadChatSessions, saveChatSession, deleteChatSession, type ChatTurn } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
 import { warmAssistantSoon } from "@/lib/assistantWarmup"
