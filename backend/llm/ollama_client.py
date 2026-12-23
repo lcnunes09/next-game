@@ -1320,6 +1320,8 @@ class ChatModelError(RuntimeError):
 
 #: Shown instead of an empty model reply. A normal turn, so storing it in the
 #: thread and sending it back as history is harmless.
+from llm.chat_guard import LEAK_REPLY, leaks_instructions  # noqa: E402
+
 CHAT_EMPTY_REPLY_MESSAGE = "I didn't get an answer from the assistant that time. Please try asking again."
 
 
@@ -1397,6 +1399,12 @@ def chat(message: str, *, grounding: "Optional[GroundingContext]" = None,
     if cut_off:
         logger.warning("[llm] chat_truncated num_predict=%d", CHAT_NUM_PREDICT)
         text = _end_on_whole_sentence(text) + CHAT_CUT_OFF_NOTE
+
+    if leaks_instructions(text):
+        logger.warning("[llm] chat_answer_replaced reason=instructions_leak")
+        if report is not None:
+            report.source = "notice"
+        return LEAK_REPLY
 
     if grounding is not None and grounding.is_personal:
         text, name_stats = _check_chat_names(text, grounding)

@@ -12,6 +12,7 @@ from api.deps import current_user
 from models import User
 from schemas import ChatMessage, ChatResponse, LlmStatusRead, LlmWarmRead, MoodSearchRead
 from llm.chat_call import ChatCall
+from llm.chat_guard import BLANK_MESSAGE_REPLY, INSTRUCTIONS_REPLY, asks_for_instructions, has_no_question
 from llm.ollama_client import AiDisabled, ChatCancelled, ChatModelError, ChatReport, chat, model_status, warm_model
 from services.chat_grounding import build_grounding
 from services.mood_search import build_mood_search_results
@@ -85,6 +86,14 @@ async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends
     report = ChatReport()
 
     def answer(call: ChatCall) -> str:
+        # Nothing to answer, or a request for the assistant's own instructions:
+        # a fixed reply, no library read and no model call.
+        if has_no_question(body.message):
+            report.source = "notice"
+            return BLANK_MESSAGE_REPLY
+        if asks_for_instructions(body.message):
+            report.source = "notice"
+            return INSTRUCTIONS_REPLY
         try:
             require_ai_enabled()
         except HTTPException as exc:
