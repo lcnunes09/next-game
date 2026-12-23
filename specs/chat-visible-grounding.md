@@ -146,3 +146,7 @@ Decisions, each easy to change later:
 | Ranking from feedback | None yet | not started |
 
 Rules: everything stays on this machine; nothing stored is ever read back into an answer, so it cannot override a validated fact; deleting a saved chat deletes its turns; the tables are part of the normal database backups.
+
+## Learning from use (L2 part a: glossary storage and rules)
+
+A glossary entry maps a short phrase the player uses (2 to 40 letters, digits and spaces) to exactly one fixed thing: a genre or tag the library already has, one of the five statuses, one known platform, or one game the player owns. Rules enforced when saving: the target is never free text; the library's own genre words, the app's built-in status, platform and genre words and exact game titles always win and an entry that would shadow one is refused; a phrase can be used once; at most 100 entries per player; nothing is saved while learning is off; `chat-data delete` removes the glossary with the turns. An entry whose game or genre has left the library is listed as "no longer matching". This part stores and checks entries only; applying them to a question is a later step, so no answer changes yet.
