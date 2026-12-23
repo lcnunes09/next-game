@@ -6,9 +6,11 @@ a model. Run it on the machine that has one (see docs/chat-testing.md):
     LIVE_OLLAMA_URL=http://localhost:11434 LIVE_OLLAMA_MODEL=openhermes \
       python -m pytest tests/chat -m live_model -s
 
-It prints the question, the answer and the wait for each case, and fails a
-case when the answer carries a number that is not in the facts or the wait
-passes the app's own 90 second client timeout.
+It prints the question, the answer and the wait for each case. A case fails
+when the model client raised any error (the app would otherwise turn that
+into an apology and the test would still see text), when the answer is
+empty, or when the wait passes the app's own 90 second client timeout. The
+app's number checks run as in production; this test does not re-check them.
 """
 import os
 import time
@@ -36,18 +38,26 @@ class HttpOllama:
     def __init__(self, base_url: str):
         self.base_url = base_url.rstrip("/")
         self.last_seconds = 0.0
+        #: Every exception the model call raised. The app swallows these, so
+        #: the test must look here, not at the HTTP response.
+        self.errors: list[BaseException] = []
 
     def chat(self, *, model, messages, options=None, **_):
         started = time.monotonic()
-        reply = httpx.post(
-            f"{self.base_url}/api/chat",
-            json={"model": os.environ.get("LIVE_OLLAMA_MODEL", model), "messages": messages,
-                  "options": options or {}, "stream": False},
-            timeout=CLIENT_TIMEOUT_SECONDS,
-        )
-        reply.raise_for_status()
-        self.last_seconds = time.monotonic() - started
-        return reply.json()
+        try:
+            reply = httpx.post(
+                f"{self.base_url}/api/chat",
+                json={"model": os.environ.get("LIVE_OLLAMA_MODEL", model), "messages": messages,
+                      "options": options or {}, "stream": False},
+                timeout=CLIENT_TIMEOUT_SECONDS,
+            )
+            reply.raise_for_status()
+            return reply.json()
+        except BaseException as exc:
+            self.errors.append(exc)
+            raise
+        finally:
+            self.last_seconds = time.monotonic() - started
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c.id)
@@ -60,6 +70,7 @@ async def test_golden_question_on_a_real_model(client, db, case):
 
     answer = response.json()["response"]
     print(f"\n[{case.id}] {model.last_seconds:5.1f}s  Q: {question}\n    A: {answer}")
+    assert model.errors == [], f"the model call failed: {model.errors!r}"
     assert response.status_code == 200
     assert answer.strip() != ""
     assert model.last_seconds < CLIENT_TIMEOUT_SECONDS
