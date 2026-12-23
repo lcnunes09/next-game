@@ -492,10 +492,21 @@ class Vocabulary(dict):
         ) if contextual else None
 
 
-def _plurals(term: str) -> list[str]:
+def _variants(term: str) -> list[str]:
+    """The spellings a player might use for a tag: the tag itself, its plural
+    and its singular ("Zombies" is found by "zombie games", "Strategy" by
+    "strategies")."""
+    out = [term]
     if re.search(r"[^aeiou]y$", term):
-        return [term[:-1] + "ies"]
-    return [term + "s"]
+        out.append(term[:-1] + "ies")
+    else:
+        out.append(term + "s")
+    if term.endswith("ies") and len(term) > 4:
+        # "strategies" -> "strategy", but "zombies" -> "zombie": keep both
+        out.extend([term[:-3] + "y", term[:-1]])
+    elif term.endswith("s") and not term.endswith("ss") and len(term) > 3:
+        out.append(term[:-1])
+    return out
 
 
 def library_vocabulary(rows: list[UserGame]) -> Vocabulary:
@@ -514,8 +525,10 @@ def library_vocabulary(rows: list[UserGame]) -> Vocabulary:
                 continue
             if term in _NOT_A_FILTER_WORDS or term in _EVERYDAY_WORDS:
                 continue
-            for phrase in [term, *_plurals(term)]:
-                vocab.setdefault(phrase, (EXACT + term,))
+            for phrase in _variants(term):
+                known = vocab.get(phrase, ())
+                if EXACT + term not in known:
+                    vocab[phrase] = (*known, EXACT + term)
     library_only = frozenset(k for k in vocab if k not in _GENRE_TERMS)
     vocab.update(_GENRE_TERMS)
     return Vocabulary(vocab, library_only)
@@ -571,7 +584,7 @@ _NOT_A_FILTER_WORDS = frozenset("""
     i you we game library steam what which how
 """.split())
 _FILTER_WORD_RE = re.compile(
-    r"\b(?:my|any|which|what|the|of my)\s+([a-z][a-z\-']{3,24})\s+games\b", re.IGNORECASE,
+    r"\b(?:my|any|which|what|the|of my)\s+([a-z0-9][a-z0-9\-']{1,24})\s+games\b", re.IGNORECASE,
 )
 
 
