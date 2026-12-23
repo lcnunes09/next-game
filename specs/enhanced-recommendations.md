@@ -1,8 +1,8 @@
 # Spec: Enhanced Game Recommendation System
 
-> **Status**: `evolving` — Phases 0A–4 and 7–9 shipped; Phases 5–6 (outcome tracking, calibration) open
+> **Status**: `evolving` — Phases 0A–4 and 7–9 shipped; Phase 5 in progress (5a outcome tracking done; 5b calibration and retraining open); Phase 6 (model upgrade evaluation) open
 > **Area**: `full-stack`
-> **Last updated**: 2026-12-20
+> **Last updated**: 2026-12-23
 
 ---
 
@@ -20,7 +20,7 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 
 ### Must-have
 - [x] Event tracking infrastructure (Delivered → Viewed → Interacted)
-- [ ] **Outcome** events (played within N days, etc.) — **not implemented**; no `RecommendationOutcome` table (Phase 5).
+- [x] **Outcome** events (played within 7 days, finished within 30 days) — `RecommendationOutcome` table, daily measurement task and `/api/recommendations/outcomes/*` endpoints (Phase 5a).
 - [x] Rich game feature store (Steam tags, popularity, sentiment; **semantic metadata embeddings** on `Game` via `metadata_embedding` / `game_embeddings.py` — not the separate “Phase 0B feature_embedding columns” draft; those were not added)
 - [x] User preference collection (8-question questionnaire, game reviews, taste description)
 - [x] Basic onboarding flow (questionnaire + pick 5 games + optional taste description)
@@ -218,6 +218,10 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 
 ### Phase 5 — Outcomes + Calibration + Feedback Loop
 
+**Status**: `in-progress` — split into small PRs.
+- **5a (done 2026-12-23)**: outcome tracking. `RecommendationOutcome` table (migration 0067), pure rules in `recommender/outcomes.py`, `services/outcome_tracking.py`, daily `measure_recommendation_outcomes_task`, `POST /api/recommendations/outcomes/measure`, `GET /api/recommendations/outcomes/stats`. A window still open is unknown (null), never a miss.
+- **5b (open)**: `ModelPerformance` table, calibration curve fitting, outcome-weighted retraining with rollback safety, rename "recommendation strength" to "confidence" once calibrated.
+
 **Goal**: Add outcome tracking, calibrate strength scores against real outcomes, implement continuous retraining.
 
 **Changes**:
@@ -354,7 +358,7 @@ This does not weaken `recommender-engine-enhancements.md`'s "no silent long wait
 - [x] Should passive ignore be penalized? **Answered**: No, only active negative feedback
 - [ ] What visibility threshold for RecommendationViewed? **Proposed**: 500ms
 - [ ] Should we track viewport percentage (50% visible vs. 100%)? **Proposed**: No for MVP, binary visible/not-visible
-- [ ] How to measure "finished within 30 days"? **Proposed**: achievement_score = 100% OR status changed to "played"
+- [x] How to measure "finished within 30 days"? **Answered (5a)**: `completed_at` (first 100% completion) inside the window, or status set to "played" inside the window
 
 ---
 
@@ -371,3 +375,4 @@ This does not weaken `recommender-engine-enhancements.md`'s "no silent long wait
 | 2026-09-03 | Phase 8 added: Discover/New-Releases response caching, part of an app-wide performance pass. Mirrors the already-shipped `get_continue_playing` Redis-cache pattern (Phase 7 Round 3a) — 30-minute per-user TTL, invalidated on status/hidden/favorite changes, sync completion, dismiss/interested feedback, and profile updates. Confirmed live: ~10-11s per uncached call today, the single most expensive request path in the app. | Claude |
 | 2026-09-03 | Phase 9 added and shipped: user-reported live bugs — an already-owned game's edition (or a plain IGDB catalog duplicate under a different igdb_id) surfacing in New Releases, and a self-referential "why" explanation citing the candidate's own owned base game as a "similar" comparison. Fixed via Unicode-diacritic-aware name normalization, a curated bare-space edition-marker-word list, an exact-name-owned-duplicate exclusion, and a same-underlying-game guard on the shared comparison-seed selector. | Claude |
 | 2026-12-16 | Phase 1 revised (evolving): onboarding questionnaire paginated (≤2 questions per page, long multiple-choice lists alone) after a design review found the single-step modal overflowed the viewport. No API, schema or payload change. | Claude |
+| 2026-12-23 | Phase 5a shipped: outcome tracking (played within 7 days, finished within 30 days) with a daily measurement task and stats endpoints. Header and open question on "finished" updated. | Claude |

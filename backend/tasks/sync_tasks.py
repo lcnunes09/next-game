@@ -1612,3 +1612,16 @@ def ingest_master_database_task(self):
         raise self.retry(exc=exc, countdown=300)
     finally:
         db.close()
+
+
+@celery_app.task(name="tasks.sync_tasks.measure_recommendation_outcomes_task")
+def measure_recommendation_outcomes_task():
+    """Daily: record what users did with past recommendations (Phase 5 outcomes)."""
+    from database import SessionLocal
+    from services.outcome_tracking import measure_outcomes
+
+    db = SessionLocal()
+    try:
+        return measure_outcomes(db)
+    finally:
+        db.close()

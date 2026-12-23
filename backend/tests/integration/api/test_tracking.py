@@ -182,3 +182,25 @@ async def test_log_interacted_unknown_delivered_id_after_user_bootstrap(client: 
     )
     assert response.status_code == 404
     assert response.json()["detail"] == "Delivered event not found"
+
+
+@pytest.mark.asyncio
+async def test_measure_outcomes_endpoint_and_stats(client: AsyncClient, db: Session):
+    from datetime import datetime, timedelta, timezone
+
+    user = make_user(db)
+    game = make_game(db, steam_appid=777, name="Old Rec")
+    delivered = make_recommendation_delivered(db, user, game)
+    delivered.delivered_at = datetime.now(timezone.utc) - timedelta(days=10)
+    db.commit()
+
+    measured = await client.post("/api/recommendations/outcomes/measure")
+    assert measured.status_code == 200
+    assert measured.json()["measured"] == 1
+
+    stats = await client.get("/api/recommendations/outcomes/stats")
+    assert stats.status_code == 200
+    body = stats.json()
+    assert body["played_7d_decided"] == 1
+    assert body["played_7d_count"] == 0
+    assert body["played_7d_rate"] == 0.0

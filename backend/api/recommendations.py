@@ -1337,6 +1337,28 @@ def _refresh_bg(steam_id: str) -> None:
         db.close()
 
 
+@router.post("/outcomes/measure")
+def measure_recommendation_outcomes(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+    """
+    Measure what the current user did with past recommendations (played within
+    7 days, finished within 30 days). Safe to call repeatedly: finished
+    measurements are skipped and open windows stay unknown.
+    """
+    from services.outcome_tracking import measure_outcomes
+
+    user = get_or_create_user_for_session(db, steam_id)
+    return measure_outcomes(db, user_id=user.id)
+
+
+@router.get("/outcomes/stats")
+def get_outcome_stats(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+    """Hit rates for recommendations whose outcome window has an answer."""
+    from services.outcome_tracking import outcome_stats
+
+    user = get_or_create_user_for_session(db, steam_id)
+    return outcome_stats(db, user.id)
+
+
 @router.post("/tracking/viewed")
 def log_viewed_event(payload: RecommendationViewedCreate, db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """
