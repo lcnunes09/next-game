@@ -41,6 +41,18 @@ def resolve_scheduled_steam_id() -> str | None:
         db.close()
 
 
+def bust_stats_cache(user_id: int) -> None:
+    """Drop the cached Stats and Patterns totals for a user.
+
+    A background sync changes playtime and status without anyone touching the
+    library screen, so without this the Stats page keeps serving numbers that
+    can be up to five minutes behind the library the assistant reads live.
+    """
+    from api.stats import _invalidate
+
+    _invalidate(user_id)
+
+
 def run_async(coro):
     """
     Run an async coroutine from a sync Celery task.
@@ -96,12 +108,16 @@ def sync_library_task(self, steam_id: str = None):
 
     db = SessionLocal()
     own_sync = False
+    user_id = None
     try:
         profile = run_async(fetch_player_summary(target_steam_id))
         if not profile:
             return {"error": "Steam profile not found or private"}
 
         user = upsert_user(db, target_steam_id, profile)
+        # Plain int, read now: after a failed commit, user.id would reload from
+        # the database inside the finally block below and could raise there.
+        user_id = user.id
         now = datetime.now(timezone.utc)
         # Claim the sync on the account row, so a lock held here cannot block
         # another platform's sync for the same user.
@@ -199,6 +215,10 @@ def sync_library_task(self, steam_id: str = None):
     except Exception as exc:
         raise self.retry(exc=exc, countdown=60)
     finally:
+        # Steam commits every 10 games, so even a failed or retried run can
+        # leave new playtime behind; clear the cache whatever the outcome.
+        if user_id is not None:
+            bust_stats_cache(user_id)
         if own_sync:
             try:
                 sync_state.clear_steam_started(target_steam_id)
@@ -288,6 +308,7 @@ def sync_xbox_library_task(self, user_id: int = None):
             logger.exception("Xbox sync failed for user %s", account.user_id)
             return {"error": "sync_failed"}
         finally:
+            bust_stats_cache(account.user_id)
             account.sync_started_at = None
             db.commit()
     except Exception as exc:  # noqa: BLE001
@@ -354,6 +375,7 @@ def run_psn_sync(db, account) -> dict:
         logger.exception("PSN sync failed for user %s", account.user_id)
         return {"error": "sync_failed"}
     finally:
+        bust_stats_cache(account.user_id)
         account.sync_started_at = None
         db.commit()
 
@@ -454,6 +476,7 @@ def run_switch_sync(db, account) -> dict:
         logger.exception("Switch sync failed for user %s", account.user_id)
         return {"error": "sync_failed"}
     finally:
+        bust_stats_cache(account.user_id)
         account.sync_started_at = None
         db.commit()
 
@@ -1610,5 +1633,18 @@ def ingest_master_database_task(self):
         # Mark as failed in Redis
         redis_client.setex("master_db_progress", 3600, "failed")
         raise self.retry(exc=exc, countdown=300)
+    finally:
+        db.close()
+
+
+@celery_app.task(name="tasks.sync_tasks.measure_recommendation_outcomes_task")
+def measure_recommendation_outcomes_task():
+    """Daily: record what users did with past recommendations (specs/enhanced-recommendations.md Phase 5)."""
+    from database import SessionLocal
+    from services.outcome_tracking import measure_outcomes
+
+    db = SessionLocal()
+    try:
+        return measure_outcomes(db)
     finally:
         db.close()
