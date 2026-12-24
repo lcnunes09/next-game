@@ -2089,6 +2089,54 @@ assert_signin_help() {
   run ! grep -qE "dropdb|stop" "$NG_TEST_CALLS"
 }
 
+@test "lan on and off with 1Password signed out save nothing while the frontend runs" {
+  use_fake_op; write_template; secrets_on
+  printf 'postgres\nfrontend\nbackend\n' > "$NG_TEST_DIR/running"
+  : > "$NG_TEST_DIR/op-fails"
+  run "$SCRIPTS/next-game" lan on 192.168.1.50
+  [ "$status" -ne 0 ]
+  assert_signin_help
+  [ ! -e "$NG_CONFIG_DIR/lan-host" ]
+  run "$SCRIPTS/next-game" lan status
+  [[ "$output" == *"off"* ]]
+}
+
+@test "ai failure text names eval for the sign-in" {
+  use_fake_op; write_template; secrets_on
+  printf 'postgres\nfrontend\nbackend\nollama\n' > "$NG_TEST_DIR/running"
+  : > "$NG_TEST_DIR/op-fails"
+  run "$SCRIPTS/next-game" ai off
+  [ "$status" -ne 0 ]
+  assert_signin_help
+  run "$SCRIPTS/next-game" ai status
+  [[ "$output" == *"AI: on"* ]]
+}
+
+@test "dev stops with the sign-in steps when signed out (the op run backstop)" {
+  fake_dev_tools; use_fake_op; write_template; secrets_on
+  : > "$NG_TEST_DIR/op-fails"
+  run "$SCRIPTS/next-game" dev backend
+  [ "$status" -ne 0 ]
+  assert_signin_help
+}
+
+@test "a command that must start the stopped app stops first when signed out" {
+  use_fake_op; write_template with-key; secrets_on
+  : > "$NG_TEST_DIR/op-fails"
+  : > "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" encrypt-tokens
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"Backup saved"* ]]
+  run ! grep -q "^compose up" "$NG_TEST_CALLS"
+}
+
+@test "the sign-in message mentions unlocking the 1Password app" {
+  use_fake_op; write_template; secrets_on
+  : > "$NG_TEST_DIR/op-fails"
+  run "$SCRIPTS/next-game" up
+  [[ "$output" == *"unlock the app"* ]]
+}
+
 @test "once signed in again, the same update goes through" {
   use_fake_op; write_template; secrets_on
   make_repo main

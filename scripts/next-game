@@ -126,6 +126,7 @@ require_op_signed_in() {
   op_signed_in && return 0
   die "Secrets come from 1Password, but you are not signed in to 1Password in this terminal (a sign-in expires after a while), so nothing was changed. Do this, then run: ${1:-the same command again}
   1. Sign in again: eval \$(op signin)
+     (If you use the 1Password app with the CLI, unlock the app instead.)
      Type your 1Password password when asked. The eval is needed: a plain 'op signin' only prints text and signs in nothing. A wrong password can fail without a clear message, so check with: op whoami
   2. First time on this machine, so op knows no account yet: op account add, then step 1.
   3. Not using 1Password for now: next-game secrets off"
@@ -641,6 +642,8 @@ backend_running() { grep -qx backend < <(compose ps --status running --services 
 
 ensure_backend() {
   backend_running && return 0
+  # Starting the app needs the secrets: ask first, before anything is written.
+  preflight_secrets
   say "Starting the app first"
   start_app
 }
@@ -1146,6 +1149,13 @@ lan_state() {
 # Recreate only the frontend so the new port binding and URL apply. Nothing is
 # rebuilt and no data is touched. When the app is stopped, the setting simply
 # waits for the next `next-game up`.
+# Recreating the frontend needs 1Password, so ask before the setting is saved.
+preflight_lan() {
+  if docker_ready && grep -qx frontend < <(compose ps --status running --services 2>/dev/null); then
+    preflight_secrets "next-game lan $1"
+  fi
+}
+
 apply_lan() {
   if docker_ready && grep -qx frontend < <(compose ps --status running --services 2>/dev/null); then
     compose up -d --no-deps frontend
@@ -1160,6 +1170,7 @@ cmd_lan() {
       local host="${2:-}"
       [[ -n "$host" ]] || die "lan on needs the address other devices will type, for example: next-game lan on 192.168.1.50"
       valid_lan_host "$host" || die "'$host' is not a usable address. Give this PC's address on your home network (like 192.168.1.50) or its host name, without http:// or a port."
+      preflight_lan "on $host"
       mkdir -p "$(dirname "$LAN_FILE")"
       printf '%s\n' "$host" > "$LAN_FILE"
       apply_lan
@@ -1169,6 +1180,7 @@ cmd_lan() {
       say "Sign in at that same address; Windows and WSL also need steps from docs/lan-access.md."
       ;;
     off)
+      preflight_lan off
       rm -f "$LAN_FILE"
       apply_lan
       say "LAN access: off (the app answers on this PC only)"
@@ -1217,7 +1229,7 @@ cmd_ai() {
         # never says something the running app does not do.
         if ! compose up -d --no-deps "${AI_SERVICES[@]}"; then
           if [[ -n "$previous" ]]; then printf '%s\n' "$previous" > "$AI_FILE"; else rm -f "$AI_FILE"; fi
-          die "Could not restart the app with AI $mode, so nothing was changed: AI is still $(ai_state). If the secrets come from 1Password, sign in to it (open the 1Password app, or run: op signin) and run: next-game ai $mode. To avoid 1Password, run: next-game secrets off"
+          die "Could not restart the app with AI $mode, so nothing was changed: AI is still $(ai_state). If the secrets come from 1Password, sign in to it (unlock the 1Password app, or run: eval \$(op signin)) and run: next-game ai $mode. To avoid 1Password, run: next-game secrets off"
         fi
         if [[ "$mode" == off ]]; then
           say "Stopping Ollama (the downloaded model is kept)"
