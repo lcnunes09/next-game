@@ -40,6 +40,26 @@ describe("WrapUpExport", () => {
     await waitFor(() => expect(saveExport).toHaveBeenCalled())
     expect(saveExport.mock.calls[0][0]).toMatchObject({ kind: "poster", playerName: "Sam" })
     expect(screen.getByRole("status")).toHaveTextContent("Saved on this device")
+    expect(screen.getByRole("region", { name: "Save as an image" })).toHaveAttribute("aria-busy", "false")
+  })
+
+  it("keeps an empty status region in place before any save, and shows busy text while saving", async () => {
+    let finish: () => void = () => {}
+    saveExport.mockReturnValue(new Promise<void>((r) => { finish = r }))
+    const user = userEvent.setup()
+    render(<WrapUpExport data={wrapUpFixture()} />)
+    expect(screen.getByRole("status")).toBeEmptyDOMElement()
+    await user.click(screen.getByRole("button", { name: "Save story image" }))
+    expect(screen.getByRole("status")).toHaveTextContent("Saving")
+    expect(screen.getByRole("region", { name: "Save as an image" })).toHaveAttribute("aria-busy", "true")
+    finish()
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved on this device"))
+  })
+
+  it("says the image sizes in text", () => {
+    render(<WrapUpExport data={wrapUpFixture()} />)
+    expect(screen.getByText(/1080 × 1920/)).toBeInTheDocument()
+    expect(screen.getByText(/1080 × 1350/)).toBeInTheDocument()
   })
 
   it("exports without a name when none is stored", async () => {
@@ -63,5 +83,6 @@ describe("WrapUpExport", () => {
   it("disables saving for a quiet year", () => {
     render(<WrapUpExport data={wrapUpFixture({ has_activity: false })} />)
     expect(screen.getByRole("button", { name: "Save story image" })).toBeDisabled()
+    expect(screen.getByText(/nothing to save/i)).toBeInTheDocument()
   })
 })

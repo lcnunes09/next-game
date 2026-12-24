@@ -36,7 +36,11 @@ export function WrapUpExport({ data }: { data: WrapUpRead }) {
   }
 
   return (
-    <section aria-labelledby="wrap-up-export-heading" className="mt-4 flex flex-wrap items-center gap-3">
+    <section
+      aria-labelledby="wrap-up-export-heading"
+      aria-busy={busy !== null}
+      className="mt-4 flex flex-wrap items-center gap-3"
+    >
       <h2 id="wrap-up-export-heading" className="sr-only">Save as an image</h2>
       {SIZES.map(({ kind, label, hint }) => (
         <button
@@ -51,11 +55,18 @@ export function WrapUpExport({ data }: { data: WrapUpRead }) {
           {label}
         </button>
       ))}
-      <label className="flex items-center gap-2 text-xs text-text-secondary">
+      <label className="flex items-center gap-2 text-xs text-text-secondary max-md:min-h-11">
         <input type="checkbox" checked={showName} onChange={(e) => setShowName(e.target.checked)} />
         Show my name on saved images
       </label>
-      {message?.kind === "ok" && <p role="status" className="text-xs text-text-muted">{message.text}</p>}
+      <p className="basis-full text-2xs text-text-muted">
+        Story images are 1080 × 1920 and poster images are 1080 × 1350.
+        {!data.has_activity && " There is nothing to save for a quiet year."}
+      </p>
+      {/* Always in the page so a screen reader announces the text when it changes. */}
+      <p role="status" className="text-xs text-text-muted">
+        {busy ? "Saving…" : message?.kind === "ok" ? message.text : ""}
+      </p>
       {message?.kind === "error" && <p role="alert" className="text-xs text-danger-400">{message.text}</p>}
     </section>
   )

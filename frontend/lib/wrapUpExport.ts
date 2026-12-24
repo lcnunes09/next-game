@@ -71,6 +71,8 @@ export function buildExportPlan(read: WrapUpRead, kind: ExportKind, name: string
         .map(([platform, count]) => ({ platform, label: PLATFORM_LABEL[platform], count }))
     : []
 
+  // The per-platform parts may overlap (one game can be finished on two platforms),
+  // so the total is the backend's distinct count, like the page card.
   const finished = done
     ? [
         [done.platinum.length, "platinum"],
@@ -78,7 +80,7 @@ export function buildExportPlan(read: WrapUpRead, kind: ExportKind, name: string
         [done.xbox_100.length, "Xbox 100%"],
       ].filter(([n]) => (n as number) > 0)
     : []
-  const finishedTotal = finished.reduce((sum, [n]) => sum + (n as number), 0)
+  const finishedTotal = done?.total_games ?? 0
 
   return {
     kind,
@@ -101,7 +103,7 @@ export function buildExportPlan(read: WrapUpRead, kind: ExportKind, name: string
     })),
     platforms,
     completion:
-      finishedTotal > 0
+      finishedTotal > 0 && finished.length > 0
         ? `${plural(finishedTotal, "game")} finished: ${finished.map(([n, label]) => `${n} ${label}`).join(" · ")}`
         : null,
     calendar:
@@ -180,7 +182,10 @@ export function drawExport(ctx: CanvasRenderingContext2D, plan: ExportPlan): voi
   }
 
   text(`${plan.year} WRAP-UP`, left, 140, 34, t.purple, t.display, 800)
-  if (plan.playerName) text(plan.playerName, left, 195, 40, t.text)
+  if (plan.playerName) {
+    const px = fit(plan.playerName, 40, W - left * 2, t.sans, 700)
+    text(plan.playerName, left, 195, px, t.text)
+  }
 
   if (plan.isEmpty) {
     text("Nothing played yet", left, 420, 80, t.text, t.display, 800)
@@ -206,9 +211,12 @@ export function drawExport(ctx: CanvasRenderingContext2D, plan: ExportPlan): voi
       plan.topFive.forEach((g, i) => {
         y += step
         text(String(i + 1), left, y, 38, t.purple, t.display, 800)
-        const px = fit(g.name, 36, 620, t.sans, 700)
+        const px = fit(g.name, 36, 500, t.sans, 700)
         text(g.name, 140, y, px, t.text)
-        if (g.hoursLabel) text(g.hoursLabel, W - left, y, 30, t.secondary, t.sans, 700, "right")
+        if (g.hoursLabel) {
+          const lp = fit(g.hoursLabel, 30, 300, t.sans, 700)
+          text(g.hoursLabel, W - left, y, lp, t.secondary, t.sans, 700, "right")
+        }
         ctx.fillStyle = t.border
         ctx.fillRect(140, y + 12, 820, 12)
         ctx.fillStyle = t.purple
@@ -227,11 +235,18 @@ export function drawExport(ctx: CanvasRenderingContext2D, plan: ExportPlan): voi
         x += w
       }
       y += 52
+      // Labels wrap to a new line instead of running past the right margin.
       let lx = left
       for (const p of plan.platforms) {
         const label = `${p.label}: ${plural(p.count, "game")}`
+        ctx.font = `700 26px ${t.sans}`
+        const w = ctx.measureText(label).width
+        if (lx > left && lx + w > W - left) {
+          lx = left
+          y += 40
+        }
         text(label, lx, y, 26, PLATFORM_COLOURS[p.platform])
-        lx += ctx.measureText(label).width + 36
+        lx += w + 36
       }
     }
 
@@ -248,7 +263,7 @@ export function drawExport(ctx: CanvasRenderingContext2D, plan: ExportPlan): voi
     }
   }
 
-  text("Made with Next Game · private, drawn on this device", left, H - (poster ? 30 : 70), 24, t.muted)
+  text("Made with Next Game", left, H - (poster ? 30 : 70), 24, t.muted)
 }
 
 /** Draws the plan on an off-screen canvas and returns a PNG. */

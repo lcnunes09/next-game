@@ -58,6 +58,15 @@ describe("buildExportPlan", () => {
     expect(plan.completion).not.toMatch(/mythic/i)
   })
 
+  it("counts a game finished on two platforms once", () => {
+    const g = { game_id: 9, name: "Twice", steam_appid: null, igdb_cover_url: null, platforms: ["steam" as const, "xbox" as const], lifetime_hours: 5 }
+    const read = withCard(wrapUpFixture(), {
+      id: "completion",
+      data: { platinum: [g], steam_100: [g], xbox_100: [g], mythic: { status: "needs_data", count: null }, total_games: 1, unlocked: 3, possible: 3 },
+    } as never)
+    expect(buildExportPlan(read, "story", null).completion).toBe("1 game finished: 1 platinum · 1 Steam 100% · 1 Xbox 100%")
+  })
+
   it("describes the calendar by play days and streak", () => {
     expect(buildExportPlan(wrapUpFixture(), "story", null).calendar).toBe("2 play days · longest streak 2 days")
   })
@@ -91,11 +100,18 @@ describe("exportFileName", () => {
   })
 })
 
+const FOUR_PLATFORMS = { steam: 12, xbox: 9, playstation: 7, nintendo: 4 }
+
 function fakeContext() {
   const texts: string[] = []
+  const draws: { text: string; x: number; y: number; width: number; align: string }[] = []
   const ctx = {
-    fillText: vi.fn((t: string) => texts.push(t)),
-    measureText: vi.fn(() => ({ width: 10 })),
+    fillText: vi.fn((t: string, x: number, y: number) => {
+      texts.push(t)
+      draws.push({ text: t, x, y, width: ctx.measureText(t).width, align: ctx.textAlign })
+    }),
+    // Roughly 0.55 of the font size per character, like a real sans font.
+    measureText: vi.fn((t: string) => ({ width: t.length * 0.55 * Number(/(\d+)px/.exec(ctx.font)?.[1] ?? 10) })),
     createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
     fillRect: vi.fn(),
     beginPath: vi.fn(),
@@ -103,7 +119,7 @@ function fakeContext() {
     fill: vi.fn(),
     fillStyle: "", font: "", textAlign: "left",
   }
-  return { ctx: ctx as unknown as CanvasRenderingContext2D, texts }
+  return { ctx: ctx as unknown as CanvasRenderingContext2D, texts, draws }
 }
 
 describe("drawExport", () => {
@@ -112,12 +128,37 @@ describe("drawExport", () => {
     drawExport(a.ctx, buildExportPlan(wrapUpFixture(), "story", null))
     expect(a.texts).toContain("2026 WRAP-UP")
     expect(a.texts).toContain("5")
-    expect(a.texts).toContain("Made with Next Game · private, drawn on this device")
+    expect(a.texts).toContain("Made with Next Game")
     expect(a.texts).not.toContain("Sam")
 
     const b = fakeContext()
     drawExport(b.ctx, buildExportPlan(wrapUpFixture(), "story", "Sam"))
     expect(b.texts).toContain("Sam")
+  })
+
+  const right = (d: { x: number; width: number; align: string }) => (d.align === "right" ? d.x : d.x + d.width)
+  const left = (d: { x: number; width: number; align: string }) => (d.align === "right" ? d.x - d.width : d.x)
+
+  it.each(["story", "poster"] as const)("keeps every %s line inside the image with four platforms", (kind) => {
+    const read = withCard(wrapUpFixture(), { id: "games_played", data: { count: 20, by_platform: FOUR_PLATFORMS, multi_platform: 0, nintendo_games: 4, nintendo_games_with_hours: 0 } } as never)
+    const { ctx, draws } = fakeContext()
+    const plan = buildExportPlan(read, kind, "A very long display name that would otherwise run off the right edge")
+    drawExport(ctx, plan)
+    for (const d of draws) {
+      expect(left(d), d.text).toBeGreaterThanOrEqual(0)
+      expect(right(d), d.text).toBeLessThanOrEqual(plan.width - 40)
+    }
+    expect(draws.filter((d) => /^(Steam|Xbox|PlayStation|Nintendo): /.test(d.text)).length).toBe(4)
+  })
+
+  it("keeps a row name and its hours label apart", () => {
+    const entries = [{ game_id: 1, name: "A really quite long game title that goes on", steam_appid: null, igdb_cover_url: null, platforms: ["steam" as const], lifetime_hours: 1234.5 }]
+    const read = withCard(wrapUpFixture(), { id: "top_ten", data: { entries } } as never)
+    const { ctx, draws } = fakeContext()
+    drawExport(ctx, buildExportPlan(read, "story", null))
+    const name = draws.find((d) => d.text.startsWith("A really"))!
+    const label = draws.find((d) => d.text.endsWith("h lifetime"))!
+    expect(right(name)).toBeLessThan(left(label))
   })
 
   it("draws a plain note for a quiet year", () => {

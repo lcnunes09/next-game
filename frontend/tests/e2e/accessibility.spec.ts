@@ -132,7 +132,7 @@ test.describe("WCAG 2.1 AA Audits", () => {
     const downloading = page.waitForEvent("download")
     await page.getByRole("button", { name: "Save story image" }).click()
     expect((await downloading).suggestedFilename()).toMatch(/^next-game-wrap-up-\d{4}-story\.png$/)
-    await expect(page.getByRole("status")).toContainText("Saved on this device")
+    await expect(page.getByRole("region", { name: "Save as an image" }).getByRole("status")).toContainText("Saved on this device")
     const { critical } = await runAxe(page)
     expect(critical, `Critical violations: ${JSON.stringify(critical.map((v) => v.id))}`).toHaveLength(0)
   })
