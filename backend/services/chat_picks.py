@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 import platforms as platform_defs
 from models import Game, User, UserGame
+from services import chat_learning, chat_pick_tracking
 from services.chat_grounding import _fmt_date, _fmt_hours, _norm_term, _safe, games_named_in
 
 logger = logging.getLogger(__name__)
@@ -66,13 +67,31 @@ _OWNED_FEEDBACK_RE = re.compile(r"^\W*i (?:already )?(?:have|own|owned|played|fi
 #: A follow-up is a short message that starts like one; "tell me more about my
 #: backlog" is a new question, not a request for more picks.
 FOLLOW_UP_MAX_WORDS = 10
+#: Words that may follow "more"/"another" and still leave a plain request for
+#: more picks; anything else ("more of my backlog", "more details on Hades")
+#: is a new question for the model.
+_MORE_TAIL = rf"(?:\s+{_NUM})?(?:\s+(?:games?|picks?|ideas?|suggestions?|recommendations?|titles?|please|of (?:those|these|them)))*\W*$"
 _MORE_RE = re.compile(
-    rf"^\W*(?:please |ok |ok, )?(?:(?:give|show) me |can i (?:have|get) |i want )?(?:(?:{_NUM}) )?(?:more|another)\b(?! about)",
+    rf"^\W*(?:please |ok |ok, )?(?:(?:give|show) me |can i (?:have|get) |i want )?(?:(?:{_NUM}) )?(?:more|another)\b{_MORE_TAIL}",
     re.IGNORECASE)
+#: Each opening must be the whole message ("the rest of my RPGs?" and "you are
+#: right about Hades" are new questions, not "finish the list").
 _FOLLOW_UP_RE = re.compile(
-    r"^\W*(?:i asked\b|you(?:'re| are) right|that(?:'s| is)? (?:only|just)\b|complete (?:the|that) (?:list|top)\b|the rest\b|keep going\b)",
+    rf"^\W*(?:i asked(?: for)?\s+{_NUM}\b"
+    r"|you(?:'re| are) right\W*$"
+    rf"|that(?:'s| is)? (?:only|just)\s+{_NUM}(?:\s+(?:games?|picks?|ideas?|titles?))?\W*$"
+    r"|complete (?:the|that) (?:list|top)\W*$|the rest\W*$|keep going\W*$)",
     re.IGNORECASE,
 )
+#: Words that make "i have X" a question or a plan, not feedback on a pick.
+_QUESTION_RE = re.compile(r"\?|\b(?:should|could|would|why|how|which|what|when|whether)\b", re.IGNORECASE)
+_FEEDBACK_FILLER = frozenset({
+    "and", "the", "in", "it", "them", "both", "too", "also", "already", "played", "finished", "have", "own",
+    "owned", "thanks", "thank", "you", "please", "anymore", "either", "of", "those", "that", "this", "one", "all",
+})
+_NOT_INTERESTED_RE = re.compile(
+    r"^\W*(?:i(?:'m| am) )?not interested\b|^\W*no thanks?\b|^\W*i (?:don'?t|do not) (?:want|like)\b|^\W*skip\b",
+    re.IGNORECASE)
 _PICK_LINE_RE = re.compile(r"^\s*\d+\.\s+(.+?)\s+\(" + NOT_OWNED_LABEL + r"\)", re.IGNORECASE | re.MULTILINE)
 
 #: What the Discover recommender gives: rows with a "game_id", best first.
@@ -147,6 +166,40 @@ class PickRequest:
     keep: tuple         # earlier picks kept at the top (completing a short list)
     exclude: tuple      # every game already named in the thread
     requested: int = 0  # what the player asked for, before the cap
+    feedback: Optional["PickFeedback"] = None  # "i already have X" / "not interested in X"
+
+
+@dataclass(frozen=True)
+class PickFeedback:
+    """What the player said about picks already shown: they own them
+    ("owned") or do not want them ("not_interested")."""
+    kind: str
+    names: tuple
+
+
+def detect_pick_feedback(message: str, shown: list) -> Optional[PickFeedback]:
+    """Feedback on earlier picks, when the message names at least one of them.
+    A question or a plan ("should I start it?") is not feedback."""
+    text = (message or "").replace("\u2019", "'")
+    if _QUESTION_RE.search(text):
+        return None
+    if _OWNED_FEEDBACK_RE.search(text):
+        kind = "owned"
+    elif _NOT_INTERESTED_RE.search(text):
+        kind = "not_interested"
+    else:
+        return None
+    phrase = _OWNED_FEEDBACK_RE.search(text) or _NOT_INTERESTED_RE.search(text)
+    remainder = _norm_term(text[phrase.end():])
+    names = tuple(n for n in shown if _norm_term(n) in remainder)
+    if not names:
+        return None
+    # Only the phrase, the names and filler: "skip to Hades" or "i don't want
+    # to wait, tell me more about Hades" are new questions, not feedback.
+    for name in sorted(names, key=len, reverse=True):
+        remainder = remainder.replace(_norm_term(name), " ")
+    leftover = set(re.sub(r"[^a-z0-9 ]", " ", remainder).split())
+    return PickFeedback(kind, names) if leftover <= _FEEDBACK_FILLER else None
 
 
 def _capped(count: int, **kw) -> "PickRequest":
@@ -171,7 +224,12 @@ def detect_pick_request(message: str, history: Optional[list], rows: Optional[li
             return _capped(total, keep=tuple(shown[:min(total, PICK_CAP)]), exclude=tuple(shown))
         if more:
             return _capped(_number(next(g for g in more.groups() if g)), keep=(), exclude=tuple(shown))
-        if _OWNED_FEEDBACK_RE.search(text) and rows and games_named_in(text, rows):
+        feedback = detect_pick_feedback(text, shown)
+        if feedback is not None:
+            # A pick the player owns or does not want: drop it, refill the list.
+            kept = tuple(n for n in shown if n not in feedback.names)
+            return _capped(total_before, keep=kept, exclude=tuple(shown), feedback=feedback)
+        if _OWNED_FEEDBACK_RE.search(text) and not _QUESTION_RE.search(text) and rows and games_named_in(text, rows):
             # "i already have X": drop what the message names, then refill the list.
             lowered = _norm_term(text)
             kept = tuple(n for n in shown if _norm_term(n) not in lowered)
@@ -238,6 +296,19 @@ def _usable(game: Optional[Game], owned_ids: set, owned_names: set, blocked: set
     return key not in owned_names and key not in blocked and not (len(key) > 3 and key in earlier_text)
 
 
+def _track(db: Session, user: User, request: PickRequest, kept: list[Game], chosen: list[Game]) -> None:
+    """Feed the answer into the learning loop (services/chat_pick_tracking).
+    Only the new picks are delivered; kept ones were delivered when first shown."""
+    if not chat_learning.is_on(user):
+        return  # learning off: nothing about the chat is kept, picks included
+    try:
+        if request.feedback is not None:
+            chat_pick_tracking.record_pick_feedback(db, user, request.feedback.names)
+        chat_pick_tracking.record_chat_deliveries(db, user, chosen, first_rank=len(kept) + 1)
+    except Exception:  # noqa: BLE001 - the answer must never depend on tracking
+        logger.warning("[llm] chat_picks tracking_failed", exc_info=True)
+
+
 def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, history: Optional[list],
                  candidates: Optional[Candidates] = None, *, with_profile: bool = False) -> Optional[str]:
     request = detect_pick_request(message, history, rows, with_profile=with_profile)
@@ -275,6 +346,7 @@ def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, hi
             if len(chosen) == wanted:
                 break
 
+    _track(db, user, request, kept, chosen)
     genre_facts = _genre_facts(rows)
     lines = [(_safe(g.name), _reason(g, genre_facts)) for g in kept + chosen]
     if not lines:

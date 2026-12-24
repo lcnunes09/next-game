@@ -72,3 +72,29 @@ See section 5.
 
 - [ ] Clarifying questions, as proposed: ask only for a gift/buy/new request with no platform or "more of what", or a vague "what should I play" with several plausible directions; never for facts or profile; at most 2 questions per turn and one round per topic; shown as a message plus up to 4 tap chips built from the library; after one answer, or "just pick", answer with stated assumptions.
 - [ ] Budget: prices are not in the data. Recommendation: ask platform and "more of what" only.
+
+---
+
+## 6. Learning loop and ranker parity (follow-ups from the recommender-practices assessment)
+
+Each item is a small PR. Written 2026-12-24.
+
+### Chat picks recorded and feedback stored (this PR)
+- [x] Every new pick the chat lists is saved as a delivery with context `chat`, in list order, so outcome tracking, calibration and retraining count it. Picks kept from an earlier list are not delivered twice. The `chat` context keeps these rows out of Discover's repeat rotation.
+- [x] "I already have X" or "not interested in X", naming a pick already shown, stores a `dismiss` for X (same as the Discover dismiss button), drops X and refills the list. Saying it twice keeps one row; an undone dismissal is switched back on. A question ("should I start it?") is not feedback.
+- [x] A saving failure is logged and never changes the answer.
+- [x] With chat learning off, no delivery and no dismissal is saved; the answer is the same.
+- [x] `chat-data delete` (and the retention prune) also remove the chat deliveries and the outcomes measured from them. Chat deliveries are not tied to a thread, so deleting one thread leaves them. Dismissals stay: they are ordinary Discover feedback and cannot be told apart.
+- [x] The same picks sent again within 10 minutes (a retry or double send) are not delivered twice.
+- [x] Feedback is only the phrase, the shown pick names and filler: "skip to Hades" or "i don't want to wait, tell me more about Hades" go to the model.
+- Known gap: the strength shown is stored on the delivery in the ranker-reason PR, so calibration ignores chat rows until then.
+- [x] Follow-up wording is matched on the whole message: "show me more of my backlog", "keep going with my backlog review", "you are right about Hades" and "I have Hades in my backlog, should I start it?" go to the model.
+
+### Ranker's own reason (next PR)
+- [ ] Each pick cites the ranker's closest library game and its match strength; the genre sentence stays as the fallback. The strength shown is stored on the delivery.
+
+### Parity test (third PR)
+- [ ] With a fixed library and fixed content scores, chat picks equal the Discover top N in the same order; dismissed, hidden and edition-of-owned games appear in neither.
+
+### Not yet
+- Asking the ranker for exactly N with an exclusion list (needs a ranker argument), a cold-start path, and ratings in reasons.
