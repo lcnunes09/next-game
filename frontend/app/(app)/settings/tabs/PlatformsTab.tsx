@@ -308,6 +308,10 @@ export function PlatformsTab() {
             platform.platform === "playstation" && platform.linked && Boolean(platform.sync_last_error)
           const nintendoNeedsReconnect =
             platform.platform === "switch" && platform.linked && Boolean(platform.sync_last_error)
+          // Xbox re-links through Microsoft's redirect (no form to show), so the
+          // fix is a button. It reuses the same account, so imported games stay.
+          const xboxNeedsReconnect =
+            platform.platform === "xbox" && platform.available && platform.linked && Boolean(platform.sync_last_error)
 
           return (
             <div key={platform.platform} className="flex items-start justify-between gap-4 px-5 py-4">
@@ -462,6 +466,12 @@ export function PlatformsTab() {
                   <Button size="sm" onClick={handleXboxLink} disabled={busy} className="gap-1.5">
                     <Link2 className="h-3.5 w-3.5" />
                     Link
+                  </Button>
+                )}
+                {xboxNeedsReconnect && (
+                  <Button size="sm" onClick={handleXboxLink} disabled={busy} className="gap-1.5">
+                    <Link2 className="h-3.5 w-3.5" />
+                    Reconnect Xbox
                   </Button>
                 )}
                 {platform.platform === "switch" && platform.available && !platform.linked && (
