@@ -320,6 +320,28 @@ describe("PlatformsTab", () => {
       await waitFor(() => expect(toast.error).toHaveBeenCalled())
     })
 
+    it("shows the server's specific reason when the link is rejected", async () => {
+      const user = userEvent.setup()
+      vi.mocked(api.getPlatforms).mockResolvedValue([platform({ platform: "switch", label: "Nintendo Switch" })])
+      vi.mocked(api.getNintendoLinkUrl).mockResolvedValue({ authorization_url: "https://accounts.nintendo.com/authorize" })
+      vi.mocked(api.linkNintendo).mockRejectedValue(
+        Object.assign(
+          new Error('API error 400: {"detail":"Nintendo rejected that link — it was already used or has expired."}'),
+          { status: 400 },
+        )
+      )
+      const { toast } = await import("sonner")
+
+      render(<PlatformsTab />)
+      await user.click(await screen.findByRole("button", { name: /link nintendo account/i }))
+      await user.type(await screen.findByPlaceholderText(/paste the address/i), "npf1://auth#x=1")
+      await user.click(screen.getByRole("button", { name: /^link$/i }))
+
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith("Nintendo rejected that link — it was already used or has expired.")
+      )
+    })
+
     it("brings the paste form back, as Reconnect, when a linked account's last sync failed", async () => {
       vi.mocked(api.getPlatforms).mockResolvedValue([
         platform({

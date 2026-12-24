@@ -13,6 +13,7 @@ import {
   syncPlatform, unlinkPlatform,
   type PlatformAccount, type PlatformSyncStatus,
 } from "@/lib/api"
+import { nintendoLinkErrorMessage } from "@/lib/nintendoLink"
 import { toast } from "sonner"
 
 /** What the Xbox callback reports back through the URL when it redirects here.
@@ -156,8 +157,8 @@ export function PlatformsTab() {
         result.display_name ? `Nintendo Switch linked as ${result.display_name}.` : "Nintendo Switch account linked."
       )
       await load()
-    } catch {
-      toast.error("That link didn't work — make sure you copied the whole address, then try again.")
+    } catch (err) {
+      toast.error(nintendoLinkErrorMessage(err))
     } finally {
       setNintendoLinking(false)
     }
@@ -344,9 +345,9 @@ export function PlatformsTab() {
                       </Button>
                     </div>
                     <p className="text-xs text-text-muted">
-                      After signing in, your browser will fail to open the page it redirects
-                      to — copy that address from the address bar (or a &quot;Couldn&apos;t open
-                      page&quot; screen) and paste it above.
+                      On the Nintendo page, right-click the red button (&quot;Use this
+                      account&quot;), choose Copy link, and paste it above. It starts with
+                      npf. It only works once, so paste it right away.
                     </p>
                   </form>
                 )}
