@@ -30,6 +30,7 @@ Two live transcripts showed the same weakness: the local model is trusted with t
 - [x] "I already have X" refreshes the list without X; games named in earlier model-written answers are not repeated.
 - [x] More than 10 picks is said plainly ("at most 10 at a time"), never silently cut.
 - [x] A profile answer states top genres and themes with hours, most played games, the status split, the backlog by genre, how many games are rated (or that none are), recent activity and platforms. It honours the paragraph count asked for, and names what the data cannot show.
+- [x] A pick's reason is the ranker's own: its closest library game (with real hours and status, "only a loose match" when the comparison is weak) and the match strength shown on Discover cards. The genre sentence is the fallback when the ranker gave no explanation.
 - [ ] Clarifying questions before a gift or vague recommendation (section 5, awaiting the owner's approval).
 
 ### Known gaps
