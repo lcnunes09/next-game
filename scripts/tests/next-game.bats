@@ -1868,11 +1868,14 @@ if [[ "$1" != run && "$1" != whoami && "$1" != signin ]]; then echo "fake op: un
 if [[ "$1" == signin ]]; then
   [[ -f "$NG_TEST_DIR/op-signin-fails" ]] && { echo "[ERROR] sign in cancelled" >&2; exit 1; }
   [[ -f "$NG_TEST_DIR/op-signin-noisy" ]] && echo "touch $NG_TEST_DIR/pwned"
-  rm -f "$NG_TEST_DIR/op-fails"
   echo "export OP_SESSION_fake=\"tokenvalue123\""
   exit 0
 fi
-[[ -f "$NG_TEST_DIR/op-fails" ]] && { echo "[ERROR] You are not currently signed in." >&2; exit 1; }
+# Signed out (op-fails) until the script itself exports the session that signin
+# printed: so a test fails if the script stops reading signin's export line.
+if [[ -f "$NG_TEST_DIR/op-fails" && "${OP_SESSION_fake:-}" != tokenvalue123 ]]; then
+  echo "[ERROR] You are not currently signed in." >&2; exit 1
+fi
 [[ "$1" == whoami ]] && exit 0
 shift
 tpl=""
