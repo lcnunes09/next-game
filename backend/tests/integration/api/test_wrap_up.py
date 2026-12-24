@@ -1,0 +1,92 @@
+"""Integration tests for GET /api/wrap-up (specs/year-wrap-up.md)."""
+from datetime import date, datetime
+
+from httpx import AsyncClient
+
+from models import UserGameAchievement, UserGameSource
+from tests.conftest import make_game, make_user, make_user_game, make_user_game_source
+
+YEAR = date.today().year
+
+
+def _played_game(db, user, name, appid, platform="steam", minutes=120, **game_kwargs):
+    game = make_game(db, steam_appid=appid, name=name, **game_kwargs)
+    ug = make_user_game(db, user, game, playtime_minutes=minutes, status="playing")
+    source = make_user_game_source(db, ug, platform, playtime_minutes=minutes)
+    source.last_played = datetime(YEAR, 1, 15)
+    db.commit()
+    return ug, source
+
+
+async def test_empty_library_returns_twelve_cards_and_no_activity(client: AsyncClient):
+    response = await client.get("/api/wrap-up")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["year"] == YEAR
+    assert body["has_activity"] is False
+    assert len(body["cards"]) == 12
+
+
+async def test_played_game_shows_up_in_games_played(client: AsyncClient, db):
+    user = make_user(db)
+    _played_game(db, user, "Portal 2", 620, genres=["Puzzle"])
+    body = (await client.get("/api/wrap-up")).json()
+    cards = {c["id"]: c for c in body["cards"]}
+    assert body["has_activity"] is True
+    assert cards["games_played"]["data"]["count"] == 1
+    assert cards["top_game"]["data"]["name"] == "Portal 2"
+    assert cards["taste"]["data"]["words"][0]["word"] == "Puzzle"
+
+
+async def test_hidden_games_are_left_out(client: AsyncClient, db):
+    user = make_user(db)
+    ug, _ = _played_game(db, user, "Secret", 1)
+    ug.hidden = True
+    db.commit()
+    body = (await client.get("/api/wrap-up")).json()
+    assert body["has_activity"] is False
+
+
+async def test_platform_filter(client: AsyncClient, db):
+    user = make_user(db)
+    _played_game(db, user, "On Steam", 1, platform="steam")
+    _played_game(db, user, "On Xbox", 2, platform="xbox")
+    body = (await client.get("/api/wrap-up", params={"platforms": "xbox"})).json()
+    games = {c["id"]: c for c in body["cards"]}["games_played"]["data"]
+    assert body["platforms"] == ["xbox"]
+    assert games["count"] == 1
+
+
+async def test_unknown_platform_is_rejected(client: AsyncClient):
+    response = await client.get("/api/wrap-up", params={"platforms": "atari"})
+    assert response.status_code == 422
+
+
+async def test_year_out_of_range_is_rejected(client: AsyncClient):
+    assert (await client.get("/api/wrap-up", params={"year": 1999})).status_code == 422
+    assert (await client.get("/api/wrap-up", params={"year": YEAR + 1})).status_code == 422
+
+
+async def test_unlock_dates_feed_calendar_and_platinum(client: AsyncClient, db):
+    user = make_user(db)
+    _, source = _played_game(db, user, "Trophy Game", 3, platform="playstation")
+    db.add_all([
+        UserGameAchievement(user_game_source_id=source.id, external_key="a", unlocked=True,
+                            unlocked_at=datetime(YEAR, 2, 1), trophy_type="platinum"),
+        UserGameAchievement(user_game_source_id=source.id, external_key="b", unlocked=True,
+                            unlocked_at=datetime(YEAR, 2, 2), trophy_type="gold"),
+        UserGameAchievement(user_game_source_id=source.id, external_key="c", unlocked=False,
+                            unlocked_at=None),
+    ])
+    db.commit()
+    cards = {c["id"]: c for c in (await client.get("/api/wrap-up")).json()["cards"]}
+    assert [g["name"] for g in cards["completion"]["data"]["platinum"]] == ["Trophy Game"]
+    assert cards["calendar"]["data"]["play_days"] == 3  # two unlock days plus the last-played day
+
+
+async def test_other_years_are_not_mixed_in(client: AsyncClient, db):
+    user = make_user(db)
+    _played_game(db, user, "This Year", 4)
+    body = (await client.get("/api/wrap-up", params={"year": YEAR - 1})).json()
+    assert body["year"] == YEAR - 1
+    assert body["has_activity"] is False

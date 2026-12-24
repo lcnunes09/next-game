@@ -1,0 +1,111 @@
+# Spec: Year wrap-up
+
+> **Status**: `in-progress`
+> **Area**: `full-stack`
+> **Last updated**: 2026-12-24
+
+---
+
+## 1. Problem / motivation
+
+At the end of a year the library holds a lot of history that nothing in the app
+tells back: how many games were played across platforms, which one took the
+most time, what was finished, which old favourites came back. A wrap-up page
+shows that as one scrollable page of 12 cards that can also play as a tap-through
+story. Every card has to be honest about what the stored data can and cannot say:
+a card whose data is missing says so instead of showing an invented number.
+
+The approved prototype (a design file kept with the project, not in this
+repository) shows the layout. This spec covers what the data allows today and
+what is added in later phases.
+
+---
+
+## 2. Requirements
+
+### Must-have
+- [ ] One page of 12 cards, also playable as story cards (tap or arrow keys, pause).
+- [ ] No pie or donut charts: bars, a word cloud and a calendar only.
+- [ ] Platforms: PlayStation, Xbox, Steam, Nintendo. A game on several platforms counts once.
+- [ ] Nintendo: games always count; hours only for titles that report them.
+- [ ] Each card reports a state: `available`, `partial`, `no_data` or `needs_data`, with a one-line note saying why.
+- [ ] Hours that are lifetime totals are labelled as such. They are never shown as "hours in the year".
+- [ ] Xbox Mythic achievements stay `needs_data`. Nothing is guessed.
+- [ ] The wrap-up honours a platform filter and never includes hidden games.
+
+### Nice-to-have
+- [ ] Image export of the story and poster sizes (Phase 3).
+
+### Out of scope
+- Fetching new data from platforms (achievement-detail backfill, Nintendo daily summaries). Those are separate specs.
+- Sharing to a public URL. Images are saved on the device only.
+
+---
+
+## 3. Architectural considerations
+
+| Decision | Option A | Option B | Chosen | Reason |
+|---|---|---|---|---|
+| Where cards are computed | In the browser from the library list | One backend endpoint | B | One place holds the rules and the tests; the page only draws. |
+| Card payload | One typed schema per card | A common envelope (`id`, `status`, `note`, `data`) with typed data on the client | B | The set of cards changes often; the envelope stays stable. |
+| Which games count as "played in the year" | Lifetime playtime above zero | Evidence dated inside the year (last played, an achievement unlock, a completion) | B | Lifetime playtime says nothing about the year. |
+| Hours | Show lifetime totals as year hours | Leave year hours empty until weekly snapshots exist | B | The snapshot table is built separately (playtime snapshots). Phase 2 reads it. |
+| Caching | Redis like `/stats` | None | None | One user, one query pass; add a cache only if it is slow. |
+
+Dated evidence available today: `UserGameSource.last_played`, `UserGame.last_played`,
+`UserGame.completed_at`, and `UserGameAchievement.unlocked_at`. Release year and
+genres come from the enriched `Game` row.
+
+Endpoint: `GET /api/wrap-up?year=YYYY&platforms=steam,xbox,playstation,nintendo`.
+
+---
+
+## 4. Implementation plan
+
+### Phase 1 — Cards whose data exists today
+**Goal**: the endpoint and the page/story shell, for every card the stored data supports.
+
+**Changes**:
+- `backend/services/wrap_up.py` — pure card builders plus one assembler.
+- `backend/api/wrap_up.py` — the endpoint; `backend/schemas.py` — response envelope.
+- `frontend/app/(app)/wrap-up/` — page, cards, story mode; nav entry under Insights.
+
+**Cards in Phase 1**
+| # | Card | State today |
+|---|---|---|
+| 1 | Total hours | `needs_data` (lifetime total shown as context only) |
+| 2 | Games played across platforms | `available` |
+| 3 | Top game | `partial` (lifetime hours) |
+| 4 | Most played, top 10 | `partial` (lifetime hours) |
+| 5 | Welcome back | `partial` (from achievement unlock dates) |
+| 6 | What you like to play | `available` |
+| 7 | Platinum, Mythic, Steam 100% | `partial`; Mythic `needs_data` |
+| 8 | Play calendar and streak | `partial` (days with a dated event) |
+| 9 | Rhythm | `partial` (weekday only; hour of day needs session times) |
+| 10 | New vs classic | `available` |
+| 11 | Ratings | `available` or `no_data` |
+| 12 | Player type | `partial` (rules that need rhythm data stay off) |
+
+**Test plan**: unit tests on each builder (empty, partial, full), integration tests
+on the endpoint (platform filter, hidden games, year bounds); frontend unit tests
+for card states and story navigation.
+
+### Phase 2 — Snapshot-based cards
+Hours in the year, monthly rhythm and playtime streaks, read from the weekly playtime snapshots once that table is on main.
+
+### Phase 3 — Image export
+Story and poster images with cover art. The account name is hidden by default, with a switch to show it.
+
+---
+
+## 5. Open questions
+
+- [ ] Player-type thresholds are starting values to tune on a real year.
+
+---
+
+## 6. Change log
+
+| Date | Change | Author |
+|---|---|---|
+| 2026-12-24 | Initial spec, phase 1 | Claude |

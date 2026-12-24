@@ -581,3 +581,96 @@ export interface PatternsRead {
   reality_check: RealityCheck
   loyalty_and_era: LoyaltyAndEra
 }
+
+// ── Year wrap-up (specs/year-wrap-up.md) ──────────────────────────────────────
+
+export type WrapUpStatus = "available" | "partial" | "no_data" | "needs_data"
+export type WrapUpPlatform = "playstation" | "xbox" | "steam" | "nintendo"
+
+export interface WrapUpGameRef {
+  game_id: number
+  name: string
+  steam_appid: number | null
+  igdb_cover_url: string | null
+  platforms: WrapUpPlatform[]
+  lifetime_hours: number
+}
+
+export interface WrapUpPlayerType {
+  key: string
+  name: string
+  description: string
+  why: string
+}
+
+/**
+ * One card. `data` holds the shape for its `id` only when the status is not
+ * `no_data`: a card with nothing to show sends an empty object, so renderers
+ * check the status before reading `data`.
+ */
+interface WrapUpCardOf<I extends string, D> {
+  id: I
+  status: WrapUpStatus
+  note: string
+  data: D
+}
+
+export type WrapUpCard =
+  | WrapUpCardOf<"total_hours", { hours: number | null; lifetime_hours: number }>
+  | WrapUpCardOf<"games_played", {
+      count: number
+      by_platform: Partial<Record<WrapUpPlatform, number>>
+      multi_platform: number
+      nintendo_games: number
+      nintendo_games_with_hours: number
+    }>
+  | WrapUpCardOf<"top_game", WrapUpGameRef & {
+      genres: string[]
+      share_of_hours: number
+      achievements: { unlocked: number; total: number } | null
+    }>
+  | WrapUpCardOf<"top_ten", { entries: WrapUpGameRef[] }>
+  | WrapUpCardOf<"comebacks", {
+      entries: (WrapUpGameRef & { first_year: number; last_year_before: number })[]
+    }>
+  | WrapUpCardOf<"taste", { words: { word: string; weight: number }[] }>
+  | WrapUpCardOf<"completion", {
+      platinum: WrapUpGameRef[]
+      steam_100: WrapUpGameRef[]
+      xbox_100: WrapUpGameRef[]
+      mythic: { status: "needs_data"; count: null }
+      total_games: number
+      unlocked: number
+      possible: number
+    }>
+  | WrapUpCardOf<"calendar", {
+      days: Record<string, number>
+      play_days: number
+      longest_streak: number
+      streak_end: string | null
+    }>
+  | WrapUpCardOf<"rhythm", { weekday_days: number[]; weekend_share: number; best_weekday: number }>
+  | WrapUpCardOf<"new_vs_classic", {
+      buckets: { label: string; count: number }[]
+      new_count: number
+      classic_count: number
+      unknown_count: number
+    }>
+  | WrapUpCardOf<"ratings", {
+      rated_count: number
+      average: number
+      histogram: number[]
+      top: (WrapUpGameRef & { rating: number })[]
+    }>
+  | WrapUpCardOf<"player_type", {
+      type: WrapUpPlayerType
+      also: WrapUpPlayerType[]
+      needs_data: { key: string; name: string; rule: string }[]
+    }>
+
+export interface WrapUpRead {
+  year: number
+  platforms: WrapUpPlatform[]
+  has_activity: boolean
+  cards: WrapUpCard[]
+}

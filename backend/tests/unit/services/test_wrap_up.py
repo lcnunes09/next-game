@@ -1,0 +1,367 @@
+"""
+Year wrap-up card builders (specs/year-wrap-up.md, Phase 1).
+
+The builders take plain rows and return plain dicts, so every rule is tested
+here without a database. The endpoint tests live in tests/integration/api.
+"""
+from datetime import datetime
+
+import pytest
+
+from services import wrap_up as w
+from services.wrap_up import EventRow, GameRow, SourceRow
+
+YEAR = 2026
+
+
+def src(platform="steam", minutes=0, last_played=None, unlocked=None, total=None):
+    return SourceRow(
+        platform=platform,
+        playtime_minutes=minutes,
+        last_played=last_played,
+        achievements_unlocked=unlocked,
+        achievements_total=total,
+    )
+
+
+def game(gid, name="Game", sources=None, **kw):
+    defaults = dict(
+        steam_appid=None, igdb_cover_url=None, genres=[], steam_tags=[],
+        release_year=None, status="playing", personal_rating=None,
+        completed_at=None, achievement_count=0, achievement_unlocked=0,
+    )
+    defaults.update(kw)
+    return GameRow(
+        game_id=gid, name=name,
+        sources=sources if sources is not None else [src(last_played=datetime(YEAR, 3, 1))],
+        **defaults,
+    )
+
+
+def cards(games, events=(), platforms=None):
+    result = w.build_wrap_up(list(games), list(events), YEAR, platforms)
+    return {c["id"]: c for c in result["cards"]}, result
+
+
+# ── platform grouping ────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("platform,group", [
+    ("steam", "steam"), ("xbox", "xbox"), ("switch", "nintendo"),
+    ("playstation", "playstation"), ("ps5", "playstation"), ("ps_vita", "playstation"),
+    ("unknown", None),
+])
+def test_platform_group(platform, group):
+    assert w.platform_group(platform) == group
+
+
+# ── envelope ─────────────────────────────────────────────────────────────────
+
+def test_always_twelve_cards_in_order():
+    _, result = cards([])
+    assert [c["id"] for c in result["cards"]] == [
+        "total_hours", "games_played", "top_game", "top_ten", "comebacks", "taste",
+        "completion", "calendar", "rhythm", "new_vs_classic", "ratings", "player_type",
+    ]
+    assert result["year"] == YEAR
+
+
+def test_empty_year_reports_no_activity_and_no_data_everywhere():
+    by_id, result = cards([])
+    assert result["has_activity"] is False
+    assert {c["status"] for c in by_id.values()} <= {"no_data", "needs_data"}
+    assert by_id["games_played"]["data"]["count"] == 0
+
+
+def test_every_card_has_status_and_note():
+    by_id, _ = cards([game(1)])
+    for card in by_id.values():
+        assert card["status"] in {"available", "partial", "no_data", "needs_data"}
+        assert card["note"]
+
+
+# ── who counts as played in the year ─────────────────────────────────────────
+
+def test_game_without_dated_evidence_in_the_year_is_not_played():
+    old = game(1, sources=[src(minutes=6000, last_played=datetime(YEAR - 1, 12, 31))])
+    by_id, _ = cards([old])
+    assert by_id["games_played"]["data"]["count"] == 0
+
+
+def test_unlock_event_in_year_counts_even_without_last_played():
+    g = game(1, sources=[src(minutes=60)])
+    ev = EventRow(game_id=1, platform="steam", when=datetime(YEAR, 5, 5), trophy_type=None)
+    by_id, _ = cards([g], [ev])
+    assert by_id["games_played"]["data"]["count"] == 1
+
+
+def test_game_on_two_platforms_counts_once():
+    g = game(1, sources=[src("steam", 60, datetime(YEAR, 2, 2)), src("xbox", 30, datetime(YEAR, 2, 3))])
+    by_id, _ = cards([g])
+    data = by_id["games_played"]["data"]
+    assert data["count"] == 1
+    assert data["by_platform"] == {"steam": 1, "xbox": 1}
+    assert data["multi_platform"] == 1
+
+
+def test_platform_filter_drops_other_platforms():
+    steam = game(1, "A", [src("steam", 60, datetime(YEAR, 2, 2))])
+    xbox = game(2, "B", [src("xbox", 60, datetime(YEAR, 2, 2))])
+    by_id, result = cards([steam, xbox], platforms=["xbox"])
+    assert by_id["games_played"]["data"]["count"] == 1
+    assert result["platforms"] == ["xbox"]
+
+
+def test_unknown_source_platform_is_ignored():
+    g = game(1, sources=[src("mystery", 60, datetime(YEAR, 2, 2))])
+    by_id, _ = cards([g])
+    assert by_id["games_played"]["data"]["count"] == 0
+
+
+# ── nintendo hours ───────────────────────────────────────────────────────────
+
+def test_nintendo_counts_games_and_reports_hours_only_when_present():
+    with_hours = game(1, "A", [src("switch", 120, datetime(YEAR, 4, 1))])
+    no_hours = game(2, "B", [src("switch", None, datetime(YEAR, 4, 2))])
+    by_id, _ = cards([with_hours, no_hours])
+    data = by_id["games_played"]["data"]
+    assert data["by_platform"]["nintendo"] == 2
+    assert data["nintendo_games_with_hours"] == 1
+
+
+# ── total hours ──────────────────────────────────────────────────────────────
+
+def test_total_hours_needs_snapshots_and_never_fakes_year_hours():
+    by_id, _ = cards([game(1, sources=[src(minutes=600, last_played=datetime(YEAR, 1, 2))])])
+    card = by_id["total_hours"]
+    assert card["status"] == "needs_data"
+    assert card["data"]["hours"] is None
+    assert card["data"]["lifetime_hours"] == 10.0
+
+
+# ── top game / top ten ───────────────────────────────────────────────────────
+
+def test_top_game_is_most_lifetime_minutes_with_share_and_achievements():
+    a = game(1, "Small", [src(minutes=60, last_played=datetime(YEAR, 1, 1))])
+    b = game(2, "Big", [src(minutes=180, last_played=datetime(YEAR, 1, 1))],
+             achievement_count=10, achievement_unlocked=4)
+    by_id, _ = cards([a, b])
+    card = by_id["top_game"]
+    assert card["status"] == "partial"
+    assert card["data"]["name"] == "Big"
+    assert card["data"]["lifetime_hours"] == 3.0
+    assert card["data"]["share_of_hours"] == 0.75
+    assert card["data"]["achievements"] == {"unlocked": 4, "total": 10}
+
+
+def test_top_game_has_no_achievements_when_game_has_none():
+    by_id, _ = cards([game(1, sources=[src(minutes=60, last_played=datetime(YEAR, 1, 1))])])
+    assert by_id["top_game"]["data"]["achievements"] is None
+
+
+def test_top_game_is_no_data_when_nothing_reports_hours():
+    g = game(1, sources=[src("switch", None, datetime(YEAR, 1, 1))])
+    by_id, _ = cards([g])
+    assert by_id["top_game"]["status"] == "no_data"
+
+
+def test_top_ten_is_capped_sorted_and_skips_unreported_hours():
+    games = [game(i, f"G{i}", [src(minutes=i * 60, last_played=datetime(YEAR, 1, 1))]) for i in range(1, 13)]
+    games.append(game(99, "Zero", [src("switch", None, datetime(YEAR, 1, 1))]))
+    by_id, _ = cards(games)
+    entries = by_id["top_ten"]["data"]["entries"]
+    assert len(entries) == 10
+    assert entries[0]["name"] == "G12"
+    assert [e["lifetime_hours"] for e in entries] == sorted((e["lifetime_hours"] for e in entries), reverse=True)
+    assert all(e["name"] != "Zero" for e in entries)
+
+
+def test_top_ten_shows_fewer_when_fewer_played():
+    by_id, _ = cards([game(1, sources=[src(minutes=60, last_played=datetime(YEAR, 1, 1))])])
+    assert len(by_id["top_ten"]["data"]["entries"]) == 1
+
+
+# ── comebacks ────────────────────────────────────────────────────────────────
+
+def test_comeback_needs_a_full_year_away_between_unlocks():
+    g = game(1, "Old favourite")
+    events = [
+        EventRow(1, "steam", datetime(YEAR - 4, 6, 1), None),
+        EventRow(1, "steam", datetime(YEAR - 3, 6, 1), None),
+        EventRow(1, "steam", datetime(YEAR, 2, 1), None),
+    ]
+    by_id, _ = cards([g], events)
+    entries = by_id["comebacks"]["data"]["entries"]
+    assert [e["name"] for e in entries] == ["Old favourite"]
+    assert entries[0]["first_year"] == YEAR - 4
+    assert entries[0]["last_year_before"] == YEAR - 3
+
+
+def test_no_comeback_when_played_last_year_too():
+    g = game(1)
+    events = [EventRow(1, "steam", datetime(YEAR - 2, 6, 1), None),
+              EventRow(1, "steam", datetime(YEAR - 1, 6, 1), None)]
+    by_id, _ = cards([g], events)
+    assert by_id["comebacks"]["status"] == "no_data"
+
+
+def test_no_comeback_without_any_earlier_dated_activity():
+    by_id, _ = cards([game(1)])
+    assert by_id["comebacks"]["status"] == "no_data"
+
+
+# ── taste ────────────────────────────────────────────────────────────────────
+
+def test_taste_weights_genres_and_tags_by_hours_without_double_counting():
+    g = game(1, genres=["RPG", "Action"], steam_tags=["rpg", "Open World"],
+             sources=[src(minutes=120, last_played=datetime(YEAR, 1, 1))])
+    by_id, _ = cards([g])
+    words = {x["word"]: x["weight"] for x in by_id["taste"]["data"]["words"]}
+    assert words["RPG"] == 2.0
+    assert set(words) == {"RPG", "Action", "Open World"}
+    assert by_id["taste"]["status"] == "available"
+
+
+def test_taste_gives_games_without_hours_a_minimum_weight():
+    g = game(1, genres=["Party"], sources=[src("switch", None, datetime(YEAR, 1, 1))])
+    by_id, _ = cards([g])
+    assert by_id["taste"]["data"]["words"][0]["weight"] == 1.0
+
+
+def test_taste_is_no_data_without_genres():
+    by_id, _ = cards([game(1)])
+    assert by_id["taste"]["status"] == "no_data"
+
+
+# ── completion ───────────────────────────────────────────────────────────────
+
+def test_completion_lists_platinum_steam_and_xbox_and_marks_mythic_unconfirmed():
+    plat = game(1, "Plat", [src("playstation", 60, datetime(YEAR, 1, 1))])
+    steam = game(2, "SteamDone", [src("steam", 60, datetime(YEAR, 1, 1), 10, 10)], completed_at=datetime(YEAR, 6, 1))
+    xbox = game(3, "XboxDone", [src("xbox", 60, datetime(YEAR, 1, 1), 5, 5)], completed_at=datetime(YEAR, 7, 1))
+    not_this_year = game(4, "Old", [src("steam", 60, datetime(YEAR, 1, 1), 5, 5)], completed_at=datetime(YEAR - 1, 7, 1))
+    events = [EventRow(1, "playstation", datetime(YEAR, 3, 3), "platinum"),
+              EventRow(1, "playstation", datetime(YEAR, 3, 2), "gold")]
+    by_id, _ = cards([plat, steam, xbox, not_this_year], events)
+    card = by_id["completion"]
+    data = card["data"]
+    assert card["status"] == "partial"
+    assert [e["name"] for e in data["platinum"]] == ["Plat"]
+    assert [e["name"] for e in data["steam_100"]] == ["SteamDone"]
+    assert [e["name"] for e in data["xbox_100"]] == ["XboxDone"]
+    assert data["mythic"] == {"status": "needs_data", "count": None}
+    assert data["total_games"] == 3
+
+
+def test_completion_is_no_data_when_nothing_finished_but_keeps_mythic_marker():
+    by_id, _ = cards([game(1)])
+    assert by_id["completion"]["status"] == "no_data"
+    assert by_id["completion"]["data"]["mythic"]["status"] == "needs_data"
+
+
+def test_completion_totals_unlocks_across_played_games():
+    g = game(1, achievement_count=20, achievement_unlocked=12)
+    by_id, _ = cards([g])
+    assert by_id["completion"]["data"]["unlocked"] == 12
+    assert by_id["completion"]["data"]["possible"] == 20
+
+
+# ── calendar and rhythm ──────────────────────────────────────────────────────
+
+def test_calendar_marks_dated_days_and_finds_longest_streak():
+    g = game(1, sources=[src(minutes=60, last_played=datetime(YEAR, 3, 10))])
+    events = [EventRow(1, "steam", datetime(YEAR, 3, d), None) for d in (1, 2, 3, 3, 5)]
+    by_id, _ = cards([g], events)
+    data = by_id["calendar"]["data"]
+    assert by_id["calendar"]["status"] == "partial"
+    assert data["play_days"] == 5
+    assert data["days"]["2026-03-03"] == 2
+    assert data["longest_streak"] == 3
+    assert data["streak_end"] == "2026-03-03"
+
+
+def test_calendar_ignores_days_outside_the_year():
+    g = game(1, sources=[src(minutes=60, last_played=datetime(YEAR, 3, 10))])
+    events = [EventRow(1, "steam", datetime(YEAR - 1, 12, 31), None)]
+    by_id, _ = cards([g], events)
+    assert by_id["calendar"]["data"]["play_days"] == 1
+
+
+def test_rhythm_counts_days_per_weekday_and_weekend_share():
+    # 2026-03-07 is a Saturday, 2026-03-09 a Monday.
+    g = game(1, sources=[src(minutes=60, last_played=datetime(YEAR, 3, 9))])
+    events = [EventRow(1, "steam", datetime(YEAR, 3, 7), None)]
+    by_id, _ = cards([g], events)
+    data = by_id["rhythm"]["data"]
+    assert data["weekday_days"][0] == 1 and data["weekday_days"][5] == 1
+    assert data["weekend_share"] == 0.5
+    assert by_id["rhythm"]["status"] == "partial"
+
+
+# ── new vs classic ───────────────────────────────────────────────────────────
+
+def test_new_vs_classic_counts_release_years():
+    games = [
+        game(1, release_year=YEAR), game(2, release_year=YEAR - 1),
+        game(3, release_year=2001), game(4, release_year=None),
+    ]
+    by_id, _ = cards(games)
+    data = by_id["new_vs_classic"]["data"]
+    assert data["new_count"] == 1
+    assert data["classic_count"] == 2
+    assert data["unknown_count"] == 1
+    labels = {b["label"]: b["count"] for b in data["buckets"]}
+    assert labels[str(YEAR)] == 1 and labels["Earlier"] == 1
+
+
+# ── ratings ──────────────────────────────────────────────────────────────────
+
+def test_ratings_histogram_average_and_top():
+    games = [game(1, "A", personal_rating=9), game(2, "B", personal_rating=7), game(3, "C")]
+    by_id, _ = cards(games)
+    data = by_id["ratings"]["data"]
+    assert data["rated_count"] == 2
+    assert data["average"] == 8.0
+    assert data["histogram"][8] == 1 and data["histogram"][6] == 1 and len(data["histogram"]) == 10
+    assert data["top"][0]["name"] == "A"
+
+
+def test_ratings_no_data_when_none_rated():
+    by_id, _ = cards([game(1)])
+    assert by_id["ratings"]["status"] == "no_data"
+
+
+# ── player type ──────────────────────────────────────────────────────────────
+
+def test_player_type_falls_back_to_steady_player():
+    by_id, _ = cards([game(1)])
+    assert by_id["player_type"]["data"]["type"]["key"] == "steady_player"
+
+
+def test_completionist_wins_with_three_hundred_percent_games():
+    games = [game(i, f"G{i}", [src("steam", 60, datetime(YEAR, 1, 1), 5, 5)], completed_at=datetime(YEAR, 2, 1))
+             for i in range(1, 4)]
+    by_id, _ = cards(games)
+    t = by_id["player_type"]["data"]
+    assert t["type"]["key"] == "completionist"
+    assert "3" in t["type"]["why"]
+
+
+def test_explorer_needs_fifteen_games_and_no_dominant_game():
+    games = [game(i, f"G{i}", [src(minutes=60, last_played=datetime(YEAR, 1, 1))]) for i in range(1, 16)]
+    by_id, _ = cards(games)
+    keys = [t["key"] for t in [by_id["player_type"]["data"]["type"], *by_id["player_type"]["data"]["also"]]]
+    assert "explorer" in keys
+
+
+def test_deep_diver_when_top_game_dominates():
+    games = [game(1, "Huge", [src(minutes=6000, last_played=datetime(YEAR, 1, 1))]),
+             game(2, "Tiny", [src(minutes=60, last_played=datetime(YEAR, 1, 1))])]
+    by_id, _ = cards(games)
+    assert by_id["player_type"]["data"]["type"]["key"] == "deep_diver"
+
+
+def test_types_needing_rhythm_data_are_listed_as_off():
+    by_id, _ = cards([game(1)])
+    off = {t["key"] for t in by_id["player_type"]["data"]["needs_data"]}
+    assert off == {"regular", "night_owl", "weekend_warrior"}
+    assert by_id["player_type"]["status"] == "partial"
