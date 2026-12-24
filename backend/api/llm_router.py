@@ -140,7 +140,9 @@ async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends
         except HTTPException as exc:
             raise _chat_error(exc.status_code, "ai_off" if exc.detail == AI_OFF_DETAIL else "busy", exc.detail)
         try:
-            return chat(body.message, grounding=grounding, history=history, call=call, report=report)
+            text = chat(grounding.effective_message or body.message, grounding=grounding, history=history, call=call, report=report)
+            # What was assumed is fixed text, added after the model's answer was checked.
+            return f"{text}\n\n{grounding.answer_note}" if grounding.answer_note else text
         except AiDisabled:
             raise _chat_error(503, "ai_off", AI_OFF_DETAIL)
         except ChatModelError as exc:
