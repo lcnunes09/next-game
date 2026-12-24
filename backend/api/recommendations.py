@@ -1368,15 +1368,18 @@ def measure_recommendation_outcomes(db: Session = Depends(get_db), steam_id: str
 
 
 @router.post("/outcomes/calibrate")
-def calibrate_recommendation_strength(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
+def calibrate_recommendation_strength(include_chat: bool = False, db: Session = Depends(get_db),
+                                      steam_id: str = Depends(current_steam_id)):
     """
     Fit how strength relates to real outcomes (played within 7 days). Reports
-    insufficient_data until enough measured recommendations exist.
+    insufficient_data until enough measured recommendations exist. Chat picks
+    are left out of the fit unless include_chat is true; the result always
+    reports Discover, chat and all rows side by side.
     """
     from services.outcome_tracking import calibrate
 
     user = get_or_create_user_for_session(db, steam_id)
-    return calibrate(db, user.id)
+    return calibrate(db, user.id, include_chat=include_chat)
 
 
 @router.get("/outcomes/stats")
