@@ -854,8 +854,16 @@ export interface PlatformSyncStatus {
 export const getPlatforms = (): Promise<PlatformAccount[]> =>
   apiFetch("/api/platforms")
 
+/**
+ * Where to send the user to authorise Xbox.
+ *
+ * The address bar's origin is passed along because the session cookie only
+ * goes to the exact address the user typed (localhost, 127.0.0.1 or a LAN
+ * address). Microsoft's redirect has to bring them back to that same address,
+ * or the app finds no session and shows the login page.
+ */
 export const getXboxLinkUrl = (): Promise<{ authorization_url: string }> =>
-  apiFetch("/api/platforms/xbox/link")
+  apiFetch(`/api/platforms/xbox/link?return_to=${encodeURIComponent(window.location.origin)}`)
 
 /**
  * Exchange a pasted npsso for a working PlayStation link.

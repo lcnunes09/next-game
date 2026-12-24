@@ -16,6 +16,7 @@ import pytest
 from httpx import AsyncClient
 
 import platforms
+from api import platforms as api_platforms
 from services import sync_state
 from tests.conftest import make_user
 
@@ -732,3 +733,94 @@ class TestPressingSyncIsVisibleAtOnce:
             run_psn_sync(db, account)
 
         assert account.sync_queued_at is None
+
+
+@pytest.mark.asyncio
+class TestXboxCallbackReturnsToTheAppTheUserCameFrom:
+    """
+    The session cookie belongs to the address the user typed. If the callback
+    sent them to a different address (localhost vs a LAN address), the app saw
+    no session and showed the login page instead of Settings.
+    """
+
+    @staticmethod
+    def _signed_state(user_id: int, return_to: str | None) -> str:
+        return api_platforms._sign_state(user_id, return_to)
+
+    async def test_link_start_remembers_where_the_user_is_so_the_callback_can_return_there(
+        self, client: AsyncClient, db
+    ):
+        user = make_user(db)
+        with patch.object(api_platforms.xbox, "authorization_url", return_value="https://login.example/auth?x=1"):
+            res = await client.get(
+                "/api/platforms/xbox/link", params={"return_to": "http://192.168.1.50:3000"}
+            )
+
+        state = res.json()["authorization_url"].split("&state=")[1]
+        assert api_platforms._verify_state(state) == (user.id, "http://192.168.1.50:3000")
+
+    async def test_the_callback_redirects_to_the_address_the_link_started_from(self, client: AsyncClient, db):
+        user = make_user(db)
+        state = self._signed_state(user.id, "http://192.168.1.50:3000")
+        with patch.object(api_platforms.token_crypto, "ensure_key"), \
+             patch.object(api_platforms.xbox, "exchange_code", return_value=("tok", None)), \
+             patch.object(api_platforms.xbox, "fetch_profile", return_value=({"xuid": "x1", "gamertag": "G"}, "tok", None)):
+            res = await client.get(
+                "/api/platforms/xbox/callback", params={"code": "c", "state": state}, follow_redirects=False
+            )
+
+        assert res.status_code == 302
+        assert res.headers["location"].startswith("http://192.168.1.50:3000/settings?tab=platforms")
+        assert "xbox=linked" in res.headers["location"]
+
+    async def test_a_second_link_reports_reconnected_not_linked(self, client: AsyncClient, db):
+        user = make_user(db)
+        sync_state.ensure_account(db, user, platforms.XBOX, "x1", display_name="G")
+        db.commit()
+        state = self._signed_state(user.id, None)
+        with patch.object(api_platforms.token_crypto, "ensure_key"), \
+             patch.object(api_platforms.xbox, "exchange_code", return_value=("tok", None)), \
+             patch.object(api_platforms.xbox, "fetch_profile", return_value=({"xuid": "x1", "gamertag": "G"}, "tok", None)):
+            res = await client.get(
+                "/api/platforms/xbox/callback", params={"code": "c", "state": state}, follow_redirects=False
+            )
+
+        assert "xbox=reconnected" in res.headers["location"]
+
+    @pytest.mark.parametrize(
+        "bad",
+        ["javascript:alert(1)", "http://user:pw@evil.test", "http://evil.test/path", "ftp://x.test", "//evil.test", "not a url"],
+    )
+    async def test_an_unsafe_return_address_is_ignored_and_the_default_app_url_is_used(
+        self, client: AsyncClient, db, bad
+    ):
+        user = make_user(db)
+        state = self._signed_state(user.id, bad)
+        res = await client.get(
+            "/api/platforms/xbox/callback", params={"error": "access_denied", "state": state}, follow_redirects=False
+        )
+
+        location = res.headers["location"]
+        assert location.startswith("http://localhost:3000/settings?tab=platforms")
+        assert "evil" not in location
+
+    async def test_a_declined_sign_in_still_returns_to_the_users_address(self, client: AsyncClient, db):
+        user = make_user(db)
+        state = self._signed_state(user.id, "http://127.0.0.1:3000")
+        res = await client.get(
+            "/api/platforms/xbox/callback", params={"error": "access_denied", "state": state}, follow_redirects=False
+        )
+
+        assert res.headers["location"].startswith("http://127.0.0.1:3000/settings")
+        assert "xbox=denied" in res.headers["location"]
+
+    async def test_an_old_state_without_an_address_still_verifies(self, client: AsyncClient, db):
+        user = make_user(db)
+        assert api_platforms._verify_state(self._signed_state(user.id, None)) == (user.id, None)
+
+    async def test_a_tampered_return_address_is_rejected(self, client: AsyncClient, db):
+        user = make_user(db)
+        state = self._signed_state(user.id, "http://192.168.1.50:3000")
+        uid, exp, origin, sig = state.split(".")
+        forged = ".".join([uid, exp, api_platforms._encode_origin("http://evil.test"), sig])
+        assert api_platforms._verify_state(forged) is None
