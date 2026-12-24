@@ -1616,6 +1616,19 @@ def build_grounding(
             aggregate_answer = direct_aggregate_answer(intent, rows, wishlist)
             fired.append("direct_aggregate")
 
+    # Gift/buy/new picks and the profile are written from the rows, so the
+    # count, the exclusions and the facts cannot drift (services/chat_picks).
+    from services import chat_picks
+    paragraphs = chat_picks.detect_profile_question(message)
+    if paragraphs is not None:
+        aggregate_answer = chat_picks.profile_answer(rows, paragraphs)
+        fired.append("direct_profile")
+    else:
+        picks = chat_picks.picks_answer(user, db, rows, message, history)
+        if picks is not None:
+            aggregate_answer = picks
+            fired.append("direct_picks")
+
     facts_text = "\n\n".join(blocks)
     counts, hours_, ratings = numbers_in(facts_text, names)
     by_name, sheet_hours = hours_by_game(facts_text, names)

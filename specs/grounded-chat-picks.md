@@ -1,0 +1,64 @@
+# Spec: Grounded gift picks and profile answers in the chat
+
+> **Status**: `in-progress` — picks and profile shipped in the first PR; clarifying questions await approval
+> **Area**: `backend`
+> **Last updated**: 2026-12-24
+
+Builds on `grounded-chat.md` and `chat-visible-grounding.md`. Design note with the owner-facing wording: project file `notes/grounded-chat-design.md`.
+
+---
+
+## 1. Problem / motivation
+
+Two live transcripts showed the same weakness: the local model is trusted with things it cannot do reliably.
+
+**Gift, buy and "something new" questions.** A request for the top 5 games to be gifted returned 3. A "you're right" follow-up repeated those 3 and added 2. A game the player owns and has played for 90 hours was suggested. A game outside the library was suggested without saying so. Each reason was generic and named one game. The chat only had a path for "what should I play from my own backlog"; a question about games the player does not own had no data behind it, so the model wrote names from memory.
+
+**Profile questions.** "How do you see my game profile? Write at least 2 paragraphs" returned totals plus guesses ("varied gaming schedule", "values exploration, creativity and immersion") with no genre, status split, ratings gap or recent activity.
+
+---
+
+## 2. Requirements
+
+### Must-have
+- [x] The count asked for is the count given. If fewer games exist, the answer says how many it found and never pads.
+- [x] A game the player owns is never picked, whichever row or title spelling the catalog uses.
+- [x] Every pick says it is not in the library.
+- [x] Every reason is built from the player's own rows: genre hours and game count, and the closest owned game with its real hours and status.
+- [x] A follow-up ("give me 3 more", "I asked 5, you shared 3", "you're right") never repeats a game already named in the thread; a short list is completed, keeping what was already given.
+- [x] A profile answer states top genres and themes with hours, most played games, the status split, the backlog by genre, how many games are rated (or that none are), recent activity and platforms. It honours the paragraph count asked for, and names what the data cannot show.
+- [ ] Clarifying questions before a gift or vague recommendation (section 5, awaiting the owner's approval).
+
+### Out of scope
+- Letting the model write picks or reasons. These answers are computed, so there is nothing for the number and name validators to catch.
+- Prices. The data holds none; budget can only be asked, not applied.
+
+---
+
+## 3. Architectural considerations
+
+| Decision | Alternative | Chosen | Reason |
+|---|---|---|---|
+| Who writes the pick list | The model with a facts block | The backend (`services/chat_picks.py`) as a direct answer, no model call | A 7B model miscounts, repeats and names owned games; a computed list cannot |
+| Where outside-library games come from | The model's memory | `generate_discover_recommendations`, the same ranking as the Discover tab | One ranking, already tuned and diversified; an injectable provider keeps tests free of ML |
+| Over-fetching | Ask for exactly N | Ask for several times N, then drop owned and already-shown games | Exclusions would otherwise leave fewer than asked |
+| Owned check | Game id only | Game id, hidden rows included, and normalised title | The catalog can hold one title under two rows |
+| Profile length | Prompt rule "N paragraphs" | Sections grouped into N paragraphs; never invented to reach N | A computed profile cannot pad with filler |
+| Mixed requests ("genres, and what to buy") | Handle the pick part | Leave to the model | The model can answer both parts; the direct path answers only one |
+
+---
+
+## 4. Implementation plan
+
+### Phase 1 — Picks and profile as computed answers (PR 1, backend)
+`services/chat_picks.py` and its wiring in `build_grounding`. Tests: `backend/tests/chat/test_gift_picks.py`, `test_profile_answer.py`.
+
+### Phase 2 — Clarifying questions (PR 2, after approval)
+See section 5.
+
+---
+
+## 5. Open questions
+
+- [ ] Clarifying questions, as proposed: ask only for a gift/buy/new request with no platform or "more of what", or a vague "what should I play" with several plausible directions; never for facts or profile; at most 2 questions per turn and one round per topic; shown as a message plus up to 4 tap chips built from the library; after one answer, or "just pick", answer with stated assumptions.
+- [ ] Budget: prices are not in the data. Recommendation: ask platform and "more of what" only.

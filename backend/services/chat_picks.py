@@ -1,0 +1,362 @@
+"""Gift, buy and "something new" answers, and the profile answer
+(specs/grounded-chat-picks.md).
+
+Both are written here from the player's own rows, never by the model. A 7B
+local model cannot be trusted to count a list, to remember what it already
+said, or to know which games the player owns, and each of those failed in the
+transcripts this module comes from. Every sentence is a fact from the rows or
+a plainly stated gap, so there is nothing for a validator to catch.
+
+Nothing in this module is a question for the player: when to ask first is a
+separate design (the clarifying-question step), kept out of this change.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass
+from typing import Callable, Optional
+
+from sqlalchemy.orm import Session
+
+import platforms as platform_defs
+from models import Game, User, UserGame
+from services.chat_grounding import _fmt_date, _fmt_hours, _norm_term, _safe
+
+logger = logging.getLogger(__name__)
+
+NOT_OWNED_LABEL = "not in your library"
+DEFAULT_PICK_COUNT = 5
+FOLLOW_UP_DEFAULT_MORE = 3
+PICK_CAP = 10
+#: How many catalog games to ask the recommender for per game wanted, so that
+#: dropping owned and already-shown games still leaves enough.
+OVERFETCH_FACTOR = 4
+OVERFETCH_FLOOR = 12
+OVERFETCH_CAP = 80
+
+_NUMBER_WORDS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+}
+_NUM = r"(\d{1,2}|" + "|".join(_NUMBER_WORDS) + r")"
+
+_PICK_INTENT_RE = re.compile(
+    r"\bgift(?:ed|ing|s)?\b|\bpresent for me\b"
+    r"|\bwhat (?:game )?should i buy\b|\bbuy (?:me )?(?:next|something|a game)\b"
+    r"|\bnew games? (?:to (?:buy|get)|for me)\b|\bsomething new\b"
+    r"|\bgames? i (?:don'?t|do not) (?:own|have)\b|\boutside (?:of )?my library\b"
+    r"|\bnot in my library\b|\bwishlist (?:ideas|suggestions)\b",
+    re.IGNORECASE,
+)
+_COUNT_RES = [re.compile(p, re.IGNORECASE) for p in (
+    rf"\b(?:top|best)\s+{_NUM}\b",
+    rf"\bgive me\s+{_NUM}\b",
+    rf"\b{_NUM}\s+(?:games?|ideas?|recommendations?|suggestions?|titles?)\b",
+)]
+#: A second request in the same message ("which genres do I play most, and
+#: what should I buy next?") is the model's, which can answer both.
+_OTHER_REQUEST_RE = re.compile(
+    r"\b(?:genres?|hours?|how (?:many|much|long)|backlog|most played|highest rated|stats|statistics)\b", re.IGNORECASE)
+_ASKED_RE = re.compile(rf"\bi asked(?: for)?\s+{_NUM}\b", re.IGNORECASE)
+_MORE_N_RE = re.compile(rf"\b{_NUM}\s+more\b|\bmore\s+{_NUM}\b|\banother\s+{_NUM}\b", re.IGNORECASE)
+_FOLLOW_UP_RE = re.compile(
+    r"\bmore\b|\banother\b|\bi asked\b|you(?:'re| are) right|\bthat(?:'s| is)? (?:only|just)\b"
+    r"|\bcomplete (?:the|that) (?:list|top)\b|\bthe rest\b|\bkeep going\b",
+    re.IGNORECASE,
+)
+_PICK_LINE_RE = re.compile(r"^\s*\d+\.\s+(.+?)\s+\(" + NOT_OWNED_LABEL + r"\)", re.IGNORECASE | re.MULTILINE)
+
+#: What the Discover recommender gives: rows with a "game_id", best first.
+Candidates = Callable[[User, Session, int], list[dict]]
+
+
+def discover_candidates(user: User, db: Session, n: int) -> list[dict]:
+    """Games outside the library, best match first. Any failure of the
+    recommender (no catalog, no model) is an empty list, never an error in the
+    chat."""
+    try:
+        from recommender.hybrid import generate_discover_recommendations
+        return generate_discover_recommendations(user, db, n=n)
+    except Exception:  # noqa: BLE001 - the chat must answer even if the recommender cannot
+        logger.warning("[llm] chat_picks discover_failed", exc_info=True)
+        return []
+
+
+def _number(token: str) -> int:
+    token = token.lower()
+    return int(token) if token.isdigit() else _NUMBER_WORDS[token]
+
+
+def _first_number(patterns, text: str) -> Optional[int]:
+    for pattern in patterns:
+        match = pattern.search(text)
+        if match:
+            token = next(g for g in match.groups() if g)
+            return _number(token)
+    return None
+
+
+def _assistant_turns(history: Optional[list]) -> list[str]:
+    return [t.get("content") or "" for t in history or [] if isinstance(t, dict) and t.get("role") == "assistant"]
+
+
+def names_already_shown(history: Optional[list]) -> list[str]:
+    """Every game a previous picks answer in this thread named, in order."""
+    seen: list[str] = []
+    for text in _assistant_turns(history):
+        for name in _PICK_LINE_RE.findall(text):
+            if name not in seen:
+                seen.append(name)
+    return seen
+
+
+def _last_answer_was_picks(history: Optional[list]) -> bool:
+    turns = _assistant_turns(history)
+    return bool(turns) and bool(_PICK_LINE_RE.search(turns[-1]))
+
+
+def _original_count(history: Optional[list]) -> Optional[int]:
+    for turn in history or []:
+        if isinstance(turn, dict) and turn.get("role") == "user":
+            text = turn.get("content") or ""
+            if _PICK_INTENT_RE.search(text):
+                return _first_number(_COUNT_RES, text)
+    return None
+
+
+@dataclass(frozen=True)
+class PickRequest:
+    total: int          # how many games the answer must list
+    keep: tuple         # earlier picks kept at the top (completing a short list)
+    exclude: tuple      # every game already named in the thread
+
+
+def detect_pick_request(message: str, history: Optional[list]) -> Optional[PickRequest]:
+    text = (message or "").replace("\u2019", "'")
+    shown = names_already_shown(history)
+    if shown and _last_answer_was_picks(history) and _FOLLOW_UP_RE.search(text) and not _PICK_INTENT_RE.search(text):
+        asked = _ASKED_RE.search(text)
+        more = _MORE_N_RE.search(text)
+        if asked:
+            total = _number(asked.group(1))
+            keep = tuple(shown[:total])
+            return PickRequest(total=min(total, PICK_CAP), keep=keep, exclude=tuple(shown))
+        if more:
+            count = _number(next(g for g in more.groups() if g))
+            return PickRequest(total=min(count, PICK_CAP), keep=(), exclude=tuple(shown))
+        if re.search(r"\bmore\b|\banother\b|\bkeep going\b", text, re.IGNORECASE):
+            return PickRequest(total=FOLLOW_UP_DEFAULT_MORE, keep=(), exclude=tuple(shown))
+        # "you're right": finish the list that was asked for.
+        total = min(_original_count(history) or DEFAULT_PICK_COUNT, PICK_CAP)
+        return PickRequest(total=total, keep=tuple(shown[:total]), exclude=tuple(shown))
+    if _PICK_INTENT_RE.search(text) and not _OTHER_REQUEST_RE.search(text):
+        count = _first_number(_COUNT_RES, text) or DEFAULT_PICK_COUNT
+        return PickRequest(total=min(count, PICK_CAP), keep=(), exclude=tuple(shown))
+    return None
+
+
+# ── Reasons, from the player's own rows ────────────────────────────────────
+
+@dataclass
+class _GenreFact:
+    minutes: int
+    games: list
+
+
+def _genre_facts(rows: list[UserGame]) -> dict[str, _GenreFact]:
+    facts: dict[str, _GenreFact] = {}
+    for ug in rows:
+        if ug.game is None:
+            continue
+        for genre in ug.game.genres or []:
+            fact = facts.setdefault(genre, _GenreFact(0, []))
+            fact.minutes += ug.playtime_minutes or 0
+            fact.games.append(ug)
+    return facts
+
+
+def _closest_owned(fact: _GenreFact) -> Optional[UserGame]:
+    played = [ug for ug in fact.games if (ug.playtime_minutes or 0) > 0]
+    if not played:
+        return None
+    return max(played, key=lambda ug: (ug.playtime_minutes or 0, _safe(ug.game.name).lower()))
+
+
+def _reason(game: Game, genre_facts: dict[str, _GenreFact]) -> str:
+    shared = [g for g in (game.genres or []) if g in genre_facts and genre_facts[g].minutes > 0]
+    if not shared:
+        rating = f" It has an IGDB rating of {game.igdb_rating:.0f}." if game.igdb_rating else ""
+        return ("none of its genres overlap with a game you have played, so this is a wider pick "
+                f"rather than a match to your habits.{rating}")
+    genre = max(shared, key=lambda g: (genre_facts[g].minutes, g))
+    fact = genre_facts[genre]
+    closest = _closest_owned(fact)
+    text = f"{genre}: you have {_fmt_hours(fact.minutes)} across {len(fact.games)} {genre} games"
+    if closest is not None:
+        text += f", the closest being {_safe(closest.game.name)} ({_fmt_hours(closest.playtime_minutes)}, {closest.status})"
+    if game.igdb_rating:
+        text += f". IGDB rating {game.igdb_rating:.0f}"
+    return text + "."
+
+
+def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, history: Optional[list],
+                 candidates: Optional[Candidates] = None) -> Optional[str]:
+    request = detect_pick_request(message, history)
+    if request is None:
+        return None
+    provider = candidates or discover_candidates
+    wanted = request.total - len(request.keep)
+    owned_ids = {gid for (gid,) in db.query(UserGame.game_id).filter(UserGame.user_id == user.id).all()}
+    owned_names = {_norm_term(_safe(ug.game.name)) for ug in rows if ug.game is not None}
+    taken = {_norm_term(n) for n in request.exclude}
+    fetch = min(max(wanted * OVERFETCH_FACTOR, OVERFETCH_FLOOR), OVERFETCH_CAP)
+    ranked = provider(user, db, fetch) if wanted > 0 else []
+    ids = [r["game_id"] for r in ranked if r.get("game_id") is not None]
+    games = {g.id: g for g in db.query(Game).filter(Game.id.in_(ids)).all()} if ids else {}
+
+    chosen: list[Game] = []
+    for row in ranked:
+        game = games.get(row.get("game_id"))
+        if game is None or game.id in owned_ids:
+            continue
+        key = _norm_term(_safe(game.name))
+        if key in owned_names or key in taken or any(_norm_term(_safe(c.name)) == key for c in chosen):
+            continue
+        chosen.append(game)
+        if len(chosen) == wanted:
+            break
+
+    genre_facts = _genre_facts(rows)
+    lines: list[str] = []
+    kept_games = []
+    for name in request.keep:
+        game = db.query(Game).filter(Game.name == name).first()
+        kept_games.append((name, game))
+    for name, game in kept_games:
+        lines.append((name, _reason(game, genre_facts) if game is not None else ""))
+    for game in chosen:
+        lines.append((_safe(game.name), _reason(game, genre_facts)))
+
+    if not lines:
+        return ("I found no games outside your library to suggest right now. The catalog may be empty, "
+                "or everything in it is already in your library or already suggested here.")
+    header = ""
+    if len(lines) < request.total:
+        header = (f"I only found {len(lines)} game{'s' if len(lines) != 1 else ''} outside your library that fit, "
+                  f"so here {'are' if len(lines) != 1 else 'is'} {len(lines)} instead of {request.total}:\n\n")
+    body = "\n".join(
+        f"{i}. {name} ({NOT_OWNED_LABEL}): {reason}".rstrip(": ") for i, (name, reason) in enumerate(lines, 1)
+    )
+    return header + body
+
+
+# ── Profile ────────────────────────────────────────────────────────────────
+
+_PROFILE_RE = re.compile(
+    r"\b(?:game|gaming|player) profile\b|\bhow do you see (?:me|my)\b|\bdescribe (?:me|my (?:games|library|taste))\b"
+    r"|\bwhat (?:kind|type) of (?:gamer|player) am i\b|\bsummari[sz]e my (?:library|games)\b",
+    re.IGNORECASE,
+)
+_PARAGRAPHS_RE = re.compile(rf"\b(?:(at least)\s+)?{_NUM}\s+paragraphs?\b", re.IGNORECASE)
+DEFAULT_PROFILE_PARAGRAPHS = 2
+PROFILE_PARAGRAPH_CAP = 8
+
+
+def detect_profile_question(message: str) -> Optional[int]:
+    """The paragraph count asked for, or None when this is not a profile question."""
+    if not _PROFILE_RE.search(message or ""):
+        return None
+    match = _PARAGRAPHS_RE.search(message or "")
+    if not match:
+        return DEFAULT_PROFILE_PARAGRAPHS
+    return min(_number(match.group(2)), PROFILE_PARAGRAPH_CAP)
+
+
+def _join(items: list[str]) -> str:
+    return ", ".join(items[:-1]) + f" and {items[-1]}" if len(items) > 1 else (items[0] if items else "")
+
+
+def _profile_sections(rows: list[UserGame]) -> list[str]:
+    rows = [ug for ug in rows if ug.game is not None]
+    total = len(rows)
+    minutes = sum(ug.playtime_minutes or 0 for ug in rows)
+    played_any = [ug for ug in rows if (ug.playtime_minutes or 0) > 0]
+    sections: list[str] = []
+
+    top = sorted(played_any, key=lambda ug: (-(ug.playtime_minutes or 0), _safe(ug.game.name).lower()))[:3]
+    text = f"You own {total} games and have logged {_fmt_hours(minutes)} in total; {len(played_any)} of them have any playtime and {total - len(played_any)} have none."
+    if top:
+        text += " Your most played are " + _join([f"{_safe(ug.game.name)} ({_fmt_hours(ug.playtime_minutes)}, {ug.status})" for ug in top]) + "."
+    sections.append(text)
+
+    genres = sorted(((g, f) for g, f in _genre_facts(rows).items() if f.minutes > 0), key=lambda kv: (-kv[1].minutes, kv[0]))[:3]
+    if genres:
+        text = "By hours, your time goes to " + _join([f"{g} ({_fmt_hours(f.minutes)} across {len(f.games)} games)" for g, f in genres]) + "."
+        text += " A game with several genres counts toward each, so these hours can add up to more than the total."
+        themes: dict[str, int] = {}
+        for ug in played_any:
+            for theme in ug.game.themes or []:
+                themes[theme] = themes.get(theme, 0) + (ug.playtime_minutes or 0)
+        top_themes = sorted(themes.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
+        if top_themes:
+            text += " The themes with the most hours are " + _join([f"{t} ({_fmt_hours(m)})" for t, m in top_themes]) + "."
+        sections.append(text)
+
+    counts = {s: sum(1 for ug in rows if ug.status == s) for s in ("backlog", "playing", "paused", "played", "abandoned")}
+    text = (f"By status: {counts['backlog']} in the backlog, {counts['playing']} playing, {counts['paused']} paused, "
+            f"{counts['played']} played and {counts['abandoned']} abandoned.")
+    backlog_genres: dict[str, int] = {}
+    for ug in rows:
+        if ug.status == "backlog":
+            for genre in ug.game.genres or []:
+                backlog_genres[genre] = backlog_genres.get(genre, 0) + 1
+    top_backlog = sorted(backlog_genres.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
+    if top_backlog:
+        text += " The biggest backlog genres are " + _join([f"{g} ({n})" for g, n in top_backlog]) + "."
+    sections.append(text)
+
+    rated = [ug for ug in rows if ug.personal_rating is not None]
+    text = ""
+    if rated:
+        best = max(rated, key=lambda ug: (ug.personal_rating, ug.playtime_minutes or 0))
+        text = f"You have rated {len(rated)} of {total} games; the highest is {_safe(best.game.name)} at {best.personal_rating}/10."
+    else:
+        text = "You have not rated any games yet, so I cannot say which ones you rate highest."
+    recent = sorted((ug for ug in rows if ug.last_played is not None), key=lambda ug: ug.last_played, reverse=True)[:3]
+    if recent:
+        text += " Most recently played: " + _join([f"{_safe(ug.game.name)} on {_fmt_date(ug.last_played)}" for ug in recent]) + "."
+    else:
+        text += " No game has a last-played date yet."
+    sections.append(text)
+
+    by_platform: dict[str, int] = {}
+    for ug in rows:
+        for platform in ug.platforms:
+            by_platform[platform] = by_platform.get(platform, 0) + 1
+    if by_platform:
+        ordered = sorted(by_platform.items(), key=lambda kv: (-kv[1], kv[0]))
+        sections.append("By platform: " + _join([f"{platform_defs.label(p)} ({n})" for p, n in ordered]) + ".")
+
+    sections.append(
+        "What I cannot tell from this data: when you play, what mood you play in, or why you pick a game. "
+        "Only hours, status, ratings, genres and last-played dates are recorded, so I leave those out."
+    )
+    return sections
+
+
+def profile_answer(rows: list[UserGame], paragraphs: int) -> str:
+    rows = [ug for ug in rows if ug.game is not None]
+    if not rows:
+        return "You have no games in your library yet, so there is no profile to describe. Sync a platform or add a game first."
+    sections = _profile_sections(rows)
+    if paragraphs >= len(sections):
+        return "\n\n".join(sections)
+    # Fewer paragraphs than facts: group neighbouring sections, never drop one.
+    size, extra = divmod(len(sections), paragraphs)
+    out, start = [], 0
+    for i in range(paragraphs):
+        end = start + size + (1 if i < extra else 0)
+        out.append(" ".join(sections[start:end]))
+        start = end
+    return "\n\n".join(out)
