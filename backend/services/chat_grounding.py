@@ -224,6 +224,9 @@ class GroundingContext:
     # Set when the question is one plain aggregate: the complete answer,
     # computed from the rows. The model is not asked.
     aggregate_answer: Optional[str] = None
+    # Tap-to-answer chips when the answer is a clarifying question (never sent
+    # to the model; see services/chat_questions).
+    chips: tuple = ()
     # A filter word the chat did not recognise ("deckbuilder"), so the page can
     # offer to remember what it means. Never sent to the model.
     unrecognised: Optional[str] = None
@@ -1618,16 +1621,25 @@ def build_grounding(
 
     # Gift/buy/new picks and the profile are written from the rows, so the
     # count, the exclusions and the facts cannot drift (services/chat_picks).
-    from services import chat_picks
+    from services import chat_picks, chat_questions
     paragraphs = chat_picks.detect_profile_question(message)
     parts = []
     if paragraphs is not None:
         parts.append(chat_picks.profile_answer(rows, paragraphs))
         fired.append("direct_profile")
-    picks = chat_picks.picks_answer(user, db, rows, message, history, with_profile=paragraphs is not None)
-    if picks is not None:
-        parts.append(picks)
-        fired.append("direct_picks")
+    chips: tuple = ()
+    question = None
+    if paragraphs is None and chat_picks.is_fresh_request(message, history, rows):
+        question = chat_questions.clarification(rows, message, history, fresh_gift_request=True)
+    if question is not None:
+        parts.append(question.text)
+        chips = question.chips
+        fired.append("direct_question")
+    else:
+        picks = chat_picks.picks_answer(user, db, rows, message, history, with_profile=paragraphs is not None)
+        if picks is not None:
+            parts.append(picks)
+            fired.append("direct_picks")
     if parts:
         aggregate_answer = "\n\n".join(parts)
 
@@ -1646,6 +1658,7 @@ def build_grounding(
         restricted_names=frozenset(restricted) if restricted is not None else None,
         is_personal=_is_personal(message, fired, history, library_scoped=status is not None or platform is not None),
         aggregate_answer=aggregate_answer,
+        chips=chips,
         hours_by_name=by_name,
         sheet_hours=sheet_hours,
     )

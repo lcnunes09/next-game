@@ -1,0 +1,280 @@
+"""Clarifying questions before a gift, buy or "something new" request
+(specs/grounded-chat-picks.md, section 5).
+
+The chat asks only when an answer would change the list and the message gave
+no hint: a gift request that names no platform and no "more of what". It never
+asks about a fact, a count, the profile or a follow-up, asks at most two
+questions in one turn, and asks once per thread. After one answer, or "just
+pick", it answers and says what it assumed.
+
+The question and its tap-to-answer chips are written here from the player's
+own library. There is no model call, so a question is instant, and nothing a
+player types is put into a prompt: a typed answer is only matched against
+fixed words, the player's platforms and the genres of their own library.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass
+from typing import Optional
+
+import platforms as platform_defs
+from models import UserGame
+from services.chat_grounding import (
+    GenreMatch, _game_matches, _norm_term, _safe, detect_genre, detect_platforms, games_named_in, library_vocabulary,
+)
+
+logger = logging.getLogger(__name__)
+
+#: Every clarifying question starts with this, so a later turn can tell that
+#: the thread already had its round (the history holds only role and text).
+ASKING = "Before I pick"
+MAX_QUESTIONS = 2
+MAX_CHIPS = 4
+JUST_PICK_LABEL = "Just pick for me"
+JUST_PICK_MESSAGE = "Just pick for me"
+#: A typed answer is short; a long message is a new question.
+ANSWER_MAX_WORDS = 12
+
+_JUST_PICK_RE = re.compile(
+    r"\bjust pick\b|\bsurprise me\b|\byou (?:choose|pick|decide)\b|\bno preference\b|\bnot picky\b"
+    r"|\bdon'?t care\b|\bdoesn'?t matter\b|\bany ?thing\b|\bwhatever\b",
+    re.IGNORECASE)
+#: Wording that answers the "more of what" question without naming a genre.
+_TASTE_HINT_RE = re.compile(
+    r"\bsimilar\b|\bsomething like\b|\bgames? like\b|\bmore of\b|\bsame (?:kind|genre|type|stuff)\b|\bdifferent\b",
+    re.IGNORECASE)
+#: Wording that answers a question with "I do not know".
+_UNSURE_RE = re.compile(r"\bnot sure\b|\bno idea\b|\bidk\b|\bdunno\b|\bdon'?t know\b", re.IGNORECASE)
+
+#: What IGDB calls each platform a player might name (Game.igdb_platforms),
+#: by the label detect_platforms gives it. Matched as a prefix of the IGDB name.
+_IGDB_NAMES = {
+    "PC": ("pc (microsoft windows)",), "Steam": ("pc (microsoft windows)",),
+    "PlayStation": ("playstation",), "PS5": ("playstation 5",), "PS4": ("playstation 4",),
+    "PS3": ("playstation 3",), "PS2": ("playstation 2",), "PS1": ("playstation",), "PS Vita": ("playstation vita",),
+    "Xbox": ("xbox",), "Nintendo Switch": ("nintendo switch",),
+}
+
+
+@dataclass(frozen=True)
+class Chip:
+    """One tap-to-answer button: what it shows and the message it sends."""
+    label: str
+    message: str
+
+
+@dataclass(frozen=True)
+class Clarification:
+    text: str
+    chips: tuple[Chip, ...]
+
+
+@dataclass(frozen=True)
+class Narrowing:
+    """What the answer lets the list be filtered by."""
+    platform_label: Optional[str] = None
+    genre: Optional[GenreMatch] = None
+    just_pick: bool = False
+
+    def platform_needles(self) -> tuple[str, ...]:
+        return _IGDB_NAMES.get(self.platform_label or "", ())
+
+
+@dataclass(frozen=True)
+class RoundAnswer:
+    """The player answered the question: what they originally asked, and what
+    the answer narrows it to."""
+    original: str
+    narrowing: Narrowing
+
+
+def is_clarification(text: str) -> bool:
+    return (text or "").startswith(ASKING)
+
+
+def _turns(history) -> list[dict]:
+    return [t for t in history or [] if isinstance(t, dict)]
+
+
+def has_asked(history) -> bool:
+    """One round per topic: any earlier clarifying question in this thread."""
+    return any(t.get("role") == "assistant" and is_clarification(t.get("content") or "") for t in _turns(history))
+
+
+def _pending_original(history) -> Optional[str]:
+    """The message the last question was about, when the question is the last
+    thing in the thread (so the next message may be its answer)."""
+    turns = _turns(history)
+    if len(turns) < 2 or turns[-1].get("role") != "assistant" or not is_clarification(turns[-1].get("content") or ""):
+        return None
+    before = turns[-2]
+    return (before.get("content") or "") if before.get("role") == "user" else None
+
+
+def _user_text(history, message: str) -> str:
+    return " ".join([(t.get("content") or "") for t in _turns(history) if t.get("role") == "user"] + [message or ""])
+
+
+def _platform_in(text: str) -> Optional[str]:
+    found = detect_platforms((text or "").replace("\u2019", "'"))
+    return found[1] if found else None
+
+
+def _taste_in(text: str, rows: list[UserGame]) -> Optional[GenreMatch]:
+    """A genre the text names: the usual filter words first, then any genre
+    of this library written as it is ("More Action" is not "action games")."""
+    text = (text or "").replace("\u2019", "'")
+    found = detect_genre(text, library_vocabulary(rows))
+    if found is not None:
+        return found
+    spoken = _norm_term(text)
+    for genre in _library_genres(rows):
+        term = _norm_term(genre)
+        if term and re.search(rf"\b{re.escape(term)}(?:\W|$)", spoken):
+            return GenreMatch(label=genre, needles=(term,))
+    return None
+
+
+def _has_taste_hint(text: str, rows: list[UserGame]) -> bool:
+    return bool(_taste_in(text, rows) or games_named_in(text, rows) or _TASTE_HINT_RE.search(text or ""))
+
+
+def round_answer(history, message: str, rows: list[UserGame]) -> Optional[RoundAnswer]:
+    """The message answers the question just asked, when it is short and says
+    a platform, a genre, a game, "just pick" or "not sure". Anything else (a
+    new question) is not swallowed as an answer."""
+    original = _pending_original(history)
+    if original is None:
+        return None
+    text = (message or "").replace("\u2019", "'")
+    if len(text.split()) > ANSWER_MAX_WORDS:
+        return None
+    platform = _platform_in(text)
+    genre = _taste_in(text, rows)
+    just_pick = bool(_JUST_PICK_RE.search(text) or _UNSURE_RE.search(text))
+    if not (platform or genre or just_pick or _has_taste_hint(text, rows)):
+        return None
+    # What the whole thread said counts: a platform named in the first message
+    # is not asked about again, nor assumed away.
+    said = _user_text(history, text)
+    return RoundAnswer(original, Narrowing(
+        platform_label=_platform_in(said), genre=_taste_in(said, rows), just_pick=just_pick))
+
+
+def _library_platforms(rows: list[UserGame]) -> list[str]:
+    """Labels of the platforms the player's library comes from, most games first."""
+    counts: dict[str, int] = {}
+    for ug in rows:
+        for value in ug.platforms:
+            label = "PC" if value == platform_defs.STEAM else platform_defs.label(value)
+            counts[label] = counts.get(label, 0) + 1
+    return [label for label, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+
+
+def _library_genres(rows: list[UserGame]) -> list[str]:
+    """Genres by hours played, then by games owned."""
+    minutes: dict[str, int] = {}
+    owned: dict[str, int] = {}
+    for ug in rows:
+        for genre in (ug.game.genres if ug.game is not None else None) or []:
+            minutes[genre] = minutes.get(genre, 0) + (ug.playtime_minutes or 0)
+            owned[genre] = owned.get(genre, 0) + 1
+    return sorted(minutes, key=lambda g: (-minutes[g], -owned[g], g))
+
+
+def _clean(label: str) -> str:
+    return _safe(label, 40).replace("<", "").replace(">", "")
+
+
+def _build_chips(rows: list[UserGame], ask_platform: bool, ask_taste: bool) -> tuple[Chip, ...]:
+    slots = MAX_CHIPS - 1  # one slot is always "Just pick for me"
+    chips: list[Chip] = []
+    if ask_platform:
+        take = slots if not ask_taste else min(2, slots)
+        for label in _library_platforms(rows)[:take]:
+            chips.append(Chip(label, f"I'll play it on {label}"))
+    if ask_taste:
+        for genre in _library_genres(rows)[:slots - len(chips)]:
+            label = _clean(genre)
+            if label:
+                chips.append(Chip(f"More {label}", f"More {label}"))
+    chips.append(Chip(JUST_PICK_LABEL, JUST_PICK_MESSAGE))
+    return tuple(chips[:MAX_CHIPS])
+
+
+def clarification(rows: list[UserGame], message: str, history, *, fresh_gift_request: bool) -> Optional[Clarification]:
+    """The question to ask instead of a list, or None. `fresh_gift_request`
+    is the picks module's own verdict that this message opens a new gift, buy
+    or "something new" request (a follow-up, a profile question or a fact is
+    never fresh), so this module only decides whether the message already says
+    enough."""
+    if not fresh_gift_request or has_asked(history) or _pending_original(history) is not None:
+        return None
+    said = _user_text(history, message)
+    if _JUST_PICK_RE.search(said):
+        _count("skipped_just_pick")
+        return None
+    ask_platform = _platform_in(said) is None
+    ask_taste = not _has_taste_hint(said, rows)
+    if not (ask_platform or ask_taste):
+        _count("skipped_enough_said")
+        return None
+    questions = []
+    if ask_platform:
+        questions.append("Which platform will you play it on?")
+    if ask_taste:
+        genres = [_clean(g) for g in _library_genres(rows)[:2]]
+        mine = f" ({', '.join(genres)})" if genres else ""
+        questions.append(f"Do you want more of what you already play{mine}, or something different?")
+    questions = questions[:MAX_QUESTIONS]
+    opener = f"{ASKING}, {'two quick questions' if len(questions) == 2 else 'one quick question'} so the list fits you:"
+    text = opener + "\n" + "\n".join(f"{i}. {q}" for i, q in enumerate(questions, 1)) + (
+        "\nTap an answer, type your own, or say \"just pick\" and I will choose and tell you what I assumed.")
+    _count("asked", questions=len(questions))
+    return Clarification(text, _build_chips(rows, ask_platform, ask_taste))
+
+
+def _count(outcome: str, **extra) -> None:
+    """Counts only: how often it asked or skipped, never what was said."""
+    suffix = "".join(f" {k}={v}" for k, v in extra.items())
+    logger.info("[llm] chat_questions %s=1%s", outcome, suffix)
+
+
+# ── Applying the answer ────────────────────────────────────────────────────
+
+def narrow_games(games: list, narrowing: Narrowing) -> tuple[list, int]:
+    """`games` kept to the platform and genre the player chose, and how many
+    kept have no platform data (kept, and said so)."""
+    needles = narrowing.platform_needles()
+    kept, unknown = [], 0
+    for game in games:
+        if narrowing.genre is not None and not _game_matches(game, narrowing.genre.needles):
+            continue
+        if needles:
+            listed = [_norm_term(p) for p in (game.igdb_platforms or [])]
+            if not listed:
+                unknown += 1
+            elif not any(name.startswith(n) for name in listed for n in needles):
+                continue
+        kept.append(game)
+    return kept, unknown
+
+
+def assumptions_line(narrowing: Narrowing, unknown_platform: int) -> str:
+    """What the list assumed, in plain words."""
+    parts = []
+    if narrowing.platform_label:
+        needles = narrowing.platform_needles()
+        note = "" if needles else " (I cannot filter by that platform yet)"
+        parts.append(f"games on {narrowing.platform_label}{note}")
+        if unknown_platform:
+            parts.append(f"{unknown_platform} with no platform data kept")
+    else:
+        parts.append("any platform, since you did not say")
+    if narrowing.genre is not None:
+        parts.append(f"more {_safe(narrowing.genre.label, 40)}")
+    else:
+        parts.append("your top genres overall, since you did not name one")
+    return "I assumed: " + "; ".join(parts) + ". Tell me if any of that is wrong."
