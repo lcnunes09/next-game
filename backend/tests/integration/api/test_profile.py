@@ -237,3 +237,96 @@ async def test_update_profile_invalid_json(client: AsyncClient, db: Session):
     )
     assert response.status_code == 400
     assert "Invalid JSON" in response.json()["detail"]
+
+
+def _seed_library(db: Session, user, count: int) -> None:
+    """A realistic-size library: `count` played games across a spread of genres."""
+    _seed_library_more(db, user, start=0, count=count)
+
+
+def _seed_library_more(db: Session, user, start: int, count: int) -> None:
+    genres = ["Role-playing (RPG)", "Shooter", "Strategy", "Adventure", "Puzzle"]
+    themes = ["Fantasy", "Sci-Fi", "Horror", "Open world"]
+    for i in range(start, start + count):
+        game = make_game(
+            db, steam_appid=1000 + i, name=f"Game {i}",
+            genres=[genres[i % len(genres)]], themes=[themes[i % len(themes)]],
+        )
+        make_user_game(db, user, game, playtime_minutes=60 + i, status="played")
+
+
+@pytest.mark.asyncio
+async def test_taste_preview_does_not_embed_or_load_feedback(
+    client: AsyncClient, db: Session, monkeypatch
+):
+    """The preview only lists inferred genres/themes. Embedding the taste text
+    (a model call, and a cold start when the embedder is idle) and reading
+    recommendation feedback are for ranking, so the preview must skip both."""
+    user = make_user(db)
+    _seed_library(db, user, 10)
+
+    from recommender import hybrid
+
+    def _fail(*_args, **_kwargs):
+        raise AssertionError("taste-preview must not do ranking-only work")
+
+    monkeypatch.setattr(hybrid, "embed_text", _fail)
+    monkeypatch.setattr(hybrid, "_feedback_signals", _fail)
+
+    response = await client.get("/api/profile/taste-preview")
+    assert response.status_code == 200
+    assert response.json()["has_play_history"] is True
+
+
+@pytest.mark.asyncio
+async def test_taste_preview_matches_the_full_profile(client: AsyncClient, db: Session):
+    """Skipping the ranking-only work must not change what the preview shows."""
+    from recommender.hybrid import build_user_profile_dict
+
+    user = make_user(db)
+    _seed_library(db, user, 25)
+
+    full = build_user_profile_dict(user, db)
+    response = await client.get("/api/profile/taste-preview")
+    data = response.json()
+
+    assert {g["name"]: g["score"] for g in data["genres"]} == full["genre_prefs"]
+    assert {t["name"]: t["score"] for t in data["themes"]} == full["theme_prefs"]
+    assert [g["name"] for g in data["genres"] if g["suggested"]] == [
+        g for g in full["top_genres"] if full["genre_prefs"][g] > 0
+    ]
+
+
+async def _count_statements(client: AsyncClient) -> list[str]:
+    from sqlalchemy import event
+    from tests.conftest import test_engine
+
+    statements: list[str] = []
+
+    def _record(_conn, _cursor, statement, *_rest):
+        statements.append(statement)
+
+    event.listen(test_engine, "before_cursor_execute", _record)
+    try:
+        response = await client.get("/api/profile/taste-preview")
+    finally:
+        event.remove(test_engine, "before_cursor_execute", _record)
+    assert response.status_code == 200
+    return statements
+
+
+@pytest.mark.asyncio
+async def test_taste_preview_queries_do_not_grow_with_the_library(
+    client: AsyncClient, db: Session
+):
+    """About 260 games must cost the same number of queries as 10 (no
+    per-game lookups), and the ranking-only feedback query must not run."""
+    user = make_user(db)
+    _seed_library(db, user, 10)
+    small = await _count_statements(client)
+
+    _seed_library_more(db, user, start=10, count=250)
+    large = await _count_statements(client)
+
+    assert len(large) == len(small)
+    assert not any("recommendation_feedback" in q for q in large)
