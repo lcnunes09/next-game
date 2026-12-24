@@ -2,9 +2,12 @@
 changed, so a game stuck below 100% can be explained instead of guessed at."""
 from unittest.mock import AsyncMock, patch
 
+import httpx
+
 import platforms
 from models import UserGameSource
 from services import achievement_refresh as refresh
+from services import completion_capture
 from tests.conftest import make_game, make_user, make_user_game, make_user_game_source
 
 STEAM_ID = "76561198000000001"
@@ -25,11 +28,24 @@ def _steam(unlocked, total):
     return [{"apiname": f"A{i}", "achieved": 1 if i < unlocked else 0} for i in range(total)]
 
 
-def _run(db, argv, *, player, schema=None):
-    """Run the command with Steam's two answers faked; no network is touched."""
-    with patch.object(refresh, "fetch_player_achievements", AsyncMock(return_value=player)), \
-         patch.object(refresh, "fetch_schema_total", AsyncMock(return_value=schema)):
-        return refresh.run(argv, db)
+def _schema(total, hidden=()):
+    return {
+        f"A{i}": {"name": f"Name {i}", "description": None, "hidden": f"A{i}" in hidden}
+        for i in range(total)
+    }
+
+
+def _run(db, argv, *, player, schema=None, reason=None):
+    """Run the command with Steam's two answers faked; no network is touched.
+    `schema` may be a count (a plain schema of that size) or a ready dict."""
+    if isinstance(schema, int):
+        schema = _schema(schema)
+    with patch.object(refresh, "fetch_player_achievements", AsyncMock(return_value=(player, reason))), \
+         patch.object(refresh, "fetch_schema", AsyncMock(return_value=schema)), \
+         patch.object(completion_capture, "capture_completion_date_async", AsyncMock()) as capture:
+        result = refresh.run(argv, db)
+    _run.capture = capture
+    return result
 
 
 def test_a_stale_game_is_brought_up_to_what_steam_says(db):
@@ -49,7 +65,9 @@ def test_a_stale_game_is_brought_up_to_what_steam_says(db):
 
 def test_a_game_that_already_matches_says_unchanged_and_changes_nothing(db):
     user = make_user(db, steam_id=STEAM_ID)
-    _, source = _owned(db, user, unlocked=48, total=48)
+    ug, source = _owned(db, user, unlocked=48, total=48)
+    ug.achievement_unlocked, ug.achievement_count = 48, 48
+    db.commit()
 
     code, lines = _run(db, ["The Farmer"], player=_steam(48, 48), schema=48)
 
@@ -175,3 +193,110 @@ def test_no_argument_prints_usage(db):
     code, lines = refresh.run([], db)
     assert code == 2
     assert "refresh-achievements" in lines[0]
+
+
+def test_the_still_locked_achievement_is_named_and_hidden_ones_are_marked(db):
+    user = make_user(db, steam_id=STEAM_ID)
+    _owned(db, user, unlocked=47, total=48)
+
+    _, lines = _run(db, ["The Farmer"], player=_steam(47, 48), schema=_schema(48, hidden={"A47"}))
+
+    locked = [line for line in lines if "Name 47" in line]
+    assert locked and "hidden" in locked[0]
+
+
+def test_achieved_values_the_app_cannot_read_are_counted(db):
+    user = make_user(db, steam_id=STEAM_ID)
+    _owned(db, user, unlocked=0, total=2)
+    player = [{"apiname": "A0", "achieved": 1}, {"apiname": "A1", "achieved": "done"}]
+
+    _, lines = _run(db, ["The Farmer"], player=player, schema=2)
+
+    assert any("1" in line and "unrecognised" in line for line in lines)
+
+
+def test_a_stale_game_total_is_repaired_even_when_the_source_already_matches(db):
+    """The app shows the game-level totals, not the source row."""
+    user = make_user(db, steam_id=STEAM_ID)
+    ug, source = _owned(db, user, unlocked=48, total=48)
+    ug.achievement_unlocked, ug.achievement_count = 40, 48
+    db.commit()
+
+    _, lines = _run(db, ["The Farmer"], player=_steam(48, 48), schema=48)
+
+    db.refresh(ug)
+    assert (ug.achievement_unlocked, ug.achievement_count) == (48, 48)
+    assert any("Game total" in line and "40 of 48" in line and "48 of 48" in line for line in lines)
+
+
+def test_the_game_total_is_shown_when_it_was_already_right(db):
+    user = make_user(db, steam_id=STEAM_ID)
+    ug, _ = _owned(db, user, unlocked=48, total=48)
+    ug.achievement_unlocked, ug.achievement_count = 48, 48
+    db.commit()
+
+    _, lines = _run(db, ["The Farmer"], player=_steam(48, 48), schema=48)
+
+    assert any("Game total" in line and "48 of 48" in line for line in lines)
+
+
+def test_each_failure_reason_has_its_own_plain_message(db):
+    user = make_user(db, steam_id=STEAM_ID)
+    _owned(db, user)
+    expected = {
+        "rate_limited": "too many requests",
+        "http_403": "private",
+        "no_list": "no achievements",
+        "no_token": "request budget",
+        "transport_error": "reach Steam",
+    }
+    for reason, words in expected.items():
+        code, lines = _run(db, ["The Farmer"], player=None, reason=reason)
+        assert code == 1
+        assert any(words in line for line in lines), reason
+
+
+def test_a_game_brought_to_full_completion_gets_its_completion_date(db):
+    user = make_user(db, steam_id=STEAM_ID)
+    _owned(db, user, unlocked=47, total=48)
+
+    _run(db, ["The Farmer"], player=_steam(48, 48), schema=48)
+
+    _run.capture.assert_awaited_once()
+
+
+def test_an_error_from_the_real_steam_call_never_leaks_the_key(db):
+    """Uses the real fetch path: httpx errors carry the full URL, key included."""
+    user = make_user(db, steam_id=STEAM_ID)
+    _owned(db, user)
+    leaky = httpx.ConnectError("failed for https://api.steampowered.com/x?key=fake-steam-key&steamid=" + STEAM_ID)
+
+    with patch("api.steam._acquire_steam_web", AsyncMock()), \
+         patch.object(httpx.AsyncClient, "get", AsyncMock(side_effect=leaky)), \
+         patch.object(refresh, "fetch_schema", AsyncMock(return_value=None)):
+        code, lines = refresh.run(["The Farmer"], db)
+
+    text = "\n".join(lines)
+    assert code == 1
+    assert "fake-steam-key" not in text and STEAM_ID not in text
+
+
+def test_a_source_without_a_numeric_app_id_is_reported_not_crashed(db):
+    user = make_user(db, steam_id=STEAM_ID)
+    game = make_game(db, steam_appid=None, name="Odd One")
+    make_user_game_source(db, make_user_game(db, user, game), platforms.STEAM, platform_game_id="abc")
+
+    code, lines = _run(db, ["Odd One"], player=_steam(1, 1))
+
+    assert code == 1
+    assert any("app id" in line for line in lines)
+
+
+def test_percent_and_underscore_in_a_name_are_not_wildcards(db):
+    user = make_user(db, steam_id=STEAM_ID)
+    game = make_game(db, steam_appid=None, name="Console Only")
+    make_user_game_source(db, make_user_game(db, user, game), platforms.PS5)
+
+    _, lines = _run(db, ["%"], player=_steam(1, 1))
+
+    assert any("No game" in line for line in lines)

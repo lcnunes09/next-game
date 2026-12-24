@@ -450,15 +450,16 @@ usage() {
     "status shows the state, how many games are dated and how many wait (counts only)." \
     "Example: next-game unlock-dates start"
   help_section "Achievements"
-  help_cmd "refresh-achievements <game>" "refresh-achievements \"The Farmer Was Replaced\"" \
+  help_cmd "refresh-achievements <game>" "refresh-achievements \"Portal 2\"" \
     "Ask Steam again about one game's achievements and fix its numbers. Use it when a" \
     "game you finished shows below 100%: a sync that Steam rejected or slowed down" \
     "keeps the old numbers for that game until a later sync works. <game> is part of" \
     "its name (put it in quotes if it has spaces) or its Steam app id. It prints what" \
-    "was stored, what Steam says now, whether Steam's own list for the game is longer" \
-    "than the one for your account, and any other platform copy added to the same" \
-    "total. It changes only that one game, and only when the numbers differ." \
-    "Example: next-game refresh-achievements \"The Farmer Was Replaced\""
+    "was stored, what Steam says now, which achievements are still locked (hidden ones" \
+    "are marked), whether Steam's own list for the game differs from your account's," \
+    "why Steam did not answer when it did not, and any other platform copy added to the" \
+    "same total. It changes only that one game." \
+    "Example: next-game refresh-achievements \"Portal 2\""
   help_section "Recommendation checks"
   help_cmd "recs-compare [folder]" "recs-compare" \
     "Check whether a heavier ranking method would pick your games better than the" \

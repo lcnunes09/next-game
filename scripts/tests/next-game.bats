@@ -2848,10 +2848,10 @@ FAKE
 }
 
 @test "refresh-achievements passes the game name to the backend as one argument" {
-  run "$SCRIPTS/next-game" refresh-achievements "The Farmer Was Replaced"
+  run "$SCRIPTS/next-game" refresh-achievements "Portal 2"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"refresh-achievements: The Farmer Was Replaced"* ]]
-  grep -q "services.achievement_refresh The Farmer Was Replaced" "$NG_TEST_CALLS"
+  [[ "$output" == *"refresh-achievements: Portal 2"* ]]
+  grep -q "services.achievement_refresh Portal 2" "$NG_TEST_CALLS"
 }
 
 @test "refresh-achievements without a game shows its usage and calls nothing" {
@@ -2861,7 +2861,7 @@ FAKE
   ! grep -q "achievement_refresh" "$NG_TEST_CALLS"
 }
 
-@test "refresh-achievements fails with the backend's own exit code message when it is not running" {
+@test "refresh-achievements exits with an error when the backend call fails" {
   touch "$NG_TEST_DIR/refresh-fails"
   run "$SCRIPTS/next-game" refresh-achievements 2060160
   [ "$status" -ne 0 ]

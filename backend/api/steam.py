@@ -44,6 +44,16 @@ _TOKEN_TIMEOUT = {Lane.BACKGROUND: 90.0, Lane.INTERACTIVE: 15.0}
 
 
 @dataclass
+class FetchOutcome:
+    """Why a GetPlayerAchievements call produced no list. Set only on failure.
+
+    One of: no_token, rate_limited, http_<status>, transport_error,
+    unusable_response, not_success, no_list. Never holds a URL or a key.
+    """
+    reason: Optional[str] = None
+
+
+@dataclass
 class SteamCallStats:
     """Per-sync counters for GetPlayerAchievements calls, for the summary log line."""
     requests: int = 0
@@ -173,6 +183,7 @@ async def _fetch_player_achievements_raw(
     *,
     lane: Lane = Lane.BACKGROUND,
     stats: Optional[SteamCallStats] = None,
+    outcome: Optional[FetchOutcome] = None,
 ) -> list[dict] | None:
     """
     The raw GetPlayerAchievements achievements[] list (apiname/achieved/
@@ -203,6 +214,11 @@ async def _fetch_player_achievements_raw(
         "format": "json",
     }
 
+    def _fail(reason: str) -> None:
+        if outcome is not None:
+            outcome.reason = reason
+        return None
+
     async def _do_fetch(c: httpx.AsyncClient) -> dict | None:
         for attempt in range(4):
             try:
@@ -211,7 +227,7 @@ async def _fetch_player_achievements_raw(
                 if stats is not None:
                     stats.budget_timeouts += 1
                 logger.warning("GetPlayerAchievements: no steam_web token in time (appid=%s)", appid)
-                return None
+                return _fail("no_token")
             try:
                 resp = await c.get(url, params=params)
                 if stats is not None:
@@ -225,14 +241,14 @@ async def _fetch_player_achievements_raw(
                     )
                     continue
                 if resp.status_code != 200:
-                    return None
+                    return _fail(f"http_{resp.status_code}")
                 return resp.json()
             except Exception:
-                return None
+                return _fail("transport_error")
         logger.warning(
             "GetPlayerAchievements rate-limited after retries (appid=%s)", appid
         )
-        return None
+        return _fail("rate_limited")
 
     if client is not None:
         data = await _do_fetch(client)
@@ -244,20 +260,20 @@ async def _fetch_player_achievements_raw(
 
     ach_data = data.get("playerstats", {})
     if not isinstance(ach_data, dict):
-        return None
+        return _fail("unusable_response")
 
     # Only treat explicit failure as unusable. Missing "success" is common when
     # achievements[] is present (otherwise `not ach_data.get("success")` was
     # falsy for None and we skipped all real updates).
     success = ach_data.get("success")
     if success is False or success == 0:
-        return None
+        return _fail("not_success")
 
     if "achievements" not in ach_data:
-        return None
+        return _fail("no_list")
     achievements = ach_data["achievements"]
     if not isinstance(achievements, list):
-        return None
+        return _fail("unusable_response")
     return achievements
 
 
@@ -339,6 +355,7 @@ async def fetch_achievement_schema(appid: int, *, lane: Lane = Lane.INTERACTIVE)
             # wording is still real, useful copy for a still-locked
             # achievement (exactly the case a nudge cites).
             "description": entry.get("description"),
+            "hidden": bool(entry.get("hidden")),
         }
     return schema
 
