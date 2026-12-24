@@ -238,22 +238,26 @@ class TestLinkAccount:
 
 
 def _daily_summary(date: str, entries: list[tuple[str, int, str, str]]) -> dict:
-    """entries: (application_id, minutes, title, image_url)."""
+    """One day in the current Parental Controls reply shape.
+
+    entries: (application_id, minutes, title, image_url). Fake values only."""
     return {
         "date": date,
         "playingTime": sum(minutes for _, minutes, _, _ in entries),
-        "playedApps": [
-            {"applicationId": app_id, "title": title, "imageUri": {"large": image}}
-            for app_id, _, title, image in entries
-        ],
-        "devicePlayers": [
+        "players": [
             {
-                "playerId": "player-1",
-                "nickname": "Player One",
+                "profile": {"playerId": "player-1", "nickname": "Player One"},
                 "playingTime": sum(minutes for _, minutes, _, _ in entries),
-                "playedApps": [
-                    {"applicationId": app_id, "firstPlayDate": date, "playingTime": minutes}
-                    for app_id, minutes, _, _ in entries
+                "playedGames": [
+                    {
+                        "meta": {
+                            "applicationId": app_id,
+                            "title": title,
+                            "imageUri": {"large": image},
+                        },
+                        "playingTime": minutes,
+                    }
+                    for app_id, minutes, title, image in entries
                 ],
             }
         ],
@@ -343,15 +347,17 @@ class TestLinkAccountSteps:
 class TestFetchLibrary:
     def _mock_moon(self, devices: list[dict], summaries_by_device: dict[str, list[dict]]):
         respx.post(f"{nintendo.NA_API_BASE}/api/token").mock(
-            return_value=httpx.Response(200, json={"access_token": "moon-access-token", "expires_in": 900})
+            return_value=httpx.Response(
+                200, json={"access_token": "moon-access-token", "id_token": "moon-id-token", "expires_in": 900}
+            )
         )
-        respx.get(f"{nintendo.MOON_API_BASE}/v1/users/na-123/devices").mock(
-            return_value=httpx.Response(200, json={"count": len(devices), "items": devices})
+        respx.get(f"{nintendo.MOON_API_BASE}{nintendo.OWNED_DEVICES_PATH}").mock(
+            return_value=httpx.Response(200, json={"ownedDevices": devices})
         )
         for device_id, summaries in summaries_by_device.items():
-            respx.get(f"{nintendo.MOON_API_BASE}/v1/devices/{device_id}/daily_summaries").mock(
-                return_value=httpx.Response(200, json={"count": len(summaries), "items": summaries})
-            )
+            respx.get(
+                f"{nintendo.MOON_API_BASE}{nintendo.DAILY_SUMMARIES_PATH}", params={"deviceId": device_id}
+            ).mock(return_value=httpx.Response(200, json={"dailySummaries": summaries}))
 
     def test_sums_minutes_for_one_title_across_multiple_days(self):
         summaries = [
@@ -467,3 +473,91 @@ class TestFetchLibrary:
             )
             with pytest.raises(nintendo.NintendoAuthenticationError):
                 nintendo.fetch_library("bad-session-token", "na-123")
+
+
+class TestMoonRequests:
+    """What the sync sends, and how it explains a refusal (specs/nintendo-switch-sync.md)."""
+
+    def _mock_token(self):
+        respx.post(f"{nintendo.NA_API_BASE}/api/token").mock(
+            return_value=httpx.Response(200, json={"access_token": "fake-access", "id_token": "fake-id"})
+        )
+
+    def test_sends_the_named_app_version_and_the_id_token(self):
+        with respx.mock:
+            self._mock_token()
+            route = respx.get(f"{nintendo.MOON_API_BASE}{nintendo.OWNED_DEVICES_PATH}").mock(
+                return_value=httpx.Response(200, json={"ownedDevices": []})
+            )
+            nintendo.fetch_library("session-token", "na-123")
+        sent = route.calls[0].request.headers
+        assert sent["x-moon-app-display-version"] == nintendo.MOON_APP_DISPLAY_VERSION
+        assert sent["x-moon-app-internal-version"] == nintendo.MOON_APP_BUILD
+        assert nintendo.MOON_APP_DISPLAY_VERSION in sent["user-agent"]
+        assert sent["authorization"] == "Bearer fake-id"
+
+    def test_the_account_id_is_not_put_in_the_address(self):
+        with respx.mock:
+            self._mock_token()
+            route = respx.get(f"{nintendo.MOON_API_BASE}{nintendo.OWNED_DEVICES_PATH}").mock(
+                return_value=httpx.Response(200, json={"ownedDevices": []})
+            )
+            nintendo.fetch_library("session-token", "na-123")
+        assert "na-123" not in str(route.calls[0].request.url)
+
+    def test_falls_back_to_the_access_token_when_no_id_token_comes_back(self):
+        with respx.mock:
+            respx.post(f"{nintendo.NA_API_BASE}/api/token").mock(
+                return_value=httpx.Response(200, json={"access_token": "fake-access"})
+            )
+            route = respx.get(f"{nintendo.MOON_API_BASE}{nintendo.OWNED_DEVICES_PATH}").mock(
+                return_value=httpx.Response(200, json={"ownedDevices": []})
+            )
+            nintendo.fetch_library("session-token", "na-123")
+        assert route.calls[0].request.headers["authorization"] == "Bearer fake-access"
+
+    def test_a_400_update_required_says_nintendo_rejected_the_request(self):
+        with respx.mock:
+            self._mock_token()
+            respx.get(f"{nintendo.MOON_API_BASE}{nintendo.OWNED_DEVICES_PATH}").mock(
+                return_value=httpx.Response(
+                    400, json={"errorCode": "update_required", "detail": "update required"}
+                )
+            )
+            with pytest.raises(nintendo.NintendoRequestRejectedError) as exc:
+                nintendo.fetch_library("session-token", "na-123")
+        assert str(exc.value) == nintendo.SWITCH_REQUEST_REJECTED
+
+    def test_the_message_has_no_url_status_or_id(self):
+        message = nintendo.SWITCH_REQUEST_REJECTED
+        for leaked in ("http", "400", "Bad Request", "na-123"):
+            assert leaked not in message
+
+    def test_a_401_says_to_link_again(self):
+        with respx.mock:
+            self._mock_token()
+            respx.get(f"{nintendo.MOON_API_BASE}{nintendo.OWNED_DEVICES_PATH}").mock(
+                return_value=httpx.Response(401)
+            )
+            with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+                nintendo.fetch_library("session-token", "na-123")
+        assert str(exc.value) == nintendo.sync_messages.SWITCH_LINK_STOPPED
+
+    def test_a_404_for_devices_means_no_paired_console(self):
+        with respx.mock:
+            self._mock_token()
+            respx.get(f"{nintendo.MOON_API_BASE}{nintendo.OWNED_DEVICES_PATH}").mock(
+                return_value=httpx.Response(404)
+            )
+            result = nintendo.fetch_library("session-token", "na-123")
+        assert result == {"titles": [], "device_count": 0}
+
+    def test_a_server_error_says_nintendo_could_not_be_reached(self):
+        with respx.mock:
+            self._mock_token()
+            respx.get(f"{nintendo.MOON_API_BASE}{nintendo.OWNED_DEVICES_PATH}").mock(
+                return_value=httpx.Response(503)
+            )
+            with pytest.raises(nintendo.NintendoRequestRejectedError) as exc:
+                nintendo.fetch_library("session-token", "na-123")
+        assert str(exc.value) == nintendo.SWITCH_UNREACHABLE
