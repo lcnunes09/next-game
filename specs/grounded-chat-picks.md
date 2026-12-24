@@ -1,6 +1,6 @@
 # Spec: Grounded gift picks and profile answers in the chat
 
-> **Status**: `in-progress` — picks and profile shipped in the first PR; clarifying questions await approval
+> **Status**: `in-progress` — picks and profile shipped; clarifying questions for gift requests built (chips in the chat page follow); the vague "what should I play" question is not built yet
 > **Area**: `backend`
 > **Last updated**: 2026-12-24
 
@@ -32,7 +32,10 @@ Two live transcripts showed the same weakness: the local model is trusted with t
 - [x] More than 10 picks is said plainly ("at most 10 at a time"), never silently cut.
 - [x] A profile answer states top genres and themes with hours, most played games, the status split, the backlog by genre, how many games are rated (or that none are), recent activity and platforms. It honours the paragraph count asked for, and names what the data cannot show.
 - [x] A pick's reason is the ranker's own: its closest library game (with real hours and status, "only a loose match" when the comparison is weak) and the "Strength N%" Discover cards show (a quality and fit score, not similarity). With no theme data the ranker cannot compare, so no closeness is claimed. The genre sentence is the fallback when the ranker gave no explanation.
-- [ ] Clarifying questions before a gift or vague recommendation (section 5, awaiting the owner's approval).
+- [x] A gift, buy or "something new" request that names no platform and no "more of what" (in the message or earlier in the thread) gets one message with at most two questions, written by the backend from the library, with up to four tap chips (platforms, top genres, "Just pick for me"). No model call. It asks once per thread, and never for a fact, a count, the profile, a follow-up or a message that says "just pick".
+- [x] After one answer, or "just pick" or "not sure", the list is given and ends with what was assumed. A platform answer keeps games on it (games with no platform data are kept and counted); a genre answer keeps games of that genre. A reply counts as the answer only when it is short (12 words or fewer) and has no question or command form ("?", how, which, what, is, show, list ...) and says a platform, a genre, "just pick" or "not sure"; any other reply is a new message and is answered normally.
+- [x] "you're right, more please" in one message gives more picks, like each phrase alone.
+- [ ] Clarifying question for a vague "what should I play" (mood, time, genre) with several plausible directions in the library.
 
 ### Known gaps
 - Gift intent is matched by phrase (gift, present for, to ask for, birthday, christmas, buy, new game). Other wordings go to the model.
@@ -70,10 +73,15 @@ See section 5.
 
 ---
 
-## 5. Open questions
+## 5. Clarifying questions
 
-- [ ] Clarifying questions, as proposed: ask only for a gift/buy/new request with no platform or "more of what", or a vague "what should I play" with several plausible directions; never for facts or profile; at most 2 questions per turn and one round per topic; shown as a message plus up to 4 tap chips built from the library; after one answer, or "just pick", answer with stated assumptions.
-- [ ] Budget: prices are not in the data. Recommendation: ask platform and "more of what" only.
+Built as designed in project note grounded-chat-design.md, on the owner's request to fix the gaps (2026-12-24): ask only for a gift/buy/new request with no platform or "more of what", or a vague "what should I play" with several plausible directions; never for facts or profile; at most 2 questions per turn and one round per topic; shown as a message plus up to 4 tap chips built from the library, no model call; after one answer, or "just pick", answer with stated assumptions. Platform and "more of what" are asked; budget is not (the data holds no prices).
+
+- `services/chat_questions.py` writes the question and chips and applies the answer; `chat_picks.is_fresh_request` says whether a message opens a new request. The chips travel in the `chips` field of the chat response (`label` shown, `message` sent when tapped). The question text starts with "Before I pick", which is how a later turn knows the round happened. It asks once per thread, so a second gift topic in the same thread is answered directly. The text does not mention tapping until the chat page shows chips (Phase 2b).
+- Logging: counts only (`asked`, `skipped_just_pick`, `skipped_enough_said`), never text.
+- Chat learning and `chat-data delete` behave as for any turn: the question turn is stored only while learning is on and is deleted with the rest.
+- Phase 2b (frontend): the chat page shows the chips under the question; until then the question reads fine and a typed answer works.
+- Phase 2c (not built): the vague "what should I play" question.
 
 ---
 

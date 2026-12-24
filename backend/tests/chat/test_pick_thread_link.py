@@ -9,7 +9,7 @@ import pytest
 
 from models import RecommendationDelivered, RecommendationOutcome
 from services import chat_learning
-from tests.chat.support import FakeOllama, ask, seed_library
+from tests.chat.support import ALREADY_SAID, FakeOllama, ask, seed_library
 from tests.chat.test_gift_picks import GIFT_QUESTION, _catalog, _provider
 from tests.conftest import make_user
 
@@ -27,7 +27,7 @@ def _rows(db, user, thread=None):
 
 async def _gift_in(client, db, thread, games, message=GIFT_QUESTION):
     with _provider(games):
-        response = await ask(client, message, FakeOllama("unused"), thread_id=thread)
+        response = await ask(client, message, FakeOllama("unused"), history=ALREADY_SAID, thread_id=thread)
     assert response.status_code == 200
 
 
@@ -42,7 +42,7 @@ async def test_a_request_without_a_thread_stores_an_unlinked_delivery(client, db
     user = make_user(db)
     seed_library(db, user, n=12)
     with _provider(_catalog(db)):
-        await ask(client, GIFT_QUESTION, FakeOllama("unused"))
+        await ask(client, GIFT_QUESTION, FakeOllama("unused"), history=ALREADY_SAID)
     rows = _rows(db, user)
     assert len(rows) == 5 and all(r.chat_thread_id is None for r in rows)
 

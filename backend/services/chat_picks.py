@@ -7,8 +7,9 @@ said, or to know which games the player owns, and each of those failed in the
 transcripts this module comes from. Every sentence is a fact from the rows or
 a plainly stated gap, so there is nothing for a validator to catch.
 
-Nothing in this module is a question for the player: when to ask first is a
-separate design (the clarifying-question step), kept out of this change.
+When to ask the player a question first lives in services/chat_questions.py;
+this module only says whether a message opens a fresh request and applies the
+answer (platform, genre) to the list.
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from sqlalchemy.orm import Session
 
 import platforms as platform_defs
 from models import Game, User, UserGame
-from services import chat_learning, chat_pick_tracking
+from services import chat_learning, chat_pick_tracking, chat_questions
 from services.chat_grounding import _fmt_date, _fmt_hours, _norm_term, _safe, games_named_in
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,9 @@ NOT_OWNED_LABEL = "not in your library"
 DEFAULT_PICK_COUNT = 5
 FOLLOW_UP_DEFAULT_MORE = 3
 PICK_CAP = 10
+#: How many games to ask the ranker for when the player's platform or genre
+#: answer is applied after it (the ranker cannot filter by either).
+NARROWED_ASK = 80
 
 _NUMBER_WORDS = {
     "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
@@ -78,6 +82,10 @@ _FOLLOW_UP_RE = re.compile(
     r"|complete (?:the|that) (?:list|top)\W*$|the rest\W*$|keep going\W*$)",
     re.IGNORECASE,
 )
+#: "you're right, more please": the agreement is not the request. It is
+#: dropped only when something follows, so "you're right" alone still means
+#: "finish the list" and "you're right about Hades" stays a new question.
+_AGREEMENT_RE = re.compile(r"^\W*you(?:'re| are) right\W+(?=\w)", re.IGNORECASE)
 #: Words that make "i have X" a question or a plan, not feedback on a pick.
 _QUESTION_RE = re.compile(r"\?|\b(?:should|could|would|why|how|which|what|when|whether)\b", re.IGNORECASE)
 _FEEDBACK_FILLER = frozenset({
@@ -228,6 +236,17 @@ def detect_pick_feedback(message: str, shown: list) -> Optional[PickFeedback]:
     return PickFeedback(kind, names) if leftover <= _FEEDBACK_FILLER else None
 
 
+def is_fresh_request(message: str, history: Optional[list], rows: Optional[list] = None) -> bool:
+    """The message opens a new gift, buy or "something new" request: it says
+    so itself, nothing was listed yet in the thread, and it is not feedback or
+    a follow-up. Only such a request can get a clarifying question."""
+    text = (message or "").replace("\u2019", "'")
+    if not _PICK_INTENT_RE.search(text) or _OTHER_REQUEST_RE.search(text) or names_already_shown(history):
+        return False
+    request = detect_pick_request(message, history, rows)
+    return request is not None and not request.keep and request.feedback is None
+
+
 def _capped(count: int, **kw) -> "PickRequest":
     return PickRequest(total=min(count, PICK_CAP), requested=count, **kw)
 
@@ -242,8 +261,9 @@ def detect_pick_request(message: str, history: Optional[list], rows: Optional[li
     shown = names_already_shown(history)
     short = len(text.split()) <= FOLLOW_UP_MAX_WORDS
     if short and _in_pick_thread(history) and not _PICK_INTENT_RE.search(text):
-        asked = _ASKED_RE.search(text) if _FOLLOW_UP_RE.search(text) else None
-        more = _MORE_N_RE.search(text) if _MORE_RE.search(text) else None
+        request_text = _AGREEMENT_RE.sub("", text)
+        asked = _ASKED_RE.search(request_text) if _FOLLOW_UP_RE.search(request_text) else None
+        more = _MORE_N_RE.search(request_text) if _MORE_RE.search(request_text) else None
         total_before = _original_count(history) or len(shown) or DEFAULT_PICK_COUNT
         if asked:
             total = _number(asked.group(1))
@@ -260,7 +280,7 @@ def detect_pick_request(message: str, history: Optional[list], rows: Optional[li
             lowered = _norm_term(text)
             kept = tuple(n for n in shown if _norm_term(n) not in lowered)
             return _capped(total_before, keep=kept, exclude=tuple(shown))
-        if _MORE_RE.search(text):
+        if _MORE_RE.search(request_text):
             return _capped(FOLLOW_UP_DEFAULT_MORE, keep=(), exclude=tuple(shown))
         if _FOLLOW_UP_RE.search(text):
             # "you're right": finish the list that was asked for.
@@ -502,7 +522,11 @@ def _track(db: Session, user: User, request: PickRequest, kept: list[Game], chos
 def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, history: Optional[list],
                  candidates: Optional[Candidates] = None, *, with_profile: bool = False,
                  thread_id: Optional[str] = None) -> Optional[str]:
-    request = detect_pick_request(message, history, rows, with_profile=with_profile)
+    # The player answered a clarifying question: answer the request it was
+    # about, narrowed by what they said (services/chat_questions).
+    answered = chat_questions.round_answer(history, message, rows)
+    narrowing = answered.narrowing if answered else None
+    request = detect_pick_request(answered.original if answered else message, history, rows, with_profile=with_profile)
     if request is None:
         return None
     seed_ids = _seed_ids(user, db)
@@ -527,6 +551,8 @@ def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, hi
     wanted = request.total - len(kept)
 
     chosen: list[Game] = []
+    unknown_platform = 0
+    narrows = narrowing is not None and (narrowing.genre is not None or bool(narrowing.platform_needles()))
     if wanted > 0:
         # Exactly the games still missing are asked for, with the games the
         # chat already knows it must skip taken out of the pool up front
@@ -541,20 +567,29 @@ def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, hi
             gap = wanted - len(chosen)
             if gap <= 0:
                 break
-            ranked = provider(user, db, gap, frozenset(skip_ids))
+            # A platform or genre answer filters after the ranker, so ask for more.
+            asked = NARROWED_ASK if narrows else gap
+            ranked = provider(user, db, asked, frozenset(skip_ids))
             ids = [r["game_id"] for r in ranked if r.get("game_id") is not None and r["game_id"] not in skip_ids]
             if not ids:
                 break  # the ranker has nothing new: say so below instead of asking again
             games = {g.id: g for g in db.query(Game).filter(Game.id.in_(ids)).all()}
             skip_ids |= set(ids)  # a rejected game is not asked for again
-            exhausted = len(ranked) < gap  # fewer than asked for: nothing is left to ask for
+            exhausted = len(ranked) < asked  # fewer than asked for: nothing is left to ask for
             for gid in ids:
                 game = games.get(gid)
                 if not _usable(game, owned_ids, owned_names, blocked | kept_keys, earlier_text):
                     continue
                 if any(_norm_term(_safe(c.name)) == _norm_term(_safe(game.name)) for c in chosen):
                     continue
+                if narrows:
+                    fits, unknown = chat_questions.narrow_games([game], narrowing)
+                    if not fits:
+                        continue
+                    unknown_platform += unknown
                 chosen.append(game)
+                if len(chosen) == wanted:
+                    break
             if exhausted:
                 break
 
@@ -591,7 +626,10 @@ def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, hi
     body = "\n".join(
         f"{i}. {name} ({NOT_OWNED_LABEL}): {reason}".rstrip(": ") for i, (name, reason) in enumerate(lines, 1)
     )
-    return ("\n".join(notes) + "\n\n" if notes else "") + body
+    answer = ("\n".join(notes) + "\n\n" if notes else "") + body
+    if narrowing is not None:
+        answer += "\n\n" + chat_questions.assumptions_line(narrowing, unknown_platform)
+    return answer
 
 
 # ── Profile ────────────────────────────────────────────────────────────────
