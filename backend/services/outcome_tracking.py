@@ -140,6 +140,9 @@ def record_strength_scores(db: Session, scores: dict[int, float]) -> None:
 
 
 CALIBRATION_METRIC = "strength_calibration_played_7d"
+#: A curve fitted with chat rows included is a different curve, so it has its
+#: own name and a reader of the latest row of either name never mixes them.
+CALIBRATION_METRIC_WITH_CHAT = "strength_calibration_played_7d_with_chat"
 #: Same value as services.chat_pick_tracking.CHAT_DELIVERY_CONTEXT.
 CHAT_CONTEXT = "chat"
 
@@ -205,7 +208,7 @@ def calibrate(db: Session, user_id: int, min_samples: Optional[int] = None, incl
     calibrated_ece = expected_calibration_error([(curve.predict(s), o) for s, o in samples])
     db.add(ModelPerformance(
         user_id=user_id,
-        metric_name=CALIBRATION_METRIC,
+        metric_name=CALIBRATION_METRIC_WITH_CHAT if include_chat else CALIBRATION_METRIC,
         sample_count=len(samples),
         ece=calibrated_ece,
         calibration_curve=curve.to_json(),

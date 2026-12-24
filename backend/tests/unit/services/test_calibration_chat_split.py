@@ -76,3 +76,14 @@ def test_the_report_is_given_even_when_there_is_too_little_data_to_fit(db: Sessi
     assert result["status"] == "insufficient_data"
     assert result["breakdown"]["chat"]["sample_count"] == 1 and result["breakdown"]["discover"]["sample_count"] == 0
     assert db.query(ModelPerformance).count() == 0
+
+
+def test_a_fit_with_chat_rows_is_stored_under_its_own_metric_name(db: Session):
+    """So a reader of the latest row can never mix the two kinds of curve."""
+    user = make_user(db)
+    _fill(db, user)
+    outcome_tracking.calibrate(db, user.id, min_samples=10)
+    outcome_tracking.calibrate(db, user.id, min_samples=10, include_chat=True)
+    names = [r.metric_name for r in db.query(ModelPerformance).order_by(ModelPerformance.id).all()]
+    assert names == [outcome_tracking.CALIBRATION_METRIC, outcome_tracking.CALIBRATION_METRIC_WITH_CHAT]
+    assert outcome_tracking.CALIBRATION_METRIC != outcome_tracking.CALIBRATION_METRIC_WITH_CHAT

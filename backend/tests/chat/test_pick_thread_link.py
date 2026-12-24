@@ -5,6 +5,8 @@ Deleting one thread removes the pick records and measured outcomes it made;
 records made before the link existed stay, as unlinked rows; the "delete all
 chat data" command still removes everything; Discover rows are never touched.
 """
+from unittest.mock import patch
+
 import pytest
 
 from models import RecommendationDelivered, RecommendationOutcome
@@ -93,3 +95,43 @@ async def test_another_users_thread_with_the_same_id_is_untouched(client, db):
     db.commit()
     await client.delete("/api/chats/thread-a")
     assert len(_rows(db, other, "thread-a")) == 1
+
+
+async def test_the_same_pick_in_two_threads_keeps_a_record_for_each(client, db):
+    user = make_user(db)
+    seed_library(db, user, n=12)
+    catalog = _catalog(db)
+    await _gift_in(client, db, "thread-a", catalog)
+    await _gift_in(client, db, "thread-b", catalog)
+    assert len(_rows(db, user, "thread-a")) == 5 and len(_rows(db, user, "thread-b")) == 5
+    await client.put("/api/chats/thread-a", json={"title": "t", "messages": []})
+    await client.delete("/api/chats/thread-a")
+    assert len(_rows(db, user, "thread-b")) == 5
+
+
+async def test_a_retry_inside_one_thread_is_still_not_delivered_twice(client, db):
+    user = make_user(db)
+    seed_library(db, user, n=12)
+    catalog = _catalog(db)
+    await _gift_in(client, db, "thread-a", catalog)
+    await _gift_in(client, db, "thread-a", catalog)
+    assert len(_rows(db, user, "thread-a")) == 5
+
+
+async def test_a_thread_delete_removes_turns_and_pick_records_in_one_transaction(client, db):
+    """If removing the pick records fails, the turns are not deleted either."""
+    from models import ChatTurn
+    user = make_user(db)
+    seed_library(db, user, n=12)
+    await _gift_in(client, db, "thread-a", _catalog(db))
+    assert db.query(ChatTurn).filter(ChatTurn.thread_id == "thread-a").count() == 1
+    from services import chat_pick_tracking
+    original = db.query
+    with patch.object(chat_pick_tracking, "delete_chat_deliveries", side_effect=RuntimeError("boom")):
+        with pytest.raises(RuntimeError):
+            chat_learning.delete_thread(db, user, "thread-a")
+    db.rollback()
+    assert db.query(ChatTurn).filter(ChatTurn.thread_id == "thread-a").count() == 1
+    assert len(_rows(db, user, "thread-a")) == 5
+    assert chat_learning.delete_thread(db, user, "thread-a") == 1
+    assert _rows(db, user, "thread-a") == []
