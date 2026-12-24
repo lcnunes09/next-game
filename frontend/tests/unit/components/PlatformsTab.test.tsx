@@ -131,6 +131,23 @@ describe("PlatformsTab", () => {
         expect(api.unlinkPlatform).not.toHaveBeenCalled()
       })
 
+      it("offers Reconnect after any failed sync, like PlayStation and Switch do", async () => {
+        vi.mocked(api.getPlatforms).mockResolvedValue([{ ...expired, sync_last_error: "Xbox sync failed: timeout" }])
+
+        render(<PlatformsTab />)
+
+        expect(await screen.findByRole("button", { name: "Reconnect Xbox" })).toBeInTheDocument()
+      })
+
+      it("does not offer Reconnect when Xbox is not linked", async () => {
+        vi.mocked(api.getPlatforms).mockResolvedValue([{ ...expired, linked: false }])
+
+        render(<PlatformsTab />)
+
+        await screen.findByText("Xbox")
+        expect(screen.queryByRole("button", { name: "Reconnect Xbox" })).not.toBeInTheDocument()
+      })
+
       it("does not offer Reconnect while the link works", async () => {
         vi.mocked(api.getPlatforms).mockResolvedValue([{ ...expired, sync_last_error: null }])
 

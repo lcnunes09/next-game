@@ -16,8 +16,12 @@ STEAM_PROFILE_NOT_FOUND = (
 XBOX_AUTH_EXPIRED = (
     "The Xbox authorisation is no longer valid. Select Reconnect to link the account again."
 )
-# Wording older versions stored; still classified as expired until the next sync replaces it.
-XBOX_AUTH_EXPIRED_LEGACY = "The Xbox authorisation is no longer valid. Link the account again."
+# Wording older versions stored; still classified as expired until the next sync
+# replaces it. Left out of ALL_CLASSIFIED on purpose: it is covered by the
+# REAL_MESSAGES table in tests/unit/test_sync_error_messages.py.
+XBOX_AUTH_EXPIRED_LEGACY = (
+    "The Xbox authorisation is no longer valid. Link the account again."
+)
 
 PSN_SESSION_EXPIRED = (
     "That PlayStation session has expired — link your account again on the Platforms tab."
