@@ -63,7 +63,24 @@ CLIENT_ID = "54789befb391a838"
 REDIRECT_URI = f"npf{CLIENT_ID}://auth"
 NA_API_BASE = "https://accounts.nintendo.com/connect/1.0.0"
 NA_ACCOUNT_API_BASE = "https://api.accounts.nintendo.com/2.0.0"
-MOON_API_BASE = "https://api-lp1.pctl.srv.nintendo.net/moon"
+MOON_API_BASE = "https://app.lp1.znma.srv.nintendo.net"
+#: The Parental Controls app moved from `api-lp1.pctl.srv.nintendo.net/moon/v1`
+#: to these paths; the account is identified by the token, not by the address.
+OWNED_DEVICES_PATH = "/v3/actions/user/fetchOwnedDevices"
+DAILY_SUMMARIES_PATH = "/v2/actions/playSummary/fetchDailySummaries"
+
+#: The Parental Controls app version the requests present themselves as.
+#: Nintendo raises the minimum and answers "400 update_required" when this is
+#: too old (seen Nov-Dec 2026). To update: read the current values in
+#: pynintendoparental's const.py (MOBILE_APP_VERSION / MOBILE_APP_BUILD,
+#: github.com/pantherale0/pynintendoparental), set both here, and run the
+#: Nintendo tests. They were 2.7.0 / 740 on 2026-12-24. Do not copy from
+#: nxapi: it still uses 1.17.0 and the retired paths.
+MOON_APP_DISPLAY_VERSION = "2.7.0"
+MOON_APP_BUILD = "740"
+MOON_OS = "ANDROID"
+MOON_OS_VERSION = "34"
+MOON_DEVICE_MODEL = "Pixel 4 XL"
 
 SCOPE = (
     "openid user user.mii moonUser:administration moonDevice:create "
@@ -75,17 +92,50 @@ SCOPE = (
 
 _MOON_HEADERS = {
     "X-Moon-App-Id": "com.nintendo.znma",
-    "X-Moon-Os": "ANDROID",
-    "X-Moon-Os-Version": "26",
+    "X-Moon-Os": MOON_OS,
+    "X-Moon-Os-Version": MOON_OS_VERSION,
+    "X-Moon-Model": MOON_DEVICE_MODEL,
     "X-Moon-TimeZone": "UTC",
     "X-Moon-Os-Language": "en-GB",
     "X-Moon-App-Language": "en-GB",
-    "X-Moon-App-Display-Version": "1.17.0",
-    "X-Moon-App-Internal-Version": "261",
-    "User-Agent": "moon_ANDROID/1.17.0 (com.nintendo.znma; build:261; ANDROID 26)",
+    "X-Moon-App-Display-Version": MOON_APP_DISPLAY_VERSION,
+    "X-Moon-App-Internal-Version": MOON_APP_BUILD,
+    "User-Agent": (
+        f"moon_{MOON_OS}/{MOON_APP_DISPLAY_VERSION} "
+        f"(com.nintendo.znma; build:{MOON_APP_BUILD}; {MOON_OS} {MOON_OS_VERSION})"
+    ),
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
 }
+
+SWITCH_REQUEST_REJECTED = (
+    "Nintendo turned down the request. This usually means Nintendo changed "
+    "its Parental Controls service and NextGame needs an update. Nothing is "
+    "wrong with your account or link — try again after the next update."
+)
+SWITCH_NOTHING_FOUND = (
+    "Nintendo said it found nothing for this account. Either no Switch console "
+    "is paired yet (pair it with the Nintendo Switch Parental Controls app, "
+    "then sync again), or Nintendo changed its service and NextGame needs an "
+    "update."
+)
+SWITCH_REFUSED_UNEXPLAINED = (
+    "Nintendo refused the request without saying why. Try again later; if it "
+    "keeps happening, NextGame may need an update."
+)
+SWITCH_REPLY_UNEXPECTED = (
+    "Nintendo's reply looked different than expected, so nothing was imported. "
+    "NextGame may need an update."
+)
+SWITCH_UNREACHABLE = (
+    "Nintendo could not be reached just now. Try the sync again in a moment."
+)
+
+
+class NintendoRequestRejectedError(RuntimeError):
+    """Nintendo answered a library request with a refusal or an outage. The
+    message is already plain language; it never carries the address, status
+    text or account id."""
 
 
 class NintendoAuthenticationError(RuntimeError):
@@ -296,8 +346,12 @@ def exchange_session_token_code(
     return session_token, _jwt_expiry(session_token)
 
 
-def _mint_access_token(session_token: str, *, lane: Lane, timeout: float) -> str:
-    """A fresh 15-minute access_token from the long-lived session_token —
+def _mint_access_token(
+    session_token: str, *, lane: Lane, timeout: float, return_moon_token: bool = False
+) -> str:
+    """A fresh 15-minute token from the long-lived session_token — the
+    access_token, or (return_moon_token) the id_token the Parental Controls
+    service expects as its bearer, falling back to the access_token —
     minted at the start of every sync, never persisted itself (unlike
     session_token, which is what api/platforms.py stores as oauth_token)."""
     acquire(settings.redis_url, "nintendo_moon", lane=lane, timeout=timeout)
@@ -320,10 +374,11 @@ def _mint_access_token(session_token: str, *, lane: Lane, timeout: float) -> str
     except httpx.HTTPError as exc:
         raise NintendoAuthenticationError(sync_messages.SWITCH_LINK_STOPPED) from exc
 
-    access_token = _json_or_unreadable(response).get("access_token")
+    data = _json_or_unreadable(response)
+    access_token = data.get("access_token")
     if not access_token:
         raise NintendoAuthenticationError("Nintendo didn't return an access token.")
-    return access_token
+    return access_token if not return_moon_token else (data.get("id_token") or access_token)
 
 
 def fetch_identity(
@@ -399,47 +454,94 @@ def link_account(code: str, verifier: str) -> dict:
     return {"session_token": session_token, "expires_at": expires_at, **identity}
 
 
-def _moon_get(access_token: str, path: str, *, lane: Lane, timeout: float) -> dict:
+def _moon_get(
+    token: str, path: str, *, lane: Lane, timeout: float, params: Optional[dict] = None
+) -> dict:
+    """GET one Parental Controls path. A refusal becomes a plain-language
+    error: nothing from the HTTP error text (address, ids) reaches the user."""
     acquire(settings.redis_url, "nintendo_moon", lane=lane, timeout=timeout)
-    response = httpx.get(
-        f"{MOON_API_BASE}{path}",
-        headers={**_MOON_HEADERS, "Authorization": f"Bearer {access_token}"},
-        timeout=15,
-    )
-    response.raise_for_status()
-    return response.json()
+    try:
+        response = httpx.get(
+            f"{MOON_API_BASE}{path}",
+            params=params,
+            headers={**_MOON_HEADERS, "Authorization": f"Bearer {token}"},
+            timeout=15,
+        )
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        logger.warning("Nintendo Moon request refused: HTTP %s on %s", status, path)
+        if status in (401, 403):
+            raise NintendoAuthenticationError(sync_messages.SWITCH_LINK_STOPPED) from None
+        if status == 404:
+            raise NintendoRequestRejectedError(SWITCH_NOTHING_FOUND) from None
+        if status >= 500 or status in (408, 429):
+            raise NintendoRequestRejectedError(SWITCH_UNREACHABLE) from None
+        code = _error_code(exc.response)
+        if code:
+            logger.warning("Nintendo Moon refusal code: %s", code)
+        if status == 400 and code != "update_required":
+            raise NintendoRequestRejectedError(SWITCH_REFUSED_UNEXPLAINED) from None
+        raise NintendoRequestRejectedError(SWITCH_REQUEST_REJECTED) from None
+    except httpx.HTTPError as exc:
+        logger.warning("Nintendo Moon request failed: %s", type(exc).__name__)
+        raise NintendoRequestRejectedError(SWITCH_UNREACHABLE) from None
+    return _json_or_unreadable(response)
+
+
+def _error_code(response: httpx.Response) -> Optional[str]:
+    """Nintendo's `errorCode` from a refusal body, short and safe to log; the
+    rest of the body is never read out."""
+    try:
+        code = response.json().get("errorCode")
+    except (ValueError, AttributeError):
+        return None
+    return code[:40] if isinstance(code, str) else None
+
+
+def _expect_list(reply: dict, key: str) -> list:
+    """The list under `key`, or an error when the reply lacks it — otherwise a
+    renamed key would look like an empty library. Logs the key names only."""
+    value = reply.get(key)
+    if not isinstance(value, list):
+        logger.warning(
+            "Nintendo Moon reply lacks %r; it has keys %s", key, sorted(map(str, reply))[:10]
+        )
+        raise NintendoRequestRejectedError(SWITCH_REPLY_UNEXPECTED)
+    return value
 
 
 def fetch_library(
     session_token: str, na_id: str, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
 ) -> dict:
     """
-    session_token -> fresh access_token -> paired devices -> daily summaries
-    per device -> aggregated NintendoTitle list, summed across every paired
+    session_token -> fresh token -> owned devices -> daily summaries per
+    device -> aggregated NintendoTitle list, summed across every paired
     device and every device player (no signal yet distinguishes "the linked
     account's own player" from a shared console's other profiles — see
     specs/nintendo-switch-sync.md's open questions; summing is the safer
     default, only over-counting on a genuinely shared console).
+
+    `na_id` is kept for callers but no longer sent: the token identifies the
+    account, so the id never appears in an address or a log.
 
     An empty `devices` list is a real, distinct outcome — it means pairing
     was never completed, not that authentication failed — the caller
     should say so, not treat it as an error. Background by default: this
     is the per-sync call, run from a Celery task, not while a user waits.
     """
-    access_token = _mint_access_token(session_token, lane=lane, timeout=timeout)
-    devices = _moon_get(
-        access_token, f"/v1/users/{na_id}/devices", lane=lane, timeout=timeout
-    ).get("items") or []
+    token = _mint_access_token(session_token, lane=lane, timeout=timeout, return_moon_token=True)
+    devices = _expect_list(_moon_get(token, OWNED_DEVICES_PATH, lane=lane, timeout=timeout), "ownedDevices")
 
     titles: dict[str, NintendoTitle] = {}
     for device in devices:
         device_id = device.get("deviceId")
         if not device_id:
             continue
-        summaries = _moon_get(
-            access_token, f"/v1/devices/{device_id}/daily_summaries", lane=lane, timeout=timeout
-        ).get("items") or []
-        _accumulate(titles, summaries)
+        reply = _moon_get(
+            token, DAILY_SUMMARIES_PATH, lane=lane, timeout=timeout, params={"deviceId": device_id}
+        )
+        _accumulate(titles, _expect_list(reply, "dailySummaries"))
 
     return {"titles": list(titles.values()), "device_count": len(devices)}
 
@@ -447,28 +549,24 @@ def fetch_library(
 def _accumulate(titles: dict[str, NintendoTitle], daily_summaries: list[dict]) -> None:
     for day in daily_summaries:
         played_date = _parse_date(day.get("date"))
-        meta_by_id = {
-            app.get("applicationId"): app
-            for app in (day.get("playedApps") or [])
-            if app.get("applicationId")
-        }
-        for player in day.get("devicePlayers") or []:
-            for app in player.get("playedApps") or []:
-                app_id = app.get("applicationId")
+        for player in day.get("players") or []:
+            for game in player.get("playedGames") or []:
+                meta = game.get("meta") or {}
+                app_id = meta.get("applicationId")
                 if not app_id:
                     continue
-                minutes = app.get("playingTime") or 0
+                minutes = game.get("playingTime") or 0
                 title = titles.setdefault(app_id, NintendoTitle(application_id=app_id))
                 title.playtime_minutes = (title.playtime_minutes or 0) + minutes
                 if minutes > 0 and played_date and played_date.date() not in title.play_dates:
                     title.play_dates.append(played_date.date())
                     title.play_dates.sort()
 
-                meta = meta_by_id.get(app_id)
-                if meta:
-                    title.name = title.name or meta.get("title")
-                    image = meta.get("imageUri") or {}
-                    title.image_url = title.image_url or image.get("large") or image.get("medium")
+                title.name = title.name or meta.get("title")
+                image = meta.get("imageUri") or {}
+                if isinstance(image, str):
+                    image = {"large": image}
+                title.image_url = title.image_url or image.get("large") or image.get("medium")
                 if played_date and (title.last_played is None or played_date > title.last_played):
                     title.last_played = played_date
 

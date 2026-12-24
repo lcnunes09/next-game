@@ -165,11 +165,18 @@ redirect target only):
    api.accounts.nintendo.com/2.0.0/users/me`, called once at link time;
    the resulting `naId` is stored as `PlatformAccount.platform_user_id`
    and reused on every later sync, never re-fetched.
-8. `fetch_library(session_token, na_id)` — mint a fresh access token,
-   `GET /v1/users/{naId}/devices`, then `GET
-   /v1/devices/{deviceId}/daily_summaries` per device, aggregating
-   `devicePlayers[].playedApps[].playingTime` into per-title minutes,
-   summed across every device and every device player.
+8. `fetch_library(session_token, na_id)` — mint a fresh token, then
+   `GET /v3/actions/user/fetchOwnedDevices` (reply key `ownedDevices`) and
+   `GET /v2/actions/playSummary/fetchDailySummaries?deviceId=` per device
+   (reply key `dailySummaries`), aggregating
+   `players[].playedGames[].playingTime` (title and image under `meta`)
+   into per-title minutes, summed across every device and every player.
+   Nintendo retired the earlier `/v1/...` paths and answers old app
+   versions with `400 update_required`; the app version lives in two named
+   constants in `services/nintendo.py`. The account id is not sent in the
+   address; the id token identifies the account. A reply missing an
+   expected key, or a 404, is reported as "needs an update or no console
+   paired", never as an empty library.
 
 Every real network call goes through `rate_limiter.acquire(settings.redis_url,
 "nintendo_moon", lane=..., timeout=...)` first, mirroring

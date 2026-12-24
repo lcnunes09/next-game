@@ -218,3 +218,23 @@ class TestStatsCache:
         run_switch_sync(db, account)
 
         assert cleared == [user.id]
+
+
+class TestRefusedByNintendo:
+    def test_a_refusal_shows_the_plain_message_not_the_http_text(self, db, monkeypatch):
+        from services import nintendo
+
+        user = make_user(db)
+        account = _account(db, user)
+
+        def refuse(token, na_id):
+            raise nintendo.NintendoRequestRejectedError(nintendo.SWITCH_REQUEST_REJECTED)
+
+        monkeypatch.setattr("services.nintendo.fetch_library", refuse)
+
+        result = run_switch_sync(db, account)
+
+        assert result == {"error": "request_rejected"}
+        assert account.sync_last_error == nintendo.SWITCH_REQUEST_REJECTED
+        assert "400" not in account.sync_last_error
+        assert "http" not in account.sync_last_error.lower()
