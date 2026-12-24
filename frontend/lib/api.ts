@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult, ChatGameRef } from "@/types"
+import type { UserGame, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult, ChatGameRef, WrapUpPlatform, WrapUpRead } from "@/types"
 export type { FeedbackStats } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
@@ -178,6 +178,13 @@ export function getStats(): Promise<LibraryStats> {
 
 export function getPatterns(): Promise<PatternsRead> {
   return apiFetch<PatternsRead>(`/api/stats/patterns`)
+}
+
+// ── Year wrap-up ──────────────────────────────────────────────────────────────
+
+export function getWrapUp(year: number, platforms: WrapUpPlatform[]): Promise<WrapUpRead> {
+  const query = new URLSearchParams({ year: String(year), platforms: platforms.join(",") })
+  return apiFetch<WrapUpRead>(`/api/wrap-up?${query}`)
 }
 
 // ── Users ─────────────────────────────────────────────────────────────────────

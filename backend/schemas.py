@@ -997,3 +997,22 @@ class GlossaryRead(BaseModel):
     enabled: bool
     entries: List[GlossaryEntryRead]
     options: GlossaryOptions
+
+
+# ── Year wrap-up (specs/year-wrap-up.md) ──────────────────────────────
+
+class WrapUpCard(BaseModel):
+    """One wrap-up card. `data` has a different shape per card id; the shapes
+    are documented by the builders in services/wrap_up.py."""
+    id: str
+    # available | partial | no_data | needs_data
+    status: Literal["available", "partial", "no_data", "needs_data"]
+    note: str
+    data: dict = Field(default_factory=dict)
+
+
+class WrapUpRead(BaseModel):
+    year: int
+    platforms: List[str]
+    has_activity: bool
+    cards: List[WrapUpCard]

@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from config import get_settings
-from api import platforms as platforms_api, igdb, hltb, library, recommendations, users, llm_router, stats, chat_sessions, dataset, master_db, catalog, reviews, profile
+from api import platforms as platforms_api, igdb, hltb, library, recommendations, users, llm_router, stats, chat_sessions, dataset, master_db, catalog, reviews, profile, wrap_up
 
 settings = get_settings()
 
@@ -123,6 +123,7 @@ app.include_router(library.router, prefix="/api/library", tags=["library"], depe
 app.include_router(recommendations.router, prefix="/api/recommendations", tags=["recommendations"], dependencies=[Depends(verify_api_key)])
 app.include_router(llm_router.router, prefix="/api/llm", tags=["llm"], dependencies=[Depends(verify_api_key)])
 app.include_router(stats.router, prefix="/api/stats", tags=["stats"], dependencies=[Depends(verify_api_key)])
+app.include_router(wrap_up.router, prefix="/api/wrap-up", tags=["wrap-up"], dependencies=[Depends(verify_api_key)])
 app.include_router(chat_sessions.router, prefix="/api/chats", tags=["chats"], dependencies=[Depends(verify_api_key)])
 app.include_router(dataset.router, prefix="/api/dataset", tags=["dataset"], dependencies=[Depends(verify_api_key)])
 app.include_router(master_db.router, prefix="/api/master-db", tags=["master-db"], dependencies=[Depends(verify_api_key)])
