@@ -226,6 +226,40 @@ async def test_a_question_that_ignores_the_round_is_answered_not_swallowed(clien
     assert "assum" not in text.lower()
 
 
+@pytest.mark.parametrize("template", [
+    "playtime for {game}",
+    "remove {game} from the list",
+    "my favourite game is {game}",
+    "I'm not sure about {game}",
+    "open {game}",
+    "hide {game}",
+    "sort my library by hours",
+])
+async def test_an_ordinary_message_that_names_a_game_is_not_taken_as_the_answer(client, db, template):
+    truth = seed_library(db, make_user(db), n=12)
+    _, history = await _first_round(client, db)
+    fake = FakeOllama("A normal model answer.")
+    with _provider(_catalog(db)):
+        response = await ask(client, template.format(game=truth.games[0]["name"]), fake, history=history)
+    text = response.json()["response"]
+    assert "(not in your library)" not in text
+    assert "assum" not in text.lower()
+
+
+async def test_a_game_named_with_similar_wording_is_a_taste_answer(client, db):
+    truth = seed_library(db, make_user(db), n=12)
+    _, history = await _first_round(client, db)
+    body, _ = await _send(client, db, f"something like {truth.games[0]['name']}", history=history)
+    assert "assum" in body["response"].lower()
+
+
+async def test_not_sure_with_no_game_named_is_still_a_just_pick(client, db):
+    seed_library(db, make_user(db), n=12)
+    _, history = await _first_round(client, db)
+    body, _ = await _send(client, db, "I'm not sure", history=history)
+    assert "assum" in body["response"].lower()
+
+
 @pytest.mark.parametrize("answer", ["Similar to Hades please", "more action", "on my xbox"])
 async def test_a_short_statement_that_names_a_platform_or_taste_still_answers(client, db, answer):
     seed_library(db, make_user(db), n=12)

@@ -49,7 +49,7 @@ _TASTE_HINT_RE = re.compile(
 #: answer to ours ("Which games are similar to Hades?", "show my xbox games").
 _QUESTION_FORM_RE = re.compile(
     r"\?|^\W*(?:how|which|what|who|whom|whose|when|where|why|is|are|was|were|do|does|did|can|could|should|would|"
-    r"will|show|list|tell|give|find|compare|recommend|suggest)\b",
+    r"will|show|list|tell|give|find|compare|recommend|suggest|remove|play|open|count|sort|hide|delete|add|mark|set|start|rate)\b",
     re.IGNORECASE)
 #: Wording that answers a question with "I do not know".
 _UNSURE_RE = re.compile(r"\bnot sure\b|\bno idea\b|\bidk\b|\bdunno\b|\bdon'?t know\b", re.IGNORECASE)
@@ -144,7 +144,9 @@ def _taste_in(text: str, rows: list[UserGame]) -> Optional[GenreMatch]:
 
 
 def _has_taste_hint(text: str, rows: list[UserGame]) -> bool:
-    return bool(_taste_in(text, rows) or games_named_in(text, rows) or _TASTE_HINT_RE.search(text or ""))
+    """A genre, or "like / similar / more of / different" wording. A bare game
+    name is not a taste: "playtime for Hades" is a new request."""
+    return bool(_taste_in(text, rows) or _TASTE_HINT_RE.search(text or ""))
 
 
 def round_answer(history, message: str, rows: list[UserGame]) -> Optional[RoundAnswer]:
@@ -160,7 +162,8 @@ def round_answer(history, message: str, rows: list[UserGame]) -> Optional[RoundA
         return None
     platform = _platform_in(text)
     genre = _taste_in(text, rows)
-    just_pick = bool(_JUST_PICK_RE.search(text) or _UNSURE_RE.search(text))
+    # "not sure" is "just pick" only when it is not about a game ("I'm not sure about Hades").
+    just_pick = bool(_JUST_PICK_RE.search(text) or (_UNSURE_RE.search(text) and not games_named_in(text, rows)))
     if not (platform or genre or just_pick or _has_taste_hint(text, rows)):
         return None
     # What the whole thread said counts: a platform named in the first message
@@ -224,7 +227,8 @@ def clarification(rows: list[UserGame], message: str, history, *, fresh_gift_req
         _count("skipped_just_pick")
         return None
     ask_platform = _platform_in(said) is None
-    ask_taste = not _has_taste_hint(said, rows)
+    # A game the player names in their own request is a taste signal; as a reply it is not (see round_answer).
+    ask_taste = not (_has_taste_hint(said, rows) or games_named_in(said, rows))
     if not (ask_platform or ask_taste):
         _count("skipped_enough_said")
         return None
