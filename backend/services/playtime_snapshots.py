@@ -125,6 +125,18 @@ def snapshot_counts(db: Session, user: User) -> dict:
     return {"rows": rows, "weeks": weeks, "first_week": first, "last_week": last}
 
 
+def recorded_weeks(db: Session, user: User) -> list[date]:
+    """The distinct weeks that have at least one row, oldest first."""
+    rows = (
+        db.query(PlaytimeSnapshot.week_start)
+        .filter(PlaytimeSnapshot.user_id == user.id)
+        .distinct()
+        .order_by(PlaytimeSnapshot.week_start)
+        .all()
+    )
+    return [week for (week,) in rows]
+
+
 def delete_all(db: Session, user: User) -> int:
     """Remove this user's whole history. The caller commits."""
     removed = db.query(PlaytimeSnapshot).filter_by(user_id=user.id).delete(synchronize_session=False)
