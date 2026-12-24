@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/layout/PageHeader"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { WrapUpCardFrame } from "@/components/wrap-up/WrapUpCardFrame"
+import { WrapUpExport } from "@/components/wrap-up/WrapUpExport"
 import { WrapUpStories } from "@/components/wrap-up/WrapUpStories"
 import { getWrapUp } from "@/lib/api"
 import { cn } from "@/lib/utils"
@@ -104,6 +105,8 @@ export default function WrapUpPage() {
           </select>
         </label>
       </div>
+
+      {data && <WrapUpExport data={data} />}
 
       <div className="mt-6">
         {failed ? (

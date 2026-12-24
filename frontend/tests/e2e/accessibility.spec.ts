@@ -121,6 +121,22 @@ test.describe("WCAG 2.1 AA Audits", () => {
     expect(stories.critical, `Critical violations: ${JSON.stringify(stories.critical.map((v) => v.id))}`).toHaveLength(0)
   })
 
+  test("wrap-up export saves a PNG and its switch is labelled", async ({ page }) => {
+    await mockApiRoutes(page)
+    await page.route("**/api/proxy/wrap-up**", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(wrapUpFixture()) })
+    )
+    await page.goto("/wrap-up")
+    await page.getByRole("article").first().waitFor({ timeout: 15_000 })
+    await expect(page.getByRole("checkbox", { name: /show my name/i })).not.toBeChecked()
+    const downloading = page.waitForEvent("download")
+    await page.getByRole("button", { name: "Save story image" }).click()
+    expect((await downloading).suggestedFilename()).toMatch(/^next-game-wrap-up-\d{4}-story\.png$/)
+    await expect(page.getByRole("region", { name: "Save as an image" }).getByRole("status")).toContainText("Saved on this device")
+    const { critical } = await runAxe(page)
+    expect(critical, `Critical violations: ${JSON.stringify(critical.map((v) => v.id))}`).toHaveLength(0)
+  })
+
   test("chat page has no critical accessibility violations", async ({ page }) => {
     await mockApiRoutes(page)
     await page.goto("/chat")

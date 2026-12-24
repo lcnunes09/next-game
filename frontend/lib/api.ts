@@ -189,6 +189,11 @@ export function getWrapUp(year: number, platforms: WrapUpPlatform[]): Promise<Wr
 
 // ── Users ─────────────────────────────────────────────────────────────────────
 
+/** The signed-in account. Only the wrap-up export reads it, and only when the name switch is on. */
+export function getCurrentUser(): Promise<{ display_name: string | null }> {
+  return apiFetch<{ display_name: string | null }>(`/api/users`)
+}
+
 export function deleteAccount(): Promise<void> {
   return apiFetch<void>(`/api/users`, { method: "DELETE" })
 }
