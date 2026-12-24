@@ -119,7 +119,7 @@ Unique `(user_id, game_id, platform, week_start)`; index `(user_id, week_start)`
 
 ### Later phases (proposed, not started, need the owner's go-ahead)
 
-- **Phase 3 — Switch play days.** Keep one row per game per day the Switch service reports, with no minutes, so a calendar and streaks can include Switch while hours stay games-only. Changes the Switch import, which today sums the days and drops them.
+- **Phase 3 — Switch play days (built, owner approved 2026-12-24).** Keep one row per game per day the Switch service reports, with no minutes, so a calendar and streaks can include Switch while hours stay games-only. Changes the Switch import, which today sums the days and drops them.
 - **Phase 4 — One-time achievement-detail backfill.** Steam and PlayStation unlock dates are stored only for games fetched on demand or at 100%. A command that fetches the rest would fill the calendar with real dates, at the cost of one extra Steam call and about two PlayStation calls per game against tight rate limits, so it must run slowly in the background and can be stopped.
 - **Phase 5 — Xbox rarity.** Store the rarity tier per achievement once a real response shows where it lives.
 
@@ -139,3 +139,4 @@ Unique `(user_id, game_id, platform, week_start)`; index `(user_id, week_start)`
 | Date | Change | Author |
 |---|---|---|
 | 2026-12-24 | Initial spec, approved by the owner for recording | Claude |
+| 2026-12-24 | Phase 3 built: table `switch_play_days` (migration 0073, ids and dates only, no minutes), days kept by the Switch import, moved on game merge, covered by `playtime-history status` and `delete` | Claude |

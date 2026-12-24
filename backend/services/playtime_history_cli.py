@@ -13,7 +13,7 @@ import sys
 from sqlalchemy.orm import Session
 
 from models import User
-from services import playtime_snapshots
+from services import playtime_snapshots, switch_play_days
 
 USAGE = "usage: python -m services.playtime_history_cli status|delete --yes"
 
@@ -26,17 +26,21 @@ def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
     if command == "status":
         counts = [playtime_snapshots.snapshot_counts(db, user) for user in users]
         rows = sum(c["rows"] for c in counts)
+        days = sum(switch_play_days.counts(db, user)["days"] for user in users)
+        extra = [f"switch play days: {days}"] if days else []
         if rows == 0:
-            return 0, ["rows: 0", "weeks recorded: 0"]
+            return 0, ["rows: 0", "weeks recorded: 0", *extra]
         firsts = [c["first_week"] for c in counts if c["first_week"]]
         lasts = [c["last_week"] for c in counts if c["last_week"]]
         weeks = {w for user in users for w in playtime_snapshots.recorded_weeks(db, user)}
         return 0, [f"rows: {rows}", f"weeks recorded: {len(weeks)}",
-                   f"first week: {min(firsts).isoformat()}", f"latest week: {max(lasts).isoformat()}"]
+                   f"first week: {min(firsts).isoformat()}", f"latest week: {max(lasts).isoformat()}", *extra]
     if command == "delete":
         if "--yes" not in argv[1:]:
             return 2, ["This deletes the whole weekly playtime history. Run again with --yes to confirm."]
-        removed = sum(playtime_snapshots.delete_all(db, user) for user in users)
+        removed = sum(
+            playtime_snapshots.delete_all(db, user) + switch_play_days.delete_all(db, user) for user in users
+        )
         db.commit()
         return 0, [f"deleted rows: {removed}"]
     return 2, [USAGE]

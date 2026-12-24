@@ -42,7 +42,7 @@ import hashlib
 import json
 import logging
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -105,6 +105,9 @@ class NintendoTitle:
     image_url: Optional[str] = None
     playtime_minutes: Optional[int] = None
     last_played: Optional[datetime] = None
+    #: Days with minutes played, oldest first, without the minutes
+    #: (specs/playtime-snapshots.md). The sync sums minutes but keeps the days.
+    play_dates: list = field(default_factory=list)
 
 
 def generate_pkce() -> tuple[str, str]:
@@ -338,6 +341,9 @@ def _accumulate(titles: dict[str, NintendoTitle], daily_summaries: list[dict]) -
                 minutes = app.get("playingTime") or 0
                 title = titles.setdefault(app_id, NintendoTitle(application_id=app_id))
                 title.playtime_minutes = (title.playtime_minutes or 0) + minutes
+                if minutes > 0 and played_date and played_date.date() not in title.play_dates:
+                    title.play_dates.append(played_date.date())
+                    title.play_dates.sort()
 
                 meta = meta_by_id.get(app_id)
                 if meta:
