@@ -14,6 +14,7 @@ separate step, so storing one changes no answer.
 """
 from __future__ import annotations
 
+import logging
 import re
 from typing import Optional
 
@@ -147,3 +148,86 @@ def clear(db: Session, user: User) -> int:
     count = db.query(ChatGlossaryEntry).filter_by(user_id=user.id).delete()
     db.commit()
     return count
+
+
+#: The built-in wording each status entry is turned into before the question is read.
+_STATUS_WORDING = {"backlog": "backlog", "played": "finished", "playing": "currently playing",
+                   "paused": "paused", "abandoned": "abandoned"}
+
+
+_log = logging.getLogger(__name__)
+_SEPARATORS = re.compile(r"[\s'\u2019-]+")
+
+
+def _phrase_pattern(phrase: str) -> str:
+    return r"[\s'\u2019-]+".join(re.escape(word) for word in phrase.split())
+
+
+def _spans(pattern: str, text: str) -> list[tuple[int, int]]:
+    return [m.span() for m in re.finditer(pattern, text, re.IGNORECASE)]
+
+
+def rewrite(db: Session, user: User, text: str, rows: Optional[list[UserGame]] = None) -> tuple[str, bool]:
+    """The question with the player's glossary phrases replaced by the words
+    the chat already understands, and whether anything changed. Only the copy
+    used to choose facts is rewritten; the question sent to the model is not.
+
+    Every replacement is a fixed value looked up now (a status word, a
+    platform key, a genre the library has, the exact title of an owned game),
+    never the stored text, and an entry is skipped if it has gone stale or now
+    collides with a built-in word or a game title. The question is scanned once:
+    text inside a library game title is never rewritten and a replacement is
+    never rewritten again. With learning off, or no entries, the text comes back
+    untouched, and a failure here leaves the question as it was."""
+    try:
+        return _rewrite(db, user, text, rows)
+    except Exception:
+        _log.exception("chat glossary skipped")
+        return text, False
+
+
+def _rewrite(db: Session, user: User, text: str, rows: Optional[list[UserGame]]) -> tuple[str, bool]:
+    if not chat_learning.is_on(user) or not text:
+        return text, False
+    entries = db.query(ChatGlossaryEntry).filter_by(user_id=user.id).all()
+    if not entries:
+        return text, False
+    rows = rows if rows is not None else load_library_snapshot(user, db)
+    built_in, titles = _built_in_words(rows), _game_titles(rows)
+    genres = set(library_vocabulary(rows))
+    names = {ug.game_id: ug.game.name for ug in rows if ug.game is not None}
+
+    wording_for: dict[str, tuple[str, bool]] = {}
+    for entry in entries:
+        if entry.phrase in built_in or entry.phrase in titles:
+            continue
+        if entry.kind == "status" and entry.target in _STATUS_WORDING:
+            wording_for[entry.phrase] = (_STATUS_WORDING[entry.target], False)
+        elif entry.kind == "platform" and entry.target in PLATFORM_KEYS:
+            wording_for[entry.phrase] = (entry.target, False)
+        elif entry.kind == "genre" and entry.target in genres:
+            wording_for[entry.phrase] = (entry.target, True)
+        elif entry.kind == "game" and entry.game_id in names:
+            wording_for[entry.phrase] = (names[entry.game_id], False)
+    if not wording_for:
+        return text, False
+
+    edge_before, edge_after = r"(?<!\w)", r"(?!\w)"
+    phrases = sorted(wording_for, key=len, reverse=True)
+    matcher = re.compile(edge_before + "(?:" + "|".join(_phrase_pattern(p) for p in phrases) + ")" + edge_after, re.IGNORECASE)
+    ordered = [t for t in sorted(titles, key=len, reverse=True) if t]
+    protected = _spans(edge_before + "(?:" + "|".join(_phrase_pattern(t) for t in ordered) + ")" + edge_after, text) if ordered else []
+    games_after = re.compile(r"\s+(?:games?|titles?)\b", re.IGNORECASE)
+
+    pieces, cursor, changed = [], 0, False
+    for m in matcher.finditer(text):
+        start, end = m.span()
+        if any(start < p_end and p_start < end for p_start, p_end in protected):
+            continue
+        wording, is_genre = wording_for[_SEPARATORS.sub(" ", m.group(0).lower())]
+        if is_genre and not games_after.match(text, end):
+            wording += " games"
+        pieces += [text[cursor:start], wording]
+        cursor, changed = end, True
+    pieces.append(text[cursor:])
+    return "".join(pieces), changed

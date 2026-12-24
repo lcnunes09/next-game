@@ -1369,9 +1369,17 @@ def build_grounding(
     rows = load_library_snapshot(user, db)
     wishlist = load_wishlist_names(user, db)
 
+    # The player's own glossary phrases become the words the chat already
+    # understands, for choosing facts only; the model still gets the question
+    # as written. With learning off or no entries this changes nothing.
+    from services.chat_glossary import rewrite as apply_glossary
+    message, glossary_used = apply_glossary(db, user, message, rows)
+
     sheet, names = render_fact_sheet(rows, wishlist)
     blocks = [sheet]
     fired = ["fact_sheet"]
+    if glossary_used:
+        fired.append("glossary")
     direct: list[str] = []
 
     vocabulary = library_vocabulary(rows)
