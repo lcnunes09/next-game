@@ -1371,6 +1371,7 @@ def build_grounding(
     context_game_ids: Optional[list[int]] = None,
     history: Optional[list] = None,
     now: Optional[datetime] = None,
+    thread_id: Optional[str] = None,
 ) -> GroundingContext:
     rows = load_library_snapshot(user, db)
     wishlist = load_wishlist_names(user, db)
@@ -1636,7 +1637,8 @@ def build_grounding(
         chips = question.chips
         fired.append("direct_question")
     else:
-        picks = chat_picks.picks_answer(user, db, rows, message, history, with_profile=paragraphs is not None)
+        picks = chat_picks.picks_answer(user, db, rows, message, history, with_profile=paragraphs is not None,
+                                        thread_id=thread_id)
         if picks is not None:
             parts.append(picks)
             fired.append("direct_picks")

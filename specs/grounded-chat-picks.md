@@ -23,7 +23,7 @@ Two live transcripts showed the same weakness: the local model is trusted with t
 ### Must-have
 - [x] The count asked for is the count given. If fewer games exist, the answer says how many it found and never pads.
 - [x] A game the player owns is never picked, whichever row or title spelling the catalog uses.
-- [x] With a fixed library and fixed content scores, the chat picks equal the Discover top N in the same order; a dismissed, hidden or edition-of-owned game appears in neither (`test_pick_parity.py`).
+- [x] With a fixed library and fixed content scores, the chat picks equal what Discover returns when asked for the same N, in the same order; a dismissed, hidden or edition-of-owned game appears in neither (`test_pick_parity.py`).
 - [x] Every pick says it is not in the library.
 - [x] Every reason is built from the player's own rows: genre hours and game count, and the closest owned game with its real hours and status.
 - [x] A follow-up ("give me 3 more", "I asked 5, you shared 3", "you're right") never repeats a game already named in the thread; a short list is completed, keeping what was already given.
@@ -56,7 +56,7 @@ Two live transcripts showed the same weakness: the local model is trusted with t
 |---|---|---|---|
 | Who writes the pick list | The model with a facts block | The backend (`services/chat_picks.py`) as a direct answer, no model call | A 7B model miscounts, repeats and names owned games; a computed list cannot |
 | Where outside-library games come from | The model's memory | `generate_discover_recommendations`, the same ranking as the Discover tab | One ranking, already tuned and diversified; an injectable provider keeps tests free of ML |
-| Over-fetching | Ask for exactly N | Ask for several times N, then drop owned and already-shown games | Exclusions would otherwise leave fewer than asked |
+| Over-fetching | Ask for several times N, then cut | Ask the ranker for exactly the number missing, with already-shown and owned games excluded before scoring; if a late check (title twins, names in earlier model text) rejects one, ask again for only the gap (at most 2 refills) | The ranker's own diversity step then decides the list, the same call Discover makes for that N; cutting a longer list gave a different order |
 | Owned check | Game id only | Game id, hidden rows included, and normalised title | The catalog can hold one title under two rows |
 | Profile length | Prompt rule "N paragraphs" | Sections grouped into N paragraphs; never invented to reach N | A computed profile cannot pad with filler |
 | Mixed requests ("genres, and what to buy") | Handle the pick part | Leave to the model | The model can answer both parts; the direct path answers only one |
@@ -94,7 +94,7 @@ Each item is a small PR. Written 2026-12-24.
 - [x] "I already have X" or "not interested in X", naming a pick already shown, stores a `dismiss` for X (same as the Discover dismiss button), drops X and refills the list. Saying it twice keeps one row; an undone dismissal is switched back on. A question ("should I start it?") is not feedback.
 - [x] A saving failure is logged and never changes the answer.
 - [x] With chat learning off, no delivery and no dismissal is saved; the answer is the same.
-- [x] `chat-data delete` (and the retention prune) also remove the chat deliveries and the outcomes measured from them. Chat deliveries are not tied to a thread, so deleting one thread leaves them. Dismissals stay: they are ordinary Discover feedback and cannot be told apart.
+- [x] `chat-data delete` (and the retention prune) also remove the chat deliveries and the outcomes measured from them. Dismissals stay: they are ordinary Discover feedback and cannot be told apart. Thread deletion is in "Pick records follow their thread" below.
 - [x] The same picks sent again within 10 minutes (a retry or double send) are not delivered twice.
 - [x] Feedback is only the phrase, the shown pick names and filler: "skip to Hades" or "i don't want to wait, tell me more about Hades" go to the model.
 - [x] The strength shown with a pick is saved on its delivery, so calibration compares outcomes with what the player saw. A pick with no ranker strength is saved with none.
@@ -106,5 +106,38 @@ Each item is a small PR. Written 2026-12-24.
 ### Parity test (third PR)
 - [ ] With a fixed library and fixed content scores, chat picks equal the Discover top N in the same order; dismissed, hidden and edition-of-owned games appear in neither.
 
+### Exact count from the ranker
+- [x] The ranker takes an exclusion list (`exclude_game_ids`) applied to the candidate pool before scoring and re-ranking. The chat asks for exactly the picks still missing, never several times more.
+- [x] A game rejected by a late check is excluded and only the gap is asked again, up to 2 times; if the ranker returns nothing new the answer says how many it found.
+- [x] Parity is defined per count: chat picks equal Discover asked for the same N (the re-ranking depends on N, so a longer Discover list is not the reference).
+
+### Cold start
+The ranker learns taste from games with playtime (or rated with playtime). With none it returns nothing, and the chat used to say it found no games, which was untrue.
+- [x] With no played games the chat suggests well-rated games from the Discover pool (same exclusions: owned, hidden, dismissed, editions), genres already in the library first, then best IGDB rating first.
+- [x] The answer opens with a note that says only what is true: an empty library ("Your library is empty"), only hidden games with play time, games with a played status but no usable play time, or nothing played yet. "Starting with genres you already own" appears only when a pick matches a library genre. Hidden games never feed the library-genre preference.
+- [x] A cold reason states only the IGDB rating and how many games of that genre the library holds ("none played yet" only when nothing is played; an empty library claims nothing about it). It claims no similarity and shows no "Strength".
+- [x] With 1 or 2 played games the ranker is used and the answer opens with "I'm going on only N games you have played, so these matches are rough".
+- [x] Cold picks are not saved as deliveries: they are not ranker output, so outcomes measured from them would skew calibration. The "I already have X" feedback still works.
+- The ratings sentence counts ratings on games with no play time, which the ranker ignores for taste; it is accurate, so left as is.
+- Threshold: fewer than 3 seed games (`COLD_START_SEEDS`). A guess, to be revisited with real calibration data.
+
+### Ratings in reasons
+- [x] When the ranker's closest library game has a rating from the player, the reason shows it: "(12h, played, you rated it 9/10)". An unrated game claims nothing.
+- [x] The genre sentence adds "you rated K of N, averaging X/10" when at least one game of that genre is rated, and says nothing about ratings otherwise.
+
+### Pick records follow their thread
+- [x] A chat delivery stores the chat thread that made it (`recommendation_delivered.chat_thread_id`, nullable, migration 0071).
+- [x] Deleting one chat thread removes the pick records that thread made and the outcomes measured from them. Other threads, Discover rows and other accounts are untouched.
+- [x] Records made before the link existed (and requests sent without a thread) stay as unlinked rows: a thread delete does not remove them, `chat-data delete` and the retention prune still do.
+- [x] The migration only adds a nullable column and index; it is reversible and leaves existing rows as they were.
+
+### Calibration and chat picks
+Chat deliveries are marked (context `chat`), so Discover's calibration can use or leave them out.
+- [x] The saved calibration curve is fitted from Discover rows only by default. Reason: chat picks use the same ranker and the same strength, but many answers are gift ideas, and "played within 7 days" counts a present as a miss, which would pull Discover's curve down. This is a reasoned default, not a measured one: there is no real chat outcome data yet.
+- [x] `POST /api/recommendations/outcomes/calibrate?include_chat=true` fits with chat rows included, an explicit choice.
+- [x] The result always carries a breakdown (sample count, hit rate, raw error) for Discover, chat and both together, even when there is too little data to fit, so the choice can be made on real numbers.
+- [ ] Revisit once chat picks have measured outcomes: if the chat hit rate at the same strength matches Discover's, include them by default.
+- Retraining still counts a game played after a chat pick as a positive signal, as before: the player did play it.
+
 ### Not yet
-- Asking the ranker for exactly N with an exclusion list (needs a ranker argument), a cold-start path, and ratings in reasons.
+- None in this section.

@@ -57,7 +57,8 @@ def _names(text: str) -> list[str]:
 def _provider(games):
     """What the Discover recommender would return, best first."""
     rows = [{"game_id": g.id, "name": g.name} for g in games]
-    return patch("services.chat_picks.discover_candidates", side_effect=lambda user, db, n: rows[:n])
+    return patch("services.chat_picks.discover_candidates",
+                 side_effect=lambda user, db, n, exclude=frozenset(): [r for r in rows if r["game_id"] not in exclude][:n])
 
 
 def _picks(text: str) -> list[str]:

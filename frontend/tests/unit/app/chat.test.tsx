@@ -351,6 +351,64 @@ describe("ChatPage cards and retry", () => {
     expect(mockSendChatFeedback).toHaveBeenCalledWith({ turn_id: 41, rating: 1 })
   })
 
+  describe("clarifying question chips", () => {
+    const chips = [
+      { label: "PC", message: "I'll play it on PC" },
+      { label: "More Action", message: "More Action" },
+      { label: "Just pick for me", message: "Just pick for me" },
+    ]
+
+    it("shows the chips under the question and sends the chip's message when one is tapped", async () => {
+      mockSendChat.mockResolvedValueOnce({ response: "Before I pick, one quick question so the list fits you:", source: "direct", chips })
+      mockSendChat.mockResolvedValueOnce({ response: "1. Ember Courier (not in your library): fits.", source: "direct", chips: [] })
+      await renderReady()
+      await ask("gift ideas?", 1)
+      await userEvent.click(await screen.findByRole("button", { name: "More Action" }))
+      await waitFor(() => expect(mockSendChat).toHaveBeenCalledTimes(2))
+      expect(mockSendChat.mock.calls[1][0]).toBe("More Action")
+      // The second call carries the question as history, so the backend knows the round happened.
+      expect(mockSendChat.mock.calls[1][1].history.at(-1).content).toMatch(/^Before I pick/)
+      await screen.findByText(/Ember Courier/)
+    })
+
+    it("sends the chip's message, not its label, and puts it in the thread as the player's turn", async () => {
+      mockSendChat.mockResolvedValueOnce({ response: "Before I pick, one quick question so the list fits you:", source: "direct", chips })
+      mockSendChat.mockResolvedValueOnce({ response: "Here.", source: "direct" })
+      await renderReady()
+      await ask("gift ideas?", 1)
+      await userEvent.click(await screen.findByRole("button", { name: "PC" }))
+      await waitFor(() => expect(mockSendChat).toHaveBeenCalledTimes(2))
+      expect(mockSendChat.mock.calls[1][0]).toBe("I'll play it on PC")
+      expect(await screen.findByText("I'll play it on PC")).toBeInTheDocument()
+    })
+
+    it("hides the chips once the thread moves on", async () => {
+      mockSendChat.mockResolvedValueOnce({ response: "Before I pick, one quick question so the list fits you:", source: "direct", chips })
+      mockSendChat.mockResolvedValueOnce({ response: "Done.", source: "direct" })
+      await renderReady()
+      await ask("gift ideas?", 1)
+      await screen.findByRole("button", { name: "Just pick for me" })
+      await ask("no, something else entirely", 2)
+      await screen.findByText("Done.")
+      expect(screen.queryByRole("button", { name: "Just pick for me" })).not.toBeInTheDocument()
+    })
+
+    it("shows nothing extra for an ordinary answer", async () => {
+      mockSendChat.mockResolvedValueOnce({ response: "You own 12 games.", source: "direct", chips: [] })
+      await renderReady()
+      await ask("How many games do I own?", 1)
+      await screen.findByText("You own 12 games.")
+      expect(screen.queryByRole("group", { name: /quick answers/i })).not.toBeInTheDocument()
+    })
+
+    it("groups the chips with a label for screen readers", async () => {
+      mockSendChat.mockResolvedValueOnce({ response: "Before I pick, one quick question so the list fits you:", source: "direct", chips })
+      await renderReady()
+      await ask("gift ideas?", 1)
+      expect(await screen.findByRole("group", { name: /quick answers/i })).toBeInTheDocument()
+    })
+  })
+
   it("offers to remember an unrecognised word and saves it only after the player picks a meaning", async () => {
     mockSendChat.mockResolvedValueOnce({ response: "I don't recognise 'deckbuilder'.", source: "direct", turn_id: 9, suggest_word: "deckbuilder" })
     await renderReady()

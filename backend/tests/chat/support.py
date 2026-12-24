@@ -158,13 +158,15 @@ def model_stub(fake):
         yield fake
 
 
-async def ask(client, message: str, fake: FakeOllama, *, history=None, context_game_ids=None):
+async def ask(client, message: str, fake: FakeOllama, *, history=None, context_game_ids=None, thread_id=None):
     """POST one chat message with the model stubbed; returns the HTTP response."""
     body: dict = {"message": message}
     if history is not None:
         body["history"] = history
     if context_game_ids is not None:
         body["context_game_ids"] = context_game_ids
+    if thread_id is not None:
+        body["thread_id"] = thread_id
     with model_stub(fake):
         return await client.post("/api/llm/chat", json=body)
 

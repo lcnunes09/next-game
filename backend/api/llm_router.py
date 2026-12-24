@@ -121,7 +121,8 @@ async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends
         # The facts the answer may cite are computed here, from the user's own
         # rows, before the model sees the question — see services/chat_grounding.
         history = [turn.model_dump() for turn in (body.history or [])]
-        grounding = build_grounding(user, db, body.message, body.context_game_ids, history=history)
+        grounding = build_grounding(user, db, body.message, body.context_game_ids, history=history,
+                                    thread_id=body.thread_id)
         seen["selectors"] = ",".join(map(str, grounding.selectors_fired))
         seen["unrecognised"] = grounding.unrecognised
         seen["chips"] = grounding.chips

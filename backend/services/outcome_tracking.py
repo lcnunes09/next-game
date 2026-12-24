@@ -140,18 +140,15 @@ def record_strength_scores(db: Session, scores: dict[int, float]) -> None:
 
 
 CALIBRATION_METRIC = "strength_calibration_played_7d"
+#: Same value as services.chat_pick_tracking.CHAT_DELIVERY_CONTEXT.
+CHAT_CONTEXT = "chat"
 
 
-def calibrate(db: Session, user_id: int, min_samples: Optional[int] = None) -> dict:
-    """
-    Fit strength -> played-within-7-days calibration from stored outcomes and
-    save it (with its error) as a new ModelPerformance row. Rows without a
-    stored strength, or with an open window, are ignored.
-    """
-    from recommender.calibration import DEFAULT_MIN_SAMPLES, expected_calibration_error, fit_calibration
-
-    min_samples = DEFAULT_MIN_SAMPLES if min_samples is None else min_samples
-    pairs = (
+def _calibration_pairs(db: Session, user_id: int, chat: Optional[bool]) -> list[tuple[float, bool]]:
+    """(strength, played within 7 days) for decided outcomes with a stored
+    strength. `chat` True keeps chat deliveries only, False everything but
+    them, None all of them."""
+    query = (
         db.query(RecommendationDelivered.strength_score, RecommendationOutcome.played_within_7d)
         .join(RecommendationOutcome, RecommendationOutcome.delivered_id == RecommendationDelivered.id)
         .filter(
@@ -159,12 +156,49 @@ def calibrate(db: Session, user_id: int, min_samples: Optional[int] = None) -> d
             RecommendationDelivered.strength_score.isnot(None),
             RecommendationOutcome.played_within_7d.isnot(None),
         )
-        .all()
     )
-    samples = [(float(strength), bool(played)) for strength, played in pairs]
+    is_chat = RecommendationDelivered.context == CHAT_CONTEXT
+    if chat is True:
+        query = query.filter(is_chat)
+    elif chat is False:
+        query = query.filter(or_(RecommendationDelivered.context.is_(None), ~is_chat))
+    return [(float(strength), bool(played)) for strength, played in query.all()]
+
+
+def _group_report(samples: list[tuple[float, bool]]) -> dict:
+    from recommender.calibration import expected_calibration_error
+
+    return {
+        "sample_count": len(samples),
+        "hit_rate": (sum(1 for _, played in samples if played) / len(samples)) if samples else None,
+        "raw_ece": expected_calibration_error([(s / 100.0, o) for s, o in samples]) if samples else None,
+    }
+
+
+def calibrate(db: Session, user_id: int, min_samples: Optional[int] = None, include_chat: bool = False) -> dict:
+    """
+    Fit strength -> played-within-7-days calibration from stored outcomes and
+    save it (with its error) as a new ModelPerformance row. Rows without a
+    stored strength, or with an open window, are ignored.
+
+    Chat picks are left out of the fit unless `include_chat` is set: many are
+    gift ideas, which "played within 7 days" would count as misses. The result
+    always carries a `breakdown` of Discover, chat and all rows together (hit
+    rate and raw error each) so the choice can be judged on real numbers
+    (specs/grounded-chat-picks.md, "Calibration and chat picks").
+    """
+    from recommender.calibration import DEFAULT_MIN_SAMPLES, expected_calibration_error, fit_calibration
+
+    min_samples = DEFAULT_MIN_SAMPLES if min_samples is None else min_samples
+    discover = _calibration_pairs(db, user_id, chat=False)
+    chat = _calibration_pairs(db, user_id, chat=True)
+    everything = discover + chat
+    breakdown = {"discover": _group_report(discover), "chat": _group_report(chat), "all": _group_report(everything)}
+    samples = everything if include_chat else discover
     curve = fit_calibration(samples, min_samples=min_samples)
     if curve is None:
-        return {"status": "insufficient_data", "sample_count": len(samples), "min_samples": min_samples}
+        return {"status": "insufficient_data", "sample_count": len(samples), "min_samples": min_samples,
+                "included_chat": include_chat, "breakdown": breakdown}
 
     # Error of the raw score read as a probability vs. the fitted curve's reading.
     raw_ece = expected_calibration_error([(s / 100.0, o) for s, o in samples])
@@ -180,8 +214,10 @@ def calibrate(db: Session, user_id: int, min_samples: Optional[int] = None) -> d
     return {
         "status": "fitted",
         "sample_count": len(samples),
+        "included_chat": include_chat,
         "raw_ece": raw_ece,
         "calibrated_ece": calibrated_ece,
+        "breakdown": breakdown,
     }
 
 

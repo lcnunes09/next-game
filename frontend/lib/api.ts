@@ -319,13 +319,20 @@ export interface ChatTurn {
   content: string
 }
 
+/** One tap-to-answer button under a clarifying question: `label` is shown,
+ *  `message` is what tapping it sends. */
+export interface ChatChip {
+  label: string
+  message: string
+}
+
 /** `history` is the thread's prior turns, oldest first — without them a
  *  follow-up ("which of those have I started?") has nothing to resolve
  *  against, since the backend keeps no conversation state of its own. */
 export function sendChat(
   message: string,
   opts: { history?: ChatTurn[]; context_game_ids?: number[]; thread_id?: string; signal?: AbortSignal } = {}
-): Promise<{ response: string; source?: string; dropped_sentences?: number; games?: ChatGameRef[]; turn_id?: number | null; suggest_word?: string | null }> {
+): Promise<{ response: string; source?: string; dropped_sentences?: number; games?: ChatGameRef[]; turn_id?: number | null; suggest_word?: string | null; chips?: ChatChip[] }> {
   return apiFetch(`/api/llm/chat`, {
     method: "POST",
     signal: opts.signal,
