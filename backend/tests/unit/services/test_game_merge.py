@@ -643,3 +643,27 @@ def test_playtime_snapshots_follow_the_kept_game(db):
 
     rows = {(r.week_start, r.game_id): r.playtime_minutes for r in db.query(PlaytimeSnapshot).all()}
     assert rows == {(date(2026, 3, 2), catalog.id): 90, (date(2026, 3, 9), catalog.id): 150}
+
+
+def test_playtime_snapshots_of_other_platforms_and_users_move_too(db):
+    from datetime import date
+    from models import PlaytimeSnapshot
+
+    first = make_user(db)
+    second = make_user(db, steam_id="76561198000000002", name="Second")
+    catalog = _catalog_game(db)
+    owned, _ = _owned_xbox_game(db, first)
+    db.add_all([
+        PlaytimeSnapshot(user_id=first.id, game_id=owned.id, platform="steam", week_start=date(2026, 3, 2),
+                         playtime_minutes=10, recorded_at=datetime(2026, 3, 3)),
+        PlaytimeSnapshot(user_id=second.id, game_id=owned.id, platform="xbox", week_start=date(2026, 3, 2),
+                         playtime_minutes=20, recorded_at=datetime(2026, 3, 3)),
+        PlaytimeSnapshot(user_id=first.id, game_id=catalog.id, platform="xbox", week_start=date(2026, 3, 2),
+                         playtime_minutes=30, recorded_at=datetime(2026, 3, 3)),
+    ])
+    db.commit()
+
+    game_merge.merge(db, loser=owned, winner=catalog)
+    db.commit()
+
+    assert db.query(PlaytimeSnapshot).filter_by(game_id=catalog.id).count() == 3

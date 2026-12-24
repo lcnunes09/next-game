@@ -294,7 +294,10 @@ def _merge_playtime_snapshots(db: Session, loser: Game, winner: Game) -> None:
             .filter_by(user_id=row.user_id, game_id=winner.id, platform=row.platform, week_start=row.week_start)
             .first()
         )
-        db.delete(row) if clash else setattr(row, "game_id", winner.id)
+        if clash:
+            db.delete(row)
+        else:
+            row.game_id = winner.id
     db.flush()
 
 
