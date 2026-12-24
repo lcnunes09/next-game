@@ -42,7 +42,7 @@ def test_turning_it_off_keeps_what_was_already_stored_until_deleted(db):
     _turn(db, user)
     chat_learning.set_enabled(db, user, False)
     assert db.query(ChatTurn).count() == 1
-    assert chat_learning.delete_all(db, user) == {"turns": 1, "feedback": 0, "glossary": 0}
+    assert chat_learning.delete_all(db, user) == {"turns": 1, "feedback": 0, "glossary": 0, "deliveries": 0}
     assert db.query(ChatTurn).count() == 0
 
 
