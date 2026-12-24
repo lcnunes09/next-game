@@ -12,6 +12,7 @@ import logging
 import time
 import logging
 from tasks.celery_app import celery_app
+from services import playtime_snapshots
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,56 @@ def bust_stats_cache(user_id: int) -> None:
     from services.library_cache import library_changed
 
     library_changed(user_id)
+
+
+def record_playtime_snapshot(db, user_id: int, platform: str) -> None:
+    """Refresh this week's playtime snapshot for one platform after its sync
+    (specs/playtime-snapshots.md). Never raises: a snapshot problem must not
+    turn a finished sync into a failed one."""
+    from models import User
+
+    try:
+        user = db.get(User, user_id)
+        if user is not None:
+            playtime_snapshots.record_week(db, user, platform=platform)
+            db.commit()
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        logger.exception("Could not record the playtime snapshot after the %s sync", platform)
+
+
+def record_all_playtime_snapshots(db) -> dict:
+    """Record this week for every account on this machine. One account's
+    failure is logged and counted, and does not stop the others."""
+    from models import User
+
+    rows = failed = 0
+    users = db.query(User).order_by(User.id).all()
+    for user in users:
+        try:
+            rows += playtime_snapshots.record_week(db, user)
+            db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            failed += 1
+            logger.exception("Could not record the weekly playtime snapshot for one account")
+    result = {"users": len(users), "rows": rows}
+    if failed:
+        result["failed"] = failed
+    return result
+
+
+@celery_app.task(name="tasks.sync_tasks.record_playtime_snapshots_task")
+def record_playtime_snapshots_task():
+    """Weekly safety net (specs/playtime-snapshots.md): records the current
+    week even when no manual platform sync ran, from what the last syncs stored."""
+    from database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        return record_all_playtime_snapshots(db)
+    finally:
+        db.close()
 
 
 def run_async(coro):
@@ -209,6 +260,7 @@ def sync_library_task(self, steam_id: str = None):
             time.monotonic() - started,
         )
         result = {"synced": len(games_raw), "steam_id": target_steam_id}
+        record_playtime_snapshot(db, user_id, platforms.STEAM)
         enrich_reviews_task.delay()
         enrich_steam_features_task.delay()  # Fetch Steam tags for library games
         embed_game_metadata_task.delay()  # Embed game metadata for semantic similarity
@@ -300,6 +352,7 @@ def sync_xbox_library_task(self, user_id: int = None):
             result = xbox_sync.import_library(db, account.user, snapshot["titles"])
             account.last_sync_at = datetime.now(timezone.utc)
             account.sync_last_error = None
+            record_playtime_snapshot(db, account_user_id, platforms.XBOX)
             kick_details_enrichment()
             return result
         except xbox.XboxAuthExpired as exc:
@@ -346,6 +399,7 @@ def run_psn_sync(db, account) -> dict:
     """
     from datetime import datetime, timezone
 
+    import platforms
     from services import psn, psn_sync, sync_state
 
     if account is None:
@@ -369,6 +423,7 @@ def run_psn_sync(db, account) -> dict:
         result = psn_sync.import_library(db, account.user, snapshot["titles"])
         account.last_sync_at = datetime.now(timezone.utc)
         account.sync_last_error = None
+        record_playtime_snapshot(db, account_user_id, platforms.PLAYSTATION)
         kick_details_enrichment()
         return result
     except psn.PSNAuthenticationError as exc:
@@ -443,6 +498,7 @@ def run_switch_sync(db, account) -> dict:
     """
     from datetime import datetime, timezone
 
+    import platforms
     from services import nintendo, nintendo_sync, sync_state
 
     if account is None:
@@ -473,6 +529,7 @@ def run_switch_sync(db, account) -> dict:
         result = nintendo_sync.import_library(db, account.user, snapshot["titles"])
         account.last_sync_at = datetime.now(timezone.utc)
         account.sync_last_error = None
+        record_playtime_snapshot(db, account_user_id, platforms.SWITCH)
         kick_details_enrichment()
         return result
     except nintendo.NintendoAuthenticationError as exc:

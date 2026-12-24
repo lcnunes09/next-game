@@ -6,6 +6,8 @@ discover catalog already holds. Two rows for one game means the catalog keeps
 offering you a game you own, because "already in your library" is a join on
 game_id.
 """
+from datetime import datetime
+
 import platforms
 from models import Game, GamePlatformRef, Recommendation, UserGame, UserGameSource, UserWishlist
 from services import game_merge, library_rollup
@@ -614,3 +616,30 @@ def test_a_merge_clears_the_caches_of_every_owner(db):
         )
 
     assert sorted(c.args[0] for c in changed.call_args_list) == sorted([first.id, second.id])
+
+
+def test_playtime_snapshots_follow_the_kept_game(db):
+    """History recorded under the duplicate must not vanish when it is deleted
+    (specs/playtime-snapshots.md, Phase 1)."""
+    from datetime import date
+    from models import PlaytimeSnapshot
+
+    user = make_user(db)
+    catalog = _catalog_game(db)
+    owned, _ = _owned_xbox_game(db, user)
+    db.add_all([
+        PlaytimeSnapshot(user_id=user.id, game_id=owned.id, platform="xbox", week_start=date(2026, 3, 2),
+                         playtime_minutes=100, recorded_at=datetime(2026, 3, 3)),
+        PlaytimeSnapshot(user_id=user.id, game_id=owned.id, platform="xbox", week_start=date(2026, 3, 9),
+                         playtime_minutes=150, recorded_at=datetime(2026, 3, 10)),
+        # The kept game already has a row for the first week: it wins.
+        PlaytimeSnapshot(user_id=user.id, game_id=catalog.id, platform="xbox", week_start=date(2026, 3, 2),
+                         playtime_minutes=90, recorded_at=datetime(2026, 3, 3)),
+    ])
+    db.commit()
+
+    game_merge.merge(db, loser=owned, winner=catalog)
+    db.commit()
+
+    rows = {(r.week_start, r.game_id): r.playtime_minutes for r in db.query(PlaytimeSnapshot).all()}
+    assert rows == {(date(2026, 3, 2), catalog.id): 90, (date(2026, 3, 9), catalog.id): 150}
