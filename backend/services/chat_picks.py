@@ -485,7 +485,7 @@ def _usable(game: Optional[Game], owned_ids: set, owned_names: set, blocked: set
 
 
 def _track(db: Session, user: User, request: PickRequest, kept: list[Game], chosen: list[Game],
-           strengths: Optional[dict] = None) -> None:
+           strengths: Optional[dict] = None, thread_id: Optional[str] = None) -> None:
     """Feed the answer into the learning loop (services/chat_pick_tracking).
     Only the new picks are delivered; kept ones were delivered when first shown."""
     if not chat_learning.is_on(user):
@@ -494,13 +494,14 @@ def _track(db: Session, user: User, request: PickRequest, kept: list[Game], chos
         if request.feedback is not None:
             chat_pick_tracking.record_pick_feedback(db, user, request.feedback.names)
         chat_pick_tracking.record_chat_deliveries(db, user, chosen, first_rank=len(kept) + 1,
-                                                 strengths=strengths)
+                                                 strengths=strengths, thread_id=thread_id)
     except Exception:  # noqa: BLE001 - the answer must never depend on tracking
         logger.warning("[llm] chat_picks tracking_failed", exc_info=True)
 
 
 def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, history: Optional[list],
-                 candidates: Optional[Candidates] = None, *, with_profile: bool = False) -> Optional[str]:
+                 candidates: Optional[Candidates] = None, *, with_profile: bool = False,
+                 thread_id: Optional[str] = None) -> Optional[str]:
     request = detect_pick_request(message, history, rows, with_profile=with_profile)
     if request is None:
         return None
@@ -566,7 +567,8 @@ def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, hi
     # Cold picks are not ranker output; outcomes measured from them would skew
     # calibration, so only the feedback phrase is kept (spec, "Cold start").
     _track(db, user, request, kept, [] if cold else chosen,
-           {gid: r.strength for gid, r in rankers.items() if r is not None and r.strength is not None})
+           {gid: r.strength for gid, r in rankers.items() if r is not None and r.strength is not None},
+           thread_id)
     lines = [(_safe(g.name), _cold_reason(g, genre_facts, cold_state) if cold else _reason(g, genre_facts, rankers[g.id], owned_by_game))
              for g in kept + chosen]
     if not lines:

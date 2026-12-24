@@ -86,7 +86,7 @@ Each item is a small PR. Written 2026-12-24.
 - [x] "I already have X" or "not interested in X", naming a pick already shown, stores a `dismiss` for X (same as the Discover dismiss button), drops X and refills the list. Saying it twice keeps one row; an undone dismissal is switched back on. A question ("should I start it?") is not feedback.
 - [x] A saving failure is logged and never changes the answer.
 - [x] With chat learning off, no delivery and no dismissal is saved; the answer is the same.
-- [x] `chat-data delete` (and the retention prune) also remove the chat deliveries and the outcomes measured from them. Chat deliveries are not tied to a thread, so deleting one thread leaves them. Dismissals stay: they are ordinary Discover feedback and cannot be told apart.
+- [x] `chat-data delete` (and the retention prune) also remove the chat deliveries and the outcomes measured from them. Dismissals stay: they are ordinary Discover feedback and cannot be told apart. Thread deletion is in "Pick records follow their thread" below.
 - [x] The same picks sent again within 10 minutes (a retry or double send) are not delivered twice.
 - [x] Feedback is only the phrase, the shown pick names and filler: "skip to Hades" or "i don't want to wait, tell me more about Hades" go to the model.
 - [x] The strength shown with a pick is saved on its delivery, so calibration compares outcomes with what the player saw. A pick with no ranker strength is saved with none.
@@ -116,6 +116,12 @@ The ranker learns taste from games with playtime (or rated with playtime). With 
 ### Ratings in reasons
 - [x] When the ranker's closest library game has a rating from the player, the reason shows it: "(12h, played, you rated it 9/10)". An unrated game claims nothing.
 - [x] The genre sentence adds "you rated K of N, averaging X/10" when at least one game of that genre is rated, and says nothing about ratings otherwise.
+
+### Pick records follow their thread
+- [x] A chat delivery stores the chat thread that made it (`recommendation_delivered.chat_thread_id`, nullable, migration 0071).
+- [x] Deleting one chat thread removes the pick records that thread made and the outcomes measured from them. Other threads, Discover rows and other accounts are untouched.
+- [x] Records made before the link existed (and requests sent without a thread) stay as unlinked rows: a thread delete does not remove them, `chat-data delete` and the retention prune still do.
+- [x] The migration only adds a nullable column and index; it is reversible and leaves existing rows as they were.
 
 ### Not yet
 - None in this section.

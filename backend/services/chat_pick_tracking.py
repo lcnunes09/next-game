@@ -34,8 +34,9 @@ RETRY_WINDOW_MINUTES = 10
 
 
 def record_chat_deliveries(db: Session, user: User, games: list[Game], first_rank: int = 1,
-                           strengths: Optional[dict] = None) -> dict[int, int]:
-    """One delivery per game, ranked in list order from `first_rank`.
+                           strengths: Optional[dict] = None, thread_id: Optional[str] = None) -> dict[int, int]:
+    """One delivery per game, ranked in list order from `first_rank`, tied to
+    the chat thread when the page sent one.
     Returns game id -> delivery id; an empty dict if nothing could be saved."""
     # A retried or double-sent request must not deliver the same picks twice
     # (each delivery is counted by outcome tracking).
@@ -59,6 +60,7 @@ def record_chat_deliveries(db: Session, user: User, games: list[Game], first_ran
             model_version=MODEL_VERSION,
             ranking_config_version=RANKING_CONFIG_VERSION,
             context=CHAT_DELIVERY_CONTEXT,
+            chat_thread_id=(thread_id or None),
         )
         db.add(row)
         rows.append(row)
@@ -113,15 +115,19 @@ def _drop_discover_cache(user_id: int) -> None:
         logger.warning("[llm] chat_pick_tracking cache_clear_failed", exc_info=True)
 
 
-def delete_chat_deliveries(db: Session, user_id: int, before: Optional[datetime] = None) -> int:
-    """Remove the user's chat deliveries (all, or those before `before`) and
-    the outcome rows measured from them. Discover deliveries are untouched.
+def delete_chat_deliveries(db: Session, user_id: int, before: Optional[datetime] = None,
+                           thread_id: Optional[str] = None) -> int:
+    """Remove the user's chat deliveries (all, those before `before`, or those
+    of one thread) and the outcome rows measured from them. Discover
+    deliveries and unlinked chat rows are untouched by a thread delete.
     Dismissals are kept: they are ordinary Discover feedback (specs/grounded-chat-picks.md)."""
     from models import RecommendationOutcome
     query = db.query(RecommendationDelivered.id).filter(
         RecommendationDelivered.user_id == user_id, RecommendationDelivered.context == CHAT_DELIVERY_CONTEXT)
     if before is not None:
         query = query.filter(RecommendationDelivered.delivered_at < before)
+    if thread_id is not None:
+        query = query.filter(RecommendationDelivered.chat_thread_id == thread_id)
     ids = [i for (i,) in query.all()]
     if not ids:
         return 0
