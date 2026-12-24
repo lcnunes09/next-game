@@ -180,6 +180,17 @@ ALREADY_SAID = [
 ]
 
 
+#: A thread where the "what are you in the mood for" question was already
+#: asked and answered, so a plain "what should I play" goes straight to the
+#: model. Tests about the recommendation itself start from it.
+PLAY_ASKED = [
+    {"role": "user", "content": "What should I play next?"},
+    {"role": "assistant", "content": "Before I pick, one quick question so the pick fits you:\n1. What are you in the mood for?"},
+    {"role": "user", "content": "just pick"},
+    {"role": "assistant", "content": "Here is one idea."},
+]
+
+
 def estimate_tokens(messages: list[dict]) -> int:
     """A pessimistic token count for a whole chat request."""
     chars = sum(len(m["content"]) for m in messages)

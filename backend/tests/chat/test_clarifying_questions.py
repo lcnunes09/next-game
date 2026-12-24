@@ -375,7 +375,7 @@ async def test_asking_logs_counts_only_never_text(client, db, caplog):
     with caplog.at_level(logging.INFO):
         await _send(client, db, GIFT_QUESTION)
     lines = [r.getMessage() for r in caplog.records if "chat_questions" in r.getMessage()]
-    assert lines and all("gift" not in l.lower() and "platform" not in l.lower() for l in lines), lines
+    assert lines and all("platform" not in l.lower() and "which" not in l.lower() for l in lines), lines
     assert any("asked=1" in l for l in lines)
 
 

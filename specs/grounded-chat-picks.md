@@ -1,6 +1,6 @@
 # Spec: Grounded gift picks and profile answers in the chat
 
-> **Status**: `in-progress` — picks and profile shipped; clarifying questions for gift requests built (chips in the chat page follow); the vague "what should I play" question is not built yet
+> **Status**: `built` — picks, profile and both clarifying questions (gift and "what should I play") are built; real-library check pending
 > **Area**: `backend`
 > **Last updated**: 2026-12-24
 
@@ -35,7 +35,7 @@ Two live transcripts showed the same weakness: the local model is trusted with t
 - [x] A gift, buy or "something new" request that names no platform and no "more of what" (in the message or earlier in the thread) gets one message with at most two questions, written by the backend from the library, with up to four tap chips (platforms, top genres, "Just pick for me"). No model call. It asks once per thread, and never for a fact, a count, the profile, a follow-up or a message that says "just pick".
 - [x] After one answer, or "just pick" or "not sure", the list is given and ends with what was assumed. A platform answer keeps games on it (games with no platform data are kept and counted); a genre answer keeps games of that genre. A reply counts as the answer only when it is short (12 words or fewer) and has no question or command form ("?", how, which, what, is, show, list ...) and says a platform, a genre, "just pick" or "not sure"; any other reply is a new message and is answered normally.
 - [x] "you're right, more please" in one message gives more picks, like each phrase alone.
-- [ ] Clarifying question for a vague "what should I play" (mood, time, genre) with several plausible directions in the library.
+- [x] A vague "what should I play" (no genre, status, platform, game, mood or time word, and no "just pick") gets one question when the player's unfinished games span at least two genres: what are you in the mood for, with up to three genre chips from those games plus "Just pick for me". No model call. Asked once per thread, separately from the gift question. After an answer the model gets the original question, with only the player's own genre added (their typed words never reach the prompt), and the answer ends with a fixed line saying what was assumed (added after the model's answer was checked).
 
 ### Known gaps
 - Gift intent is matched by phrase (gift, present for, to ask for, birthday, christmas, buy, new game). Other wordings go to the model.
@@ -81,7 +81,7 @@ Built as designed in project note grounded-chat-design.md, on the owner's reques
 - Logging: counts only (`asked`, `skipped_just_pick`, `skipped_enough_said`), never text.
 - Chat learning and `chat-data delete` behave as for any turn: the question turn is stored only while learning is on and is deleted with the rest.
 - Phase 2b (frontend): the chat page shows the chips under the question; until then the question reads fine and a typed answer works.
-- Phase 2c (not built): the vague "what should I play" question.
+- Phase 2c: the vague "what should I play" question (`chat_questions.play_clarification`, `play_answer`). The question text ends its first line with "so the pick fits you" (gift: "so the list fits you"), so each topic knows its own round. Time of day or session length is not asked, since nothing in the answer path applies it.
 
 ---
 

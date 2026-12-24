@@ -3,7 +3,7 @@
 names any other library game is removed."""
 import pytest
 
-from tests.chat.support import FakeOllama, ask, seed_library
+from tests.chat.support import PLAY_ASKED, FakeOllama, ask, seed_library
 from tests.conftest import make_user
 
 pytestmark = pytest.mark.asyncio
@@ -15,7 +15,7 @@ QUESTIONS = ["Which games should I play next?", "Recommend something to play", "
 async def test_the_candidates_never_include_played_or_abandoned_games(client, db, question):
     truth = seed_library(db, make_user(db), n=12)
     fake = FakeOllama("ok")
-    await ask(client, question, fake)
+    await ask(client, question, fake, history=PLAY_ASKED)
     block = fake.last_user_content.split("Games you could pick next")[1].split("\n\n")[0]
     for game in truth.games:
         if game["status"] in ("played", "abandoned"):
@@ -27,14 +27,14 @@ async def test_the_candidates_never_include_played_or_abandoned_games(client, db
 async def test_a_suggestion_of_a_played_game_is_removed(client, db):
     truth = seed_library(db, make_user(db), n=12)
     played = next(g["name"] for g in truth.games if g["status"] == "played")
-    response = await ask(client, "Which games should I play next?", FakeOllama(f"Try {played}, it is great."))
+    response = await ask(client, "Which games should I play next?", FakeOllama(f"Try {played}, it is great."), history=PLAY_ASKED)
     assert played not in response.json()["response"]
 
 
 async def test_a_suggestion_from_the_candidates_survives(client, db):
     truth = seed_library(db, make_user(db), n=12)
     backlog = next(g["name"] for g in truth.games if g["status"] == "backlog")
-    response = await ask(client, "Which games should I play next?", FakeOllama(f"You could start {backlog}."))
+    response = await ask(client, "Which games should I play next?", FakeOllama(f"You could start {backlog}."), history=PLAY_ASKED)
     assert backlog in response.json()["response"]
 
 
@@ -62,7 +62,7 @@ async def test_a_good_sentence_survives_a_bad_one_by_falling_back_to_the_candida
     backlog = _names(truth, "backlog")[0]
     played = _names(truth, "played")[0]
     reply = f"Try {backlog}. Also {played} is great. Enjoy!"
-    response = await ask(client, "Which games should I play next?", FakeOllama(reply))
+    response = await ask(client, "Which games should I play next?", FakeOllama(reply), history=PLAY_ASKED)
     text = response.json()["response"]
     assert played not in text and backlog in text
 
@@ -74,7 +74,7 @@ async def test_nothing_unfinished_skips_the_model(client, db):
         row.status = "played"
     db.commit()
     fake = FakeOllama("unused")
-    response = await ask(client, "Which games should I play next?", fake)
+    response = await ask(client, "Which games should I play next?", fake, history=PLAY_ASKED)
     assert fake.calls == []
     assert response.json()["response"] == "Nothing unfinished in your library right now."
 
@@ -86,7 +86,7 @@ async def test_a_hidden_game_is_never_a_candidate(client, db):
     row.hidden = True
     db.commit()
     fake = FakeOllama("ok")
-    await ask(client, "Which games should I play next?", fake)
+    await ask(client, "Which games should I play next?", fake, history=PLAY_ASKED)
     assert hidden_name not in fake.last_user_content.split("Games you could pick next")[1].split("\n\n")[0]
 
 
@@ -95,7 +95,7 @@ async def test_the_block_shows_ten_but_every_valid_game_may_be_named(client, db)
     candidates = sorted(_names(truth, "backlog", "paused", "playing"))
     beyond = candidates[-1]
     fake = FakeOllama(f"You could start {beyond}.")
-    response = await ask(client, "Which games should I play next?", fake)
+    response = await ask(client, "Which games should I play next?", fake, history=PLAY_ASKED)
     block = fake.last_user_content.split("Games you could pick next")[1].split("\n\n")[0]
     assert beyond not in block and "more not shown" in block
     assert beyond in response.json()["response"]

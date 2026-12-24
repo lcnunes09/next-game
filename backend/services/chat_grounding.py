@@ -227,6 +227,11 @@ class GroundingContext:
     # Tap-to-answer chips when the answer is a clarifying question (never sent
     # to the model; see services/chat_questions).
     chips: tuple = ()
+    # When the player answered the "what should I play" question: the question
+    # the model should see instead of their reply, and the line stating what
+    # was assumed (appended after the model's answer, never validated).
+    effective_message: Optional[str] = None
+    answer_note: str = ""
     # A filter word the chat did not recognise ("deckbuilder"), so the page can
     # offer to remember what it means. Never sent to the model.
     unrecognised: Optional[str] = None
@@ -1376,6 +1381,14 @@ def build_grounding(
     rows = load_library_snapshot(user, db)
     wishlist = load_wishlist_names(user, db)
 
+    # The reply to "what are you in the mood for" stands for the original
+    # question: only the player's own genre is added to it, never their words.
+    from services import chat_questions as _questions
+    play = _questions.play_answer(history, message, rows)
+    effective_message, answer_note = (play.message, play.note) if play else (None, "")
+    if play:
+        message = play.message
+
     # The player's own glossary phrases become the words the chat already
     # understands, for choosing facts only; the model still gets the question
     # as written. With learning off or no entries this changes nothing.
@@ -1642,6 +1655,12 @@ def build_grounding(
         if picks is not None:
             parts.append(picks)
             fired.append("direct_picks")
+    if not parts and paragraphs is None:
+        play_question = chat_questions.play_clarification(rows, message, history)
+        if play_question is not None:
+            parts.append(play_question.text)
+            chips = play_question.chips
+            fired.append("direct_question")
     if parts:
         aggregate_answer = "\n\n".join(parts)
 
@@ -1661,6 +1680,8 @@ def build_grounding(
         is_personal=_is_personal(message, fired, history, library_scoped=status is not None or platform is not None),
         aggregate_answer=aggregate_answer,
         chips=chips,
+        effective_message=effective_message,
+        answer_note=answer_note,
         hours_by_name=by_name,
         sheet_hours=sheet_hours,
     )
