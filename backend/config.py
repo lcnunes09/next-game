@@ -66,7 +66,8 @@ class Settings(BaseSettings):
                 "like 00000000-0000-0000-0000-000000000000 and come from the "
                 "app's Overview page in Azure. If your secrets come from 1Password, check "
                 "that item's XBOX_CLIENT_ID field: with 1Password on, its value is used "
-                "instead of the one in .env. See docs/platforms.md (Xbox)."
+                "instead of the one in .env, and `next-game up` (not restart) applies "
+                "a change. See docs/platforms.md (Xbox)."
             )
         if secret.startswith("your_"):
             return (

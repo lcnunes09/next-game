@@ -101,6 +101,22 @@ describe("PlatformsTab", () => {
       expect(api.getXboxLinkUrl).toHaveBeenCalledOnce()
     })
 
+    it("opens the Microsoft sign-in in a new tab, for Link and for Reconnect", async () => {
+      const user = userEvent.setup()
+      const open = vi.spyOn(window, "open").mockReturnValue(null)
+      vi.mocked(api.getXboxLinkUrl).mockResolvedValue({ authorization_url: "https://login.example/authorize?x=1" })
+      vi.mocked(api.getPlatforms).mockResolvedValue([
+        platform({ platform: "xbox", label: "Xbox", linked: true, sync_last_error: "The Xbox authorisation is no longer valid." }),
+      ])
+
+      render(<PlatformsTab />)
+      await user.click(await screen.findByRole("button", { name: "Reconnect Xbox" }))
+
+      await waitFor(() =>
+        expect(open).toHaveBeenCalledWith("https://login.example/authorize?x=1", "_blank", "noopener,noreferrer"),
+      )
+    })
+
     describe("when the saved authorisation is no longer valid", () => {
       const expired = platform({
         platform: "xbox",

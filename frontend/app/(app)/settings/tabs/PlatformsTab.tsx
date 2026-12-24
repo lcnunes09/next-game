@@ -186,7 +186,10 @@ export function PlatformsTab() {
     setBusyPlatform("xbox")
     try {
       const { authorization_url } = await getXboxLinkUrl()
-      window.location.href = authorization_url
+      // A new tab, so Settings stays open here. The Microsoft sign-in ends in
+      // the new tab, which lands on Settings again.
+      window.open(authorization_url, "_blank", "noopener,noreferrer")
+      setBusyPlatform(null)
     } catch {
       toast.error("Couldn't start the Xbox link. Check the server logs.")
       setBusyPlatform(null)
@@ -398,14 +401,14 @@ export function PlatformsTab() {
                     </div>
                     <p className="text-xs text-text-muted">
                       Sign in at{" "}
-                      <a href="https://www.playstation.com/" target="_blank" rel="noreferrer" className="underline">
+                      <a href="https://www.playstation.com/" target="_blank" rel="noopener noreferrer" className="underline">
                         playstation.com
                       </a>
                       , then visit{" "}
                       <a
                         href="https://ca.account.sony.com/api/v1/ssocookie"
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="underline"
                       >
                         this page
@@ -429,7 +432,7 @@ export function PlatformsTab() {
                     <a
                       href="https://www.nintendo.com/us/mobile-apps/parental-controls/"
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="underline"
                     >
                       Nintendo Switch Parental Controls
