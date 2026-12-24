@@ -34,7 +34,7 @@ what is added in later phases.
 - [ ] The wrap-up honours a platform filter and never includes hidden games.
 
 ### Nice-to-have
-- [ ] Image export of the story and poster sizes (Phase 3).
+- [x] Image export of the story and poster sizes (Phase 3, without cover art).
 
 ### Out of scope
 - Fetching new data from platforms (achievement-detail backfill, Nintendo daily summaries). Those are separate specs.
@@ -94,7 +94,13 @@ for card states and story navigation.
 Hours in the year (growth between weekly snapshots, shown per month, never from lifetime totals; a game counts from its second snapshot, a drop keeps the older baseline, and a month with no pair of snapshots is unknown, not zero; the card stays "needs new data" until a pair exists in the year) and Switch play days in the calendar, read from `playtime_snapshots` and `switch_play_days`. Playtime-based streaks and top-game hours for the year stay on the list for later, once there is more history.
 
 ### Phase 3 — Image export
-Story and poster images with cover art. The account name is hidden by default, with a switch to show it.
+Story (1080 × 1920) and poster (1080 × 1350) PNGs, drawn on a canvas in the browser and saved by the browser's own download. Nothing is uploaded and no dependency is added.
+
+- The account name is left off by default. A switch on the page turns it on; only then is the account read.
+- Only cards that are `available` or `partial` are drawn. `needs_data` and `no_data` cards are left out, never shown as real numbers. Mythic never appears.
+- The headline is hours in the year only when snapshots produced them; otherwise it is the games count. Lifetime hours are always labelled "lifetime".
+- The platform bar splits by games, not hours.
+- Cover art is not drawn yet: store CDNs do not allow canvas reads, which would block saving. A later step could fetch covers through the backend.
 
 ---
 
@@ -113,3 +119,4 @@ Story and poster images with cover art. The account name is hidden by default, w
 | 2026-12-24 | Initial spec, phase 1 | Claude |
 | 2026-12-24 | Phase 2: hours from snapshots, Switch play days in the calendar | Claude |
 | 2026-12-24 | Review fixes: 100% dated by last unlock, platform filter covers achievements, completion date counts as evidence | Claude |
+| 2026-12-24 | Phase 3: story and poster image export, name off by default | Claude |
