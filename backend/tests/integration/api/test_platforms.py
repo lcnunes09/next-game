@@ -266,6 +266,30 @@ class TestLinkNintendo:
         assert response.status_code == 400
         assert "didn't work" in response.json()["detail"]
 
+    async def test_an_unexpected_failure_while_linking_says_which_step_failed(self, client: AsyncClient, db):
+        make_user(db)
+        redirect_url = await self._redirect_url_from(client)
+
+        with patch("api.platforms.nintendo.link_account", side_effect=RuntimeError("redis is down")):
+            response = await client.post("/api/platforms/nintendo/link", json={"redirect_url": redirect_url})
+
+        assert response.status_code == 502
+        detail = response.json()["detail"]
+        assert "our side" in detail and "start the link again" in detail.lower()
+        assert "redis is down" not in response.text
+
+    async def test_a_busy_nintendo_queue_is_reported_as_busy(self, client: AsyncClient, db):
+        from services.rate_limiter import RateLimitTimeout
+
+        make_user(db)
+        redirect_url = await self._redirect_url_from(client)
+
+        with patch("api.platforms.nintendo.link_account", side_effect=RateLimitTimeout("bucket")):
+            response = await client.post("/api/platforms/nintendo/link", json={"redirect_url": redirect_url})
+
+        assert response.status_code == 503
+        assert "busy" in response.json()["detail"].lower()
+
     async def test_the_session_token_never_reaches_a_response_body(self, client: AsyncClient, db):
         make_user(db)
         redirect_url = await self._redirect_url_from(client)

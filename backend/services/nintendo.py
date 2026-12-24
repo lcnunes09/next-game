@@ -171,6 +171,10 @@ LINK_UNREACHABLE = (
     "Nintendo could not be reached just now. Try again in a moment, and if "
     "it still fails, start the link again to get a new one."
 )
+LINK_UNREADABLE_REPLY = (
+    "Nintendo sent back a reply we couldn't read. That link is now used up — "
+    "start the link again."
+)
 LINK_IDENTITY_FAILED = (
     "Nintendo accepted the sign-in but would not share the account details. "
     "That link is now used up — start the link again."
@@ -222,6 +226,19 @@ def parse_redirect(pasted: str) -> tuple[str, str]:
     return code, state
 
 
+def _json_or_unreadable(response: httpx.Response) -> dict:
+    """The reply's JSON object, or a plain-language error when Nintendo sent
+    something else (a maintenance page, an empty body)."""
+    try:
+        data = response.json()
+    except ValueError as exc:
+        logger.warning("Nintendo reply was not JSON (HTTP %s)", response.status_code)
+        raise NintendoAuthenticationError(LINK_UNREADABLE_REPLY) from exc
+    if not isinstance(data, dict):
+        raise NintendoAuthenticationError(LINK_UNREADABLE_REPLY)
+    return data
+
+
 def exchange_session_token_code(
     code: str, verifier: str, *, lane: Lane = Lane.INTERACTIVE, timeout: float = 30.0
 ) -> tuple[str, Optional[datetime]]:
@@ -259,7 +276,7 @@ def exchange_session_token_code(
         logger.warning("Nintendo session_token exchange failed: %s", type(exc).__name__)
         raise NintendoAuthenticationError(LINK_UNREACHABLE) from exc
 
-    data = response.json()
+    data = _json_or_unreadable(response)
     session_token = data.get("session_token")
     if not session_token:
         raise NintendoAuthenticationError("Nintendo didn't return a session token.")
@@ -290,7 +307,7 @@ def _mint_access_token(session_token: str, *, lane: Lane, timeout: float) -> str
     except httpx.HTTPError as exc:
         raise NintendoAuthenticationError(sync_messages.SWITCH_LINK_STOPPED) from exc
 
-    access_token = response.json().get("access_token")
+    access_token = _json_or_unreadable(response).get("access_token")
     if not access_token:
         raise NintendoAuthenticationError("Nintendo didn't return an access token.")
     return access_token
@@ -314,7 +331,7 @@ def fetch_identity(
         timeout=15,
     )
     response.raise_for_status()
-    data = response.json()
+    data = _json_or_unreadable(response)
     return {"na_id": data.get("id"), "nickname": data.get("nickname")}
 
 

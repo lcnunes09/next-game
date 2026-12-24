@@ -153,6 +153,15 @@ class TestExchangeSessionTokenCode:
         assert "400" in caplog.text
         assert "SECRET" not in caplog.text
 
+    def test_a_reply_that_is_not_json_says_unreadable_instead_of_crashing(self):
+        with respx.mock:
+            respx.post(f"{nintendo.NA_API_BASE}/api/session_token").mock(
+                return_value=httpx.Response(200, text="<html>maintenance</html>")
+            )
+            with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+                nintendo.exchange_session_token_code("code", "verifier")
+        assert str(exc.value) == nintendo.LINK_UNREADABLE_REPLY
+
     def test_a_nintendo_outage_says_unreachable_not_expired(self):
         with respx.mock:
             respx.post(f"{nintendo.NA_API_BASE}/api/session_token").mock(

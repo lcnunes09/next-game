@@ -33,6 +33,7 @@ from config import get_settings
 from database import get_db
 from models import User
 from models import PlatformAccount, UserGame, UserGameSource
+from services.rate_limiter import RateLimitTimeout
 from services import nintendo, ps_plus_sync, psn, sync_messages, sync_state, token_crypto, xbox
 
 router = APIRouter()
@@ -88,6 +89,16 @@ def _verify_state(state: str) -> Optional[int]:
     if int(expires_raw) < datetime.now(timezone.utc).timestamp():
         return None
     return int(user_id_raw)
+
+
+NINTENDO_QUEUE_BUSY = (
+    "Nintendo requests are busy right now. Wait a minute and press Link again "
+    "with the same link."
+)
+NINTENDO_LINK_OUR_SIDE = (
+    "Something went wrong on our side while linking Nintendo, so the link may "
+    "be used up. Check the backend log, then start the link again."
+)
 
 
 def _require_token_key() -> None:
@@ -432,6 +443,16 @@ def link_nintendo(
         identity = nintendo.link_account(code, verifier)
     except nintendo.NintendoAuthenticationError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except RateLimitTimeout as exc:
+        # Our own queue for Nintendo, not Nintendo itself. The code was not
+        # spent, so the same link can be tried again.
+        logger.warning("Nintendo link waited too long for a request slot: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail=NINTENDO_QUEUE_BUSY)
+    except Exception as exc:
+        # Anything unforeseen (a cache outage, a parsing surprise). Log the
+        # type only: the message can carry the pasted code.
+        logger.error("Nintendo link failed unexpectedly: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=NINTENDO_LINK_OUR_SIDE)
 
     account = sync_state.ensure_account(
         db, user, platforms.SWITCH,
