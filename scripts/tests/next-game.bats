@@ -7,6 +7,9 @@ bats_require_minimum_version 1.5.0
 SCRIPTS="$BATS_TEST_DIRNAME/.."
 
 setup() {
+  # CI runners often set TERM=dumb, which turns colors off; tests that need that set it themselves.
+  export TERM=xterm
+  unset NO_COLOR
   export NG_TEST_DIR="$BATS_TEST_TMPDIR"
   export NG_TEST_CALLS="$NG_TEST_DIR/calls"
   : > "$NG_TEST_CALLS"
@@ -137,7 +140,7 @@ hide_system_tools() {
   for tool in /usr/bin/* /bin/*; do
     name="${tool##*/}"
     for hidden in "$@"; do [[ "$name" == "$hidden" ]] && continue 2; done
-    [[ -e "$dir/$name" ]] || ln -s "$tool" "$dir/$name"
+    [[ -e "$dir/$name" || -L "$dir/$name" ]] || ln -s "$tool" "$dir/$name"
   done
   export PATH="$NG_TEST_DIR/bin:$dir"
 }
