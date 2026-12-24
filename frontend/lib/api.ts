@@ -847,6 +847,8 @@ export interface PlatformSyncStatus {
   game_count?: number
   last_sync_at?: string | null
   error?: string | null
+  /** True while a pressed Sync waits for a worker to start it. */
+  queued?: boolean
 }
 
 export const getPlatforms = (): Promise<PlatformAccount[]> =>

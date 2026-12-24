@@ -11,6 +11,7 @@ import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { PlatformsTab } from "@/app/(app)/settings/tabs/PlatformsTab"
 import * as api from "@/lib/api"
+import { toast } from "sonner"
 import type { PlatformAccount, PlatformSyncStatus } from "@/lib/api"
 
 vi.mock("@/lib/api")
@@ -409,7 +410,7 @@ describe("PlatformsTab", () => {
 
       render(<PlatformsTab />)
 
-      await waitFor(() => expect(screen.getByRole("button", { name: /sync/i })).toBeDisabled())
+      await waitFor(() => expect(screen.getByRole("button", { name: /sync/i })).toHaveAttribute("aria-disabled", "true"))
     })
 
     it("shows the syncing indicator text while a sync runs", async () => {
@@ -429,6 +430,96 @@ describe("PlatformsTab", () => {
       render(<PlatformsTab />)
 
       await waitFor(() => expect(screen.getByText(/no longer works/)).toBeInTheDocument())
+    })
+  })
+
+  // A press of Sync only queues a task. The server reports "syncing" with
+  // queued=true until a worker starts it, then plain "syncing", and a queue mark
+  // that no worker starts expires after three minutes. These tests drive the tab
+  // with exactly those statuses.
+  describe("feedback after pressing Sync", () => {
+    const PREVIOUS = "2026-12-12T10:00:00+00:00"
+    const FRESH = "2026-12-24T19:30:00+00:00"
+    const idle: PlatformSyncStatus = { status: "complete", game_count: 31, last_sync_at: PREVIOUS }
+    const queued: PlatformSyncStatus = { status: "syncing", game_count: 31, last_sync_at: PREVIOUS, queued: true }
+    const running: PlatformSyncStatus = { status: "syncing", game_count: 31, last_sync_at: PREVIOUS, queued: false }
+
+    /** Each status is served once, in order; the last one repeats. */
+    function setup(statuses: PlatformSyncStatus[]) {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      vi.mocked(api.getPlatforms).mockResolvedValue([
+        platform({ platform: "xbox", label: "Xbox", linked: true, last_sync_at: PREVIOUS }),
+      ])
+      vi.mocked(api.syncPlatform).mockResolvedValue({ status: "syncing" })
+      const queue = [...statuses]
+      vi.mocked(api.getPlatformSyncStatus).mockImplementation(async () => (queue.length > 1 ? queue.shift()! : queue[0]))
+    }
+
+    async function press() {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      render(<PlatformsTab />)
+      await user.click(await screen.findByRole("button", { name: /sync/i }))
+    }
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it("shows that it is waiting for a worker right after the press", async () => {
+      setup([idle, queued])
+      await press()
+
+      expect(await screen.findByText(/waiting for the background worker/i)).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /sync/i })).toHaveAttribute("aria-disabled", "true")
+    })
+
+    it("reports success with the game count and keeps it on screen", async () => {
+      setup([idle, queued, running, { status: "complete", game_count: 34, last_sync_at: FRESH }])
+      await press()
+      await vi.advanceTimersByTimeAsync(10_000)
+
+      expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/Xbox synced.*34 games/))
+      await waitFor(() => expect(screen.queryByText(/importing your library/i)).not.toBeInTheDocument())
+      expect(screen.getByRole("status")).toHaveTextContent(/Xbox synced.*34 games/)
+      expect(screen.getByRole("button", { name: /sync/i })).toHaveAttribute("aria-disabled", "false")
+    })
+
+    it("reports the failure when the sync ends in an error", async () => {
+      setup([idle, queued, running, { ...idle, status: "error", error: "Xbox sync failed: timeout" }])
+      await press()
+      await vi.advanceTimersByTimeAsync(10_000)
+
+      expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/Xbox sync failed: timeout/))
+    })
+
+    it("does not call a fast finish with the same error 'not started'", async () => {
+      const failed: PlatformSyncStatus = { ...idle, status: "error", error: "Xbox sync failed: timeout" }
+      // The worker started and failed between two polls: queued, then straight back to the same error.
+      setup([failed, queued, failed])
+      await press()
+      await vi.advanceTimersByTimeAsync(10_000)
+
+      expect(toast.error).toHaveBeenCalledWith("Xbox sync failed: timeout")
+      expect(toast.error).not.toHaveBeenCalledWith(expect.stringMatching(/didn't start/i))
+    })
+
+    it("says so, and stops spinning, when the queue mark expires with no worker", async () => {
+      setup([idle])
+      let pressedAt = 0
+      vi.mocked(api.syncPlatform).mockImplementation(async () => {
+        pressedAt = Date.now()
+        return { status: "syncing" }
+      })
+      // Like the server: queued for three minutes after the press, then idle again.
+      vi.mocked(api.getPlatformSyncStatus).mockImplementation(async () =>
+        pressedAt && Date.now() - pressedAt < 180_000 ? queued : idle
+      )
+      await press()
+      await vi.advanceTimersByTimeAsync(185_000)
+
+      expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/didn't start/i))
+      expect(screen.getByRole("status")).toHaveTextContent(/didn't start/i)
+      expect(screen.getByRole("button", { name: /sync/i })).toHaveAttribute("aria-disabled", "false")
     })
   })
 

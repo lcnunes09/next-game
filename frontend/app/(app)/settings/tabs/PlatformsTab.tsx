@@ -32,6 +32,29 @@ const TOKEN_LINKED_PLATFORMS = new Set(["xbox", "playstation", "switch"])
 
 const POLL_SYNCING_MS = 2000
 const POLL_IDLE_MS = 15000
+/** Mirrors the server's QUEUE_GRACE (3 min): a press no worker starts within it is reported as lost. */
+const QUEUE_GRACE_MS = 180000
+/** Margin for clock differences between this browser and the server. */
+const CLOCK_SLACK_MS = 5000
+
+/** What a platform looked like when Sync was pressed, to tell "finished" from "not started yet". */
+interface PendingSync {
+  pressedAt: number
+  lastSyncAt: string | null
+  error: string | null
+  seenQueued: boolean
+  seenRunning: boolean
+}
+
+/** The last pressed sync's outcome, kept on screen after the toast is gone. */
+interface SyncOutcome {
+  kind: "success" | "not-started"
+  text: string
+}
+
+function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T> {
+  return Object.fromEntries(Object.entries(record).filter(([k]) => k !== key))
+}
 
 function relativeTime(iso: string | null | undefined): string {
   if (!iso) return "never"
@@ -59,6 +82,55 @@ export function PlatformsTab() {
   const [nintendoRedirectUrl, setNintendoRedirectUrl] = useState("")
   const [nintendoLinking, setNintendoLinking] = useState(false)
   const syncingRef = useRef(false)
+  const pendingRef = useRef<Record<string, PendingSync>>({})
+  // Platforms whose pressed Sync has not been reported on yet; drives the spinner.
+  const [pendingSync, setPendingSync] = useState<Record<string, true>>({})
+  const [outcomes, setOutcomes] = useState<Record<string, SyncOutcome>>({})
+
+  /** Report how a pressed sync ended, once, and stop showing it as running. */
+  const settlePending = useCallback(
+    (list: PlatformAccount[], statuses: Record<string, PlatformSyncStatus>) => {
+      let changed = false
+      for (const [platform, pending] of Object.entries(pendingRef.current)) {
+        const status = statuses[platform]
+        if (!status) continue
+        if (status.status === "syncing") {
+          if (status.queued) pending.seenQueued = true
+          else pending.seenRunning = true
+          continue
+        }
+        const label = list.find((p) => p.platform === platform)?.label ?? platform
+        const age = Date.now() - pending.pressedAt
+        // A press that was queued and then left the queue before it expired was
+        // started and finished between two polls (the worker clears the queue mark).
+        const moved =
+          pending.seenRunning ||
+          (status.last_sync_at ?? null) !== pending.lastSyncAt ||
+          (status.error ?? null) !== pending.error ||
+          (pending.seenQueued && age < QUEUE_GRACE_MS - CLOCK_SLACK_MS)
+        if (!moved && age < QUEUE_GRACE_MS - CLOCK_SLACK_MS) continue
+
+        delete pendingRef.current[platform]
+        changed = true
+        if (!moved) {
+          const text = `The ${label} sync didn't start. Check that the background worker is running, then try again.`
+          toast.error(text)
+          setOutcomes((prev) => ({ ...prev, [platform]: { kind: "not-started", text } }))
+        } else if (status.status === "error" || status.error) {
+          toast.error(status.error ?? `${label} sync failed.`)
+          setOutcomes((prev) => withoutKey(prev, platform))
+        } else {
+          const text = `${label} synced${status.game_count != null ? ` · ${status.game_count} games` : ""}.`
+          toast.success(text)
+          setOutcomes((prev) => ({ ...prev, [platform]: { kind: "success", text } }))
+        }
+      }
+      if (changed) {
+        setPendingSync(Object.fromEntries(Object.keys(pendingRef.current).map((k) => [k, true as const])))
+      }
+    },
+    []
+  )
 
   const load = useCallback(async () => {
     const list = await getPlatforms().catch(() => null)
@@ -74,24 +146,32 @@ export function PlatformsTab() {
       if (status) statuses[platform] = status
     }
     setSyncStatuses(statuses)
-    syncingRef.current = Object.values(statuses).some((s) => s.status === "syncing")
-  }, [])
+    settlePending(list, statuses)
+    syncingRef.current =
+      Object.values(statuses).some((s) => s.status === "syncing") || Object.keys(pendingRef.current).length > 0
+  }, [settlePending])
 
   // Poll for as long as the tab is open — fast while any platform is syncing.
-  useEffect(() => {
-    let cancelled = false
-    let timer: ReturnType<typeof setTimeout>
-    const tick = async () => {
+  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const cancelledRef = useRef(false)
+  const schedulePoll = useCallback(() => {
+    clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(async () => {
       await load()
-      if (cancelled) return
-      timer = setTimeout(tick, syncingRef.current ? POLL_SYNCING_MS : POLL_IDLE_MS)
-    }
-    tick()
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
+      if (!cancelledRef.current) schedulePoll()
+    }, syncingRef.current ? POLL_SYNCING_MS : POLL_IDLE_MS)
   }, [load])
+
+  useEffect(() => {
+    cancelledRef.current = false
+    load().then(() => {
+      if (!cancelledRef.current) schedulePoll()
+    })
+    return () => {
+      cancelledRef.current = true
+      clearTimeout(timerRef.current)
+    }
+  }, [load, schedulePoll])
 
   // Report the outcome of a link attempt once, on arrival back from Microsoft
   useEffect(() => {
@@ -168,12 +248,22 @@ export function PlatformsTab() {
     setBusyPlatform(platform)
     try {
       await syncPlatform(platform)
+      pendingRef.current[platform] = {
+        pressedAt: Date.now(),
+        lastSyncAt: syncStatuses[platform]?.last_sync_at ?? null,
+        error: syncStatuses[platform]?.error ?? null,
+        seenQueued: false,
+        seenRunning: false,
+      }
+      setOutcomes((prev) => withoutKey(prev, platform))
+      setPendingSync((prev) => ({ ...prev, [platform]: true }))
       syncingRef.current = true
-      setSyncStatuses((prev) => ({ ...prev, [platform]: { ...(prev[platform] ?? { status: "syncing" }), status: "syncing" } }))
       toast.success(`${platforms?.find((p) => p.platform === platform)?.label ?? platform} sync started.`)
       await load()
-    } catch {
-      toast.error("Couldn't start the sync.")
+      // The idle poll may be 15s away; switch to the fast one now.
+      schedulePoll()
+    } catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : "Couldn't start the sync.")
     } finally {
       setBusyPlatform(null)
     }
@@ -207,6 +297,7 @@ export function PlatformsTab() {
         {platforms.map((platform) => {
           const isTokenLinked = TOKEN_LINKED_PLATFORMS.has(platform.platform)
           const sync = syncStatuses[platform.platform]
+          const syncRunning = sync?.status === "syncing" || Boolean(pendingSync[platform.platform])
           const busy = busyPlatform === platform.platform
           // A linked account whose last sync failed most likely means the
           // pasted code went stale — offering the paste form again, right
@@ -246,15 +337,28 @@ export function PlatformsTab() {
                   )}
                 </p>
 
-                {sync?.status === "syncing" && (
-                  <p className="mt-2 inline-flex items-center gap-2 text-sm text-info-300">
-                    <span className="relative flex h-2 w-2">
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-info-400 opacity-75" />
-                      <span className="relative inline-flex h-2 w-2 rounded-full bg-info-500" />
-                    </span>
-                    Importing your library…
-                  </p>
-                )}
+                {/* Always mounted, so screen readers announce what appears in it. */}
+                <div role="status" aria-live="polite">
+                  {syncRunning && (
+                    <p className="mt-2 inline-flex items-center gap-2 text-sm text-info-300">
+                      <span className="relative flex h-2 w-2">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-info-400 opacity-75" />
+                        <span className="relative inline-flex h-2 w-2 rounded-full bg-info-500" />
+                      </span>
+                      {sync?.queued ? "Waiting for the background worker…" : "Importing your library…"}
+                    </p>
+                  )}
+                  {!syncRunning && outcomes[platform.platform] && (
+                    <p
+                      className={cn(
+                        "mt-2 text-sm",
+                        outcomes[platform.platform].kind === "success" ? "text-success-300" : "text-warning-300"
+                      )}
+                    >
+                      {outcomes[platform.platform].text}
+                    </p>
+                  )}
+                </div>
 
                 {platform.sync_last_error && (
                   <p className="mt-2 flex items-start gap-2 text-xs text-warning-300">
@@ -376,11 +480,14 @@ export function PlatformsTab() {
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => handleSync(platform.platform)}
-                      disabled={busy || sync?.status === "syncing"}
-                      className="gap-1.5"
+                      onClick={() => {
+                        if (!busy && !syncRunning) handleSync(platform.platform)
+                      }}
+                      // aria-disabled, not disabled: the button keeps keyboard focus while a sync runs.
+                      aria-disabled={busy || syncRunning}
+                      className="gap-1.5 aria-disabled:pointer-events-none aria-disabled:opacity-50"
                     >
-                      <RefreshCw className={cn("h-3.5 w-3.5", sync?.status === "syncing" && "animate-spin")} />
+                      <RefreshCw className={cn("h-3.5 w-3.5", syncRunning && "animate-spin")} />
                       Sync
                     </Button>
                     <Button

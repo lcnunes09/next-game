@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import urlsplit
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 import platforms
@@ -29,6 +30,11 @@ STALE_SYNC_MAX_AGE = timedelta(minutes=90)
 #: container was rebuilt mid-sync. Waiting the full 90 minutes would leave the
 #: Library page showing a frozen "Syncing" for no reason.
 STEAM_STALE_AFTER = timedelta(minutes=15)
+
+#: A press of Sync marks the account as queued. A worker normally starts within
+#: seconds; if none has after this long, the press is treated as lost (worker
+#: down or restarting) so the UI stops showing a sync nobody is running.
+QUEUE_GRACE = timedelta(minutes=3)
 
 
 def ensure_aware_utc(dt: datetime) -> datetime:
@@ -103,6 +109,8 @@ def skip_if_token_unreadable(db: Session, account: PlatformAccount) -> Optional[
     if account.oauth_token is not token_crypto.UNREADABLE:
         return None
     account.sync_last_error = sync_messages.TOKEN_UNREADABLE
+    # A press of Sync may have queued this run; it will not start now.
+    account.sync_queued_at = None
     db.commit()
     return {"skipped": "token_unreadable"}
 
@@ -113,6 +121,32 @@ def is_stale(account: PlatformAccount, now: datetime) -> bool:
     started = ensure_aware_utc(account.sync_started_at)
     limit = STEAM_STALE_AFTER if account.platform == platforms.STEAM else STALE_SYNC_MAX_AGE
     return (ensure_aware_utc(now) - started) > limit
+
+
+def is_queued(account: PlatformAccount, now: datetime) -> bool:
+    """True while a pressed Sync waits for a worker, within QUEUE_GRACE."""
+    if account is None or account.sync_queued_at is None:
+        return False
+    return (ensure_aware_utc(now) - ensure_aware_utc(account.sync_queued_at)) <= QUEUE_GRACE
+
+
+def try_queue(db: Session, account: PlatformAccount, now: datetime) -> bool:
+    """
+    Mark the account queued, atomically: of two simultaneous presses only one
+    wins (an UPDATE guarded by the old value), so only one task is queued.
+    """
+    cutoff = now - QUEUE_GRACE
+    claimed = (
+        db.query(PlatformAccount)
+        .filter(
+            PlatformAccount.id == account.id,
+            or_(PlatformAccount.sync_queued_at.is_(None), PlatformAccount.sync_queued_at < cutoff.replace(tzinfo=None)),
+        )
+        .update({PlatformAccount.sync_queued_at: now.replace(tzinfo=None)}, synchronize_session=False)
+    )
+    db.commit()
+    db.refresh(account)
+    return bool(claimed)
 
 
 def heartbeat(account: PlatformAccount, now: datetime) -> None:

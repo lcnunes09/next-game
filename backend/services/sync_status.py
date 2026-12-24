@@ -95,7 +95,7 @@ def _source_for(platform: str, account: Optional[PlatformAccount], game_count: i
             **fields, status="needs_attention", error_code=TOKEN_EXPIRED,
             error_detail=sync_messages.TOKEN_UNREADABLE, action="reconnect",
         )
-    if account.sync_started_at is not None:
+    if account.sync_started_at is not None or sync_state.is_queued(account, datetime.now(timezone.utc)):
         return SyncSourceRead(**fields, status="syncing")
     if account.sync_last_error:
         code = classify_error(account.sync_last_error)

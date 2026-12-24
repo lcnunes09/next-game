@@ -389,6 +389,7 @@ def sync_xbox_library_task(self, user_id: int = None):
         if account.sync_started_at is not None and not sync_state.is_stale(account, now):
             return {"skipped": "sync_already_in_progress"}
         account.sync_started_at = now
+        account.sync_queued_at = None
         db.commit()
 
         try:
@@ -468,6 +469,7 @@ def run_psn_sync(db, account) -> dict:
     # Plain value, read before any commit can fail and expire the row.
     account_user_id = account.user_id
     account.sync_started_at = now
+    account.sync_queued_at = None
     db.commit()
 
     try:
@@ -567,6 +569,7 @@ def run_switch_sync(db, account) -> dict:
     # Plain value, read before any commit can fail and expire the row.
     account_user_id = account.user_id
     account.sync_started_at = now
+    account.sync_queued_at = None
     db.commit()
 
     try:

@@ -895,6 +895,8 @@ class PlatformAccount(Base):
     linked_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     last_sync_at = Column(DateTime, nullable=True)
     sync_started_at = Column(DateTime, nullable=True)
+    # Set when Sync is pressed, cleared when a worker starts; see sync_state.QUEUE_GRACE.
+    sync_queued_at = Column(DateTime, nullable=True)
     sync_last_error = Column(Text, nullable=True)
 
     user = relationship("User", back_populates="platform_accounts")
