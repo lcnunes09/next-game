@@ -103,5 +103,19 @@ Each item is a small PR. Written 2026-12-24.
 - [x] A game rejected by a late check is excluded and only the gap is asked again, up to 2 times; if the ranker returns nothing new the answer says how many it found.
 - [x] Parity is defined per count: chat picks equal Discover asked for the same N (the re-ranking depends on N, so a longer Discover list is not the reference).
 
+### Cold start
+The ranker learns taste from games with playtime (or rated with playtime). With none it returns nothing, and the chat used to say it found no games, which was untrue.
+- [x] With no played games the chat suggests well-rated games from the Discover pool (same exclusions: owned, hidden, dismissed, editions), genres already in the library first, then best IGDB rating first.
+- [x] The answer opens with a note that says only what is true: an empty library ("Your library is empty"), only hidden games with play time, games with a played status but no usable play time, or nothing played yet. "Starting with genres you already own" appears only when a pick matches a library genre. Hidden games never feed the library-genre preference.
+- [x] A cold reason states only the IGDB rating and how many games of that genre the library holds ("none played yet" only when nothing is played; an empty library claims nothing about it). It claims no similarity and shows no "Strength".
+- [x] With 1 or 2 played games the ranker is used and the answer opens with "I'm going on only N games you have played, so these matches are rough".
+- [x] Cold picks are not saved as deliveries: they are not ranker output, so outcomes measured from them would skew calibration. The "I already have X" feedback still works.
+- The ratings sentence counts ratings on games with no play time, which the ranker ignores for taste; it is accurate, so left as is.
+- Threshold: fewer than 3 seed games (`COLD_START_SEEDS`). A guess, to be revisited with real calibration data.
+
+### Ratings in reasons
+- [x] When the ranker's closest library game has a rating from the player, the reason shows it: "(12h, played, you rated it 9/10)". An unrated game claims nothing.
+- [x] The genre sentence adds "you rated K of N, averaging X/10" when at least one game of that genre is rated, and says nothing about ratings otherwise.
+
 ### Not yet
-- A cold-start path and ratings in reasons.
+- None in this section.
