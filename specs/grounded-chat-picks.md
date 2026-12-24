@@ -103,5 +103,14 @@ Each item is a small PR. Written 2026-12-24.
 - [x] A game rejected by a late check is excluded and only the gap is asked again, up to 2 times; if the ranker returns nothing new the answer says how many it found.
 - [x] Parity is defined per count: chat picks equal Discover asked for the same N (the re-ranking depends on N, so a longer Discover list is not the reference).
 
+### Cold start
+The ranker learns taste from games with playtime (or rated with playtime). With none it returns nothing, and the chat used to say it found no games, which was untrue.
+- [x] With no played games the chat suggests well-rated games from the Discover pool (same exclusions: owned, hidden, dismissed, editions), genres already in the library first, then best IGDB rating first.
+- [x] The answer opens by saying nothing is played yet, so taste cannot be matched, and that suggestions get more personal as the player plays and rates.
+- [x] A cold reason states only the IGDB rating and how many games of that genre the library holds ("none played yet"). It claims no similarity and shows no "Strength".
+- [x] With 1 or 2 played games the ranker is used and the answer opens with "I'm going on only N games you have played, so these matches are rough".
+- [x] Cold picks are not saved as deliveries: they are not ranker output, so outcomes measured from them would skew calibration. The "I already have X" feedback still works.
+- Threshold: fewer than 3 seed games (`COLD_START_SEEDS`). A guess, to be revisited with real calibration data.
+
 ### Not yet
-- A cold-start path and ratings in reasons.
+- Ratings in reasons.

@@ -95,6 +95,10 @@ Candidates = Callable[..., list[dict]]
 #: How many times the chat asks the ranker for a gap left by a late check
 #: (see picks_answer). Each round asks only for the missing count.
 REFILL_ROUNDS = 2
+#: Below this many seed games (played or rated with playtime) the ranker has
+#: little taste to go on; with none it returns nothing at all
+#: (specs/grounded-chat-picks.md, "Cold start").
+COLD_START_SEEDS = 3
 
 
 def discover_candidates(user: User, db: Session, n: int, exclude_game_ids: frozenset = frozenset()) -> list[dict]:
@@ -106,6 +110,28 @@ def discover_candidates(user: User, db: Session, n: int, exclude_game_ids: froze
         return generate_discover_recommendations(user, db, n=n, exclude_game_ids=exclude_game_ids)
     except Exception:  # noqa: BLE001 - the chat must answer even if the recommender cannot
         logger.warning("[llm] chat_picks discover_failed", exc_info=True)
+        return []
+
+
+def cold_start_candidates(user: User, db: Session, n: int, exclude_game_ids: frozenset = frozenset()) -> list[dict]:
+    """Games outside the library for a player with nothing played, where the
+    ranker has no taste to rank by. Genres already in the library come first,
+    then everything else, each group best IGDB rating first. Uses the same
+    candidate pool as Discover, so dismissed, hidden and edition-of-owned
+    games stay out. Any failure is an empty list, like `discover_candidates`."""
+    try:
+        from recommender.hybrid import get_discover_candidate_game_ids
+        ids = get_discover_candidate_game_ids(user, db) - set(exclude_game_ids)
+        if not ids:
+            return []
+        library_genres = {genre for (genres,) in db.query(Game.genres).join(UserGame, UserGame.game_id == Game.id)
+                          .filter(UserGame.user_id == user.id).all() for genre in (genres or [])}
+        games = db.query(Game).filter(Game.id.in_(ids)).all()
+        games.sort(key=lambda g: (not (set(g.genres or []) & library_genres), -(g.igdb_rating or 0), g.name or ""))
+        return [{"game_id": g.id, "name": g.name} for g in games[:n]]
+    except Exception:  # noqa: BLE001 - the chat must answer even if the catalog cannot be read
+        logger.warning("[llm] chat_picks cold_start_failed", exc_info=True)
+        db.rollback()
         return []
 
 
@@ -383,6 +409,31 @@ def _genre_reason(game: Game, genre_facts: dict[str, _GenreFact]) -> str:
     return text + "."
 
 
+def _seed_ids(user: User, db: Session) -> list:
+    """The games the ranker learns taste from. If they cannot be read the
+    ranker's own path is assumed, never the cold one."""
+    try:
+        from recommender.hybrid import get_seed_game_ids
+        return get_seed_game_ids(user, db)
+    except Exception:  # noqa: BLE001
+        logger.warning("[llm] chat_picks seeds_failed", exc_info=True)
+        db.rollback()
+        return [0] * COLD_START_SEEDS
+
+
+def _cold_reason(game: Game, genre_facts: dict[str, _GenreFact]) -> str:
+    """Only what is true: the IGDB rating and whether the library holds the
+    genre. No similarity and no strength is claimed."""
+    rating = f"IGDB rating {game.igdb_rating:.0f}. " if game.igdb_rating else ""
+    owned = [g for g in (game.genres or []) if g in genre_facts]
+    if owned:
+        genre = max(owned, key=lambda g: (len(genre_facts[g].games), g))
+        mine = f"You own {len(genre_facts[genre].games)} {genre} games, none played yet"
+    else:
+        mine = "None of its genres are in your library"
+    return f"{rating}{mine}, so this is a broad pick, not a match to your taste."
+
+
 def _usable(game: Optional[Game], owned_ids: set, owned_names: set, blocked: set, earlier_text: str) -> bool:
     if game is None or game.id in owned_ids:
         return False
@@ -410,7 +461,11 @@ def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, hi
     request = detect_pick_request(message, history, rows, with_profile=with_profile)
     if request is None:
         return None
-    provider = candidates or discover_candidates
+    seed_ids = _seed_ids(user, db)
+    # With no seed the ranker returns nothing; a library with 1-2 gets a rough
+    # ranking and a note saying so.
+    cold = not seed_ids
+    provider = candidates or (cold_start_candidates if cold else discover_candidates)
     owned_ids = {gid for (gid,) in db.query(UserGame.game_id).filter(UserGame.user_id == user.id).all()}
     owned_names = {_norm_term(_safe(ug.game.name)) for ug in rows if ug.game is not None}
     blocked = {_norm_term(n) for n in request.exclude}
@@ -458,17 +513,27 @@ def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, hi
     genre_facts = _genre_facts(rows)
     owned_by_game = {ug.game_id: ug for ug in rows}
     shared = _shared_ranker_inputs(user, db)
-    rankers = {g.id: _safe_ranker_reason(user, db, g, *shared) for g in kept + chosen}
+    rankers = {g.id: (None if cold else _safe_ranker_reason(user, db, g, *shared)) for g in kept + chosen}
     # The strength shown is the strength saved, so calibration compares
     # outcomes with what the player actually saw.
-    _track(db, user, request, kept, chosen,
+    # Cold picks are not ranker output; outcomes measured from them would skew
+    # calibration, so only the feedback phrase is kept (spec, "Cold start").
+    _track(db, user, request, kept, [] if cold else chosen,
            {gid: r.strength for gid, r in rankers.items() if r is not None and r.strength is not None})
-    lines = [(_safe(g.name), _reason(g, genre_facts, rankers[g.id], owned_by_game))
+    lines = [(_safe(g.name), _cold_reason(g, genre_facts) if cold else _reason(g, genre_facts, rankers[g.id], owned_by_game))
              for g in kept + chosen]
     if not lines:
         return ("I found no games outside your library to suggest right now. The catalog may be empty, "
                 "or everything in it is already in your library or already suggested here.")
     notes = []
+    if cold:
+        notes.append("You haven't played any of the games in your library yet, so I can't match your taste. "
+                     "These are well-rated games, starting with genres you already own; suggestions get more "
+                     "personal once you play and rate a few.")
+    elif len(seed_ids) < COLD_START_SEEDS:
+        count = len(seed_ids)
+        notes.append(f"I'm going on only {count} game{'s' if count != 1 else ''} you have played, "
+                     "so these matches are rough; they sharpen as you play and rate more.")
     if request.requested > request.total:
         notes.append(f"I list at most {PICK_CAP} at a time, so here are {len(lines)} of the {request.requested} you asked for; "
                      "ask for more to continue.")
