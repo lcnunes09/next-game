@@ -27,6 +27,7 @@ import {
   loadChatSessions,
   saveChatSession,
   deleteChatSession,
+  getXboxLinkUrl,
   ApiError,
 } from "@/lib/api"
 import type { UserGame, LibraryStats } from "@/types"
@@ -738,5 +739,22 @@ describe("getDiscoverExplanation", () => {
     const { getDiscoverExplanation } = await import("@/lib/api")
     const result = await getDiscoverExplanation(570)
     expect(result.explanation).toBe("This game matches your taste profile.")
+  })
+})
+
+
+describe("getXboxLinkUrl", () => {
+  it("tells the server which app address the user is on, so Microsoft's redirect returns there", async () => {
+    let seen: string | null = null
+    server.use(
+      mswGet("platforms/xbox/link", ({ request }) => {
+        seen = new URL(request.url).searchParams.get("return_to")
+        return HttpResponse.json({ authorization_url: "https://login.example/auth" })
+      })
+    )
+
+    await getXboxLinkUrl()
+
+    expect(seen).toBe(window.location.origin)
   })
 })

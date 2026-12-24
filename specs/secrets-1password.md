@@ -195,8 +195,8 @@ approve the prompt. `op run` masks secret values in the child's stdout/stderr.
 - `.env.tpl` (new, tracked) — `op://` references with obtain/rotate
   instructions per secret (Steam key page, Twitch console, Azure app
   registration incl. "copy the Value, not the Secret ID", `openssl rand -hex 32`
-  for the two generated secrets, and that `API_SECRET_KEY` rotation needs both
-  frontend and backend restarted).
+  for the two generated secrets, and that after `API_SECRET_KEY` rotation
+  `next-game up` must be run so frontend and backend both pick it up).
 - `.env.example` — non-secret config only, pointer to `.env.tpl`.
 - `.gitignore` / `.dockerignore` — `!.env.tpl` (git); keep it out of Docker.
 - `docker-compose.yml` — `x-backend-secrets` anchor with `${VAR:-}` entries,

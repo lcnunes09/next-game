@@ -16,9 +16,11 @@ than duplicated per platform, the way `/xbox/sync` and a hypothetical
 other didn't. Only the link-initiation step stays platform-specific, because
 that's the one part that genuinely differs.
 """
+import base64
 import hashlib
 import hmac
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -57,38 +59,93 @@ STATE_TTL = timedelta(minutes=15)
 _TOKEN_LINKED_PLATFORMS = (platforms.XBOX, platforms.PLAYSTATION, platforms.SWITCH)
 
 
-def _sign_state(user_id: int) -> str:
+def _encode_origin(origin: str) -> str:
+    """URL-safe text for an origin, with no dots so it cannot upset the state's own separators."""
+    return base64.urlsafe_b64encode(origin.encode()).decode().rstrip("=")
+
+
+def _decode_origin(text: str) -> Optional[str]:
+    try:
+        return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)).decode()
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
+_ORIGIN_SHAPE = re.compile(r"^(https?)://([a-z0-9.-]+|\[[0-9a-f:]+\])(:[0-9]{1,5})?$")
+
+
+def safe_return_origin(candidate: Optional[str]) -> Optional[str]:
     """
-    A tamper-proof "who started this link" token.
+    The browser address to send the user back to, or None when it cannot be trusted.
+
+    The session cookie belongs to the exact address the user typed, so the
+    callback must return them there, not to a fixed address. But an address
+    taken from the request is only used if, once normalised (lower case, no
+    trailing slash), it exactly equals one the app is known to be served on
+    (`Settings.allowed_app_origins`). Exact comparison, never a prefix or
+    suffix test, which is how look-alikes such as `localhost.evil.com` get
+    through. Anything else returns None and the caller uses the default.
+    """
+    if not candidate:
+        return None
+    normalised = candidate.strip().rstrip("/").lower()
+    if _ORIGIN_SHAPE.match(normalised) and normalised in settings.allowed_app_origins():
+        return normalised
+    # Say why the user lands on the default address, with the host only (never
+    # the whole value) and cut short, since it came from a request.
+    host = normalised.split("://", 1)[-1].split("/", 1)[0][:60]
+    logger.warning(
+        "Xbox return address not in the allowed list (host %r); using the default address. "
+        "If you use LAN access, run: next-game lan on <address>",
+        host,
+    )
+    return None
+
+
+def _mac(payload: str) -> str:
+    return hmac.new(settings.api_secret_key.encode(), payload.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def _sign_state(user_id: int, return_to: Optional[str] = None) -> str:
+    """
+    A tamper-proof "who started this link, and from where" token.
 
     The callback is public, so a bare user id would let anyone attach their own
     Xbox account to someone else's library by editing the URL. Signed with the
-    same secret the backend already trusts, and time-limited.
+    same secret the backend already trusts, and time-limited. The address the
+    user started from is signed in too, but only once it has passed
+    `safe_return_origin`. The payload starts with the purpose ("xbox"), so a
+    state made for another platform's flow never verifies here.
     """
     expires = int((datetime.now(timezone.utc) + STATE_TTL).timestamp())
-    payload = f"{user_id}.{expires}"
-    signature = hmac.new(
-        settings.api_secret_key.encode(), payload.encode(), hashlib.sha256
-    ).hexdigest()[:32]
-    return f"{payload}.{signature}"
+    payload = f"xbox.{user_id}.{expires}"
+    origin = safe_return_origin(return_to)
+    if origin:
+        payload = f"{payload}.{_encode_origin(origin)}"
+    return f"{payload}.{_mac(payload)}"
 
 
-def _verify_state(state: str) -> Optional[int]:
-    """The user id a state token vouches for, or None if it is bad or expired."""
+def _verify_state(state: str) -> Optional[tuple[int, Optional[str]]]:
+    """
+    The (user id, return address) a state token vouches for, or None if it is
+    bad, expired or made for another purpose. The address is checked against
+    the allowed list again here, because the list can change while the user is
+    signing in at Microsoft.
+    """
+    parts = state.split(".")
+    if len(parts) not in (4, 5) or parts[0] != "xbox":
+        return None
+    payload, signature = ".".join(parts[:-1]), parts[-1]
+    if not hmac.compare_digest(signature, _mac(payload)):
+        return None
     try:
-        user_id_raw, expires_raw, signature = state.split(".")
-        payload = f"{user_id_raw}.{expires_raw}"
+        user_id, expires = int(parts[1]), int(parts[2])
     except ValueError:
         return None
-
-    expected = hmac.new(
-        settings.api_secret_key.encode(), payload.encode(), hashlib.sha256
-    ).hexdigest()[:32]
-    if not hmac.compare_digest(signature, expected):
+    if expires < datetime.now(timezone.utc).timestamp():
         return None
-    if int(expires_raw) < datetime.now(timezone.utc).timestamp():
-        return None
-    return int(user_id_raw)
+    origin = safe_return_origin(_decode_origin(parts[3])) if len(parts) == 5 else None
+    return user_id, origin
 
 
 NINTENDO_QUEUE_BUSY = (
@@ -160,30 +217,26 @@ def _sign_nintendo_state(user_id: int, verifier: str) -> str:
     `state.split(".")` below reliably yields exactly 4 fields.
     """
     expires = int((datetime.now(timezone.utc) + STATE_TTL).timestamp())
-    payload = f"{user_id}.{verifier}.{expires}"
-    signature = hmac.new(
-        settings.api_secret_key.encode(), payload.encode(), hashlib.sha256
-    ).hexdigest()[:32]
-    return f"{payload}.{signature}"
+    payload = f"nintendo.{user_id}.{verifier}.{expires}"
+    return f"{payload}.{_mac(payload)}"
 
 
 def _verify_nintendo_state(state: str) -> Optional[tuple[int, str]]:
     """(user_id, verifier) a Nintendo state token vouches for, or None if it
     is bad, tampered with, or expired."""
+    parts = state.split(".")
+    if len(parts) != 5 or parts[0] != "nintendo":
+        return None
+    payload, signature = ".".join(parts[:-1]), parts[-1]
+    if not hmac.compare_digest(signature, _mac(payload)):
+        return None
     try:
-        user_id_raw, verifier, expires_raw, signature = state.split(".")
-        payload = f"{user_id_raw}.{verifier}.{expires_raw}"
+        user_id, expires = int(parts[1]), int(parts[3])
     except ValueError:
         return None
-
-    expected = hmac.new(
-        settings.api_secret_key.encode(), payload.encode(), hashlib.sha256
-    ).hexdigest()[:32]
-    if not hmac.compare_digest(signature, expected):
+    if expires < datetime.now(timezone.utc).timestamp():
         return None
-    if int(expires_raw) < datetime.now(timezone.utc).timestamp():
-        return None
-    return int(user_id_raw), verifier
+    return user_id, parts[2]
 
 
 @router.get("")
@@ -238,19 +291,24 @@ def list_platforms(user: User = Depends(current_user), db: Session = Depends(get
 
 
 @router.get("/xbox/link")
-def start_xbox_link(user: User = Depends(current_user)):
+def start_xbox_link(
+    return_to: str = Query(default="", description="The app address the user is on, to come back to."),
+    user: User = Depends(current_user),
+):
     """
     Where to send the user to authorise NextGame.
 
     The user id rides along in `state` so the callback knows whose account is
     being linked — the callback arrives from Microsoft, not from the app, so it
-    carries no session.
+    carries no session. The address the user is on rides along too, so that
+    Microsoft's redirect brings them back to the same address and their
+    session cookie is still sent.
     """
     try:
         url = xbox.authorization_url()
     except xbox.XboxNotConfigured as exc:
         raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=str(exc))
-    return {"authorization_url": f"{url}&state={_sign_state(user.id)}"}
+    return {"authorization_url": f"{url}&state={_sign_state(user.id, return_to)}"}
 
 
 @public_router.get("/xbox/callback")
@@ -265,15 +323,19 @@ async def xbox_callback(
     Where Microsoft sends the user back after they authorise (or refuse).
 
     Always redirects to the settings page with a result, never renders — the
-    user is in a browser mid-flow and wants to end up somewhere useful.
+    user is in a browser mid-flow and wants to end up somewhere useful. That
+    is the address they started from (carried in the signed state), because
+    their session cookie only goes to that exact address.
     """
-    app_url = settings.cors_origin_list()[0] if settings.cors_origin_list() else "http://localhost:3000"
+    verified = _verify_state(state) if state else None
+    default_url = settings.cors_origin_list()[0] if settings.cors_origin_list() else "http://localhost:3000"
+    app_url = (verified[1] if verified else None) or default_url
     settings_url = f"{app_url}/settings?tab=platforms"
 
     if error:
         logger.warning("Xbox link refused: %s (%s)", error, error_description)
         return RedirectResponse(f"{settings_url}&xbox=denied", status_code=302)
-    user_id = _verify_state(state) if code and state else None
+    user_id = verified[0] if verified and code else None
     if user_id is None:
         logger.warning("Xbox callback rejected: missing code or bad/expired state")
         return RedirectResponse(f"{settings_url}&xbox=invalid", status_code=302)
@@ -297,6 +359,7 @@ async def xbox_callback(
         logger.exception("Xbox link failed: %s", exc)
         return RedirectResponse(f"{settings_url}&xbox=failed", status_code=302)
 
+    was_linked = sync_state.get_account(db, user.id, platforms.XBOX) is not None
     account = sync_state.ensure_account(
         db, user, platforms.XBOX, profile["xuid"], display_name=profile.get("gamertag")
     )
@@ -306,7 +369,9 @@ async def xbox_callback(
     db.commit()
 
     logger.info("Xbox account linked for user %s (xuid %s)", user.id, profile["xuid"])
-    return RedirectResponse(f"{settings_url}&xbox=linked", status_code=302)
+    return RedirectResponse(
+        f"{settings_url}&xbox={'reconnected' if was_linked else 'linked'}", status_code=302
+    )
 
 
 # ── PlayStation — pasted npsso ───────────────────────────────────────────────

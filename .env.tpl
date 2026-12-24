@@ -27,8 +27,8 @@ XBOX_CLIENT_ID=op://NextGame/env/XBOX_CLIENT_ID
 XBOX_CLIENT_SECRET=op://NextGame/env/XBOX_CLIENT_SECRET
 
 # Random secrets: make each with `openssl rand -hex 32`. Rotating AUTH_SECRET
-# signs everyone out. After rotating API_SECRET_KEY, restart the frontend and
-# the backend so both use the new value.
+# signs everyone out. After rotating API_SECRET_KEY, run
+# `next-game up` so both services use the new value (a plain restart keeps the old one).
 AUTH_SECRET=op://NextGame/env/AUTH_SECRET
 API_SECRET_KEY=op://NextGame/env/API_SECRET_KEY
 

@@ -59,6 +59,23 @@ def test_cors_origin_list_default_includes_local_and_docker_frontend(
     assert "http://frontend:3000" in s.cors_origin_list()
 
 
+class TestAllowedAppOrigins:
+    def _settings(self, **kw):
+        return Settings(_env_file=None, **kw)
+
+    def test_default_is_localhost_with_its_loopback_aliases(self):
+        origins = self._settings().allowed_app_origins()
+        assert {"http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"} <= origins
+
+    def test_the_public_address_is_allowed_normalised(self):
+        origins = self._settings(ng_public_url="HTTP://192.168.1.50:3000/").allowed_app_origins()
+        assert "http://192.168.1.50:3000" in origins
+
+    def test_look_alikes_are_not_allowed(self):
+        origins = self._settings(ng_public_url="http://192.168.1.50:3000").allowed_app_origins()
+        assert "http://localhost.evil.com" not in origins
+        assert "http://localhost:30001" not in origins
+
 # ── Xbox app registration checks ─────────────────────────────────────────────
 
 _GUID = "12345678-1234-1234-1234-123456789abc"
@@ -86,6 +103,9 @@ def test_xbox_unresolved_1password_reference_is_reported_as_such() -> None:
     assert s.xbox_configured is False
     assert "1Password" in s.xbox_config_problem
     assert "XBOX_CLIENT_ID" in s.xbox_config_problem
+    # A plain restart never re-reads 1Password, so the advice must name `up`.
+    assert "next-game up" in s.xbox_config_problem
+    assert "then run `next-game up`" in s.xbox_config_problem
 
 
 @pytest.mark.parametrize("bad", ["your_application_client_id", "not-a-guid", "a" * 40])

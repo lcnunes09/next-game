@@ -7,6 +7,9 @@ bats_require_minimum_version 1.5.0
 SCRIPTS="$BATS_TEST_DIRNAME/.."
 
 setup() {
+  # CI runners often set TERM=dumb, which turns colors off; tests that need that set it themselves.
+  export TERM=xterm
+  unset NO_COLOR
   export NG_TEST_DIR="$BATS_TEST_TMPDIR"
   export NG_TEST_CALLS="$NG_TEST_DIR/calls"
   : > "$NG_TEST_CALLS"
@@ -71,6 +74,10 @@ case "$*" in
   # The slow unlock-date fetch commands.
   "compose exec -T backend python -m services.unlock_dates_cli "*)
     echo "unlock-dates: ${*: -1}" ;;
+  # One game's achievements, asked of Steam again.
+  "compose exec -T backend python -m services.achievement_refresh "*)
+    [[ -f "$NG_TEST_DIR/refresh-fails" ]] && exit 1
+    echo "refresh-achievements: ${*: -1}" ;;
   "volume inspect "*) [[ ! -f "$NG_TEST_DIR/no-volume" ]] ;;
   # A build stamps the images with what the script exported; ps reads it back.
   "compose up -d --build "*)
@@ -140,7 +147,7 @@ hide_system_tools() {
   for tool in /usr/bin/* /bin/*; do
     name="${tool##*/}"
     for hidden in "$@"; do [[ "$name" == "$hidden" ]] && continue 2; done
-    [[ -e "$dir/$name" ]] || ln -s "$tool" "$dir/$name"
+    [[ -e "$dir/$name" || -L "$dir/$name" ]] || ln -s "$tool" "$dir/$name"
   done
   export PATH="$NG_TEST_DIR/bin:$dir"
 }
@@ -1002,6 +1009,12 @@ compose_services() {
   [[ "$(help_entry status)" == *"daily backup"* ]]
 }
 
+@test "help says restart does not re-read .env or 1Password and up does" {
+  [[ "$(help_entry restart)" == *"does not re-read .env or 1Password"* ]]
+  [[ "$(help_entry restart)" == *"next-game up"* ]]
+  [[ "$(help_entry up)" == *"re-reads .env"* ]]
+}
+
 @test "help, -h and --help print the same text and exit 0" {
   run "$SCRIPTS/next-game" help
   local expected="$output"
@@ -1065,12 +1078,20 @@ next_state() { cat "$NG_CONFIG_DIR/lan-host" 2>/dev/null || true; }
   [[ "$(next_state)" == "my-pc.local" ]]
 }
 
-@test "lan on recreates only the frontend when the app is running" {
+@test "lan on recreates the frontend and the backend when the app is running" {
   printf 'postgres\nfrontend\n' > "$NG_TEST_DIR/running"
   run "$SCRIPTS/next-game" lan on 192.168.1.50
   [ "$status" -eq 0 ]
-  grep -qx "compose up -d --no-deps frontend" "$NG_TEST_CALLS"
+  grep -qx "compose up -d --no-deps frontend backend" "$NG_TEST_CALLS"
   [[ "$(last_env)" == "bind=0.0.0.0 url=http://192.168.1.50:3000" ]]
+}
+
+@test "lan on says the backend restart takes a couple of minutes" {
+  printf 'postgres\nfrontend\n' > "$NG_TEST_DIR/running"
+  run "$SCRIPTS/next-game" lan on 192.168.1.50
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"backend restart"* ]]
+  [[ "$output" == *"2 minutes"* ]]
 }
 
 @test "lan on does not start the app when it is stopped" {
@@ -1094,7 +1115,7 @@ next_state() { cat "$NG_CONFIG_DIR/lan-host" 2>/dev/null || true; }
   [ "$status" -eq 0 ]
   [[ "$(next_state)" == "" ]]
   [[ "$(last_env)" == "bind=unset url=unset" ]]
-  grep -qx "compose up -d --no-deps frontend" "$NG_TEST_CALLS"
+  grep -qx "compose up -d --no-deps frontend backend" "$NG_TEST_CALLS"
   run "$SCRIPTS/next-game" lan status
   [[ "$output" == *"LAN access: off"* ]]
 }
@@ -2866,4 +2887,30 @@ FAKE
   [[ "$output" == *"switch-history-probe"* ]]
   [[ "$output" == *"Example: next-game switch-history-probe"* ]]
   [[ "$(help_entry switch-history-probe | grep -c 'Example: next-game switch-history-probe')" == 1 ]]
+}
+
+@test "refresh-achievements passes the game name to the backend as one argument" {
+  run "$SCRIPTS/next-game" refresh-achievements "Portal 2"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"refresh-achievements: Portal 2"* ]]
+  grep -q "services.achievement_refresh Portal 2" "$NG_TEST_CALLS"
+}
+
+@test "refresh-achievements without a game shows its usage and calls nothing" {
+  run "$SCRIPTS/next-game" refresh-achievements
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game refresh-achievements"* ]]
+  ! grep -q "achievement_refresh" "$NG_TEST_CALLS"
+}
+
+@test "refresh-achievements exits with an error when the backend call fails" {
+  touch "$NG_TEST_DIR/refresh-fails"
+  run "$SCRIPTS/next-game" refresh-achievements 2060160
+  [ "$status" -ne 0 ]
+}
+
+@test "the help lists refresh-achievements with an example" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"refresh-achievements <game>"* ]]
+  [[ "$output" == *"Example: next-game refresh-achievements"* ]]
 }

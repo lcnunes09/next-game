@@ -15,8 +15,9 @@ import { toast } from "sonner"
 import type { PlatformAccount, PlatformSyncStatus } from "@/lib/api"
 
 vi.mock("@/lib/api")
+let mockSearch = ""
 vi.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(mockSearch),
 }))
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
@@ -39,6 +40,7 @@ const NOT_LINKED_STATUS: PlatformSyncStatus = { status: "not_linked" }
 describe("PlatformsTab", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockSearch = ""
     vi.mocked(api.getPlatformSyncStatus).mockResolvedValue(NOT_LINKED_STATUS)
   })
 
@@ -79,6 +81,31 @@ describe("PlatformsTab", () => {
     expect(screen.queryByRole("button", { name: /sync/i })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /unlink/i })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /link/i })).not.toBeInTheDocument()
+  })
+
+  describe("Switch with nothing to import yet", () => {
+    const linkedSwitch = () =>
+      platform({ platform: "switch", label: "Nintendo Switch", linked: true, display_name: "Player One", last_sync_at: "2026-12-24T22:00:00Z" })
+
+    it("explains why a synced Switch has no games instead of saying 0 games", async () => {
+      vi.mocked(api.getPlatforms).mockResolvedValue([linkedSwitch()])
+      vi.mocked(api.getPlatformSyncStatus).mockResolvedValue({ status: "complete", game_count: 0, last_sync_at: "2026-12-24T22:00:00Z" })
+
+      render(<PlatformsTab />)
+
+      expect(await screen.findByText(/Nintendo usually only reports games played after your console was paired/)).toBeInTheDocument()
+      expect(screen.queryByText(/0 games/)).not.toBeInTheDocument()
+    })
+
+    it("keeps the plain count once the Switch has games", async () => {
+      vi.mocked(api.getPlatforms).mockResolvedValue([linkedSwitch()])
+      vi.mocked(api.getPlatformSyncStatus).mockResolvedValue({ status: "complete", game_count: 6, last_sync_at: "2026-12-24T22:00:00Z" })
+
+      render(<PlatformsTab />)
+
+      expect(await screen.findByText(/6 games/)).toBeInTheDocument()
+      expect(screen.queryByText(/Nintendo usually only reports games/)).not.toBeInTheDocument()
+    })
   })
 
   describe("Xbox — redirect-based linking", () => {
@@ -638,5 +665,36 @@ describe("PlatformsTab", () => {
     render(<PlatformsTab />)
 
     await waitFor(() => expect(screen.getByText(/nothing runs on a schedule/i)).toBeInTheDocument())
+  })
+
+  describe("coming back from Microsoft", () => {
+    beforeEach(() => {
+      vi.mocked(api.getPlatforms).mockResolvedValue([platform({ linked: true, display_name: "G" })])
+    })
+
+    it("says Xbox was reconnected when an existing link was refreshed", async () => {
+      mockSearch = "tab=platforms&xbox=reconnected"
+
+      render(<PlatformsTab />)
+
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Xbox reconnected."))
+    })
+
+    it("says Xbox was linked on a first link", async () => {
+      mockSearch = "tab=platforms&xbox=linked"
+
+      render(<PlatformsTab />)
+
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Xbox account linked."))
+    })
+
+    it("clears the result from the address so a reload does not repeat the message", async () => {
+      mockSearch = "tab=platforms&xbox=reconnected"
+      const replace = vi.spyOn(window.history, "replaceState")
+
+      render(<PlatformsTab />)
+
+      await waitFor(() => expect(replace).toHaveBeenCalledWith({}, "", "/settings?tab=platforms"))
+    })
   })
 })

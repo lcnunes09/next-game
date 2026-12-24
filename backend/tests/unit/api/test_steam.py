@@ -616,13 +616,13 @@ class TestFetchAchievementSchema:
         respx.get(url).mock(return_value=httpx.Response(200, json={
             "game": {"availableGameStats": {"achievements": [
                 {"name": "ACH_1", "displayName": "First Steps", "description": "Take your first step."},
-                {"name": "ACH_2", "displayName": "Finish The Story", "description": "Complete the campaign."},
+                {"name": "ACH_2", "displayName": "Finish The Story", "description": "Complete the campaign.", "hidden": 1},
             ]}}
         }))
         schema = await fetch_achievement_schema(570)
         assert schema == {
-            "ACH_1": {"name": "First Steps", "description": "Take your first step."},
-            "ACH_2": {"name": "Finish The Story", "description": "Complete the campaign."},
+            "ACH_1": {"name": "First Steps", "description": "Take your first step.", "hidden": False},
+            "ACH_2": {"name": "Finish The Story", "description": "Complete the campaign.", "hidden": True},
         }
 
     @respx.mock
