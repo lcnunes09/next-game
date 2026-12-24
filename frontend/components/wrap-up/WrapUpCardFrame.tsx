@@ -1,6 +1,7 @@
 import { CARD_TITLES, STATUS_LABEL } from "@/lib/wrapUp"
 import { cn } from "@/lib/utils"
 import type { WrapUpCard } from "@/types"
+import { memo } from "react"
 import { WrapUpCardBody } from "./WrapUpCardBody"
 
 const STATUS_CLASS: Record<WrapUpCard["status"], string> = {
@@ -11,7 +12,7 @@ const STATUS_CLASS: Record<WrapUpCard["status"], string> = {
 }
 
 /** The title row and status badge shared by the page and the story view. */
-export function WrapUpCardFrame({
+function WrapUpCardFrameImpl({
   card,
   position,
   year,
@@ -39,3 +40,6 @@ export function WrapUpCardFrame({
     </article>
   )
 }
+
+/** Memoised so the story timer's progress ticks do not repaint a card (the calendar has 365 cells). */
+export const WrapUpCardFrame = memo(WrapUpCardFrameImpl)

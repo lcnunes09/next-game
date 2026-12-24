@@ -32,8 +32,9 @@ def get_wrap_up(
 
     requested = None
     if platforms is not None:
-        requested = [p.strip().lower() for p in platforms.split(",") if p.strip()]
-        unknown = sorted(set(requested) - set(wrap_up.GROUPS))
+        # An empty value means "no filter", the same as leaving it out.
+        requested = [p.strip().lower() for p in platforms.split(",") if p.strip()] or None
+        unknown = sorted(set(requested or []) - set(wrap_up.GROUPS))
         if unknown:
             raise HTTPException(status_code=422, detail=f"unknown platform: {', '.join(unknown)}")
 

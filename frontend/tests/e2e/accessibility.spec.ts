@@ -20,6 +20,7 @@
 import { test, expect } from "@playwright/test"
 import AxeBuilder from "@axe-core/playwright"
 import { mockApiRoutes } from "./helpers/mock-api"
+import { wrapUpFixture } from "../fixtures/wrapUp"
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -101,6 +102,23 @@ test.describe("WCAG 2.1 AA Audits", () => {
     await waitForStatsContent(page)
     const { critical } = await runAxe(page)
     expect(critical, `Critical violations: ${JSON.stringify(critical.map((v) => v.id))}`).toHaveLength(0)
+  })
+
+  test("wrap-up page has no critical accessibility violations", async ({ page }) => {
+    await mockApiRoutes(page)
+    await page.route("**/api/proxy/wrap-up**", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(wrapUpFixture()) })
+    )
+    await page.goto("/wrap-up")
+    await page.getByRole("heading", { name: /wrap-up/i, level: 1 }).waitFor({ timeout: 15_000 })
+    await page.getByRole("article").first().waitFor({ timeout: 15_000 })
+    const { critical } = await runAxe(page)
+    expect(critical, `Critical violations: ${JSON.stringify(critical.map((v) => v.id))}`).toHaveLength(0)
+
+    await page.getByRole("button", { name: "Stories" }).click()
+    await page.getByRole("button", { name: "Next card" }).waitFor()
+    const stories = await runAxe(page)
+    expect(stories.critical, `Critical violations: ${JSON.stringify(stories.critical.map((v) => v.id))}`).toHaveLength(0)
   })
 
   test("chat page has no critical accessibility violations", async ({ page }) => {

@@ -27,6 +27,10 @@ export function WrapUpStories({ cards, year }: { cards: WrapUpCard[]; year: numb
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Arrow keys belong to a focused form control (year list, view switch) and to shortcuts.
+      const target = e.target instanceof Element ? e.target : null
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+      if (target?.closest("select, input, textarea, [role=tab], [contenteditable]")) return
       if (e.key === "ArrowRight") next()
       else if (e.key === "ArrowLeft") previous()
     }
@@ -56,7 +60,8 @@ export function WrapUpStories({ cards, year }: { cards: WrapUpCard[]; year: numb
         ))}
       </ol>
 
-      <div aria-live="polite">
+      {/* Only announced when paused: a moving timer would read out a new card every few seconds. */}
+      <div aria-live={paused ? "polite" : "off"}>
         <WrapUpCardFrame card={card} position={index + 1} year={year} className="min-h-80" />
       </div>
 

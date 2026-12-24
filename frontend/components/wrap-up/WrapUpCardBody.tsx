@@ -141,6 +141,8 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
       const { entries } = card.data
       const max = entries[0]?.lifetime_hours ?? 1
       return (
+        <div>
+          <p className="mb-2 text-xs text-text-muted">Lifetime hours</p>
         <ol className="space-y-2">
           {entries.map((g, i) => (
             <li key={g.game_id} className="flex items-center gap-3 text-sm">
@@ -151,6 +153,7 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
             </li>
           ))}
         </ol>
+        </div>
       )
     }
 
@@ -168,7 +171,7 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
                 <div className="min-w-0 text-sm">
                   <p className="font-semibold text-text-primary">{g.name}</p>
                   <p className="text-text-secondary">
-                    First played {g.first_year}, last seen {g.last_year_before}, back in {year}.
+                    First unlock {g.first_year}, last unlock {g.last_year_before}, back in {year}.
                   </p>
                 </div>
               </li>

@@ -106,6 +106,14 @@ class _Played:
     sources: list[SourceRow]
 
     @property
+    def achievements(self) -> tuple[int, int]:
+        """Unlocked and possible, from the selected platforms' copies only."""
+        return (
+            sum(s.achievements_unlocked or 0 for s in self.sources),
+            sum(s.achievements_total or 0 for s in self.sources),
+        )
+
+    @property
     def hours(self) -> float:
         return round(self.minutes / 60, 1)
 
@@ -128,8 +136,10 @@ def _select_played(
         if not sources:
             continue
         game_events = by_game.get(row.game_id, [])
-        dated = any(_in_year(s.last_played, year) for s in sources) or any(
-            _in_year(e.when, year) for e in game_events
+        dated = (
+            any(_in_year(s.last_played, year) for s in sources)
+            or any(_in_year(e.when, year) for e in game_events)
+            or _in_year(row.completed_at, year)
         )
         if not dated:
             continue
@@ -196,10 +206,8 @@ def _top_game(played: list[_Played]) -> dict:
     top = ranked[0]
     total = sum(p.minutes for p in played)
     row = top.row
-    achievements = (
-        {"unlocked": row.achievement_unlocked, "total": row.achievement_count}
-        if row.achievement_count > 0 else None
-    )
+    unlocked, possible = top.achievements
+    achievements = {"unlocked": unlocked, "total": possible} if possible > 0 else None
     return _card(
         "top_game", "partial",
         "Ranked by lifetime hours among games played this year. Hours for the year need weekly snapshots.",
@@ -255,7 +263,7 @@ def _taste(played: list[_Played]) -> dict:
         return _card("taste", "no_data", "The games played this year have no genres or tags yet.")
     top = sorted(weights.items(), key=lambda kv: (-kv[1], kv[0]))[:MAX_CLOUD_WORDS]
     return _card(
-        "taste", "available",
+        "taste", "partial",
         "Genres and Steam tags, sized by lifetime hours. A game with no reported hours counts as one hour.",
         {"words": [{"word": display[k], "weight": round(v, 1)} for k, v in top]},
     )
@@ -267,16 +275,23 @@ def _completion(played: list[_Played], year: int) -> dict:
         if any(e.trophy_type == "platinum" and _in_year(e.when, year) for e in p.events):
             platinum[p.row.game_id] = p
 
+    def finished_in_year(p: _Played, group: str) -> bool:
+        """100% on this platform, dated by its last unlock; completed_at only when no unlock has a date."""
+        complete = any(
+            platform_group(s.platform) == group
+            and (s.achievements_total or 0) > 0
+            and s.achievements_unlocked == s.achievements_total
+            for s in p.sources
+        )
+        if not complete:
+            return False
+        unlock_years = [e.when.year for e in p.events if platform_group(e.platform) == group]
+        if unlock_years:
+            return max(unlock_years) == year
+        return _in_year(p.row.completed_at, year)
+
     def finished(group: str) -> list[_Played]:
-        return [
-            p for p in played
-            if _in_year(p.row.completed_at, year) and any(
-                platform_group(s.platform) == group
-                and (s.achievements_total or 0) > 0
-                and s.achievements_unlocked == s.achievements_total
-                for s in p.sources
-            )
-        ]
+        return [p for p in played if finished_in_year(p, group)]
 
     steam, xbox = finished("steam"), finished("xbox")
     distinct = {p.row.game_id for p in [*platinum.values(), *steam, *xbox]}
@@ -286,14 +301,14 @@ def _completion(played: list[_Played], year: int) -> dict:
         "xbox_100": [_ref(p) for p in xbox],
         "mythic": {"status": "needs_data", "count": None},
         "total_games": len(distinct),
-        "unlocked": sum(p.row.achievement_unlocked for p in played),
-        "possible": sum(p.row.achievement_count for p in played),
+        "unlocked": sum(p.achievements[0] for p in played),
+        "possible": sum(p.achievements[1] for p in played),
     }
     if not distinct:
         return _card("completion", "no_data", "No game reached 100% this year.", data)
     return _card(
         "completion", "partial",
-        "Platinum and Steam 100% come from stored dates. Xbox Mythic achievements are not read yet.",
+        "Platinum and 100% are dated by the last unlock, or by the stored completion date when no unlock has a date. Xbox Mythic achievements are not read yet.",
         data,
     )
 
@@ -328,7 +343,7 @@ def _calendar(days: Counter) -> dict:
     streak, streak_end = _longest_streak(days)
     return _card(
         "calendar", "partial",
-        "Days with a dated unlock or a last-played date. Real streaks are longer; the calendar fills in once weekly snapshots run.",
+        "Days with a dated unlock or a last-played date, cut at midnight UTC. Real streaks are longer; the calendar fills in once weekly snapshots run.",
         {"days": dict(days), "play_days": len(days), "longest_streak": streak, "streak_end": streak_end},
     )
 
@@ -342,7 +357,7 @@ def _rhythm(days: Counter) -> dict:
     weekend = (per_weekday[5] + per_weekday[6]) / sum(per_weekday)
     return _card(
         "rhythm", "partial",
-        "Weekdays of days with a dated unlock or last-played date. Time of day needs session times, which are not stored.",
+        "Weekdays of days with a dated unlock or last-played date, cut at midnight UTC. Time of day needs session times, which are not stored.",
         {"weekday_days": per_weekday, "weekend_share": round(weekend, 2),
          "best_weekday": per_weekday.index(max(per_weekday))},
     )
@@ -416,6 +431,7 @@ def _player_type(played: list[_Played], year: int, comeback_count: int, complete
         sum(p.minutes for p in played if (p.row.release_year or 0) >= year) / total if total else 0.0
     )
     pct = lambda x: f"{round(x * 100)}%"  # noqa: E731
+    # Status is game-level on purpose: a finished or dropped game is one decision, whichever platform it is on.
 
     # Checked in this order; the first that qualifies is the type, the rest are runner-ups.
     checks = [
@@ -447,7 +463,7 @@ def _player_type(played: list[_Played], year: int, comeback_count: int, complete
 # ── assembler ────────────────────────────────────────────────────────────────
 
 def normalize_platforms(requested: Optional[list[str]]) -> list[str]:
-    if requested is None:
+    if not requested:
         return list(GROUPS)
     return [g for g in GROUPS if g in set(requested)]
 

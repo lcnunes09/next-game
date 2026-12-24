@@ -46,4 +46,26 @@ describe("WrapUpStories", () => {
     expect(screen.getByRole("heading", { name: /02 · Games played/ })).toBeInTheDocument()
     vi.useRealTimers()
   })
+
+  it("ignores arrow keys typed in a form control", () => {
+    render(
+      <>
+        <select aria-label="Year"><option>2026</option></select>
+        <WrapUpStories cards={cards} year={2026} />
+      </>
+    )
+    fireEvent.keyDown(screen.getByLabelText("Year"), { key: "ArrowRight" })
+    expect(screen.getByRole("heading", { name: /01 · Total hours/ })).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: "ArrowRight", ctrlKey: true })
+    expect(screen.getByRole("heading", { name: /01 · Total hours/ })).toBeInTheDocument()
+  })
+
+  it("is announced only while paused", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    const { container, rerender } = render(<WrapUpStories cards={cards} year={2026} />)
+    expect(container.querySelector("[aria-live]")).toHaveAttribute("aria-live", "off")
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }))
+    expect(container.querySelector("[aria-live]")).toHaveAttribute("aria-live", "polite")
+    rerender(<WrapUpStories cards={cards} year={2026} />)
+  })
 })
