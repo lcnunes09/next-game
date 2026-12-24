@@ -98,6 +98,12 @@ jobs:
       - name: Lint and type-check
         run: npm run lint
 
+      # bats comes from the root package.json (pinned there), installed by the
+      # root npm ci above. Covers the next-game command line tool and its help.
+      - name: Command line tool tests (bats)
+        run: npm run test:scripts
+        working-directory: .
+
       - name: Run unit + integration tests with coverage
         run: npm run test:coverage
         env:

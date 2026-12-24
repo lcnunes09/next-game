@@ -60,7 +60,7 @@ It needs a Microsoft app registration, which is why it's optional:
    > (~40 chars, usually contains `~`) is what you need. The **Secret ID** is a
    > GUID and will not work. The Value is only shown once.
 
-Add both to `.env` (or, if you use [1Password](commands.md#secrets-from-1password-optional), to the matching fields of your item; 1Password wins over `.env`), then recreate the services so they pick them up:
+Add both to `.env` (or, if you use [1Password](commands.md#secrets-from-1password-optional), to the matching fields of your item; 1Password wins over `.env`), then run `next-game up` so the services pick them up:
 
 ```bash
 XBOX_CLIENT_ID=your_application_client_id
