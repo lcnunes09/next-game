@@ -142,7 +142,7 @@ export function GlossarySuggestion({
         </form>
       )}
       {error && (
-        <div role="alert" className="mt-2 text-red-400">
+        <div role="alert" className="mt-2 text-danger-400">
           <p>{error}</p>
           {!options && <Button type="button" size="sm" variant="ghost" onClick={start}>Try again</Button>}
         </div>

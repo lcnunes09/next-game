@@ -572,7 +572,7 @@ function ChatPageBody() {
                 <DialogDescription>Saved on this computer only. They never change a figure; they only help the chat understand your wording.</DialogDescription>
               </DialogHeader>
               {glossaryFailed ? (
-                <div role="alert" className="text-sm text-red-400">
+                <div role="alert" className="text-sm text-danger-400">
                   <p>Your words could not be loaded.</p>
                   <Button size="sm" variant="ghost" onClick={openWords}>Try again</Button>
                 </div>

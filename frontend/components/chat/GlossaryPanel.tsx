@@ -54,7 +54,7 @@ export function GlossaryPanel({
               <span>
                 <strong className="text-text-primary">{e.phrase}</strong> means{" "}
                 <span className="text-text-primary">{e.target_label}</span> <span className="text-xs">({e.kind})</span>
-                {e.state === "no_longer_matches" && <span className="ml-2 text-xs text-yellow-400">no longer matches your library</span>}
+                {e.state === "no_longer_matches" && <span className="ml-2 text-xs text-warning-400">no longer matches your library</span>}
               </span>
               <Button size="sm" variant="ghost" aria-label={`Remove ${e.phrase}`} onClick={() => remove(e.id)}>
                 <Trash2 className="h-3.5 w-3.5" />
@@ -63,7 +63,7 @@ export function GlossaryPanel({
           ))}
         </ul>
       )}
-      {failed && <p role="alert" className="text-xs text-red-400">That could not be removed. Try again.</p>}
+      {failed && <p role="alert" className="text-xs text-danger-400">That could not be removed. Try again.</p>}
     </div>
   )
 }
