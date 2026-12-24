@@ -616,7 +616,14 @@ interface WrapUpCardOf<I extends string, D> {
 }
 
 export type WrapUpCard =
-  | WrapUpCardOf<"total_hours", { hours: number | null; lifetime_hours: number }>
+  | WrapUpCardOf<"total_hours", {
+      hours: number | null
+      lifetime_hours: number
+      /** Hours per month of the year; only when snapshots exist. */
+      by_month?: number[]
+      /** First snapshot week, ISO date; only when snapshots exist. */
+      tracked_since?: string
+    }>
   | WrapUpCardOf<"games_played", {
       count: number
       by_platform: Partial<Record<WrapUpPlatform, number>>

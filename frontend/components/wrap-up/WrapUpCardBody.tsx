@@ -8,6 +8,7 @@ import {
 } from "@/lib/wrapUp"
 import type { WrapUpCard, WrapUpGameRef } from "@/types"
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 const LEVEL_CLASS = ["bg-bg-elevated", "bg-purple-900", "bg-purple-700", "bg-purple-500", "bg-purple-300"]
 const CLOUD_COLOURS = ["text-purple-300", "text-green-300", "text-catalog-300", "text-warning-300", "text-wishlist-300"]
@@ -62,14 +63,31 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
 
   switch (card.id) {
     case "total_hours": {
-      const { lifetime_hours } = card.data
+      const { hours, lifetime_hours, by_month, tracked_since } = card.data
+      if (hours === null || !by_month) {
+        return (
+          <div className="space-y-3">
+            <h3 className="text-xl font-semibold text-text-primary">Your {year} hours are not counted yet</h3>
+            <p className="text-sm text-text-secondary">{card.note}</p>
+            <p className="text-sm text-text-muted">
+              For context, the games you played this year hold {formatHours(lifetime_hours)} hours over their whole lifetime.
+            </p>
+          </div>
+        )
+      }
+      const max = Math.max(...by_month, 1)
       return (
         <div className="space-y-3">
-          <h3 className="text-xl font-semibold text-text-primary">Your {year} hours are not counted yet</h3>
-          <p className="text-sm text-text-secondary">{card.note}</p>
-          <p className="text-sm text-text-muted">
-            For context, the games you played this year hold {formatHours(lifetime_hours)} hours over their whole lifetime.
-          </p>
+          <Big>{formatHours(hours)}</Big>
+          <p className="text-text-secondary">hours counted since {tracked_since}</p>
+          <ul className="flex h-24 items-end gap-1" aria-label="Hours counted per month">
+            {by_month.map((h, i) => (
+              <li key={MONTHS[i]} className="flex flex-1 flex-col items-center justify-end gap-1" title={`${MONTHS[i]}: ${formatHours(h)}h`}>
+                <div className="w-full rounded-t bg-purple-500" style={{ height: `${Math.max(4, (100 * h) / max)}%` }} />
+                <span className="text-2xs text-text-muted">{MONTHS[i][0]}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       )
     }

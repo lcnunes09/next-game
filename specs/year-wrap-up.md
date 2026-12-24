@@ -73,7 +73,7 @@ Endpoint: `GET /api/wrap-up?year=YYYY&platforms=steam,xbox,playstation,nintendo`
 **Cards in Phase 1**
 | # | Card | State today |
 |---|---|---|
-| 1 | Total hours | `needs_data` (lifetime total shown as context only) |
+| 1 | Total hours | `needs_data` until snapshots exist, then `partial` from the first snapshot (Phase 2) |
 | 2 | Games played across platforms | `available` |
 | 3 | Top game | `partial` (lifetime hours) |
 | 4 | Most played, top 10 | `partial` (lifetime hours) |
@@ -91,7 +91,7 @@ on the endpoint (platform filter, hidden games, year bounds); frontend unit test
 for card states and story navigation.
 
 ### Phase 2 — Snapshot-based cards
-Hours in the year, monthly rhythm and playtime streaks, read from the weekly playtime snapshots once that table is on main.
+Hours in the year (growth between weekly snapshots, shown per month, counted from the first snapshot and never from lifetime totals) and Switch play days in the calendar, read from `playtime_snapshots` and `switch_play_days`. Playtime-based streaks and top-game hours for the year stay on the list for later, once there is more history.
 
 ### Phase 3 — Image export
 Story and poster images with cover art. The account name is hidden by default, with a switch to show it.
@@ -111,4 +111,5 @@ Story and poster images with cover art. The account name is hidden by default, w
 | Date | Change | Author |
 |---|---|---|
 | 2026-12-24 | Initial spec, phase 1 | Claude |
+| 2026-12-24 | Phase 2: hours from snapshots, Switch play days in the calendar | Claude |
 | 2026-12-24 | Review fixes: 100% dated by last unlock, platform filter covers achievements, completion date counts as evidence | Claude |

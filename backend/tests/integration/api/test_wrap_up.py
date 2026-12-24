@@ -3,7 +3,7 @@ from datetime import date, datetime
 
 from httpx import AsyncClient
 
-from models import UserGameAchievement, UserGameSource
+from models import PlaytimeSnapshot, SwitchPlayDay, UserGameAchievement, UserGameSource
 from tests.conftest import make_game, make_user, make_user_game, make_user_game_source
 
 YEAR = date.today().year
@@ -98,3 +98,20 @@ async def test_empty_platforms_value_means_no_filter(client: AsyncClient, db):
     body = (await client.get("/api/wrap-up", params={"platforms": ""})).json()
     assert body["platforms"] == ["playstation", "xbox", "steam", "nintendo"]
     assert body["has_activity"] is True
+
+
+async def test_snapshots_and_switch_days_are_read(client: AsyncClient, db):
+    user = make_user(db)
+    ug, _ = _played_game(db, user, "Snap Game", 11)
+    for week, minutes in ((date(YEAR, 1, 5), 60), (date(YEAR, 1, 12), 180)):
+        db.add(PlaytimeSnapshot(user_id=user.id, game_id=ug.game_id, platform="steam",
+                                week_start=week, playtime_minutes=minutes))
+    zelda = make_game(db, steam_appid=None, name="Zelda")
+    zug = make_user_game(db, user, zelda, playtime_minutes=0, status="playing")
+    make_user_game_source(db, zug, "switch")
+    db.add(SwitchPlayDay(user_id=user.id, game_id=zelda.id, play_date=date(YEAR, 6, 6)))
+    db.commit()
+    cards = {c["id"]: c for c in (await client.get("/api/wrap-up")).json()["cards"]}
+    assert cards["total_hours"]["data"]["hours"] == 2.0
+    assert cards["games_played"]["data"]["count"] == 2
+    assert "2026-06-06".replace("2026", str(YEAR)) in cards["calendar"]["data"]["days"]
