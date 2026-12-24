@@ -463,11 +463,30 @@ def trigger_platform_sync(platform: str, user: User = Depends(current_user), db:
         )
 
     now = datetime.now(timezone.utc)
-    if account.sync_started_at is not None:
-        if sync_state.is_stale(account, now):
-            account.sync_started_at = None
-        else:
-            return {"status": "syncing", "platform": platform}
+    if account.sync_started_at is not None and not sync_state.is_stale(account, now):
+        return {"status": "syncing", "platform": platform}
+
+    # Mark the press as queued before handing it to the worker. A worker may
+    # pick the task up seconds later (or not at all, if it is down); without the
+    # mark the account reads as idle in between and neither the Settings row nor
+    # the Library sources chip would show that the press registered. The mark
+    # expires after sync_state.QUEUE_GRACE, so a press no worker ever starts
+    # stops looking like a running sync. Only one of two simultaneous presses
+    # wins the mark, so only one task is queued.
+    if not sync_state.try_queue(db, account, now):
+        return {"status": "syncing", "platform": platform}
+
+    try:
+        _sync_task_for(platform).delay(user.id)
+    except Exception:  # noqa: BLE001 - any broker failure means nothing was queued
+        logger.exception("Could not queue the %s sync", platforms.label(platform))
+        account.sync_queued_at = None
+        db.commit()
+        raise HTTPException(
+            status_code=503,
+            detail="The sync could not be queued. Check that the background worker is running, then try again.",
+        )
+    return {"status": "syncing", "platform": platform}
 
     # Claim the sync now, as Steam's route does. A worker may pick the task up
     # seconds later; without the claim the account still reads as idle in the
@@ -519,7 +538,8 @@ def platform_sync_status(platform: str, user: User = Depends(current_user), db: 
         .filter(UserGame.user_id == user.id, UserGameSource.platform.in_(platform_values))
         .count()
     )
-    if account.sync_started_at is not None:
+    queued = sync_state.is_queued(account, now) and account.sync_started_at is None
+    if account.sync_started_at is not None or queued:
         status_value = "syncing"
     elif account.sync_last_error:
         status_value = "error"
@@ -533,6 +553,8 @@ def platform_sync_status(platform: str, user: User = Depends(current_user), db: 
         "game_count": game_count,
         "last_sync_at": account.last_sync_at.isoformat() if account.last_sync_at else None,
         "error": account.sync_last_error,
+        # True while a pressed Sync waits for a worker to start it.
+        "queued": queued,
     }
 
 

@@ -472,7 +472,7 @@ class TestGeneralisedSyncTrigger:
 
         assert response.status_code == 202
         task_for.assert_called_once_with(platforms.PLAYSTATION)
-        fake_task.delay.assert_called_once_with(user.id, claimed=True)
+        fake_task.delay.assert_called_once_with(user.id)
 
     async def test_syncing_a_working_xbox_account_still_queues_the_xbox_task(self, client: AsyncClient, db):
         """The regression check the route move needs to pass."""
@@ -489,7 +489,7 @@ class TestGeneralisedSyncTrigger:
 
         assert response.status_code == 202
         task_for.assert_called_once_with(platforms.XBOX)
-        fake_task.delay.assert_called_once_with(user.id, claimed=True)
+        fake_task.delay.assert_called_once_with(user.id)
 
 
 @pytest.mark.asyncio
@@ -534,31 +534,60 @@ class TestGeneralisedUnlink:
 @pytest.mark.asyncio
 class TestPressingSyncIsVisibleAtOnce:
     """
-    A press of Sync only queues a task; a worker may pick it up seconds later.
-    The press itself must already show as "syncing" (Settings row and the
-    Library sources chip both read it), otherwise the button looks dead.
+    A press of Sync only queues a task; a worker may pick it up seconds later,
+    or never. The press must show as "syncing" at once (Settings row and the
+    Library sources chip both read it), and must stop showing as syncing if no
+    worker ever starts it.
     """
 
-    @pytest.mark.parametrize("platform", [platforms.XBOX, platforms.PLAYSTATION, platforms.SWITCH])
-    async def test_the_press_claims_the_sync_before_a_worker_starts(self, client: AsyncClient, db, platform):
+    def _linked(self, db, platform, **fields):
         user = make_user(db)
         account = sync_state.ensure_account(db, user, platform, "id-1")
         account.oauth_token = "tok"
+        for key, value in fields.items():
+            setattr(account, key, value)
         db.commit()
+        return user, account
+
+    @pytest.mark.parametrize("platform", [platforms.XBOX, platforms.PLAYSTATION, platforms.SWITCH])
+    async def test_the_press_reads_as_queued_before_a_worker_starts(self, client: AsyncClient, db, platform):
+        user, _ = self._linked(db, platform)
 
         with patch("api.platforms._sync_task_for") as task_for:
             response = await client.post(f"/api/platforms/{platform}/sync")
 
         assert response.status_code == 202
-        task_for.return_value.delay.assert_called_once_with(user.id, claimed=True)
+        task_for.return_value.delay.assert_called_once_with(user.id)
         status = (await client.get(f"/api/platforms/{platform}/sync-status")).json()
         assert status["status"] == "syncing"
+        assert status["queued"] is True
 
-    async def test_a_second_press_while_syncing_does_not_queue_another(self, client: AsyncClient, db):
-        user = make_user(db)
-        account = sync_state.ensure_account(db, user, platforms.XBOX, "id-1")
-        account.oauth_token = "tok"
-        db.commit()
+    async def test_a_press_no_worker_ever_starts_stops_looking_like_a_sync(self, client: AsyncClient, db):
+        from datetime import datetime, timedelta, timezone
+
+        long_ago = datetime.now(timezone.utc) - sync_state.QUEUE_GRACE - timedelta(seconds=5)
+        self._linked(db, platforms.XBOX, sync_queued_at=long_ago.replace(tzinfo=None))
+
+        status = (await client.get("/api/platforms/xbox/sync-status")).json()
+        sources = (await client.get("/api/library/sync-status")).json()["sources"]
+
+        assert status["status"] != "syncing"
+        assert status["queued"] is False
+        assert next(s for s in sources if s["platform"] == platforms.XBOX)["status"] != "syncing"
+
+    async def test_a_press_after_an_expired_one_queues_again(self, client: AsyncClient, db):
+        from datetime import datetime, timedelta, timezone
+
+        long_ago = datetime.now(timezone.utc) - sync_state.QUEUE_GRACE - timedelta(seconds=5)
+        self._linked(db, platforms.XBOX, sync_queued_at=long_ago.replace(tzinfo=None))
+
+        with patch("api.platforms._sync_task_for") as task_for:
+            await client.post("/api/platforms/xbox/sync")
+
+        assert task_for.return_value.delay.call_count == 1
+
+    async def test_a_second_press_while_queued_does_not_queue_another(self, client: AsyncClient, db):
+        self._linked(db, platforms.XBOX)
 
         with patch("api.platforms._sync_task_for") as task_for:
             await client.post("/api/platforms/xbox/sync")
@@ -568,11 +597,10 @@ class TestPressingSyncIsVisibleAtOnce:
         assert second.json()["status"] == "syncing"
         assert task_for.return_value.delay.call_count == 1
 
-    async def test_a_queue_that_cannot_be_reached_releases_the_claim(self, client: AsyncClient, db):
-        user = make_user(db)
-        account = sync_state.ensure_account(db, user, platforms.XBOX, "id-1")
-        account.oauth_token = "tok"
-        db.commit()
+    async def test_a_queue_that_cannot_be_reached_releases_the_mark_and_keeps_the_old_error(
+        self, client: AsyncClient, db
+    ):
+        self._linked(db, platforms.XBOX, sync_last_error="Xbox authorisation expired")
 
         with patch("api.platforms._sync_task_for") as task_for:
             task_for.return_value.delay.side_effect = ConnectionError("broker down")
@@ -580,18 +608,29 @@ class TestPressingSyncIsVisibleAtOnce:
 
         assert response.status_code == 503
         status = (await client.get("/api/platforms/xbox/sync-status")).json()
-        assert status["status"] != "syncing"
+        assert status["status"] == "error"
+        assert status["error"] == "Xbox authorisation expired"
 
     async def test_the_library_sources_chip_shows_the_press_as_syncing(self, client: AsyncClient, db):
         """The header chip on the Library page reads a different route; it must agree."""
-        user = make_user(db)
-        account = sync_state.ensure_account(db, user, platforms.XBOX, "id-1")
-        account.oauth_token = "tok"
-        db.commit()
+        self._linked(db, platforms.XBOX)
 
         with patch("api.platforms._sync_task_for"):
             await client.post("/api/platforms/xbox/sync")
 
         sources = (await client.get("/api/library/sync-status")).json()["sources"]
-        xbox = next(s for s in sources if s["platform"] == platforms.XBOX)
-        assert xbox["status"] == "syncing"
+        assert next(s for s in sources if s["platform"] == platforms.XBOX)["status"] == "syncing"
+
+    async def test_a_worker_starting_clears_the_queued_mark(self, db):
+        from datetime import datetime, timezone
+
+        from tasks.sync_tasks import run_psn_sync
+
+        user, account = self._linked(db, platforms.PLAYSTATION, sync_queued_at=datetime.now(timezone.utc).replace(tzinfo=None))
+
+        with patch("services.psn.fetch_library", return_value={"titles": []}), patch(
+            "services.psn_sync.import_library", return_value={"imported": 0}
+        ):
+            run_psn_sync(db, account)
+
+        assert account.sync_queued_at is None

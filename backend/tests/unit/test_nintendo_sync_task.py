@@ -63,21 +63,6 @@ class TestSkipConditions:
 
         assert "skipped" not in result
 
-    def test_a_sync_the_press_already_claimed_still_runs(self, db, monkeypatch):
-        user = make_user(db)
-        account = _account(db, user, sync_started_at=datetime.now(timezone.utc))
-
-        monkeypatch.setattr(
-            "services.nintendo.fetch_library",
-            lambda token, na_id: {"titles": [], "device_count": 1},
-        )
-        monkeypatch.setattr("services.nintendo_sync.import_library", lambda db_, user_, titles: {"imported": 0})
-
-        result = run_switch_sync(db, account, claimed=True)
-
-        assert "skipped" not in result
-        assert account.sync_started_at is None
-
 
 class TestDetailsEnrichment:
     def test_a_successful_sync_starts_game_details_loading(self, db, monkeypatch):

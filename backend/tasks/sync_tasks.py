@@ -352,7 +352,7 @@ def kick_details_enrichment() -> None:
 
 
 @celery_app.task(name="tasks.sync_tasks.sync_xbox_library_task", bind=True, max_retries=2)
-def sync_xbox_library_task(self, user_id: int = None, claimed: bool = False):
+def sync_xbox_library_task(self, user_id: int = None):
     """
     Sync the linked Xbox library.
 
@@ -386,9 +386,10 @@ def sync_xbox_library_task(self, user_id: int = None, claimed: bool = False):
             return {"skipped": "xbox_account_has_no_token"}
 
         now = datetime.now(timezone.utc)
-        if not claimed and account.sync_started_at is not None and not sync_state.is_stale(account, now):
+        if account.sync_started_at is not None and not sync_state.is_stale(account, now):
             return {"skipped": "sync_already_in_progress"}
         account.sync_started_at = now
+        account.sync_queued_at = None
         db.commit()
 
         try:
@@ -439,7 +440,7 @@ def sync_xbox_library_task(self, user_id: int = None, claimed: bool = False):
             pass
 
 
-def run_psn_sync(db, account, claimed: bool = False) -> dict:
+def run_psn_sync(db, account) -> dict:
     """
     The actual PSN sync logic, kept separate from the Celery task wrapper so
     it can be called and tested directly — the `@celery_app.task` decorator
@@ -463,11 +464,12 @@ def run_psn_sync(db, account, claimed: bool = False) -> dict:
         return {"skipped": "psn_account_has_no_token"}
 
     now = datetime.now(timezone.utc)
-    if not claimed and account.sync_started_at is not None and not sync_state.is_stale(account, now):
+    if account.sync_started_at is not None and not sync_state.is_stale(account, now):
         return {"skipped": "sync_already_in_progress"}
     # Plain value, read before any commit can fail and expire the row.
     account_user_id = account.user_id
     account.sync_started_at = now
+    account.sync_queued_at = None
     db.commit()
 
     try:
@@ -493,7 +495,7 @@ def run_psn_sync(db, account, claimed: bool = False) -> dict:
 
 
 @celery_app.task(name="tasks.sync_tasks.sync_psn_library_task", bind=True, max_retries=2)
-def sync_psn_library_task(self, user_id: int = None, claimed: bool = False):
+def sync_psn_library_task(self, user_id: int = None):
     """
     Sync the linked PlayStation library.
 
@@ -519,7 +521,7 @@ def sync_psn_library_task(self, user_id: int = None, claimed: bool = False):
         if user_id is not None:
             query = query.filter(PlatformAccount.user_id == user_id)
         account = query.first()
-        return run_psn_sync(db, account, claimed=claimed)
+        return run_psn_sync(db, account)
     except Exception as exc:  # noqa: BLE001
         logger.exception("PSN sync crashed before it could report a failure")
         if account is not None:
@@ -537,7 +539,7 @@ def sync_psn_library_task(self, user_id: int = None, claimed: bool = False):
             pass
 
 
-def run_switch_sync(db, account, claimed: bool = False) -> dict:
+def run_switch_sync(db, account) -> dict:
     """
     The actual Nintendo Switch sync logic, kept separate from the Celery task
     wrapper so it can be called and tested directly — the same split
@@ -562,11 +564,12 @@ def run_switch_sync(db, account, claimed: bool = False) -> dict:
         return {"skipped": "switch_account_has_no_token"}
 
     now = datetime.now(timezone.utc)
-    if not claimed and account.sync_started_at is not None and not sync_state.is_stale(account, now):
+    if account.sync_started_at is not None and not sync_state.is_stale(account, now):
         return {"skipped": "sync_already_in_progress"}
     # Plain value, read before any commit can fail and expire the row.
     account_user_id = account.user_id
     account.sync_started_at = now
+    account.sync_queued_at = None
     db.commit()
 
     try:
@@ -599,7 +602,7 @@ def run_switch_sync(db, account, claimed: bool = False) -> dict:
 
 
 @celery_app.task(name="tasks.sync_tasks.sync_switch_library_task", bind=True, max_retries=2)
-def sync_switch_library_task(self, user_id: int = None, claimed: bool = False):
+def sync_switch_library_task(self, user_id: int = None):
     """
     Sync the linked Nintendo Switch library.
 
@@ -625,7 +628,7 @@ def sync_switch_library_task(self, user_id: int = None, claimed: bool = False):
         if user_id is not None:
             query = query.filter(PlatformAccount.user_id == user_id)
         account = query.first()
-        return run_switch_sync(db, account, claimed=claimed)
+        return run_switch_sync(db, account)
     except Exception as exc:  # noqa: BLE001
         logger.exception("Switch sync crashed before it could report a failure")
         if account is not None:
