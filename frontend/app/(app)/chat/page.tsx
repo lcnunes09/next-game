@@ -17,12 +17,13 @@ import type { ChatGameRef } from "@/types"
 import {
   chatErrorMessage, isRetryableChatError, CHAT_TIMEOUT_MS, GENERIC_CHAT_ERROR, MAX_CHAT_MESSAGE_CHARS, STILL_WORKING_MS, STOPPED_CHAT_MESSAGE,
 } from "@/lib/chatErrors"
-import { sendChat, sendChatFeedback, getGlossary, addGlossaryEntry, deleteGlossaryEntry, loadChatSessions, saveChatSession, deleteChatSession, type ChatTurn } from "@/lib/api"
+import { sendChat, sendChatFeedback, getGlossary, addGlossaryEntry, deleteGlossaryEntry, loadChatSessions, saveChatSession, deleteChatSession, type ChatChip, type ChatTurn } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
 import { warmAssistantSoon } from "@/lib/assistantWarmup"
 import { useAiEnabled } from "@/lib/hooks/useAiEnabled"
 import { AiOffNotice } from "@/components/AiOffNotice"
 import { AssistantWakeNote } from "@/components/AssistantWakeNote"
+import { QuestionChips } from "@/components/chat/QuestionChips"
 
 interface Message {
   role: "user" | "assistant"
@@ -39,6 +40,8 @@ interface Message {
   turnId?: number
   /** A word the chat did not recognise, offered to the player to teach. */
   suggestWord?: string
+  /** Tap-to-answer buttons, when this answer is a clarifying question. */
+  chips?: ChatChip[]
   /** An error turn the player may send again (not one they stopped). */
   retryable?: true
 }
@@ -280,14 +283,14 @@ function ChatPageBody() {
       .map(({ role, content }) => ({ role, content }))
 
     try {
-      const { response, source, dropped_sentences, games, turn_id, suggest_word } = await sendChat(text, { history, thread_id: activeId, signal: controller.signal })
+      const { response, source, dropped_sentences, games, turn_id, suggest_word, chips } = await sendChat(text, { history, thread_id: activeId, signal: controller.signal })
       // An empty answer is stored as a failed turn, never as a real one:
       // sent back later as history it would be refused by the backend.
       const answer = (response ?? "").trim()
       updateSession(
         activeId,
         [...newMessages, answer
-          ? { role: "assistant", content: response, source, dropped: dropped_sentences, games, ...(turn_id != null ? { turnId: turn_id } : {}), ...(suggest_word ? { suggestWord: suggest_word } : {}) }
+          ? { role: "assistant", content: response, source, dropped: dropped_sentences, games, ...(turn_id != null ? { turnId: turn_id } : {}), ...(suggest_word ? { suggestWord: suggest_word } : {}), ...(chips?.length ? { chips } : {}) }
           : { role: "assistant", content: GENERIC_CHAT_ERROR, error: true, retryable: true }],
       )
     } catch (err) {
@@ -501,6 +504,9 @@ function ChatPageBody() {
                   {msg.content}
                   {msg.role === "assistant" && <AnswerBadge source={msg.source} dropped={msg.dropped} />}
                   {msg.role === "assistant" && <ChatGameCards games={msg.games} />}
+                  {msg.role === "assistant" && !msg.error && i === activeMessages.length - 1 && (
+                    <QuestionChips chips={msg.chips} disabled={loading} onPick={(message) => send(message)} />
+                  )}
                   {msg.role === "assistant" && !msg.error && i === activeMessages.length - 1 && (
                     <GlossarySuggestion word={msg.suggestWord} games={msg.games} loadOptions={async () => (await getGlossary()).options} onSave={addGlossaryEntry} onDone={() => clearSuggestion(i)} />
                   )}
