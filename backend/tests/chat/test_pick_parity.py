@@ -83,6 +83,7 @@ async def test_a_hidden_library_game_is_never_picked(client, db):
         chat = await _chat_names(client)
         discover = await _discover_names(client)
     assert hidden.name not in chat and hidden.name not in discover
+    assert chat == discover[:5]
 
 
 async def test_an_edition_of_an_owned_game_is_never_picked(client, db):
