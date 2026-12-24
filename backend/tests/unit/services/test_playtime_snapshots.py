@@ -249,3 +249,16 @@ class TestCountsAndDelete:
         assert removed == 1
         assert [r.user_id for r in db.query(PlaytimeSnapshot).all()] == [other.id]
         assert db.query(UserGameSource).count() == 2
+
+
+class TestTimeComparison:
+    def test_aware_and_naive_times_for_the_same_moment_compare_equal(self):
+        aware = datetime(2026, 3, 1, 9, 0, tzinfo=timezone.utc)
+        assert snaps._norm(aware) == snaps._norm(aware.replace(tzinfo=None))
+
+    def test_a_different_moment_compares_unequal(self):
+        aware = datetime(2026, 3, 1, 9, 0, tzinfo=timezone.utc)
+        assert snaps._norm(aware) != snaps._norm(datetime(2026, 3, 1, 10, 0))
+
+    def test_none_stays_none(self):
+        assert snaps._norm(None) is None
