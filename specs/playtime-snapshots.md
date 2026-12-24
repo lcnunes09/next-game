@@ -128,6 +128,7 @@ Unique `(user_id, game_id, platform, week_start)`; index `(user_id, week_start)`
 ## 6. Open questions
 
 - [ ] Switch daily figures: if the owner later wants a Switch calendar or hours, the sync would need to keep the per-day figures it now sums. Not planned.
+- [ ] After a merge, a kept game with several copies on one platform sums them from the next week, so "minutes between snapshots" can show one jump. The wrap-up should treat a jump on the merge week as unreliable.
 - [ ] Does the Xbox achievements response carry a Mythic marker? Needs one real payload.
 - [ ] How far back the Switch service returns daily figures is unconfirmed until tested with a real paired console.
 

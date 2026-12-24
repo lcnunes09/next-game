@@ -62,13 +62,19 @@ def record_playtime_snapshot(db, user_id: int, platform: str) -> None:
     from models import User
 
     try:
+        # Save what the sync just set (its finish time, a cleared error) first,
+        # so a snapshot failure below cannot roll those back.
+        db.commit()
         user = db.get(User, user_id)
         if user is not None:
             playtime_snapshots.record_week(db, user, platform=platform)
             db.commit()
     except Exception:  # noqa: BLE001
-        db.rollback()
         logger.exception("Could not record the playtime snapshot after the %s sync", platform)
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not roll back after a playtime snapshot failure")
 
 
 def record_all_playtime_snapshots(db) -> dict:

@@ -125,3 +125,39 @@ def test_a_snapshot_error_does_not_fail_the_sync(db, monkeypatch):
     assert result == {"imported": 3}
     assert account.sync_last_error is None
     assert account.sync_started_at is None
+
+
+def test_a_snapshot_error_keeps_the_syncs_finish_time(db, monkeypatch):
+    user = make_user(db)
+    account = _account(db, user, platforms.PLAYSTATION)
+    monkeypatch.setattr("services.psn.fetch_library", lambda token: {"titles": []})
+    monkeypatch.setattr("services.psn_sync.import_library", lambda d, u, t: {"imported": 3})
+    monkeypatch.setattr(sync_tasks.playtime_snapshots, "record_week",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("disk full")))
+    account.sync_last_error = "old problem"
+    db.commit()
+
+    sync_tasks.run_psn_sync(db, account)
+    db.expire_all()
+
+    saved = db.get(PlatformAccount, account.id)
+    assert saved.last_sync_at is not None
+    assert saved.sync_last_error is None
+
+
+def test_a_failing_rollback_still_does_not_raise(db, monkeypatch):
+    user = make_user(db)
+    monkeypatch.setattr(sync_tasks.playtime_snapshots, "record_week",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    with monkeypatch.context() as broken:
+        broken.setattr(db, "rollback", lambda: (_ for _ in ()).throw(RuntimeError("connection lost")))
+        sync_tasks.record_playtime_snapshot(db, user.id, platforms.STEAM)
+
+
+def test_the_helper_records_for_the_steam_sync_path(db):
+    user = make_user(db)
+    _library(db, user, platforms.STEAM)
+
+    sync_tasks.record_playtime_snapshot(db, user.id, platforms.STEAM)
+
+    assert db.query(PlaytimeSnapshot).one().platform == "steam"

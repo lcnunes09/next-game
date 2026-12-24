@@ -119,6 +119,15 @@ class TestRecordWeek:
         assert row.playtime_minutes is None
         assert row.last_played is not None
 
+    def test_timezone_aware_times_do_not_make_a_repeat_run_look_like_a_change(self, db):
+        user = make_user(db)
+        _owned(db, user, "A", minutes=600, last_played=datetime(2026, 3, 1, 9, 0, tzinfo=timezone.utc),
+               synced_at=datetime(2026, 3, 3, 6, 0, tzinfo=timezone.utc))
+        snaps.record_week(db, user, now=WED)
+        db.commit()
+
+        assert snaps.record_week(db, user, now=WED) == 0
+
     def test_a_game_never_played_is_skipped(self, db):
         user = make_user(db)
         _owned(db, user, "Owned only", minutes=0)
