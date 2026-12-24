@@ -162,7 +162,7 @@ async def test_a_chip_answer_narrows_what_the_model_may_pick_and_says_so(client,
     assert ASKING not in body["response"]
 
 
-async def test_just_pick_goes_to_the_model_with_the_original_question_and_states_the_assumption(client, db):
+async def test_just_pick_sends_the_first_question_to_the_model_and_states_the_assumption(client, db):
     seed_library(db, make_user(db), n=12)
     first, _ = await _send(client, VAGUE)
     body, fake = await _send(client, "Just pick for me", history=_round(VAGUE, first["response"]))
