@@ -225,13 +225,18 @@ def _would_recommend_by_game(user: User, db: Session) -> dict[int, bool]:
     }
 
 
-def build_user_profile_dict(user: User, db: Session) -> dict:
+def build_user_profile_dict(user: User, db: Session, *, taste_only: bool = False) -> dict:
     """
     Build user profile dictionary for feature engineering.
     
     Args:
         user: User object
         db: Database session
+        taste_only: Skip the ranking-only parts — the taste embedding (a model
+            call, and a cold start when the embedder is idle) and the feedback
+            signals (an extra query). `taste_embedding` is then None and the
+            feedback keys are absent. For callers that only show the inferred
+            genre/theme preferences (GET /api/profile/taste-preview).
     
     Returns:
         Dict with genre_prefs, theme_prefs, questionnaire_responses
@@ -346,7 +351,7 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
                 taste_text_parts.append(description_snippet)
 
     taste_embedding = None
-    if taste_text_parts:
+    if taste_text_parts and not taste_only:
         taste_text = " ".join(taste_text_parts)
         try:
             taste_embedding = embed_text(taste_text)
@@ -392,7 +397,7 @@ def build_user_profile_dict(user: User, db: Session) -> dict:
         # entries in this list even though it contributes to genre_prefs/
         # theme_prefs above.
         "played_games_by_weight": played_games_by_weight,
-        **_feedback_signals(user, db),
+        **({} if taste_only else _feedback_signals(user, db)),
     }
 
 

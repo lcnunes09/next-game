@@ -56,7 +56,7 @@ def get_taste_preview(db: Session = Depends(get_db), steam_id: str = Depends(cur
     not a final answer.
     """
     user = get_or_create_user_for_session(db, steam_id)
-    profile = build_user_profile_dict(user, db)
+    profile = build_user_profile_dict(user, db, taste_only=True)
     return {
         "genres": _rank_taste_entries(profile["genre_prefs"], profile["top_genres"]),
         "themes": _rank_taste_entries(profile["theme_prefs"], profile["top_themes"]),
