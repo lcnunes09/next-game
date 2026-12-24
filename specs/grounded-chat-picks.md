@@ -112,5 +112,9 @@ The ranker learns taste from games with playtime (or rated with playtime). With 
 - [x] Cold picks are not saved as deliveries: they are not ranker output, so outcomes measured from them would skew calibration. The "I already have X" feedback still works.
 - Threshold: fewer than 3 seed games (`COLD_START_SEEDS`). A guess, to be revisited with real calibration data.
 
+### Ratings in reasons
+- [x] When the ranker's closest library game has a rating from the player, the reason shows it: "(12h, played, you rated it 9/10)". An unrated game claims nothing.
+- [x] The genre sentence adds "you rated K of N, averaging X/10" when at least one game of that genre is rated, and says nothing about ratings otherwise.
+
 ### Not yet
-- Ratings in reasons.
+- None in this section.

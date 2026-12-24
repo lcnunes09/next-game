@@ -381,7 +381,8 @@ def _reason(game: Game, genre_facts: dict[str, _GenreFact],
     seed = (owned or {}).get(ranker.seed_game_id) if ranker else None
     if ranker is not None and ranker.comparison in ("strong", "weak") and seed is not None and seed.game is not None:
         loose = "only a loose match to" if ranker.comparison == "weak" else "closest to"
-        base = f"{loose} your {_safe(seed.game.name)} ({_fmt_hours(seed.playtime_minutes)}, {seed.status})"
+        mine = f", you rated it {seed.personal_rating}/10" if seed.personal_rating else ""
+        base = f"{loose} your {_safe(seed.game.name)} ({_fmt_hours(seed.playtime_minutes)}, {seed.status}{mine})"
         if game.igdb_rating:
             base += f". IGDB rating {game.igdb_rating:.0f}"
         base += "."
@@ -404,6 +405,9 @@ def _genre_reason(game: Game, genre_facts: dict[str, _GenreFact]) -> str:
     text = f"{genre}: you have {_fmt_hours(fact.minutes)} across {len(fact.games)} {genre} games"
     if closest is not None:
         text += f", the closest being {_safe(closest.game.name)} ({_fmt_hours(closest.playtime_minutes)}, {closest.status})"
+    rated = [ug.personal_rating for ug in fact.games if ug.personal_rating]
+    if rated:
+        text += f"; you rated {len(rated)} of {len(fact.games)}, averaging {round(sum(rated) / len(rated), 1):g}/10"
     if game.igdb_rating:
         text += f". IGDB rating {game.igdb_rating:.0f}"
     return text + "."
