@@ -462,7 +462,32 @@ def trigger_platform_sync(platform: str, user: User = Depends(current_user), db:
             detail=f"The {platforms.label(platform)} authorisation is missing. Link the account again.",
         )
 
-    _sync_task_for(platform).delay(user.id)
+    now = datetime.now(timezone.utc)
+    if account.sync_started_at is not None:
+        if sync_state.is_stale(account, now):
+            account.sync_started_at = None
+        else:
+            return {"status": "syncing", "platform": platform}
+
+    # Claim the sync now, as Steam's route does. A worker may pick the task up
+    # seconds later; without the claim the account still reads as idle in the
+    # meantime, and neither the Settings row nor the Library sources chip would
+    # show that the press did anything. The task knows to treat this claim as
+    # its own (claimed=True) instead of skipping as "already in progress".
+    account.sync_started_at = now
+    account.sync_last_error = None
+    db.commit()
+
+    try:
+        _sync_task_for(platform).delay(user.id, claimed=True)
+    except Exception:  # noqa: BLE001 - any broker failure means nothing was queued
+        logger.exception("Could not queue the %s sync", platforms.label(platform))
+        account.sync_started_at = None
+        db.commit()
+        raise HTTPException(
+            status_code=503,
+            detail="The sync could not be queued. Check that the background worker is running, then try again.",
+        )
     return {"status": "syncing", "platform": platform}
 
 

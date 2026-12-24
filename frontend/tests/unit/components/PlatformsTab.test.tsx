@@ -11,6 +11,7 @@ import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { PlatformsTab } from "@/app/(app)/settings/tabs/PlatformsTab"
 import * as api from "@/lib/api"
+import { toast } from "sonner"
 import type { PlatformAccount, PlatformSyncStatus } from "@/lib/api"
 
 vi.mock("@/lib/api")
@@ -407,6 +408,91 @@ describe("PlatformsTab", () => {
       render(<PlatformsTab />)
 
       await waitFor(() => expect(screen.getByText(/no longer works/)).toBeInTheDocument())
+    })
+  })
+
+  // A press of Sync only *queues* a task. The server reports "syncing" once a
+  // worker has claimed it, which can lag behind the press (queue wait, slow
+  // start), so the first status read after the press says "complete" again.
+  // The tab must keep showing progress through that gap and then report how
+  // the sync ended, instead of looking like the press did nothing.
+  describe("feedback after pressing Sync", () => {
+    const PREVIOUS = "2026-12-12T10:00:00+00:00"
+    const FRESH = "2026-12-24T19:30:00+00:00"
+
+    function setup(statuses: PlatformSyncStatus[]) {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      vi.mocked(api.getPlatforms).mockResolvedValue([
+        platform({ platform: "xbox", label: "Xbox", linked: true, last_sync_at: PREVIOUS }),
+      ])
+      vi.mocked(api.syncPlatform).mockResolvedValue({ status: "syncing" })
+      const queue = [...statuses]
+      vi.mocked(api.getPlatformSyncStatus).mockImplementation(async () => (queue.length > 1 ? queue.shift()! : queue[0]))
+    }
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it("keeps showing progress while the worker has not claimed the sync yet", async () => {
+      const idle: PlatformSyncStatus = { status: "complete", game_count: 31, last_sync_at: PREVIOUS }
+      setup([idle])
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      render(<PlatformsTab />)
+
+      await user.click(await screen.findByRole("button", { name: /sync/i }))
+
+      expect(await screen.findByText(/importing your library/i)).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /sync/i })).toBeDisabled()
+    })
+
+    it("reports success with the game count once the sync finishes", async () => {
+      const idle: PlatformSyncStatus = { status: "complete", game_count: 31, last_sync_at: PREVIOUS }
+      setup([
+        idle,
+        idle,
+        { status: "syncing", game_count: 31, last_sync_at: PREVIOUS },
+        { status: "complete", game_count: 34, last_sync_at: FRESH },
+      ])
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      render(<PlatformsTab />)
+
+      await user.click(await screen.findByRole("button", { name: /sync/i }))
+      await vi.advanceTimersByTimeAsync(10_000)
+
+      expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/Xbox synced.*34 games/))
+      await waitFor(() => expect(screen.queryByText(/importing your library/i)).not.toBeInTheDocument())
+      expect(screen.getByRole("button", { name: /sync/i })).toBeEnabled()
+    })
+
+    it("reports the failure when the sync ends in an error", async () => {
+      const idle: PlatformSyncStatus = { status: "complete", game_count: 31, last_sync_at: PREVIOUS }
+      setup([
+        idle,
+        idle,
+        { status: "syncing", game_count: 31, last_sync_at: PREVIOUS },
+        { status: "error", game_count: 31, last_sync_at: PREVIOUS, error: "Xbox sync failed: timeout" },
+      ])
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      render(<PlatformsTab />)
+
+      await user.click(await screen.findByRole("button", { name: /sync/i }))
+      await vi.advanceTimersByTimeAsync(10_000)
+
+      expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/Xbox sync failed: timeout/))
+    })
+
+    it("says so when no worker picks the sync up in time", async () => {
+      const idle: PlatformSyncStatus = { status: "complete", game_count: 31, last_sync_at: PREVIOUS }
+      setup([idle])
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      render(<PlatformsTab />)
+
+      await user.click(await screen.findByRole("button", { name: /sync/i }))
+      await vi.advanceTimersByTimeAsync(45_000)
+
+      expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/didn't start|did not start/i))
+      expect(screen.getByRole("button", { name: /sync/i })).toBeEnabled()
     })
   })
 

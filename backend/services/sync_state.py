@@ -103,6 +103,8 @@ def skip_if_token_unreadable(db: Session, account: PlatformAccount) -> Optional[
     if account.oauth_token is not token_crypto.UNREADABLE:
         return None
     account.sync_last_error = sync_messages.TOKEN_UNREADABLE
+    # A press of Sync may already have claimed the account; give it back.
+    account.sync_started_at = None
     db.commit()
     return {"skipped": "token_unreadable"}
 

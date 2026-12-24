@@ -62,6 +62,20 @@ class TestSkipConditions:
 
         assert "skipped" not in result
 
+    def test_a_sync_the_press_already_claimed_still_runs(self, db, monkeypatch):
+        """The Sync button claims the account when it queues the task, so the
+        worker must treat that claim as its own rather than skip."""
+        user = make_user(db)
+        account = _account(db, user, sync_started_at=datetime.now(timezone.utc))
+
+        monkeypatch.setattr("services.psn.fetch_library", lambda token: {"titles": []})
+        monkeypatch.setattr("services.psn_sync.import_library", lambda db_, user_, titles: {"imported": 0})
+
+        result = run_psn_sync(db, account, claimed=True)
+
+        assert "skipped" not in result
+        assert account.sync_started_at is None
+
 
 class TestSuccessfulSync:
     def test_imports_and_records_last_sync_at(self, db, monkeypatch):
