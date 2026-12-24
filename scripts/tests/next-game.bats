@@ -999,6 +999,12 @@ compose_services() {
   [[ "$(help_entry status)" == *"daily backup"* ]]
 }
 
+@test "help says restart does not re-read .env or 1Password and up does" {
+  [[ "$(help_entry restart)" == *"does not re-read .env or 1Password"* ]]
+  [[ "$(help_entry restart)" == *"next-game up"* ]]
+  [[ "$(help_entry up)" == *"re-reads .env"* ]]
+}
+
 @test "help, -h and --help print the same text and exit 0" {
   run "$SCRIPTS/next-game" help
   local expected="$output"

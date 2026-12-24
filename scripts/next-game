@@ -331,12 +331,15 @@ usage() {
 
   help_section "Run the app"
   help_cmd "up [--no-llm]" "up --no-llm" \
-    "Start the app and wait until the backend is healthy." \
+    "Start the app and wait until the backend is healthy. Also the way to apply" \
+    "a changed .env or 1Password value: up re-reads .env and 1Password and" \
+    "recreates the containers that changed." \
     "--no-llm leaves the Ollama container stopped."
   help_cmd "down" "down" \
     "Stop and remove the containers. Data volumes are kept."
   help_cmd "restart [service]" "restart celery" \
-    "Restart one service (default: backend) and wait if it is the backend."
+    "Restart one service (default: backend) and wait if it is the backend." \
+    "WARNING: restart does not re-read .env or 1Password; run next-game up to apply a change."
   help_cmd "status" "status" \
     "Show every container, the backend's health, which commit the running" \
     "app was built from, and whether the daily backup is on or off."

@@ -57,8 +57,8 @@ class Settings(BaseSettings):
             return (
                 "XBOX_CLIENT_ID or XBOX_CLIENT_SECRET still holds an unresolved "
                 "1Password reference, so 1Password did not fill it in. Sign in to "
-                "1Password again (or run `next-game secrets off`), then restart "
-                "NextGame."
+                "1Password again (or run `next-game secrets off`), then run "
+                "`next-game up`; a plain restart does not read 1Password."
             )
         if not _GUID_RE.fullmatch(client_id):
             return (

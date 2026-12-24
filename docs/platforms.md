@@ -5,9 +5,8 @@ optional extras that add the games you played there, with playtime and
 (where the platform has them) achievements, next to your Steam library.
 Each one is linked in **Settings → Platforms**.
 
-After editing `.env`, recreate the containers so they pick the change up
-(`docker compose restart` keeps the old values):
-`docker compose up -d --force-recreate`.
+After editing `.env` (or a value in your 1Password item), run `next-game up`
+so the containers pick the change up. `next-game restart` keeps the old values.
 
 If a link or sync fails, see [troubleshooting.md](troubleshooting.md).
 What each platform receives from you is listed in the
@@ -69,7 +68,7 @@ XBOX_CLIENT_SECRET=your_client_secret_value
 ```
 
 ```bash
-docker compose up -d --force-recreate backend celery celery-beat
+next-game up
 ```
 
 Then go to **Settings → Platforms → Link**, sign in with the Microsoft account

@@ -10,14 +10,14 @@ const SIGN_IN_ERRORS: Record<string, { title: string; detail: string }> = {
   steam_key_missing: {
     title: "Steam API key not set",
     detail:
-      "Add STEAM_API_KEY to your .env file, then run `docker compose up -d --force-recreate`. " +
-      "A plain restart will not pick up .env changes. Generate a key at steamcommunity.com/dev/apikey.",
+      "Add STEAM_API_KEY to your .env file, then run `next-game up`. " +
+      "A plain restart will not pick up .env or 1Password changes. Generate a key at steamcommunity.com/dev/apikey.",
   },
   steam_key_invalid: {
     title: "Steam rejected the API key",
     detail:
       "STEAM_API_KEY is set but Steam refused it. Check the value in your .env file for typos, then run " +
-      "`docker compose up -d --force-recreate` so the containers pick up the change.",
+      "`next-game up` so the containers pick up the change.",
   },
   steam_unavailable: {
     title: "Couldn't reach Steam",
@@ -36,7 +36,7 @@ const SIGN_IN_ERRORS: Record<string, { title: string; detail: string }> = {
     title: "Allowed Steam account not set",
     detail:
       "Add ALLOWED_STEAM_ID (your 17-digit Steam ID, e.g. from steamid.io) to your .env file, then run " +
-      "`docker compose up -d --force-recreate`.",
+      "`next-game up`.",
   },
   verification_failed: {
     title: "Steam sign-in couldn't be verified",
