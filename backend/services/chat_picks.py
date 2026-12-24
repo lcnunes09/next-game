@@ -125,7 +125,8 @@ def cold_start_candidates(user: User, db: Session, n: int, exclude_game_ids: fro
         if not ids:
             return []
         library_genres = {genre for (genres,) in db.query(Game.genres).join(UserGame, UserGame.game_id == Game.id)
-                          .filter(UserGame.user_id == user.id).all() for genre in (genres or [])}
+                          .filter(UserGame.user_id == user.id, UserGame.hidden.is_(False)).all()
+                          for genre in (genres or [])}
         games = db.query(Game).filter(Game.id.in_(ids)).all()
         games.sort(key=lambda g: (not (set(g.genres or []) & library_genres), -(g.igdb_rating or 0), g.name or ""))
         return [{"game_id": g.id, "name": g.name} for g in games[:n]]
@@ -425,14 +426,52 @@ def _seed_ids(user: User, db: Session) -> list:
         return [0] * COLD_START_SEEDS
 
 
-def _cold_reason(game: Game, genre_facts: dict[str, _GenreFact]) -> str:
-    """Only what is true: the IGDB rating and whether the library holds the
-    genre. No similarity and no strength is claimed."""
+def _cold_state(user: User, db: Session, rows: list[UserGame]) -> str:
+    """Why the ranker has no taste to go on, so the note says only what is true:
+    "empty" (nothing in the library), "hidden" (the only games with play time
+    are hidden ones, which never feed taste), "thin" (some play time or a
+    played status, but below what the ranker learns from) or "untouched"."""
+    if not rows:
+        return "empty"
+    if any((ug.playtime_minutes or 0) > 0 or ug.status in ("played", "playing") for ug in rows):
+        return "thin"
+    hidden_played = db.query(UserGame.id).filter(
+        UserGame.user_id == user.id, UserGame.hidden.is_(True), UserGame.playtime_minutes > 0).first()
+    return "hidden" if hidden_played else "untouched"
+
+
+_COLD_NOTES = {
+    "empty": "Your library is empty, so I can't match your taste. These are well-rated games from the catalog; "
+             "suggestions get more personal once you add and play some.",
+    "hidden": "The only games with play time in your library are hidden, and hidden games are left out of taste "
+              "matching, so I can't match your taste yet.",
+    "thin": "None of your games has enough recorded play time to learn from, so I can't match your taste yet.",
+    "untouched": "You haven't played any of the games in your library yet, so I can't match your taste.",
+}
+_COLD_NOTE_TAIL = " suggestions get more personal once you play and rate a few."
+
+
+def _cold_note(state: str, genre_match: bool) -> str:
+    if state == "empty":
+        return _COLD_NOTES["empty"]
+    lead = "These are well-rated games, starting with genres you already own;" if genre_match else \
+        "These are well-rated games;"
+    return f"{_COLD_NOTES[state]} {lead}{_COLD_NOTE_TAIL}"
+
+
+def _cold_reason(game: Game, genre_facts: dict[str, _GenreFact], state: str = "untouched") -> str:
+    """Only what is true: the IGDB rating and what the library holds in the
+    genre. No similarity, rating of the player's or strength is claimed."""
     rating = f"IGDB rating {game.igdb_rating:.0f}. " if game.igdb_rating else ""
     owned = [g for g in (game.genres or []) if g in genre_facts]
+    if state == "empty":
+        return f"{rating}Broad pick, not a match to your taste.".strip()
     if owned:
         genre = max(owned, key=lambda g: (len(genre_facts[g].games), g))
-        mine = f"You own {len(genre_facts[genre].games)} {genre} games, none played yet"
+        count = len(genre_facts[genre].games)
+        mine = f"You own {count} {genre} game{'s' if count != 1 else ''}"
+        if state == "untouched":
+            mine += ", none played yet"
     else:
         mine = "None of its genres are in your library"
     return f"{rating}{mine}, so this is a broad pick, not a match to your taste."
@@ -470,6 +509,7 @@ def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, hi
     # With no seed the ranker returns nothing; a library with 1-2 gets a rough
     # ranking and a note saying so.
     cold = not seed_ids
+    cold_state = _cold_state(user, db, rows) if cold else ""
     provider = candidates or (cold_start_candidates if cold else discover_candidates)
     owned_ids = {gid for (gid,) in db.query(UserGame.game_id).filter(UserGame.user_id == user.id).all()}
     owned_names = {_norm_term(_safe(ug.game.name)) for ug in rows if ug.game is not None}
@@ -529,16 +569,15 @@ def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, hi
     _track(db, user, request, kept, [] if cold else chosen,
            {gid: r.strength for gid, r in rankers.items() if r is not None and r.strength is not None},
            thread_id)
-    lines = [(_safe(g.name), _cold_reason(g, genre_facts) if cold else _reason(g, genre_facts, rankers[g.id], owned_by_game))
+    lines = [(_safe(g.name), _cold_reason(g, genre_facts, cold_state) if cold else _reason(g, genre_facts, rankers[g.id], owned_by_game))
              for g in kept + chosen]
     if not lines:
         return ("I found no games outside your library to suggest right now. The catalog may be empty, "
                 "or everything in it is already in your library or already suggested here.")
     notes = []
     if cold:
-        notes.append("You haven't played any of the games in your library yet, so I can't match your taste. "
-                     "These are well-rated games, starting with genres you already own; suggestions get more "
-                     "personal once you play and rate a few.")
+        picked = [g for g in kept + chosen if set(g.genres or []) & set(genre_facts)]
+        notes.append(_cold_note(cold_state, bool(picked)))
     elif len(seed_ids) < COLD_START_SEEDS:
         count = len(seed_ids)
         notes.append(f"I'm going on only {count} game{'s' if count != 1 else ''} you have played, "
