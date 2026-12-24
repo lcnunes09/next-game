@@ -68,7 +68,7 @@ Endpoint: `GET /api/wrap-up?year=YYYY&platforms=steam,xbox,playstation,nintendo`
 **Changes**:
 - `backend/services/wrap_up.py` — pure card builders plus one assembler.
 - `backend/api/wrap_up.py` — the endpoint; `backend/schemas.py` — response envelope.
-- `frontend/app/(app)/wrap-up/` — page, cards, story mode; nav entry under Insights.
+- `frontend/app/(app)/wrap-up/` — page, cards, story mode; reached from a link on the Stats page.
 
 **Cards in Phase 1**
 | # | Card | State today |
@@ -77,8 +77,8 @@ Endpoint: `GET /api/wrap-up?year=YYYY&platforms=steam,xbox,playstation,nintendo`
 | 2 | Games played across platforms | `available` |
 | 3 | Top game | `partial` (lifetime hours) |
 | 4 | Most played, top 10 | `partial` (lifetime hours) |
-| 5 | Welcome back | `partial` (from achievement unlock dates) |
-| 6 | What you like to play | `available` |
+| 5 | Welcome back | `partial` (from achievement unlock dates; "first unlock", not first played) |
+| 6 | What you like to play | `partial` (games with no reported hours count as one hour) |
 | 7 | Platinum, Mythic, Steam 100% | `partial`; Mythic `needs_data` |
 | 8 | Play calendar and streak | `partial` (days with a dated event) |
 | 9 | Rhythm | `partial` (weekday only; hour of day needs session times) |
@@ -101,6 +101,8 @@ Story and poster images with cover art. The account name is hidden by default, w
 ## 5. Open questions
 
 - [ ] Player-type thresholds are starting values to tune on a real year.
+- [ ] Days are cut at midnight UTC because stored times are UTC; a local-time setting would need the owner's time zone.
+- [ ] The year picker offers the current and two previous years.
 
 ---
 
@@ -109,3 +111,4 @@ Story and poster images with cover art. The account name is hidden by default, w
 | Date | Change | Author |
 |---|---|---|
 | 2026-12-24 | Initial spec, phase 1 | Claude |
+| 2026-12-24 | Review fixes: 100% dated by last unlock, platform filter covers achievements, completion date counts as evidence | Claude |

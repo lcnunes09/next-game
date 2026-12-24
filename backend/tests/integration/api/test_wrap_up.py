@@ -90,3 +90,11 @@ async def test_other_years_are_not_mixed_in(client: AsyncClient, db):
     body = (await client.get("/api/wrap-up", params={"year": YEAR - 1})).json()
     assert body["year"] == YEAR - 1
     assert body["has_activity"] is False
+
+
+async def test_empty_platforms_value_means_no_filter(client: AsyncClient, db):
+    user = make_user(db)
+    _played_game(db, user, "Any", 9)
+    body = (await client.get("/api/wrap-up", params={"platforms": ""})).json()
+    assert body["platforms"] == ["playstation", "xbox", "steam", "nintendo"]
+    assert body["has_activity"] is True

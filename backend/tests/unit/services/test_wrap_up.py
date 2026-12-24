@@ -142,8 +142,7 @@ def test_total_hours_needs_snapshots_and_never_fakes_year_hours():
 
 def test_top_game_is_most_lifetime_minutes_with_share_and_achievements():
     a = game(1, "Small", [src(minutes=60, last_played=datetime(YEAR, 1, 1))])
-    b = game(2, "Big", [src(minutes=180, last_played=datetime(YEAR, 1, 1))],
-             achievement_count=10, achievement_unlocked=4)
+    b = game(2, "Big", [src(minutes=180, last_played=datetime(YEAR, 1, 1), unlocked=4, total=10)])
     by_id, _ = cards([a, b])
     card = by_id["top_game"]
     assert card["status"] == "partial"
@@ -218,7 +217,7 @@ def test_taste_weights_genres_and_tags_by_hours_without_double_counting():
     words = {x["word"]: x["weight"] for x in by_id["taste"]["data"]["words"]}
     assert words["RPG"] == 2.0
     assert set(words) == {"RPG", "Action", "Open World"}
-    assert by_id["taste"]["status"] == "available"
+    assert by_id["taste"]["status"] == "partial"
 
 
 def test_taste_gives_games_without_hours_a_minimum_weight():
@@ -259,7 +258,7 @@ def test_completion_is_no_data_when_nothing_finished_but_keeps_mythic_marker():
 
 
 def test_completion_totals_unlocks_across_played_games():
-    g = game(1, achievement_count=20, achievement_unlocked=12)
+    g = game(1, sources=[src("steam", 60, datetime(YEAR, 1, 1), 12, 20)])
     by_id, _ = cards([g])
     assert by_id["completion"]["data"]["unlocked"] == 12
     assert by_id["completion"]["data"]["possible"] == 20
@@ -365,3 +364,49 @@ def test_types_needing_rhythm_data_are_listed_as_off():
     off = {t["key"] for t in by_id["player_type"]["data"]["needs_data"]}
     assert off == {"regular", "night_owl", "weekend_warrior"}
     assert by_id["player_type"]["status"] == "partial"
+
+
+# ── review fixes ─────────────────────────────────────────────────────────────
+
+def test_old_hundred_percent_with_a_new_completion_date_is_not_this_years():
+    g = game(1, "Old", [src("steam", 60, datetime(YEAR, 1, 1), 5, 5)], completed_at=datetime(YEAR, 6, 1))
+    events = [EventRow(1, "steam", datetime(2020, 3, 3), None)]
+    by_id, _ = cards([g], events)
+    assert by_id["completion"]["data"]["steam_100"] == []
+
+
+def test_hundred_percent_is_dated_by_its_last_unlock():
+    g = game(1, "New", [src("steam", 60, datetime(YEAR, 1, 1), 5, 5)], completed_at=datetime(YEAR - 1, 6, 1))
+    events = [EventRow(1, "steam", datetime(YEAR - 1, 3, 3), None), EventRow(1, "steam", datetime(YEAR, 2, 2), None)]
+    by_id, _ = cards([g], events)
+    assert [e["name"] for e in by_id["completion"]["data"]["steam_100"]] == ["New"]
+
+
+def test_achievement_totals_follow_the_platform_filter():
+    g = game(1, "Both", [src("steam", 60, datetime(YEAR, 1, 1), 5, 10), src("xbox", 60, datetime(YEAR, 1, 1), 1, 10)])
+    by_id, _ = cards([g], platforms=["xbox"])
+    assert (by_id["completion"]["data"]["unlocked"], by_id["completion"]["data"]["possible"]) == (1, 10)
+    assert by_id["top_game"]["data"]["achievements"] == {"unlocked": 1, "total": 10}
+
+
+def test_game_completed_this_year_counts_as_played_without_other_dates():
+    g = game(1, "Quiet", [src("steam", 60, datetime(YEAR - 1, 5, 5), 5, 5)], completed_at=datetime(YEAR, 4, 4))
+    by_id, _ = cards([g])
+    assert by_id["games_played"]["data"]["count"] == 1
+    assert [e["name"] for e in by_id["completion"]["data"]["steam_100"]] == ["Quiet"]
+
+
+def test_empty_platform_list_means_all_platforms():
+    _, result = cards([], platforms=[])
+    assert result["platforms"] == list(w.GROUPS)
+
+
+def test_year_boundaries_and_a_streak_across_a_month_end():
+    g = game(1, sources=[src(minutes=60, last_played=datetime(YEAR, 1, 1, 0, 0))])
+    events = [EventRow(1, "steam", datetime(YEAR - 1, 12, 31, 23, 59), None)] + [
+        EventRow(1, "steam", datetime(YEAR, 3, d), None) for d in (30, 31)
+    ] + [EventRow(1, "steam", datetime(YEAR, 4, 1), None)]
+    by_id, _ = cards([g], events)
+    data = by_id["calendar"]["data"]
+    assert "2026-01-01" in data["days"] and f"{YEAR - 1}-12-31" not in data["days"]
+    assert data["longest_streak"] == 3 and data["streak_end"] == "2026-04-01"

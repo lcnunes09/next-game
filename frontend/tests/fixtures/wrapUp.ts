@@ -26,7 +26,7 @@ export function wrapUpFixture(overrides: Partial<WrapUpRead> = {}): WrapUpRead {
       id: "comebacks", status: "partial", note: "From unlock dates.",
       data: { entries: [{ ...game(3, "Old Favourite"), first_year: 2020, last_year_before: 2022 }] },
     },
-    { id: "taste", status: "available", note: "Sized by hours.", data: { words: [{ word: "Roguelike", weight: 80 }, { word: "Platformer", weight: 20 }, { word: "Indie", weight: 10 }] } },
+    { id: "taste", status: "partial", note: "Sized by hours.", data: { words: [{ word: "Roguelike", weight: 80 }, { word: "Platformer", weight: 20 }, { word: "Indie", weight: 10 }] } },
     {
       id: "completion", status: "partial", note: "Mythic not read yet.",
       data: {

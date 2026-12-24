@@ -56,4 +56,14 @@ describe("WrapUpPage", () => {
     render(<WrapUpPage />)
     expect(await screen.findByRole("alert")).toHaveTextContent("could not be loaded")
   })
+
+  it("hides the old cards while a new request is open", async () => {
+    const user = userEvent.setup()
+    render(<WrapUpPage />)
+    await screen.findAllByRole("article")
+    getWrapUp.mockReturnValue(new Promise(() => {}))
+    await user.click(screen.getByRole("button", { name: "Xbox" }))
+    expect(screen.queryByRole("article")).not.toBeInTheDocument()
+    expect(document.querySelector("[aria-busy=true]")).not.toBeNull()
+  })
 })

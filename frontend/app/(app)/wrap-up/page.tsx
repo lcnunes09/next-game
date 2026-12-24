@@ -27,22 +27,23 @@ export default function WrapUpPage() {
   const [year, setYear] = useState(thisYear)
   const [platforms, setPlatforms] = useState<WrapUpPlatform[]>(WRAP_UP_PLATFORMS.map((p) => p.value))
   const [mode, setMode] = useState<Mode>("page")
-  const [data, setData] = useState<WrapUpRead | null>(null)
-  const [failed, setFailed] = useState(false)
+  // The answer is stored with the request it belongs to, so cards for an old
+  // year or platform choice are never shown under a new heading while loading.
+  const [answer, setAnswer] = useState<{ key: string; data: WrapUpRead } | null>(null)
+  const [failedKey, setFailedKey] = useState<string | null>(null)
+  const key = `${year}:${platforms.join(",")}`
+  const data = answer?.key === key ? answer.data : null
+  const failed = failedKey === key
 
   useEffect(() => {
     let current = true
     getWrapUp(year, platforms)
-      .then((result) => {
-        if (!current) return
-        setData(result)
-        setFailed(false)
-      })
-      .catch(() => current && setFailed(true))
+      .then((result) => current && setAnswer({ key, data: result }))
+      .catch(() => current && setFailedKey(key))
     return () => {
       current = false
     }
-  }, [year, platforms])
+  }, [year, platforms, key])
 
   function togglePlatform(platform: WrapUpPlatform) {
     setPlatforms((chosen) => {
