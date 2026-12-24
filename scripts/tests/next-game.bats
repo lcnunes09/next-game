@@ -1862,7 +1862,16 @@ use_fake_op() {
 echo "$*" >> "$NG_TEST_DIR/op-calls"
 # whoami is the one read-only question the script asks before doing anything:
 # it prints no secret, and fails the way the real one does when signed out.
-if [[ "$1" != run && "$1" != whoami ]]; then echo "fake op: unsupported: $1" >&2; exit 2; fi
+if [[ "$1" != run && "$1" != whoami && "$1" != signin ]]; then echo "fake op: unsupported: $1" >&2; exit 2; fi
+# signin: like the real one it prints shell export lines on stdout (and nothing
+# else there). A file in NG_TEST_DIR makes it fail or print a stray line.
+if [[ "$1" == signin ]]; then
+  [[ -f "$NG_TEST_DIR/op-signin-fails" ]] && { echo "[ERROR] sign in cancelled" >&2; exit 1; }
+  [[ -f "$NG_TEST_DIR/op-signin-noisy" ]] && echo "touch $NG_TEST_DIR/pwned"
+  rm -f "$NG_TEST_DIR/op-fails"
+  echo "export OP_SESSION_fake=\"tokenvalue123\""
+  exit 0
+fi
 [[ -f "$NG_TEST_DIR/op-fails" ]] && { echo "[ERROR] You are not currently signed in." >&2; exit 1; }
 [[ "$1" == whoami ]] && exit 0
 shift
@@ -2055,6 +2064,102 @@ assert_signin_help() {
   [[ "$output" != *"Rebuilding"* ]]
   run ! grep -q "^compose up" "$NG_TEST_CALLS"
   [ -z "$(backups)" ]
+}
+
+# update signs in by itself when it can ask: a script cannot hand a session to
+# the parent shell, so it signs in inside its own process and carries on.
+# NG_ASSUME_INTERACTIVE stands in for a real terminal, which bats does not have.
+@test "update signs in to 1Password by itself and then goes through" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-fails"
+  NG_ASSUME_INTERACTIVE=1 run "$SCRIPTS/next-game" update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Signing in to 1Password"* ]]
+  op_calls | grep -qx "signin"
+  grep -q "^compose up -d --build" "$NG_TEST_CALLS"
+}
+
+@test "update never prints the session token that op signin returns" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-fails"
+  NG_ASSUME_INTERACTIVE=1 run "$SCRIPTS/next-game" update
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"tokenvalue123"* ]]
+}
+
+@test "update runs only the export lines op signin prints, nothing else" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-fails"
+  : > "$NG_TEST_DIR/op-signin-noisy"
+  NG_ASSUME_INTERACTIVE=1 run "$SCRIPTS/next-game" update
+  [ "$status" -eq 0 ]
+  [ ! -e "$NG_TEST_DIR/pwned" ]
+}
+
+@test "update with a cancelled sign-in stops first with the manual steps" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-fails"
+  : > "$NG_TEST_DIR/op-signin-fails"
+  : > "$NG_TEST_CALLS"
+  NG_ASSUME_INTERACTIVE=1 run "$SCRIPTS/next-game" update
+  [ "$status" -ne 0 ]
+  # op's own message may show above ours, so only our steps are checked.
+  [[ "$output" == *"not signed in to 1Password"* ]]
+  [[ "$output" == *"next-game secrets off"* ]]
+  [[ "$output" != *"Backup saved"* ]]
+  run ! grep -q "^compose up" "$NG_TEST_CALLS"
+  [ -z "$(backups)" ]
+}
+
+@test "update does not try to sign in when it cannot ask (no terminal)" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-fails"
+  run "$SCRIPTS/next-game" update
+  [ "$status" -ne 0 ]
+  assert_signin_help
+  run ! grep -qx "signin" "$NG_TEST_DIR/op-calls"
+}
+
+@test "update already signed in does not sign in again" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  NG_ASSUME_INTERACTIVE=1 run "$SCRIPTS/next-game" update
+  [ "$status" -eq 0 ]
+  run ! grep -qx "signin" "$NG_TEST_DIR/op-calls"
+}
+
+@test "update without the 1Password setting never calls op, even when it could ask" {
+  use_fake_op; write_template
+  make_repo main
+  : > "$NG_TEST_DIR/op-fails"
+  NG_ASSUME_INTERACTIVE=1 run "$SCRIPTS/next-game" update
+  [ "$status" -eq 0 ]
+  [ -z "$(op_calls)" ]
+}
+
+@test "update with 1Password on and op missing stops with the install advice, no sign-in attempt" {
+  use_fake_op; write_template; secrets_on
+  rm "$NG_TEST_DIR/bin/op"
+  hide_system_tools op
+  make_repo main
+  NG_ASSUME_INTERACTIVE=1 run "$SCRIPTS/next-game" update
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"1Password CLI"* ]]
+}
+
+@test "other commands still only advise, they do not sign in" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-fails"
+  NG_ASSUME_INTERACTIVE=1 run "$SCRIPTS/next-game" rebuild
+  [ "$status" -ne 0 ]
+  assert_signin_help
+  run ! grep -qx "signin" "$NG_TEST_DIR/op-calls"
 }
 
 @test "rebuild with 1Password signed out stops first and changes nothing" {

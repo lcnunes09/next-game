@@ -132,12 +132,43 @@ require_op_signed_in() {
   3. Not using 1Password for now: next-game secrets off"
 }
 
+# Whether a person can answer a prompt now. NG_ASSUME_INTERACTIVE=1 is for the
+# tests, which have no terminal.
+can_prompt() { [[ "${NG_ASSUME_INTERACTIVE:-}" == 1 || ( -t 0 && -t 2 ) ]]; }
+
+# Signs in to 1Password inside this script's own process. A script cannot hand
+# a session to the shell that started it, so `eval $(op signin)` has to happen
+# here; the session then lasts until the command ends and is never saved.
+# `op signin` uses the account the person has set up (and asks which one when
+# there are several); nothing is assumed about the account or vault. Only the
+# `export OP_SESSION_...` lines it prints are used, and none is ever shown.
+# Returns 1, after saying nothing, when the sign-in did not work; the caller
+# then gives the usual steps.
+op_sign_in_here() {
+  local out line name value
+  say "Signing in to 1Password (type your 1Password password if it asks)"
+  out="$(op signin)" || return 1
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^export[[:space:]]+(OP_SESSION_[A-Za-z0-9_]+)=[\"\']?([A-Za-z0-9_.-]+)[\"\']?$ ]]; then
+      name="${BASH_REMATCH[1]}"; value="${BASH_REMATCH[2]}"
+      export "$name=$value"
+    fi
+  done <<<"$out"
+  op_signed_in
+}
+
 # The start of every command that creates the app's containers. Runs before the
 # backup, the git pull and any Docker call, so a missing sign-in never leaves a
 # half-finished update. Does nothing when the secrets come from the .env file.
+# With "signin" as the second argument (update), a signed-out 1Password is
+# signed in here first when a person is there to answer; otherwise, or if that
+# fails, the command stops with the steps to do it by hand.
 preflight_secrets() {
   secrets_from_1password || return 0
   require_op
+  if [[ "${2:-}" == signin ]] && ! op_signed_in && can_prompt; then
+    op_sign_in_here || true
+  fi
   require_op_signed_in "${1:-the same command again}"
 }
 
@@ -345,7 +376,9 @@ usage() {
     "localhost match your code."
   help_cmd "update" "update" \
     "Same as rebuild, but first pulls the latest main when you are on a" \
-    "clean main."
+    "clean main. With secrets from 1Password turned on and your 1Password" \
+    "sign-in expired, it signs you in itself (it asks for your password) and" \
+    "carries on; if that fails it stops first and says what to do."
 
   help_section "Backups: save and tidy"
   help_cmd "backup" "backup" \
@@ -1150,7 +1183,7 @@ cmd_rebuild() {
 }
 
 cmd_update() {
-  preflight_secrets "next-game update"
+  preflight_secrets "next-game update" signin
   ensure_docker
   ensure_key
   backup_db pre-update
