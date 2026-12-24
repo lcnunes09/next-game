@@ -115,7 +115,7 @@ def names_already_shown(history: Optional[list]) -> list[str]:
 
 def _in_pick_thread(history: Optional[list]) -> bool:
     """An earlier question in this thread was a gift/buy/new request (the answer
-    may be a numbered list of ours or free text written before this change)."""
+    may be a numbered list of ours or free text from the model)."""
     for turn in history or []:
         if isinstance(turn, dict) and turn.get("role") == "user" and _PICK_INTENT_RE.search(turn.get("content") or ""):
             return True
