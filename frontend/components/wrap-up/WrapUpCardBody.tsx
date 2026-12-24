@@ -272,10 +272,10 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
       const weeks = calendarWeeks(year, d.days)
       return (
         <div className="space-y-3">
-          <h3 className="text-xl font-semibold text-text-primary">{d.play_days} days of play</h3>
+          <h3 className="text-xl font-semibold text-text-primary">{d.play_days} {d.play_days === 1 ? "day" : "days"} of play</h3>
           <div
             role="img"
-            aria-label={`Calendar of ${d.play_days} days with dated play in ${year}`}
+            aria-label={`Calendar of ${d.play_days} ${d.play_days === 1 ? "day" : "days"} with dated play in ${year}`}
             className="flex gap-0.5 overflow-x-auto pb-1"
           >
             {weeks.map((week, w) => (

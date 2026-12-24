@@ -36,6 +36,19 @@ describe("WrapUpPage", () => {
     expect(screen.getByRole("button", { name: "Nintendo", pressed: true })).toBeInTheDocument()
   })
 
+  it("keeps the year picker at the 44 px phone touch size", async () => {
+    render(<WrapUpPage />)
+    await screen.findAllByRole("article")
+    expect(screen.getByRole("combobox", { name: "Year" }).className).toContain("max-md:min-h-11")
+  })
+
+  it("lets the cards shrink so a wide calendar cannot widen the phone page", async () => {
+    render(<WrapUpPage />)
+    for (const card of await screen.findAllByRole("article")) {
+      expect(card.className).toContain("min-w-0")
+    }
+  })
+
   it("switches to the story view", async () => {
     const user = userEvent.setup()
     render(<WrapUpPage />)

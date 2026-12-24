@@ -26,7 +26,7 @@ function WrapUpCardFrameImpl({
 }) {
   const headingId = `wrap-up-${card.id}`
   return (
-    <article aria-labelledby={headingId} className={cn("rounded-xl border border-bg-border bg-bg-card p-5", className)}>
+    <article aria-labelledby={headingId} className={cn("min-w-0 rounded-xl border border-bg-border bg-bg-card p-5", className)}>
       <header className="mb-4 flex items-start justify-between gap-3">
         <h2 id={headingId} className="font-orbitron text-xs uppercase tracking-wider text-text-muted">
           {String(position).padStart(2, "0")} · {CARD_TITLES[card.id]}

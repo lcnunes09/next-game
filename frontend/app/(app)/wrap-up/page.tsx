@@ -96,7 +96,7 @@ export default function WrapUpPage() {
           <select
             value={year}
             onChange={(e) => setYear(Number(e.target.value))}
-            className="rounded-md border border-bg-border bg-bg-card px-2 py-1 text-text-primary"
+            className="rounded-md border border-bg-border bg-bg-card px-2 py-1 text-text-primary max-md:min-h-11"
           >
             {[thisYear, thisYear - 1, thisYear - 2].map((y) => (
               <option key={y} value={y}>{y}</option>
