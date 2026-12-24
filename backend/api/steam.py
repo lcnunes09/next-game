@@ -280,6 +280,11 @@ async def fetch_achievements(
     achievements = await _fetch_player_achievements_raw(steam_id, appid, client=client, stats=stats)
     if achievements is None:
         return None
+    return summarize_achievements(achievements)
+
+
+def summarize_achievements(achievements: list[dict]) -> dict:
+    """{total, unlocked, score} for a GetPlayerAchievements achievements[] list."""
     total = len(achievements)
     unlocked = sum(1 for a in achievements if isinstance(a, dict) and _achievement_is_unlocked(a))
     score = (unlocked / total * 100) if total > 0 else 0.0
