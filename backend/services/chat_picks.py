@@ -46,7 +46,8 @@ _PICK_INTENT_RE = re.compile(
     r"|\bwhat (?:game )?should i buy\b|\bbuy (?:me )?(?:next|something|a game)\b"
     r"|\bnew games? (?:to (?:buy|get)|for me)\b|\bsomething new\b"
     r"|\bgames? i (?:don'?t|do not) (?:own|have)\b|\boutside (?:of )?my library\b"
-    r"|\bnot in my library\b|\bwishlist (?:ideas|suggestions)\b",
+    r"|\bnot in my library\b|\bwishlist (?:ideas|suggestions)\b"
+    r"|\bpresent for\b|\bto ask for\b|\bask(?:ing)? for\b.{0,30}\bgames?\b|\bbirthday\b|\bchristmas\b",
     re.IGNORECASE,
 )
 _COUNT_RES = [re.compile(p, re.IGNORECASE) for p in (
@@ -60,6 +61,7 @@ _OTHER_REQUEST_RE = re.compile(
     r"\b(?:genres?|hours?|how (?:many|much|long)|backlog|most played|highest rated|stats|statistics)\b", re.IGNORECASE)
 _ASKED_RE = re.compile(rf"\bi asked(?: for)?\s+{_NUM}\b", re.IGNORECASE)
 _MORE_N_RE = re.compile(rf"\b{_NUM}\s+more\b|\bmore\s+{_NUM}\b|\banother\s+{_NUM}\b", re.IGNORECASE)
+_OWNED_FEEDBACK_RE = re.compile(r"\bi (?:already )?(?:have|own|owned|played|finished)\b", re.IGNORECASE)
 _FOLLOW_UP_RE = re.compile(
     r"\bmore\b|\banother\b|\bi asked\b|you(?:'re| are) right|\bthat(?:'s| is)? (?:only|just)\b"
     r"|\bcomplete (?:the|that) (?:list|top)\b|\bthe rest\b|\bkeep going\b",
@@ -111,7 +113,12 @@ def names_already_shown(history: Optional[list]) -> list[str]:
     return seen
 
 
-def _last_answer_was_picks(history: Optional[list]) -> bool:
+def _in_pick_thread(history: Optional[list]) -> bool:
+    """An earlier question in this thread was a gift/buy/new request (the answer
+    may be a numbered list of ours or free text written before this change)."""
+    for turn in history or []:
+        if isinstance(turn, dict) and turn.get("role") == "user" and _PICK_INTENT_RE.search(turn.get("content") or ""):
+            return True
     turns = _assistant_turns(history)
     return bool(turns) and bool(_PICK_LINE_RE.search(turns[-1]))
 
@@ -130,29 +137,38 @@ class PickRequest:
     total: int          # how many games the answer must list
     keep: tuple         # earlier picks kept at the top (completing a short list)
     exclude: tuple      # every game already named in the thread
+    requested: int = 0  # what the player asked for, before the cap
+
+
+def _capped(count: int, **kw) -> "PickRequest":
+    return PickRequest(total=min(count, PICK_CAP), requested=count, **kw)
 
 
 def detect_pick_request(message: str, history: Optional[list]) -> Optional[PickRequest]:
     text = (message or "").replace("\u2019", "'")
     shown = names_already_shown(history)
-    if shown and _last_answer_was_picks(history) and _FOLLOW_UP_RE.search(text) and not _PICK_INTENT_RE.search(text):
+    if _in_pick_thread(history) and not _PICK_INTENT_RE.search(text):
         asked = _ASKED_RE.search(text)
         more = _MORE_N_RE.search(text)
+        total_before = _original_count(history) or len(shown) or DEFAULT_PICK_COUNT
         if asked:
             total = _number(asked.group(1))
-            keep = tuple(shown[:total])
-            return PickRequest(total=min(total, PICK_CAP), keep=keep, exclude=tuple(shown))
+            return _capped(total, keep=tuple(shown[:min(total, PICK_CAP)]), exclude=tuple(shown))
         if more:
-            count = _number(next(g for g in more.groups() if g))
-            return PickRequest(total=min(count, PICK_CAP), keep=(), exclude=tuple(shown))
+            return _capped(_number(next(g for g in more.groups() if g)), keep=(), exclude=tuple(shown))
+        if _OWNED_FEEDBACK_RE.search(text):
+            # "i already have X": drop what the message names, then refill the list.
+            lowered = _norm_term(text)
+            kept = tuple(n for n in shown if _norm_term(n) not in lowered)
+            return _capped(total_before, keep=kept, exclude=tuple(shown))
         if re.search(r"\bmore\b|\banother\b|\bkeep going\b", text, re.IGNORECASE):
-            return PickRequest(total=FOLLOW_UP_DEFAULT_MORE, keep=(), exclude=tuple(shown))
-        # "you're right": finish the list that was asked for.
-        total = min(_original_count(history) or DEFAULT_PICK_COUNT, PICK_CAP)
-        return PickRequest(total=total, keep=tuple(shown[:total]), exclude=tuple(shown))
+            return _capped(FOLLOW_UP_DEFAULT_MORE, keep=(), exclude=tuple(shown))
+        if _FOLLOW_UP_RE.search(text):
+            # "you're right": finish the list that was asked for.
+            return _capped(total_before, keep=tuple(shown[:min(total_before, PICK_CAP)]), exclude=tuple(shown))
     if _PICK_INTENT_RE.search(text) and not _OTHER_REQUEST_RE.search(text):
         count = _first_number(_COUNT_RES, text) or DEFAULT_PICK_COUNT
-        return PickRequest(total=min(count, PICK_CAP), keep=(), exclude=tuple(shown))
+        return _capped(count, keep=(), exclude=tuple(shown))
     return None
 
 
@@ -200,55 +216,66 @@ def _reason(game: Game, genre_facts: dict[str, _GenreFact]) -> str:
     return text + "."
 
 
+def _usable(game: Optional[Game], owned_ids: set, owned_names: set, blocked: set, earlier_text: str) -> bool:
+    if game is None or game.id in owned_ids:
+        return False
+    key = _norm_term(_safe(game.name))
+    return key not in owned_names and key not in blocked and not (len(key) > 3 and key in earlier_text)
+
+
 def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, history: Optional[list],
                  candidates: Optional[Candidates] = None) -> Optional[str]:
     request = detect_pick_request(message, history)
     if request is None:
         return None
     provider = candidates or discover_candidates
-    wanted = request.total - len(request.keep)
     owned_ids = {gid for (gid,) in db.query(UserGame.game_id).filter(UserGame.user_id == user.id).all()}
     owned_names = {_norm_term(_safe(ug.game.name)) for ug in rows if ug.game is not None}
-    taken = {_norm_term(n) for n in request.exclude}
-    fetch = min(max(wanted * OVERFETCH_FACTOR, OVERFETCH_FLOOR), OVERFETCH_CAP)
-    ranked = provider(user, db, fetch) if wanted > 0 else []
-    ids = [r["game_id"] for r in ranked if r.get("game_id") is not None]
-    games = {g.id: g for g in db.query(Game).filter(Game.id.in_(ids)).all()} if ids else {}
+    blocked = {_norm_term(n) for n in request.exclude}
+    earlier_text = _norm_term(" ".join(_assistant_turns(history)))
+
+    # Kept names come from the browser: one stays only if it is a catalog game
+    # that is still not owned; any other is dropped and its place refilled.
+    kept: list[Game] = []
+    if request.keep:
+        by_name = {_norm_term(_safe(g.name)): g for g in db.query(Game).filter(Game.name.in_(list(request.keep))).all()}
+        kept = [g for g in (by_name.get(_norm_term(n)) for n in request.keep)
+                if _usable(g, owned_ids, owned_names, set(), "")]
+    kept_keys = {_norm_term(_safe(g.name)) for g in kept}
+    wanted = request.total - len(kept)
 
     chosen: list[Game] = []
-    for row in ranked:
-        game = games.get(row.get("game_id"))
-        if game is None or game.id in owned_ids:
-            continue
-        key = _norm_term(_safe(game.name))
-        if key in owned_names or key in taken or any(_norm_term(_safe(c.name)) == key for c in chosen):
-            continue
-        chosen.append(game)
-        if len(chosen) == wanted:
-            break
+    if wanted > 0:
+        fetch = min(max(wanted * OVERFETCH_FACTOR, OVERFETCH_FLOOR), OVERFETCH_CAP)
+        ranked = provider(user, db, fetch)
+        ids = [r["game_id"] for r in ranked if r.get("game_id") is not None]
+        games = {g.id: g for g in db.query(Game).filter(Game.id.in_(ids)).all()} if ids else {}
+        for row in ranked:
+            game = games.get(row.get("game_id"))
+            if not _usable(game, owned_ids, owned_names, blocked | kept_keys, earlier_text):
+                continue
+            if any(_norm_term(_safe(c.name)) == _norm_term(_safe(game.name)) for c in chosen):
+                continue
+            chosen.append(game)
+            if len(chosen) == wanted:
+                break
 
     genre_facts = _genre_facts(rows)
-    lines: list[str] = []
-    kept_games = []
-    for name in request.keep:
-        game = db.query(Game).filter(Game.name == name).first()
-        kept_games.append((name, game))
-    for name, game in kept_games:
-        lines.append((name, _reason(game, genre_facts) if game is not None else ""))
-    for game in chosen:
-        lines.append((_safe(game.name), _reason(game, genre_facts)))
-
+    lines = [(_safe(g.name), _reason(g, genre_facts)) for g in kept + chosen]
     if not lines:
         return ("I found no games outside your library to suggest right now. The catalog may be empty, "
                 "or everything in it is already in your library or already suggested here.")
-    header = ""
-    if len(lines) < request.total:
-        header = (f"I only found {len(lines)} game{'s' if len(lines) != 1 else ''} outside your library that fit, "
-                  f"so here {'are' if len(lines) != 1 else 'is'} {len(lines)} instead of {request.total}:\n\n")
+    notes = []
+    if request.requested > request.total:
+        notes.append(f"I list at most {PICK_CAP} at a time, so here are {len(lines)} of the {request.requested} you asked for; "
+                     "ask for more to continue.")
+    elif len(lines) < request.total:
+        notes.append(f"I only found {len(lines)} game{'s' if len(lines) != 1 else ''} outside your library that fit, "
+                     f"so here {'are' if len(lines) != 1 else 'is'} {len(lines)} instead of {request.total}.")
     body = "\n".join(
         f"{i}. {name} ({NOT_OWNED_LABEL}): {reason}".rstrip(": ") for i, (name, reason) in enumerate(lines, 1)
     )
-    return header + body
+    return ("\n".join(notes) + "\n\n" if notes else "") + body
 
 
 # ── Profile ────────────────────────────────────────────────────────────────

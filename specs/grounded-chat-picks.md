@@ -26,8 +26,15 @@ Two live transcripts showed the same weakness: the local model is trusted with t
 - [x] Every pick says it is not in the library.
 - [x] Every reason is built from the player's own rows: genre hours and game count, and the closest owned game with its real hours and status.
 - [x] A follow-up ("give me 3 more", "I asked 5, you shared 3", "you're right") never repeats a game already named in the thread; a short list is completed, keeping what was already given.
+- [x] A message holding both a profile and a gift question gets both answers, profile first.
+- [x] "I already have X" refreshes the list without X; games named in earlier model-written answers are not repeated.
+- [x] More than 10 picks is said plainly ("at most 10 at a time"), never silently cut.
 - [x] A profile answer states top genres and themes with hours, most played games, the status split, the backlog by genre, how many games are rated (or that none are), recent activity and platforms. It honours the paragraph count asked for, and names what the data cannot show.
 - [ ] Clarifying questions before a gift or vague recommendation (section 5, awaiting the owner's approval).
+
+### Known gaps
+- Gift intent is matched by phrase (gift, present for, to ask for, birthday, christmas, buy, new game). Other wordings go to the model.
+- Earlier model-written lists are excluded by catalog name match in the thread text, so a title the catalog lacks cannot be excluded or repeated by name.
 
 ### Out of scope
 - Letting the model write picks or reasons. These answers are computed, so there is nothing for the number and name validators to catch.

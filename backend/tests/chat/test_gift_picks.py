@@ -33,10 +33,12 @@ GIFT_QUESTION = "If one person would gift me a game, what are the top 5 games yo
 def _catalog(db, genres=None, names=CATALOG_NAMES):
     """Games that exist in the catalog but are not in the player's library."""
     genres = genres or ["Role-playing (RPG)", "Adventure", "Action", "Strategy"]
-    return [
-        make_game(db, steam_appid=7000 + i, name=name, genres=[genres[i % len(genres)]])
-        for i, name in enumerate(names)
-    ]
+    from models import Game
+    games = []
+    for i, name in enumerate(names):
+        game = db.query(Game).filter(Game.name == name).first()
+        games.append(game or make_game(db, steam_appid=7000 + i, name=name, genres=[genres[i % len(genres)]]))
+    return games
 
 
 def _played_genres(truth):
@@ -191,3 +193,104 @@ async def test_a_question_about_the_players_own_backlog_still_uses_the_backlog_p
         await ask(client, "Which games should I play next?", fake)
     assert provider.call_count == 0
     assert "Games you could pick next" in fake.last_user_content
+
+
+# ── Review fixes ───────────────────────────────────────────────────────────
+
+OWNER_FIRST_MESSAGE = (
+    "how do you see my game profile? if one person would gift me a game, "
+    "what is the top 5 games you would recommend/suggest?"
+)
+
+
+async def test_a_profile_and_a_gift_question_in_one_message_are_both_answered(client, db):
+    seed_library(db, make_user(db), n=24)
+    body, fake = await _gift(client, db, OWNER_FIRST_MESSAGE)
+    text = body["response"]
+    assert "You own 24 games" in text
+    assert len(_picks(text)) == 5
+    assert text.index("You own 24 games") < text.index("1. ")
+    assert fake.calls == []
+
+
+async def test_a_count_above_the_cap_says_why_it_is_shorter(client, db):
+    seed_library(db, make_user(db), n=12)
+    names = [f"Catalog Title {chr(65 + i)}" for i in range(14)]
+    body, _ = await _gift(client, db, "top 15 games to gift me", provider_games=_catalog(db, names=names))
+    text = body["response"]
+    assert len(_picks(text)) == 10
+    assert "at most 10" in text
+
+
+async def test_i_already_own_it_refreshes_the_list_without_the_model(client, db):
+    user = make_user(db)
+    truth = seed_library(db, user, n=12)
+    catalog = _catalog(db)
+    history = [
+        {"role": "user", "content": GIFT_QUESTION},
+        {"role": "assistant", "content": "\n".join(f"{i}. {g.name} (not in your library): x" for i, g in enumerate(catalog[:5], 1))},
+    ]
+    owned = catalog[1].name
+    from models import UserGame
+    db.add(UserGame(user_id=user.id, game_id=catalog[1].id, status="played", playtime_minutes=5430))
+    db.commit()
+    body, fake = await _gift(client, db, f"i already have and played {owned.lower()}", provider_games=catalog, history=history)
+    names = _names(body["response"])
+    assert owned not in names
+    assert len(names) == 5
+    assert names[:1] == [catalog[0].name]
+    assert fake.calls == []
+
+
+async def test_games_in_earlier_model_written_lists_are_not_repeated(client, db):
+    seed_library(db, make_user(db), n=12)
+    catalog = _catalog(db)
+    history = [
+        {"role": "user", "content": GIFT_QUESTION},
+        {"role": "assistant", "content": f"{catalog[0].name} - a great pick.\n{catalog[1].name} - another one.\n{catalog[2].name} - and one more."},
+    ]
+    body, _ = await _gift(client, db, "i asked 5, you shared 3", provider_games=catalog, history=history)
+    names = _names(body["response"])
+    assert len(names) == 5
+    assert not {catalog[0].name, catalog[1].name, catalog[2].name} & set(names)
+
+
+async def test_a_kept_name_that_is_now_owned_or_unknown_is_not_kept(client, db):
+    user = make_user(db)
+    seed_library(db, user, n=12)
+    catalog = _catalog(db)
+    history = [
+        {"role": "user", "content": GIFT_QUESTION},
+        {"role": "assistant", "content": f"1. {catalog[0].name} (not in your library): x\n2. Invented Title (not in your library): y"},
+    ]
+    body, _ = await _gift(client, db, "you're right", provider_games=catalog, history=history)
+    names = _names(body["response"])
+    assert "Invented Title" not in names
+    assert len(names) == 5
+
+
+@pytest.mark.parametrize("message", [
+    "what present for my birthday should I ask for? top 5",
+    "5 games I could ask for at Christmas",
+])
+async def test_more_gift_phrasings_are_recognised(client, db, message):
+    seed_library(db, make_user(db), n=12)
+    body, fake = await _gift(client, db, message)
+    assert len(_picks(body["response"])) == 5
+    assert fake.calls == []
+
+
+async def test_a_picks_answer_is_stored_only_while_learning_is_on_and_deleted_with_chat_data(client, db):
+    from models import ChatTurn, User
+    from services import chat_data_cli, chat_learning
+    user = make_user(db)
+    seed_library(db, user, n=12)
+    body, _ = await _gift(client, db)
+    assert body["turn_id"] is not None
+    turn = db.query(ChatTurn).one()
+    assert turn.source == "direct"
+    code, _ = chat_data_cli.run(["delete", "--yes"], db)
+    assert code == 0 and db.query(ChatTurn).count() == 0
+    chat_learning.set_enabled(db, db.query(User).first(), False)
+    body, _ = await _gift(client, db)
+    assert body["turn_id"] is None and db.query(ChatTurn).count() == 0

@@ -116,3 +116,15 @@ async def test_an_empty_library_says_so_and_invents_nothing(client, db):
     response = await ask(client, QUESTION, FakeOllama("unused"))
     text = response.json()["response"]
     assert "no games" in text.lower() or "empty" in text.lower()
+
+
+async def test_a_profile_answer_is_stored_only_while_learning_is_on(client, db):
+    from models import ChatTurn, User
+    from services import chat_learning
+    user = make_user(db)
+    seed_library(db, user, n=24)
+    body = (await ask(client, QUESTION, FakeOllama("unused"))).json()
+    assert body["turn_id"] is not None and db.query(ChatTurn).one().source == "direct"
+    chat_learning.set_enabled(db, db.query(User).first(), False)
+    body = (await ask(client, QUESTION, FakeOllama("unused"))).json()
+    assert body["turn_id"] is None
