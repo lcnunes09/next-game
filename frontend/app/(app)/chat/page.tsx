@@ -259,9 +259,10 @@ function ChatPageBody() {
   }, [persistSession])
 
   // ── Send message ──────────────────────────────────────────────────────────
-  async function send(text: string, base: Message[] = activeMessages) {
+  async function send(text: string, base: Message[] = activeMessages, keepDraft = false) {
     if (!text.trim() || !steamId || loading || !activeId) return
-    setInput("")
+    // A tapped chip must not wipe what the player was typing.
+    if (!keepDraft) setInput("")
 
     const newMessages: Message[] = [...base, { role: "user", content: text }]
     const isFirst = base.length === 0
@@ -505,7 +506,7 @@ function ChatPageBody() {
                   {msg.role === "assistant" && <AnswerBadge source={msg.source} dropped={msg.dropped} />}
                   {msg.role === "assistant" && <ChatGameCards games={msg.games} />}
                   {msg.role === "assistant" && !msg.error && i === activeMessages.length - 1 && (
-                    <QuestionChips chips={msg.chips} disabled={loading} onPick={(message) => send(message)} />
+                    <QuestionChips chips={msg.chips} disabled={loading} onPick={(message) => send(message, activeMessages, true)} />
                   )}
                   {msg.role === "assistant" && !msg.error && i === activeMessages.length - 1 && (
                     <GlossarySuggestion word={msg.suggestWord} games={msg.games} loadOptions={async () => (await getGlossary()).options} onSave={addGlossaryEntry} onDone={() => clearSuggestion(i)} />

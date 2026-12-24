@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from models import RecommendationFeedback
-from tests.chat.support import FakeOllama, ask, seed_library
+from tests.chat.support import ALREADY_SAID, FakeOllama, ask, seed_library
 from tests.chat.test_gift_picks import CATALOG_NAMES, GIFT_QUESTION, _catalog, _names
 from tests.conftest import make_game, make_user, make_user_game
 
@@ -37,7 +37,7 @@ def _fixed_content_scores(games):
 
 async def _chat_names(client):
     fake = FakeOllama("MODEL SHOULD NOT BE USED")
-    response = await ask(client, GIFT_QUESTION, fake)
+    response = await ask(client, GIFT_QUESTION, fake, history=ALREADY_SAID)
     assert response.status_code == 200 and fake.calls == []
     return _names(response.json()["response"])
 

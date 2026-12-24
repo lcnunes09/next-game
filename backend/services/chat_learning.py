@@ -107,12 +107,14 @@ def prune(db: Session, months: int) -> int:
 
 
 def delete_thread(db: Session, user: User, thread_id: str) -> int:
+    """Remove the thread's turns and the pick records it made in ONE
+    transaction: either both go or neither does."""
+    from services import chat_pick_tracking
     turns = db.query(ChatTurn).filter(ChatTurn.user_id == user.id, ChatTurn.thread_id == thread_id).all()
     for turn in turns:
         db.delete(turn)
+    chat_pick_tracking.delete_chat_deliveries(db, user.id, thread_id=thread_id, commit=False)
     db.commit()
-    from services import chat_pick_tracking
-    chat_pick_tracking.delete_chat_deliveries(db, user.id, thread_id=thread_id)
     return len(turns)
 
 

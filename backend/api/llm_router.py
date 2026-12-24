@@ -11,7 +11,7 @@ from config import get_settings
 from database import get_db
 from api.deps import current_user
 from models import ChatGlossaryEntry, User
-from schemas import GlossaryEntryIn, GlossaryEntryRead, GlossaryRead, ChatFeedbackIn, ChatGameRef, ChatMessage, ChatResponse, LlmStatusRead, LlmWarmRead, MoodSearchRead
+from schemas import ChatChip, GlossaryEntryIn, GlossaryEntryRead, GlossaryRead, ChatFeedbackIn, ChatGameRef, ChatMessage, ChatResponse, LlmStatusRead, LlmWarmRead, MoodSearchRead
 from llm.chat_call import ChatCall
 from llm.chat_guard import BLANK_MESSAGE_REPLY, INSTRUCTIONS_REPLY, asks_for_instructions, has_no_question
 from llm.ollama_client import AiDisabled, ChatCancelled, ChatModelError, ChatReport, chat, model_status, warm_model
@@ -103,7 +103,7 @@ def _game_cards(user: User, db: Session, text: str) -> list[ChatGameRef]:
 @router.post("/chat", response_model=ChatResponse)
 async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends(get_db), user: User = Depends(current_user)):
     report = ChatReport()
-    seen: dict = {"selectors": "", "unrecognised": None}
+    seen: dict = {"selectors": "", "unrecognised": None, "chips": ()}
 
     def answer(call: ChatCall) -> str:
         # Nothing to answer, or a request for the assistant's own instructions:
@@ -125,6 +125,7 @@ async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends
                                     thread_id=body.thread_id)
         seen["selectors"] = ",".join(map(str, grounding.selectors_fired))
         seen["unrecognised"] = grounding.unrecognised
+        seen["chips"] = grounding.chips
         logger.info(
             "[llm] chat_grounding selectors=%s personal=%s history_turns=%d",
             grounding.selectors_fired, grounding.is_personal, len(history),
@@ -170,6 +171,7 @@ async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends
         response=response, source=report.source, dropped_sentences=report.dropped_sentences,
         games=_game_cards(user, db, response), turn_id=turn.id if turn else None,
         suggest_word=_suggestion(db, user, seen["unrecognised"]),
+        chips=[ChatChip(label=c.label, message=c.message) for c in seen["chips"]],
     )
 
 

@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 
 from models import Game
-from tests.chat.support import FakeOllama, ask, seed_library
+from tests.chat.support import ALREADY_SAID, FakeOllama, ask, seed_library
 from tests.chat.test_gift_picks import GIFT_QUESTION, _catalog, _names
 from tests.conftest import make_user
 
@@ -36,7 +36,7 @@ class RecordingRanker:
 async def _ask(client, ranker, message=GIFT_QUESTION, history=None):
     fake = FakeOllama("MODEL SHOULD NOT BE USED")
     with patch("services.chat_picks.discover_candidates", side_effect=ranker):
-        response = await ask(client, message, fake, history=history)
+        response = await ask(client, message, fake, history=ALREADY_SAID if history is None else history)
     assert response.status_code == 200 and fake.calls == []
     return response.json()["response"]
 

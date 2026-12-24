@@ -21,7 +21,7 @@ export function QuestionChips({ chips, disabled, onPick }: {
           type="button"
           disabled={disabled}
           onClick={() => onPick(chip.message)}
-          className="min-h-11 rounded-lg border border-bg-border bg-bg-card px-3 text-xs text-text-secondary transition-colors hover:border-purple-600/30 hover:text-text-primary disabled:opacity-50"
+          className="min-h-11 max-w-full break-words rounded-lg border border-bg-border bg-bg-card px-3 text-xs text-text-secondary transition-colors hover:border-purple-600/30 hover:text-text-primary disabled:opacity-50"
         >
           {chip.label}
         </button>
