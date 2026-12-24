@@ -1808,7 +1808,12 @@ def _generate_ranked_recommendations(
     return results
 
 
-def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> list[dict]:
+def generate_discover_recommendations(
+    user: User,
+    db: Session,
+    n: int = 20,
+    exclude_game_ids: frozenset = frozenset(),
+) -> list[dict]:
     """
     Returns up to n discover recommendations (games not in the user's library),
     ranked by hybrid scoring (content + learned + novelty). Live only — not persisted.
@@ -1818,9 +1823,16 @@ def generate_discover_recommendations(user: User, db: Session, n: int = 20) -> l
     scoring path — a subscription game isn't ranked differently, only made
     eligible when it otherwise wouldn't be (see get_subscription_candidate_game_ids
     for why it skips the discover pool's rating cutoff and size cap).
+
+    `exclude_game_ids` removes games from the candidate pool BEFORE scoring and
+    re-ranking, so the list still holds `n` games when enough remain
+    (specs/grounded-chat-picks.md, "Exact count from the ranker"). Cutting
+    games from the finished list instead would leave it short. The chat uses
+    it for games already shown in a thread.
     """
     def resolve_candidate_ids(seed_ids):
-        return get_discover_candidate_game_ids(user, db) | get_subscription_candidate_game_ids(user, db)
+        pool = get_discover_candidate_game_ids(user, db) | get_subscription_candidate_game_ids(user, db)
+        return pool - set(exclude_game_ids)
 
     return _generate_ranked_recommendations(
         user,
