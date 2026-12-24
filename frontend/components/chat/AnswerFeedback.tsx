@@ -115,7 +115,7 @@ export function AnswerFeedback({
           <Button type="submit" size="sm" disabled={busy || !note.trim()}>Send note</Button>
         </form>
       )}
-      {failed === "error" && <p role="alert" className="mt-1 text-xs text-red-400">That could not be saved. Try again.</p>}
+      {failed === "error" && <p role="alert" className="mt-1 text-xs text-danger-400">That could not be saved. Try again.</p>}
     </div>
   )
 }

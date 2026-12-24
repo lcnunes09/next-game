@@ -41,7 +41,8 @@ interface MemoryInfo {
 }
 
 interface CatalogMetrics {
-  totalCatalogGames: number
+  /** null while the catalog size is still unknown (stats not loaded yet) */
+  totalCatalogGames: number | null
   catalogGamesLoaded: number
   catalogSearchActive: boolean
   catalogSearchTerm: string
@@ -68,6 +69,31 @@ function ms(n: number) {
 
 function round1(n: number) {
   return n.toFixed(1)
+}
+
+const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v)
+
+/**
+ * Catalog metrics are handed over through sessionStorage by the Catalog page,
+ * so they can be partial (the catalog total is stored as null until stats
+ * load) or stale. Validate every field instead of trusting the stored shape.
+ */
+function parseCatalogMetrics(raw: string | null): CatalogMetrics | null {
+  if (!raw) return null
+  try {
+    const v = JSON.parse(raw) as Partial<Record<keyof CatalogMetrics, unknown>> | null
+    if (!v || typeof v !== "object") return null
+    return {
+      totalCatalogGames: isNumber(v.totalCatalogGames) ? v.totalCatalogGames : null,
+      catalogGamesLoaded: isNumber(v.catalogGamesLoaded) ? v.catalogGamesLoaded : 0,
+      catalogSearchActive: v.catalogSearchActive === true,
+      catalogSearchTerm: typeof v.catalogSearchTerm === "string" ? v.catalogSearchTerm : "",
+      catalogLoadTime: isNumber(v.catalogLoadTime) ? v.catalogLoadTime : null,
+      catalogSearchTime: isNumber(v.catalogSearchTime) ? v.catalogSearchTime : null,
+    }
+  } catch {
+    return null
+  }
 }
 
 function ratingForMs(
@@ -225,21 +251,22 @@ export function PerformancePanel({
   catalogMetrics?: CatalogMetrics
 }) {
   const [snap, setSnap] = useState<PerfSnapshot | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
   const refresh = useCallback(() => {
-    // Try to load catalog metrics from sessionStorage if not provided
-    let metrics = catalogMetrics
-    if (!metrics && typeof window !== "undefined") {
-      const stored = window.sessionStorage.getItem("catalog_metrics")
-      if (stored) {
-        try {
-          metrics = JSON.parse(stored) as CatalogMetrics
-        } catch {
-          // ignore parse errors
-        }
-      }
+    try {
+      // Try to load catalog metrics from sessionStorage if not provided
+      const metrics =
+        catalogMetrics ??
+        (typeof window !== "undefined"
+          ? parseCatalogMetrics(window.sessionStorage.getItem("catalog_metrics"))
+          : null)
+      setSnap(collect(totalGames, metrics ?? undefined))
+      setError(null)
+    } catch (e) {
+      setSnap(null)
+      setError(e instanceof Error ? e.message : "Unknown error")
     }
-    setSnap(collect(totalGames, metrics))
   }, [totalGames, catalogMetrics])
 
   const exportJson = useCallback(() => {
@@ -305,7 +332,17 @@ export function PerformancePanel({
         </div>
       </div>
 
-      {!snap ? (
+      {error ? (
+        <div
+          role="alert"
+          className="rounded-xl border border-danger-600/30 bg-danger-600/5 px-4 py-6 text-center text-sm"
+        >
+          <p className="font-medium text-danger-400">Couldn&apos;t collect performance metrics</p>
+          <p className="mt-1 text-xs text-text-muted">
+            {error}. Use Refresh to try again, or reload the page.
+          </p>
+        </div>
+      ) : !snap ? (
         <div className="text-center py-12 text-text-muted text-sm">Collecting metrics…</div>
       ) : (
         <>
@@ -524,12 +561,20 @@ export function PerformancePanel({
             <SectionCard title="Catalog Performance">
               <MetricRow
                 label="Total catalog games"
-                value={snap.catalog.totalCatalogGames.toLocaleString()}
+                value={
+                  snap.catalog.totalCatalogGames !== null
+                    ? snap.catalog.totalCatalogGames.toLocaleString()
+                    : "—"
+                }
               />
               <MetricRow
                 label="Games loaded"
                 value={snap.catalog.catalogGamesLoaded.toLocaleString()}
-                note={`${((snap.catalog.catalogGamesLoaded / snap.catalog.totalCatalogGames) * 100).toFixed(1)}% of total`}
+                note={
+                  snap.catalog.totalCatalogGames
+                    ? `${((snap.catalog.catalogGamesLoaded / snap.catalog.totalCatalogGames) * 100).toFixed(1)}% of total`
+                    : undefined
+                }
               />
               {snap.catalog.catalogSearchActive && (
                 <>

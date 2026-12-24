@@ -15,7 +15,8 @@ carry no timestamp, so results on real data can look more optimistic than a
 time-ordered split would; treat a close result as "no clear gain". The baseline
 is built here with the same settings as logistic_ranker.train_logistic_ranker
 rather than by calling it, because that function returns only a model without
-exposing held-out scoring; align them once the retrain labeling is extracted.
+exposing held-out scoring. The training examples themselves come from
+hybrid.build_training_examples, the same labeling retraining uses.
 """
 
 from dataclasses import dataclass
