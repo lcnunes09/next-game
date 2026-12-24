@@ -88,7 +88,7 @@ Each item is a small PR. Written 2026-12-24.
 - [x] `chat-data delete` (and the retention prune) also remove the chat deliveries and the outcomes measured from them. Chat deliveries are not tied to a thread, so deleting one thread leaves them. Dismissals stay: they are ordinary Discover feedback and cannot be told apart.
 - [x] The same picks sent again within 10 minutes (a retry or double send) are not delivered twice.
 - [x] Feedback is only the phrase, the shown pick names and filler: "skip to Hades" or "i don't want to wait, tell me more about Hades" go to the model.
-- Known gap: the strength shown is stored on the delivery in the ranker-reason PR, so calibration ignores chat rows until then.
+- [x] The strength shown with a pick is saved on its delivery, so calibration compares outcomes with what the player saw. A pick with no ranker strength is saved with none.
 - [x] Follow-up wording is matched on the whole message: "show me more of my backlog", "keep going with my backlog review", "you are right about Hades" and "I have Hades in my backlog, should I start it?" go to the model.
 
 ### Ranker's own reason (next PR)

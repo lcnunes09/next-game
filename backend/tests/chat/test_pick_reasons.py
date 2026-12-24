@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from models import UserGame
+from models import RecommendationDelivered, UserGame
 from tests.chat.support import seed_library
 from tests.chat.test_gift_picks import _catalog, _gift, _names
 from tests.conftest import make_user
@@ -131,3 +131,24 @@ async def test_a_database_error_in_one_explanation_does_not_cost_the_others(clie
         body, _ = await _gift(client, db, provider_games=_catalog(db))
     assert rollback.called
     assert body["response"].count(f"closest to your {seed.game.name}") == 4
+
+
+async def test_the_strength_shown_is_stored_on_the_chat_delivery(client, db):
+    """Calibration compares outcomes with the strength the player saw."""
+    user = make_user(db)
+    seed_library(db, user, n=12)
+    with _explainer(None, comparison=None, strength=78.0):
+        await _gift(client, db, provider_games=_catalog(db))
+    db.expire_all()
+    rows = db.query(RecommendationDelivered).filter_by(user_id=user.id, context="chat").all()
+    assert len(rows) == 5 and all(r.strength_score == pytest.approx(78.0) for r in rows)
+
+
+async def test_a_pick_without_a_ranker_strength_is_delivered_with_none(client, db):
+    user = make_user(db)
+    seed_library(db, user, n=12)
+    with patch("services.chat_picks.ranker_reason", return_value=None):
+        await _gift(client, db, provider_games=_catalog(db))
+    db.expire_all()
+    rows = db.query(RecommendationDelivered).filter_by(user_id=user.id, context="chat").all()
+    assert len(rows) == 5 and all(r.strength_score is None for r in rows)
