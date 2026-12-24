@@ -15,14 +15,14 @@ on your home network, see [lan-access.md](lan-access.md).
 
 | Command | What it does |
 |---|---|
-| `next-game up` | Starts Docker Desktop if needed, starts every service, and waits until the backend is healthy |
+| `next-game up` | Starts Docker Desktop if needed, starts every service, and waits until the backend is healthy. It also re-reads `.env` and 1Password and recreates the containers whose values changed, so it is the command to run after editing a setting or secret |
 | `next-game up --no-llm` | Same, but leaves Ollama stopped to save memory |
 | `next-game down` | Stops and removes the containers; database and model volumes are kept |
 | `next-game rebuild` | Backs up the database, rebuilds exactly what is checked out (any branch, uncommitted changes included, never pulls), and waits. Use it to make localhost match your code |
 | `next-game update` | Same as `rebuild`, but first pulls the latest `main` when you are on a clean `main`. If your secrets come from 1Password and its sign-in has expired, it signs you in itself first (see [Secrets from 1Password](#secrets-from-1password-optional)). Example: `next-game update` |
 | `next-game status` | Lists the containers, the backend's health, and which commit the running app was built from (with a warning when that is not the code checked out), and whether the daily backup is on or off |
 | `next-game logs [service]` | Follows the logs (default `backend`) |
-| `next-game restart [service]` | Restarts one service (default `backend`) |
+| `next-game restart [service]` | Restarts one service (default `backend`). It does **not** re-read `.env` or 1Password: Docker keeps the values the container was created with. After changing a setting or secret, run `next-game up` instead. Example: `next-game up` |
 | `next-game llm up\|down\|status` | Starts, stops or checks Ollama on its own |
 | `next-game ai on\|off\|status` | Turns the AI (chat, mood search, AI explanations, the review writing check) on or off. On by default. See [The AI is optional](#the-ai-is-optional) |
 | `next-game chat-data status\|report\|on\|off\|export [folder]\|candidates [folder]\|delete` | The AI chat keeps your questions, its answers and your thumbs on this computer only, so its quality can be measured. `status` shows counts, `report` shows how the chat is doing (figures only, no text), `off`/`on` stop or resume it, `export` saves a review file outside the repository (default `~/next-game-chat-review`), `candidates` saves only the questions that went badly, worst first, `delete` removes everything after you type `delete`. See [Chat learning data](../README.md#chat-learning-data) |

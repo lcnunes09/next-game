@@ -30,14 +30,14 @@ docker compose logs embedder
 A message that the model files are missing means the image needs a rebuild:
 `next-game rebuild`. A message that the shared key was rejected means
 `API_SECRET_KEY` differs between services; after editing `.env`, run
-`docker compose up -d --force-recreate`.
+`next-game up`.
 
 ## Can't sign in with Steam
 
 - Make sure your Steam game details are **public** (at least temporarily).
 - Check that `STEAM_API_KEY` is correct in `.env`. The login page names the exact problem.
 - Check that `ALLOWED_STEAM_ID` is your own 17-digit SteamID64. Any other account is refused, and an empty value refuses everyone.
-- **After editing `.env`, run `docker compose up -d --force-recreate`.** Compose bakes `env_file` values in when a container is created, so `docker compose restart` keeps using the old values.
+- **After editing `.env` or a 1Password value, run `next-game up`.** Docker bakes the values in when a container is created, so `next-game restart` keeps using the old ones; `up` re-reads `.env` and 1Password and recreates what changed.
 - Clear your browser cookies for the app and try again.
 - Getting a `401` or a sign-in loop when running the frontend outside Docker: see [Troubleshooting local dev](development.md#troubleshooting-local-dev).
 

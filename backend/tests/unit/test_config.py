@@ -86,6 +86,9 @@ def test_xbox_unresolved_1password_reference_is_reported_as_such() -> None:
     assert s.xbox_configured is False
     assert "1Password" in s.xbox_config_problem
     assert "XBOX_CLIENT_ID" in s.xbox_config_problem
+    # A plain restart never re-reads 1Password, so the advice must name `up`.
+    assert "next-game up" in s.xbox_config_problem
+    assert "then run `next-game up`" in s.xbox_config_problem
 
 
 @pytest.mark.parametrize("bad", ["your_application_client_id", "not-a-guid", "a" * 40])
