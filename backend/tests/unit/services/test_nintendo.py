@@ -162,6 +162,17 @@ class TestExchangeSessionTokenCode:
                 nintendo.exchange_session_token_code("code", "verifier")
         assert str(exc.value) == nintendo.LINK_UNREACHABLE
 
+    @pytest.mark.parametrize("status", [408, 429])
+    def test_a_throttled_or_timed_out_nintendo_says_unreachable(self, status):
+        with respx.mock:
+            respx.post(f"{nintendo.NA_API_BASE}/api/session_token").mock(return_value=httpx.Response(status))
+            with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+                nintendo.exchange_session_token_code("code", "verifier")
+        assert str(exc.value) == nintendo.LINK_UNREACHABLE
+
+    def test_unreachable_advice_does_not_say_to_reuse_the_single_use_link(self):
+        assert "same link" not in nintendo.LINK_UNREACHABLE
+
     def test_a_network_failure_says_unreachable(self):
         with respx.mock:
             respx.post(f"{nintendo.NA_API_BASE}/api/session_token").mock(side_effect=httpx.ConnectError("boom"))
@@ -237,6 +248,21 @@ def _daily_summary(date: str, entries: list[tuple[str, int, str, str]]) -> dict:
             }
         ],
     }
+
+
+class TestLinkAccountIdentityFailure:
+    def test_a_failed_identity_fetch_says_to_start_over(self):
+        with respx.mock:
+            respx.post(f"{nintendo.NA_API_BASE}/api/session_token").mock(
+                return_value=httpx.Response(200, json={"session_token": "real-token"})
+            )
+            respx.post(f"{nintendo.NA_API_BASE}/api/token").mock(
+                return_value=httpx.Response(200, json={"access_token": "a"})
+            )
+            respx.get(f"{nintendo.NA_ACCOUNT_API_BASE}/users/me").mock(return_value=httpx.Response(500))
+            with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+                nintendo.link_account("code", "verifier")
+        assert str(exc.value) == nintendo.LINK_IDENTITY_FAILED
 
 
 class TestFetchLibrary:

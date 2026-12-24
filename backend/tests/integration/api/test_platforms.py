@@ -211,6 +211,23 @@ class TestLinkNintendo:
         assert response.status_code == 400
         assert "sign-in page" in response.json()["detail"]
 
+    async def test_a_state_older_than_fifteen_minutes_says_the_link_expired(self, client: AsyncClient, db):
+        """The start-to-paste window is `STATE_TTL`; also what a garbled
+        state shows, since both mean 'start the link again'."""
+        from datetime import timedelta
+        from unittest.mock import patch as _patch
+
+        import api.platforms as platforms_api
+
+        make_user(db)
+        with _patch.object(platforms_api, "STATE_TTL", timedelta(minutes=-1)):
+            redirect_url = await self._redirect_url_from(client)
+
+        response = await client.post("/api/platforms/nintendo/link", json={"redirect_url": redirect_url})
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == platforms_api.sync_messages.SWITCH_LINK_EXPIRED
+
     async def test_a_tampered_state_is_rejected(self, client: AsyncClient, db):
         make_user(db)
         redirect_url = await self._redirect_url_from(client)

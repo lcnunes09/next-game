@@ -168,8 +168,12 @@ LINK_USED_OR_EXPIRED = (
     "the link again and paste the new one."
 )
 LINK_UNREACHABLE = (
-    "Nintendo could not be reached just now. Wait a moment and try the same "
-    "link again, or start the link again."
+    "Nintendo could not be reached just now. Try again in a moment, and if "
+    "it still fails, start the link again to get a new one."
+)
+LINK_IDENTITY_FAILED = (
+    "Nintendo accepted the sign-in but would not share the account details. "
+    "That link is now used up — start the link again."
 )
 
 
@@ -248,7 +252,7 @@ def exchange_session_token_code(
         # The status code only — the response body and the code itself are
         # credentials-adjacent and stay out of the logs.
         logger.warning("Nintendo session_token exchange refused: HTTP %s", exc.response.status_code)
-        if exc.response.status_code >= 500:
+        if exc.response.status_code >= 500 or exc.response.status_code in (408, 429):
             raise NintendoAuthenticationError(LINK_UNREACHABLE) from exc
         raise NintendoAuthenticationError(LINK_USED_OR_EXPIRED) from exc
     except httpx.HTTPError as exc:
@@ -328,7 +332,12 @@ def link_account(code: str, verifier: str) -> dict:
     """
     session_token, expires_at = exchange_session_token_code(code, verifier)
     access_token = _mint_access_token(session_token, lane=Lane.INTERACTIVE, timeout=30.0)
-    identity = fetch_identity(access_token)
+    try:
+        identity = fetch_identity(access_token)
+    except httpx.HTTPError as exc:
+        # The code is single-use and already spent here, so say to start over.
+        logger.warning("Nintendo identity fetch failed: %s", type(exc).__name__)
+        raise NintendoAuthenticationError(LINK_IDENTITY_FAILED) from exc
     return {"session_token": session_token, "expires_at": expires_at, **identity}
 
 
