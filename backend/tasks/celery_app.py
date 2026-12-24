@@ -52,6 +52,12 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(hour=6, minute=0),
         "args": [],
     },
+    # Monday, half an hour after the daily Steam sync, so the first snapshot of
+    # each week holds fresh Steam figures (specs/playtime-snapshots.md).
+    "record-playtime-snapshots-weekly": {
+        "task": "tasks.sync_tasks.record_playtime_snapshots_task",
+        "schedule": crontab(hour=6, minute=30, day_of_week=1),
+    },
     "measure-recommendation-outcomes-daily": {
         "task": "tasks.sync_tasks.measure_recommendation_outcomes_task",
         "schedule": crontab(hour=7, minute=0),

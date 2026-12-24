@@ -388,6 +388,14 @@ class ChatGameRef(BaseModel):
     igdb_cover_url: Optional[str] = None
 
 
+class ChatChip(BaseModel):
+    """A tap-to-answer button under a clarifying question: `label` is shown,
+    `message` is what tapping it sends. Both are written by the backend from
+    the player's own library."""
+    label: str
+    message: str
+
+
 class ChatResponse(BaseModel):
     response: str
     # How the answer was made: "model", "model_checked", "facts_only" or
@@ -400,6 +408,8 @@ class ChatResponse(BaseModel):
     turn_id: Optional[int] = None
     # A filter word the chat did not recognise, when the player may teach it.
     suggest_word: Optional[str] = None
+    # Up to four answers to offer when the reply is a clarifying question.
+    chips: List[ChatChip] = []
 
 
 class ChatFeedbackIn(BaseModel):

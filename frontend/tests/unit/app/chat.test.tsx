@@ -393,6 +393,39 @@ describe("ChatPage cards and retry", () => {
       expect(screen.queryByRole("button", { name: "Just pick for me" })).not.toBeInTheDocument()
     })
 
+    it("keeps a half-typed message when a chip is tapped", async () => {
+      mockSendChat.mockResolvedValueOnce({ response: "Before I pick, one quick question so the list fits you:", source: "direct", chips })
+      mockSendChat.mockResolvedValueOnce({ response: "Here.", source: "direct" })
+      await renderReady()
+      await ask("gift ideas?", 1)
+      const input = screen.getByPlaceholderText("Ask about any game…")
+      await userEvent.type(input, "also what about")
+      await userEvent.click(await screen.findByRole("button", { name: "PC" }))
+      await waitFor(() => expect(mockSendChat).toHaveBeenCalledTimes(2))
+      expect(input).toHaveValue("also what about")
+    })
+
+    it("removes the chips while the answer to a tapped chip is loading", async () => {
+      mockSendChat.mockResolvedValueOnce({ response: "Before I pick, one quick question so the list fits you:", source: "direct", chips })
+      let finish: (v: unknown) => void = () => {}
+      mockSendChat.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+      await renderReady()
+      await ask("gift ideas?", 1)
+      await userEvent.click(await screen.findByRole("button", { name: "PC" }))
+      await waitFor(() => expect(mockSendChat).toHaveBeenCalledTimes(2))
+      expect(screen.queryByRole("button", { name: "PC" })).not.toBeInTheDocument()
+      finish({ response: "Here.", source: "direct" })
+      await screen.findByText("Here.")
+    })
+
+    it("lets a long label wrap instead of overflowing a narrow screen", async () => {
+      const long = [{ label: "More " + "Superlongwordwithoutspaces".repeat(2), message: "More x" }]
+      mockSendChat.mockResolvedValueOnce({ response: "Before I pick, one quick question so the list fits you:", source: "direct", chips: long })
+      await renderReady()
+      await ask("gift ideas?", 1)
+      expect((await screen.findByRole("button", { name: /Superlong/ })).className).toMatch(/break-words/)
+    })
+
     it("shows nothing extra for an ordinary answer", async () => {
       mockSendChat.mockResolvedValueOnce({ response: "You own 12 games.", source: "direct", chips: [] })
       await renderReady()

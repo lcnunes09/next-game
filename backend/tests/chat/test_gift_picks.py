@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.chat.support import FakeOllama, ask, seed_library
+from tests.chat.support import PLAY_ASKED, ALREADY_SAID, FakeOllama, ask, seed_library
 from tests.conftest import make_game, make_user
 
 pytestmark = pytest.mark.asyncio
@@ -73,7 +73,7 @@ def _genre_hours(truth, genre: str) -> str:
 async def _gift(client, db, message=GIFT_QUESTION, *, provider_games=None, history=None):
     fake = FakeOllama("MODEL SHOULD NOT BE USED")
     with _provider(provider_games if provider_games is not None else _catalog(db)):
-        response = await ask(client, message, fake, history=history)
+        response = await ask(client, message, fake, history=ALREADY_SAID if history is None else history)
     assert response.status_code == 200
     return response.json(), fake
 
@@ -191,7 +191,7 @@ async def test_a_question_about_the_players_own_backlog_still_uses_the_backlog_p
     seed_library(db, make_user(db), n=12)
     fake = FakeOllama("ok")
     with _provider(_catalog(db)) as provider:
-        await ask(client, "Which games should I play next?", fake)
+        await ask(client, "Which games should I play next?", fake, history=PLAY_ASKED)
     assert provider.call_count == 0
     assert "Games you could pick next" in fake.last_user_content
 

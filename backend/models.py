@@ -1,5 +1,5 @@
 from sqlalchemy import (
-    Column, Integer, String, Float, Text, DateTime, Boolean,
+    Column, Integer, String, Float, Text, DateTime, Date, Boolean,
     ForeignKey, UniqueConstraint, Index, ARRAY, LargeBinary, JSON, text
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -585,6 +585,58 @@ class RecommendationOutcome(Base):
     measured_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     delivered = relationship("RecommendationDelivered")
+
+
+class PlaytimeSnapshot(Base):
+    """
+    One platform's lifetime playtime for one game, as of one week
+    (specs/playtime-snapshots.md). Platforms only report lifetime totals, so a
+    history can only be built by recording them as time passes; two snapshots
+    give the minutes played between them.
+
+    playtime_minutes is null when the platform reports none (and always for
+    Switch): null is "not known", never zero. week_start is the Monday of the
+    week in UTC, which makes "this week's row" a plain key and a rerun an
+    update. Holds ids, minutes and dates only.
+    """
+    __tablename__ = "playtime_snapshots"
+    __table_args__ = (
+        UniqueConstraint("user_id", "game_id", "platform", "week_start", name="uq_playtime_snapshot_week"),
+        Index("ix_playtime_snapshots_user_week", "user_id", "week_start"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    game_id = Column(Integer, ForeignKey("games.id", ondelete="CASCADE"), nullable=False)
+    platform = Column(String(20), nullable=False)
+    week_start = Column(Date, nullable=False)
+    playtime_minutes = Column(Integer, nullable=True)
+    playtime_2weeks = Column(Integer, nullable=True)
+    last_played = Column(DateTime, nullable=True)
+    synced_at = Column(DateTime, nullable=True)
+    recorded_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
+class SwitchPlayDay(Base):
+    """
+    One day a Switch game was played (specs/playtime-snapshots.md, Phase 3).
+
+    Holds no minutes by design: Switch hours stay out of the wrap-up (owner
+    decision), but the days feed its calendar and streaks. Days are only ever
+    added, because the Switch service may stop returning older ones. Ids and
+    dates only.
+    """
+    __tablename__ = "switch_play_days"
+    __table_args__ = (
+        UniqueConstraint("user_id", "game_id", "play_date", name="uq_switch_play_day"),
+        Index("ix_switch_play_days_user_date", "user_id", "play_date"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    game_id = Column(Integer, ForeignKey("games.id", ondelete="CASCADE"), nullable=False)
+    play_date = Column(Date, nullable=False)
+    recorded_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
 
 
 class ModelPerformance(Base):

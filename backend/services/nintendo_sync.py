@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 import platforms
 from models import Game, GamePlatformRef, User, UserGame
-from services import library_rollup
+from services import library_rollup, switch_play_days
 from services.nintendo import NintendoTitle
 
 logger = logging.getLogger(__name__)
@@ -97,6 +97,7 @@ def upsert_title(db: Session, user: User, title: NintendoTitle) -> UserGame:
         last_played=title.last_played,
     )
     library_rollup.recompute(db, user_game)
+    switch_play_days.record_days(db, user, game.id, title.play_dates)
     return user_game
 
 

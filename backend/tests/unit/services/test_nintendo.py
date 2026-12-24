@@ -9,6 +9,7 @@ summaries, devices, and device players — is exercised directly against
 realistic response shapes, since that's the part no amount of reading the
 upstream API docs would catch a mistake in.
 """
+from datetime import date
 import httpx
 import pytest
 import respx
@@ -222,6 +223,39 @@ class TestFetchLibrary:
 
         titles = {t.application_id: t for t in result["titles"]}
         assert titles["app-1"].playtime_minutes == 30
+
+    def test_keeps_each_day_a_title_was_played_without_the_minutes(self):
+        summaries = [
+            _daily_summary("2026-01-01", [("app-1", 30, "A Game", "img")]),
+            _daily_summary("2026-01-03", [("app-1", 45, "A Game", "img")]),
+        ]
+        with respx.mock:
+            self._mock_moon([{"deviceId": "device-1"}], {"device-1": summaries})
+            result = nintendo.fetch_library("session-token", "na-123")
+
+        title = result["titles"][0]
+        assert title.play_dates == [date(2026, 1, 1), date(2026, 1, 3)]
+
+    def test_a_day_reported_by_two_devices_is_kept_once(self):
+        with respx.mock:
+            self._mock_moon(
+                [{"deviceId": "device-1"}, {"deviceId": "device-2"}],
+                {
+                    "device-1": [_daily_summary("2026-01-01", [("app-1", 20, "A Game", "img")])],
+                    "device-2": [_daily_summary("2026-01-01", [("app-1", 10, "A Game", "img")])],
+                },
+            )
+            result = nintendo.fetch_library("session-token", "na-123")
+
+        assert result["titles"][0].play_dates == [date(2026, 1, 1)]
+
+    def test_a_zero_minute_day_is_not_a_play_day(self):
+        summaries = [_daily_summary("2026-01-01", [("app-1", 0, "A Game", "img")])]
+        with respx.mock:
+            self._mock_moon([{"deviceId": "device-1"}], {"device-1": summaries})
+            result = nintendo.fetch_library("session-token", "na-123")
+
+        assert result["titles"][0].play_dates == []
 
     def test_a_zero_minute_entry_does_not_break_the_sum(self):
         summaries = [_daily_summary("2026-01-01", [("app-1", 0, "A Game", "img")])]

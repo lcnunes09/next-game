@@ -13,7 +13,7 @@ from unittest.mock import patch
 import pytest
 
 from models import RecommendationDelivered
-from tests.chat.support import FakeOllama, ask
+from tests.chat.support import ALREADY_SAID, FakeOllama, ask
 from tests.chat.test_gift_picks import GIFT_QUESTION, _catalog, _names, _picks
 from tests.conftest import make_game, make_user, make_user_game
 
@@ -36,7 +36,7 @@ def _rated_catalog(db):
 
 async def _ask(client, message=GIFT_QUESTION, history=None):
     fake = FakeOllama("MODEL SHOULD NOT BE USED")
-    response = await ask(client, message, fake, history=history)
+    response = await ask(client, message, fake, history=ALREADY_SAID if history is None else history)
     assert response.status_code == 200 and fake.calls == []
     return response.json()["response"]
 
@@ -111,7 +111,7 @@ async def test_two_played_games_use_the_ranker_with_a_thin_data_note(client, db)
     fake = FakeOllama("MODEL SHOULD NOT BE USED")
     with patch("services.chat_picks.discover_candidates",
                side_effect=lambda u, d, n, exclude=frozenset(): [r for r in rows if r["game_id"] not in exclude][:n]):
-        response = await ask(client, GIFT_QUESTION, fake)
+        response = await ask(client, GIFT_QUESTION, fake, history=ALREADY_SAID)
     text = response.json()["response"]
     assert len(_names(text)) == 5
     assert re.search(r"only 2 games you have played", text)

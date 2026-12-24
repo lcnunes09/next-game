@@ -19,6 +19,8 @@ from sqlalchemy.orm import Session
 from models import (
     Game,
     GamePlatformRef,
+    PlaytimeSnapshot,
+    SwitchPlayDay,
     Recommendation,
     SubscriptionCatalogEntry,
     UserGame,
@@ -116,6 +118,8 @@ def merge(db: Session, loser: Game, winner: Game) -> Game:
     _merge_recommendations(db, loser, winner)
     _merge_wishlist(db, loser, winner)
     _merge_subscription_catalog(db, loser, winner)
+    _merge_playtime_snapshots(db, loser, winner)
+    _merge_switch_play_days(db, loser, winner)
     _repoint_simple_tables(db, loser, winner)
     _fill_gaps(db, loser, winner)
 
@@ -276,6 +280,42 @@ def _merge_subscription_catalog(db: Session, loser: Game, winner: Game) -> None:
             .first()
         )
         db.delete(entry) if clash else setattr(entry, "game_id", winner.id)
+    db.flush()
+
+
+def _merge_playtime_snapshots(db: Session, loser: Game, winner: Game) -> None:
+    """
+    Move the loser's weekly playtime rows onto the winner so the history is not
+    lost with it (game_id cascades on delete — specs/playtime-snapshots.md).
+    Where the winner already has a row for the same user, platform and week,
+    the winner's row stays: both hold the same lifetime total for that week.
+    """
+    for row in db.query(PlaytimeSnapshot).filter_by(game_id=loser.id).all():
+        clash = (
+            db.query(PlaytimeSnapshot)
+            .filter_by(user_id=row.user_id, game_id=winner.id, platform=row.platform, week_start=row.week_start)
+            .first()
+        )
+        if clash:
+            db.delete(row)
+        else:
+            row.game_id = winner.id
+    db.flush()
+
+
+def _merge_switch_play_days(db: Session, loser: Game, winner: Game) -> None:
+    """Move the loser's Switch play days onto the winner; a day the winner
+    already has stays as it is (specs/playtime-snapshots.md, Phase 3)."""
+    for row in db.query(SwitchPlayDay).filter_by(game_id=loser.id).all():
+        clash = (
+            db.query(SwitchPlayDay)
+            .filter_by(user_id=row.user_id, game_id=winner.id, play_date=row.play_date)
+            .first()
+        )
+        if clash:
+            db.delete(row)
+        else:
+            row.game_id = winner.id
     db.flush()
 
 

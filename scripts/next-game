@@ -389,6 +389,17 @@ usage() {
     "With no word it lists them; delete removes one; clear removes all of them," \
     "after you type clear. They are also removed by chat-data delete and kept off" \
     "while chat learning is off."
+  help_section "Playtime history"
+  help_cmd "playtime-history status|delete" "playtime-history status" \
+    "The app records each game's total playtime once a week (and after each sync)" \
+    "on this computer only, so a year wrap-up can later show hours per month." \
+    "Switch games keep only the days they were played (no hours), so a year wrap-up" \
+    "calendar can include them." \
+    "status: how many weekly records and Switch play days exist (counts only)." \
+    "delete: remove the whole history, including Switch play days, after you type" \
+    "delete. It cannot be rebuilt for past weeks; backups made earlier keep their" \
+    "own copy." \
+    "Example: next-game playtime-history status"
   help_section "Recommendation checks"
   help_cmd "recs-compare [folder]" "recs-compare" \
     "Check whether a heavier ranking method would pick your games better than the" \
@@ -741,6 +752,25 @@ cmd_chat_data() {
         *) die "Usage: next-game chat-data glossary [delete <word>|clear]" ;;
       esac ;;
     *) die "Usage: next-game chat-data status|report|on|off|export [folder]|candidates [folder]|glossary|delete" ;;
+  esac
+}
+
+run_playtime_history_cli() { compose exec -T backend python -m services.playtime_history_cli "$@"; }
+
+# next-game playtime-history status|delete
+cmd_playtime_history() {
+  local sub="${1:-status}"
+  case "$sub" in
+    status)
+      run_playtime_history_cli status || die "Could not read the playtime history. Is the app running? Try: next-game up" ;;
+    delete)
+      say "This permanently deletes the whole weekly playtime history and the recorded Switch play days. Past weeks cannot be rebuilt. Backups keep their own copy."
+      printf 'Type delete to continue: '
+      local reply
+      read -r reply
+      [ "$reply" = "delete" ] || die "Nothing was deleted."
+      run_playtime_history_cli delete --yes || die "Could not delete. Is the app running? Try: next-game up" ;;
+    *) die "Usage: next-game playtime-history status|delete" ;;
   esac
 }
 
@@ -1612,6 +1642,7 @@ main() {
     llm) cmd_llm "$@" ;;
     ai) cmd_ai "$@" ;;
     chat-data) cmd_chat_data "$@" ;;
+    playtime-history) cmd_playtime_history "$@" ;;
     recs-compare) cmd_recs_compare "$@" ;;
     secrets) cmd_secrets "$@" ;;
     dev) cmd_dev "$@" ;;

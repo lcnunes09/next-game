@@ -5,11 +5,13 @@ Deleting one thread removes the pick records and measured outcomes it made;
 records made before the link existed stay, as unlinked rows; the "delete all
 chat data" command still removes everything; Discover rows are never touched.
 """
+from unittest.mock import patch
+
 import pytest
 
 from models import RecommendationDelivered, RecommendationOutcome
 from services import chat_learning
-from tests.chat.support import FakeOllama, ask, seed_library
+from tests.chat.support import ALREADY_SAID, FakeOllama, ask, seed_library
 from tests.chat.test_gift_picks import GIFT_QUESTION, _catalog, _provider
 from tests.conftest import make_user
 
@@ -27,7 +29,7 @@ def _rows(db, user, thread=None):
 
 async def _gift_in(client, db, thread, games, message=GIFT_QUESTION):
     with _provider(games):
-        response = await ask(client, message, FakeOllama("unused"), thread_id=thread)
+        response = await ask(client, message, FakeOllama("unused"), history=ALREADY_SAID, thread_id=thread)
     assert response.status_code == 200
 
 
@@ -42,7 +44,7 @@ async def test_a_request_without_a_thread_stores_an_unlinked_delivery(client, db
     user = make_user(db)
     seed_library(db, user, n=12)
     with _provider(_catalog(db)):
-        await ask(client, GIFT_QUESTION, FakeOllama("unused"))
+        await ask(client, GIFT_QUESTION, FakeOllama("unused"), history=ALREADY_SAID)
     rows = _rows(db, user)
     assert len(rows) == 5 and all(r.chat_thread_id is None for r in rows)
 
@@ -93,3 +95,43 @@ async def test_another_users_thread_with_the_same_id_is_untouched(client, db):
     db.commit()
     await client.delete("/api/chats/thread-a")
     assert len(_rows(db, other, "thread-a")) == 1
+
+
+async def test_the_same_pick_in_two_threads_keeps_a_record_for_each(client, db):
+    user = make_user(db)
+    seed_library(db, user, n=12)
+    catalog = _catalog(db)
+    await _gift_in(client, db, "thread-a", catalog)
+    await _gift_in(client, db, "thread-b", catalog)
+    assert len(_rows(db, user, "thread-a")) == 5 and len(_rows(db, user, "thread-b")) == 5
+    await client.put("/api/chats/thread-a", json={"title": "t", "messages": []})
+    await client.delete("/api/chats/thread-a")
+    assert len(_rows(db, user, "thread-b")) == 5
+
+
+async def test_a_retry_inside_one_thread_is_still_not_delivered_twice(client, db):
+    user = make_user(db)
+    seed_library(db, user, n=12)
+    catalog = _catalog(db)
+    await _gift_in(client, db, "thread-a", catalog)
+    await _gift_in(client, db, "thread-a", catalog)
+    assert len(_rows(db, user, "thread-a")) == 5
+
+
+async def test_a_thread_delete_removes_turns_and_pick_records_in_one_transaction(client, db):
+    """If removing the pick records fails, the turns are not deleted either."""
+    from models import ChatTurn
+    user = make_user(db)
+    seed_library(db, user, n=12)
+    await _gift_in(client, db, "thread-a", _catalog(db))
+    assert db.query(ChatTurn).filter(ChatTurn.thread_id == "thread-a").count() == 1
+    from services import chat_pick_tracking
+    original = db.query
+    with patch.object(chat_pick_tracking, "delete_chat_deliveries", side_effect=RuntimeError("boom")):
+        with pytest.raises(RuntimeError):
+            chat_learning.delete_thread(db, user, "thread-a")
+    db.rollback()
+    assert db.query(ChatTurn).filter(ChatTurn.thread_id == "thread-a").count() == 1
+    assert len(_rows(db, user, "thread-a")) == 5
+    assert chat_learning.delete_thread(db, user, "thread-a") == 1
+    assert _rows(db, user, "thread-a") == []

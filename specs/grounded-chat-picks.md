@@ -1,6 +1,6 @@
 # Spec: Grounded gift picks and profile answers in the chat
 
-> **Status**: `in-progress` — picks and profile shipped in the first PR; clarifying questions await approval
+> **Status**: `built` — picks, profile and both clarifying questions (gift and "what should I play") are built; real-library check pending
 > **Area**: `backend`
 > **Last updated**: 2026-12-24
 
@@ -32,7 +32,10 @@ Two live transcripts showed the same weakness: the local model is trusted with t
 - [x] More than 10 picks is said plainly ("at most 10 at a time"), never silently cut.
 - [x] A profile answer states top genres and themes with hours, most played games, the status split, the backlog by genre, how many games are rated (or that none are), recent activity and platforms. It honours the paragraph count asked for, and names what the data cannot show.
 - [x] A pick's reason is the ranker's own: its closest library game (with real hours and status, "only a loose match" when the comparison is weak) and the "Strength N%" Discover cards show (a quality and fit score, not similarity). With no theme data the ranker cannot compare, so no closeness is claimed. The genre sentence is the fallback when the ranker gave no explanation.
-- [ ] Clarifying questions before a gift or vague recommendation (section 5, awaiting the owner's approval).
+- [x] A gift, buy or "something new" request that names no platform and no "more of what" (in the message or earlier in the thread) gets one message with at most two questions, written by the backend from the library, with up to four tap chips (platforms, top genres, "Just pick for me"). No model call. It asks once per thread, and never for a fact, a count, the profile, a follow-up or a message that says "just pick".
+- [x] After one answer, or "just pick" or "not sure", the list is given and ends with what was assumed. A platform answer keeps games on it (games with no platform data are kept and counted); a genre answer keeps games of that genre. A reply counts as the answer only when it is short (12 words or fewer) and has no question or command form ("?", how, which, what, is, show, list ...) and says a platform, a genre, "just pick" or "not sure"; any other reply is a new message and is answered normally.
+- [x] "you're right, more please" in one message gives more picks, like each phrase alone.
+- [x] A vague "what should I play" (no genre, status, platform, game, mood or time word, and no "just pick") gets one question when the player's unfinished games span at least two genres: what are you in the mood for, with up to three genre chips from those games plus "Just pick for me". No model call. Asked once per thread, separately from the gift question. After an answer the model gets the original question, with only the player's own genre added (in that turn their typed words do not reach the prompt; later turns see them as history, like every chat turn), and the answer ends with a fixed line saying what was assumed (added after the model's answer was checked).
 
 ### Known gaps
 - Gift intent is matched by phrase (gift, present for, to ask for, birthday, christmas, buy, new game). Other wordings go to the model.
@@ -70,10 +73,16 @@ See section 5.
 
 ---
 
-## 5. Open questions
+## 5. Clarifying questions
 
-- [ ] Clarifying questions, as proposed: ask only for a gift/buy/new request with no platform or "more of what", or a vague "what should I play" with several plausible directions; never for facts or profile; at most 2 questions per turn and one round per topic; shown as a message plus up to 4 tap chips built from the library; after one answer, or "just pick", answer with stated assumptions.
-- [ ] Budget: prices are not in the data. Recommendation: ask platform and "more of what" only.
+Built as designed in project note grounded-chat-design.md, on the owner's request to fix the gaps (2026-12-24): ask only for a gift/buy/new request with no platform or "more of what", or a vague "what should I play" with several plausible directions; never for facts or profile; at most 2 questions per turn and one round per topic; shown as a message plus up to 4 tap chips built from the library, no model call; after one answer, or "just pick", answer with stated assumptions. Platform and "more of what" are asked; budget is not (the data holds no prices).
+
+- `services/chat_questions.py` writes the question and chips and applies the answer; `chat_picks.is_fresh_request` says whether a message opens a new request. The chips travel in the `chips` field of the chat response (`label` shown, `message` sent when tapped). The question text starts with "Before I pick", which is how a later turn knows the round happened. It asks once per thread, so a second gift topic in the same thread is answered directly. The text does not mention tapping until the chat page shows chips (Phase 2b).
+- Logging: counts only (`asked`, `skipped_just_pick`, `skipped_enough_said`, with a `topic` code), never text. "Just pick" skips the gift question only when it is in the message that opens the request, not earlier in the thread.
+- The play question is skipped for messages that only look vague (wishlist, series, "with friends", deck, a choice between titles with "or"), and a reply counts as its answer only when it names a genre an unfinished game has, or says "just pick" or "not sure".
+- Chat learning and `chat-data delete` behave as for any turn: the question turn is stored only while learning is on and is deleted with the rest.
+- Phase 2b (frontend): the chat page shows the chips under the question; until then the question reads fine and a typed answer works.
+- Phase 2c: the vague "what should I play" question (`chat_questions.play_clarification`, `play_answer`). The question text ends its first line with "so the pick fits you" (gift: "so the list fits you"), so each topic knows its own round. Time of day or session length is not asked, since nothing in the answer path applies it.
 
 ---
 
@@ -121,12 +130,13 @@ The ranker learns taste from games with playtime (or rated with playtime). With 
 - [x] A chat delivery stores the chat thread that made it (`recommendation_delivered.chat_thread_id`, nullable, migration 0071).
 - [x] Deleting one chat thread removes the pick records that thread made and the outcomes measured from them. Other threads, Discover rows and other accounts are untouched.
 - [x] Records made before the link existed (and requests sent without a thread) stay as unlinked rows: a thread delete does not remove them, `chat-data delete` and the retention prune still do.
+- [x] The thread's turns and pick records are deleted in one transaction. The retry check (same pick within 10 minutes) looks at the same thread only, so a pick shown in two threads keeps a record for each.
 - [x] The migration only adds a nullable column and index; it is reversible and leaves existing rows as they were.
 
 ### Calibration and chat picks
 Chat deliveries are marked (context `chat`), so Discover's calibration can use or leave them out.
 - [x] The saved calibration curve is fitted from Discover rows only by default. Reason: chat picks use the same ranker and the same strength, but many answers are gift ideas, and "played within 7 days" counts a present as a miss, which would pull Discover's curve down. This is a reasoned default, not a measured one: there is no real chat outcome data yet.
-- [x] `POST /api/recommendations/outcomes/calibrate?include_chat=true` fits with chat rows included, an explicit choice.
+- [x] `POST /api/recommendations/outcomes/calibrate?include_chat=true` fits with chat rows included, an explicit choice. That curve is saved under its own metric name (`strength_calibration_played_7d_with_chat`), so a reader of the latest row never mixes the two.
 - [x] The result always carries a breakdown (sample count, hit rate, raw error) for Discover, chat and both together, even when there is too little data to fit, so the choice can be made on real numbers.
 - [ ] Revisit once chat picks have measured outcomes: if the chat hit rate at the same strength matches Discover's, include them by default.
 - Retraining still counts a game played after a chat pick as a positive signal, as before: the player did play it.

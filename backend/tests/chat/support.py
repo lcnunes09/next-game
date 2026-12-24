@@ -171,6 +171,26 @@ async def ask(client, message: str, fake: FakeOllama, *, history=None, context_g
         return await client.post("/api/llm/chat", json=body)
 
 
+#: A thread where the player already said where they play and what they want,
+#: so a gift question needs no clarifying question (services/chat_questions).
+#: Tests about the picks themselves start from it.
+ALREADY_SAID = [
+    {"role": "user", "content": "I play on PC and I want more of the same kind of games"},
+    {"role": "assistant", "content": "Got it."},
+]
+
+
+#: A thread where the "what are you in the mood for" question was already
+#: asked and answered, so a plain "what should I play" goes straight to the
+#: model. Tests about the recommendation itself start from it.
+PLAY_ASKED = [
+    {"role": "user", "content": "What should I play next?"},
+    {"role": "assistant", "content": "Before I pick, one quick question so the pick fits you:\n1. What are you in the mood for?"},
+    {"role": "user", "content": "just pick"},
+    {"role": "assistant", "content": "Here is one idea."},
+]
+
+
 def estimate_tokens(messages: list[dict]) -> int:
     """A pessimistic token count for a whole chat request."""
     chars = sum(len(m["content"]) for m in messages)
