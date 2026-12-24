@@ -121,6 +121,7 @@ export function LibrarySourcesCard({ status, id, visible, now, onAction, ref }: 
         <ul aria-label="Sources" className="flex flex-wrap gap-2">
           {sources.map((source) => {
             const chip = chipFor(source, now)
+            const noteId = chip.note ? `${id}-${source.platform}-note` : undefined
             const content = (
               <>
                 {ICONS[chip.icon]}
@@ -143,7 +144,7 @@ export function LibrarySourcesCard({ status, id, visible, now, onAction, ref }: 
                     {content}
                   </Link>
                 ) : (
-                  <Badge variant={chip.outdated ? "warning" : CHIP_VARIANT[source.status]} className="gap-1.5">
+                  <Badge variant={chip.outdated ? "warning" : CHIP_VARIANT[source.status]} className="gap-1.5" aria-describedby={noteId}>
                     {content}
                     {chip.outdated && (
                       <button
@@ -166,7 +167,7 @@ export function LibrarySourcesCard({ status, id, visible, now, onAction, ref }: 
         {sources.map((source) => {
           const note = chipFor(source, now).note
           return note ? (
-            <p key={`${source.platform}-note`} className="text-xs text-text-secondary">
+            <p key={`${source.platform}-note`} id={`${id}-${source.platform}-note`} className="text-xs text-text-secondary">
               <b className="font-semibold">{source.label}:</b> {note}
             </p>
           ) : null

@@ -1,12 +1,13 @@
 """
 From a Nintendo daily-summaries reply to library entries, end to end.
 
-A console paired only recently has almost no play data (Nintendo records play
-time from pairing onward and offers no history), so the first syncs often find
+A console paired only recently may have almost no play data (Nintendo appears
+to record play time from about pairing onward and offer no history), so the first syncs often find
 nothing. These tests pin what happens once Nintendo does return play data:
 titles, names and minutes arrive, a repeated sync never doubles the minutes,
 and a reply with no games is a clean zero rather than an error. Every value
-is fake.
+is fake. The minutes asserted here check the parser, not what the app should
+keep long term; the play days are the part worth keeping.
 """
 import httpx
 import respx
@@ -109,3 +110,15 @@ def test_a_reply_with_no_days_at_all_imports_nothing_and_does_not_fail(db):
     user = make_user(db)
     result = _sync_once(db, user, [])
     assert result["imported"] == 0 and result["failed"] == 0
+
+
+def test_the_days_a_game_was_played_are_kept(db):
+    user = make_user(db)
+    _sync_once(db, user, [
+        _day("2026-12-23", [("app-1", "Quiet Orchard", 30)]),
+        _day("2026-12-24", [("app-1", "Quiet Orchard", 45), ("app-2", "Rocket Lanes", 0)]),
+    ])
+    _sync_once(db, user, [_day("2026-12-23", [("app-1", "Quiet Orchard", 30)])])
+    from models import SwitchPlayDay
+    days = sorted(str(d.play_date) for d in db.query(SwitchPlayDay).all())
+    assert days == ["2026-12-23", "2026-12-24"]

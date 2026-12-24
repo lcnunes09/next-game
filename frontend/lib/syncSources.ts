@@ -53,12 +53,12 @@ function games(n: number): string {
 }
 
 /**
- * Nintendo's parental controls service records play time only from the day a
- * console was paired and keeps no history, so a first Switch sync can succeed
- * with nothing to import. This says so instead of a bare "0 games".
+ * Nintendo's parental controls service appears to record play time only from
+ * about the day a console was paired and to keep no history (believed, not
+ * confirmed), so a first Switch sync can succeed with nothing to import. This says so instead of a bare "0 games".
  */
 export const SWITCH_NO_PLAY_DATA_NOTE =
-  "Nintendo only reports games played after your console was paired. Play something, wait a day, then sync again."
+  "Nintendo usually only reports games played after your console was paired. Play something, wait about a day, then sync again."
 
 /**
  * The note for a source that synced successfully but has no games, or null.
@@ -102,7 +102,7 @@ export function chipFor(source: SyncSource, now: number): Chip {
       const note = emptySyncNote(source.platform, source.game_count, true)
       const count = note ? "No games yet" : games(source.game_count)
       const parts = [count, age, outdated ? "Outdated" : null].filter(Boolean)
-      return { ...base, text: parts.join(" · "), icon: outdated ? "clock" : "check", outdated, note }
+      return { ...base, text: parts.join(" · "), icon: outdated ? "clock" : note ? "dash" : "check", outdated, note }
     }
     case "syncing":
       return {

@@ -437,7 +437,7 @@ describe("emptySyncNote", () => {
   it("explains a Switch that synced with no games", () => {
     expect(emptySyncNote("switch", 0, true)).toBe(SWITCH_NO_PLAY_DATA_NOTE)
     expect(SWITCH_NO_PLAY_DATA_NOTE).toBe(
-      "Nintendo only reports games played after your console was paired. Play something, wait a day, then sync again."
+      "Nintendo usually only reports games played after your console was paired. Play something, wait about a day, then sync again."
     )
   })
 
@@ -459,6 +459,7 @@ describe("chipFor on a Switch with no games", () => {
     expect(chip.text).toBe("No games yet · 2h ago")
     expect(chip.text).not.toMatch(/0 games/)
     expect(chip.note).toBe(SWITCH_NO_PLAY_DATA_NOTE)
+    expect(chip.icon).toBe("dash")
   })
 
   it("keeps the normal count and no note once games exist", () => {

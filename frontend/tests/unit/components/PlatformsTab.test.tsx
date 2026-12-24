@@ -91,7 +91,7 @@ describe("PlatformsTab", () => {
 
       render(<PlatformsTab />)
 
-      expect(await screen.findByText(/Nintendo only reports games played after your console was paired/)).toBeInTheDocument()
+      expect(await screen.findByText(/Nintendo usually only reports games played after your console was paired/)).toBeInTheDocument()
       expect(screen.queryByText(/0 games/)).not.toBeInTheDocument()
     })
 
@@ -102,7 +102,7 @@ describe("PlatformsTab", () => {
       render(<PlatformsTab />)
 
       expect(await screen.findByText(/6 games/)).toBeInTheDocument()
-      expect(screen.queryByText(/Nintendo only reports games/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/Nintendo usually only reports games/)).not.toBeInTheDocument()
     })
   })
 

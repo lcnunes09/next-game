@@ -261,12 +261,12 @@ describe("LibrarySourcesCard", () => {
     renderCard(build({ steam: SYNCED, switch: { linked: true, status: "synced", game_count: 0, last_sync_at: "2026-12-12T11:59:30Z" } }))
     const items = within(screen.getByRole("list", { name: "Sources" })).getAllByRole("listitem")
     expect(items[3]).toHaveTextContent("Nintendo Switch: No games yet · just now")
-    expect(screen.getByText(/Nintendo only reports games played after your console was paired/)).toBeInTheDocument()
+    expect(screen.getByText(/Nintendo usually only reports games played after your console was paired/)).toBeInTheDocument()
     expect(screen.queryByText(/\b0 games/)).not.toBeInTheDocument()
   })
 
   it("shows no Switch note when the Switch has games", () => {
     renderCard(build({ steam: SYNCED, switch: { linked: true, status: "synced", game_count: 5, last_sync_at: "2026-12-12T11:59:30Z" } }))
-    expect(screen.queryByText(/Nintendo only reports games/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Nintendo usually only reports games/)).not.toBeInTheDocument()
   })
 })
