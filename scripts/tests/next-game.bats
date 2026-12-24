@@ -62,6 +62,9 @@ case "$*" in
       candidates) [[ -f "$NG_TEST_DIR/no-candidates" ]] || echo '{"question":"q"}' ;;
       *) echo "chat-data: ${*: -1}" ;;
     esac ;;
+  # The weekly playtime history commands.
+  "compose exec -T backend python -m services.playtime_history_cli "*)
+    echo "playtime-history: ${*: -1}" ;;
   "volume inspect "*) [[ ! -f "$NG_TEST_DIR/no-volume" ]] ;;
   # A build stamps the images with what the script exported; ps reads it back.
   "compose up -d --build "*)
@@ -2461,6 +2464,42 @@ FAKE
 @test "chat-data help lists report with the status example" {
   run "$SCRIPTS/next-game" help
   [[ "$output" == *"chat-data status|report|on|off"* ]]
+}
+
+@test "playtime-history status runs the status command in the backend" {
+  run "$SCRIPTS/next-game" playtime-history status
+  [ "$status" -eq 0 ]
+  grep -q "services.playtime_history_cli status" "$NG_TEST_CALLS"
+}
+
+@test "playtime-history with no word shows the status" {
+  run "$SCRIPTS/next-game" playtime-history
+  [ "$status" -eq 0 ]
+  grep -q "services.playtime_history_cli status" "$NG_TEST_CALLS"
+}
+
+@test "playtime-history delete removes nothing unless delete is typed" {
+  run bash -c "printf 'no\n' | '$SCRIPTS/next-game' playtime-history delete"
+  [ "$status" -ne 0 ]
+  ! grep -q "playtime_history_cli.*delete" "$NG_TEST_CALLS"
+}
+
+@test "playtime-history delete asks the backend to delete after delete is typed" {
+  run bash -c "printf 'delete\n' | '$SCRIPTS/next-game' playtime-history delete"
+  [ "$status" -eq 0 ]
+  grep -q "services.playtime_history_cli delete --yes" "$NG_TEST_CALLS"
+}
+
+@test "playtime-history rejects an unknown word with its usage" {
+  run "$SCRIPTS/next-game" playtime-history frobnicate
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game playtime-history status|delete"* ]]
+}
+
+@test "playtime-history help has the command and an example" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"playtime-history status|delete"* ]]
+  [[ "$output" == *"Example: next-game playtime-history status"* ]]
 }
 
 @test "recs-compare saves a report outside the repo and prints where it went" {
