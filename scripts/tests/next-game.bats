@@ -65,6 +65,9 @@ case "$*" in
   # The weekly playtime history commands.
   "compose exec -T backend python -m services.playtime_history_cli "*)
     echo "playtime-history: ${*: -1}" ;;
+  # The Switch history probe prints its summary lines.
+  "compose exec -T backend python -m services.switch_history_probe"*)
+    echo "switch-history-probe ran" ;;
   # The slow unlock-date fetch commands.
   "compose exec -T backend python -m services.unlock_dates_cli "*)
     echo "unlock-dates: ${*: -1}" ;;
@@ -2841,4 +2844,26 @@ FAKE
   run "$SCRIPTS/next-game" help
   [[ "$output" == *"unlock-dates start [--anytime]|pause|resume|stop|status"* ]]
   [[ "$output" == *"Example: next-game unlock-dates start"* ]]
+}
+
+@test "switch-history-probe runs the probe in the backend" {
+  run "$SCRIPTS/next-game" switch-history-probe
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"switch-history-probe ran"* ]]
+  grep -q "services.switch_history_probe" "$NG_TEST_CALLS"
+}
+
+@test "switch-history-probe takes no arguments" {
+  run "$SCRIPTS/next-game" switch-history-probe now
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game switch-history-probe"* ]]
+  run grep -q "switch_history_probe" "$NG_TEST_CALLS"
+  [ "$status" -ne 0 ]
+}
+
+@test "switch-history-probe help has the command and an example" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"switch-history-probe"* ]]
+  [[ "$output" == *"Example: next-game switch-history-probe"* ]]
+  [[ "$(help_entry switch-history-probe | grep -c 'Example: next-game switch-history-probe')" == 1 ]]
 }

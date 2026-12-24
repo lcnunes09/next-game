@@ -150,6 +150,47 @@ servers unless you press the button.
 system for either (confirmed true for Switch 2 as well), so only playtime
 comes across for these titles.
 
+### Checking how far back Nintendo history goes
+
+Nintendo's Parental Controls service may only know about play from the day a
+console was paired, or it may hold older months. Run this to find out for your
+own account:
+
+```
+next-game switch-history-probe
+```
+
+It only reads from Nintendo, changes nothing and keeps nothing, and pauses
+between its asks, so it takes about a minute. It also works when your secrets
+come from 1Password. It asks for:
+
+- the daily summary, once the way a sync does and then with a date one, two and
+  four weeks back,
+- the list of months Nintendo says it has, and
+- the monthly summary for each of the last 14 months.
+
+For each ask it prints whether Nintendo answered (`answered 200`, `empty`, or
+`nothing (HTTP 404)` and other statuses), how many games, and how many minutes.
+It never prints game names, console or account ids, tokens or raw replies, so
+the output can be shared as it is. The last line is the conclusion:
+
+- `Nintendo returned data back to <date> and nothing before it`: that date is
+  the oldest day or month with any play. A month (`2026-03`) means the monthly
+  summary reached it.
+- `Nintendo returned no play data for any date asked`: nothing came back.
+
+How to read the lines:
+
+- `note: Nintendo ignored the date in the daily request` means the daily ask
+  returns the same recent days whatever date is sent, so only the monthly lines
+  say anything about the past.
+- Monthly lines with `answered 200` and minutes, going back past the date the
+  console was paired, mean older history exists and could be imported.
+- `HTTP 404`, `HTTP 400` or `empty` for older months means Nintendo holds nothing
+  older. A `no answer` line means the connection dropped; run it again.
+- A monthly line with minutes but `0 games` means the reply's shape was not what
+  the check expects; share the output so it can be adjusted.
+
 > This uses an unofficial API — Nintendo offers no consumer API at all.
 > Community tools built on the same access (`stat.ink` and its predecessors)
 > have run for years without incident; the one confirmed enforcement action

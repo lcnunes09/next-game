@@ -433,6 +433,14 @@ usage() {
     "delete: remove the whole history, including Switch play days, after you type" \
     "delete. It cannot be rebuilt for past weeks; backups made earlier keep their" \
     "own copy. To remove it: next-game playtime-history delete"
+  help_section "Switch history check"
+  help_cmd "switch-history-probe" "switch-history-probe" \
+    "Ask Nintendo how far back its play history goes for your linked Switch, to" \
+    "learn whether games played before the console was paired can be imported." \
+    "It only reads, takes about a minute (it pauses between asks), and changes and" \
+    "keeps nothing. It prints, per date or month, whether Nintendo answered and" \
+    "how many games and minutes it holds: no game names, ids or sign-in details." \
+    "It ends with one conclusion line. Needs the app running and the Switch linked."
   help_section "Unlock dates"
   help_cmd "unlock-dates start [--anytime]|pause|resume|stop|status" "unlock-dates status" \
     "Steam and PlayStation keep the date of each achievement or trophy only for games" \
@@ -821,6 +829,12 @@ cmd_playtime_history() {
       run_playtime_history_cli delete --yes || die "Could not delete. Is the app running? Try: next-game up" ;;
     *) die "Usage: next-game playtime-history status|delete" ;;
   esac
+}
+
+# next-game switch-history-probe
+cmd_switch_history_probe() {
+  [ $# -eq 0 ] || die "Usage: next-game switch-history-probe"
+  compose exec -T backend python -m services.switch_history_probe || die "Could not run the check. Is the app running? Try: next-game up"
 }
 
 run_unlock_dates_cli() { compose exec -T backend python -m services.unlock_dates_cli "$@"; }
@@ -1709,6 +1723,7 @@ main() {
     chat-data) cmd_chat_data "$@" ;;
     playtime-history) cmd_playtime_history "$@" ;;
     unlock-dates) cmd_unlock_dates "$@" ;;
+    switch-history-probe) cmd_switch_history_probe "$@" ;;
     recs-compare) cmd_recs_compare "$@" ;;
     secrets) cmd_secrets "$@" ;;
     dev) cmd_dev "$@" ;;
