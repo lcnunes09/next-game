@@ -102,6 +102,14 @@ option that matches you.
 On the second device, on the same Wi-Fi, open `http://192.168.1.50:3000`
 (your address from step 1) and sign in with Steam.
 
+`next-game lan on` restarts the frontend and the backend, and the backend takes
+about 2 minutes to become healthy; wait for `next-game status` to say so before
+linking Xbox. The Xbox sign-in sends you back to the address you opened the app
+at, but only if the app knows it: the address you gave `lan on`, the origins in
+`CORS_ALLOW_ORIGINS`, and `localhost`, `127.0.0.1` and `[::1]` on the same ports
+(every port in that list). Any other address falls back to `localhost`, which
+signs you out of that session; the backend log then says so.
+
 Use exactly that address for sign-in. Steam sends you back to the address you
 gave `next-game lan on`, so opening the app through `localhost` or a different
 name on the second device will not complete the sign-in. While LAN access is on,

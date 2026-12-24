@@ -881,6 +881,15 @@ class TestXboxCallbackReturnsToTheAppTheUserCameFrom:
         assert res.headers["location"].startswith("http://localhost:3000/settings?tab=platforms")
         assert "evil" not in res.headers["location"]
 
+    async def test_a_rejected_address_is_logged_by_host_only(self, db, caplog):
+        user = make_user(db)
+        with caplog.at_level("WARNING"):
+            self._signed_state(user.id, "https://evil.test/secret?code=abc")
+
+        assert "evil.test" in caplog.text
+        assert "code=abc" not in caplog.text
+        assert "next-game lan on" in caplog.text
+
     async def test_an_address_removed_from_the_allowed_list_mid_flow_falls_back(self, client: AsyncClient, db):
         user = make_user(db)
         with patch.object(api_platforms.settings, "ng_public_url", LAN_URL):

@@ -89,9 +89,17 @@ def safe_return_origin(candidate: Optional[str]) -> Optional[str]:
     if not candidate:
         return None
     normalised = candidate.strip().rstrip("/").lower()
-    if not _ORIGIN_SHAPE.match(normalised):
-        return None
-    return normalised if normalised in settings.allowed_app_origins() else None
+    if _ORIGIN_SHAPE.match(normalised) and normalised in settings.allowed_app_origins():
+        return normalised
+    # Say why the user lands on the default address, with the host only (never
+    # the whole value) and cut short, since it came from a request.
+    host = normalised.split("://", 1)[-1].split("/", 1)[0][:60]
+    logger.warning(
+        "Xbox return address not in the allowed list (host %r); using the default address. "
+        "If you use LAN access, run: next-game lan on <address>",
+        host,
+    )
+    return None
 
 
 def _mac(payload: str) -> str:
