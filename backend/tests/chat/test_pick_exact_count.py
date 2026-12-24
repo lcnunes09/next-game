@@ -87,4 +87,4 @@ async def test_the_refill_stops_when_the_ranker_has_nothing_new(client, db):
     text = await _ask(client, ranker)
     assert len(_names(text)) == 2
     assert "only found 2" in text
-    assert len(ranker.calls) <= 2
+    assert [n for n, _ in ranker.calls] == [5]  # fewer than asked means the pool is exhausted

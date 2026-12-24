@@ -447,6 +447,7 @@ def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, hi
                 break  # the ranker has nothing new: say so below instead of asking again
             games = {g.id: g for g in db.query(Game).filter(Game.id.in_(ids)).all()}
             skip_ids |= set(ids)  # a rejected game is not asked for again
+            exhausted = len(ranked) < gap  # fewer than asked for: nothing is left to ask for
             for gid in ids:
                 game = games.get(gid)
                 if not _usable(game, owned_ids, owned_names, blocked | kept_keys, earlier_text):
@@ -454,6 +455,8 @@ def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, hi
                 if any(_norm_term(_safe(c.name)) == _norm_term(_safe(game.name)) for c in chosen):
                     continue
                 chosen.append(game)
+            if exhausted:
+                break
 
     genre_facts = _genre_facts(rows)
     owned_by_game = {ug.game_id: ug for ug in rows}
