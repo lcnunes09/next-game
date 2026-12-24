@@ -286,7 +286,7 @@ async def fetch_achievements(
     return {"total": total, "unlocked": unlocked, "score": round(score, 2)}
 
 
-async def fetch_achievement_schema(appid: int) -> dict[str, dict] | None:
+async def fetch_achievement_schema(appid: int, *, lane: Lane = Lane.INTERACTIVE) -> dict[str, dict] | None:
     """
     Achievement display names/descriptions for one game — global, per-game
     data, not per-user (unlike GetPlayerAchievements, which never carries a
@@ -295,12 +295,13 @@ async def fetch_achievement_schema(appid: int) -> dict[str, dict] | None:
     rather than treat this as fatal, same discipline as fetch_achievements.
 
     Fired lazily when a user opens a game (see services/achievement_detail.py),
-    so it draws from steam_web on the interactive lane.
+    so it draws from steam_web on the interactive lane. The background
+    unlock-date fetch passes the background lane instead.
     """
     url = f"{STEAM_API_BASE}/ISteamUserStats/GetSchemaForGame/v2/"
     params = {"key": settings.steam_api_key, "appid": appid, "format": "json"}
     try:
-        await _acquire_steam_web(Lane.INTERACTIVE)
+        await _acquire_steam_web(lane)
     except RateLimitTimeout:
         return None
 
@@ -337,7 +338,7 @@ async def fetch_achievement_schema(appid: int) -> dict[str, dict] | None:
     return schema
 
 
-async def fetch_achievement_detail(steam_id: str, appid: int) -> list[dict] | None:
+async def fetch_achievement_detail(steam_id: str, appid: int, *, lane: Lane = Lane.INTERACTIVE) -> list[dict] | None:
     """
     Every achievement for this game, joined with real names/descriptions
     and this user's own unlock state — the per-achievement detail
@@ -347,10 +348,10 @@ async def fetch_achievement_detail(steam_id: str, appid: int) -> list[dict] | No
     None name/description rather than dropping it, since "unlocked or not"
     is still real, useful signal even without the label.
     """
-    achievements = await _fetch_player_achievements_raw(steam_id, appid, lane=Lane.INTERACTIVE)
+    achievements = await _fetch_player_achievements_raw(steam_id, appid, lane=lane)
     if achievements is None:
         return None
-    schema = await fetch_achievement_schema(appid) or {}
+    schema = await fetch_achievement_schema(appid, lane=lane) or {}
 
     entries = []
     for ach in achievements:

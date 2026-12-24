@@ -397,6 +397,19 @@ usage() {
     "delete: remove the whole history, after you type delete. It cannot be rebuilt" \
     "for past weeks; backups made earlier keep their own copy." \
     "Example: next-game playtime-history status"
+  help_section "Unlock dates"
+  help_cmd "unlock-dates start [--anytime]|pause|resume|stop|status" "unlock-dates status" \
+    "Steam and PlayStation keep the date of each achievement or trophy only for games" \
+    "you opened or finished, so the year wrap-up calendar and streaks lack dates for" \
+    "older games. This fetches the rest slowly in the background, a few games every" \
+    "ten minutes, only in the quiet hours (01:00 to 06:00 UTC) unless you add --anytime." \
+    "It uses the background share of each platform's request budget, so syncs and" \
+    "opened games are never held up, and it skips PlayStation while that budget is busy" \
+    "or the PlayStation sign-in has expired. Nothing runs until you start it." \
+    "pause keeps its place and resume continues; stop ends the run and keeps the dates" \
+    "already fetched, and start later continues with the rest." \
+    "status shows the state, how many games are dated and how many wait (counts only)." \
+    "Example: next-game unlock-dates start"
   help_section "Recommendation checks"
   help_cmd "recs-compare [folder]" "recs-compare" \
     "Check whether a heavier ranking method would pick your games better than the" \
@@ -768,6 +781,22 @@ cmd_playtime_history() {
       [ "$reply" = "delete" ] || die "Nothing was deleted."
       run_playtime_history_cli delete --yes || die "Could not delete. Is the app running? Try: next-game up" ;;
     *) die "Usage: next-game playtime-history status|delete" ;;
+  esac
+}
+
+run_unlock_dates_cli() { compose exec -T backend python -m services.unlock_dates_cli "$@"; }
+
+# next-game unlock-dates start [--anytime]|pause|resume|stop|status
+cmd_unlock_dates() {
+  local sub="${1:-status}"
+  case "$sub" in
+    start)
+      shift
+      [[ $# -eq 0 || ( $# -eq 1 && "$1" == "--anytime" ) ]] || die "Usage: next-game unlock-dates start [--anytime]"
+      run_unlock_dates_cli start "$@" || die "Could not start. Is the app running? Try: next-game up" ;;
+    pause|resume|stop|status)
+      run_unlock_dates_cli "$sub" || die "Could not run that. Is the app running? Try: next-game up" ;;
+    *) die "Usage: next-game unlock-dates start [--anytime]|pause|resume|stop|status" ;;
   esac
 }
 
@@ -1640,6 +1669,7 @@ main() {
     ai) cmd_ai "$@" ;;
     chat-data) cmd_chat_data "$@" ;;
     playtime-history) cmd_playtime_history "$@" ;;
+    unlock-dates) cmd_unlock_dates "$@" ;;
     recs-compare) cmd_recs_compare "$@" ;;
     secrets) cmd_secrets "$@" ;;
     dev) cmd_dev "$@" ;;

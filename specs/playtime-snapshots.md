@@ -117,10 +117,25 @@ Unique `(user_id, game_id, platform, week_start)`; index `(user_id, week_start)`
 
 **Test plan**: CLI unit tests (counts, `--yes` required to delete, delete removes only snapshots); bats tests for the help text and the typed confirmation.
 
+### Phase 4 — Unlock-date fetch (owner approved 2026-12-24)
+
+**Goal**: Older Steam and PlayStation games gain real unlock dates without stressing either platform.
+
+**Design**:
+- Tables `unlock_backfill_state` (one row per user) and `unlock_backfill_marks` (one row per game copy dealt with), migration 0073, additive.
+- Candidates: Steam and PlayStation copies with at least one unlock counted and no achievement detail stored yet, most recently played first. Xbox is skipped (its sync stores dates already).
+- A scheduler tick every ten minutes does nothing until the owner runs `start`. Each tick fetches at most 5 games, 3 seconds apart, only between 01:00 and 06:00 UTC unless started with `--anytime`.
+- Steam calls use the background lane of the shared request budget. PlayStation copies wait while the shared PlayStation window is above 40 requests (the ceiling is 100), and are skipped, with a note and no attempt counted, while the sign-in is missing or expired.
+- A game is tried at most 3 times; 3 empty answers in a row end the tick early.
+- `pause` keeps the place and `resume` continues; `stop` ends the run and keeps the marks, so a later `start` continues with the rest. A pause or stop takes effect before the next game.
+- `status` prints counts and state words only. Notes and logs never hold a token, a game name or exception text.
+
+**Test plan** (written first): candidate selection and order, marks and attempt limits, start/pause/resume/stop, quiet hours, batch size, pause during a batch, early end on failures, PlayStation budget and sign-in handling, background lane pass-through, scheduler tick, migration up and down, command line output, bats tests for the command and its help.
+
 ### Later phases (proposed, not started, need the owner's go-ahead)
 
 - **Phase 3 — Switch play days.** Keep one row per game per day the Switch service reports, with no minutes, so a calendar and streaks can include Switch while hours stay games-only. Changes the Switch import, which today sums the days and drops them.
-- **Phase 4 — One-time achievement-detail backfill.** Steam and PlayStation unlock dates are stored only for games fetched on demand or at 100%. A command that fetches the rest would fill the calendar with real dates, at the cost of one extra Steam call and about two PlayStation calls per game against tight rate limits, so it must run slowly in the background and can be stopped.
+- **Phase 4 — One-time achievement-detail backfill** (built, see below). Steam and PlayStation unlock dates are stored only for games fetched on demand or at 100%. `next-game unlock-dates start|pause|resume|stop|status` fetches the rest slowly in the background.
 - **Phase 5 — Xbox rarity.** Store the rarity tier per achievement once a real response shows where it lives.
 
 ---
@@ -139,3 +154,4 @@ Unique `(user_id, game_id, platform, week_start)`; index `(user_id, week_start)`
 | Date | Change | Author |
 |---|---|---|
 | 2026-12-24 | Initial spec, approved by the owner for recording | Claude |
+| 2026-12-24 | Phase 4 designed and built after the owner's go-ahead | Claude |

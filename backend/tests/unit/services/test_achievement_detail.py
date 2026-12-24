@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 import platforms
 from models import PlatformAccount, UserGameAchievement
 from services import achievement_detail, sync_state
+from services.rate_limiter import Lane
 from tests.conftest import make_game, make_user, make_user_game, make_user_game_source
 
 
@@ -121,9 +122,24 @@ class TestFetchAndPersistAchievementDetail:
             mock_fetch.return_value = [{"external_key": "ACH_1", "name": "First Steps", "unlocked": True}]
             rows = await achievement_detail.fetch_and_persist_achievement_detail(db, source, steam_id="7656119800")
 
-        mock_fetch.assert_awaited_once_with("7656119800", 570)
+        # A person opening a game uses the interactive lane of the shared budget.
+        mock_fetch.assert_awaited_once_with("7656119800", 570, lane=Lane.INTERACTIVE)
         assert len(rows) == 1
         assert db.query(UserGameAchievement).count() == 1
+
+    async def test_background_callers_can_ask_for_the_background_lane(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        ug = make_user_game(db, user, game)
+        source = make_user_game_source(db, ug, platforms.STEAM, platform_game_id="570")
+
+        with patch("api.steam.fetch_achievement_detail", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.return_value = [{"external_key": "ACH_1", "unlocked": True}]
+            await achievement_detail.fetch_and_persist_achievement_detail(
+                db, source, steam_id="7656119800", lane=Lane.BACKGROUND,
+            )
+
+        mock_fetch.assert_awaited_once_with("7656119800", 570, lane=Lane.BACKGROUND)
 
     async def test_steam_source_with_no_steam_id_fetches_nothing(self, db: Session):
         user = make_user(db)

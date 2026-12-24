@@ -20,6 +20,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 import platforms
+from services.rate_limiter import Lane
 from models import PlatformAccount, UserGameAchievement, UserGameSource
 
 logger = logging.getLogger(__name__)
@@ -80,6 +81,7 @@ def needs_fetch(user_game_source: UserGameSource) -> bool:
 
 async def fetch_and_persist_achievement_detail(
     db: Session, user_game_source: UserGameSource, *, steam_id: Optional[str] = None,
+    lane: Lane = Lane.INTERACTIVE,
 ) -> list[UserGameAchievement]:
     """
     Dispatch by platform, fetch fresh detail, persist it. Returns the
@@ -91,7 +93,7 @@ async def fetch_and_persist_achievement_detail(
     """
     try:
         if user_game_source.platform == platforms.STEAM:
-            entries = await _fetch_steam_entries(user_game_source, steam_id=steam_id)
+            entries = await _fetch_steam_entries(user_game_source, steam_id=steam_id, lane=lane)
         elif user_game_source.platform in (platforms.PS5, platforms.PS4, platforms.PS3, platforms.PS_VITA):
             # PSNAWP's own client is synchronous (unlike Steam's httpx call
             # above) — this blocks the event loop for the duration of the
@@ -120,7 +122,9 @@ async def fetch_and_persist_achievement_detail(
     return upsert_achievements(db, user_game_source, entries)
 
 
-async def _fetch_steam_entries(source: UserGameSource, *, steam_id: Optional[str]) -> list[dict]:
+async def _fetch_steam_entries(
+    source: UserGameSource, *, steam_id: Optional[str], lane: Lane = Lane.INTERACTIVE,
+) -> list[dict]:
     from api.steam import fetch_achievement_detail
 
     if not steam_id or not source.platform_game_id:
@@ -129,7 +133,7 @@ async def _fetch_steam_entries(source: UserGameSource, *, steam_id: Optional[str
         appid = int(source.platform_game_id)
     except (TypeError, ValueError):
         return []
-    return await fetch_achievement_detail(steam_id, appid) or []
+    return await fetch_achievement_detail(steam_id, appid, lane=lane) or []
 
 
 def fetch_psn_entries(db: Session, source: UserGameSource) -> list[dict]:

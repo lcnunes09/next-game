@@ -12,7 +12,7 @@ import logging
 import time
 import logging
 from tasks.celery_app import celery_app
-from services import playtime_snapshots
+from services import playtime_snapshots, unlock_backfill
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +107,52 @@ def record_playtime_snapshots_task():
     db = SessionLocal()
     try:
         return record_all_playtime_snapshots(db)
+    finally:
+        db.close()
+
+
+async def run_unlock_backfill_tick(db) -> dict:
+    """One tick of the unlock-date fetch for every user who started it
+    (specs/playtime-snapshots.md, Phase 4). One account's failure is logged
+    (without its text, which could carry a URL) and does not stop the others."""
+    from models import UnlockBackfillState, User
+
+    ids = [row.user_id for row in db.query(UnlockBackfillState).filter_by(status="running").all()]
+    for user_id in ids:
+        user = db.get(User, user_id)
+        if user is None:
+            continue
+        try:
+            await unlock_backfill.run_batch(db, user)
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            logger.error("Unlock-date fetch tick failed (%s)", type(exc).__name__)
+    return {"users": len(ids)}
+
+
+#: Held for a little under the tick interval so a slow tick is never doubled up.
+_UNLOCK_BACKFILL_LOCK = "unlock_backfill:tick"
+_UNLOCK_BACKFILL_LOCK_SECONDS = 540
+
+
+@celery_app.task(name="tasks.sync_tasks.backfill_unlock_dates_task")
+def backfill_unlock_dates_task():
+    """Every ten minutes. Does nothing unless the owner started the fetch."""
+    from config import get_settings
+    from database import SessionLocal
+    from services.redis_client import safe_redis_from_url
+
+    redis_client = safe_redis_from_url(get_settings().redis_url)
+    if redis_client is not None:
+        try:
+            if not redis_client.set(_UNLOCK_BACKFILL_LOCK, "1", nx=True, ex=_UNLOCK_BACKFILL_LOCK_SECONDS):
+                return {"skipped": "another tick is running"}
+        except Exception:  # noqa: BLE001  Redis trouble must not block the tick.
+            logger.warning("Could not take the unlock-date tick lock; carrying on")
+
+    db = SessionLocal()
+    try:
+        return run_async(run_unlock_backfill_tick(db))
     finally:
         db.close()
 

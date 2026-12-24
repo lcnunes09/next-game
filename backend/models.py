@@ -617,6 +617,38 @@ class PlaytimeSnapshot(Base):
     recorded_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
 
 
+class UnlockBackfillState(Base):
+    """
+    Where the slow background fetch of Steam and PlayStation unlock dates
+    stands for one user (specs/playtime-snapshots.md, Phase 4). status is
+    idle | running | paused | stopped | done. Holds a state word, a quiet-hours
+    switch, timestamps and a short fixed note; never a token or a game name.
+    """
+    __tablename__ = "unlock_backfill_state"
+
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    status = Column(String(10), nullable=False, default="idle")
+    anytime = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    started_at = Column(DateTime, nullable=True)
+    last_run_at = Column(DateTime, nullable=True)
+    last_note = Column(String(200), nullable=True)
+
+
+class UnlockBackfillMark(Base):
+    """
+    One game copy the unlock-date fetch has dealt with: outcome "done" (dates
+    stored) or "failed" (nothing came back; attempts counts the tries). The
+    marks are what make the fetch resumable: a game with a "done" mark, or a
+    "failed" one at the attempt limit, is never asked for again.
+    """
+    __tablename__ = "unlock_backfill_marks"
+
+    user_game_source_id = Column(Integer, ForeignKey("user_game_sources.id", ondelete="CASCADE"), primary_key=True)
+    outcome = Column(String(10), nullable=False)
+    attempts = Column(Integer, nullable=False, default=1)
+    checked_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
 class ModelPerformance(Base):
     """
     One fitted measurement of how well a score matches real outcomes

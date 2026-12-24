@@ -58,6 +58,12 @@ celery_app.conf.beat_schedule = {
         "task": "tasks.sync_tasks.record_playtime_snapshots_task",
         "schedule": crontab(hour=6, minute=30, day_of_week=1),
     },
+    # Does nothing unless `next-game unlock-dates start` was run; then fetches a
+    # few games per tick in the quiet hours (specs/playtime-snapshots.md, Phase 4).
+    "unlock-date-backfill-tick": {
+        "task": "tasks.sync_tasks.backfill_unlock_dates_task",
+        "schedule": crontab(minute="*/10"),
+    },
     "measure-recommendation-outcomes-daily": {
         "task": "tasks.sync_tasks.measure_recommendation_outcomes_task",
         "schedule": crontab(hour=7, minute=0),
