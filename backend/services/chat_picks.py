@@ -272,7 +272,102 @@ def _closest_owned(fact: _GenreFact) -> Optional[UserGame]:
     return max(played, key=lambda ug: (ug.playtime_minutes or 0, _safe(ug.game.name).lower()))
 
 
-def _reason(game: Game, genre_facts: dict[str, _GenreFact]) -> str:
+@dataclass(frozen=True)
+class RankerReason:
+    """What the ranker's own explanation says about one pick (the comparison
+    the Discover "why you'd like this" cites, and its match strength)."""
+    seed_game_id: Optional[int]
+    comparison: Optional[str]  # "strong", "weak" or "ungrounded"
+    strength: Optional[float]  # 0-100
+
+
+@dataclass(frozen=True)
+class _UserFit:
+    """Per-user inputs of the match strength, read once per answer."""
+    average_playtime_hours: Optional[float]
+    questionnaire: Optional[dict]
+
+
+def _user_fit(user: User, db: Session) -> _UserFit:
+    from sqlalchemy import func
+
+    from models import UserProfile
+    average = db.query(func.avg(UserGame.playtime_minutes)).filter(
+        UserGame.user_id == user.id, UserGame.playtime_minutes > 0).scalar()
+    profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    return _UserFit(float(average) / 60.0 if average else None,
+                    profile.questionnaire_responses if profile else None)
+
+
+def ranker_reason(user: User, db: Session, game: Game, fit: Optional[_UserFit] = None,
+                  seed_ids: Optional[list] = None) -> Optional[RankerReason]:
+    """The ranker's closest library game for `game`, how good that comparison
+    is, and the strength Discover cards show. `fit` and `seed_ids` are the
+    per-user parts, passed in so a list of picks reads them once."""
+    from recommender.features import calculate_questionnaire_match_score
+    from recommender.hybrid import get_seed_game_ids, top_similar_seed_and_strength
+    from recommender.rec_strength import calculate_strength_score
+
+    fit = fit or _user_fit(user, db)
+    seed_ids = get_seed_game_ids(user, db) if seed_ids is None else seed_ids
+    seed_id, comparison = top_similar_seed_and_strength(db, game.id, seed_ids)
+    strength, _ = calculate_strength_score(
+        igdb_rating=game.igdb_rating,
+        sentiment_score=game.review_sentiment_score,
+        hltb_main=game.hltb_main,
+        user_avg_playtime=fit.average_playtime_hours,
+        questionnaire_match=calculate_questionnaire_match_score(
+            fit.questionnaire, game.genres, game.themes, game.game_modes,
+            game_hltb_main=game.hltb_main, game_steam_tags=game.steam_tags,
+        ),
+    )
+    return RankerReason(seed_id, comparison, strength)
+
+
+def _shared_ranker_inputs(user: User, db: Session) -> tuple:
+    """The per-user parts of every pick's explanation, read once. Empty when
+    they cannot be read: each pick then falls back to reading its own."""
+    try:
+        from recommender.hybrid import get_seed_game_ids
+        return (_user_fit(user, db), get_seed_game_ids(user, db))
+    except Exception:  # noqa: BLE001
+        logger.warning("[llm] chat_picks ranker_inputs_failed", exc_info=True)
+        db.rollback()
+        return ()
+
+
+def _safe_ranker_reason(user: User, db: Session, game: Game, *shared) -> Optional[RankerReason]:
+    try:
+        return ranker_reason(user, db, game, *shared)
+    except Exception:  # noqa: BLE001 - the genre sentence is the fallback
+        logger.warning("[llm] chat_picks ranker_reason_failed", exc_info=True)
+        # A failed query leaves the session unusable until rolled back; without
+        # this every later pick would lose its explanation too.
+        db.rollback()
+        return None
+
+
+def _reason(game: Game, genre_facts: dict[str, _GenreFact],
+            ranker: Optional[RankerReason] = None, owned: Optional[dict] = None) -> str:
+    """The ranker's explanation when it gave one, else the genre sentence.
+    "Closest to" is said only for a graded comparison: with no theme data
+    ("ungrounded") the ranker could not compare, so nothing is claimed."""
+    base = _genre_reason(game, genre_facts)
+    seed = (owned or {}).get(ranker.seed_game_id) if ranker else None
+    if ranker is not None and ranker.comparison in ("strong", "weak") and seed is not None and seed.game is not None:
+        loose = "only a loose match to" if ranker.comparison == "weak" else "closest to"
+        base = f"{loose} your {_safe(seed.game.name)} ({_fmt_hours(seed.playtime_minutes)}, {seed.status})"
+        if game.igdb_rating:
+            base += f". IGDB rating {game.igdb_rating:.0f}"
+        base += "."
+    if ranker is not None and ranker.strength is not None:
+        # Discover's own label: a quality and preference-fit score, not
+        # similarity to the game named above.
+        base += f" Strength {ranker.strength:.0f}%."
+    return base
+
+
+def _genre_reason(game: Game, genre_facts: dict[str, _GenreFact]) -> str:
     shared = [g for g in (game.genres or []) if g in genre_facts and genre_facts[g].minutes > 0]
     if not shared:
         rating = f" It has an IGDB rating of {game.igdb_rating:.0f}." if game.igdb_rating else ""
@@ -348,7 +443,10 @@ def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, hi
 
     _track(db, user, request, kept, chosen)
     genre_facts = _genre_facts(rows)
-    lines = [(_safe(g.name), _reason(g, genre_facts)) for g in kept + chosen]
+    owned_by_game = {ug.game_id: ug for ug in rows}
+    shared = _shared_ranker_inputs(user, db)
+    lines = [(_safe(g.name), _reason(g, genre_facts, _safe_ranker_reason(user, db, g, *shared), owned_by_game))
+             for g in kept + chosen]
     if not lines:
         return ("I found no games outside your library to suggest right now. The catalog may be empty, "
                 "or everything in it is already in your library or already suggested here.")

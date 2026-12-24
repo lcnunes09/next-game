@@ -1307,6 +1307,11 @@ def _top_similar_seed_and_strength(
     return top_seed_id, classify_comparison_strength(candidate, seed)
 
 
+#: The comparison the ranker's own explanation cites; public so the chat can
+#: say the same thing instead of recomputing a different one.
+top_similar_seed_and_strength = _top_similar_seed_and_strength
+
+
 def _best_matching_seed_content_scores(
     candidate_games: list[Game],
     seed_ids: list[int],
