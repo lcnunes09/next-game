@@ -122,7 +122,7 @@ Unique `(user_id, game_id, platform, week_start)`; index `(user_id, week_start)`
 **Goal**: Older Steam and PlayStation games gain real unlock dates without stressing either platform.
 
 **Design**:
-- Tables `unlock_backfill_state` (one row per user) and `unlock_backfill_marks` (one row per game copy dealt with), migration 0073, additive.
+- Tables `unlock_backfill_state` (one row per user) and `unlock_backfill_marks` (one row per game copy dealt with), migration 0074, additive.
 - Candidates: Steam and PlayStation copies with at least one unlock counted and no achievement detail stored yet, most recently played first. Xbox is skipped (its sync stores dates already).
 - A scheduler tick every ten minutes does nothing until the owner runs `start`. Each tick fetches at most 5 games, 3 seconds apart, only between 01:00 and 06:00 UTC unless started with `--anytime`.
 - Steam calls use the background lane of the shared request budget. PlayStation copies wait while the shared PlayStation window is above 40 requests (the ceiling is 100), and are skipped, with a note and no attempt counted, while the sign-in is missing or expired.
@@ -134,7 +134,7 @@ Unique `(user_id, game_id, platform, week_start)`; index `(user_id, week_start)`
 
 ### Later phases (proposed, not started, need the owner's go-ahead)
 
-- **Phase 3 — Switch play days.** Keep one row per game per day the Switch service reports, with no minutes, so a calendar and streaks can include Switch while hours stay games-only. Changes the Switch import, which today sums the days and drops them.
+- **Phase 3 — Switch play days (built, owner approved 2026-12-24).** Keep one row per game per day the Switch service reports, with no minutes, so a calendar and streaks can include Switch while hours stay games-only. Changes the Switch import, which today sums the days and drops them.
 - **Phase 4 — One-time achievement-detail backfill** (built, see below). Steam and PlayStation unlock dates are stored only for games fetched on demand or at 100%. `next-game unlock-dates start|pause|resume|stop|status` fetches the rest slowly in the background.
 - **Phase 5 — Xbox rarity.** Store the rarity tier per achievement once a real response shows where it lives.
 
@@ -154,4 +154,5 @@ Unique `(user_id, game_id, platform, week_start)`; index `(user_id, week_start)`
 | Date | Change | Author |
 |---|---|---|
 | 2026-12-24 | Initial spec, approved by the owner for recording | Claude |
+| 2026-12-24 | Phase 3 built: table `switch_play_days` (migration 0073, ids and dates only, no minutes), days kept by the Switch import, moved on game merge, covered by `playtime-history status` and `delete` | Claude |
 | 2026-12-24 | Phase 4 designed and built after the owner's go-ahead | Claude |

@@ -1,0 +1,41 @@
+import { CARD_TITLES, STATUS_LABEL } from "@/lib/wrapUp"
+import { cn } from "@/lib/utils"
+import type { WrapUpCard } from "@/types"
+import { WrapUpCardBody } from "./WrapUpCardBody"
+
+const STATUS_CLASS: Record<WrapUpCard["status"], string> = {
+  available: "border-green-500/40 text-green-300",
+  partial: "border-warning-500/40 text-warning-300",
+  no_data: "border-bg-border text-text-muted",
+  needs_data: "border-info-500/40 text-info-300",
+}
+
+/** The title row and status badge shared by the page and the story view. */
+export function WrapUpCardFrame({
+  card,
+  position,
+  year,
+  className,
+}: {
+  card: WrapUpCard
+  /** 1-based place in the list, shown in front of the title. */
+  position: number
+  year: number
+  className?: string
+}) {
+  const headingId = `wrap-up-${card.id}`
+  return (
+    <article aria-labelledby={headingId} className={cn("rounded-xl border border-bg-border bg-bg-card p-5", className)}>
+      <header className="mb-4 flex items-start justify-between gap-3">
+        <h2 id={headingId} className="font-orbitron text-xs uppercase tracking-wider text-text-muted">
+          {String(position).padStart(2, "0")} · {CARD_TITLES[card.id]}
+        </h2>
+        <span className={cn("shrink-0 rounded-full border px-2 py-0.5 text-2xs", STATUS_CLASS[card.status])} title={card.note}>
+          {STATUS_LABEL[card.status]}
+        </span>
+      </header>
+      <WrapUpCardBody card={card} year={year} />
+      {card.status === "partial" && <p className="mt-4 text-xs text-text-muted">{card.note}</p>}
+    </article>
+  )
+}

@@ -1,0 +1,41 @@
+"""Year wrap-up endpoint (specs/year-wrap-up.md)."""
+from datetime import date
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from api.deps import current_user
+from database import get_db
+from models import User
+from schemas import WrapUpRead
+from services import wrap_up
+
+router = APIRouter()
+
+#: Earliest year a wrap-up can be asked for; before this no platform data exists.
+_MIN_YEAR = 2000
+
+
+@router.get("", response_model=WrapUpRead)
+def get_wrap_up(
+    year: Optional[int] = Query(None, description="Defaults to the current year."),
+    platforms: Optional[str] = Query(
+        None, description="Comma-separated: playstation, xbox, steam, nintendo. Defaults to all four."
+    ),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    chosen_year = year if year is not None else date.today().year
+    if not _MIN_YEAR <= chosen_year <= date.today().year:
+        raise HTTPException(status_code=422, detail="year is out of range")
+
+    requested = None
+    if platforms is not None:
+        requested = [p.strip().lower() for p in platforms.split(",") if p.strip()]
+        unknown = sorted(set(requested) - set(wrap_up.GROUPS))
+        if unknown:
+            raise HTTPException(status_code=422, detail=f"unknown platform: {', '.join(unknown)}")
+
+    games, events = wrap_up.load_rows(db, user)
+    return wrap_up.build_wrap_up(games, events, chosen_year, requested)

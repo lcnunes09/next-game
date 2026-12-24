@@ -617,6 +617,28 @@ class PlaytimeSnapshot(Base):
     recorded_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
 
 
+class SwitchPlayDay(Base):
+    """
+    One day a Switch game was played (specs/playtime-snapshots.md, Phase 3).
+
+    Holds no minutes by design: Switch hours stay out of the wrap-up (owner
+    decision), but the days feed its calendar and streaks. Days are only ever
+    added, because the Switch service may stop returning older ones. Ids and
+    dates only.
+    """
+    __tablename__ = "switch_play_days"
+    __table_args__ = (
+        UniqueConstraint("user_id", "game_id", "play_date", name="uq_switch_play_day"),
+        Index("ix_switch_play_days_user_date", "user_id", "play_date"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    game_id = Column(Integer, ForeignKey("games.id", ondelete="CASCADE"), nullable=False)
+    play_date = Column(Date, nullable=False)
+    recorded_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
 class UnlockBackfillState(Base):
     """
     Where the slow background fetch of Steam and PlayStation unlock dates

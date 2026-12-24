@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.chat.support import ALREADY_SAID, FakeOllama, ask, seed_library
+from tests.chat.support import PLAY_ASKED, ALREADY_SAID, FakeOllama, ask, seed_library
 from tests.conftest import make_game, make_user
 
 pytestmark = pytest.mark.asyncio
@@ -191,7 +191,7 @@ async def test_a_question_about_the_players_own_backlog_still_uses_the_backlog_p
     seed_library(db, make_user(db), n=12)
     fake = FakeOllama("ok")
     with _provider(_catalog(db)) as provider:
-        await ask(client, "Which games should I play next?", fake)
+        await ask(client, "Which games should I play next?", fake, history=PLAY_ASKED)
     assert provider.call_count == 0
     assert "Games you could pick next" in fake.last_user_content
 

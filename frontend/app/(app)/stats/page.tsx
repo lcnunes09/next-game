@@ -1,6 +1,7 @@
 "use client"
 
 import Image from "next/image"
+import Link from "next/link"
 import { useState, useEffect } from "react"
 import {
   Trophy, Clock, Gamepad2, Library, Star, Zap,
@@ -85,6 +86,11 @@ export default function StatsPage() {
         title="My Stats"
         icon={navIcon("/stats")}
         subtitle="Your library by the numbers — playtime, status and achievements"
+        actions={
+          <Link href="/wrap-up" className="text-sm text-purple-300 underline-offset-4 hover:underline">
+            Year wrap-up
+          </Link>
+        }
       />
 
       {loading ? <LoadingSkeleton /> : !stats ? (

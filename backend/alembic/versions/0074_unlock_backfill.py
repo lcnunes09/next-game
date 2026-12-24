@@ -1,7 +1,7 @@
 """add unlock_backfill_state and unlock_backfill_marks
 
-Revision ID: 0073
-Revises: 0072
+Revision ID: 0074
+Revises: 0073
 Create Date: 2026-12-24
 
 Progress of the slow background fetch of Steam and PlayStation unlock dates
@@ -15,8 +15,8 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0073"
-down_revision: Union[str, None] = "0072"
+revision: str = "0074"
+down_revision: Union[str, None] = "0073"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

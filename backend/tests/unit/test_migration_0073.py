@@ -1,5 +1,5 @@
-"""Migration 0073 adds the two unlock-date progress tables and nothing else,
-and is reversible (specs/playtime-snapshots.md, Phase 4)."""
+"""Migration 0073 adds the Switch play day table and nothing else, and is
+reversible (specs/playtime-snapshots.md, Phase 3)."""
 import importlib.util
 from pathlib import Path
 
@@ -7,8 +7,7 @@ import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
-PATH = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "0073_unlock_backfill.py"
-NEW_TABLES = {"unlock_backfill_state", "unlock_backfill_marks"}
+PATH = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "0073_switch_play_days.py"
 
 
 def _load():
@@ -25,13 +24,14 @@ def _run(engine, module, direction):
             getattr(module, direction)()
 
 
-def _engine_with_parents():
+def _engine():
     engine = sa.create_engine("sqlite:///:memory:")
     with engine.begin() as conn:
         conn.execute(sa.text("CREATE TABLE users (id INTEGER PRIMARY KEY)"))
-        conn.execute(sa.text("CREATE TABLE user_game_sources (id INTEGER PRIMARY KEY)"))
+        conn.execute(sa.text("CREATE TABLE games (id INTEGER PRIMARY KEY)"))
+        conn.execute(sa.text("CREATE TABLE playtime_snapshots (id INTEGER PRIMARY KEY)"))
         conn.execute(sa.text("INSERT INTO users (id) VALUES (1)"))
-        conn.execute(sa.text("INSERT INTO user_game_sources (id) VALUES (7)"))
+        conn.execute(sa.text("INSERT INTO playtime_snapshots (id) VALUES (1)"))
     return engine
 
 
@@ -40,36 +40,28 @@ def test_chain_follows_0072():
     assert module.revision == "0073" and module.down_revision == "0072"
 
 
-def test_upgrade_creates_both_tables_and_leaves_other_rows_alone():
+def test_upgrade_creates_only_the_new_table():
     module = _load()
-    engine = _engine_with_parents()
+    engine = _engine()
     _run(engine, module, "upgrade")
 
     inspector = sa.inspect(engine)
-    assert NEW_TABLES <= set(inspector.get_table_names())
-    state = {c["name"] for c in inspector.get_columns("unlock_backfill_state")}
-    assert state == {"user_id", "status", "anytime", "started_at", "last_run_at", "last_note"}
-    marks = {c["name"] for c in inspector.get_columns("unlock_backfill_marks")}
-    assert marks == {"user_game_source_id", "outcome", "attempts", "checked_at"}
+    columns = {c["name"]: c for c in inspector.get_columns("switch_play_days")}
+    assert set(columns) == {"id", "user_id", "game_id", "play_date", "recorded_at"}
+    assert columns["play_date"]["nullable"] is False
+    uniques = [tuple(u["column_names"]) for u in inspector.get_unique_constraints("switch_play_days")]
+    assert ("user_id", "game_id", "play_date") in uniques
     with engine.begin() as conn:
-        assert conn.execute(sa.text("SELECT COUNT(*) FROM users")).scalar() == 1
-        assert conn.execute(sa.text("SELECT COUNT(*) FROM user_game_sources")).scalar() == 1
+        assert conn.execute(sa.text("SELECT COUNT(*) FROM playtime_snapshots")).scalar() == 1
 
 
-def test_downgrade_removes_only_the_new_tables():
+def test_downgrade_removes_only_the_new_table_and_can_rerun():
     module = _load()
-    engine = _engine_with_parents()
-    _run(engine, module, "upgrade")
-    _run(engine, module, "downgrade")
-
-    tables = set(sa.inspect(engine).get_table_names())
-    assert not (NEW_TABLES & tables)
-    assert {"users", "user_game_sources"} <= tables
-
-
-def test_upgrade_can_run_again_after_a_downgrade():
-    module = _load()
-    engine = _engine_with_parents()
-    for direction in ("upgrade", "downgrade", "upgrade"):
+    engine = _engine()
+    for direction in ("upgrade", "downgrade"):
         _run(engine, module, direction)
-    assert NEW_TABLES <= set(sa.inspect(engine).get_table_names())
+    tables = set(sa.inspect(engine).get_table_names())
+    assert "switch_play_days" not in tables
+    assert {"users", "games", "playtime_snapshots"} <= tables
+    _run(engine, module, "upgrade")
+    assert "switch_play_days" in sa.inspect(engine).get_table_names()
