@@ -266,6 +266,58 @@ class TestLinkNintendo:
         assert response.status_code == 400
         assert "didn't work" in response.json()["detail"]
 
+    async def test_an_unexpected_failure_while_linking_says_which_step_failed(self, client: AsyncClient, db):
+        make_user(db)
+        redirect_url = await self._redirect_url_from(client)
+
+        with patch("api.platforms.nintendo.link_account", side_effect=RuntimeError("redis is down")):
+            response = await client.post("/api/platforms/nintendo/link", json={"redirect_url": redirect_url})
+
+        assert response.status_code == 502
+        detail = response.json()["detail"]
+        assert "our side" in detail and "start the link again" in detail.lower()
+        assert "redis is down" not in response.text
+
+    async def test_a_busy_nintendo_queue_is_reported_as_busy(self, client: AsyncClient, db):
+        from services.rate_limiter import RateLimitTimeout
+
+        make_user(db)
+        redirect_url = await self._redirect_url_from(client)
+
+        with patch("api.platforms.nintendo.link_account", side_effect=RateLimitTimeout("bucket")):
+            response = await client.post("/api/platforms/nintendo/link", json={"redirect_url": redirect_url})
+
+        assert response.status_code == 503
+        assert "busy" in response.json()["detail"].lower()
+
+    async def test_a_failure_while_saving_the_account_says_it_was_the_save(self, client: AsyncClient, db, caplog):
+        make_user(db)
+        redirect_url = await self._redirect_url_from(client)
+
+        with patch(
+            "api.platforms.nintendo.link_account",
+            return_value={"session_token": "tok", "expires_at": None, "na_id": "na-1", "nickname": "P"},
+        ), patch("api.platforms.sync_state.ensure_account", side_effect=RuntimeError("SECRETCODE")):
+            with caplog.at_level("ERROR"):
+                response = await client.post("/api/platforms/nintendo/link", json={"redirect_url": redirect_url})
+
+        assert response.status_code == 502
+        assert "saving" in response.json()["detail"].lower()
+        assert "step=save" in caplog.text and "RuntimeError" in caplog.text
+        assert "SECRETCODE" not in caplog.text + response.text
+
+    async def test_a_step_error_from_the_service_is_a_502_naming_the_step_in_the_log(self, client: AsyncClient, db, caplog):
+        from services.nintendo import NintendoUnexpectedError
+
+        make_user(db)
+        redirect_url = await self._redirect_url_from(client)
+
+        with patch("api.platforms.nintendo.link_account", side_effect=NintendoUnexpectedError("mint")):
+            response = await client.post("/api/platforms/nintendo/link", json={"redirect_url": redirect_url})
+
+        assert response.status_code == 502
+        assert "next-game logs backend" in response.json()["detail"]
+
     async def test_the_session_token_never_reaches_a_response_body(self, client: AsyncClient, db):
         make_user(db)
         redirect_url = await self._redirect_url_from(client)

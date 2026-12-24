@@ -12,6 +12,7 @@ upstream API docs would catch a mistake in.
 from datetime import date
 import httpx
 import pytest
+from unittest.mock import patch
 import respx
 
 from services import nintendo
@@ -153,6 +154,15 @@ class TestExchangeSessionTokenCode:
         assert "400" in caplog.text
         assert "SECRET" not in caplog.text
 
+    def test_a_reply_that_is_not_json_says_unreadable_instead_of_crashing(self):
+        with respx.mock:
+            respx.post(f"{nintendo.NA_API_BASE}/api/session_token").mock(
+                return_value=httpx.Response(200, text="<html>maintenance</html>")
+            )
+            with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+                nintendo.exchange_session_token_code("code", "verifier")
+        assert str(exc.value) == nintendo.LINK_UNREADABLE_REPLY
+
     def test_a_nintendo_outage_says_unreachable_not_expired(self):
         with respx.mock:
             respx.post(f"{nintendo.NA_API_BASE}/api/session_token").mock(
@@ -263,6 +273,71 @@ class TestLinkAccountIdentityFailure:
             with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
                 nintendo.link_account("code", "verifier")
         assert str(exc.value) == nintendo.LINK_IDENTITY_FAILED
+
+
+def _mock_link_steps(*, mint=None, identity=None):
+    respx.post(f"{nintendo.NA_API_BASE}/api/session_token").mock(
+        return_value=httpx.Response(200, json={"session_token": "real-token"})
+    )
+    respx.post(f"{nintendo.NA_API_BASE}/api/token").mock(
+        return_value=mint or httpx.Response(200, json={"access_token": "a"})
+    )
+    respx.get(f"{nintendo.NA_ACCOUNT_API_BASE}/users/me").mock(
+        return_value=identity or httpx.Response(200, json={"id": "na-1", "nickname": "P"})
+    )
+
+
+class TestLinkAccountSteps:
+    def test_an_unreadable_token_reply_says_unreadable(self):
+        with respx.mock:
+            _mock_link_steps(mint=httpx.Response(200, text="<html>"))
+            with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+                nintendo.link_account("code", "verifier")
+        assert str(exc.value) == nintendo.LINK_UNREADABLE_REPLY
+
+    def test_an_unreadable_identity_reply_says_unreadable(self):
+        with respx.mock:
+            _mock_link_steps(identity=httpx.Response(200, text=""))
+            with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+                nintendo.link_account("code", "verifier")
+        assert str(exc.value) == nintendo.LINK_UNREADABLE_REPLY
+
+    def test_an_identity_without_an_id_is_the_account_details_error(self):
+        with respx.mock:
+            _mock_link_steps(identity=httpx.Response(200, json={"nickname": "P"}))
+            with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+                nintendo.link_account("code", "verifier")
+        assert str(exc.value) == nintendo.LINK_IDENTITY_FAILED
+
+    def test_a_queue_timeout_after_the_code_is_spent_says_start_over(self, monkeypatch):
+        from services.rate_limiter import RateLimitTimeout
+
+        real_acquire = nintendo.acquire
+        calls = {"n": 0}
+
+        def second_call_times_out(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise RateLimitTimeout("bucket")
+            return real_acquire(*args, **kwargs)
+
+        monkeypatch.setattr(nintendo, "acquire", second_call_times_out)
+        with respx.mock:
+            _mock_link_steps()
+            with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+                nintendo.link_account("code", "verifier")
+        assert str(exc.value) == nintendo.LINK_QUEUE_BUSY_CODE_SPENT
+
+    def test_an_unexpected_failure_names_the_step_and_never_the_message(self, caplog):
+        with respx.mock:
+            _mock_link_steps(mint=httpx.Response(200, json={"access_token": "a"}))
+            with caplog.at_level("ERROR"):
+                with patch("services.nintendo.fetch_identity", side_effect=KeyError("SECRETCODE")):
+                    with pytest.raises(nintendo.NintendoUnexpectedError) as exc:
+                        nintendo.link_account("code", "verifier")
+        assert exc.value.step == "identity"
+        assert "identity" in caplog.text and "KeyError" in caplog.text
+        assert "SECRETCODE" not in caplog.text
 
 
 class TestFetchLibrary:

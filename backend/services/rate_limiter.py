@@ -41,6 +41,7 @@ from __future__ import annotations
 import asyncio
 import enum
 import logging
+import math
 import threading
 import time
 from dataclasses import dataclass
@@ -168,8 +169,10 @@ def _key(name: str) -> str:
     return f"ratelimit:{name}"
 
 
-def _ttl(bucket: Bucket) -> float:
-    return max(60.0, bucket.capacity / bucket.rate * 10)
+def _ttl(bucket: Bucket) -> int:
+    """Seconds a bucket's key lives untouched. Whole seconds, rounded up:
+    Redis's EXPIRE rejects a fraction (a 0.11/s bucket worked out to 181.8)."""
+    return max(60, math.ceil(bucket.capacity / bucket.rate * 10))
 
 
 def _floor(bucket: Bucket, lane: Lane) -> float:
