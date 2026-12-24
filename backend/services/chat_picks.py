@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 import platforms as platform_defs
 from models import Game, User, UserGame
-from services.chat_grounding import _fmt_date, _fmt_hours, _norm_term, _safe
+from services.chat_grounding import _fmt_date, _fmt_hours, _norm_term, _safe, games_named_in
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,8 @@ _PICK_INTENT_RE = re.compile(
     r"|\bnew games? (?:to (?:buy|get)|for me)\b|\bsomething new\b"
     r"|\bgames? i (?:don'?t|do not) (?:own|have)\b|\boutside (?:of )?my library\b"
     r"|\bnot in my library\b|\bwishlist (?:ideas|suggestions)\b"
-    r"|\bpresent for\b|\bto ask for\b|\bask(?:ing)? for\b.{0,30}\bgames?\b|\bbirthday\b|\bchristmas\b",
+    r"|\bpresent for\b|\bto ask for\b|\bask(?:ing)? for\b.{0,30}\bgames?\b"
+    r"|\bask(?:ing)? for\b.{0,25}\b(?:birthday|christmas)\b|\b(?:birthday|christmas) (?:gift|present)s?\b",
     re.IGNORECASE,
 )
 _COUNT_RES = [re.compile(p, re.IGNORECASE) for p in (
@@ -61,10 +62,15 @@ _OTHER_REQUEST_RE = re.compile(
     r"\b(?:genres?|hours?|how (?:many|much|long)|backlog|most played|highest rated|stats|statistics)\b", re.IGNORECASE)
 _ASKED_RE = re.compile(rf"\bi asked(?: for)?\s+{_NUM}\b", re.IGNORECASE)
 _MORE_N_RE = re.compile(rf"\b{_NUM}\s+more\b|\bmore\s+{_NUM}\b|\banother\s+{_NUM}\b", re.IGNORECASE)
-_OWNED_FEEDBACK_RE = re.compile(r"\bi (?:already )?(?:have|own|owned|played|finished)\b", re.IGNORECASE)
+_OWNED_FEEDBACK_RE = re.compile(r"^\W*i (?:already )?(?:have|own|owned|played|finished)\b", re.IGNORECASE)
+#: A follow-up is a short message that starts like one; "tell me more about my
+#: backlog" is a new question, not a request for more picks.
+FOLLOW_UP_MAX_WORDS = 10
+_MORE_RE = re.compile(
+    rf"^\W*(?:please |ok |ok, )?(?:(?:give|show) me |can i (?:have|get) |i want )?(?:(?:{_NUM}) )?(?:more|another)\b(?! about)",
+    re.IGNORECASE)
 _FOLLOW_UP_RE = re.compile(
-    r"\bmore\b|\banother\b|\bi asked\b|you(?:'re| are) right|\bthat(?:'s| is)? (?:only|just)\b"
-    r"|\bcomplete (?:the|that) (?:list|top)\b|\bthe rest\b|\bkeep going\b",
+    r"^\W*(?:i asked\b|you(?:'re| are) right|that(?:'s| is)? (?:only|just)\b|complete (?:the|that) (?:list|top)\b|the rest\b|keep going\b)",
     re.IGNORECASE,
 )
 _PICK_LINE_RE = re.compile(r"^\s*\d+\.\s+(.+?)\s+\(" + NOT_OWNED_LABEL + r"\)", re.IGNORECASE | re.MULTILINE)
@@ -114,13 +120,16 @@ def names_already_shown(history: Optional[list]) -> list[str]:
 
 
 def _in_pick_thread(history: Optional[list]) -> bool:
-    """An earlier question in this thread was a gift/buy/new request (the answer
-    may be a numbered list of ours or free text from the model)."""
-    for turn in history or []:
-        if isinstance(turn, dict) and turn.get("role") == "user" and _PICK_INTENT_RE.search(turn.get("content") or ""):
-            return True
-    turns = _assistant_turns(history)
-    return bool(turns) and bool(_PICK_LINE_RE.search(turns[-1]))
+    """The last answer was one of our pick lists, or the question just before
+    it was a gift/buy/new request (the answer was written by the model)."""
+    turns = [t for t in history or [] if isinstance(t, dict)]
+    last_assistant = next((i for i in range(len(turns) - 1, -1, -1) if turns[i].get("role") == "assistant"), None)
+    if last_assistant is None or last_assistant != len(turns) - 1:
+        return False
+    if _PICK_LINE_RE.search(turns[last_assistant].get("content") or ""):
+        return True
+    before = turns[last_assistant - 1] if last_assistant > 0 else None
+    return bool(before and before.get("role") == "user" and _PICK_INTENT_RE.search(before.get("content") or ""))
 
 
 def _original_count(history: Optional[list]) -> Optional[int]:
@@ -144,29 +153,35 @@ def _capped(count: int, **kw) -> "PickRequest":
     return PickRequest(total=min(count, PICK_CAP), requested=count, **kw)
 
 
-def detect_pick_request(message: str, history: Optional[list]) -> Optional[PickRequest]:
+def detect_pick_request(message: str, history: Optional[list], rows: Optional[list] = None,
+                        *, with_profile: bool = False) -> Optional[PickRequest]:
+    """`rows` lets "i already have <game>" be told from "i have 3 hours a week":
+    only a message that names an owned game counts. `with_profile` is a message
+    that also asks for the profile, whose genre and hour words are answered by
+    the profile itself."""
     text = (message or "").replace("\u2019", "'")
     shown = names_already_shown(history)
-    if _in_pick_thread(history) and not _PICK_INTENT_RE.search(text):
-        asked = _ASKED_RE.search(text)
-        more = _MORE_N_RE.search(text)
+    short = len(text.split()) <= FOLLOW_UP_MAX_WORDS
+    if short and _in_pick_thread(history) and not _PICK_INTENT_RE.search(text):
+        asked = _ASKED_RE.search(text) if _FOLLOW_UP_RE.search(text) else None
+        more = _MORE_N_RE.search(text) if _MORE_RE.search(text) else None
         total_before = _original_count(history) or len(shown) or DEFAULT_PICK_COUNT
         if asked:
             total = _number(asked.group(1))
             return _capped(total, keep=tuple(shown[:min(total, PICK_CAP)]), exclude=tuple(shown))
         if more:
             return _capped(_number(next(g for g in more.groups() if g)), keep=(), exclude=tuple(shown))
-        if _OWNED_FEEDBACK_RE.search(text):
+        if _OWNED_FEEDBACK_RE.search(text) and rows and games_named_in(text, rows):
             # "i already have X": drop what the message names, then refill the list.
             lowered = _norm_term(text)
             kept = tuple(n for n in shown if _norm_term(n) not in lowered)
             return _capped(total_before, keep=kept, exclude=tuple(shown))
-        if re.search(r"\bmore\b|\banother\b|\bkeep going\b", text, re.IGNORECASE):
+        if _MORE_RE.search(text):
             return _capped(FOLLOW_UP_DEFAULT_MORE, keep=(), exclude=tuple(shown))
         if _FOLLOW_UP_RE.search(text):
             # "you're right": finish the list that was asked for.
             return _capped(total_before, keep=tuple(shown[:min(total_before, PICK_CAP)]), exclude=tuple(shown))
-    if _PICK_INTENT_RE.search(text) and not _OTHER_REQUEST_RE.search(text):
+    if _PICK_INTENT_RE.search(text) and (with_profile or not _OTHER_REQUEST_RE.search(text)):
         count = _first_number(_COUNT_RES, text) or DEFAULT_PICK_COUNT
         return _capped(count, keep=(), exclude=tuple(shown))
     return None
@@ -224,8 +239,8 @@ def _usable(game: Optional[Game], owned_ids: set, owned_names: set, blocked: set
 
 
 def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, history: Optional[list],
-                 candidates: Optional[Candidates] = None) -> Optional[str]:
-    request = detect_pick_request(message, history)
+                 candidates: Optional[Candidates] = None, *, with_profile: bool = False) -> Optional[str]:
+    request = detect_pick_request(message, history, rows, with_profile=with_profile)
     if request is None:
         return None
     provider = candidates or discover_candidates

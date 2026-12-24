@@ -1624,7 +1624,7 @@ def build_grounding(
     if paragraphs is not None:
         parts.append(chat_picks.profile_answer(rows, paragraphs))
         fired.append("direct_profile")
-    picks = chat_picks.picks_answer(user, db, rows, message, history)
+    picks = chat_picks.picks_answer(user, db, rows, message, history, with_profile=paragraphs is not None)
     if picks is not None:
         parts.append(picks)
         fired.append("direct_picks")

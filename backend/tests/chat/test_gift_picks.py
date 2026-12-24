@@ -271,7 +271,7 @@ async def test_a_kept_name_that_is_now_owned_or_unknown_is_not_kept(client, db):
 
 @pytest.mark.parametrize("message", [
     "what present for my birthday should I ask for? top 5",
-    "5 games I could ask for at Christmas",
+    "top 5 games to ask for at Christmas",
 ])
 async def test_more_gift_phrasings_are_recognised(client, db, message):
     seed_library(db, make_user(db), n=12)
@@ -294,3 +294,61 @@ async def test_a_picks_answer_is_stored_only_while_learning_is_on_and_deleted_wi
     chat_learning.set_enabled(db, db.query(User).first(), False)
     body, _ = await _gift(client, db)
     assert body["turn_id"] is None and db.query(ChatTurn).count() == 0
+
+
+# ── Re-review fixes ────────────────────────────────────────────────────────
+
+def _gift_thread(catalog):
+    return [
+        {"role": "user", "content": GIFT_QUESTION},
+        {"role": "assistant", "content": "\n".join(f"{i}. {g.name} (not in your library): x" for i, g in enumerate(catalog[:5], 1))},
+    ]
+
+
+@pytest.mark.parametrize("message", [
+    "tell me more about my backlog",
+    "I have 3 hours a week, which of my games is shortest?",
+    "which of my games have I played the most hours in?",
+])
+async def test_a_later_unrelated_message_in_a_gift_thread_is_not_a_follow_up(client, db, message):
+    seed_library(db, make_user(db), n=12)
+    catalog = _catalog(db)
+    fake = FakeOllama("model answer")
+    with _provider(catalog):
+        response = await ask(client, message, fake, history=_gift_thread(catalog))
+    assert "not in your library" not in response.json()["response"]
+
+
+@pytest.mark.parametrize("message", ["what did I play on my birthday", "which game did I start at christmas?"])
+async def test_a_birthday_or_christmas_alone_is_not_a_gift_request(client, db, message):
+    seed_library(db, make_user(db), n=12)
+    fake = FakeOllama("model answer")
+    with _provider(_catalog(db)):
+        response = await ask(client, message, fake)
+    assert "not in your library" not in response.json()["response"]
+
+
+async def test_a_profile_and_gift_message_that_names_genres_still_answers_the_gift_part(client, db):
+    seed_library(db, make_user(db), n=24)
+    message = "describe my game profile by genres and hours, and what are the top 5 games to gift me?"
+    body, fake = await _gift(client, db, message)
+    assert "You own 24 games" in body["response"]
+    assert len(_picks(body["response"])) == 5
+    assert fake.calls == []
+
+
+async def test_a_kept_name_that_became_owned_is_replaced(client, db):
+    user = make_user(db)
+    seed_library(db, user, n=12)
+    catalog = _catalog(db)
+    from models import UserGame
+    db.add(UserGame(user_id=user.id, game_id=catalog[0].id, status="played", playtime_minutes=600))
+    db.commit()
+    history = [
+        {"role": "user", "content": GIFT_QUESTION},
+        {"role": "assistant", "content": f"1. {catalog[0].name} (not in your library): x\n2. {catalog[1].name} (not in your library): y"},
+    ]
+    body, _ = await _gift(client, db, "you're right", provider_games=catalog, history=history)
+    names = _names(body["response"])
+    assert catalog[0].name not in names and len(names) == 5
+    assert catalog[1].name in names

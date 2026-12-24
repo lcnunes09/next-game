@@ -36,6 +36,9 @@ Two live transcripts showed the same weakness: the local model is trusted with t
 - Gift intent is matched by phrase (gift, present for, to ask for, birthday, christmas, buy, new game). Other wordings go to the model.
 - Earlier model-written lists are excluded by catalog name match in the thread text, so a title the catalog lacks cannot be excluded or repeated by name.
 
+- A follow-up is a short message (10 words or fewer) that opens like one, right after one of our lists or a gift question; "tell me more about my backlog" is a new question. "I already have X" counts only when X is a game in the library.
+- Birthday and Christmas count only with a gift, present or ask-for word.
+
 ### Out of scope
 - Letting the model write picks or reasons. These answers are computed, so there is nothing for the number and name validators to catch.
 - Prices. The data holds none; budget can only be asked, not applied.
