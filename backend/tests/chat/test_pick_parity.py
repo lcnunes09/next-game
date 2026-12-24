@@ -42,7 +42,7 @@ async def _chat_names(client):
     return _names(response.json()["response"])
 
 
-async def _discover_names(client, limit=20):
+async def _discover_names(client, limit=5):
     response = await client.get(f"/api/recommendations/discover?limit={limit}")
     assert response.status_code == 200
     return [item["name"] for item in response.json()]
@@ -95,3 +95,15 @@ async def test_an_edition_of_an_owned_game_is_never_picked(client, db):
         chat = await _chat_names(client)
         discover = await _discover_names(client)
     assert edition.name not in chat and edition.name not in discover
+
+
+async def test_the_ranker_fills_the_count_after_exclusions(client, db):
+    """Excluding games before scoring still returns the full count, which
+    cutting them from the finished list cannot (specs/grounded-chat-picks.md)."""
+    from recommender.hybrid import generate_discover_recommendations
+    user, catalog, _ = _fixture(db)
+    with patch("recommender.hybrid.recommend_content", side_effect=_fixed_content_scores(catalog)):
+        plain = generate_discover_recommendations(user, db, n=3)
+        skipped = generate_discover_recommendations(user, db, n=3, exclude_game_ids=frozenset(r["game_id"] for r in plain[:2]))
+    assert len(plain) == 3 and len(skipped) == 3
+    assert not {r["game_id"] for r in plain[:2]} & {r["game_id"] for r in skipped}

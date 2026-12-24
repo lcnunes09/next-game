@@ -23,7 +23,7 @@ Two live transcripts showed the same weakness: the local model is trusted with t
 ### Must-have
 - [x] The count asked for is the count given. If fewer games exist, the answer says how many it found and never pads.
 - [x] A game the player owns is never picked, whichever row or title spelling the catalog uses.
-- [x] With a fixed library and fixed content scores, the chat picks equal the Discover top N in the same order; a dismissed, hidden or edition-of-owned game appears in neither (`test_pick_parity.py`).
+- [x] With a fixed library and fixed content scores, the chat picks equal what Discover returns when asked for the same N, in the same order; a dismissed, hidden or edition-of-owned game appears in neither (`test_pick_parity.py`).
 - [x] Every pick says it is not in the library.
 - [x] Every reason is built from the player's own rows: genre hours and game count, and the closest owned game with its real hours and status.
 - [x] A follow-up ("give me 3 more", "I asked 5, you shared 3", "you're right") never repeats a game already named in the thread; a short list is completed, keeping what was already given.
@@ -53,7 +53,7 @@ Two live transcripts showed the same weakness: the local model is trusted with t
 |---|---|---|---|
 | Who writes the pick list | The model with a facts block | The backend (`services/chat_picks.py`) as a direct answer, no model call | A 7B model miscounts, repeats and names owned games; a computed list cannot |
 | Where outside-library games come from | The model's memory | `generate_discover_recommendations`, the same ranking as the Discover tab | One ranking, already tuned and diversified; an injectable provider keeps tests free of ML |
-| Over-fetching | Ask for exactly N | Ask for several times N, then drop owned and already-shown games | Exclusions would otherwise leave fewer than asked |
+| Over-fetching | Ask for several times N, then cut | Ask the ranker for exactly the number missing, with already-shown and owned games excluded before scoring; if a late check (title twins, names in earlier model text) rejects one, ask again for only the gap (at most 2 refills) | The ranker's own diversity step then decides the list, the same call Discover makes for that N; cutting a longer list gave a different order |
 | Owned check | Game id only | Game id, hidden rows included, and normalised title | The catalog can hold one title under two rows |
 | Profile length | Prompt rule "N paragraphs" | Sections grouped into N paragraphs; never invented to reach N | A computed profile cannot pad with filler |
 | Mixed requests ("genres, and what to buy") | Handle the pick part | Leave to the model | The model can answer both parts; the direct path answers only one |
@@ -98,5 +98,10 @@ Each item is a small PR. Written 2026-12-24.
 ### Parity test (third PR)
 - [ ] With a fixed library and fixed content scores, chat picks equal the Discover top N in the same order; dismissed, hidden and edition-of-owned games appear in neither.
 
+### Exact count from the ranker
+- [x] The ranker takes an exclusion list (`exclude_game_ids`) applied to the candidate pool before scoring and re-ranking. The chat asks for exactly the picks still missing, never several times more.
+- [x] A game rejected by a late check is excluded and only the gap is asked again, up to 2 times; if the ranker returns nothing new the answer says how many it found.
+- [x] Parity is defined per count: chat picks equal Discover asked for the same N (the re-ranking depends on N, so a longer Discover list is not the reference).
+
 ### Not yet
-- Asking the ranker for exactly N with an exclusion list (needs a ranker argument), a cold-start path, and ratings in reasons.
+- A cold-start path and ratings in reasons.

@@ -30,11 +30,6 @@ NOT_OWNED_LABEL = "not in your library"
 DEFAULT_PICK_COUNT = 5
 FOLLOW_UP_DEFAULT_MORE = 3
 PICK_CAP = 10
-#: How many catalog games to ask the recommender for per game wanted, so that
-#: dropping owned and already-shown games still leaves enough.
-OVERFETCH_FACTOR = 4
-OVERFETCH_FLOOR = 12
-OVERFETCH_CAP = 80
 
 _NUMBER_WORDS = {
     "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
@@ -95,16 +90,20 @@ _NOT_INTERESTED_RE = re.compile(
 _PICK_LINE_RE = re.compile(r"^\s*\d+\.\s+(.+?)\s+\(" + NOT_OWNED_LABEL + r"\)", re.IGNORECASE | re.MULTILINE)
 
 #: What the Discover recommender gives: rows with a "game_id", best first.
-Candidates = Callable[[User, Session, int], list[dict]]
+Candidates = Callable[..., list[dict]]
+
+#: How many times the chat asks the ranker for a gap left by a late check
+#: (see picks_answer). Each round asks only for the missing count.
+REFILL_ROUNDS = 2
 
 
-def discover_candidates(user: User, db: Session, n: int) -> list[dict]:
+def discover_candidates(user: User, db: Session, n: int, exclude_game_ids: frozenset = frozenset()) -> list[dict]:
     """Games outside the library, best match first. Any failure of the
     recommender (no catalog, no model) is an empty list, never an error in the
     chat."""
     try:
         from recommender.hybrid import generate_discover_recommendations
-        return generate_discover_recommendations(user, db, n=n)
+        return generate_discover_recommendations(user, db, n=n, exclude_game_ids=exclude_game_ids)
     except Exception:  # noqa: BLE001 - the chat must answer even if the recommender cannot
         logger.warning("[llm] chat_picks discover_failed", exc_info=True)
         return []
@@ -429,19 +428,32 @@ def picks_answer(user: User, db: Session, rows: list[UserGame], message: str, hi
 
     chosen: list[Game] = []
     if wanted > 0:
-        fetch = min(max(wanted * OVERFETCH_FACTOR, OVERFETCH_FLOOR), OVERFETCH_CAP)
-        ranked = provider(user, db, fetch)
-        ids = [r["game_id"] for r in ranked if r.get("game_id") is not None]
-        games = {g.id: g for g in db.query(Game).filter(Game.id.in_(ids)).all()} if ids else {}
-        for row in ranked:
-            game = games.get(row.get("game_id"))
-            if not _usable(game, owned_ids, owned_names, blocked | kept_keys, earlier_text):
-                continue
-            if any(_norm_term(_safe(c.name)) == _norm_term(_safe(game.name)) for c in chosen):
-                continue
-            chosen.append(game)
-            if len(chosen) == wanted:
+        # Exactly the games still missing are asked for, with the games the
+        # chat already knows it must skip taken out of the pool up front
+        # (specs/grounded-chat-picks.md, "Exact count from the ranker"), so
+        # the ranker's own order and diversity decide the list, as in Discover.
+        # A late check below (title twins, names in earlier model text) can
+        # still reject a game; then only the gap is asked for again.
+        skip_ids = set(owned_ids) | {g.id for g in kept}
+        if blocked:
+            skip_ids |= {g.id for g in db.query(Game).filter(Game.name.in_(list(request.exclude))).all()}
+        for _ in range(1 + REFILL_ROUNDS):
+            gap = wanted - len(chosen)
+            if gap <= 0:
                 break
+            ranked = provider(user, db, gap, frozenset(skip_ids))
+            ids = [r["game_id"] for r in ranked if r.get("game_id") is not None and r["game_id"] not in skip_ids]
+            if not ids:
+                break  # the ranker has nothing new: say so below instead of asking again
+            games = {g.id: g for g in db.query(Game).filter(Game.id.in_(ids)).all()}
+            skip_ids |= set(ids)  # a rejected game is not asked for again
+            for gid in ids:
+                game = games.get(gid)
+                if not _usable(game, owned_ids, owned_names, blocked | kept_keys, earlier_text):
+                    continue
+                if any(_norm_term(_safe(c.name)) == _norm_term(_safe(game.name)) for c in chosen):
+                    continue
+                chosen.append(game)
 
     genre_facts = _genre_facts(rows)
     owned_by_game = {ug.game_id: ug for ug in rows}
