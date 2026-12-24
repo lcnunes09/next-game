@@ -115,11 +115,37 @@ require_op() {
     || die "Secrets come from 1Password, but $(display_path "$ENV_TEMPLATE") was not found. Restore it with: git checkout .env.tpl, or go back to the .env file with: next-game secrets off"
 }
 
+# Whether the 1Password CLI has a signed-in session. `op whoami` only asks who
+# is signed in; it reads no secret and changes nothing.
+op_signed_in() { op whoami >/dev/null 2>&1; }
+
+# Stops with the exact steps when op is installed but not signed in. $1 is the
+# command to run again afterwards. Plain words, so the raw op error never has
+# to be decoded. A session lasts a short while, so this is the common case.
+require_op_signed_in() {
+  op_signed_in && return 0
+  die "Secrets come from 1Password, but you are not signed in to 1Password in this terminal (a sign-in expires after a while), so nothing was changed. Do this, then run: ${1:-the same command again}
+  1. Sign in again: eval \$(op signin)
+     Type your 1Password password when asked. The eval is needed: a plain 'op signin' only prints text and signs in nothing. A wrong password can fail without a clear message, so check with: op whoami
+  2. First time on this machine, so op knows no account yet: op account add, then step 1.
+  3. Not using 1Password for now: next-game secrets off"
+}
+
+# The start of every command that creates the app's containers. Runs before the
+# backup, the git pull and any Docker call, so a missing sign-in never leaves a
+# half-finished update. Does nothing when the secrets come from the .env file.
+preflight_secrets() {
+  secrets_from_1password || return 0
+  require_op
+  require_op_signed_in "${1:-the same command again}"
+}
+
 # Runs a command with the secrets in its environment when 1Password is on, and
 # as it is otherwise. op run masks secret values in the command's output.
 with_secrets() {
   if secrets_from_1password; then
     require_op
+    require_op_signed_in
     op run --env-file="$ENV_TEMPLATE" -- "$@"
   else
     "$@"
@@ -297,7 +323,10 @@ usage() {
     "1Password instead of the .env file. When on, the commands that start the app" \
     "run through 'op run' with the references in .env.tpl, so the values are only" \
     "in the app's environment and never in a file. Needs the 1Password CLI (op)" \
-    "and a signed-in session. Off by default: without it, .env works as before." \
+    "and a signed-in session (sign-ins expire: if the commands that start the app" \
+    "say you are not signed in, run: eval \$(op signin), then try again; they stop" \
+    "before changing anything). Check with: op whoami." \
+    "Off by default: without it, .env works as before." \
     "Nothing is read from 1Password when you turn this on or off."
   help_cmd "dev frontend|backend" "dev frontend" \
     "Start the frontend (Next.js) or backend (uvicorn) dev server on this PC," \
@@ -1027,6 +1056,7 @@ cmd_up() {
     --no-llm) services=(postgres redis "${APP_SERVICES[@]}") ;;
     *) die "unknown option for up: $1" ;;
   esac
+  preflight_secrets "next-game up"
   # With the AI off, Ollama is never started, whichever way up is called.
   if ai_is_on; then :; else services=(postgres redis "${APP_SERVICES[@]}"); fi
   ensure_docker
@@ -1046,6 +1076,7 @@ cmd_down() {
 }
 
 cmd_rebuild() {
+  preflight_secrets "next-game rebuild"
   ensure_docker
   ensure_key
   # New migrations run when the backend starts.
@@ -1055,6 +1086,7 @@ cmd_rebuild() {
 }
 
 cmd_update() {
+  preflight_secrets "next-game update"
   ensure_docker
   ensure_key
   backup_db pre-update
@@ -1173,6 +1205,8 @@ cmd_ai() {
   case "${1:-}" in
     off|on)
       local mode="$1" previous=""
+      # Only a running app is recreated by the switch, which is what needs 1Password.
+      if docker_ready && backend_running; then preflight_secrets "next-game ai $mode"; fi
       [[ -f "$AI_FILE" ]] && previous="$(cat "$AI_FILE")"
       mkdir -p "$(dirname "$AI_FILE")"
       if [[ "$mode" == off ]]; then printf 'off\n' > "$AI_FILE"; else rm -f "$AI_FILE"; fi
@@ -1321,6 +1355,7 @@ cmd_restore() {
   local file="${1:-}"
   [[ -n "$file" ]] || die "usage: next-game restore <backup file>"
   [[ -f "$file" && -r "$file" ]] || die "No backup file at $file"
+  preflight_secrets "next-game restore $file"
   ensure_docker
   ensure_postgres
   pg pg_restore --list < "$file" >/dev/null 2>&1 || die "$file is not a readable backup; nothing was changed."
@@ -1335,6 +1370,7 @@ cmd_restore() {
 }
 
 cmd_wipe_db() {
+  preflight_secrets "next-game wipe-db"
   ensure_docker
   backup_db pre-wipe
   confirm_db_name "delete every table and row in the database"
