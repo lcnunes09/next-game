@@ -1071,12 +1071,20 @@ next_state() { cat "$NG_CONFIG_DIR/lan-host" 2>/dev/null || true; }
   [[ "$(next_state)" == "my-pc.local" ]]
 }
 
-@test "lan on recreates only the frontend when the app is running" {
+@test "lan on recreates the frontend and the backend when the app is running" {
   printf 'postgres\nfrontend\n' > "$NG_TEST_DIR/running"
   run "$SCRIPTS/next-game" lan on 192.168.1.50
   [ "$status" -eq 0 ]
-  grep -qx "compose up -d --no-deps frontend" "$NG_TEST_CALLS"
+  grep -qx "compose up -d --no-deps frontend backend" "$NG_TEST_CALLS"
   [[ "$(last_env)" == "bind=0.0.0.0 url=http://192.168.1.50:3000" ]]
+}
+
+@test "lan on says the backend restart takes a couple of minutes" {
+  printf 'postgres\nfrontend\n' > "$NG_TEST_DIR/running"
+  run "$SCRIPTS/next-game" lan on 192.168.1.50
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"backend restart"* ]]
+  [[ "$output" == *"2 minutes"* ]]
 }
 
 @test "lan on does not start the app when it is stopped" {
@@ -1100,7 +1108,7 @@ next_state() { cat "$NG_CONFIG_DIR/lan-host" 2>/dev/null || true; }
   [ "$status" -eq 0 ]
   [[ "$(next_state)" == "" ]]
   [[ "$(last_env)" == "bind=unset url=unset" ]]
-  grep -qx "compose up -d --no-deps frontend" "$NG_TEST_CALLS"
+  grep -qx "compose up -d --no-deps frontend backend" "$NG_TEST_CALLS"
   run "$SCRIPTS/next-game" lan status
   [[ "$output" == *"LAN access: off"* ]]
 }

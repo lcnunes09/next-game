@@ -1257,7 +1257,11 @@ preflight_lan() {
 
 apply_lan() {
   if docker_ready && grep -qx frontend < <(compose ps --status running --services 2>/dev/null); then
-    compose up -d --no-deps frontend
+    # The backend too: it checks where the Xbox sign-in may return to against
+    # the same address, so it must see the new setting. It is not started with
+    # --wait, so this returns at once while it becomes healthy.
+    compose up -d --no-deps frontend backend
+    say "The frontend and the backend restart to pick up the address. The backend takes about 2 minutes to become healthy: check with: next-game status"
   else
     say "The app is not running. The setting applies the next time you run: next-game up"
   fi

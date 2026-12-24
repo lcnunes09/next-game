@@ -20,6 +20,7 @@ import { toast } from "sonner"
  * PlayStation has no equivalent — it links inline, with no redirect round-trip. */
 const LINK_RESULTS: Record<string, { ok: boolean; message: string }> = {
   linked: { ok: true, message: "Xbox account linked." },
+  reconnected: { ok: true, message: "Xbox reconnected." },
   denied: { ok: false, message: "You declined the Xbox authorisation." },
   failed: { ok: false, message: "Xbox couldn't complete the link. Try again." },
   invalid: { ok: false, message: "That Xbox link request was incomplete. Start again." },

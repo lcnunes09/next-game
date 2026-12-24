@@ -54,6 +54,9 @@ x-backend-env: &backend-env
   # Maps to Settings.cors_allow_origins. The name must match exactly: Settings
   # uses extra="ignore", so a misspelled var is dropped without any warning.
   CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:3000,http://frontend:3000}
+  # Where the browser may be sent back to after a sign-in at another site
+  # (Xbox). `next-game lan on` sets NG_PUBLIC_URL to the LAN address.
+  NG_PUBLIC_URL: ${NG_PUBLIC_URL:-}
   # ForkPoolWorker must resolve top-level app modules (database, models, …)
   PYTHONPATH: /app
   # backend/ is bind-mounted into /app, shared with the host. Without this,

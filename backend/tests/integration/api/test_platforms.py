@@ -10,6 +10,8 @@ PSN one is checked through the identical generalised path.
 Everything that would touch a real PSN or Xbox server is mocked — nothing
 here makes a network call.
 """
+import hashlib
+import hmac
 from unittest.mock import patch
 
 import pytest
@@ -767,3 +769,184 @@ class TestPressingSyncIsVisibleAtOnce:
             run_psn_sync(db, account)
 
         assert account.sync_queued_at is None
+
+
+LAN_URL = "http://192.168.1.50:3000"
+
+
+@pytest.fixture
+def lan_app_url():
+    """What `next-game lan on 192.168.1.50` hands the backend."""
+    with patch.object(api_platforms.settings, "ng_public_url", LAN_URL):
+        yield LAN_URL
+
+
+@pytest.mark.asyncio
+class TestXboxCallbackReturnsToTheAppTheUserCameFrom:
+    """
+    The session cookie belongs to the address the user typed. If the callback
+    sent them to a different address (localhost vs a LAN address), the app saw
+    no session and showed the login page instead of Settings. Only addresses
+    the app is known to be served on may be returned to, or the callback would
+    be an open redirect.
+    """
+
+    @staticmethod
+    def _signed_state(user_id: int, return_to: str | None) -> str:
+        return api_platforms._sign_state(user_id, return_to)
+
+    @staticmethod
+    async def _finish_link(client, state):
+        with patch.object(api_platforms.token_crypto, "ensure_key"), \
+             patch.object(api_platforms.xbox, "exchange_code", return_value=("tok", None)), \
+             patch.object(api_platforms.xbox, "fetch_profile", return_value=({"xuid": "x1", "gamertag": "G"}, "tok", None)):
+            return await client.get(
+                "/api/platforms/xbox/callback", params={"code": "c", "state": state}, follow_redirects=False
+            )
+
+    async def test_link_start_remembers_where_the_user_is_so_the_callback_can_return_there(
+        self, client: AsyncClient, db, lan_app_url
+    ):
+        user = make_user(db)
+        with patch.object(api_platforms.xbox, "authorization_url", return_value="https://login.example/auth?x=1"):
+            res = await client.get("/api/platforms/xbox/link", params={"return_to": LAN_URL})
+
+        state = res.json()["authorization_url"].split("&state=")[1]
+        assert api_platforms._verify_state(state) == (user.id, LAN_URL)
+
+    async def test_link_start_does_not_sign_an_address_the_app_is_not_served_on(self, client: AsyncClient, db):
+        user = make_user(db)
+        with patch.object(api_platforms.xbox, "authorization_url", return_value="https://login.example/auth?x=1"):
+            res = await client.get("/api/platforms/xbox/link", params={"return_to": "https://evil.test"})
+
+        state = res.json()["authorization_url"].split("&state=")[1]
+        assert api_platforms._verify_state(state) == (user.id, None)
+
+    @pytest.mark.parametrize("address", ["http://127.0.0.1:3000", "http://localhost:3000", "http://[::1]:3000", LAN_URL])
+    async def test_the_callback_returns_to_an_allowed_address(self, client: AsyncClient, db, lan_app_url, address):
+        user = make_user(db)
+
+        res = await self._finish_link(client, self._signed_state(user.id, address))
+
+        assert res.status_code == 302
+        assert res.headers["location"].startswith(f"{address}/settings?tab=platforms")
+        assert "xbox=linked" in res.headers["location"]
+
+    async def test_an_upper_case_host_is_matched_after_normalising(self, client: AsyncClient, db, lan_app_url):
+        user = make_user(db)
+
+        res = await self._finish_link(client, self._signed_state(user.id, "HTTP://LOCALHOST:3000"))
+
+        assert res.headers["location"].startswith("http://localhost:3000/settings")
+
+    async def test_a_second_link_reports_reconnected_not_linked(self, client: AsyncClient, db):
+        user = make_user(db)
+        sync_state.ensure_account(db, user, platforms.XBOX, "x1", display_name="G")
+        db.commit()
+
+        res = await self._finish_link(client, self._signed_state(user.id, None))
+
+        assert "xbox=reconnected" in res.headers["location"]
+
+    HOSTILE = [
+        "javascript:alert(1)",
+        "http://user:pw@evil.test",
+        "http://evil.test/path",
+        "ftp://x.test",
+        "//evil.test",
+        "not a url",
+        "https://evil.test",
+        "http://localhost.evil.com",
+        "http://localhost:30001",
+        "http://localhost:3000@evil.test",
+        "http://localhost:3000\\@evil.test",
+        "http://evil.test\\.x",
+        "http://local host:3000",
+        "http://localhost:",
+        "",
+    ]
+
+    @pytest.mark.parametrize("bad", HOSTILE)
+    async def test_a_hostile_address_never_reaches_a_signed_state(self, db, bad):
+        user = make_user(db)
+        assert api_platforms._verify_state(self._signed_state(user.id, bad)) == (user.id, None)
+
+    @pytest.mark.parametrize("bad", HOSTILE)
+    async def test_a_completed_link_with_a_hostile_address_goes_to_the_default(self, client: AsyncClient, db, bad):
+        user = make_user(db)
+        state = self._signed_state(user.id, bad)
+
+        res = await self._finish_link(client, state)
+
+        assert res.headers["location"].startswith("http://localhost:3000/settings?tab=platforms")
+        assert "evil" not in res.headers["location"]
+
+    async def test_a_rejected_address_is_logged_by_host_only(self, db, caplog):
+        user = make_user(db)
+        with caplog.at_level("WARNING"):
+            self._signed_state(user.id, "https://evil.test/secret?code=abc")
+
+        assert "evil.test" in caplog.text
+        assert "code=abc" not in caplog.text
+        assert "next-game lan on" in caplog.text
+
+    async def test_an_address_removed_from_the_allowed_list_mid_flow_falls_back(self, client: AsyncClient, db):
+        user = make_user(db)
+        with patch.object(api_platforms.settings, "ng_public_url", LAN_URL):
+            state = self._signed_state(user.id, LAN_URL)
+        # LAN access was turned off between starting and finishing the link.
+        res = await self._finish_link(client, state)
+
+        assert res.headers["location"].startswith("http://localhost:3000/settings")
+
+    async def test_the_callback_rechecks_an_address_even_if_a_valid_state_carries_it(
+        self, client: AsyncClient, db
+    ):
+        """A state signed before the list changed must not be trusted just for being signed."""
+        user = make_user(db)
+        with patch.object(api_platforms, "safe_return_origin", side_effect=lambda c: c or None):
+            state = self._signed_state(user.id, "https://evil.test")
+
+        res = await self._finish_link(client, state)
+
+        assert res.headers["location"].startswith("http://localhost:3000/settings")
+
+    async def test_a_declined_sign_in_still_returns_to_the_users_address(self, client: AsyncClient, db, lan_app_url):
+        user = make_user(db)
+        state = self._signed_state(user.id, "http://127.0.0.1:3000")
+        res = await client.get(
+            "/api/platforms/xbox/callback", params={"error": "access_denied", "state": state}, follow_redirects=False
+        )
+
+        assert res.headers["location"].startswith("http://127.0.0.1:3000/settings")
+        assert "xbox=denied" in res.headers["location"]
+
+    async def test_a_state_without_an_address_still_verifies(self, db):
+        user = make_user(db)
+        assert api_platforms._verify_state(self._signed_state(user.id, None)) == (user.id, None)
+
+    async def test_a_tampered_return_address_is_rejected(self, db, lan_app_url):
+        user = make_user(db)
+        state = self._signed_state(user.id, LAN_URL)
+        *head, sig = state.split(".")
+        head[-1] = api_platforms._encode_origin("http://evil.test")
+        assert api_platforms._verify_state(".".join([*head, sig])) is None
+
+
+class TestStatesAreOnlyValidForTheirOwnPurpose:
+    def test_an_xbox_state_is_not_accepted_as_a_nintendo_state(self):
+        assert api_platforms._verify_nintendo_state(api_platforms._sign_state(1, None)) is None
+
+    def test_an_xbox_state_with_an_address_is_rejected_cleanly_by_the_nintendo_check(self, lan_app_url):
+        assert api_platforms._verify_nintendo_state(api_platforms._sign_state(1, LAN_URL)) is None
+
+    def test_a_nintendo_state_is_not_accepted_as_an_xbox_state(self):
+        assert api_platforms._verify_state(api_platforms._sign_nintendo_state(1, "verifier")) is None
+
+    def test_a_nintendo_state_still_round_trips(self):
+        assert api_platforms._verify_nintendo_state(api_platforms._sign_nintendo_state(7, "verifier")) == (7, "verifier")
+
+    def test_a_signed_but_non_numeric_nintendo_state_is_rejected_not_a_500(self):
+        payload = "nintendo.abc.verifier.notanumber"
+        sig = hmac.new(api_platforms.settings.api_secret_key.encode(), payload.encode(), hashlib.sha256).hexdigest()[:32]
+        assert api_platforms._verify_nintendo_state(f"{payload}.{sig}") is None
