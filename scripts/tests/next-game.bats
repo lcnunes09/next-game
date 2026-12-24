@@ -2321,7 +2321,7 @@ FAKE
 @test "chat-data help lists report with the status example" {
   run "$SCRIPTS/next-game" help
   [[ "$output" == *"chat-data status|report|on|off"* ]]
-
+}
 
 @test "recs-compare saves a report outside the repo and prints where it went" {
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
@@ -2474,4 +2474,33 @@ FAKE
   run "$SCRIPTS/next-game" recs-compare "$NG_TEST_DIR/deep/new/folder"
   [ "$status" -eq 0 ]
   [ "$(find "$NG_TEST_DIR/deep/new/folder" -name 'recs-compare-*.txt' | wc -l)" -eq 1 ]
+}
+
+@test "chat-data glossary lists, removes one word and clears all after typing clear" {
+  run "$SCRIPTS/next-game" chat-data glossary
+  [ "$status" -eq 0 ]
+  grep -q "chat_data_cli glossary$" "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" chat-data glossary delete binned
+  [ "$status" -eq 0 ]
+  grep -q "chat_data_cli glossary delete binned$" "$NG_TEST_CALLS"
+  run bash -c "printf 'no\n' | '$SCRIPTS/next-game' chat-data glossary clear"
+  [ "$status" -ne 0 ]
+  ! grep -q "glossary clear --yes" "$NG_TEST_CALLS"
+  run bash -c "printf 'clear\n' | '$SCRIPTS/next-game' chat-data glossary clear"
+  [ "$status" -eq 0 ]
+  grep -q "glossary clear --yes$" "$NG_TEST_CALLS"
+}
+
+@test "chat-data glossary delete without a word and an unknown subcommand are usage errors" {
+  run "$SCRIPTS/next-game" chat-data glossary delete
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage"* ]]
+  run "$SCRIPTS/next-game" chat-data glossary nonsense
+  [ "$status" -ne 0 ]
+}
+
+@test "the help lists the glossary commands with an example" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"chat-data glossary"* ]]
+  [[ "$output" == *"chat-data glossary delete binned"* ]]
 }

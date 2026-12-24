@@ -351,8 +351,14 @@ usage() {
     "candidates: save only the questions that went badly (a note, a thumbs down," \
     "or a fallback to facts), worst first, as a file in the same kind of folder," \
     "to turn into test cases. Review it before copying anything into the repository." \
+    "Example: next-game chat-data candidates" \
     "delete: remove all of them, after you type delete, and the exported files in" \
     "the default folder. Exports saved in another folder are left for you to remove."
+  help_cmd "chat-data glossary [delete <word>|clear]" "chat-data glossary delete binned" \
+    "The words you taught the chat (for example 'binned' meaning abandoned games)." \
+    "With no word it lists them; delete removes one; clear removes all of them," \
+    "after you type clear. They are also removed by chat-data delete and kept off" \
+    "while chat learning is off."
   help_section "Recommendation checks"
   help_cmd "recs-compare [folder]" "recs-compare" \
     "Check whether a heavier ranking method would pick your games better than the" \
@@ -644,7 +650,7 @@ require_folder_outside_repo() {
 run_recs_compare_cli() { compose exec -T backend python -m services.recs_compare_cli; }
 run_chat_data_cli() { compose exec -T backend python -m services.chat_data_cli "$@"; }
 
-# next-game chat-data status|report|on|off|export [folder]|candidates [folder]|delete
+# next-game chat-data status|report|on|off|export [folder]|candidates [folder]|glossary [delete <word>|clear]|delete
 cmd_chat_data() {
   local sub="${1:-status}"
   shift || true
@@ -687,7 +693,22 @@ cmd_chat_data() {
         rm -f "$f" && removed=$((removed + 1))
       done
       say "Removed $removed exported or candidates file(s) from $(display_path "$export_dir"). Files you saved in another folder (chat-review-*.jsonl, chat-review-candidates-*.jsonl) are not touched; delete them yourself." ;;
-    *) die "Usage: next-game chat-data status|report|on|off|export [folder]|candidates [folder]|delete" ;;
+    glossary)
+      case "${1:-}" in
+        "") run_chat_data_cli glossary || die "Could not read the saved words. Is the app running? Try: next-game up" ;;
+        delete)
+          shift
+          [ -n "${1:-}" ] || die "Usage: next-game chat-data glossary delete <word>"
+          run_chat_data_cli glossary delete "$@" || die "Nothing was removed." ;;
+        clear)
+          printf 'This removes every word you taught the chat. Type clear to continue: '
+          local answer
+          read -r answer
+          [ "$answer" = "clear" ] || die "Nothing was removed."
+          run_chat_data_cli glossary clear --yes || die "Could not remove them. Is the app running? Try: next-game up" ;;
+        *) die "Usage: next-game chat-data glossary [delete <word>|clear]" ;;
+      esac ;;
+    *) die "Usage: next-game chat-data status|report|on|off|export [folder]|candidates [folder]|glossary|delete" ;;
   esac
 }
 
