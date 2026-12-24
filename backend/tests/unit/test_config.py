@@ -93,6 +93,7 @@ def test_xbox_client_id_must_be_an_application_id_guid(bad: str) -> None:
     s = _minimal_settings(xbox_client_id=bad, xbox_client_secret="s~ecret")
     assert s.xbox_configured is False
     assert "Application (client) ID" in s.xbox_config_problem
+    assert "1Password" in s.xbox_config_problem
     assert "docs/platforms.md" in s.xbox_config_problem
 
 

@@ -54,7 +54,8 @@ class Settings(BaseSettings):
             return (
                 "XBOX_CLIENT_ID is not an Application (client) ID. It should look "
                 "like 00000000-0000-0000-0000-000000000000 and come from the "
-                "app's Overview page in Azure. See docs/platforms.md (Xbox)."
+                "app's Overview page in Azure. If your secrets come from 1Password, check "
+                "that item's XBOX_CLIENT_ID field too. See docs/platforms.md (Xbox)."
             )
         if secret.startswith("your_"):
             return (
