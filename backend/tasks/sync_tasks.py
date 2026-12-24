@@ -591,6 +591,10 @@ def run_switch_sync(db, account) -> dict:
         account.sync_last_error = sync_state.sanitize_error(str(exc))
         logger.warning("Switch sync: authorisation expired for user %s", account.user_id)
         return {"error": "auth_expired"}
+    except nintendo.NintendoRequestRejectedError as exc:
+        account.sync_last_error = str(exc)
+        logger.warning("Switch sync: Nintendo refused the request for user %s", account.user_id)
+        return {"error": "request_rejected"}
     except Exception as exc:  # noqa: BLE001
         account.sync_last_error = sync_state.sanitize_error(f"Switch sync failed: {exc}")
         logger.exception("Switch sync failed for user %s", account.user_id)

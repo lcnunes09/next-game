@@ -48,15 +48,20 @@ played there, with playtime and achievements, alongside your Steam library.
 It needs a Microsoft app registration, which is why it's optional:
 
 1. Go to [Azure → App registrations](https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade) → **New registration**
-2. **Supported account types**: *Personal Microsoft accounts only*
+2. **Supported account types**: choose the option that includes personal accounts. Either of these works:
+   - *Personal Microsoft accounts only*
+   - *Accounts in any organizational directory and personal Microsoft accounts*
+
+   A single-organization app ("this directory only") is rejected for Xbox sign-in.
 3. **Redirect URI**: platform **Web**, exactly `http://localhost:8000/api/platforms/xbox/callback`
-4. **Certificates & secrets → New client secret**, then copy the **Value** column
+4. **Overview**: copy the **Application (client) ID**. It is a GUID like `00000000-0000-0000-0000-000000000000`. The *Directory (tenant) ID* and *Object ID* shown beside it are different values and will not work.
+5. **Certificates & secrets → New client secret**, then copy the **Value** column
 
    > The table shows two columns and it catches almost everyone: the **Value**
    > (~40 chars, usually contains `~`) is what you need. The **Secret ID** is a
    > GUID and will not work. The Value is only shown once.
 
-Add both to `.env`, then recreate the services so they pick them up:
+Add both to `.env` (or, if you use [1Password](commands.md#secrets-from-1password-optional), to the matching fields of your item; 1Password wins over `.env`), then recreate the services so they pick them up:
 
 ```bash
 XBOX_CLIENT_ID=your_application_client_id

@@ -56,6 +56,40 @@ class TestListPlatforms:
         assert psn["linked"] is True
         assert psn["display_name"] == "Sonctka-US"
 
+    async def test_a_malformed_xbox_client_id_makes_xbox_unavailable_and_says_why(self, client: AsyncClient, db):
+        make_user(db)
+        with patch.object(api_platforms.settings, "xbox_client_id", "not-a-guid"), \
+             patch.object(api_platforms.settings, "xbox_client_secret", "s~ecret"):
+            rows = (await client.get("/api/platforms")).json()
+
+        xbox = next(r for r in rows if r["platform"] == "xbox")
+        assert xbox["available"] is False
+        assert xbox["unavailable_reason"] == "not_configured"
+        assert "XBOX_CLIENT_ID" in xbox["unavailable_detail"]
+        assert "not-a-guid" not in str(rows)
+
+    async def test_a_linked_xbox_account_still_gets_the_reason_when_config_is_bad(self, client: AsyncClient, db):
+        user = make_user(db)
+        sync_state.ensure_account(db, user, platforms.XBOX, "xuid1", display_name="Gamer")
+        db.commit()
+        with patch.object(api_platforms.settings, "xbox_client_id", "op://NextGame/env/XBOX_CLIENT_ID"), \
+             patch.object(api_platforms.settings, "xbox_client_secret", "s~ecret"):
+            rows = (await client.get("/api/platforms")).json()
+
+        xbox = next(r for r in rows if r["platform"] == "xbox")
+        assert xbox["linked"] is True
+        assert "1Password" in xbox["unavailable_detail"]
+
+    async def test_a_working_xbox_config_has_no_detail(self, client: AsyncClient, db):
+        make_user(db)
+        with patch.object(api_platforms.settings, "xbox_client_id", "12345678-1234-1234-1234-123456789abc"), \
+             patch.object(api_platforms.settings, "xbox_client_secret", "s~ecret"):
+            rows = (await client.get("/api/platforms")).json()
+
+        xbox = next(r for r in rows if r["platform"] == "xbox")
+        assert xbox["available"] is True
+        assert xbox["unavailable_detail"] is None
+
 
 @pytest.mark.asyncio
 class TestLinkPlaystation:

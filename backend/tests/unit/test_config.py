@@ -75,3 +75,65 @@ class TestAllowedAppOrigins:
         origins = self._settings(ng_public_url="http://192.168.1.50:3000").allowed_app_origins()
         assert "http://localhost.evil.com" not in origins
         assert "http://localhost:30001" not in origins
+
+# ── Xbox app registration checks ─────────────────────────────────────────────
+
+_GUID = "12345678-1234-1234-1234-123456789abc"
+
+
+def test_xbox_configured_with_a_guid_client_id_and_a_secret() -> None:
+    s = _minimal_settings(xbox_client_id=_GUID, xbox_client_secret="s~ecret")
+    assert s.xbox_configured is True
+    assert s.xbox_config_problem is None
+
+
+def test_xbox_not_configured_when_both_missing() -> None:
+    s = _minimal_settings()
+    assert s.xbox_configured is False
+    assert "XBOX_CLIENT_ID" in s.xbox_config_problem
+
+
+def test_xbox_unresolved_1password_reference_is_reported_as_such() -> None:
+    # `.env.tpl` holds op:// references; if the secrets tool did not fill them
+    # in, the app would send the literal text to Microsoft, which answers
+    # "unauthorized_client". Catch it here with a clear message instead.
+    s = _minimal_settings(
+        xbox_client_id="op://NextGame/env/XBOX_CLIENT_ID", xbox_client_secret="s~ecret"
+    )
+    assert s.xbox_configured is False
+    assert "1Password" in s.xbox_config_problem
+    assert "XBOX_CLIENT_ID" in s.xbox_config_problem
+
+
+@pytest.mark.parametrize("bad", ["your_application_client_id", "not-a-guid", "a" * 40])
+def test_xbox_client_id_must_be_an_application_id_guid(bad: str) -> None:
+    s = _minimal_settings(xbox_client_id=bad, xbox_client_secret="s~ecret")
+    assert s.xbox_configured is False
+    assert "Application (client) ID" in s.xbox_config_problem
+    assert "1Password" in s.xbox_config_problem
+    assert "docs/platforms.md" in s.xbox_config_problem
+
+
+def test_xbox_secret_placeholder_is_rejected() -> None:
+    s = _minimal_settings(xbox_client_id=_GUID, xbox_client_secret="your_client_secret_value")
+    assert s.xbox_configured is False
+    assert "XBOX_CLIENT_SECRET" in s.xbox_config_problem
+
+
+def test_xbox_config_problem_never_contains_the_values() -> None:
+    s = _minimal_settings(xbox_client_id="op://vault/item/SECRETISH", xbox_client_secret="hunter2")
+    assert "SECRETISH" not in s.xbox_config_problem
+    assert "hunter2" not in s.xbox_config_problem
+
+
+def test_xbox_values_are_trimmed_so_the_checked_value_is_the_sent_value() -> None:
+    # A Windows-edited .env leaves a carriage return on the line.
+    s = _minimal_settings(xbox_client_id=f" {_GUID}\r", xbox_client_secret="s~ecret\r\n")
+    assert s.xbox_client_id == _GUID
+    assert s.xbox_client_secret == "s~ecret"
+    assert s.xbox_configured is True
+
+
+def test_xbox_guid_message_mentions_that_1password_wins_over_env() -> None:
+    s = _minimal_settings(xbox_client_id="not-a-guid", xbox_client_secret="s~ecret")
+    assert "instead of the one in .env" in s.xbox_config_problem
