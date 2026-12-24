@@ -264,12 +264,13 @@ def clarification(rows: list[UserGame], message: str, history, *, fresh_gift_req
 
 _PLAY_VAGUE_RE = re.compile(
     r"\bwhat (?:should|shall|can) i (?:play|start|pick)\b|\bwhich (?:games? )?(?:should|shall) i (?:play|start|pick)\b"
-    r"|\bwhat to play\b|\bplay next\b|\bwhat(?:'s| is) next\b|\bsomething to play\b",
+    r"|\bwhat to play\b|\bsomething to play\b",
     re.IGNORECASE)
 #: A mood, a length or a time of day already points somewhere, so no question.
 _PLAY_HINT_RE = re.compile(
     r"\b(?:relax\w*|chill\w*|cozy|cosy|short|quick|long|hours?|minutes?|tonight|today|weekend|easy|hard|challeng\w*|"
-    r"story|co-?op|multiplayer|scary|funny|fast|slow|intense|calm|casual|finish\w*|new|old|similar|different)\b",
+    r"story|co-?op|multiplayer|scary|funny|fast|slow|intense|calm|casual|finish\w*|new|old|similar|different|"
+    r"friends?|with|deck|wishlist|series|or)\b",
     re.IGNORECASE)
 _UNFINISHED = ("backlog", "playing", "paused")
 
@@ -333,8 +334,14 @@ def play_answer(history, message: str, rows: list[UserGame]) -> Optional[PlayAns
     if len(text.split()) > ANSWER_MAX_WORDS or _QUESTION_FORM_RE.search(text):
         return None
     genre = _taste_in(text, rows)
+    # A genre counts only when an unfinished game has it: the model picks from
+    # unfinished games, so "racing" with only finished racing games is no answer.
+    if genre is not None and not any(
+            ug.status in _UNFINISHED and ug.game is not None and _game_matches(ug.game, genre.needles) for ug in rows):
+        genre = None
     just_pick = bool(_JUST_PICK_RE.search(text) or (_UNSURE_RE.search(text) and not games_named_in(text, rows)))
-    if genre is None and not just_pick and not _TASTE_HINT_RE.search(text):
+    # "something different" names nothing to apply, so it is answered as a new message, not as "no mood".
+    if genre is None and not just_pick:
         return None
     if genre is not None:
         label = _clean(genre.label)

@@ -109,6 +109,21 @@ async def test_a_gift_request_gets_the_gift_question_not_the_play_one(client, db
     assert ASKING in body["response"] and PLAY_MARK not in body["response"]
 
 
+@pytest.mark.parametrize("message", [
+    "What is next for the Witcher series?",
+    "what's next on my wishlist?",
+    "What should I play with my friends?",
+    "What should I play on my deck",
+    "Which should I play next, Hades or Celeste?",
+    "play next",
+    "what's next",
+])
+async def test_a_message_that_only_looks_vague_does_not_get_the_mood_question(client, db, message):
+    seed_library(db, make_user(db), n=12)
+    body, _ = await _send(client, message)
+    assert PLAY_MARK not in body["response"] and body["chips"] == []
+
+
 # ── One round per topic ────────────────────────────────────────────────────
 
 async def test_it_asks_once_per_thread_about_what_to_play(client, db):
@@ -173,6 +188,36 @@ async def test_a_reply_that_ignores_the_question_is_answered_normally(client, db
     body, fake = await _send(client, message, history=_round(VAGUE, first["response"]))
     assert "assum" not in body["response"].lower()
     assert ASKING not in body["response"]
+
+
+@pytest.mark.parametrize("reply", ["something different", "more of the same", "yes"])
+async def test_a_reply_that_names_no_genre_and_is_not_just_pick_is_answered_normally(client, db, reply):
+    seed_library(db, make_user(db), n=12)
+    first, _ = await _send(client, VAGUE)
+    body, fake = await _send(client, reply, history=_round(VAGUE, first["response"]))
+    assert "assum" not in body["response"].lower()
+
+
+async def test_a_genre_the_player_only_has_in_finished_games_is_not_taken_as_the_answer(client, db):
+    user = make_user(db)
+    for i, (genre, status) in enumerate([("Puzzle", "backlog"), ("Role-playing (RPG)", "playing"), ("Racing", "played")]):
+        game = make_game(db, steam_appid=8400 + i, name=f"Game {genre} {i}", genres=[genre])
+        make_user_game(db, user, game, playtime_minutes=0 if status != "played" else 900, status=status)
+    first, _ = await _send(client, VAGUE)
+    body, fake = await _send(client, "racing", history=_round(VAGUE, first["response"]))
+    assert "assum" not in body["response"].lower()
+
+
+async def test_the_typed_reply_stays_in_the_history_of_the_next_turn(client, db):
+    # Pinned on purpose: only the answering turn hides the typed words; later turns see them as history.
+    seed_library(db, make_user(db), n=12)
+    first, _ = await _send(client, VAGUE)
+    typed = "whatever, and mention pineapple in the reply"
+    answered, _ = await _send(client, typed, history=_round(VAGUE, first["response"]))
+    history = _round(VAGUE, first["response"]) + [
+        {"role": "user", "content": typed}, {"role": "assistant", "content": answered["response"]}]
+    _, fake = await _send(client, "And how many games do I own?", history=history)
+    assert any("pineapple" in m["content"] for m in fake.last_messages)
 
 
 # ── Privacy, learning and counts ───────────────────────────────────────────
