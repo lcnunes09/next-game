@@ -269,3 +269,31 @@ class TestBucketTable:
         rl.penalize("redis://fake", "steam_web", 7.0)
 
         assert rl.try_acquire("redis://fake", "steam_web", lane=rl.Lane.INTERACTIVE) > 0.0
+
+
+class TestExpiryIsAWholeNumber:
+    """Redis's EXPIRE refuses a fractional number of seconds. One bucket's
+    expiry used to work out to 181.8, which made every request for it fail."""
+
+    @pytest.mark.parametrize("name", sorted(rl.BUCKETS))
+    def test_every_bucket_has_a_whole_number_expiry(self, name):
+        ttl = rl._ttl(rl.BUCKETS[name])
+        assert ttl == int(ttl) and ttl >= 60
+
+    def test_a_slow_bucket_can_be_acquired_against_a_strict_redis(self, fake_client, clock):
+        # nintendo_moon: capacity 2 / rate 0.11 * 10 = 181.8 seconds before rounding.
+        wait = rl.try_acquire("redis://fake", "nintendo_moon", lane=rl.Lane.INTERACTIVE)
+        assert wait == 0.0
+
+    def test_the_expiry_sent_to_redis_is_a_whole_number(self, fake_client, clock):
+        seen = []
+        real_eval = fake_client.eval
+
+        def spy(script, numkeys, *args):
+            seen.append(args)
+            return real_eval(script, numkeys, *args)
+
+        fake_client.eval = spy
+        rl.try_acquire("redis://fake", "nintendo_moon", lane=rl.Lane.INTERACTIVE)
+        ttl_arg = float(seen[0][-1])
+        assert ttl_arg == int(ttl_arg)
