@@ -335,7 +335,7 @@ export function PlatformsTab() {
                   ) : platform.unavailable_reason === "not_implemented" ? (
                     "Not supported yet."
                   ) : platform.unavailable_reason === "not_configured" ? (
-                    "Needs XBOX_CLIENT_ID and XBOX_CLIENT_SECRET in your .env."
+                    "Needs a valid XBOX_CLIENT_ID and XBOX_CLIENT_SECRET in your .env. See docs/platforms.md."
                   ) : (
                     "Not linked."
                   )}

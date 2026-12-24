@@ -57,6 +57,7 @@ A message that the model files are missing means the image needs a rebuild:
 
 See [platforms.md](platforms.md) for the setup of each one. The most common causes:
 
+- **Xbox, "unauthorized_client: The client does not exist or is not enabled for consumers" on Microsoft's sign-in page:** Microsoft does not recognise the client ID. Check, in this order: `XBOX_CLIENT_ID` is the **Application (client) ID** from the app's Overview page in Azure (not the tenant or object ID); the app's **Supported account types** include personal Microsoft accounts (see [platforms.md](platforms.md#xbox-optional)); and, if you use 1Password mode, the variable was filled in (`next-game secrets status`, then sign in again if needed). NextGame now refuses to start the link, with a message, when the ID is not shaped like a GUID or still holds a 1Password reference.
 - **Xbox:** you copied the secret's **Secret ID** instead of its **Value**; the redirect address does not match exactly; or `.env` was edited without recreating the containers.
 - **PlayStation:** the npsso code lasts about 10 days. When it expires, sync fails with a clear message and the paste field reappears so you can reconnect without unlinking first.
 - **Nintendo Switch:** the console must already be paired to the Nintendo Account through the official Parental Controls app, or there is nothing to sync.
