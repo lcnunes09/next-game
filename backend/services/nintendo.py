@@ -51,7 +51,7 @@ import httpx
 
 from config import get_settings
 from services import sync_messages
-from services.rate_limiter import Lane, acquire
+from services.rate_limiter import Lane, RateLimitTimeout, acquire
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -91,6 +91,15 @@ _MOON_HEADERS = {
 class NintendoAuthenticationError(RuntimeError):
     """The pasted redirect, session_token, or session_token exchange didn't
     work — expired, revoked, malformed, or the wrong `state`."""
+
+
+class NintendoUnexpectedError(RuntimeError):
+    """A link step failed in a way we did not foresee. Carries the step's name
+    only: the original message can hold the pasted code, so it is dropped."""
+
+    def __init__(self, step: str):
+        super().__init__(f"unexpected failure in the {step} step")
+        self.step = step
 
 
 @dataclass
@@ -174,6 +183,10 @@ LINK_UNREACHABLE = (
 LINK_UNREADABLE_REPLY = (
     "Nintendo sent back a reply we couldn't read. That link is now used up — "
     "start the link again."
+)
+LINK_QUEUE_BUSY_CODE_SPENT = (
+    "Nintendo requests were busy partway through, and that link is now used "
+    "up. Start the link again."
 )
 LINK_IDENTITY_FAILED = (
     "Nintendo accepted the sign-in but would not share the account details. "
@@ -332,7 +345,31 @@ def fetch_identity(
     )
     response.raise_for_status()
     data = _json_or_unreadable(response)
-    return {"na_id": data.get("id"), "nickname": data.get("nickname")}
+    na_id = data.get("id")
+    if not na_id:
+        raise NintendoAuthenticationError(LINK_IDENTITY_FAILED)
+    return {"na_id": na_id, "nickname": data.get("nickname")}
+
+
+def _link_step(name: str, fn, *args, code_spent: bool = True, **kwargs):
+    """Run one link step so a failure says which step it was.
+
+    Expected failures pass through unchanged. A wait for a request slot that
+    times out after the first step comes after the code was spent, so it says
+    to start over. Anything else is logged by step name and exception type
+    only (the message can carry the code) and re-raised without it."""
+    try:
+        return fn(*args, **kwargs)
+    except (NintendoAuthenticationError, httpx.HTTPError):
+        raise
+    except RateLimitTimeout as exc:
+        if not code_spent:
+            raise  # nothing spent yet: the endpoint says to retry the same link
+        logger.warning("Nintendo link step=%s waited too long for a slot", name)
+        raise NintendoAuthenticationError(LINK_QUEUE_BUSY_CODE_SPENT) from exc
+    except Exception as exc:
+        logger.error("Nintendo link failed unexpectedly: step=%s type=%s", name, type(exc).__name__)
+        raise NintendoUnexpectedError(name) from None
 
 
 def link_account(code: str, verifier: str) -> dict:
@@ -347,10 +384,14 @@ def link_account(code: str, verifier: str) -> dict:
     caller stores `session_token` as PlatformAccount.oauth_token, exactly
     like PlayStation's npsso is what survives past its own link request.
     """
-    session_token, expires_at = exchange_session_token_code(code, verifier)
-    access_token = _mint_access_token(session_token, lane=Lane.INTERACTIVE, timeout=30.0)
+    session_token, expires_at = _link_step(
+        "exchange", exchange_session_token_code, code, verifier, code_spent=False
+    )
+    access_token = _link_step(
+        "mint", _mint_access_token, session_token, lane=Lane.INTERACTIVE, timeout=30.0
+    )
     try:
-        identity = fetch_identity(access_token)
+        identity = _link_step("identity", fetch_identity, access_token)
     except httpx.HTTPError as exc:
         # The code is single-use and already spent here, so say to start over.
         logger.warning("Nintendo identity fetch failed: %s", type(exc).__name__)

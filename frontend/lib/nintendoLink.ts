@@ -4,7 +4,7 @@ export const NINTENDO_LINK_FALLBACK =
 
 /** The app answered with an error it gave no reason for. The link itself is not to blame. */
 export const NINTENDO_LINK_SERVER =
-  "The app hit a problem while linking Nintendo, so the link may be used up. Check the backend log, then start the link again."
+  "The app hit a problem while linking Nintendo, so the link may be used up. Start the link again. If it keeps failing, run `next-game logs backend`."
 
 /** The app's own sign-in has ended. */
 export const NINTENDO_LINK_SIGNED_OUT = "You were signed out of the app. Sign in again, then start the Nintendo link again."
@@ -24,7 +24,10 @@ export const NINTENDO_LINK_NETWORK = "Couldn't reach the app. Check that it is r
 export function nintendoLinkErrorMessage(err: unknown): string {
   // Duck-typed on purpose: an ApiError carries a numeric `status` and the raw
   // response body in its message, and this also holds where the class is mocked.
-  if (err instanceof TypeError) return NINTENDO_LINK_NETWORK
+  // fetch() rejects with a TypeError when the request never got an answer;
+  // any other TypeError is a bug in our own code and must not read as "offline".
+  if (err instanceof TypeError && /fetch|network|load failed/i.test(err.message)) return NINTENDO_LINK_NETWORK
+  if (err instanceof Error && err.message.startsWith("Failed to parse JSON")) return NINTENDO_LINK_SERVER
   const { status, message } = (err ?? {}) as { status?: unknown; message?: unknown }
   if (typeof status !== "number") return NINTENDO_LINK_FALLBACK
   if (status === 401) return NINTENDO_LINK_SIGNED_OUT

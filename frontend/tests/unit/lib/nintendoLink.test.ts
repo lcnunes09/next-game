@@ -44,6 +44,14 @@ describe("nintendoLinkErrorMessage", () => {
     expect(nintendoLinkErrorMessage(apiError(400, JSON.stringify({ detail: [{ msg: "x" }] })))).toBe(NINTENDO_LINK_FALLBACK)
   })
 
+  it("does not call every TypeError a network problem", () => {
+    expect(nintendoLinkErrorMessage(new TypeError("Cannot read properties of undefined"))).toBe(NINTENDO_LINK_FALLBACK)
+  })
+
+  it("treats an unreadable 200 reply as an app problem", () => {
+    expect(nintendoLinkErrorMessage(new Error("Failed to parse JSON response from /api/x"))).toBe(NINTENDO_LINK_SERVER)
+  })
+
   it("falls back for anything else", () => {
     expect(nintendoLinkErrorMessage("boom")).toBe(NINTENDO_LINK_FALLBACK)
   })
