@@ -21,6 +21,7 @@ describe("GlossaryPanel", () => {
   it("marks an entry that no longer matches the library", () => {
     render(<GlossaryPanel enabled entries={[entry({ state: "no_longer_matches" })]} onDelete={vi.fn()} />)
     expect(screen.getByText(/no longer matches/i)).toBeInTheDocument()
+    expect(screen.getByText(/no longer matches/i)).toHaveClass("text-warning-400")
   })
 
   it("deletes an entry by its id", async () => {

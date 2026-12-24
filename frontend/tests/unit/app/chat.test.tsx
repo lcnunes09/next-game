@@ -380,6 +380,7 @@ describe("ChatPage cards and retry", () => {
     await renderReady()
     await userEvent.click(screen.getByRole("button", { name: /my words/i }))
     expect(await screen.findByRole("alert")).toHaveTextContent(/could not be loaded/i)
+    expect(screen.getByRole("alert")).toHaveClass("text-danger-400")
     await userEvent.click(screen.getByRole("button", { name: /try again/i }))
     expect(await screen.findByText("binned")).toBeInTheDocument()
     mockDeleteGlossaryEntry.mockRejectedValueOnce(new Error("404"))

@@ -102,6 +102,7 @@ describe("GlossarySuggestion", () => {
     setup({ loadOptions })
     await userEvent.click(screen.getByRole("button", { name: /remember/i }))
     expect(await screen.findByRole("alert")).toHaveTextContent(/could not be loaded/i)
+    expect(screen.getByRole("alert")).toHaveClass("text-danger-400")
     await userEvent.click(screen.getByRole("button", { name: /try again/i }))
     expect(await screen.findByLabelText(/means/i)).toBeInTheDocument()
   })
