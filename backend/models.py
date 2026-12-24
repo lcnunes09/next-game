@@ -516,6 +516,10 @@ class RecommendationDelivered(Base):
     # — so a lane that writes its own context rotates against its own
     # history only, and never crowds the other lanes out of their window.
     context = Column(String(32), nullable=True)
+    # The chat thread that made this row (ChatSession.id), for context "chat"
+    # only. NULL for every other lane and for chat rows made before the link
+    # existed, which stay as unlinked rows (specs/grounded-chat-picks.md).
+    chat_thread_id = Column(String(64), nullable=True, index=True)
     delivered_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     user = relationship("User")

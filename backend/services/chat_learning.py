@@ -111,6 +111,8 @@ def delete_thread(db: Session, user: User, thread_id: str) -> int:
     for turn in turns:
         db.delete(turn)
     db.commit()
+    from services import chat_pick_tracking
+    chat_pick_tracking.delete_chat_deliveries(db, user.id, thread_id=thread_id)
     return len(turns)
 
 
