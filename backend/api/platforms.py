@@ -20,9 +20,9 @@ import base64
 import hashlib
 import hmac
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
@@ -71,29 +71,31 @@ def _decode_origin(text: str) -> Optional[str]:
         return None
 
 
+_ORIGIN_SHAPE = re.compile(r"^(https?)://([a-z0-9.-]+|\[[0-9a-f:]+\])(:[0-9]{1,5})?$")
+
+
 def safe_return_origin(candidate: Optional[str]) -> Optional[str]:
     """
     The browser address to send the user back to, or None when it cannot be trusted.
 
     The session cookie belongs to the exact address the user typed, so the
-    callback must return them there, not to a fixed address. Only a bare
-    http(s) origin is accepted (no login details, path, query or fragment), so
-    the value can never turn the redirect into anything but "the app, on the
-    host the user was already using".
+    callback must return them there, not to a fixed address. But an address
+    taken from the request is only used if, once normalised (lower case, no
+    trailing slash), it exactly equals one the app is known to be served on
+    (`Settings.allowed_app_origins`). Exact comparison, never a prefix or
+    suffix test, which is how look-alikes such as `localhost.evil.com` get
+    through. Anything else returns None and the caller uses the default.
     """
     if not candidate:
         return None
-    try:
-        parts = urlsplit(candidate)
-        hostname = parts.hostname
-        parts.port  # noqa: B018 — raises ValueError on a malformed port
-    except ValueError:
+    normalised = candidate.strip().rstrip("/").lower()
+    if not _ORIGIN_SHAPE.match(normalised):
         return None
-    if parts.scheme not in ("http", "https") or not hostname:
-        return None
-    if parts.username or parts.password or parts.path not in ("", "/") or parts.query or parts.fragment:
-        return None
-    return f"{parts.scheme}://{parts.netloc}"
+    return normalised if normalised in settings.allowed_app_origins() else None
+
+
+def _mac(payload: str) -> str:
+    return hmac.new(settings.api_secret_key.encode(), payload.encode(), hashlib.sha256).hexdigest()[:32]
 
 
 def _sign_state(user_id: int, return_to: Optional[str] = None) -> str:
@@ -103,38 +105,38 @@ def _sign_state(user_id: int, return_to: Optional[str] = None) -> str:
     The callback is public, so a bare user id would let anyone attach their own
     Xbox account to someone else's library by editing the URL. Signed with the
     same secret the backend already trusts, and time-limited. The address the
-    user started from is signed in too, so it cannot be swapped for another.
+    user started from is signed in too, but only once it has passed
+    `safe_return_origin`. The payload starts with the purpose ("xbox"), so a
+    state made for another platform's flow never verifies here.
     """
     expires = int((datetime.now(timezone.utc) + STATE_TTL).timestamp())
-    payload = f"{user_id}.{expires}"
+    payload = f"xbox.{user_id}.{expires}"
     origin = safe_return_origin(return_to)
     if origin:
         payload = f"{payload}.{_encode_origin(origin)}"
-    signature = hmac.new(
-        settings.api_secret_key.encode(), payload.encode(), hashlib.sha256
-    ).hexdigest()[:32]
-    return f"{payload}.{signature}"
+    return f"{payload}.{_mac(payload)}"
 
 
 def _verify_state(state: str) -> Optional[tuple[int, Optional[str]]]:
-    """The (user id, return address) a state token vouches for, or None if it is bad or expired."""
+    """
+    The (user id, return address) a state token vouches for, or None if it is
+    bad, expired or made for another purpose. The address is checked against
+    the allowed list again here, because the list can change while the user is
+    signing in at Microsoft.
+    """
     parts = state.split(".")
-    if len(parts) not in (3, 4):
+    if len(parts) not in (4, 5) or parts[0] != "xbox":
         return None
     payload, signature = ".".join(parts[:-1]), parts[-1]
-
-    expected = hmac.new(
-        settings.api_secret_key.encode(), payload.encode(), hashlib.sha256
-    ).hexdigest()[:32]
-    if not hmac.compare_digest(signature, expected):
+    if not hmac.compare_digest(signature, _mac(payload)):
         return None
     try:
-        user_id, expires = int(parts[0]), int(parts[1])
+        user_id, expires = int(parts[1]), int(parts[2])
     except ValueError:
         return None
     if expires < datetime.now(timezone.utc).timestamp():
         return None
-    origin = safe_return_origin(_decode_origin(parts[2])) if len(parts) == 4 else None
+    origin = safe_return_origin(_decode_origin(parts[3])) if len(parts) == 5 else None
     return user_id, origin
 
 
@@ -207,30 +209,26 @@ def _sign_nintendo_state(user_id: int, verifier: str) -> str:
     `state.split(".")` below reliably yields exactly 4 fields.
     """
     expires = int((datetime.now(timezone.utc) + STATE_TTL).timestamp())
-    payload = f"{user_id}.{verifier}.{expires}"
-    signature = hmac.new(
-        settings.api_secret_key.encode(), payload.encode(), hashlib.sha256
-    ).hexdigest()[:32]
-    return f"{payload}.{signature}"
+    payload = f"nintendo.{user_id}.{verifier}.{expires}"
+    return f"{payload}.{_mac(payload)}"
 
 
 def _verify_nintendo_state(state: str) -> Optional[tuple[int, str]]:
     """(user_id, verifier) a Nintendo state token vouches for, or None if it
     is bad, tampered with, or expired."""
+    parts = state.split(".")
+    if len(parts) != 5 or parts[0] != "nintendo":
+        return None
+    payload, signature = ".".join(parts[:-1]), parts[-1]
+    if not hmac.compare_digest(signature, _mac(payload)):
+        return None
     try:
-        user_id_raw, verifier, expires_raw, signature = state.split(".")
-        payload = f"{user_id_raw}.{verifier}.{expires_raw}"
+        user_id, expires = int(parts[1]), int(parts[3])
     except ValueError:
         return None
-
-    expected = hmac.new(
-        settings.api_secret_key.encode(), payload.encode(), hashlib.sha256
-    ).hexdigest()[:32]
-    if not hmac.compare_digest(signature, expected):
+    if expires < datetime.now(timezone.utc).timestamp():
         return None
-    if int(expires_raw) < datetime.now(timezone.utc).timestamp():
-        return None
-    return int(user_id_raw), verifier
+    return user_id, parts[2]
 
 
 @router.get("")

@@ -80,6 +80,30 @@ class Settings(BaseSettings):
         description="Comma-separated origins for FastAPI CORSMiddleware (staging/production: set to your real site URL).",
     )
 
+    # The address the browser uses when LAN access is on (`next-game lan on`
+    # sets NG_PUBLIC_URL). Empty when the app is only used on this PC.
+    ng_public_url: str = Field(
+        default="",
+        description="The app's public address, e.g. http://192.168.1.50:3000. Used to know which addresses a browser may be sent back to.",
+    )
+
+    def allowed_app_origins(self) -> set[str]:
+        """
+        Every browser address the app is served on, normalised (lower case, no
+        trailing slash): the CORS list, the public address, and the loopback
+        aliases on the same ports. Used to decide where a redirect may go.
+        """
+        configured = [o.rstrip("/").lower() for o in self.cors_origin_list()]
+        if self.ng_public_url.strip():
+            configured.append(self.ng_public_url.strip().rstrip("/").lower())
+        origins = set(configured)
+        for origin in configured:
+            port = origin.rsplit(":", 1)[-1] if origin.count(":") >= 2 else ""
+            if port.isdigit():
+                for host in ("localhost", "127.0.0.1", "[::1]"):
+                    origins.add(f"http://{host}:{port}")
+        return origins
+
     def cors_origin_list(self) -> list[str]:
         return [part.strip() for part in self.cors_allow_origins.split(",") if part.strip()]
 
