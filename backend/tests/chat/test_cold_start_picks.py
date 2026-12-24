@@ -117,11 +117,99 @@ async def test_two_played_games_use_the_ranker_with_a_thin_data_note(client, db)
     assert re.search(r"only 2 games you have played", text)
 
 
+def _ranker_rows(db):
+    return [{"game_id": g.id, "name": g.name} for g in _catalog(db)]
+
+
+def _ranker():
+    return lambda rows: patch("services.chat_picks.discover_candidates",
+                              side_effect=lambda u, d, n, exclude=frozenset(): [r for r in rows if r["game_id"] not in exclude][:n])
+
+
+def _played(db, user, count, minutes=600, start=9300, **kw):
+    for i in range(count):
+        game = make_game(db, steam_appid=start + i, name=f"Seed {start + i}", genres=["Action"])
+        make_user_game(db, user, game, playtime_minutes=minutes, status="played", **kw)
+
+
+COLD_NOTES = ("can't match your taste", "can't match it yet")
+THIN_NOTE = "so these matches are rough"
+
+
+async def test_two_played_games_get_the_thin_note_and_three_get_none(client, db):
+    """The boundary of COLD_START_SEEDS: 2 seeds is thin, 3 is enough."""
+    user = make_user(db)
+    _played(db, user, 3)
+    with _ranker()(_ranker_rows(db)):
+        three = await _ask(client)
+    assert THIN_NOTE not in three and not any(n in three for n in COLD_NOTES)
+    db.query(__import__("models").UserGame).filter(
+        __import__("models").UserGame.game.has(name="Seed 9300")).delete(synchronize_session=False)
+    db.commit()
+    with _ranker()(_ranker_rows(db)):
+        two = await _ask(client)
+    assert "only 2 games you have played" in two and THIN_NOTE in two
+
+
 async def test_a_library_with_enough_played_games_gets_no_cold_note(client, db):
     from tests.chat.support import seed_library
     seed_library(db, make_user(db), n=12)
-    rows = [{"game_id": g.id, "name": g.name} for g in _catalog(db)]
-    with patch("services.chat_picks.discover_candidates",
-               side_effect=lambda u, d, n, exclude=frozenset(): [r for r in rows if r["game_id"] not in exclude][:n]):
-        response = await ask(client, GIFT_QUESTION, FakeOllama("x"))
-    assert "can't match" not in response.json()["response"] and "only " not in response.json()["response"].split("\n")[0]
+    with _ranker()(_ranker_rows(db)):
+        text = await _ask(client)
+    assert THIN_NOTE not in text and not any(n in text for n in COLD_NOTES) and "haven't played" not in text
+
+
+async def test_an_empty_library_is_not_told_it_has_genres_or_games(client, db):
+    make_user(db)
+    _rated_catalog(db)
+    text = await _ask(client)
+    first = text.split("\n")[0]
+    assert "library is empty" in first
+    assert "genres you already own" not in text and "haven't played" not in text
+    assert "None of its genres are in your library" not in text and "You own" not in text
+    assert len(_names(text)) == 5
+
+
+async def test_games_played_only_among_hidden_ones_do_not_claim_nothing_was_played(client, db):
+    user = make_user(db)
+    _unplayed_library(db, user)
+    _played(db, user, 2, hidden=True)
+    _rated_catalog(db)
+    text = await _ask(client)
+    assert "haven't played" not in text
+    assert "hidden" in text.split("\n")[0] and "can't match your taste" in text.split("\n")[0]
+
+
+async def test_a_game_marked_played_with_no_recorded_hours_is_not_called_unplayed(client, db):
+    user = make_user(db)
+    _played(db, user, 1, minutes=0)
+    _rated_catalog(db)
+    text = await _ask(client)
+    assert "haven't played" not in text and "none played yet" not in text
+    assert "play time" in text.split("\n")[0]
+
+
+async def test_the_genre_clause_is_dropped_when_no_pick_matches_a_library_genre(client, db):
+    user = make_user(db)
+    _unplayed_library(db, user, genre="Racing")
+    _rated_catalog(db)
+    text = await _ask(client)
+    assert "genres you already own" not in text
+    assert "None of its genres are in your library" in _picks(text)[0]
+
+
+async def test_one_game_of_a_genre_is_singular(client, db):
+    user = make_user(db)
+    _unplayed_library(db, user, n=1)
+    _rated_catalog(db)
+    text = await _ask(client)
+    assert "You own 1 Role-playing (RPG) game, none played yet" in text and "1 Role-playing (RPG) games" not in text
+
+
+async def test_cold_picks_never_show_the_players_ratings(client, db):
+    user = make_user(db)
+    for i in range(3):
+        game = make_game(db, steam_appid=9500 + i, name=f"Rated Unplayed {i}", genres=["Role-playing (RPG)"])
+        make_user_game(db, user, game, playtime_minutes=0, status="backlog", personal_rating=9)
+    _rated_catalog(db)
+    assert "you rated" not in (await _ask(client)).lower()
