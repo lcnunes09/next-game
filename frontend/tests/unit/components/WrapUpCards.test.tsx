@@ -55,6 +55,15 @@ describe("WrapUpCardFrame", () => {
     expect(screen.getByText(/Longest streak: 2 days, ending 2026-03-02/)).toBeInTheDocument()
   })
 
+  it("says '1 day' for a single play day", () => {
+    const card = cardById("calendar")
+    if (card.id !== "calendar") throw new Error("fixture changed")
+    const one = { ...card, data: { ...card.data, days: { "2026-03-01": 1 }, play_days: 1, longest_streak: 1 } } as WrapUpCard
+    render(<WrapUpCardFrame card={one} position={1} year={2026} />)
+    expect(screen.getByRole("heading", { name: "1 day of play" })).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: /Calendar of 1 day with dated play/ })).toBeInTheDocument()
+  })
+
   it("lists the top ten, the word cloud and the comebacks", () => {
     renderCard("top_ten")
     expect(screen.getAllByRole("listitem")).toHaveLength(2)

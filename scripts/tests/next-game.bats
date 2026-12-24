@@ -2503,6 +2503,9 @@ FAKE
   run "$SCRIPTS/next-game" help
   [[ "$output" == *"playtime-history status|delete"* ]]
   [[ "$output" == *"Example: next-game playtime-history status"* ]]
+  # The help helper prints the example itself; the text must not add it again.
+  [[ "$(help_entry playtime-history | grep -c 'Example: next-game playtime-history status')" == 1 ]]
+  [[ "$(help_entry playtime-history)" == *"next-game playtime-history delete"* ]]
 }
 
 @test "recs-compare saves a report outside the repo and prints where it went" {

@@ -11,6 +11,7 @@
  */
 import { test, expect, type Page } from "@playwright/test"
 import { mockApiRoutes } from "./helpers/mock-api"
+import { wrapUpFixture } from "../fixtures/wrapUp"
 
 const AUTHENTICATED_ROUTES = [
   "/library",
@@ -72,6 +73,23 @@ async function overflowReport(page: Page) {
 }
 
 test.describe("Layout contract", () => {
+  test("/wrap-up one-page view does not scroll sideways on a 360 px phone", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 })
+    await setup(page)
+    // Registered after setup so the wrap-up fixture wins over the catch-all.
+    await page.route("**/api/proxy/wrap-up**", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(wrapUpFixture()) })
+    )
+    await page.goto("/wrap-up")
+    await page.getByRole("article").first().waitFor({ timeout: 15_000 })
+
+    const report = await overflowReport(page)
+    expect(
+      report.scrollWidth,
+      `the wrap-up page scrolls sideways: ${JSON.stringify(report)}`
+    ).toBeLessThanOrEqual(report.innerWidth)
+  })
+
   for (const route of AUTHENTICATED_ROUTES) {
     test(`${route} does not scroll horizontally at phone width`, async ({ page }) => {
       await page.setViewportSize(PHONE)

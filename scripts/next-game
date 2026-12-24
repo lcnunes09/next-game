@@ -398,8 +398,7 @@ usage() {
     "status: how many weekly records and Switch play days exist (counts only)." \
     "delete: remove the whole history, including Switch play days, after you type" \
     "delete. It cannot be rebuilt for past weeks; backups made earlier keep their" \
-    "own copy." \
-    "Example: next-game playtime-history status"
+    "own copy. To remove it: next-game playtime-history delete"
   help_section "Unlock dates"
   help_cmd "unlock-dates start [--anytime]|pause|resume|stop|status" "unlock-dates status" \
     "Steam and PlayStation keep the date of each achievement or trophy only for games" \
