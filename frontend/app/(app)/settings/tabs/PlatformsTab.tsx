@@ -335,11 +335,17 @@ export function PlatformsTab() {
                   ) : platform.unavailable_reason === "not_implemented" ? (
                     "Not supported yet."
                   ) : platform.unavailable_reason === "not_configured" ? (
-                    "Needs a valid XBOX_CLIENT_ID and XBOX_CLIENT_SECRET in your .env. See docs/platforms.md."
+                    platform.unavailable_detail ??
+                    "Needs a valid XBOX_CLIENT_ID and XBOX_CLIENT_SECRET (in .env, or in 1Password if you use it). See docs/platforms.md."
                   ) : (
                     "Not linked."
                   )}
                 </p>
+                {platform.linked && !platform.available && platform.unavailable_detail && (
+                  <p className="mt-1 text-xs text-destructive">
+                    Reconnecting is unavailable: {platform.unavailable_detail}
+                  </p>
+                )}
 
                 {/* Always mounted, so screen readers announce what appears in it. */}
                 <div role="status" aria-live="polite">

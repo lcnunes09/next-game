@@ -107,3 +107,16 @@ def test_xbox_config_problem_never_contains_the_values() -> None:
     s = _minimal_settings(xbox_client_id="op://vault/item/SECRETISH", xbox_client_secret="hunter2")
     assert "SECRETISH" not in s.xbox_config_problem
     assert "hunter2" not in s.xbox_config_problem
+
+
+def test_xbox_values_are_trimmed_so_the_checked_value_is_the_sent_value() -> None:
+    # A Windows-edited .env leaves a carriage return on the line.
+    s = _minimal_settings(xbox_client_id=f" {_GUID}\r", xbox_client_secret="s~ecret\r\n")
+    assert s.xbox_client_id == _GUID
+    assert s.xbox_client_secret == "s~ecret"
+    assert s.xbox_configured is True
+
+
+def test_xbox_guid_message_mentions_that_1password_wins_over_env() -> None:
+    s = _minimal_settings(xbox_client_id="not-a-guid", xbox_client_secret="s~ecret")
+    assert "instead of the one in .env" in s.xbox_config_problem

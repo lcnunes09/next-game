@@ -840,6 +840,8 @@ export interface PlatformAccount {
   sync_last_error: string | null
   available: boolean
   unavailable_reason: "not_implemented" | "not_configured" | null
+  /** Which setting is wrong and how to fix it. Never holds a value. */
+  unavailable_detail?: string | null
 }
 
 export interface PlatformSyncStatus {

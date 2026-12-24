@@ -1,7 +1,9 @@
 import re
 from functools import lru_cache
 
-from pydantic import Field
+from typing import Any
+
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _GUID_RE = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
@@ -26,6 +28,14 @@ class Settings(BaseSettings):
     xbox_client_secret: str | None = None
     xbox_redirect_uri: str = "http://localhost:8000/api/platforms/xbox/callback"
 
+    @field_validator("xbox_client_id", "xbox_client_secret", mode="before")
+    @classmethod
+    def _strip_xbox_values(cls, value: Any) -> Any:
+        """Stray spaces or a Windows line ending in .env would pass the checks
+        below and still be rejected by Microsoft, so one trimmed value is both
+        checked and used."""
+        return value.strip() if isinstance(value, str) else value
+
     @property
     def xbox_config_problem(self) -> str | None:
         """
@@ -36,8 +46,8 @@ class Settings(BaseSettings):
         setting is at fault. So the values are checked up front. The message
         names the setting only, never its value.
         """
-        client_id = (self.xbox_client_id or "").strip()
-        secret = (self.xbox_client_secret or "").strip()
+        client_id = self.xbox_client_id or ""
+        secret = self.xbox_client_secret or ""
         if not client_id or not secret:
             return (
                 "Xbox is not configured. Set XBOX_CLIENT_ID and XBOX_CLIENT_SECRET "
@@ -55,7 +65,8 @@ class Settings(BaseSettings):
                 "XBOX_CLIENT_ID is not an Application (client) ID. It should look "
                 "like 00000000-0000-0000-0000-000000000000 and come from the "
                 "app's Overview page in Azure. If your secrets come from 1Password, check "
-                "that item's XBOX_CLIENT_ID field too. See docs/platforms.md (Xbox)."
+                "that item's XBOX_CLIENT_ID field: with 1Password on, its value is used "
+                "instead of the one in .env. See docs/platforms.md (Xbox)."
             )
         if secret.startswith("your_"):
             return (
