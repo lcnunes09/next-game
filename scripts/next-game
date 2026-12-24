@@ -453,6 +453,17 @@ usage() {
     "already fetched, and start later continues with the rest." \
     "status shows the state, how many games are dated and how many wait (counts only)." \
     "Example: next-game unlock-dates start"
+  help_section "Achievements"
+  help_cmd "refresh-achievements <game>" "refresh-achievements \"Portal 2\"" \
+    "Ask Steam again about one game's achievements and fix its numbers. Use it when a" \
+    "game you finished shows below 100%: a sync that Steam rejected or slowed down" \
+    "keeps the old numbers for that game until a later sync works. <game> is part of" \
+    "its name (put it in quotes if it has spaces) or its Steam app id. It prints what" \
+    "was stored, what Steam says now, which achievements are still locked (hidden ones" \
+    "are marked), whether Steam's own list for the game differs from your account's," \
+    "why Steam did not answer when it did not, and any other platform copy added to the" \
+    "same total. It changes only that one game." \
+    "Example: next-game refresh-achievements \"Portal 2\""
   help_section "Recommendation checks"
   help_cmd "recs-compare [folder]" "recs-compare" \
     "Check whether a heavier ranking method would pick your games better than the" \
@@ -841,6 +852,14 @@ cmd_unlock_dates() {
       run_unlock_dates_cli "$sub" || die "Could not run that. Is the app running? Try: next-game up" ;;
     *) die "Usage: next-game unlock-dates start [--anytime]|pause|resume|stop|status" ;;
   esac
+}
+
+# next-game refresh-achievements <game>
+cmd_refresh_achievements() {
+  [[ $# -ge 1 ]] || die "Usage: next-game refresh-achievements <game name or Steam app id>"
+  ensure_backend
+  compose exec -T backend python -m services.achievement_refresh "$@" \
+    || die "Could not refresh that game. Read the message above, or check that the app is running: next-game status"
 }
 
 # next-game recs-compare [folder]
@@ -1717,6 +1736,7 @@ main() {
     chat-data) cmd_chat_data "$@" ;;
     playtime-history) cmd_playtime_history "$@" ;;
     unlock-dates) cmd_unlock_dates "$@" ;;
+    refresh-achievements) cmd_refresh_achievements "$@" ;;
     recs-compare) cmd_recs_compare "$@" ;;
     secrets) cmd_secrets "$@" ;;
     dev) cmd_dev "$@" ;;
