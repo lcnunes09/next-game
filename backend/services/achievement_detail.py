@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 import platforms
 from models import PlatformAccount, UserGameAchievement, UserGameSource
+from services.rate_limiter import Lane
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +81,7 @@ def needs_fetch(user_game_source: UserGameSource) -> bool:
 
 async def fetch_and_persist_achievement_detail(
     db: Session, user_game_source: UserGameSource, *, steam_id: Optional[str] = None,
+    lane: Lane = Lane.INTERACTIVE,
 ) -> list[UserGameAchievement]:
     """
     Dispatch by platform, fetch fresh detail, persist it. Returns the
@@ -91,7 +93,7 @@ async def fetch_and_persist_achievement_detail(
     """
     try:
         if user_game_source.platform == platforms.STEAM:
-            entries = await _fetch_steam_entries(user_game_source, steam_id=steam_id)
+            entries = await _fetch_steam_entries(user_game_source, steam_id=steam_id, lane=lane)
         elif user_game_source.platform in (platforms.PS5, platforms.PS4, platforms.PS3, platforms.PS_VITA):
             # PSNAWP's own client is synchronous (unlike Steam's httpx call
             # above) — this blocks the event loop for the duration of the
@@ -120,7 +122,69 @@ async def fetch_and_persist_achievement_detail(
     return upsert_achievements(db, user_game_source, entries)
 
 
-async def _fetch_steam_entries(source: UserGameSource, *, steam_id: Optional[str]) -> list[dict]:
+async def fetch_detail_outcome(
+    db: Session, user_game_source: UserGameSource, *, steam_id: Optional[str] = None,
+    lane: Lane = Lane.INTERACTIVE,
+) -> tuple[str, list[UserGameAchievement]]:
+    """
+    Like fetch_and_persist_achievement_detail, but says what happened, for the
+    background unlock-date fetch (services/unlock_backfill.py):
+
+    - ("answered", rows): the platform replied. rows is empty when it holds
+      no achievements for this game, which is a real answer.
+    - ("unavailable", []): the call did not work (network, rate limit, expired
+      sign-in, missing input). Says nothing about the game, so callers must not
+      count it against it.
+
+    Never raises.
+    """
+    try:
+        if user_game_source.platform == platforms.STEAM:
+            if not steam_id or not user_game_source.platform_game_id:
+                return "unavailable", []
+            from api.steam import fetch_achievement_detail
+
+            entries = await fetch_achievement_detail(
+                steam_id, int(user_game_source.platform_game_id), lane=lane,
+            )
+        elif user_game_source.platform in (platforms.PS5, platforms.PS4, platforms.PS3, platforms.PS_VITA):
+            if not (user_game_source.platform_extra or {}).get("np_communication_id"):
+                return "answered", []  # permanent: this copy has no trophy list to ask for
+            account = (
+                db.query(PlatformAccount)
+                .filter(
+                    PlatformAccount.user_id == user_game_source.user_game.user_id,
+                    PlatformAccount.platform == platforms.PLAYSTATION,
+                )
+                .first()
+            )
+            if not account or not account.oauth_token:
+                return "unavailable", []
+            from services.psn import fetch_trophy_detail
+
+            entries = fetch_trophy_detail(
+                account.oauth_token, user_game_source.platform_extra["np_communication_id"],
+                user_game_source.platform,
+            )
+        else:
+            return "answered", []
+    except Exception:
+        logger.warning(
+            "Achievement detail fetch failed for source %s (%s)",
+            user_game_source.id, user_game_source.platform, exc_info=True,
+        )
+        return "unavailable", []
+
+    if entries is None:
+        return "unavailable", []
+    if not entries:
+        return "answered", []
+    return "answered", upsert_achievements(db, user_game_source, entries)
+
+
+async def _fetch_steam_entries(
+    source: UserGameSource, *, steam_id: Optional[str], lane: Lane = Lane.INTERACTIVE,
+) -> list[dict]:
     from api.steam import fetch_achievement_detail
 
     if not steam_id or not source.platform_game_id:
@@ -129,7 +193,7 @@ async def _fetch_steam_entries(source: UserGameSource, *, steam_id: Optional[str
         appid = int(source.platform_game_id)
     except (TypeError, ValueError):
         return []
-    return await fetch_achievement_detail(steam_id, appid) or []
+    return await fetch_achievement_detail(steam_id, appid, lane=lane) or []
 
 
 def fetch_psn_entries(db: Session, source: UserGameSource) -> list[dict]:

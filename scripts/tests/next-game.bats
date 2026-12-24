@@ -65,6 +65,9 @@ case "$*" in
   # The weekly playtime history commands.
   "compose exec -T backend python -m services.playtime_history_cli "*)
     echo "playtime-history: ${*: -1}" ;;
+  # The slow unlock-date fetch commands.
+  "compose exec -T backend python -m services.unlock_dates_cli "*)
+    echo "unlock-dates: ${*: -1}" ;;
   "volume inspect "*) [[ ! -f "$NG_TEST_DIR/no-volume" ]] ;;
   # A build stamps the images with what the script exported; ps reads it back.
   "compose up -d --build "*)
@@ -2682,4 +2685,49 @@ FAKE
   run "$SCRIPTS/next-game" help
   [[ "$output" == *"chat-data glossary"* ]]
   [[ "$output" == *"chat-data glossary delete binned"* ]]
+}
+
+@test "unlock-dates start asks the backend to start" {
+  run "$SCRIPTS/next-game" unlock-dates start
+  [ "$status" -eq 0 ]
+  grep -q "services.unlock_dates_cli start" "$NG_TEST_CALLS"
+}
+
+@test "unlock-dates start --anytime passes the flag on" {
+  run "$SCRIPTS/next-game" unlock-dates start --anytime
+  [ "$status" -eq 0 ]
+  grep -q "services.unlock_dates_cli start --anytime" "$NG_TEST_CALLS"
+}
+
+@test "unlock-dates start rejects an unknown flag" {
+  run "$SCRIPTS/next-game" unlock-dates start --fast
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game unlock-dates start [--anytime]"* ]]
+  ! grep -q "unlock_dates_cli" "$NG_TEST_CALLS"
+}
+
+@test "unlock-dates pause, resume, stop and status each reach the backend" {
+  for word in pause resume stop status; do
+    run "$SCRIPTS/next-game" unlock-dates "$word"
+    [ "$status" -eq 0 ]
+    grep -q "services.unlock_dates_cli $word" "$NG_TEST_CALLS"
+  done
+}
+
+@test "unlock-dates with no word shows the status" {
+  run "$SCRIPTS/next-game" unlock-dates
+  [ "$status" -eq 0 ]
+  grep -q "services.unlock_dates_cli status" "$NG_TEST_CALLS"
+}
+
+@test "unlock-dates rejects an unknown word with its usage" {
+  run "$SCRIPTS/next-game" unlock-dates frobnicate
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game unlock-dates start [--anytime]|pause|resume|stop|status"* ]]
+}
+
+@test "unlock-dates help has the command and an example" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"unlock-dates start [--anytime]|pause|resume|stop|status"* ]]
+  [[ "$output" == *"Example: next-game unlock-dates start"* ]]
 }
