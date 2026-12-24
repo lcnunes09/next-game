@@ -14,6 +14,7 @@ import {
   type PlatformAccount, type PlatformSyncStatus,
 } from "@/lib/api"
 import { nintendoLinkErrorMessage } from "@/lib/nintendoLink"
+import { emptySyncNote } from "@/lib/syncSources"
 import { toast } from "sonner"
 
 /** What the Xbox callback reports back through the URL when it redirects here.
@@ -121,7 +122,10 @@ export function PlatformsTab() {
           toast.error(status.error ?? `${label} sync failed.`)
           setOutcomes((prev) => withoutKey(prev, platform))
         } else {
-          const text = `${label} synced${status.game_count != null ? ` · ${status.game_count} games` : ""}.`
+          const note = emptySyncNote(platform, status.game_count ?? -1, true)
+          const text = note
+            ? `${label} synced. No games yet. ${note}`
+            : `${label} synced${status.game_count != null ? ` · ${status.game_count} games` : ""}.`
           toast.success(text)
           setOutcomes((prev) => ({ ...prev, [platform]: { kind: "success", text } }))
         }
@@ -301,6 +305,7 @@ export function PlatformsTab() {
         {platforms.map((platform) => {
           const isTokenLinked = TOKEN_LINKED_PLATFORMS.has(platform.platform)
           const sync = syncStatuses[platform.platform]
+          const emptyNote = emptySyncNote(platform.platform, sync?.game_count ?? -1, sync?.status === "complete")
           const syncRunning = sync?.status === "syncing" || Boolean(pendingSync[platform.platform])
           const busy = busyPlatform === platform.platform
           // A linked account whose last sync failed most likely means the
@@ -334,7 +339,8 @@ export function PlatformsTab() {
                   {platform.linked ? (
                     <>
                       {platform.display_name ?? "Connected"} · synced {relativeTime(platform.last_sync_at)}
-                      {sync?.game_count != null && <> · {sync.game_count} games</>}
+                      {sync?.game_count != null && !emptyNote && <> · {sync.game_count} games</>}
+                      {emptyNote && <> · No games yet. {emptyNote}</>}
                     </>
                   ) : platform.unavailable_reason === "not_implemented" ? (
                     "Not supported yet."
