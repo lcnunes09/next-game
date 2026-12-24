@@ -163,3 +163,90 @@ async def test_naming_a_game_the_player_owns_stores_no_dismissal(client, db):
     owned = db.query(UserGame).filter(UserGame.user_id == user.id).first().game.name
     await _gift(client, db, f"i already have {owned}", provider_games=catalog, history=_history(first))
     assert _dismissals(db, user) == []
+
+
+# ── Learning switch, deletion, retries and loose wording ───────────────────
+
+async def test_with_learning_off_nothing_is_recorded(client, db):
+    user = make_user(db)
+    catalog, first = await _first_list(client, db, user)
+    from services import chat_learning
+    chat_learning.set_enabled(db, user, False)
+    _clear_chat_rows(db, user)
+    target = _names(first["response"])[0]
+    body, _ = await _gift(client, db, "top 5 games to gift me", provider_games=catalog)
+    assert len(_names(body["response"])) == 5, "the answer itself is unchanged"
+    await _gift(client, db, f"not interested in {target}", provider_games=catalog, history=_history(first))
+    assert _chat_rows(db, user) == [] and _dismissals(db, user) == []
+
+
+def _clear_chat_rows(db, user):
+    for row in _chat_rows(db, user):
+        db.delete(row)
+    db.commit()
+
+
+async def test_deleting_chat_data_removes_chat_deliveries_and_their_outcomes_only(client, db):
+    from services import chat_learning
+    from services.outcome_tracking import measure_outcomes
+    user = make_user(db)
+    seed_library(db, user, n=12)
+    await _gift(client, db, provider_games=_catalog(db))
+    chat = _chat_rows(db, user)
+    other = RecommendationDelivered(user_id=user.id, game_id=chat[0].game_id, rank_position=1,
+                                    recommendation_batch_id="discover-batch", model_version="tfidf_v1",
+                                    ranking_config_version="baseline_v1")
+    db.add(other)
+    db.add(UserGame(user_id=user.id, game_id=chat[0].game_id, status="playing", playtime_minutes=90,
+                    last_played=chat[0].delivered_at + timedelta(days=1)))
+    db.commit()
+    measure_outcomes(db, now=chat[0].delivered_at + timedelta(days=8), user_id=user.id)
+    assert db.query(RecommendationOutcome).count() >= 1
+    chat_ids = [c.id for c in chat]
+    removed = chat_learning.delete_all(db, user)
+    assert removed["deliveries"] == len(chat_ids)
+    assert _chat_rows(db, user) == []
+    assert db.query(RecommendationOutcome).filter(RecommendationOutcome.delivered_id.in_(chat_ids)).count() == 0
+    assert db.query(RecommendationDelivered).filter_by(recommendation_batch_id="discover-batch").count() == 1
+
+
+async def test_the_chat_data_delete_command_reports_the_deleted_deliveries(client, db):
+    from services import chat_data_cli
+    user = make_user(db)
+    seed_library(db, user, n=12)
+    await _gift(client, db, provider_games=_catalog(db))
+    code, lines = chat_data_cli.run(["delete", "--yes"], db)
+    assert code == 0 and "deleted chat pick records: 5" in lines
+    assert _chat_rows(db, user) == []
+
+
+async def test_a_retried_identical_request_does_not_deliver_the_same_picks_again(client, db):
+    user = make_user(db)
+    seed_library(db, user, n=12)
+    catalog = _catalog(db)
+    await _gift(client, db, provider_games=catalog)
+    await _gift(client, db, provider_games=catalog)
+    assert len(_chat_rows(db, user)) == 5
+
+
+@pytest.mark.parametrize("message", [
+    "i don't want to wait, tell me more about {name}",
+    "skip to {name}",
+    "i don't like grind, but {name}",
+    "i have {name} on my wishlist and a long list of others",
+])
+async def test_wording_that_only_mentions_a_pick_is_not_feedback(client, db, message):
+    user = make_user(db)
+    catalog, first = await _first_list(client, db, user)
+    target = _names(first["response"])[0]
+    with _provider(catalog):
+        await ask(client, message.format(name=target), FakeOllama("ok"), history=_history(first))
+    assert _dismissals(db, user) == []
+
+
+async def test_two_named_picks_are_both_dismissed(client, db):
+    user = make_user(db)
+    catalog, first = await _first_list(client, db, user)
+    one, two = _names(first["response"])[:2]
+    await _gift(client, db, f"i already have {one} and {two}", provider_games=catalog, history=_history(first))
+    assert {db.get(Game, f.game_id).name for f in _dismissals(db, user)} == {one, two}

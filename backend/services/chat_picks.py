@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 import platforms as platform_defs
 from models import Game, User, UserGame
-from services import chat_pick_tracking
+from services import chat_learning, chat_pick_tracking
 from services.chat_grounding import _fmt_date, _fmt_hours, _norm_term, _safe, games_named_in
 
 logger = logging.getLogger(__name__)
@@ -85,6 +85,10 @@ _FOLLOW_UP_RE = re.compile(
 )
 #: Words that make "i have X" a question or a plan, not feedback on a pick.
 _QUESTION_RE = re.compile(r"\?|\b(?:should|could|would|why|how|which|what|when|whether)\b", re.IGNORECASE)
+_FEEDBACK_FILLER = frozenset({
+    "and", "the", "in", "it", "them", "both", "too", "also", "already", "played", "finished", "have", "own",
+    "owned", "thanks", "thank", "you", "please", "anymore", "either", "of", "those", "that", "this", "one", "all",
+})
 _NOT_INTERESTED_RE = re.compile(
     r"^\W*(?:i(?:'m| am) )?not interested\b|^\W*no thanks?\b|^\W*i (?:don'?t|do not) (?:want|like)\b|^\W*skip\b",
     re.IGNORECASE)
@@ -185,9 +189,17 @@ def detect_pick_feedback(message: str, shown: list) -> Optional[PickFeedback]:
         kind = "not_interested"
     else:
         return None
-    lowered = _norm_term(text)
-    names = tuple(n for n in shown if _norm_term(n) in lowered)
-    return PickFeedback(kind, names) if names else None
+    phrase = _OWNED_FEEDBACK_RE.search(text) or _NOT_INTERESTED_RE.search(text)
+    remainder = _norm_term(text[phrase.end():])
+    names = tuple(n for n in shown if _norm_term(n) in remainder)
+    if not names:
+        return None
+    # Only the phrase, the names and filler: "skip to Hades" or "i don't want
+    # to wait, tell me more about Hades" are new questions, not feedback.
+    for name in sorted(names, key=len, reverse=True):
+        remainder = remainder.replace(_norm_term(name), " ")
+    leftover = set(re.sub(r"[^a-z0-9 ]", " ", remainder).split())
+    return PickFeedback(kind, names) if leftover <= _FEEDBACK_FILLER else None
 
 
 def _capped(count: int, **kw) -> "PickRequest":
@@ -287,6 +299,8 @@ def _usable(game: Optional[Game], owned_ids: set, owned_names: set, blocked: set
 def _track(db: Session, user: User, request: PickRequest, kept: list[Game], chosen: list[Game]) -> None:
     """Feed the answer into the learning loop (services/chat_pick_tracking).
     Only the new picks are delivered; kept ones were delivered when first shown."""
+    if not chat_learning.is_on(user):
+        return  # learning off: nothing about the chat is kept, picks included
     try:
         if request.feedback is not None:
             chat_pick_tracking.record_pick_feedback(db, user, request.feedback.names)

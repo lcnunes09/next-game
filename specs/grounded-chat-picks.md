@@ -83,6 +83,11 @@ Each item is a small PR. Written 2026-12-24.
 - [x] Every new pick the chat lists is saved as a delivery with context `chat`, in list order, so outcome tracking, calibration and retraining count it. Picks kept from an earlier list are not delivered twice. The `chat` context keeps these rows out of Discover's repeat rotation.
 - [x] "I already have X" or "not interested in X", naming a pick already shown, stores a `dismiss` for X (same as the Discover dismiss button), drops X and refills the list. Saying it twice keeps one row; an undone dismissal is switched back on. A question ("should I start it?") is not feedback.
 - [x] A saving failure is logged and never changes the answer.
+- [x] With chat learning off, no delivery and no dismissal is saved; the answer is the same.
+- [x] `chat-data delete` (and the retention prune) also remove the chat deliveries and the outcomes measured from them. Chat deliveries are not tied to a thread, so deleting one thread leaves them. Dismissals stay: they are ordinary Discover feedback and cannot be told apart.
+- [x] The same picks sent again within 10 minutes (a retry or double send) are not delivered twice.
+- [x] Feedback is only the phrase, the shown pick names and filler: "skip to Hades" or "i don't want to wait, tell me more about Hades" go to the model.
+- Known gap: the strength shown is stored on the delivery in the ranker-reason PR, so calibration ignores chat rows until then.
 - [x] Follow-up wording is matched on the whole message: "show me more of my backlog", "keep going with my backlog review", "you are right about Hades" and "I have Hades in my backlog, should I start it?" go to the model.
 
 ### Ranker's own reason (next PR)

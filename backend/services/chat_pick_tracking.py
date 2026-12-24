@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
 from sqlalchemy.orm import Session
@@ -30,12 +30,21 @@ CHAT_DELIVERY_CONTEXT = "chat"
 #: The same version labels the Discover endpoint writes today.
 MODEL_VERSION = "tfidf_v1"
 RANKING_CONFIG_VERSION = "baseline_v1"
+RETRY_WINDOW_MINUTES = 10
 
 
 def record_chat_deliveries(db: Session, user: User, games: list[Game], first_rank: int = 1,
                            strengths: Optional[dict] = None) -> dict[int, int]:
     """One delivery per game, ranked in list order from `first_rank`.
     Returns game id -> delivery id; an empty dict if nothing could be saved."""
+    # A retried or double-sent request must not deliver the same picks twice
+    # (each delivery is counted by outcome tracking).
+    since = datetime.now(timezone.utc) - timedelta(minutes=RETRY_WINDOW_MINUTES)
+    recent = {gid for (gid,) in db.query(RecommendationDelivered.game_id).filter(
+        RecommendationDelivered.user_id == user.id,
+        RecommendationDelivered.context == CHAT_DELIVERY_CONTEXT,
+        RecommendationDelivered.delivered_at >= since.replace(tzinfo=None)).all()}
+    games = [g for g in games if g.id not in recent]
     if not games:
         return {}
     batch_id = str(uuid.uuid4())
@@ -102,3 +111,21 @@ def _drop_discover_cache(user_id: int) -> None:
         invalidate_discover_batches(user_id)
     except Exception:  # noqa: BLE001
         logger.warning("[llm] chat_pick_tracking cache_clear_failed", exc_info=True)
+
+
+def delete_chat_deliveries(db: Session, user_id: int, before: Optional[datetime] = None) -> int:
+    """Remove the user's chat deliveries (all, or those before `before`) and
+    the outcome rows measured from them. Discover deliveries are untouched.
+    Dismissals are kept: they are ordinary Discover feedback (specs/grounded-chat-picks.md)."""
+    from models import RecommendationOutcome
+    query = db.query(RecommendationDelivered.id).filter(
+        RecommendationDelivered.user_id == user_id, RecommendationDelivered.context == CHAT_DELIVERY_CONTEXT)
+    if before is not None:
+        query = query.filter(RecommendationDelivered.delivered_at < before)
+    ids = [i for (i,) in query.all()]
+    if not ids:
+        return 0
+    db.query(RecommendationOutcome).filter(RecommendationOutcome.delivered_id.in_(ids)).delete(synchronize_session=False)
+    db.query(RecommendationDelivered).filter(RecommendationDelivered.id.in_(ids)).delete(synchronize_session=False)
+    db.commit()
+    return len(ids)

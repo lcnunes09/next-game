@@ -17,7 +17,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from models import ChatFeedback, ChatGlossaryEntry, ChatTurn, Game, User
+from models import ChatFeedback, ChatGlossaryEntry, ChatTurn, Game, RecommendationDelivered, User
 
 DEFAULT_RETENTION_MONTHS = 12
 MAX_RETENTION_MONTHS = 120
@@ -99,6 +99,10 @@ def prune(db: Session, months: int) -> int:
     for turn in old:
         db.delete(turn)
     db.commit()
+    from services import chat_pick_tracking
+    for user_id in {uid for (uid,) in db.query(RecommendationDelivered.user_id).filter(
+            RecommendationDelivered.context == chat_pick_tracking.CHAT_DELIVERY_CONTEXT).distinct().all()}:
+        chat_pick_tracking.delete_chat_deliveries(db, user_id, before=cutoff.replace(tzinfo=None))
     return len(old)
 
 
@@ -117,7 +121,9 @@ def delete_all(db: Session, user: User) -> dict:
         db.delete(turn)
     glossary = db.query(ChatGlossaryEntry).filter(ChatGlossaryEntry.user_id == user.id).delete()
     db.commit()
-    return {"turns": len(turns), "feedback": feedback, "glossary": glossary}
+    from services import chat_pick_tracking
+    deliveries = chat_pick_tracking.delete_chat_deliveries(db, user.id)
+    return {"turns": len(turns), "feedback": feedback, "glossary": glossary, "deliveries": deliveries}
 
 
 def status(db: Session, user: User) -> dict:

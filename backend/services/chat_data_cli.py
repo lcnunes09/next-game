@@ -58,14 +58,16 @@ def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
         return 0, [f"learning: {command}"]
     if command == "delete":
         if "--yes" not in argv[1:]:
-            return 2, ["This deletes every saved chat question, answer and note. Run again with --yes to confirm."]
-        turns = feedback = glossary = 0
+            return 2, ["This deletes every saved chat question, answer, note and the records of picks the chat suggested. Run again with --yes to confirm."]
+        turns = feedback = glossary = deliveries = 0
         for user in users:
             removed = chat_learning.delete_all(db, user)
             turns += removed["turns"]
             feedback += removed["feedback"]
             glossary += removed["glossary"]
-        return 0, [f"deleted turns: {turns}", f"deleted feedback: {feedback}", f"deleted glossary entries: {glossary}"]
+            deliveries += removed["deliveries"]
+        return 0, [f"deleted turns: {turns}", f"deleted feedback: {feedback}", f"deleted glossary entries: {glossary}",
+                     f"deleted chat pick records: {deliveries}"]
     if command == "glossary":
         return _glossary(argv[1:], db, users)
     if command == "export":
