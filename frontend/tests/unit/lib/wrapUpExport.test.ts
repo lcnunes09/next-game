@@ -100,15 +100,16 @@ describe("exportFileName", () => {
   })
 })
 
+const kindHeight = (k: "story" | "poster") => (k === "story" ? 1920 : 1350)
 const FOUR_PLATFORMS = { steam: 12, xbox: 9, playstation: 7, nintendo: 4 }
 
 function fakeContext() {
   const texts: string[] = []
-  const draws: { text: string; x: number; y: number; width: number; align: string }[] = []
+  const draws: { text: string; x: number; y: number; width: number; align: string; size: number }[] = []
   const ctx = {
     fillText: vi.fn((t: string, x: number, y: number) => {
       texts.push(t)
-      draws.push({ text: t, x, y, width: ctx.measureText(t).width, align: ctx.textAlign })
+      draws.push({ text: t, x, y, width: ctx.measureText(t).width, align: ctx.textAlign, size: Number(/(\d+)px/.exec(ctx.font)?.[1] ?? 0) })
     }),
     // Roughly 0.55 of the font size per character, like a real sans font.
     measureText: vi.fn((t: string) => ({ width: t.length * 0.55 * Number(/(\d+)px/.exec(ctx.font)?.[1] ?? 10) })),
@@ -149,6 +150,24 @@ describe("drawExport", () => {
       expect(right(d), d.text).toBeLessThanOrEqual(plan.width - 40)
     }
     expect(draws.filter((d) => /^(Steam|Xbox|PlayStation|Nintendo): /.test(d.text)).length).toBe(4)
+  })
+
+  it.each(["story", "poster"] as const)("never draws one %s block on top of another with every block and four platforms", (kind) => {
+    const entries = Array.from({ length: 6 }, (_, i) => ({
+      game_id: i, name: `Game number ${i}`, steam_appid: null, igdb_cover_url: null, platforms: ["steam" as const], lifetime_hours: 100 - i,
+    }))
+    let read = withCard(wrapUpFixture(), { id: "top_ten", data: { entries } } as never)
+    read = withCard(read, { id: "games_played", data: { count: 32, by_platform: FOUR_PLATFORMS, multi_platform: 0, nintendo_games: 4, nintendo_games_with_hours: 0 } } as never)
+    const { ctx, draws } = fakeContext()
+    drawExport(ctx, buildExportPlan(read, kind, "Sam"))
+    const rows = [...new Set(draws.map((d) => d.y))].sort((a, b) => a - b)
+    for (let i = 1; i < rows.length; i++) {
+      const above = Math.max(...draws.filter((d) => d.y === rows[i - 1]).map((d) => d.size))
+      const below = Math.max(...draws.filter((d) => d.y === rows[i]).map((d) => d.size))
+      // The next line's capital letters (about 0.7 of its size) must start below the previous baseline.
+      expect(rows[i] - 0.7 * below, `line at y ${rows[i]} (size ${below}) after y ${rows[i - 1]} (size ${above})`).toBeGreaterThanOrEqual(rows[i - 1])
+    }
+    expect(Math.max(...rows)).toBeLessThanOrEqual(draws[0] ? kindHeight(kind) : 0)
   })
 
   it("keeps a row name and its hours label apart", () => {

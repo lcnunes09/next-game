@@ -207,7 +207,7 @@ export function drawExport(ctx: CanvasRenderingContext2D, plan: ExportPlan): voi
     if (plan.topFive.length > 0) {
       text(`TOP ${plan.topFive.length}`, left, y, 26, t.muted, t.display, 700)
       const most = Math.max(1, ...plan.topFive.map((g) => g.hours))
-      const step = poster ? 66 : 80
+      const step = poster ? 58 : 80
       plan.topFive.forEach((g, i) => {
         y += step
         text(String(i + 1), left, y, 38, t.purple, t.display, 800)
@@ -257,7 +257,8 @@ export function drawExport(ctx: CanvasRenderingContext2D, plan: ExportPlan): voi
         text(line, left, y, 32, t.warning)
         y += 56
       }
-      if (plan.playerType) text(plan.playerType, left, H - 220, 62, t.purpleLight, t.display, 800)
+      // Placed from the running y so a wrapped legend pushes it down instead of colliding with it.
+      if (plan.playerType) text(plan.playerType, left, Math.max(H - 220, y + 30), 62, t.purpleLight, t.display, 800)
     } else if (plan.playerType) {
       text(plan.playerType, left, H - 90, 40, t.purpleLight, t.display, 800)
     }
