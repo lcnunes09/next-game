@@ -175,6 +175,8 @@ class ConsoleResult:
     unreadable: int = 0
     #: Oldest month Nintendo says it holds ('YYYY-MM'), or None.
     listed_oldest: Optional[str] = None
+    #: How many monthly asks got a readable 200 answer (with or without play).
+    months_answered: int = 0
 
 
 def probe_console(fetch: Fetch, today: date, *, pause: Callable[[float], None] = time.sleep) -> ConsoleResult:
@@ -234,13 +236,16 @@ def probe_console(fetch: Fetch, today: date, *, pause: Callable[[float], None] =
         reply = ask(MONTHLY_SUMMARY_PATH, {"year": year, "month": month, "containLatest": "false"})
         summary = summarise_monthly(reply.body)
         result.lines.append(line_for(f"monthly {year}-{month:02d}", reply, summary, with_days=False))
+        if reply.status == 200 and summary.readable:
+            result.months_answered += 1
         if reply.status == 200 and summary.oldest_with_play:
             result.found = _older(result.found, summary.oldest_with_play.isoformat())
     return result
 
 
 def conclusion(
-    found: Optional[str], *, checked_back_to: str, unreadable: int = 0, listed_oldest: Optional[str] = None
+    found: Optional[str], *, checked_back_to: str, unreadable: int = 0,
+    listed_oldest: Optional[str] = None, months_answered: int = 1,
 ) -> str:
     """One of four outcomes: data found back to a date (and nothing older in
     what was asked), data found but some replies unreadable, no data at all,
@@ -248,6 +253,10 @@ def conclusion(
     listed = f" Its month list reaches back to {listed_oldest}." if listed_oldest and (
         found is None or listed_oldest < found[:7]
     ) else ""
+    if months_answered == 0 and not unreadable:
+        seen = f" It gave recent days back to {found}." if found else ""
+        return (f"Conclusion: unknown. No monthly ask got a readable answer (refused, missing or no "
+                f"reply), so this check cannot say whether older history exists.{seen}{listed}")
     if found is None and unreadable:
         return (f"Conclusion: unknown. {unreadable} replies had a shape this check cannot read, "
                 f"so it cannot say whether Nintendo holds history.{listed}")
@@ -289,6 +298,7 @@ def run(db: Session, *, today: Optional[date] = None, pause: Callable[[float], N
     found: Optional[str] = None
     listed_oldest: Optional[str] = None
     unreadable = 0
+    months_answered = 0
     consoles = 0
     for session_token in tokens:
         try:
@@ -315,6 +325,7 @@ def run(db: Session, *, today: Optional[date] = None, pause: Callable[[float], N
             result = probe_console(fetch, today, pause=pause)
             lines += [f"  {line}" for line in result.lines]
             unreadable += result.unreadable
+            months_answered += result.months_answered
             if result.found:
                 found = _older(found, result.found)
             if result.listed_oldest:
@@ -324,7 +335,7 @@ def run(db: Session, *, today: Optional[date] = None, pause: Callable[[float], N
     months = last_months(today, MONTHS_BACK)
     lines.append(conclusion(
         found, checked_back_to=f"{months[-1][0]}-{months[-1][1]:02d}",
-        unreadable=unreadable, listed_oldest=listed_oldest,
+        unreadable=unreadable, listed_oldest=listed_oldest, months_answered=months_answered,
     ))
     return 0, lines
 

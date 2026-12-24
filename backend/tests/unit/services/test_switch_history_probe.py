@@ -212,6 +212,25 @@ class TestConclusion:
             "Conclusion: Nintendo returned no play data in the months asked (back to 2025-11)."
         )
 
+    @pytest.mark.parametrize("answer", [probe.Reply(404, None), probe.Reply(403, None), probe.Reply(None, None)])
+    def test_every_month_failing_is_unknown_not_no_data(self, answer):
+        result, _ = TestProbeConsole()._run(FakeNintendo({MONTHLY: answer}))
+        assert result.months_answered == 0
+        text = probe.conclusion(result.found, checked_back_to="2025-11", months_answered=result.months_answered)
+        assert text.startswith("Conclusion: unknown.")
+        assert "no play data" not in text
+
+    def test_months_that_answered_empty_do_say_no_data(self):
+        empty = probe.Reply(200, _month(("2026-12-01", 0, {})))
+        result, _ = TestProbeConsole()._run(FakeNintendo({MONTHLY: empty}))
+        assert result.months_answered == 14
+        text = probe.conclusion(result.found, checked_back_to="2025-11", months_answered=result.months_answered)
+        assert text.startswith("Conclusion: Nintendo returned no play data in the months asked")
+
+    def test_recent_days_with_no_monthly_answer_is_unknown_for_older_history(self):
+        text = probe.conclusion("2026-12-20", checked_back_to="2025-11", months_answered=0)
+        assert text.startswith("Conclusion: unknown.") and "recent days back to 2026-12-20" in text
+
     def test_unreadable_replies_with_no_data_is_unknown_not_no_data(self):
         text = probe.conclusion(None, checked_back_to="2025-11", unreadable=3)
         assert text.startswith("Conclusion: unknown.")

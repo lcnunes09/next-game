@@ -48,20 +48,15 @@ played there, with playtime and achievements, alongside your Steam library.
 It needs a Microsoft app registration, which is why it's optional:
 
 1. Go to [Azure → App registrations](https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade) → **New registration**
-2. **Supported account types**: choose the option that includes personal accounts. Either of these works:
-   - *Personal Microsoft accounts only*
-   - *Accounts in any organizational directory and personal Microsoft accounts*
-
-   A single-organization app ("this directory only") is rejected for Xbox sign-in.
+2. **Supported account types**: *Personal Microsoft accounts only*
 3. **Redirect URI**: platform **Web**, exactly `http://localhost:8000/api/platforms/xbox/callback`
-4. **Overview**: copy the **Application (client) ID**. It is a GUID like `00000000-0000-0000-0000-000000000000`. The *Directory (tenant) ID* and *Object ID* shown beside it are different values and will not work.
-5. **Certificates & secrets → New client secret**, then copy the **Value** column
+4. **Certificates & secrets → New client secret**, then copy the **Value** column
 
    > The table shows two columns and it catches almost everyone: the **Value**
    > (~40 chars, usually contains `~`) is what you need. The **Secret ID** is a
    > GUID and will not work. The Value is only shown once.
 
-Add both to `.env` (or, if you use [1Password](commands.md#secrets-from-1password-optional), to the matching fields of your item; 1Password wins over `.env`), then recreate the services so they pick them up:
+Add both to `.env`, then recreate the services so they pick them up:
 
 ```bash
 XBOX_CLIENT_ID=your_application_client_id
@@ -137,9 +132,9 @@ the same for every install):
 
 1. Go to **Settings → Platforms → Link Nintendo Account** — this opens a
    new tab to sign in with your Nintendo Account
-2. Nintendo asks which account to use. Right-click the red button
-   ("Use this account") and choose **Copy link**. The link starts with
-   `npf` and only works once, so paste it right away
+2. After signing in, your browser will fail to open the page it redirects
+   to (a page only Nintendo's own apps can open) — copy that address from
+   the address bar, or from a "Couldn't open page" screen
 3. Paste it back into the field that appeared in Settings, and press **Link**
 
 Then press **Sync** to import your library. Sync is manual only — nothing
@@ -182,97 +177,14 @@ conclusion, one of:
   more`: history reaches at least as far as the check looked. If the line also
   says the month list reaches back further, older months can be asked next.
 - `Nintendo returned no play data in the months asked`: nothing came back.
-- `unknown`, or data found but `some replies could not be read`: Nintendo
-  answered with a reply shape this check does not know. This is not the same as
-  no data. Share the printed lines so the check can be adjusted.
+- `unknown`: no monthly ask got a readable answer (all refused, missing or
+  unanswered), or Nintendo answered in a shape this check does not know. This is
+  not the same as no data. Share the printed lines so the check can be adjusted.
+  Data found with `some replies could not be read` means there may be more.
 
 A line `nothing (no answer)` means the connection dropped or the request budget
 was busy; run it again. `HTTP 400` or `HTTP 404` for a month means Nintendo
 holds nothing for it (or refused the question).
-
-> This uses an unofficial API — there's no Sony-sanctioned way to do this at
-> all. The library it's built on warns that heavy use carries a real, if
-> unquantified, risk of PSN account restrictions, and recommends a secondary
-> account rather than your primary one. NextGame respects a self-imposed
-> request budget well under what the library itself allows, but the
-> underlying risk is Sony's to decide, not something this app can eliminate.
-
-**What comes across:** playtime and trophies for everything PSNAWP can see.
-Sony's own catalog occasionally lists one game under two separate PSN
-listings — a demo alongside the full release, or a bundle SKU next to the
-game's real trophy list — which can briefly show as two library entries
-before they're recognised as one and folded together.
-
-## Nintendo Switch (optional)
-
-NextGame runs fully on Steam alone. Linking Nintendo Switch brings in the
-games you've played there, with playtime, alongside your other libraries.
-
-**Before you begin:** your Switch console needs to already be paired to the
-Nintendo Account you're about to link, through the official [Nintendo
-Switch Parental Controls](https://www.nintendo.com/us/mobile-apps/parental-controls/)
-app (a QR code shown on your console, a 6-digit code entered in the app).
-NextGame can't do that pairing for you — without it, there's nothing to sync.
-
-Like Xbox, there's a real sign-in step; like PlayStation, there's no
-`.env` entry to add (Nintendo's own app registration is public and fixed,
-the same for every install):
-
-1. Go to **Settings → Platforms → Link Nintendo Account** — this opens a
-   new tab to sign in with your Nintendo Account
-2. Nintendo asks which account to use. Right-click the red button
-   ("Use this account") and choose **Copy link**. The link starts with
-   `npf` and only works once, so paste it right away
-3. Paste it back into the field that appeared in Settings, and press **Link**
-
-Then press **Sync** to import your library. Sync is manual only — nothing
-runs on a schedule for Nintendo Switch, so it never touches Nintendo's
-servers unless you press the button.
-
-**No achievements or trophies** — the Switch doesn't have a platform-wide
-system for either (confirmed true for Switch 2 as well), so only playtime
-comes across for these titles.
-
-### Checking how far back Nintendo history goes
-
-Nintendo's Parental Controls service may only know about play from the day a
-console was paired, or it may hold older months. Run this to find out for your
-own account:
-
-```
-next-game switch-history-probe
-```
-
-It only reads from Nintendo, changes nothing and keeps nothing, and pauses
-between its asks, so it takes about a minute. It also works when your secrets
-come from 1Password. It asks for:
-
-- the daily summary, once the way a sync does and then with a date one, two and
-  four weeks back,
-- the list of months Nintendo says it has, and
-- the monthly summary for each of the last 14 months.
-
-For each ask it prints whether Nintendo answered (`answered 200`, `empty`, or
-`nothing (HTTP 404)` and other statuses), how many games, and how many minutes.
-It never prints game names, console or account ids, tokens or raw replies, so
-the output can be shared as it is. The last line is the conclusion:
-
-- `Nintendo returned data back to <date> and nothing before it`: that date is
-  the oldest day or month with any play. A month (`2026-03`) means the monthly
-  summary reached it.
-- `Nintendo returned no play data for any date asked`: nothing came back.
-
-How to read the lines:
-
-- `note: Nintendo ignored the date in the daily request` means the daily ask
-  returns the same recent days whatever date is sent, so only the monthly lines
-  say anything about the past.
-- Monthly lines with `answered 200` and minutes, going back past the date the
-  console was paired, mean older history exists and could be imported.
-- `HTTP 404`, `HTTP 400` or `empty` for older months means Nintendo holds nothing
-  older. A `no answer` line means the connection dropped; run it again.
-- A monthly line with minutes but `0 games` means the reply's shape was not what
-  the check expects; share the output so it can be adjusted.
 
 > This uses an unofficial API — Nintendo offers no consumer API at all.
 > Community tools built on the same access (`stat.ink` and its predecessors)
