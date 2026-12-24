@@ -23,6 +23,7 @@ Two live transcripts showed the same weakness: the local model is trusted with t
 ### Must-have
 - [x] The count asked for is the count given. If fewer games exist, the answer says how many it found and never pads.
 - [x] A game the player owns is never picked, whichever row or title spelling the catalog uses.
+- [x] With a fixed library and fixed content scores, the chat picks equal the Discover top N in the same order; a dismissed, hidden or edition-of-owned game appears in neither (`test_pick_parity.py`).
 - [x] Every pick says it is not in the library.
 - [x] Every reason is built from the player's own rows: genre hours and game count, and the closest owned game with its real hours and status.
 - [x] A follow-up ("give me 3 more", "I asked 5, you shared 3", "you're right") never repeats a game already named in the thread; a short list is completed, keeping what was already given.
