@@ -428,17 +428,49 @@ def test_year_hours_are_the_growth_between_snapshots_and_never_the_lifetime_tota
     assert card["data"]["tracked_since"] == f"{YEAR - 1}-12-28"
 
 
-def test_first_snapshot_is_a_baseline_not_hours_played():
+def test_a_single_snapshot_is_a_baseline_and_hours_stay_uncounted():
     by_id, _ = cards([game(1)], snapshots=[snap(1, date(YEAR, 3, 2), 5000)])
-    assert by_id["total_hours"]["data"]["hours"] == 0.0
-    assert by_id["total_hours"]["data"]["tracked_since"] == f"{YEAR}-03-02"
+    assert by_id["total_hours"]["status"] == "needs_data"
+    assert by_id["total_hours"]["data"]["hours"] is None
+
+
+def test_a_year_with_no_pair_of_snapshots_is_not_a_counted_zero():
+    snaps = [snap(1, date(YEAR, 3, 2), 100), snap(1, date(YEAR, 3, 9), 200)]
+    result = w.build_wrap_up([game(1)], [], YEAR - 1, None, snaps)
+    assert {c["id"]: c for c in result["cards"]}["total_hours"]["status"] == "needs_data"
+
+
+def test_months_without_a_pair_are_unknown_not_zero():
+    snaps = [snap(1, date(YEAR, 3, 2), 60), snap(1, date(YEAR, 3, 9), 120), snap(1, date(YEAR, 3, 16), 120)]
+    data = cards([game(1)], snapshots=snaps)[0]["total_hours"]["data"]
+    assert data["by_month"][2] == 1.0
+    assert data["by_month"][0] is None and data["by_month"][3] is None
+
+
+def test_a_dip_then_rebound_counts_nothing_extra():
+    snaps = [snap(1, date(YEAR, 1, 5), 600), snap(1, date(YEAR, 1, 12), 500), snap(1, date(YEAR, 1, 19), 600)]
+    assert cards([game(1)], snapshots=snaps)[0]["total_hours"]["data"]["hours"] == 0.0
+
+
+def test_a_game_first_seen_later_counts_from_its_second_snapshot():
+    snaps = [snap(1, date(YEAR, 1, 5), 0), snap(1, date(YEAR, 1, 12), 60),
+             snap(2, date(YEAR, 6, 1), 1200), snap(2, date(YEAR, 6, 8), 1260)]
+    data = cards([game(1), game(2)], snapshots=snaps)[0]["total_hours"]["data"]
+    assert data["hours"] == 2.0
+    assert "second snapshot" in cards([game(1)], snapshots=snaps)[0]["total_hours"]["note"]
+
+
+def test_two_platforms_of_one_game_add_up():
+    snaps = [snap(1, date(YEAR, 1, 5), 0), snap(1, date(YEAR, 1, 12), 60),
+             snap(1, date(YEAR, 1, 5), 0, "xbox"), snap(1, date(YEAR, 1, 12), 120, "xbox")]
+    assert cards([game(1)], snapshots=snaps)[0]["total_hours"]["data"]["hours"] == 3.0
 
 
 def test_unknown_minutes_and_a_shrinking_total_add_nothing_and_filter_applies():
     snaps = [snap(1, date(YEAR, 1, 5), 600), snap(1, date(YEAR, 1, 12), None), snap(1, date(YEAR, 1, 19), 500),
              snap(2, date(YEAR, 1, 5), 0, "xbox"), snap(2, date(YEAR, 1, 12), 120, "xbox")]
     by_id, _ = cards([game(1)], snapshots=snaps, platforms=["steam"])
-    assert by_id["total_hours"]["data"]["hours"] == 0.0
+    assert by_id["total_hours"]["status"] == "needs_data"
     by_id, _ = cards([game(1)], snapshots=snaps, platforms=["xbox"])
     assert by_id["total_hours"]["data"]["hours"] == 2.0
 
@@ -454,3 +486,6 @@ def test_switch_play_days_feed_the_calendar_and_count_as_played():
     by_id, _ = cards([g], events)
     assert by_id["games_played"]["data"]["count"] == 1
     assert by_id["calendar"]["data"]["play_days"] == 2
+    assert by_id["calendar"]["data"]["longest_streak"] == 2
+    off, _ = cards([g], events, platforms=["steam"])
+    assert off["games_played"]["data"]["count"] == 0

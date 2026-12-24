@@ -619,10 +619,10 @@ export type WrapUpCard =
   | WrapUpCardOf<"total_hours", {
       hours: number | null
       lifetime_hours: number
-      /** Hours per month of the year; only when snapshots exist. */
-      by_month?: number[]
+      /** Hours per month; null for a month with no pair of snapshots (unknown, not zero). */
+      by_month?: (number | null)[]
       /** First snapshot week, ISO date; only when snapshots exist. */
-      tracked_since?: string
+      tracked_since?: string | null
     }>
   | WrapUpCardOf<"games_played", {
       count: number

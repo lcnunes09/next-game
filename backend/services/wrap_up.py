@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 import platforms as platform_ids
@@ -175,35 +176,51 @@ def _card(card_id: str, status: str, note: str, data: Optional[dict] = None) -> 
 
 # ── cards ────────────────────────────────────────────────────────────────────
 
-def _total_hours(played: list[_Played], snapshots: list[SnapshotRow], year: int, selected: set[str]) -> dict:
+def _total_hours(
+    played: list[_Played],
+    snapshots: list[SnapshotRow],
+    first_weeks: dict[str, date],
+    year: int,
+    selected: set[str],
+) -> dict:
     lifetime = round(sum(p.minutes for p in played) / 60, 1)
-    mine = [x for x in snapshots if platform_group(x.platform) in selected]
-    if not mine:
-        return _card(
-            "total_hours", "needs_data",
-            "Playtime is stored as a lifetime total per game. Hours for the year need the weekly playtime snapshots, which have not started for these platforms.",
-            {"hours": None, "lifetime_hours": lifetime},
-        )
-
     # The growth between two snapshots of one game and platform is time played
-    # in between. A game's first snapshot is only a baseline: nothing earlier is guessed.
-    by_month = [0.0] * 12
+    # in between. A game's first snapshot is only a baseline, and a drop is a
+    # platform glitch more often than a reset, so it keeps the older baseline.
+    growth = [0.0] * 12
+    measured = [False] * 12
     series: dict[tuple[int, str], list[SnapshotRow]] = defaultdict(list)
-    for snapshot in mine:
-        series[(snapshot.game_id, snapshot.platform)].append(snapshot)
+    for snapshot in snapshots:
+        if platform_group(snapshot.platform) in selected:
+            series[(snapshot.game_id, snapshot.platform)].append(snapshot)
     for rows in series.values():
-        previous: Optional[SnapshotRow] = None
+        baseline: Optional[int] = None
         for row in sorted(rows, key=lambda r: r.week_start):
             if row.playtime_minutes is None:
                 continue
-            if previous is not None and row.week_start.year == year:
-                by_month[row.week_start.month - 1] += max(0, row.playtime_minutes - previous.playtime_minutes) / 60
-            previous = row
-    tracked_since = min(x.week_start for x in mine).isoformat()
+            if baseline is not None and row.playtime_minutes >= baseline:
+                if row.week_start.year == year:
+                    month = row.week_start.month - 1
+                    growth[month] += (row.playtime_minutes - baseline) / 60
+                    measured[month] = True
+                baseline = row.playtime_minutes
+            elif baseline is None:
+                baseline = row.playtime_minutes
+
+    if not any(measured):
+        return _card(
+            "total_hours", "needs_data",
+            f"Playtime is stored as a lifetime total per game. Hours for {year} need two weekly snapshots of a game inside the year, which do not exist yet for these platforms.",
+            {"hours": None, "lifetime_hours": lifetime},
+        )
+    since = [d for platform, d in first_weeks.items() if platform_group(platform) in selected]
+    tracked_since = min(since).isoformat() if since else None
     return _card(
         "total_hours", "partial",
-        f"Counted from weekly snapshots since {tracked_since}. Play before that date is not known and is not included.",
-        {"hours": round(sum(by_month), 1), "by_month": [round(m, 1) for m in by_month],
+        f"Counted from weekly snapshots since {tracked_since}, by the week each was recorded (weeks start on Monday, UTC). "
+        "A game counts from its second snapshot, play before tracking is not known, and the last days of the year may be missing until the next year's first snapshot.",
+        {"hours": round(sum(growth), 1),
+         "by_month": [round(g, 1) if m else None for g, m in zip(growth, measured)],
          "tracked_since": tracked_since, "lifetime_hours": lifetime},
     )
 
@@ -270,11 +287,11 @@ def _comebacks(played: list[_Played], year: int) -> dict:
     if not entries:
         return _card(
             "comebacks", "no_data",
-            "No old game with dated unlocks found coming back this year. Only unlock dates are used.",
+            "No old game with dated unlocks or Switch play days found coming back this year.",
         )
     return _card(
         "comebacks", "partial",
-        "Found from achievement and trophy unlock dates, so games without unlocks cannot show up here.",
+        "Found from achievement and trophy unlock dates and Switch play days, so games with neither cannot show up here.",
         {"entries": entries},
     )
 
@@ -376,7 +393,7 @@ def _calendar(days: Counter) -> dict:
     streak, streak_end = _longest_streak(days)
     return _card(
         "calendar", "partial",
-        "Days with a dated unlock or a last-played date, cut at midnight UTC. Real streaks are longer; the calendar fills in once weekly snapshots run.",
+        "Days with a dated unlock or a last-played date, cut at midnight UTC, plus Switch play days (the console's own dates). Real streaks are longer.",
         {"days": dict(days), "play_days": len(days), "longest_streak": streak, "streak_end": streak_end},
     )
 
@@ -390,7 +407,7 @@ def _rhythm(days: Counter) -> dict:
     weekend = (per_weekday[5] + per_weekday[6]) / sum(per_weekday)
     return _card(
         "rhythm", "partial",
-        "Weekdays of days with a dated unlock or last-played date, cut at midnight UTC. Time of day needs session times, which are not stored.",
+        "Weekdays of days with a dated unlock, last-played date or Switch play day, cut at midnight UTC. Time of day needs session times, which are not stored.",
         {"weekday_days": per_weekday, "weekend_share": round(weekend, 2),
          "best_weekday": per_weekday.index(max(per_weekday))},
     )
@@ -507,14 +524,19 @@ def build_wrap_up(
     year: int,
     platforms: Optional[list[str]] = None,
     snapshots: Optional[list[SnapshotRow]] = None,
+    first_weeks: Optional[dict[str, date]] = None,
 ) -> dict:
     chosen = normalize_platforms(platforms)
+    if first_weeks is None:
+        first_weeks = {}
+        for snapshot in snapshots or []:
+            first_weeks[snapshot.platform] = min(snapshot.week_start, first_weeks.get(snapshot.platform, snapshot.week_start))
     played = _select_played(games, events, year, set(chosen))
     days = _play_days(played, year)
     comebacks = _comebacks(played, year)
     completion = _completion(played, year)
     cards = {
-        "total_hours": _total_hours(played, snapshots or [], year, set(chosen)),
+        "total_hours": _total_hours(played, snapshots or [], first_weeks, year, set(chosen)),
         "games_played": _games_played(played),
         "top_game": _top_game(played),
         "top_ten": _top_ten(played),
@@ -541,7 +563,7 @@ def build_wrap_up(
 
 # ── database ─────────────────────────────────────────────────────────────────
 
-def load_rows(db: Session, user: User) -> tuple[list[GameRow], list[EventRow], list[SnapshotRow]]:
+def load_rows(db: Session, user: User, year: int) -> tuple[list[GameRow], list[EventRow], list[SnapshotRow], dict[str, date]]:
     """Every visible game of the user, every dated unlock or Switch play day, and the weekly snapshots, as plain rows."""
     user_games = (
         db.query(UserGame)
@@ -582,20 +604,39 @@ def load_rows(db: Session, user: User) -> tuple[list[GameRow], list[EventRow], l
         .all()
     ) if visible else []
     events = [EventRow(visible[ug_id], platform, when, trophy) for ug_id, platform, when, trophy in rows]
-    visible_games = set(visible.values())
+    visible_games = (
+        select(UserGame.game_id)
+        .where(UserGame.user_id == user.id, UserGame.hidden.isnot(True))
+        .scalar_subquery()
+    )
     # A Switch play day is a dated sign of play like an unlock, with no minutes.
     switch_days = (
         db.query(SwitchPlayDay.game_id, SwitchPlayDay.play_date)
         .filter(SwitchPlayDay.user_id == user.id, SwitchPlayDay.game_id.in_(visible_games))
         .all()
-    ) if visible else []
+    )
     events += [
         EventRow(game_id, platform_ids.SWITCH, datetime.combine(day, time.min))
         for game_id, day in switch_days
     ]
+    # Only the weeks that can matter: one baseline month before the year, then the year.
     snapshots = [
         SnapshotRow(r.game_id, r.platform, r.week_start, r.playtime_minutes)
-        for r in db.query(PlaytimeSnapshot).filter(PlaytimeSnapshot.user_id == user.id).all()
-        if r.game_id in visible_games
+        for r in db.query(
+            PlaytimeSnapshot.game_id, PlaytimeSnapshot.platform,
+            PlaytimeSnapshot.week_start, PlaytimeSnapshot.playtime_minutes,
+        ).filter(
+            PlaytimeSnapshot.user_id == user.id,
+            PlaytimeSnapshot.game_id.in_(visible_games),
+            PlaytimeSnapshot.week_start >= date(year - 1, 12, 1),
+            PlaytimeSnapshot.week_start < date(year + 1, 1, 1),
+        ).all()
     ]
-    return games, events, snapshots
+    first_weeks = {
+        platform: week
+        for platform, week in db.query(PlaytimeSnapshot.platform, func.min(PlaytimeSnapshot.week_start))
+        .filter(PlaytimeSnapshot.user_id == user.id, PlaytimeSnapshot.game_id.in_(visible_games))
+        .group_by(PlaytimeSnapshot.platform)
+        .all()
+    }
+    return games, events, snapshots, first_weeks

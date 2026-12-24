@@ -91,7 +91,7 @@ on the endpoint (platform filter, hidden games, year bounds); frontend unit test
 for card states and story navigation.
 
 ### Phase 2 — Snapshot-based cards
-Hours in the year (growth between weekly snapshots, shown per month, counted from the first snapshot and never from lifetime totals) and Switch play days in the calendar, read from `playtime_snapshots` and `switch_play_days`. Playtime-based streaks and top-game hours for the year stay on the list for later, once there is more history.
+Hours in the year (growth between weekly snapshots, shown per month, never from lifetime totals; a game counts from its second snapshot, a drop keeps the older baseline, and a month with no pair of snapshots is unknown, not zero; the card stays "needs new data" until a pair exists in the year) and Switch play days in the calendar, read from `playtime_snapshots` and `switch_play_days`. Playtime-based streaks and top-game hours for the year stay on the list for later, once there is more history.
 
 ### Phase 3 — Image export
 Story and poster images with cover art. The account name is hidden by default, with a switch to show it.

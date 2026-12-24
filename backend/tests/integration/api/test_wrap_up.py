@@ -114,4 +114,16 @@ async def test_snapshots_and_switch_days_are_read(client: AsyncClient, db):
     cards = {c["id"]: c for c in (await client.get("/api/wrap-up")).json()["cards"]}
     assert cards["total_hours"]["data"]["hours"] == 2.0
     assert cards["games_played"]["data"]["count"] == 2
-    assert "2026-06-06".replace("2026", str(YEAR)) in cards["calendar"]["data"]["days"]
+    assert date(YEAR, 6, 6).isoformat() in cards["calendar"]["data"]["days"]
+
+
+async def test_hidden_games_snapshots_are_not_counted(client: AsyncClient, db):
+    user = make_user(db)
+    ug, _ = _played_game(db, user, "Hidden", 12)
+    ug.hidden = True
+    for week, minutes in ((date(YEAR, 1, 5), 0), (date(YEAR, 1, 12), 600)):
+        db.add(PlaytimeSnapshot(user_id=user.id, game_id=ug.game_id, platform="steam",
+                                week_start=week, playtime_minutes=minutes))
+    db.commit()
+    cards = {c["id"]: c for c in (await client.get("/api/wrap-up")).json()["cards"]}
+    assert cards["total_hours"]["status"] == "needs_data"

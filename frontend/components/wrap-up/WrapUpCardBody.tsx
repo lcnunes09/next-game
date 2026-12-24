@@ -75,19 +75,29 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
           </div>
         )
       }
-      const max = Math.max(...by_month, 1)
+      const max = Math.max(...by_month.map((h) => h ?? 0), 1)
       return (
         <div className="space-y-3">
           <Big>{formatHours(hours)}</Big>
           <p className="text-text-secondary">hours counted since {tracked_since}</p>
           <ul className="flex h-24 items-end gap-1" aria-label="Hours counted per month">
             {by_month.map((h, i) => (
-              <li key={MONTHS[i]} className="flex flex-1 flex-col items-center justify-end gap-1" title={`${MONTHS[i]}: ${formatHours(h)}h`}>
-                <div className="w-full rounded-t bg-purple-500" style={{ height: `${Math.max(4, (100 * h) / max)}%` }} />
-                <span className="text-2xs text-text-muted">{MONTHS[i][0]}</span>
+              <li
+                key={MONTHS[i]}
+                className="flex flex-1 flex-col items-center justify-end gap-1"
+                title={h === null ? `${MONTHS[i]}: not counted` : `${MONTHS[i]}: ${formatHours(h)}h`}
+              >
+                {h === null ? (
+                  <div className="w-full border-b border-dashed border-bg-border" />
+                ) : (
+                  <div className="w-full rounded-t bg-purple-500" style={{ height: `${Math.max(4, (100 * h) / max)}%` }} />
+                )}
+                <span className="text-2xs text-text-muted" aria-hidden="true">{MONTHS[i][0]}</span>
+                <span className="sr-only">{MONTHS[i]}: {h === null ? "not counted" : `${formatHours(h)} hours`}</span>
               </li>
             ))}
           </ul>
+          <p className="text-xs text-text-muted">Months with a dashed line are not counted.</p>
         </div>
       )
     }
