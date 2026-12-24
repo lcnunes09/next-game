@@ -121,12 +121,13 @@ The ranker learns taste from games with playtime (or rated with playtime). With 
 - [x] A chat delivery stores the chat thread that made it (`recommendation_delivered.chat_thread_id`, nullable, migration 0071).
 - [x] Deleting one chat thread removes the pick records that thread made and the outcomes measured from them. Other threads, Discover rows and other accounts are untouched.
 - [x] Records made before the link existed (and requests sent without a thread) stay as unlinked rows: a thread delete does not remove them, `chat-data delete` and the retention prune still do.
+- [x] The thread's turns and pick records are deleted in one transaction. The retry check (same pick within 10 minutes) looks at the same thread only, so a pick shown in two threads keeps a record for each.
 - [x] The migration only adds a nullable column and index; it is reversible and leaves existing rows as they were.
 
 ### Calibration and chat picks
 Chat deliveries are marked (context `chat`), so Discover's calibration can use or leave them out.
 - [x] The saved calibration curve is fitted from Discover rows only by default. Reason: chat picks use the same ranker and the same strength, but many answers are gift ideas, and "played within 7 days" counts a present as a miss, which would pull Discover's curve down. This is a reasoned default, not a measured one: there is no real chat outcome data yet.
-- [x] `POST /api/recommendations/outcomes/calibrate?include_chat=true` fits with chat rows included, an explicit choice.
+- [x] `POST /api/recommendations/outcomes/calibrate?include_chat=true` fits with chat rows included, an explicit choice. That curve is saved under its own metric name (`strength_calibration_played_7d_with_chat`), so a reader of the latest row never mixes the two.
 - [x] The result always carries a breakdown (sample count, hit rate, raw error) for Discover, chat and both together, even when there is too little data to fit, so the choice can be made on real numbers.
 - [ ] Revisit once chat picks have measured outcomes: if the chat hit rate at the same strength matches Discover's, include them by default.
 - Retraining still counts a game played after a chat pick as a positive signal, as before: the player did play it.

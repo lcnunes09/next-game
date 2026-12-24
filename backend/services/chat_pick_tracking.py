@@ -41,9 +41,14 @@ def record_chat_deliveries(db: Session, user: User, games: list[Game], first_ran
     # A retried or double-sent request must not deliver the same picks twice
     # (each delivery is counted by outcome tracking).
     since = datetime.now(timezone.utc) - timedelta(minutes=RETRY_WINDOW_MINUTES)
+    # Only the same thread counts as a retry: the same pick shown in another
+    # thread keeps its own record, so deleting one thread leaves the other's.
+    thread_key = thread_id or None
     recent = {gid for (gid,) in db.query(RecommendationDelivered.game_id).filter(
         RecommendationDelivered.user_id == user.id,
         RecommendationDelivered.context == CHAT_DELIVERY_CONTEXT,
+        RecommendationDelivered.chat_thread_id.is_(None) if thread_key is None
+        else RecommendationDelivered.chat_thread_id == thread_key,
         RecommendationDelivered.delivered_at >= since.replace(tzinfo=None)).all()}
     games = [g for g in games if g.id not in recent]
     if not games:
@@ -116,7 +121,7 @@ def _drop_discover_cache(user_id: int) -> None:
 
 
 def delete_chat_deliveries(db: Session, user_id: int, before: Optional[datetime] = None,
-                           thread_id: Optional[str] = None) -> int:
+                           thread_id: Optional[str] = None, commit: bool = True) -> int:
     """Remove the user's chat deliveries (all, those before `before`, or those
     of one thread) and the outcome rows measured from them. Discover
     deliveries and unlinked chat rows are untouched by a thread delete.
@@ -133,5 +138,6 @@ def delete_chat_deliveries(db: Session, user_id: int, before: Optional[datetime]
         return 0
     db.query(RecommendationOutcome).filter(RecommendationOutcome.delivered_id.in_(ids)).delete(synchronize_session=False)
     db.query(RecommendationDelivered).filter(RecommendationDelivered.id.in_(ids)).delete(synchronize_session=False)
-    db.commit()
+    if commit:
+        db.commit()  # a caller deleting more in the same transaction commits once itself
     return len(ids)
