@@ -393,9 +393,12 @@ usage() {
   help_cmd "playtime-history status|delete" "playtime-history status" \
     "The app records each game's total playtime once a week (and after each sync)" \
     "on this computer only, so a year wrap-up can later show hours per month." \
-    "status: how many weekly records exist and which weeks they cover (counts only)." \
-    "delete: remove the whole history, after you type delete. It cannot be rebuilt" \
-    "for past weeks; backups made earlier keep their own copy." \
+    "Switch games keep only the days they were played (no hours), so a year wrap-up" \
+    "calendar can include them." \
+    "status: how many weekly records and Switch play days exist (counts only)." \
+    "delete: remove the whole history, including Switch play days, after you type" \
+    "delete. It cannot be rebuilt for past weeks; backups made earlier keep their" \
+    "own copy." \
     "Example: next-game playtime-history status"
   help_section "Recommendation checks"
   help_cmd "recs-compare [folder]" "recs-compare" \
@@ -761,7 +764,7 @@ cmd_playtime_history() {
     status)
       run_playtime_history_cli status || die "Could not read the playtime history. Is the app running? Try: next-game up" ;;
     delete)
-      say "This permanently deletes the whole weekly playtime history. Past weeks cannot be rebuilt. Backups keep their own copy."
+      say "This permanently deletes the whole weekly playtime history and the recorded Switch play days. Past weeks cannot be rebuilt. Backups keep their own copy."
       printf 'Type delete to continue: '
       local reply
       read -r reply
