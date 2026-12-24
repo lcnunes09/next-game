@@ -101,6 +101,22 @@ describe("PlatformsTab", () => {
       expect(api.getXboxLinkUrl).toHaveBeenCalledOnce()
     })
 
+    it("opens the Microsoft sign-in in a new tab, for Link and for Reconnect", async () => {
+      const user = userEvent.setup()
+      const open = vi.spyOn(window, "open").mockReturnValue(null)
+      vi.mocked(api.getXboxLinkUrl).mockResolvedValue({ authorization_url: "https://login.example/authorize?x=1" })
+      vi.mocked(api.getPlatforms).mockResolvedValue([
+        platform({ platform: "xbox", label: "Xbox", linked: true, sync_last_error: "The Xbox authorisation is no longer valid." }),
+      ])
+
+      render(<PlatformsTab />)
+      await user.click(await screen.findByRole("button", { name: "Reconnect Xbox" }))
+
+      await waitFor(() =>
+        expect(open).toHaveBeenCalledWith("https://login.example/authorize?x=1", "_blank", "noopener,noreferrer"),
+      )
+    })
+
     describe("when the saved authorisation is no longer valid", () => {
       const expired = platform({
         platform: "xbox",
@@ -166,6 +182,42 @@ describe("PlatformsTab", () => {
       render(<PlatformsTab />)
 
       await waitFor(() => expect(screen.getByText(/XBOX_CLIENT_ID/)).toBeInTheDocument())
+    })
+
+    it("shows the specific reason from the server instead of a generic line", async () => {
+      vi.mocked(api.getPlatforms).mockResolvedValue([
+        platform({
+          platform: "xbox",
+          label: "Xbox",
+          available: false,
+          unavailable_reason: "not_configured",
+          unavailable_detail: "XBOX_CLIENT_ID is not an Application (client) ID.",
+        }),
+      ])
+
+      render(<PlatformsTab />)
+
+      expect(await screen.findByText(/is not an Application \(client\) ID/)).toBeInTheDocument()
+    })
+
+    it("explains why a linked account cannot be reconnected when the settings are bad", async () => {
+      vi.mocked(api.getPlatforms).mockResolvedValue([
+        platform({
+          platform: "xbox",
+          label: "Xbox",
+          linked: true,
+          display_name: "Gamer",
+          sync_last_error: "The Xbox authorisation is no longer valid.",
+          available: false,
+          unavailable_reason: "not_configured",
+          unavailable_detail: "XBOX_CLIENT_ID still holds an unresolved 1Password reference.",
+        }),
+      ])
+
+      render(<PlatformsTab />)
+
+      expect(await screen.findByText(/unresolved 1Password reference/)).toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: "Reconnect Xbox" })).not.toBeInTheDocument()
     })
   })
 

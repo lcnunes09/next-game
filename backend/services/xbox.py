@@ -273,11 +273,9 @@ def _minutes_from(stats) -> Optional[int]:
 
 
 def require_configured() -> None:
-    if not settings.xbox_configured:
-        raise XboxNotConfigured(
-            "Xbox is not configured. Set XBOX_CLIENT_ID and XBOX_CLIENT_SECRET "
-            "to link an Xbox account; NextGame works without them."
-        )
+    problem = settings.xbox_config_problem
+    if problem:
+        raise XboxNotConfigured(problem)
 
 
 def _gamerscore(achievement: dict) -> int:

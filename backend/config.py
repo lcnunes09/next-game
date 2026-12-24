@@ -1,7 +1,12 @@
+import re
 from functools import lru_cache
 
-from pydantic import Field
+from typing import Any
+
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_GUID_RE = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
 
 class Settings(BaseSettings):
@@ -23,13 +28,58 @@ class Settings(BaseSettings):
     xbox_client_secret: str | None = None
     xbox_redirect_uri: str = "http://localhost:8000/api/platforms/xbox/callback"
 
+    @field_validator("xbox_client_id", "xbox_client_secret", mode="before")
+    @classmethod
+    def _strip_xbox_values(cls, value: Any) -> Any:
+        """Stray spaces or a Windows line ending in .env would pass the checks
+        below and still be rejected by Microsoft, so one trimmed value is both
+        checked and used."""
+        return value.strip() if isinstance(value, str) else value
+
+    @property
+    def xbox_config_problem(self) -> str | None:
+        """
+        Why Xbox cannot be linked, or None when the settings look usable.
+
+        A wrong value here does not fail in NextGame: Microsoft's sign-in page
+        answers "unauthorized_client" instead, which says nothing about which
+        setting is at fault. So the values are checked up front. The message
+        names the setting only, never its value.
+        """
+        client_id = self.xbox_client_id or ""
+        secret = self.xbox_client_secret or ""
+        if not client_id or not secret:
+            return (
+                "Xbox is not configured. Set XBOX_CLIENT_ID and XBOX_CLIENT_SECRET "
+                "to link an Xbox account; NextGame works without them."
+            )
+        if client_id.startswith("op://") or secret.startswith("op://"):
+            return (
+                "XBOX_CLIENT_ID or XBOX_CLIENT_SECRET still holds an unresolved "
+                "1Password reference, so 1Password did not fill it in. Sign in to "
+                "1Password again (or run `next-game secrets off`), then restart "
+                "NextGame."
+            )
+        if not _GUID_RE.fullmatch(client_id):
+            return (
+                "XBOX_CLIENT_ID is not an Application (client) ID. It should look "
+                "like 00000000-0000-0000-0000-000000000000 and come from the "
+                "app's Overview page in Azure. If your secrets come from 1Password, check "
+                "that item's XBOX_CLIENT_ID field: with 1Password on, its value is used "
+                "instead of the one in .env, and `next-game up` (not restart) applies "
+                "a change. See docs/platforms.md (Xbox)."
+            )
+        if secret.startswith("your_"):
+            return (
+                "XBOX_CLIENT_SECRET still holds the example text. Paste the secret "
+                "Value from Azure. See docs/platforms.md (Xbox)."
+            )
+        return None
+
     @property
     def xbox_configured(self) -> bool:
-        """Both halves present, and neither still holding .env.example text."""
-        return all(
-            v and not v.startswith("your_")
-            for v in (self.xbox_client_id, self.xbox_client_secret)
-        )
+        """Both halves present and shaped like real Azure values."""
+        return self.xbox_config_problem is None
 
     # Discover catalog (IGDB-sourced games for recommendations outside library)
     catalog_size: int = 5000  # max number of catalog games to ingest (top by rating)

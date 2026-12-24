@@ -223,6 +223,13 @@ def list_platforms(user: User = Depends(current_user), db: Session = Depends(get
                 else "not_implemented" if name not in platforms.IMPLEMENTED
                 else "not_configured"
             ),
+            # Which setting is wrong and how to fix it (never a value). Shown
+            # in the row, also for an account that is already linked.
+            "unavailable_detail": (
+                settings.xbox_config_problem
+                if name == platforms.XBOX and name in platforms.IMPLEMENTED and not available
+                else None
+            ),
         })
     return out
 
