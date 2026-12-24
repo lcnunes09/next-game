@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest"
 import { render, screen, within } from "@testing-library/react"
 import { WrapUpCardFrame } from "@/components/wrap-up/WrapUpCardFrame"
+import type { WrapUpCard } from "@/types"
 import { wrapUpFixture } from "../../fixtures/wrapUp"
 
 const cardById = (id: string) => wrapUpFixture().cards.find((c) => c.id === id)!
@@ -76,5 +77,18 @@ describe("WrapUpCardFrame", () => {
       expect(screen.getByRole("article")).toBeInTheDocument()
       unmount()
     }
+  })
+
+  it("shows counted hours by month when snapshots exist", () => {
+    const card: WrapUpCard = {
+      id: "total_hours", status: "partial", note: "Counted from snapshots.",
+      data: { hours: 12.5, lifetime_hours: 120, tracked_since: "2026-03-02", by_month: [null, null, 5, 7.5, null, null, null, null, null, null, null, null] },
+    }
+    render(<WrapUpCardFrame card={card} position={1} year={2026} />)
+    expect(screen.getByText("12.5")).toBeInTheDocument()
+    expect(screen.getByText(/hours counted since 2026-03-02/)).toBeInTheDocument()
+    expect(screen.getByRole("list", { name: "Hours counted per month" })).toBeInTheDocument()
+    expect(screen.getByText("Jan: not counted")).toBeInTheDocument()
+    expect(screen.getByText("Mar: 5 hours")).toBeInTheDocument()
   })
 })
