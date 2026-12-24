@@ -18,6 +18,7 @@ import logging
 import re
 from typing import Optional
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from models import ChatGlossaryEntry, Game, User, UserGame
@@ -74,13 +75,19 @@ def _game_titles(rows: list[UserGame]) -> set[str]:
     return {_norm_term(ug.game.name) for ug in rows if ug.game is not None}
 
 
+def is_savable(word: str) -> bool:
+    """Whether `add_entry` would accept this text as a phrase (its shape only)."""
+    text = normalise_phrase(word)
+    return bool(_RAW_PHRASE_RE.fullmatch(word or "") and MIN_PHRASE_CHARS <= len(text) <= MAX_PHRASE_CHARS and _PHRASE_RE.fullmatch(text))
+
+
 def add_entry(db: Session, user: User, phrase: str, kind: str, target: Optional[str], *,
               game_id: Optional[int] = None) -> ChatGlossaryEntry:
     """Save one entry, or raise GlossaryRefused with the reason."""
     if not chat_learning.is_on(user):
         raise GlossaryRefused("learning_off")
     text = normalise_phrase(phrase)
-    if not _RAW_PHRASE_RE.match(phrase or "") or not (MIN_PHRASE_CHARS <= len(text) <= MAX_PHRASE_CHARS) or not _PHRASE_RE.match(text):
+    if not _RAW_PHRASE_RE.fullmatch(phrase or "") or not (MIN_PHRASE_CHARS <= len(text) <= MAX_PHRASE_CHARS) or not _PHRASE_RE.match(text):
         raise GlossaryRefused("bad_phrase")
     if kind not in KINDS:
         raise GlossaryRefused("bad_target")
@@ -111,7 +118,12 @@ def add_entry(db: Session, user: User, phrase: str, kind: str, target: Optional[
             raise GlossaryRefused("bad_target")
     entry = ChatGlossaryEntry(user_id=user.id, phrase=text, kind=kind, target=value, game_id=game_id_to_store)
     db.add(entry)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Another save of the same phrase landed first; the unique rule held.
+        db.rollback()
+        raise GlossaryRefused("exists")
     return entry
 
 
@@ -160,7 +172,9 @@ _SEPARATORS = re.compile(r"[\s'\u2019-]+")
 
 
 def _phrase_pattern(phrase: str) -> str:
-    return r"[\s'\u2019-]+".join(re.escape(word) for word in phrase.split())
+    """Words joined by spaces or hyphens; an apostrophe may sit inside a word,
+    because saving drops apostrophes ("can't" is stored as "cant")."""
+    return r"[\s'\u2019-]+".join(r"['\u2019]?".join(re.escape(ch) for ch in word) for word in phrase.split())
 
 
 def _spans(pattern: str, text: str) -> list[tuple[int, int]]:
@@ -224,10 +238,45 @@ def _rewrite(db: Session, user: User, text: str, rows: Optional[list[UserGame]])
         start, end = m.span()
         if any(start < p_end and p_start < end for p_start, p_end in protected):
             continue
-        wording, is_genre = wording_for[_SEPARATORS.sub(" ", m.group(0).lower())]
+        found = wording_for.get(_SEPARATORS.sub(" ", re.sub(r"['\u2019]", "", m.group(0)).lower()))
+        if found is None:
+            continue
+        wording, is_genre = found
         if is_genre and not games_after.match(text, end):
             wording += " games"
         pieces += [text[cursor:start], wording]
         cursor, changed = end, True
     pieces.append(text[cursor:])
     return "".join(pieces), changed
+
+
+def genre_options(rows: list[UserGame], limit: int = 80) -> list[str]:
+    """The genre, theme and tag words of this library a player can map a phrase
+    to, most common first: the same terms the chat filters by."""
+    from collections import Counter
+    from services.chat_grounding import _EVERYDAY_WORDS, VOCABULARY_MAX_CHARS, VOCABULARY_MIN_CHARS
+    counts: Counter = Counter()
+    known = set(library_vocabulary(rows))
+    for ug in rows:
+        game = ug.game
+        if game is None:
+            continue
+        for raw in (game.genres or []) + (game.themes or []) + (game.steam_tags or []):
+            term = _norm_term(raw)
+            if VOCABULARY_MIN_CHARS <= len(term) <= VOCABULARY_MAX_CHARS and term not in _NOT_A_FILTER_WORDS \
+                    and term not in _EVERYDAY_WORDS and term in known:
+                counts[term] += 1
+    return [term for term, _n in counts.most_common(limit)]
+
+
+def options(db: Session, user: User) -> dict:
+    rows = load_library_snapshot(user, db)
+    return {"genres": genre_options(rows), "statuses": list(STATUSES), "platforms": list(PLATFORM_KEYS)}
+
+
+def is_known_phrase(db: Session, user: User, phrase: str) -> bool:
+    return db.query(ChatGlossaryEntry).filter_by(user_id=user.id, phrase=normalise_phrase(phrase)).first() is not None
+
+
+def refusal_code_message(err: GlossaryRefused) -> dict:
+    return {"code": err.reason, "message": str(err)}

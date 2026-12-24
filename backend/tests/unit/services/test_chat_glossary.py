@@ -173,3 +173,43 @@ class TestListingAndDeleting:
         chat_glossary.add_entry(db, user, "binned", "status", "abandoned")
         status = chat_learning.status(db, user)
         assert status["glossary"] == 1 and "binned" not in str(status)
+
+
+class TestReviewFollowUps:
+    def test_a_trailing_newline_is_refused(self, db, lib):
+        assert _refused(db, lib[0], "binned\n", "status", "abandoned") == "bad_phrase"
+
+    def test_a_race_on_the_same_phrase_gives_the_duplicate_message(self, db, lib, monkeypatch):
+        user = lib[0]
+        chat_glossary.add_entry(db, user, "binned", "status", "abandoned")
+        # the duplicate check passes (as if another save landed in between)...
+        real_filter_by = type(db.query(ChatGlossaryEntry)).filter_by
+        calls = {"n": 0}
+
+        def flaky(self, **kw):
+            calls["n"] += 1
+            result = real_filter_by(self, **kw)
+            if calls["n"] == 1 and "phrase" in kw:
+                class Empty:
+                    def first(self_inner):
+                        return None
+                return Empty()
+            return result
+
+        monkeypatch.setattr(type(db.query(ChatGlossaryEntry)), "filter_by", flaky)
+        # ...so the database's unique rule is what stops it, and the player sees the plain message
+        with pytest.raises(GlossaryRefused) as err:
+            chat_glossary.add_entry(db, user, "binned", "status", "paused")
+        assert err.value.reason == "exists"
+        monkeypatch.undo()
+        assert db.query(ChatGlossaryEntry).count() == 1
+
+
+class TestChatDataCommandsMentionTheGlossary:
+    def test_status_and_delete_show_the_glossary_count(self, db, lib):
+        from services.chat_data_cli import run as run_cli
+        chat_glossary.add_entry(db, lib[0], "binned", "status", "abandoned")
+        assert "glossary entries: 1" in run_cli(["status"], db)[1]
+        code, lines = run_cli(["delete", "--yes"], db)
+        assert code == 0 and "deleted glossary entries: 1" in lines
+        assert "glossary entries: 0" in run_cli(["status"], db)[1]

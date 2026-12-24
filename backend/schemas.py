@@ -398,6 +398,8 @@ class ChatResponse(BaseModel):
     games: List[ChatGameRef] = []
     # The saved turn, for thumbs and corrections; None when learning is off.
     turn_id: Optional[int] = None
+    # A filter word the chat did not recognise, when the player may teach it.
+    suggest_word: Optional[str] = None
 
 
 class ChatFeedbackIn(BaseModel):
@@ -957,3 +959,31 @@ class SyncDetailsRead(BaseModel):
     state: DetailsState
     blocked_reason: Optional[str] = None
     last_progress_at: Optional[str] = None
+
+
+
+class GlossaryEntryIn(BaseModel):
+    phrase: str = Field(max_length=80)
+    kind: Literal["genre", "status", "platform", "game"]
+    target: Optional[str] = Field(default=None, max_length=60)
+    game_id: Optional[int] = None
+
+
+class GlossaryEntryRead(BaseModel):
+    id: int
+    phrase: str
+    kind: str
+    target_label: Optional[str] = None
+    state: str
+
+
+class GlossaryOptions(BaseModel):
+    genres: List[str]
+    statuses: List[str]
+    platforms: List[str]
+
+
+class GlossaryRead(BaseModel):
+    enabled: bool
+    entries: List[GlossaryEntryRead]
+    options: GlossaryOptions

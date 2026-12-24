@@ -9,12 +9,15 @@ import { cn } from "@/lib/utils"
 import { navIcon } from "@/lib/nav"
 import { AnswerBadge } from "@/components/chat/AnswerBadge"
 import { AnswerFeedback } from "@/components/chat/AnswerFeedback"
+import { GlossaryPanel, type GlossaryEntryRow } from "@/components/chat/GlossaryPanel"
+import { GlossarySuggestion } from "@/components/chat/GlossarySuggestion"
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { ChatGameCards } from "@/components/chat/ChatGameCards"
 import type { ChatGameRef } from "@/types"
 import {
   chatErrorMessage, isRetryableChatError, CHAT_TIMEOUT_MS, GENERIC_CHAT_ERROR, MAX_CHAT_MESSAGE_CHARS, STILL_WORKING_MS, STOPPED_CHAT_MESSAGE,
 } from "@/lib/chatErrors"
-import { sendChat, sendChatFeedback, loadChatSessions, saveChatSession, deleteChatSession, type ChatTurn } from "@/lib/api"
+import { sendChat, sendChatFeedback, getGlossary, addGlossaryEntry, deleteGlossaryEntry, loadChatSessions, saveChatSession, deleteChatSession, type ChatTurn } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
 import { warmAssistantSoon } from "@/lib/assistantWarmup"
 import { useAiEnabled } from "@/lib/hooks/useAiEnabled"
@@ -34,6 +37,8 @@ interface Message {
   games?: ChatGameRef[]
   /** The saved turn this answer was kept as, for thumbs and notes. */
   turnId?: number
+  /** A word the chat did not recognise, offered to the player to teach. */
+  suggestWord?: string
   /** An error turn the player may send again (not one they stopped). */
   retryable?: true
 }
@@ -93,6 +98,9 @@ function ChatPageBody() {
   // What a screen reader is told about the turn in progress.
   const [liveStatus, setLiveStatus] = useState("")
   const [loading, setLoading] = useState(false)
+  const [wordsOpen, setWordsOpen] = useState(false)
+  const [glossary, setGlossary] = useState<{ enabled: boolean; entries: GlossaryEntryRow[] } | null>(null)
+  const [glossaryFailed, setGlossaryFailed] = useState(false)
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [offline, setOffline] = useState(false)
@@ -272,14 +280,14 @@ function ChatPageBody() {
       .map(({ role, content }) => ({ role, content }))
 
     try {
-      const { response, source, dropped_sentences, games, turn_id } = await sendChat(text, { history, thread_id: activeId, signal: controller.signal })
+      const { response, source, dropped_sentences, games, turn_id, suggest_word } = await sendChat(text, { history, thread_id: activeId, signal: controller.signal })
       // An empty answer is stored as a failed turn, never as a real one:
       // sent back later as history it would be refused by the backend.
       const answer = (response ?? "").trim()
       updateSession(
         activeId,
         [...newMessages, answer
-          ? { role: "assistant", content: response, source, dropped: dropped_sentences, games, ...(turn_id != null ? { turnId: turn_id } : {}) }
+          ? { role: "assistant", content: response, source, dropped: dropped_sentences, games, ...(turn_id != null ? { turnId: turn_id } : {}), ...(suggest_word ? { suggestWord: suggest_word } : {}) }
           : { role: "assistant", content: GENERIC_CHAT_ERROR, error: true, retryable: true }],
       )
     } catch (err) {
@@ -299,6 +307,32 @@ function ChatPageBody() {
       setLiveStatus(outcome)
       setLoading(false)
     }
+  }
+
+  function clearSuggestion(index: number) {
+    if (!activeId) return
+    updateSession(activeId, activeMessages.map((m, j) => (j === index ? { ...m, suggestWord: undefined } : m)))
+  }
+
+  async function openWords() {
+    setWordsOpen(true)
+    setGlossaryFailed(false)
+    try {
+      setGlossary(await getGlossary())
+    } catch {
+      setGlossaryFailed(true)
+    }
+  }
+
+  async function removeWord(id: number) {
+    try {
+      await deleteGlossaryEntry(id)
+    } catch (err) {
+      // The word may already be gone (another tab, the command line): show the real list.
+      await openWords()
+      throw err
+    }
+    setGlossary((g) => (g ? { ...g, entries: g.entries.filter((e) => e.id !== id) } : g))
   }
 
   /** Send the last question again: the failed turn and the question it was
@@ -467,6 +501,9 @@ function ChatPageBody() {
                   {msg.content}
                   {msg.role === "assistant" && <AnswerBadge source={msg.source} dropped={msg.dropped} />}
                   {msg.role === "assistant" && <ChatGameCards games={msg.games} />}
+                  {msg.role === "assistant" && !msg.error && i === activeMessages.length - 1 && (
+                    <GlossarySuggestion word={msg.suggestWord} games={msg.games} loadOptions={async () => (await getGlossary()).options} onSave={addGlossaryEntry} onDone={() => clearSuggestion(i)} />
+                  )}
                   {msg.role === "assistant" && !msg.error && <AnswerFeedback turnId={msg.turnId} games={msg.games} onSend={sendChatFeedback} />}
                   {msg.retryable && i === activeMessages.length - 1 && !loading && (
                     <div className="mt-2">
@@ -525,6 +562,27 @@ function ChatPageBody() {
               </Button>
             )}
           </div>
+          <div className="mt-2 text-right">
+            <Button size="sm" variant="ghost" onClick={openWords}>My words</Button>
+          </div>
+          <Dialog open={wordsOpen} onOpenChange={setWordsOpen}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Words you taught the chat</DialogTitle>
+                <DialogDescription>Saved on this computer only. They never change a figure; they only help the chat understand your wording.</DialogDescription>
+              </DialogHeader>
+              {glossaryFailed ? (
+                <div role="alert" className="text-sm text-red-400">
+                  <p>Your words could not be loaded.</p>
+                  <Button size="sm" variant="ghost" onClick={openWords}>Try again</Button>
+                </div>
+              ) : glossary ? (
+                <GlossaryPanel enabled={glossary.enabled} entries={glossary.entries} onDelete={removeWord} />
+              ) : (
+                <p className="text-sm text-text-muted">Loading…</p>
+              )}
+            </DialogContent>
+          </Dialog>
         </section>
       </div>
     </>

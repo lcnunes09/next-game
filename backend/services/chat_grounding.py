@@ -224,6 +224,9 @@ class GroundingContext:
     # Set when the question is one plain aggregate: the complete answer,
     # computed from the rows. The model is not asked.
     aggregate_answer: Optional[str] = None
+    # A filter word the chat did not recognise ("deckbuilder"), so the page can
+    # offer to remember what it means. Never sent to the model.
+    unrecognised: Optional[str] = None
     # None: no restriction — a broad question may cite any name in
     # facts_text. A frozenset: the question was scoped (a genre/status/
     # platform filter fired), so a game named in the answer must be one of
@@ -1448,6 +1451,7 @@ def build_grounding(
 
     platform = detect_platforms(message)
     recency = requests_recency(message)
+    unrecognised_word: Optional[str] = None
     if genre is None and platform is None:
         unknown = detect_unrecognised_filter(message, vocabulary)
         if unknown and _names_a_game_or_developer(unknown, rows, db):
@@ -1461,6 +1465,7 @@ def build_grounding(
                 f"I don't recognise '{unknown}' as a genre or platform, so I can't filter your library by it."
             )
             fired.append("unrecognised_filter")
+            unrecognised_word = unknown
     # None: the question is broad, so any real name in facts_text is fair
     # game. Set below the moment a genre/status/platform filter scopes the
     # question to a subset — from then on, a name outside that subset is
@@ -1615,6 +1620,7 @@ def build_grounding(
     counts, hours_, ratings = numbers_in(facts_text, names)
     by_name, sheet_hours = hours_by_game(facts_text, names)
     return GroundingContext(
+        unrecognised=unrecognised_word,
         facts_text=facts_text,
         known_counts=counts,
         known_hours=hours_,

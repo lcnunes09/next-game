@@ -172,3 +172,19 @@ class TestRewriteKeepsTitlesAndStaysSafe:
         chat_glossary.add_entry(db, lib, "binned", "status", "abandoned")
         text, changed = self._rewrite(db, lib, "naïvebinned and binnedé")
         assert not changed and text == "naïvebinned and binnedé"
+
+
+class TestWordsThePlayerSpellsWithApostrophes:
+    def test_a_saved_apostrophe_word_matches_the_question_as_typed(self, db, lib):
+        chat_glossary.add_entry(db, lib, "can't finish", "status", "abandoned")
+        text, changed = chat_glossary.rewrite(db, lib, "show the can't finish ones")
+        assert changed and text == "show the abandoned ones"
+        text, changed = chat_glossary.rewrite(db, lib, "show the cant finish ones")
+        assert changed and text == "show the abandoned ones"
+
+    def test_an_odd_letter_leaves_the_question_alone_without_a_traceback(self, db, lib, caplog):
+        chat_glossary.add_entry(db, lib, "kiwi", "status", "abandoned")
+        with caplog.at_level("DEBUG"):
+            text, _ = chat_glossary.rewrite(db, lib, "show my K\u0131WI games")
+        assert "\u0131" in text
+        assert not [r for r in caplog.records if r.exc_info]

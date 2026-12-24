@@ -31,7 +31,8 @@ def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
         label = "on" if states == {True} else "off" if states == {False} else "mixed"
         turns = sum(chat_learning.status(db, u)["turns"] for u in users)
         feedback = sum(chat_learning.status(db, u)["feedback"] for u in users)
-        return 0, [f"learning: {label}", f"turns: {turns}", f"feedback: {feedback}",
+        glossary = sum(chat_learning.status(db, u)["glossary"] for u in users)
+        return 0, [f"learning: {label}", f"turns: {turns}", f"feedback: {feedback}", f"glossary entries: {glossary}",
                    f"retention_months: {chat_learning.RETENTION_MONTHS}"]
     if command == "report":
         lines: list[str] = []
@@ -57,12 +58,13 @@ def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
     if command == "delete":
         if "--yes" not in argv[1:]:
             return 2, ["This deletes every saved chat question, answer and note. Run again with --yes to confirm."]
-        turns = feedback = 0
+        turns = feedback = glossary = 0
         for user in users:
             removed = chat_learning.delete_all(db, user)
             turns += removed["turns"]
             feedback += removed["feedback"]
-        return 0, [f"deleted turns: {turns}", f"deleted feedback: {feedback}"]
+            glossary += removed["glossary"]
+        return 0, [f"deleted turns: {turns}", f"deleted feedback: {feedback}", f"deleted glossary entries: {glossary}"]
     if command == "export":
         rows = [row for user in users for row in chat_learning.export_rows(db, user)]
         return 0, [json.dumps(row, ensure_ascii=False) for row in rows]

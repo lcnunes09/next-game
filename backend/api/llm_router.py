@@ -10,12 +10,12 @@ from typing import Callable, Optional, TypeVar
 from config import get_settings
 from database import get_db
 from api.deps import current_user
-from models import User
-from schemas import ChatFeedbackIn, ChatGameRef, ChatMessage, ChatResponse, LlmStatusRead, LlmWarmRead, MoodSearchRead
+from models import ChatGlossaryEntry, User
+from schemas import GlossaryEntryIn, GlossaryEntryRead, GlossaryRead, ChatFeedbackIn, ChatGameRef, ChatMessage, ChatResponse, LlmStatusRead, LlmWarmRead, MoodSearchRead
 from llm.chat_call import ChatCall
 from llm.chat_guard import BLANK_MESSAGE_REPLY, INSTRUCTIONS_REPLY, asks_for_instructions, has_no_question
 from llm.ollama_client import AiDisabled, ChatCancelled, ChatModelError, ChatReport, chat, model_status, warm_model
-from services import chat_learning
+from services import chat_glossary, chat_learning
 from services.chat_grounding import build_grounding, games_named_in, load_library_snapshot
 from services.mood_search import build_mood_search_results
 from services.rate_limiter import acquire, Lane, RateLimitTimeout
@@ -103,7 +103,7 @@ def _game_cards(user: User, db: Session, text: str) -> list[ChatGameRef]:
 @router.post("/chat", response_model=ChatResponse)
 async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends(get_db), user: User = Depends(current_user)):
     report = ChatReport()
-    seen: dict = {"selectors": ""}
+    seen: dict = {"selectors": "", "unrecognised": None}
 
     def answer(call: ChatCall) -> str:
         # Nothing to answer, or a request for the assistant's own instructions:
@@ -123,6 +123,7 @@ async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends
         history = [turn.model_dump() for turn in (body.history or [])]
         grounding = build_grounding(user, db, body.message, body.context_game_ids, history=history)
         seen["selectors"] = ",".join(map(str, grounding.selectors_fired))
+        seen["unrecognised"] = grounding.unrecognised
         logger.info(
             "[llm] chat_grounding selectors=%s personal=%s history_turns=%d",
             grounding.selectors_fired, grounding.is_personal, len(history),
@@ -167,7 +168,41 @@ async def gaming_chat(request: Request, body: ChatMessage, db: Session = Depends
     return ChatResponse(
         response=response, source=report.source, dropped_sentences=report.dropped_sentences,
         games=_game_cards(user, db, response), turn_id=turn.id if turn else None,
+        suggest_word=_suggestion(db, user, seen["unrecognised"]),
     )
+
+
+def _suggestion(db: Session, user: User, word: Optional[str]) -> Optional[str]:
+    """The unrecognised word, when the player may teach it: learning is on and
+    it is not already in their glossary."""
+    if not word or not chat_glossary.is_savable(word) or not chat_learning.is_on(user) or chat_glossary.is_known_phrase(db, user, word):
+        return None
+    return word
+
+
+@router.get("/chat/glossary", response_model=GlossaryRead)
+def glossary_list(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    return {"enabled": chat_learning.is_on(user), "entries": chat_glossary.list_entries(db, user),
+            "options": chat_glossary.options(db, user)}
+
+
+@router.post("/chat/glossary", response_model=GlossaryEntryRead, status_code=201)
+def glossary_add(body: GlossaryEntryIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    try:
+        entry = chat_glossary.add_entry(db, user, body.phrase, body.kind, body.target, game_id=body.game_id)
+    except chat_glossary.GlossaryRefused as err:
+        raise HTTPException(status_code=409, detail=chat_glossary.refusal_code_message(err))
+    return next(e for e in chat_glossary.list_entries(db, user) if e["id"] == entry.id)
+
+
+@router.delete("/chat/glossary/{entry_id}", status_code=204)
+def glossary_delete(entry_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    row = db.query(ChatGlossaryEntry).filter_by(id=entry_id, user_id=user.id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="That entry was not found.")
+    db.delete(row)
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.post("/chat/feedback", status_code=204)
