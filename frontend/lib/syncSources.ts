@@ -27,6 +27,8 @@ export interface Chip {
   href: string | null
   /** A synced source whose last sync is older than its limit: shown amber with a Sync now action. */
   outdated: boolean
+  /** A plain explanation shown beside the chip, or null when the chip says it all. */
+  note: string | null
 }
 
 export interface ErrorCopy {
@@ -48,6 +50,23 @@ export interface DetailsLine {
 
 function games(n: number): string {
   return `${n} ${n === 1 ? "game" : "games"}`
+}
+
+/**
+ * Nintendo's parental controls service records play time only from the day a
+ * console was paired and keeps no history, so a first Switch sync can succeed
+ * with nothing to import. This says so instead of a bare "0 games".
+ */
+export const SWITCH_NO_PLAY_DATA_NOTE =
+  "Nintendo only reports games played after your console was paired. Play something, wait a day, then sync again."
+
+/**
+ * The note for a source that synced successfully but has no games, or null.
+ * Only the Switch has one: an account that already has games, or one that has
+ * not synced, never gets it.
+ */
+export function emptySyncNote(platform: string, gameCount: number, synced: boolean): string | null {
+  return platform === "switch" && synced && gameCount === 0 ? SWITCH_NO_PLAY_DATA_NOTE : null
 }
 
 /** "just now", "5m ago", "7h ago", "3d ago"; null when there is no usable time. */
@@ -75,13 +94,15 @@ function outdatedSources(status: SyncStatus, now: number): SyncSource[] {
 }
 
 export function chipFor(source: SyncSource, now: number): Chip {
-  const base = { label: source.label, href: null, outdated: false }
+  const base = { label: source.label, href: null, outdated: false, note: null }
   switch (source.status) {
     case "synced": {
       const age = ageText(source.last_sync_at, now)
       const outdated = isOutdated(source, now)
-      const parts = [games(source.game_count), age, outdated ? "Outdated" : null].filter(Boolean)
-      return { ...base, text: parts.join(" · "), icon: outdated ? "clock" : "check", outdated }
+      const note = emptySyncNote(source.platform, source.game_count, true)
+      const count = note ? "No games yet" : games(source.game_count)
+      const parts = [count, age, outdated ? "Outdated" : null].filter(Boolean)
+      return { ...base, text: parts.join(" · "), icon: outdated ? "clock" : "check", outdated, note }
     }
     case "syncing":
       return {
@@ -332,7 +353,8 @@ export function syncMilestone(prev: SyncStatus | null, next: SyncStatus): string
     const was = before.get(s.platform)
     if (was?.status === "syncing" && s.status === "synced") {
       const tail = next.details?.state === "running" ? " Loading game details." : ""
-      return `${s.label} synced. ${games(s.game_count)}.${tail}`
+      const note = emptySyncNote(s.platform, s.game_count, true)
+      return note ? `${s.label} synced. No games yet. ${note}` : `${s.label} synced. ${games(s.game_count)}.${tail}`
     }
   }
   for (const s of sources) {

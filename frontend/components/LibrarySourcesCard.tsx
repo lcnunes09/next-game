@@ -163,6 +163,15 @@ export function LibrarySourcesCard({ status, id, visible, now, onAction, ref }: 
           })}
         </ul>
 
+        {sources.map((source) => {
+          const note = chipFor(source, now).note
+          return note ? (
+            <p key={`${source.platform}-note`} className="text-xs text-text-secondary">
+              <b className="font-semibold">{source.label}:</b> {note}
+            </p>
+          ) : null
+        })}
+
         <div className="space-y-3">
           {syncing ? (
             <div className="space-y-1.5">

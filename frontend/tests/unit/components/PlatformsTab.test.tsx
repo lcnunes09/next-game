@@ -81,6 +81,31 @@ describe("PlatformsTab", () => {
     expect(screen.queryByRole("button", { name: /link/i })).not.toBeInTheDocument()
   })
 
+  describe("Switch with nothing to import yet", () => {
+    const linkedSwitch = () =>
+      platform({ platform: "switch", label: "Nintendo Switch", linked: true, display_name: "Player One", last_sync_at: "2026-12-24T22:00:00Z" })
+
+    it("explains why a synced Switch has no games instead of saying 0 games", async () => {
+      vi.mocked(api.getPlatforms).mockResolvedValue([linkedSwitch()])
+      vi.mocked(api.getPlatformSyncStatus).mockResolvedValue({ status: "complete", game_count: 0, last_sync_at: "2026-12-24T22:00:00Z" })
+
+      render(<PlatformsTab />)
+
+      expect(await screen.findByText(/Nintendo only reports games played after your console was paired/)).toBeInTheDocument()
+      expect(screen.queryByText(/0 games/)).not.toBeInTheDocument()
+    })
+
+    it("keeps the plain count once the Switch has games", async () => {
+      vi.mocked(api.getPlatforms).mockResolvedValue([linkedSwitch()])
+      vi.mocked(api.getPlatformSyncStatus).mockResolvedValue({ status: "complete", game_count: 6, last_sync_at: "2026-12-24T22:00:00Z" })
+
+      render(<PlatformsTab />)
+
+      expect(await screen.findByText(/6 games/)).toBeInTheDocument()
+      expect(screen.queryByText(/Nintendo only reports games/)).not.toBeInTheDocument()
+    })
+  })
+
   describe("Xbox — redirect-based linking", () => {
     it("shows a Link button when unlinked and available", async () => {
       vi.mocked(api.getPlatforms).mockResolvedValue([platform({ platform: "xbox", label: "Xbox" })])

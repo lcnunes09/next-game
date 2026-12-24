@@ -3,6 +3,8 @@ import type { SyncDetails, SyncSource, SyncStatus } from "@/lib/api"
 import {
   ACCOUNTS_HREF,
   chipFor,
+  emptySyncNote,
+  SWITCH_NO_PLAY_DATA_NOTE,
   detailsLineFor,
   errorCopyFor,
   isBusy,
@@ -428,5 +430,45 @@ describe("syncTakesOverPage", () => {
   it("keeps games already loaded on screen during a sync", () => {
     expect(syncTakesOverPage(1)).toBe(false)
     expect(syncTakesOverPage(260)).toBe(false)
+  })
+})
+
+describe("emptySyncNote", () => {
+  it("explains a Switch that synced with no games", () => {
+    expect(emptySyncNote("switch", 0, true)).toBe(SWITCH_NO_PLAY_DATA_NOTE)
+    expect(SWITCH_NO_PLAY_DATA_NOTE).toBe(
+      "Nintendo only reports games played after your console was paired. Play something, wait a day, then sync again."
+    )
+  })
+
+  it.each([
+    ["a Switch that already has games", "switch", 3, true],
+    ["a Switch that never synced", "switch", 0, false],
+    ["another store with no games", "xbox", 0, true],
+  ] as const)("says nothing for %s", (_name, platform, count, synced) => {
+    expect(emptySyncNote(platform, count, synced)).toBeNull()
+  })
+})
+
+describe("chipFor on a Switch with no games", () => {
+  const sw = (over: Partial<SyncSource> = {}) =>
+    source({ platform: "switch", label: "Nintendo Switch", game_count: 0, ...over })
+
+  it("replaces the bare 0 games with a plain word and carries the note", () => {
+    const chip = chipFor(sw(), NOW)
+    expect(chip.text).toBe("No games yet · 2h ago")
+    expect(chip.text).not.toMatch(/0 games/)
+    expect(chip.note).toBe(SWITCH_NO_PLAY_DATA_NOTE)
+  })
+
+  it("keeps the normal count and no note once games exist", () => {
+    const chip = chipFor(sw({ game_count: 4 }), NOW)
+    expect(chip.text).toBe("4 games · 2h ago")
+    expect(chip.note).toBeNull()
+  })
+
+  it("gives no note to other chips", () => {
+    expect(chipFor(source({ platform: "xbox", label: "Xbox", game_count: 0 }), NOW).note).toBeNull()
+    expect(chipFor(sw({ status: "needs_attention" }), NOW).note).toBeNull()
   })
 })
