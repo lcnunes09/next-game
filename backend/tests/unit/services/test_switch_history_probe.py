@@ -8,6 +8,7 @@ import pytest
 import respx
 
 import platforms
+from services.rate_limiter import RateLimitTimeout
 from models import PlatformAccount
 from services import nintendo
 from services import switch_history_probe as probe
@@ -26,6 +27,21 @@ def _day(day: str, *games: tuple[str, str, int]) -> dict:
     }
 
 
+def _month(*days: tuple[str, int, dict]) -> dict:
+    """A monthly reply in the shape Nintendo's own app data has: per-day totals
+    and a `games` object keyed by game id (a trimmed, anonymised copy of the
+    open-source client's recorded reply)."""
+    return {"summary": {
+        "overall": {
+            "stat": {"totalDays": len(days), "averageTime": 1},
+            "dailyStats": [{"date": d, "totalTime": t, "games": g} for d, t, g in days],
+            "ranking": [{"position": "UP", "stat": {"meta": {"applicationId": "RANK-ID", "title": "Ranked Title"}}}],
+        },
+        "players": [{"profile": {"playerId": "PLAYER-ID", "nickname": "Nick"},
+                     "summary": {"dailyStats": [], "ranking": []}}],
+    }}
+
+
 class FakeNintendo:
     """Answers each (path, params) with a canned reply, and remembers every ask."""
 
@@ -42,12 +58,13 @@ class FakeNintendo:
 
     @staticmethod
     def _key(path: str, params: dict) -> str:
-        return f"{path}|{params.get('date') or params.get('year', '')}-{params.get('month', '')}"
+        return f"{path}|{params.get('year', '')}-{params.get('month', '')}"
 
 
 DAILY = nintendo.DAILY_SUMMARIES_PATH
 MONTHLY = probe.MONTHLY_SUMMARY_PATH
 MONTH_LIST = probe.MONTH_LIST_PATH
+NOV_2025 = _month(("2025-11-01", 0, {}), ("2025-11-02", 15, {"GAME-A": {"totalTime": 10}, "GAME-B": {"totalTime": 5}}))
 
 
 class TestSummariseDaily:
@@ -57,9 +74,7 @@ class TestSummariseDaily:
             _day("2026-12-22", ("a", "Secret Game", 10)),
         ]}
         summary = probe.summarise_daily(body)
-        assert summary.days == 2
-        assert summary.games == 2
-        assert summary.minutes == 60
+        assert (summary.days, summary.games, summary.minutes) == (2, 2, 60)
         assert summary.oldest == date(2026, 12, 22)
         assert summary.newest == date(2026, 12, 23)
 
@@ -71,133 +86,148 @@ class TestSummariseDaily:
         body = {"dailySummaries": [_day("2026-12-23", ("a", "G", 5)), _day("2026-12-20")]}
         assert probe.summarise_daily(body).oldest_with_play == date(2026, 12, 23)
 
-    def test_an_unexpected_shape_counts_as_nothing(self):
-        assert probe.summarise_daily({"something": "else"}).minutes == 0
-        assert probe.summarise_daily(None).days == 0
+    def test_an_unexpected_shape_is_unreadable_not_empty(self):
+        assert probe.summarise_daily({"something": "else"}).readable is False
+        assert probe.summarise_daily(None).readable is False
+
+    def test_an_empty_list_is_readable(self):
+        assert probe.summarise_daily({"dailySummaries": []}).readable is True
 
 
 class TestSummariseMonthly:
-    def test_reads_the_total_and_distinct_games(self):
-        body = {"summary": {"playingTime": 600, "players": [
-            {"summary": {"playedApps": [
-                {"applicationId": "a", "playingTime": 400},
-                {"applicationId": "b", "playingTime": 200},
-            ]}},
-        ]}}
-        summary = probe.summarise_monthly(body)
-        assert summary.minutes == 600
+    def test_reads_minutes_games_and_the_oldest_day_played(self):
+        summary = probe.summarise_monthly(NOV_2025)
+        assert summary.readable
+        assert summary.minutes == 15
         assert summary.games == 2
+        assert summary.oldest_with_play == date(2025, 11, 2)
 
-    def test_adds_the_players_when_there_is_no_total(self):
-        body = {"summary": {"players": [
-            {"summary": {"playingTime": 100, "playedApps": [{"applicationId": "a"}]}},
-            {"summary": {"playingTime": 50, "playedApps": [{"applicationId": "a"}]}},
-        ]}}
-        summary = probe.summarise_monthly(body)
-        assert summary.minutes == 150
-        assert summary.games == 1  # the same game on two players counts once
+    def test_a_month_with_no_play_is_readable_and_zero(self):
+        summary = probe.summarise_monthly(_month(("2025-11-01", 0, {})))
+        assert summary.readable
+        assert (summary.minutes, summary.games, summary.oldest_with_play) == (0, 0, None)
 
-    def test_an_empty_summary_is_zero(self):
-        summary = probe.summarise_monthly({"summary": {}})
-        assert (summary.minutes, summary.games) == (0, 0)
+    def test_the_old_guessed_shape_is_not_read_as_empty(self):
+        guessed = {"summary": {"playingTime": 600, "players": []}}
+        assert probe.summarise_monthly(guessed).readable is False
 
-    def test_no_body_is_zero(self):
-        assert probe.summarise_monthly(None).minutes == 0
+    def test_no_body_is_unreadable(self):
+        assert probe.summarise_monthly(None).readable is False
 
 
-class TestSpread:
-    def test_daily_dates_are_today_then_one_two_four_weeks_back(self):
-        assert probe.daily_dates(TODAY) == [
-            date(2026, 12, 24), date(2026, 12, 17), date(2026, 12, 10), date(2026, 11, 26),
-        ]
-
+class TestLastMonths:
     def test_fourteen_months_ending_with_this_one_across_a_year_boundary(self):
         months = probe.last_months(TODAY, 14)
         assert len(months) == 14
         assert months[0] == (2026, 12)
-        assert months[-1] == (2025, 11)
-        assert months[1] == (2026, 11)
         assert months[2] == (2026, 10)
+        assert months[-1] == (2025, 11)
 
 
 class TestProbeConsole:
     def _run(self, fake):
         pauses: list[float] = []
-        lines, found = probe.probe_console(fake, TODAY, pause=pauses.append)
-        return lines, found, pauses
+        result = probe.probe_console(fake, TODAY, pause=pauses.append)
+        return result, pauses
 
-    def test_reports_each_ask_and_a_conclusion_with_the_oldest_date(self):
+    def test_a_real_shaped_month_is_found_and_never_names_games(self):
         fake = FakeNintendo({
             DAILY: probe.Reply(200, {"dailySummaries": [_day("2026-12-23", ("a", "Secret", 30))]}),
-            MONTH_LIST: probe.Reply(200, {"available": [{"year": 2026, "month": 12}, {"year": 2026, "month": 11}]}),
-            f"{MONTHLY}|2026-12": probe.Reply(200, {"summary": {"playingTime": 90, "players": []}}),
-            f"{MONTHLY}|2026-11": probe.Reply(200, {"summary": {"playingTime": 45, "players": []}}),
+            MONTH_LIST: probe.Reply(200, {"available": [{"year": 2026, "month": 12}, {"year": 2025, "month": 11}]}),
+            f"{MONTHLY}|2025-11": probe.Reply(200, NOV_2025),
         })
-        lines, found, _ = self._run(fake)
-        text = "\n".join(lines)
-        assert "Secret" not in text
-        assert "monthly 2026-12: answered 200" in text
-        assert "monthly 2026-11: answered 200" in text
-        assert "monthly 2025-11: nothing (HTTP 404)" in text
-        assert found == "2026-11"
+        result, _ = self._run(fake)
+        text = "\n".join(result.lines)
+        assert "monthly 2025-11: answered 200, 2 games, 15 minutes" in result.lines
+        assert "month list: answered 200, 2 months, oldest 2025-11" in result.lines
+        assert result.found == "2025-11-02"
+        assert result.listed_oldest == "2025-11"
+        for hidden in ("Secret", "GAME-A", "RANK-ID", "Ranked Title", "PLAYER-ID", "Nick"):
+            assert hidden not in text
 
-    def test_nothing_older_than_the_sync_gives_the_nothing_before_line(self):
+    def test_the_daily_endpoint_is_asked_once_and_without_a_date(self):
+        fake = FakeNintendo({})
+        self._run(fake)
+        daily_asks = [params for path, params in fake.asked if path == DAILY]
+        assert daily_asks == [{}]
+
+    def test_the_daily_line_says_it_only_covers_recent_days(self):
+        result, _ = self._run(FakeNintendo({}))
+        assert result.lines[0].startswith("daily (recent days only")
+
+    def test_an_empty_month_is_empty_and_a_missing_one_names_its_status(self):
+        fake = FakeNintendo({f"{MONTHLY}|2026-12": probe.Reply(200, _month(("2026-12-01", 0, {})))})
+        result, _ = self._run(fake)
+        assert "monthly 2026-12: answered 200, empty" in result.lines
+        assert "monthly 2026-11: nothing (HTTP 404)" in result.lines
+
+    def test_other_statuses_and_dropped_connections_are_shown_plainly(self):
         fake = FakeNintendo({
-            DAILY: probe.Reply(200, {"dailySummaries": [_day("2026-12-23", ("a", "G", 30))]}),
+            f"{MONTHLY}|2026-12": probe.Reply(status=400, body={"errorCode": "x"}),
+            f"{MONTHLY}|2026-11": probe.Reply(status=None, body=None),
         })
-        lines, found, _ = self._run(fake)
-        assert found == "2026-12-23"
-        conclusion = probe.conclusion(found, checked_back_to="2025-11")
-        assert conclusion == (
-            "Conclusion: Nintendo returned data back to 2026-12-23 and nothing before it "
-            "(asked back to 2025-11)."
-        )
+        result, _ = self._run(fake)
+        assert "monthly 2026-12: nothing (HTTP 400)" in result.lines
+        assert "monthly 2026-11: nothing (no answer)" in result.lines
 
-    def test_nothing_at_all(self):
-        lines, found, _ = self._run(FakeNintendo({}))
-        assert found is None
-        assert probe.conclusion(found, checked_back_to="2025-11") == (
-            "Conclusion: Nintendo returned no play data for any date asked (back to 2025-11)."
-        )
+    def test_an_unknown_shape_is_unreadable_and_counted(self):
+        fake = FakeNintendo({f"{MONTHLY}|2026-12": probe.Reply(200, {"summary": {"playingTime": 5}})})
+        result, _ = self._run(fake)
+        assert "monthly 2026-12: answered 200, unreadable (a reply this check cannot read)" in result.lines
+        assert result.unreadable == 1
 
-    def test_an_empty_answer_is_named_empty_not_missing(self):
-        fake = FakeNintendo({MONTH_LIST: probe.Reply(200, {"available": []})})
-        lines, _, _ = self._run(fake)
-        assert any(line.startswith("month list: answered 200, 0 months") for line in lines)
+    def test_a_non_json_200_is_unreadable_not_empty(self):
+        fake = FakeNintendo({f"{MONTHLY}|2026-12": probe.Reply(200, None)})
+        result, _ = self._run(fake)
+        assert any("2026-12: answered 200, unreadable" in line for line in result.lines)
 
-    def test_other_statuses_are_shown_as_they_are(self):
-        fake = FakeNintendo({f"{MONTHLY}|2026-12": probe.Reply(status=400, body={"errorCode": "x"})})
-        lines, _, _ = self._run(fake)
-        assert "monthly 2026-12: nothing (HTTP 400)" in lines
-
-    def test_a_dropped_connection_is_said_plainly(self):
-        fake = FakeNintendo({f"{MONTHLY}|2026-12": probe.Reply(status=None, body=None)})
-        lines, _, _ = self._run(fake)
-        assert "monthly 2026-12: nothing (no answer)" in lines
+    def test_an_empty_month_list_is_said_so(self):
+        result, _ = self._run(FakeNintendo({MONTH_LIST: probe.Reply(200, {"available": []})}))
+        assert "month list: answered 200, 0 months" in result.lines
 
     def test_it_pauses_between_every_ask(self):
         fake = FakeNintendo({})
-        _, _, pauses = self._run(fake)
+        _, pauses = self._run(fake)
         assert len(pauses) == len(fake.asked) - 1
         assert all(p >= 1.0 for p in pauses)
-
-    def test_a_date_that_changes_nothing_is_flagged(self):
-        same = probe.Reply(200, {"dailySummaries": [_day("2026-12-23", ("a", "G", 30))]})
-        lines, _, _ = self._run(FakeNintendo({DAILY: same}))
-        assert any("ignored the date" in line for line in lines)
-
-    def test_a_date_that_changes_the_answer_is_not_flagged(self):
-        fake = FakeNintendo({
-            DAILY: probe.Reply(200, {"dailySummaries": [_day("2026-12-23", ("a", "G", 30))]}),
-            f"{DAILY}|2026-12-10-": probe.Reply(200, {"dailySummaries": [_day("2026-12-10", ("a", "G", 99))]}),
-        })
-        lines, _, _ = self._run(fake)
-        assert not any("ignored the date" in line for line in lines)
 
     def test_never_asks_for_anything_but_reads(self):
         fake = FakeNintendo({})
         self._run(fake)
         assert {path for path, _ in fake.asked} <= {DAILY, MONTH_LIST, MONTHLY}
+
+
+class TestConclusion:
+    def test_data_back_to_a_date_with_nothing_older(self):
+        assert probe.conclusion("2025-12-03", checked_back_to="2025-11") == (
+            "Conclusion: Nintendo returned data back to 2025-12-03 and nothing older (asked back to 2025-11)."
+        )
+
+    def test_data_in_the_oldest_month_asked_may_go_further(self):
+        text = probe.conclusion("2025-11-02", checked_back_to="2025-11")
+        assert "the oldest month asked" in text and "may be more" in text
+
+    def test_no_data_at_all(self):
+        assert probe.conclusion(None, checked_back_to="2025-11") == (
+            "Conclusion: Nintendo returned no play data in the months asked (back to 2025-11)."
+        )
+
+    def test_unreadable_replies_with_no_data_is_unknown_not_no_data(self):
+        text = probe.conclusion(None, checked_back_to="2025-11", unreadable=3)
+        assert text.startswith("Conclusion: unknown.")
+        assert "no play data" not in text
+
+    def test_unreadable_replies_with_some_data_says_there_may_be_more(self):
+        text = probe.conclusion("2026-02-01", checked_back_to="2025-11", unreadable=2)
+        assert "data back to 2026-02-01" in text and "may be more" in text
+
+    def test_a_longer_month_list_is_mentioned(self):
+        text = probe.conclusion("2026-02-01", checked_back_to="2025-11", listed_oldest="2024-05")
+        assert "month list reaches back to 2024-05" in text
+
+    def test_a_month_list_no_older_than_the_data_is_not_repeated(self):
+        text = probe.conclusion("2026-02-01", checked_back_to="2025-11", listed_oldest="2026-02")
+        assert "month list" not in text
 
 
 class TestProbeGet:
@@ -226,6 +256,19 @@ class TestProbeGet:
         reply = nintendo.probe_get("tok", DAILY, {})
         assert reply.status is None
 
+    def test_a_wait_for_a_request_slot_that_times_out_is_not_a_crash(self, monkeypatch):
+        def too_slow(*a, **k):
+            raise RateLimitTimeout("nintendo_moon")
+
+        monkeypatch.setattr(nintendo, "acquire", too_slow)
+        assert nintendo.probe_get("tok", DAILY, {}).status is None
+
+    @respx.mock
+    def test_a_reply_that_is_not_json_has_a_status_and_no_body(self):
+        respx.get(f"{nintendo.MOON_API_BASE}{DAILY}").mock(return_value=httpx.Response(200, text="maintenance"))
+        reply = nintendo.probe_get("tok", DAILY, {})
+        assert (reply.status, reply.body) == (200, None)
+
     @respx.mock
     def test_the_token_goes_in_the_header_only(self):
         route = respx.get(f"{nintendo.MOON_API_BASE}{DAILY}").mock(return_value=httpx.Response(200, json={}))
@@ -236,57 +279,117 @@ class TestProbeGet:
 
 
 class TestRun:
-    def _account(self, db, **kwargs):
+    def _account(self, db):
         user = make_user(db)
         db.add(PlatformAccount(user_id=user.id, platform=platforms.SWITCH, platform_user_id="na-1",
-                               oauth_token=kwargs.get("token", "session-token")))
+                               oauth_token="session-token"))
         db.commit()
+
+    def _go(self, db):
+        return probe.run(db, today=TODAY, pause=lambda s: None)
 
     def test_no_switch_link_says_so(self, db):
         make_user(db)
-        code, lines = probe.run(db, today=TODAY, pause=lambda s: None)
-        assert code == 1
-        assert lines == ["No Nintendo Switch account is linked. Link it in Settings first."]
+        assert self._go(db) == (1, ["No Nintendo Switch account is linked. Link it in Settings first."])
 
     def test_no_paired_console_says_so(self, db, monkeypatch):
         self._account(db)
         monkeypatch.setattr(nintendo, "mint_moon_token", lambda *a, **k: "moon-token")
         monkeypatch.setattr(nintendo, "probe_get", lambda *a, **k: probe.Reply(200, {"ownedDevices": []}))
-        code, lines = probe.run(db, today=TODAY, pause=lambda s: None)
-        assert code == 1
-        assert lines == ["Nintendo reports no paired Switch console for this account."]
+        assert self._go(db) == (1, ["Nintendo reports no paired Switch console for this account."])
 
-    def test_a_sign_in_that_no_longer_works_says_so(self, db, monkeypatch):
+    def test_a_refused_console_list_says_its_status_not_no_console(self, db, monkeypatch):
         self._account(db)
+        monkeypatch.setattr(nintendo, "mint_moon_token", lambda *a, **k: "moon-token")
+        monkeypatch.setattr(nintendo, "probe_get", lambda *a, **k: probe.Reply(400, None))
+        code, lines = self._go(db)
+        assert code == 1
+        assert "HTTP 400" in lines[0] and "no paired" not in lines[0]
+
+    def test_a_console_list_in_an_unknown_shape_is_not_no_console(self, db, monkeypatch):
+        self._account(db)
+        monkeypatch.setattr(nintendo, "mint_moon_token", lambda *a, **k: "moon-token")
+        monkeypatch.setattr(nintendo, "probe_get", lambda *a, **k: probe.Reply(200, {"x": 1}))
+        code, lines = self._go(db)
+        assert code == 1 and "cannot read" in lines[0]
+
+    def _auth_failure(self, cause):
+        exc = nintendo.NintendoAuthenticationError("raw detail that must not be shown")
+        exc.__cause__ = cause
+        return exc
+
+    def test_a_refused_sign_in_says_to_link_again(self, db, monkeypatch):
+        self._account(db)
+        refused = httpx.HTTPStatusError("x", request=httpx.Request("POST", "https://x"),
+                                        response=httpx.Response(401))
 
         def refuse(*a, **k):
-            raise nintendo.NintendoAuthenticationError("raw detail that must not be shown")
+            raise self._auth_failure(refused)
 
         monkeypatch.setattr(nintendo, "mint_moon_token", refuse)
-        code, lines = probe.run(db, today=TODAY, pause=lambda s: None)
+        code, lines = self._go(db)
         assert code == 1
         assert "raw detail" not in " ".join(lines)
-        assert "link" in lines[0].lower()
+        assert "Link the Switch account again" in lines[0]
 
-    def test_a_full_run_prints_no_ids_titles_or_tokens_and_writes_nothing(self, db, monkeypatch):
+    def test_a_dropped_connection_while_signing_in_is_not_a_sign_in_problem(self, db, monkeypatch):
         self._account(db)
-        monkeypatch.setattr(nintendo, "mint_moon_token", lambda *a, **k: "moon-token-xyz")
 
+        def drop(*a, **k):
+            raise self._auth_failure(httpx.ConnectError("boom"))
+
+        monkeypatch.setattr(nintendo, "mint_moon_token", drop)
+        code, lines = self._go(db)
+        assert code == 1
+        assert "could not be reached" in lines[0] and "Link" not in lines[0]
+
+    def test_a_slow_request_budget_while_signing_in_says_try_again(self, db, monkeypatch):
+        self._account(db)
+
+        def slow(*a, **k):
+            raise RateLimitTimeout("nintendo_moon")
+
+        monkeypatch.setattr(nintendo, "mint_moon_token", slow)
+        assert "could not be reached" in self._go(db)[1][0]
+
+    def _fake_get(self, monthly_body):
         def fake_get(token, path, params, **kw):
             assert token == "moon-token-xyz"
             if path == nintendo.OWNED_DEVICES_PATH:
                 return probe.Reply(200, {"ownedDevices": [{"deviceId": "DEVICE-ID-123"}]})
             if path == DAILY:
                 return probe.Reply(200, {"dailySummaries": [_day("2026-12-23", ("APP-ID-9", "Secret Title", 30))]})
+            if path == MONTHLY and (params["year"], params["month"]) == (2025, 12):
+                return probe.Reply(200, monthly_body)
             return probe.Reply(404, None)
+        return fake_get
 
-        monkeypatch.setattr(nintendo, "probe_get", fake_get)
+    def test_a_full_run_prints_no_ids_titles_or_tokens_and_writes_nothing(self, db, monkeypatch):
+        self._account(db)
+        monkeypatch.setattr(nintendo, "mint_moon_token", lambda *a, **k: "moon-token-xyz")
+        month = _month(("2025-12-05", 20, {"APP-ID-9": {"totalTime": 20}}))
+        monkeypatch.setattr(nintendo, "probe_get", self._fake_get(month))
         before = db.query(PlatformAccount).count()
-        code, lines = probe.run(db, today=TODAY, pause=lambda s: None)
+        code, lines = self._go(db)
         text = "\n".join(lines)
         assert code == 0
-        for secret in ("DEVICE-ID-123", "APP-ID-9", "Secret Title", "moon-token-xyz", "session-token", "na-1"):
+        for secret in ("DEVICE-ID-123", "APP-ID-9", "Secret Title", "moon-token-xyz", "session-token", "na-1",
+                       "RANK-ID", "Ranked Title", "PLAYER-ID", "Nick"):
             assert secret not in text
-        assert lines[-1].startswith("Conclusion: Nintendo returned data back to 2026-12-23")
+        assert lines[-1].startswith("Conclusion: Nintendo returned data back to 2025-12-05 and nothing older")
         assert db.query(PlatformAccount).count() == before
         assert not db.new and not db.dirty
+
+    def test_unreadable_months_make_the_conclusion_unknown_when_nothing_else_was_found(self, db, monkeypatch):
+        self._account(db)
+        monkeypatch.setattr(nintendo, "mint_moon_token", lambda *a, **k: "moon-token-xyz")
+        inner = self._fake_get({"summary": {"playingTime": 5}})
+
+        def only_old(token, path, params, **kw):
+            reply = inner(token, path, params)
+            return probe.Reply(200, {"dailySummaries": []}) if path == DAILY else reply
+
+        monkeypatch.setattr(nintendo, "probe_get", only_old)
+        code, lines = self._go(db)
+        assert code == 0
+        assert lines[-1].startswith("Conclusion: unknown.")

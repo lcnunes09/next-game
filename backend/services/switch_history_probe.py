@@ -6,9 +6,9 @@ to the database and stores nothing. It uses the saved Switch sign-in the same
 way a sync does. Output never holds game names, console or account ids, tokens
 or raw replies, so it is safe to paste back.
 
-It asks for the daily summary (once as the sync does, then with a date a few
-weeks back), the list of months Nintendo says it has, and the monthly summary
-for each of the last 14 months. See docs/platforms.md for how to read it.
+It asks for the daily summary (once: that endpoint takes no date, so it only
+ever shows recent days), the list of months Nintendo says it has, and the
+monthly summary for each of the last 14 months. See docs/platforms.md for how to read it.
 """
 from __future__ import annotations
 
@@ -16,10 +16,12 @@ import logging
 import sys
 import time
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timezone
 from typing import Callable, Optional
 
 from sqlalchemy.orm import Session
+
+import httpx
 
 import platforms
 from models import PlatformAccount
@@ -32,7 +34,6 @@ Reply = nintendo.MoonReply
 
 MONTH_LIST_PATH = "/v2/actions/playSummary/fetchLatestMonthlySummary"
 MONTHLY_SUMMARY_PATH = "/v2/actions/playSummary/fetchMonthlySummary"
-MONTHLY = MONTHLY_SUMMARY_PATH  # short name used in the module
 MONTHS_BACK = 14
 #: Seconds between two asks, on top of the shared request budget.
 PAUSE_SECONDS = 1.5
@@ -44,6 +45,7 @@ SIGN_IN_STOPPED = (
     "in Settings, then run this again."
 )
 NOT_REACHED = "Nintendo could not be reached just now. Try again in a moment."
+UNREADABLE_DEVICES = "Nintendo's list of consoles had a shape this check cannot read, so nothing was asked."
 
 Fetch = Callable[[str, dict], Reply]
 
@@ -57,6 +59,9 @@ class Summary:
     newest: Optional[date] = None
     #: The oldest day on which any minutes were played.
     oldest_with_play: Optional[date] = None
+    #: False when the reply lacks the keys this check reads, so an unknown
+    #: shape is never reported as "empty".
+    readable: bool = True
 
 
 def _as_date(value) -> Optional[date]:
@@ -78,24 +83,13 @@ def _app_id(entry) -> Optional[str]:
     return found if isinstance(found, str) and found else None
 
 
-def _walk_app_ids(node, found: set[str]) -> None:
-    """Every game id anywhere under `node`; only the count is ever kept."""
-    if isinstance(node, dict):
-        app_id = _app_id(node)
-        if app_id:
-            found.add(app_id)
-        for value in node.values():
-            _walk_app_ids(value, found)
-    elif isinstance(node, list):
-        for value in node:
-            _walk_app_ids(value, found)
-
-
 def summarise_daily(body) -> Summary:
-    """Counts out of a daily summaries reply; anything unexpected counts as nothing."""
+    """Counts out of a daily summaries reply; an unexpected shape is marked
+    unreadable."""
     days = body.get("dailySummaries") if isinstance(body, dict) else None
     summary = Summary()
     if not isinstance(days, list):
+        summary.readable = False
         return summary
     apps: set[str] = set()
     for day in days:
@@ -123,27 +117,33 @@ def summarise_daily(body) -> Summary:
 
 
 def summarise_monthly(body) -> Summary:
-    """Counts out of a monthly summary reply. The total is the reply's own, or
-    the sum of its players' totals when it gives none."""
+    """Counts out of a monthly summary reply, read the way Nintendo's own app
+    data is shaped: `summary.overall.dailyStats` is one entry per day with its
+    `totalTime` in minutes and a `games` object keyed by game id. Only the
+    totals, the number of distinct games and the oldest day played are kept."""
     inner = body.get("summary") if isinstance(body, dict) else None
+    overall = inner.get("overall") if isinstance(inner, dict) else None
+    stats = overall.get("dailyStats") if isinstance(overall, dict) else None
     summary = Summary()
-    if not isinstance(inner, dict):
+    if not isinstance(stats, list):
+        summary.readable = False
         return summary
     apps: set[str] = set()
-    _walk_app_ids(inner, apps)
+    for day in stats:
+        if not isinstance(day, dict):
+            continue
+        minutes = _minutes(day.get("totalTime"))
+        summary.minutes += minutes
+        games = day.get("games")
+        if isinstance(games, dict):
+            apps.update(key for key in games if isinstance(key, str))
+        when = _as_date(day.get("date"))
+        if when and minutes > 0:
+            summary.oldest_with_play = (
+                when if summary.oldest_with_play is None else min(summary.oldest_with_play, when)
+            )
     summary.games = len(apps)
-    total = _minutes(inner.get("playingTime"))
-    if not total:
-        for player in inner.get("players") or []:
-            inside = player.get("summary") if isinstance(player, dict) else None
-            total += _minutes(inside.get("playingTime")) if isinstance(inside, dict) else 0
-    summary.minutes = total
     return summary
-
-
-def daily_dates(today: date) -> list[date]:
-    """Today, then one, two and four weeks back."""
-    return [today - timedelta(weeks=w) for w in (0, 1, 2, 4)]
 
 
 def last_months(today: date, count: int) -> list[tuple[int, int]]:
@@ -162,29 +162,25 @@ def _status_text(reply: Reply) -> str:
     return "no answer" if reply.status is None else f"HTTP {reply.status}"
 
 
-def _signature(summary: Summary) -> tuple:
-    return (summary.days, summary.oldest, summary.newest, summary.minutes, summary.games)
-
-
-def _daily_line(label: str, reply: Reply, summary: Summary) -> str:
-    if reply.status != 200:
-        return f"{label}: nothing ({_status_text(reply)})"
-    if not summary.days and not summary.minutes:
-        return f"{label}: answered 200, empty"
-    span = f" ({summary.oldest.isoformat()} to {summary.newest.isoformat()})" if summary.oldest else ""
-    return (f"{label}: answered 200, {summary.days} days{span}, "
-            f"{summary.games} games, {summary.minutes} minutes")
-
-
 def _older(current: Optional[str], candidate: str) -> str:
     return candidate if current is None or candidate < current else current
 
 
-def probe_console(fetch: Fetch, today: date, *, pause: Callable[[float], None] = time.sleep):
-    """Ask about one console. Returns (lines to print, oldest date with play as
-    'YYYY-MM-DD' or 'YYYY-MM', or None)."""
-    lines: list[str] = []
+@dataclass
+class ConsoleResult:
+    lines: list[str]
+    #: Oldest day ('YYYY-MM-DD') with play in any reply, or None.
     found: Optional[str] = None
+    #: How many 200 replies had a shape this check cannot read.
+    unreadable: int = 0
+    #: Oldest month Nintendo says it holds ('YYYY-MM'), or None.
+    listed_oldest: Optional[str] = None
+
+
+def probe_console(fetch: Fetch, today: date, *, pause: Callable[[float], None] = time.sleep) -> ConsoleResult:
+    """Ask about one console: the daily summary (the endpoint takes no date, so
+    it is asked once), the month list, and each recent month."""
+    result = ConsoleResult(lines=[])
     asked = 0
 
     def ask(path: str, params: dict) -> Reply:
@@ -194,103 +190,142 @@ def probe_console(fetch: Fetch, today: date, *, pause: Callable[[float], None] =
         asked += 1
         return fetch(path, params)
 
-    baseline_reply = ask(nintendo.DAILY_SUMMARIES_PATH, {})
-    baseline = summarise_daily(baseline_reply.body)
-    lines.append(_daily_line("daily, no date", baseline_reply, baseline))
-    if baseline.oldest_with_play:
-        found = _older(found, baseline.oldest_with_play.isoformat())
+    def line_for(label: str, reply: Reply, summary: Summary, *, with_days: bool) -> str:
+        if reply.status != 200:
+            return f"{label}: nothing ({_status_text(reply)})"
+        if not summary.readable:
+            result.unreadable += 1
+            return f"{label}: answered 200, unreadable (a reply this check cannot read)"
+        if with_days and not summary.days and not summary.minutes:
+            return f"{label}: answered 200, empty"
+        if not with_days and not summary.minutes and not summary.games:
+            return f"{label}: answered 200, empty"
+        if with_days:
+            span = f" ({summary.oldest.isoformat()} to {summary.newest.isoformat()})" if summary.oldest else ""
+            return f"{label}: answered 200, {summary.days} days{span}, {summary.games} games, {summary.minutes} minutes"
+        return f"{label}: answered 200, {summary.games} games, {summary.minutes} minutes"
 
-    dated: list[tuple[Reply, Summary]] = []
-    for when in daily_dates(today):
-        reply = ask(nintendo.DAILY_SUMMARIES_PATH, {"date": when.isoformat()})
-        summary = summarise_daily(reply.body)
-        dated.append((reply, summary))
-        lines.append(_daily_line(f"daily asked {when.isoformat()}", reply, summary))
-        if summary.oldest_with_play:
-            found = _older(found, summary.oldest_with_play.isoformat())
-    if baseline_reply.status == 200 and all(
-        r.status == 200 and _signature(s) == _signature(baseline) for r, s in dated
-    ):
-        lines.append("note: Nintendo ignored the date in the daily request; it only gives its usual recent days.")
+    reply = ask(nintendo.DAILY_SUMMARIES_PATH, {})
+    summary = summarise_daily(reply.body)
+    result.lines.append(line_for("daily (recent days only, no date can be sent)", reply, summary, with_days=True))
+    if summary.oldest_with_play:
+        result.found = _older(result.found, summary.oldest_with_play.isoformat())
 
     listing = ask(MONTH_LIST_PATH, {})
     available = listing.body.get("available") if isinstance(listing.body, dict) else None
     if listing.status != 200:
-        lines.append(f"month list: nothing ({_status_text(listing)})")
-    elif not isinstance(available, list) or not available:
-        lines.append("month list: answered 200, 0 months")
+        result.lines.append(f"month list: nothing ({_status_text(listing)})")
+    elif not isinstance(available, list):
+        result.unreadable += 1
+        result.lines.append("month list: answered 200, unreadable (a reply this check cannot read)")
+    elif not available:
+        result.lines.append("month list: answered 200, 0 months")
     else:
         keys = sorted(
             f"{m['year']}-{int(m['month']):02d}" for m in available
             if isinstance(m, dict) and isinstance(m.get("year"), int) and str(m.get("month", "")).isdigit()
         )
-        lines.append(f"month list: answered 200, {len(available)} months, oldest {keys[0] if keys else 'unknown'}")
+        result.listed_oldest = keys[0] if keys else None
+        result.lines.append(
+            f"month list: answered 200, {len(available)} months, oldest {result.listed_oldest or 'unknown'}"
+        )
 
     for year, month in last_months(today, MONTHS_BACK):
-        label = f"monthly {year}-{month:02d}"
         reply = ask(MONTHLY_SUMMARY_PATH, {"year": year, "month": month, "containLatest": "false"})
         summary = summarise_monthly(reply.body)
-        if reply.status != 200:
-            lines.append(f"{label}: nothing ({_status_text(reply)})")
-        elif not summary.minutes and not summary.games:
-            lines.append(f"{label}: answered 200, empty")
-        else:
-            lines.append(f"{label}: answered 200, {summary.games} games, {summary.minutes} minutes")
-            if summary.minutes:
-                found = _older(found, f"{year}-{month:02d}")
-    return lines, found
+        result.lines.append(line_for(f"monthly {year}-{month:02d}", reply, summary, with_days=False))
+        if reply.status == 200 and summary.oldest_with_play:
+            result.found = _older(result.found, summary.oldest_with_play.isoformat())
+    return result
 
 
-def conclusion(found: Optional[str], *, checked_back_to: str) -> str:
+def conclusion(
+    found: Optional[str], *, checked_back_to: str, unreadable: int = 0, listed_oldest: Optional[str] = None
+) -> str:
+    """One of four outcomes: data found back to a date (and nothing older in
+    what was asked), data found but some replies unreadable, no data at all,
+    or unknown because replies could not be read."""
+    listed = f" Its month list reaches back to {listed_oldest}." if listed_oldest and (
+        found is None or listed_oldest < found[:7]
+    ) else ""
+    if found is None and unreadable:
+        return (f"Conclusion: unknown. {unreadable} replies had a shape this check cannot read, "
+                f"so it cannot say whether Nintendo holds history.{listed}")
     if found is None:
-        return f"Conclusion: Nintendo returned no play data for any date asked (back to {checked_back_to})."
-    return (f"Conclusion: Nintendo returned data back to {found} and nothing before it "
-            f"(asked back to {checked_back_to}).")
+        return f"Conclusion: Nintendo returned no play data in the months asked (back to {checked_back_to}).{listed}"
+    if unreadable:
+        return (f"Conclusion: Nintendo returned data back to {found}, but {unreadable} replies could not "
+                f"be read, so there may be more.{listed}")
+    if found[:7] == checked_back_to:
+        return (f"Conclusion: Nintendo returned data back to {found}, the oldest month asked, "
+                f"so there may be more.{listed}")
+    return (f"Conclusion: Nintendo returned data back to {found} and nothing older "
+            f"(asked back to {checked_back_to}).{listed}")
+
+
+def _sign_in_failure(exc: nintendo.NintendoAuthenticationError) -> str:
+    """The sign-in is only reported as stopped when Nintendo refused it; a
+    dropped connection says so instead."""
+    cause = exc.__cause__
+    if isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in (400, 401, 403):
+        return SIGN_IN_STOPPED
+    return NOT_REACHED
 
 
 def run(db: Session, *, today: Optional[date] = None, pause: Callable[[float], None] = time.sleep):
     """Probe every linked Switch account on this machine. Returns the exit code
     and the lines to print. Reads the saved sign-in; writes nothing."""
-    today = today or datetime.utcnow().date()
-    accounts = (
-        db.query(PlatformAccount)
+    today = today or datetime.now(timezone.utc).date()
+    tokens = [
+        a.oauth_token
+        for a in db.query(PlatformAccount)
         .filter(PlatformAccount.platform == platforms.SWITCH, PlatformAccount.oauth_token.isnot(None))
         .order_by(PlatformAccount.id)
         .all()
-    )
-    if not accounts:
+    ]
+    if not tokens:
         return 1, [NO_ACCOUNT]
-    tokens = [a.oauth_token for a in accounts]
     lines: list[str] = []
     found: Optional[str] = None
+    listed_oldest: Optional[str] = None
+    unreadable = 0
     consoles = 0
     for session_token in tokens:
         try:
             token = nintendo.mint_moon_token(session_token)
-            owned = nintendo.probe_get(token, nintendo.OWNED_DEVICES_PATH, {})
-        except nintendo.NintendoAuthenticationError:
-            return 1, [SIGN_IN_STOPPED]
+        except nintendo.NintendoAuthenticationError as exc:
+            return 1, [_sign_in_failure(exc)]
         except RateLimitTimeout:
             return 1, [NOT_REACHED]
+        owned = nintendo.probe_get(token, nintendo.OWNED_DEVICES_PATH, {})
         if owned.status is None:
             return 1, [NOT_REACHED]
+        if owned.status != 200:
+            return 1, [f"Nintendo answered the list of consoles with HTTP {owned.status}, so nothing was asked."]
         devices = owned.body.get("ownedDevices") if isinstance(owned.body, dict) else None
-        ids = [d["deviceId"] for d in devices or [] if isinstance(d, dict) and d.get("deviceId")]
-        for device_id in ids:
+        if not isinstance(devices, list):
+            return 1, [UNREADABLE_DEVICES]
+        for device_id in [d["deviceId"] for d in devices if isinstance(d, dict) and d.get("deviceId")]:
             consoles += 1
             lines.append(f"console {consoles}:")
 
             def fetch(path: str, params: dict, _device=device_id, _token=token) -> Reply:
                 return nintendo.probe_get(_token, path, {"deviceId": _device, **params})
 
-            console_lines, console_found = probe_console(fetch, today, pause=pause)
-            lines += [f"  {line}" for line in console_lines]
-            if console_found:
-                found = _older(found, console_found)
+            result = probe_console(fetch, today, pause=pause)
+            lines += [f"  {line}" for line in result.lines]
+            unreadable += result.unreadable
+            if result.found:
+                found = _older(found, result.found)
+            if result.listed_oldest:
+                listed_oldest = _older(listed_oldest, result.listed_oldest)
     if not consoles:
         return 1, [NO_CONSOLE]
     months = last_months(today, MONTHS_BACK)
-    lines.append(conclusion(found, checked_back_to=f"{months[-1][0]}-{months[-1][1]:02d}"))
+    lines.append(conclusion(
+        found, checked_back_to=f"{months[-1][0]}-{months[-1][1]:02d}",
+        unreadable=unreadable, listed_oldest=listed_oldest,
+    ))
     return 0, lines
 
 

@@ -513,7 +513,11 @@ def probe_get(
     raising, so a diagnostic can tell 200, empty, 404 and other refusals
     apart. Read-only; a failed or unreadable reply carries no body. Only the
     status is logged."""
-    acquire(settings.redis_url, "nintendo_moon", lane=lane, timeout=timeout)
+    try:
+        acquire(settings.redis_url, "nintendo_moon", lane=lane, timeout=timeout)
+    except RateLimitTimeout:
+        logger.warning("Nintendo probe waited too long for a request slot")
+        return MoonReply(status=None)
     try:
         response = httpx.get(
             f"{MOON_API_BASE}{path}",

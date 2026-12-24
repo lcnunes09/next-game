@@ -164,6 +164,89 @@ It only reads from Nintendo, changes nothing and keeps nothing, and pauses
 between its asks, so it takes about a minute. It also works when your secrets
 come from 1Password. It asks for:
 
+- the daily summary, once. That Nintendo call takes no date, so it only ever
+  shows the most recent days and says nothing about the past,
+- the list of months Nintendo says it has, and
+- the monthly summary for each of the last 14 months, which is what shows
+  whether older history exists.
+
+For each ask it prints whether Nintendo answered (`answered 200`, `empty`,
+`unreadable`, or `nothing (HTTP 404)` and other statuses), how many games, and
+how many minutes. It never prints game names, console or account ids, tokens or
+raw replies, so the output can be shared as it is. The last line is the
+conclusion, one of:
+
+- `Nintendo returned data back to <date> and nothing older`: that is the oldest
+  day with any play, and the months asked before it were empty or missing.
+- `Nintendo returned data back to <date>, the oldest month asked, so there may be
+  more`: history reaches at least as far as the check looked. If the line also
+  says the month list reaches back further, older months can be asked next.
+- `Nintendo returned no play data in the months asked`: nothing came back.
+- `unknown`, or data found but `some replies could not be read`: Nintendo
+  answered with a reply shape this check does not know. This is not the same as
+  no data. Share the printed lines so the check can be adjusted.
+
+A line `nothing (no answer)` means the connection dropped or the request budget
+was busy; run it again. `HTTP 400` or `HTTP 404` for a month means Nintendo
+holds nothing for it (or refused the question).
+
+> This uses an unofficial API — there's no Sony-sanctioned way to do this at
+> all. The library it's built on warns that heavy use carries a real, if
+> unquantified, risk of PSN account restrictions, and recommends a secondary
+> account rather than your primary one. NextGame respects a self-imposed
+> request budget well under what the library itself allows, but the
+> underlying risk is Sony's to decide, not something this app can eliminate.
+
+**What comes across:** playtime and trophies for everything PSNAWP can see.
+Sony's own catalog occasionally lists one game under two separate PSN
+listings — a demo alongside the full release, or a bundle SKU next to the
+game's real trophy list — which can briefly show as two library entries
+before they're recognised as one and folded together.
+
+## Nintendo Switch (optional)
+
+NextGame runs fully on Steam alone. Linking Nintendo Switch brings in the
+games you've played there, with playtime, alongside your other libraries.
+
+**Before you begin:** your Switch console needs to already be paired to the
+Nintendo Account you're about to link, through the official [Nintendo
+Switch Parental Controls](https://www.nintendo.com/us/mobile-apps/parental-controls/)
+app (a QR code shown on your console, a 6-digit code entered in the app).
+NextGame can't do that pairing for you — without it, there's nothing to sync.
+
+Like Xbox, there's a real sign-in step; like PlayStation, there's no
+`.env` entry to add (Nintendo's own app registration is public and fixed,
+the same for every install):
+
+1. Go to **Settings → Platforms → Link Nintendo Account** — this opens a
+   new tab to sign in with your Nintendo Account
+2. Nintendo asks which account to use. Right-click the red button
+   ("Use this account") and choose **Copy link**. The link starts with
+   `npf` and only works once, so paste it right away
+3. Paste it back into the field that appeared in Settings, and press **Link**
+
+Then press **Sync** to import your library. Sync is manual only — nothing
+runs on a schedule for Nintendo Switch, so it never touches Nintendo's
+servers unless you press the button.
+
+**No achievements or trophies** — the Switch doesn't have a platform-wide
+system for either (confirmed true for Switch 2 as well), so only playtime
+comes across for these titles.
+
+### Checking how far back Nintendo history goes
+
+Nintendo's Parental Controls service may only know about play from the day a
+console was paired, or it may hold older months. Run this to find out for your
+own account:
+
+```
+next-game switch-history-probe
+```
+
+It only reads from Nintendo, changes nothing and keeps nothing, and pauses
+between its asks, so it takes about a minute. It also works when your secrets
+come from 1Password. It asks for:
+
 - the daily summary, once the way a sync does and then with a date one, two and
   four weeks back,
 - the list of months Nintendo says it has, and
