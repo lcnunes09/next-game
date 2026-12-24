@@ -208,6 +208,38 @@ async def test_an_unrelated_reply_is_not_swallowed_as_the_answer(client, db):
     assert "assum" not in body["response"].lower()
 
 
+@pytest.mark.parametrize("template", [
+    "How many hours do I have in {game}?",
+    "Which games are similar to {game}?",
+    "Is {game} finished?",
+    "show my xbox games",
+    "What is my most played action game?",
+])
+async def test_a_question_that_ignores_the_round_is_answered_not_swallowed(client, db, template):
+    truth = seed_library(db, make_user(db), n=12)
+    _, history = await _first_round(client, db)
+    fake = FakeOllama("A normal model answer.")
+    with _provider(_catalog(db)):
+        response = await ask(client, template.format(game=truth.games[0]["name"]), fake, history=history)
+    text = response.json()["response"]
+    assert "(not in your library)" not in text
+    assert "assum" not in text.lower()
+
+
+@pytest.mark.parametrize("answer", ["Similar to Hades please", "more action", "on my xbox"])
+async def test_a_short_statement_that_names_a_platform_or_taste_still_answers(client, db, answer):
+    seed_library(db, make_user(db), n=12)
+    _, history = await _first_round(client, db)
+    body, _ = await _send(client, db, answer, history=history)
+    assert "assum" in body["response"].lower()
+
+
+async def test_the_question_does_not_promise_buttons(client, db):
+    seed_library(db, make_user(db), n=12)
+    body, _ = await _send(client, db, GIFT_QUESTION)
+    assert "tap" not in body["response"].lower()
+
+
 async def test_the_platform_answer_narrows_the_list_to_games_on_it(client, db):
     seed_library(db, make_user(db), n=12)
     games = _catalog(db)

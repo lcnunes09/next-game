@@ -45,6 +45,12 @@ _JUST_PICK_RE = re.compile(
 _TASTE_HINT_RE = re.compile(
     r"\bsimilar\b|\bsomething like\b|\bgames? like\b|\bmore of\b|\bsame (?:kind|genre|type|stuff)\b|\bdifferent\b",
     re.IGNORECASE)
+#: A message shaped like a question or a command is a new request, never the
+#: answer to ours ("Which games are similar to Hades?", "show my xbox games").
+_QUESTION_FORM_RE = re.compile(
+    r"\?|^\W*(?:how|which|what|who|whom|whose|when|where|why|is|are|was|were|do|does|did|can|could|should|would|"
+    r"will|show|list|tell|give|find|compare|recommend|suggest)\b",
+    re.IGNORECASE)
 #: Wording that answers a question with "I do not know".
 _UNSURE_RE = re.compile(r"\bnot sure\b|\bno idea\b|\bidk\b|\bdunno\b|\bdon'?t know\b", re.IGNORECASE)
 
@@ -143,13 +149,14 @@ def _has_taste_hint(text: str, rows: list[UserGame]) -> bool:
 
 def round_answer(history, message: str, rows: list[UserGame]) -> Optional[RoundAnswer]:
     """The message answers the question just asked, when it is short and says
-    a platform, a genre, a game, "just pick" or "not sure". Anything else (a
-    new question) is not swallowed as an answer."""
+    a platform, a genre, "just pick" or "not sure", with no question or command
+    form. Anything else (a new question, however short) is not swallowed as an
+    answer, so a player who ignores the question is never stuck."""
     original = _pending_original(history)
     if original is None:
         return None
     text = (message or "").replace("\u2019", "'")
-    if len(text.split()) > ANSWER_MAX_WORDS:
+    if len(text.split()) > ANSWER_MAX_WORDS or _QUESTION_FORM_RE.search(text):
         return None
     platform = _platform_in(text)
     genre = _taste_in(text, rows)
@@ -231,7 +238,7 @@ def clarification(rows: list[UserGame], message: str, history, *, fresh_gift_req
     questions = questions[:MAX_QUESTIONS]
     opener = f"{ASKING}, {'two quick questions' if len(questions) == 2 else 'one quick question'} so the list fits you:"
     text = opener + "\n" + "\n".join(f"{i}. {q}" for i, q in enumerate(questions, 1)) + (
-        "\nTap an answer, type your own, or say \"just pick\" and I will choose and tell you what I assumed.")
+        "\nAnswer in your own words, or say \"just pick\" and I will choose and tell you what I assumed.")
     _count("asked", questions=len(questions))
     return Clarification(text, _build_chips(rows, ask_platform, ask_taste))
 
