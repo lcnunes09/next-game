@@ -408,7 +408,10 @@ usage() {
     "ten minutes, only in the quiet hours (01:00 to 06:00 UTC) unless you add --anytime." \
     "It uses the background share of each platform's request budget, so syncs and" \
     "opened games are never held up, and it skips PlayStation while that budget is busy" \
-    "or the PlayStation sign-in has expired. Nothing runs until you start it." \
+    "or the PlayStation sign-in has expired (the run then just waits, and says so in" \
+    "status, until you sign in again). A game whose call failed is retried later and" \
+    "never given up on for that; only three real answers of no achievements do." \
+    "Nothing runs until you start it." \
     "pause keeps its place and resume continues; stop ends the run and keeps the dates" \
     "already fetched, and start later continues with the rest." \
     "status shows the state, how many games are dated and how many wait (counts only)." \

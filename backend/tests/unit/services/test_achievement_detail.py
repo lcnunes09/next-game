@@ -237,3 +237,61 @@ class TestFetchAndPersistAchievementDetail:
             rows = await achievement_detail.fetch_and_persist_achievement_detail(db, source, steam_id="7656119800")
 
         assert rows == []
+
+
+@pytest.mark.asyncio
+class TestFetchDetailOutcome:
+    """The background fetch must tell "the platform answered with nothing" from
+    "the call did not work", so trouble never counts against a game."""
+
+    def _steam(self, db):
+        user = make_user(db)
+        ug = make_user_game(db, user, make_game(db, steam_appid=1))
+        return make_user_game_source(db, ug, platforms.STEAM, platform_game_id="570")
+
+    async def test_a_steam_answer_with_achievements_is_answered_and_saved(self, db: Session):
+        source = self._steam(db)
+        with patch("api.steam.fetch_achievement_detail", new_callable=AsyncMock) as fetch:
+            fetch.return_value = [{"external_key": "A", "unlocked": True}]
+            outcome, rows = await achievement_detail.fetch_detail_outcome(db, source, steam_id="1", lane=Lane.BACKGROUND)
+        assert outcome == "answered" and len(rows) == 1
+
+    async def test_a_steam_answer_with_no_achievements_is_answered_and_empty(self, db: Session):
+        source = self._steam(db)
+        with patch("api.steam.fetch_achievement_detail", new_callable=AsyncMock) as fetch:
+            fetch.return_value = []
+            assert await achievement_detail.fetch_detail_outcome(db, source, steam_id="1") == ("answered", [])
+
+    async def test_a_steam_call_that_failed_is_unavailable(self, db: Session):
+        source = self._steam(db)
+        with patch("api.steam.fetch_achievement_detail", new_callable=AsyncMock) as fetch:
+            fetch.return_value = None
+            assert await achievement_detail.fetch_detail_outcome(db, source, steam_id="1") == ("unavailable", [])
+
+    async def test_an_exception_is_unavailable_and_never_raised(self, db: Session):
+        source = self._steam(db)
+        with patch("api.steam.fetch_achievement_detail", new_callable=AsyncMock) as fetch:
+            fetch.side_effect = RuntimeError("network down")
+            assert await achievement_detail.fetch_detail_outcome(db, source, steam_id="1") == ("unavailable", [])
+
+    async def test_no_steam_id_is_unavailable(self, db: Session):
+        source = self._steam(db)
+        assert await achievement_detail.fetch_detail_outcome(db, source, steam_id=None) == ("unavailable", [])
+
+    async def test_a_playstation_failure_is_unavailable_and_a_list_is_answered(self, db: Session):
+        user = make_user(db)
+        ug = make_user_game(db, user, make_game(db, steam_appid=2))
+        source = make_user_game_source(db, ug, platforms.PS5, platform_extra={"np_communication_id": "NPWR1"})
+        db.add(PlatformAccount(user_id=user.id, platform=platforms.PLAYSTATION, platform_user_id="p", oauth_token="tok"))
+        db.commit()
+        with patch("services.psn.fetch_trophy_detail") as fetch:
+            fetch.return_value = None
+            assert await achievement_detail.fetch_detail_outcome(db, source) == ("unavailable", [])
+            fetch.return_value = []
+            assert await achievement_detail.fetch_detail_outcome(db, source) == ("answered", [])
+
+    async def test_a_playstation_copy_with_no_title_id_is_a_real_empty_answer(self, db: Session):
+        user = make_user(db)
+        ug = make_user_game(db, user, make_game(db, steam_appid=3))
+        source = make_user_game_source(db, ug, platforms.PS5)
+        assert await achievement_detail.fetch_detail_outcome(db, source) == ("answered", [])

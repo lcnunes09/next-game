@@ -126,7 +126,7 @@ Unique `(user_id, game_id, platform, week_start)`; index `(user_id, week_start)`
 - Candidates: Steam and PlayStation copies with at least one unlock counted and no achievement detail stored yet, most recently played first. Xbox is skipped (its sync stores dates already).
 - A scheduler tick every ten minutes does nothing until the owner runs `start`. Each tick fetches at most 5 games, 3 seconds apart, only between 01:00 and 06:00 UTC unless started with `--anytime`.
 - Steam calls use the background lane of the shared request budget. PlayStation copies wait while the shared PlayStation window is above 40 requests (the ceiling is 100), and are skipped, with a note and no attempt counted, while the sign-in is missing or expired.
-- A game is tried at most 3 times; 3 empty answers in a row end the tick early.
+- A game is given up on after 3 real answers of "no achievements". A failed call (network, rate limit, expired sign-in) uses no attempt; the game waits 6 hours and is tried again, however many nights that takes. 3 empty or failed fetches in a row end the tick early.
 - `pause` keeps the place and `resume` continues; `stop` ends the run and keeps the marks, so a later `start` continues with the rest. A pause or stop takes effect before the next game.
 - `status` prints counts and state words only. Notes and logs never hold a token, a game name or exception text.
 

@@ -36,14 +36,16 @@ def _psn_account(db, user, *, expired=False):
 class Fetcher:
     """Stands in for the real platform call and records what was asked."""
 
-    def __init__(self, db, *, empty=()):
-        self.db, self.empty, self.calls = db, set(empty), []
+    def __init__(self, db, *, empty=(), unreachable=()):
+        self.db, self.empty, self.unreachable, self.calls = db, set(empty), set(unreachable), []
 
     async def __call__(self, db, source, *, steam_id=None, lane=None):
         self.calls.append((source.id, steam_id, lane))
+        if source.id in self.unreachable:
+            return "unavailable", []
         if source.id in self.empty:
-            return []
-        return achievement_detail.upsert_achievements(db, source, [
+            return "answered", []
+        return "answered", achievement_detail.upsert_achievements(db, source, [
             {"external_key": "A", "name": "A", "unlocked": True, "unlocked_at": datetime(2026, 5, 1)},
         ])
 
@@ -51,7 +53,7 @@ class Fetcher:
 @pytest.fixture
 def fetcher(db, monkeypatch):
     fake = Fetcher(db)
-    monkeypatch.setattr(achievement_detail, "fetch_and_persist_achievement_detail", fake)
+    monkeypatch.setattr(achievement_detail, "fetch_detail_outcome", fake)
     monkeypatch.setattr(unlock_backfill, "PAUSE_BETWEEN_GAMES", 0)
     monkeypatch.setattr(unlock_backfill, "psn_has_headroom", lambda: True)
     return fake
@@ -94,7 +96,7 @@ def test_a_game_finished_or_given_up_on_is_not_picked_again(db):
     ])
     db.commit()
 
-    assert [s.id for s in unlock_backfill.candidates(db, user)] == [retry.id]
+    assert [s.id for s in unlock_backfill.candidates(db, user, ignore_cooldown=True)] == [retry.id]
 
 
 # ── control: start, pause, resume, stop ─────────────────────────────────────
@@ -174,9 +176,9 @@ async def test_pausing_during_a_batch_stops_before_the_next_game(db, monkeypatch
     async def fake(db_, source, *, steam_id=None, lane=None):
         calls.append(source.id)
         unlock_backfill.pause(db_, user)  # the owner pauses while the first game is being fetched
-        return achievement_detail.upsert_achievements(db_, source, [{"external_key": "A", "unlocked": True}])
+        return "answered", achievement_detail.upsert_achievements(db_, source, [{"external_key": "A", "unlocked": True}])
 
-    monkeypatch.setattr(achievement_detail, "fetch_and_persist_achievement_detail", fake)
+    monkeypatch.setattr(achievement_detail, "fetch_detail_outcome", fake)
     monkeypatch.setattr(unlock_backfill, "PAUSE_BETWEEN_GAMES", 0)
 
     await unlock_backfill.run_batch(db, user, now=NIGHT)
@@ -204,7 +206,7 @@ async def test_an_empty_answer_counts_one_attempt_and_is_tried_again_later(db, m
     user = make_user(db)
     source = _source(db, user)
     fake = Fetcher(db, empty={source.id})
-    monkeypatch.setattr(achievement_detail, "fetch_and_persist_achievement_detail", fake)
+    monkeypatch.setattr(achievement_detail, "fetch_detail_outcome", fake)
     monkeypatch.setattr(unlock_backfill, "PAUSE_BETWEEN_GAMES", 0)
     unlock_backfill.start(db, user)
 
@@ -220,7 +222,7 @@ async def test_a_run_of_failures_ends_the_batch_early_with_a_note(db, monkeypatc
     user = make_user(db)
     sources = [_source(db, user, appid=n) for n in range(1, 7)]
     fake = Fetcher(db, empty={s.id for s in sources})
-    monkeypatch.setattr(achievement_detail, "fetch_and_persist_achievement_detail", fake)
+    monkeypatch.setattr(achievement_detail, "fetch_detail_outcome", fake)
     monkeypatch.setattr(unlock_backfill, "PAUSE_BETWEEN_GAMES", 0)
     unlock_backfill.start(db, user)
 
@@ -292,3 +294,70 @@ def test_the_window_is_the_quiet_hours_in_utc():
     assert unlock_backfill.in_quiet_hours(datetime(2026, 1, 1, 5, 59, tzinfo=timezone.utc))
     assert not unlock_backfill.in_quiet_hours(datetime(2026, 1, 1, 6, 0, tzinfo=timezone.utc))
     assert not unlock_backfill.in_quiet_hours(datetime(2026, 1, 1, 0, 59, tzinfo=timezone.utc))
+
+
+# ── transient trouble is not a verdict on the game ─────────────────────────
+
+@pytest.mark.asyncio
+async def test_a_failed_call_does_not_use_up_an_attempt(db, monkeypatch):
+    user = make_user(db)
+    source = _source(db, user)
+    fake = Fetcher(db, unreachable={source.id})
+    monkeypatch.setattr(achievement_detail, "fetch_detail_outcome", fake)
+    monkeypatch.setattr(unlock_backfill, "PAUSE_BETWEEN_GAMES", 0)
+    unlock_backfill.start(db, user)
+
+    await unlock_backfill.run_batch(db, user, now=NIGHT)
+
+    mark = db.query(UnlockBackfillMark).one()
+    assert (mark.outcome, mark.attempts) == ("retry", 0)
+
+
+@pytest.mark.asyncio
+async def test_many_bad_nights_never_give_a_game_up(db, monkeypatch):
+    user = make_user(db)
+    source = _source(db, user)
+    fake = Fetcher(db, unreachable={source.id})
+    monkeypatch.setattr(achievement_detail, "fetch_detail_outcome", fake)
+    monkeypatch.setattr(unlock_backfill, "PAUSE_BETWEEN_GAMES", 0)
+    unlock_backfill.start(db, user)
+
+    for day in range(10):
+        await unlock_backfill.run_batch(db, user, now=NIGHT + timedelta(days=day))
+
+    assert [s.id for s in unlock_backfill.candidates(db, user, now=NIGHT + timedelta(days=10))] == [source.id]
+    assert unlock_backfill.counts(db, user)["gave_up"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_game_that_could_not_be_reached_waits_before_the_next_try(db, monkeypatch):
+    user = make_user(db)
+    stuck = _source(db, user, appid=1, last_played=datetime(2026, 12, 1))
+    other = _source(db, user, appid=2, last_played=datetime(2026, 1, 1))
+    fake = Fetcher(db, unreachable={stuck.id})
+    monkeypatch.setattr(achievement_detail, "fetch_detail_outcome", fake)
+    monkeypatch.setattr(unlock_backfill, "PAUSE_BETWEEN_GAMES", 0)
+    unlock_backfill.start(db, user, anytime=True)
+
+    await unlock_backfill.run_batch(db, user, now=NIGHT)
+    fake.calls.clear()
+    await unlock_backfill.run_batch(db, user, now=NIGHT + timedelta(minutes=10))
+
+    assert [c[0] for c in fake.calls] == []  # `other` was dated on the first tick; `stuck` is cooling down
+    await unlock_backfill.run_batch(db, user, now=NIGHT + timedelta(hours=7))
+    assert [c[0] for c in fake.calls] == [stuck.id]
+
+
+@pytest.mark.asyncio
+async def test_only_games_that_are_cooling_down_does_not_end_the_run(db, monkeypatch):
+    user = make_user(db)
+    source = _source(db, user)
+    monkeypatch.setattr(achievement_detail, "fetch_detail_outcome", Fetcher(db, unreachable={source.id}))
+    monkeypatch.setattr(unlock_backfill, "PAUSE_BETWEEN_GAMES", 0)
+    unlock_backfill.start(db, user)
+
+    await unlock_backfill.run_batch(db, user, now=NIGHT)
+    result = await unlock_backfill.run_batch(db, user, now=NIGHT + timedelta(minutes=10))
+
+    assert result["reason"] == "waiting to retry"
+    assert unlock_backfill.get_state(db, user).status == "running"

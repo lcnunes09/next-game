@@ -18,7 +18,9 @@ How it stays gentle:
   budget is busy, and skipped (with a note, no attempt counted) while the
   PlayStation sign-in is missing or expired.
 - It stops early when MAX_CONSECUTIVE_FAILURES fetches in a row return nothing.
-- Every game is asked for at most MAX_ATTEMPTS times.
+- A game is given up on only after MAX_ATTEMPTS real answers of "no achievements".
+  A failed call (network, rate limit, expired sign-in) uses no attempt; the game
+  just waits RETRY_COOLDOWN before the next try, however many nights that takes.
 
 Resumable: a mark row per game copy records what was done, so pause, stop,
 a restart of the app or a crash lose nothing. Notes and logs hold fixed words
@@ -28,7 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import func
@@ -47,6 +49,10 @@ logger = logging.getLogger(__name__)
 BATCH_SIZE = 5
 PAUSE_BETWEEN_GAMES = 3.0
 MAX_ATTEMPTS = 3
+#: A game that gave no usable answer (an empty one, or a failed call) is left
+#: alone this long before the next try, so a few awkward games cannot hog
+#: every tick.
+RETRY_COOLDOWN = timedelta(hours=6)
 MAX_CONSECUTIVE_FAILURES = 3
 #: Quiet hours in UTC: after the evening, before the 06:00 Steam sync.
 QUIET_START = 1
@@ -60,7 +66,7 @@ PSN_BACKFILL_CEILING = 40
 _PSN_PLATFORMS = (platforms.PS5, platforms.PS4, platforms.PS3, platforms.PS_VITA)
 _PLATFORMS = (platforms.STEAM, *_PSN_PLATFORMS)
 
-NOTE_STOPPED_EARLY = "Stopped early: several fetches in a row returned nothing. Will try again at the next tick."
+NOTE_STOPPED_EARLY = "Stopped early: several fetches in a row returned nothing. Those games are tried again later."
 NOTE_PSN_SIGN_IN = "PlayStation games skipped: the PlayStation sign-in is missing or has expired. Sign in again to continue them."
 NOTE_NO_STEAM = "Steam games skipped: no Steam account is linked."
 
@@ -161,17 +167,27 @@ def _marks(db: Session, user: User, outcome: str, *, at_limit: Optional[bool] = 
     return query.scalar() or 0
 
 
-def candidates(db: Session, user: User) -> list[UserGameSource]:
-    """Games still to fetch, most recently played first."""
+def _naive_utc(moment: datetime) -> datetime:
+    return moment.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def candidates(db: Session, user: User, *, now: Optional[datetime] = None,
+               ignore_cooldown: bool = False) -> list[UserGameSource]:
+    """Games still to fetch, most recently played first. Unless ignore_cooldown,
+    games tried within RETRY_COOLDOWN are left out."""
     exhausted = (
         db.query(UnlockBackfillMark.user_game_source_id)
         .filter(
             (UnlockBackfillMark.outcome == "done") | (UnlockBackfillMark.attempts >= MAX_ATTEMPTS)
         )
     )
+    query = _eligible(db, user).filter(~UserGameSource.id.in_(exhausted))
+    if not ignore_cooldown:
+        cutoff = _naive_utc((now or datetime.now(timezone.utc)) - RETRY_COOLDOWN)
+        cooling = db.query(UnlockBackfillMark.user_game_source_id).filter(UnlockBackfillMark.checked_at > cutoff)
+        query = query.filter(~UserGameSource.id.in_(cooling))
     return (
-        _eligible(db, user)
-        .filter(~UserGameSource.id.in_(exhausted))
+        query
         .order_by(UserGameSource.last_played.is_(None), UserGameSource.last_played.desc(), UserGameSource.id)
         .all()
     )
@@ -181,21 +197,24 @@ def counts(db: Session, user: User) -> dict:
     """Totals only. done: dated games. gave_up: tried the maximum, nothing came back."""
     return {
         "done": _marks(db, user, "done"),
-        "remaining": len(candidates(db, user)),
+        "remaining": len(candidates(db, user, ignore_cooldown=True)),
         "gave_up": _marks(db, user, "failed", at_limit=True),
     }
 
 
 # ── the fetch ────────────────────────────────────────────────────────────────
 
-def _mark(db: Session, source: UserGameSource, *, ok: bool) -> None:
+def _mark(db: Session, source: UserGameSource, outcome: str, now: datetime) -> None:
+    """outcome: "done", "failed" (a real empty answer, uses an attempt) or
+    "retry" (the call did not work, uses none)."""
     mark = db.get(UnlockBackfillMark, source.id)
     if mark is None:
-        mark = UnlockBackfillMark(user_game_source_id=source.id, outcome="done", attempts=0)
+        mark = UnlockBackfillMark(user_game_source_id=source.id, outcome=outcome, attempts=0)
         db.add(mark)
-    mark.attempts = (mark.attempts or 0) + 1
-    mark.outcome = "done" if ok else "failed"
-    mark.checked_at = datetime.now(timezone.utc)
+    if outcome != "retry":
+        mark.attempts = (mark.attempts or 0) + 1
+    mark.outcome = outcome
+    mark.checked_at = _naive_utc(now)
     db.commit()
 
 
@@ -235,10 +254,12 @@ async def run_batch(db: Session, user: User, *, now: Optional[datetime] = None) 
     if not (state.anytime or in_quiet_hours(now)):
         return {"ran": False, "reason": "outside quiet hours"}
 
-    todo = candidates(db, user)
-    if not todo:
+    if not candidates(db, user, ignore_cooldown=True):
         _set_status(db, user, "done", note="Finished: every game with unlocks has its dates.")
         return {"ran": False, "reason": "finished"}
+    todo = candidates(db, user, now=now)
+    if not todo:
+        return {"ran": False, "reason": "waiting to retry"}
 
     steam_id = _steam_id(db, user)
     psn_ok = _psn_signed_in(db, user, now)
@@ -268,10 +289,10 @@ async def run_batch(db: Session, user: User, *, now: Optional[datetime] = None) 
         if handled:
             await asyncio.sleep(PAUSE_BETWEEN_GAMES)
         handled += 1
-        rows = await achievement_detail.fetch_and_persist_achievement_detail(
+        answer, rows = await achievement_detail.fetch_detail_outcome(
             db, source, steam_id=steam_id, lane=Lane.BACKGROUND,
         )
-        _mark(db, source, ok=bool(rows))
+        _mark(db, source, "done" if rows else ("failed" if answer == "answered" else "retry"), now)
         if rows:
             fetched += 1
             failures_in_row = 0
