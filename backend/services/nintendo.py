@@ -71,14 +71,16 @@ DAILY_SUMMARIES_PATH = "/v2/actions/playSummary/fetchDailySummaries"
 
 #: The Parental Controls app version the requests present themselves as.
 #: Nintendo raises the minimum and answers "400 update_required" when this is
-#: too old (seen Nov-Dec 2026). To update: look up the current values in
+#: too old (seen Nov-Dec 2026). To update: read the current values in
 #: pynintendoparental's const.py (MOBILE_APP_VERSION / MOBILE_APP_BUILD,
-#: github.com/pantherale0/pynintendoparental) or nxapi's src/api/moon.ts, set
-#: both here, and run the Nintendo tests. Change nothing else.
+#: github.com/pantherale0/pynintendoparental), set both here, and run the
+#: Nintendo tests. They were 2.7.0 / 740 on 2026-12-24. Do not copy from
+#: nxapi: it still uses 1.17.0 and the retired paths.
 MOON_APP_DISPLAY_VERSION = "2.7.0"
 MOON_APP_BUILD = "740"
 MOON_OS = "ANDROID"
 MOON_OS_VERSION = "34"
+MOON_DEVICE_MODEL = "Pixel 4 XL"
 
 SCOPE = (
     "openid user user.mii moonUser:administration moonDevice:create "
@@ -92,6 +94,7 @@ _MOON_HEADERS = {
     "X-Moon-App-Id": "com.nintendo.znma",
     "X-Moon-Os": MOON_OS,
     "X-Moon-Os-Version": MOON_OS_VERSION,
+    "X-Moon-Model": MOON_DEVICE_MODEL,
     "X-Moon-TimeZone": "UTC",
     "X-Moon-Os-Language": "en-GB",
     "X-Moon-App-Language": "en-GB",
@@ -109,6 +112,20 @@ SWITCH_REQUEST_REJECTED = (
     "Nintendo turned down the request. This usually means Nintendo changed "
     "its Parental Controls service and NextGame needs an update. Nothing is "
     "wrong with your account or link — try again after the next update."
+)
+SWITCH_NOTHING_FOUND = (
+    "Nintendo said it found nothing for this account. Either no Switch console "
+    "is paired yet (pair it with the Nintendo Switch Parental Controls app, "
+    "then sync again), or Nintendo changed its service and NextGame needs an "
+    "update."
+)
+SWITCH_REFUSED_UNEXPLAINED = (
+    "Nintendo refused the request without saying why. Try again later; if it "
+    "keeps happening, NextGame may need an update."
+)
+SWITCH_REPLY_UNEXPECTED = (
+    "Nintendo's reply looked different than expected, so nothing was imported. "
+    "NextGame may need an update."
 )
 SWITCH_UNREACHABLE = (
     "Nintendo could not be reached just now. Try the sync again in a moment."
@@ -457,9 +474,14 @@ def _moon_get(
         if status in (401, 403):
             raise NintendoAuthenticationError(sync_messages.SWITCH_LINK_STOPPED) from None
         if status == 404:
-            raise _NoSuchResource() from None
+            raise NintendoRequestRejectedError(SWITCH_NOTHING_FOUND) from None
         if status >= 500 or status in (408, 429):
             raise NintendoRequestRejectedError(SWITCH_UNREACHABLE) from None
+        code = _error_code(exc.response)
+        if code:
+            logger.warning("Nintendo Moon refusal code: %s", code)
+        if status == 400 and code != "update_required":
+            raise NintendoRequestRejectedError(SWITCH_REFUSED_UNEXPLAINED) from None
         raise NintendoRequestRejectedError(SWITCH_REQUEST_REJECTED) from None
     except httpx.HTTPError as exc:
         logger.warning("Nintendo Moon request failed: %s", type(exc).__name__)
@@ -467,9 +489,26 @@ def _moon_get(
     return _json_or_unreadable(response)
 
 
-class _NoSuchResource(Exception):
-    """Nintendo has nothing at that path (a 404) — for the device list, that
-    means no console is paired."""
+def _error_code(response: httpx.Response) -> Optional[str]:
+    """Nintendo's `errorCode` from a refusal body, short and safe to log; the
+    rest of the body is never read out."""
+    try:
+        code = response.json().get("errorCode")
+    except (ValueError, AttributeError):
+        return None
+    return code[:40] if isinstance(code, str) else None
+
+
+def _expect_list(reply: dict, key: str) -> list:
+    """The list under `key`, or an error when the reply lacks it — otherwise a
+    renamed key would look like an empty library. Logs the key names only."""
+    value = reply.get(key)
+    if not isinstance(value, list):
+        logger.warning(
+            "Nintendo Moon reply lacks %r; it has keys %s", key, sorted(map(str, reply))[:10]
+        )
+        raise NintendoRequestRejectedError(SWITCH_REPLY_UNEXPECTED)
+    return value
 
 
 def fetch_library(
@@ -492,23 +531,17 @@ def fetch_library(
     is the per-sync call, run from a Celery task, not while a user waits.
     """
     token = _mint_access_token(session_token, lane=lane, timeout=timeout, return_moon_token=True)
-    try:
-        devices = _moon_get(token, OWNED_DEVICES_PATH, lane=lane, timeout=timeout).get("ownedDevices") or []
-    except _NoSuchResource:
-        devices = []
+    devices = _expect_list(_moon_get(token, OWNED_DEVICES_PATH, lane=lane, timeout=timeout), "ownedDevices")
 
     titles: dict[str, NintendoTitle] = {}
     for device in devices:
         device_id = device.get("deviceId")
         if not device_id:
             continue
-        try:
-            reply = _moon_get(
-                token, DAILY_SUMMARIES_PATH, lane=lane, timeout=timeout, params={"deviceId": device_id}
-            )
-        except _NoSuchResource:
-            continue
-        _accumulate(titles, reply.get("dailySummaries") or [])
+        reply = _moon_get(
+            token, DAILY_SUMMARIES_PATH, lane=lane, timeout=timeout, params={"deviceId": device_id}
+        )
+        _accumulate(titles, _expect_list(reply, "dailySummaries"))
 
     return {"titles": list(titles.values()), "device_count": len(devices)}
 

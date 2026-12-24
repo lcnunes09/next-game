@@ -543,14 +543,80 @@ class TestMoonRequests:
                 nintendo.fetch_library("session-token", "na-123")
         assert str(exc.value) == nintendo.sync_messages.SWITCH_LINK_STOPPED
 
-    def test_a_404_for_devices_means_no_paired_console(self):
+    def test_a_404_for_devices_does_not_claim_no_console_is_paired(self):
         with respx.mock:
             self._mock_token()
             respx.get(f"{nintendo.MOON_API_BASE}{nintendo.OWNED_DEVICES_PATH}").mock(
                 return_value=httpx.Response(404)
             )
+            with pytest.raises(nintendo.NintendoRequestRejectedError) as exc:
+                nintendo.fetch_library("session-token", "na-123")
+        assert str(exc.value) == nintendo.SWITCH_NOTHING_FOUND
+        assert "needs an update" in nintendo.SWITCH_NOTHING_FOUND
+        assert "pair" in nintendo.SWITCH_NOTHING_FOUND
+
+    def test_a_404_for_a_devices_summaries_is_not_dropped_silently(self, caplog):
+        with respx.mock:
+            self._mock_token()
+            respx.get(f"{nintendo.MOON_API_BASE}{nintendo.OWNED_DEVICES_PATH}").mock(
+                return_value=httpx.Response(200, json={"ownedDevices": [{"deviceId": "device-1"}]})
+            )
+            respx.get(f"{nintendo.MOON_API_BASE}{nintendo.DAILY_SUMMARIES_PATH}").mock(
+                return_value=httpx.Response(404)
+            )
+            with pytest.raises(nintendo.NintendoRequestRejectedError) as exc:
+                nintendo.fetch_library("session-token", "na-123")
+        assert str(exc.value) == nintendo.SWITCH_NOTHING_FOUND
+
+    def test_an_other_400_gets_its_own_message(self):
+        with respx.mock:
+            self._mock_token()
+            respx.get(f"{nintendo.MOON_API_BASE}{nintendo.OWNED_DEVICES_PATH}").mock(
+                return_value=httpx.Response(400, json={"errorCode": "something_else"})
+            )
+            with pytest.raises(nintendo.NintendoRequestRejectedError) as exc:
+                nintendo.fetch_library("session-token", "na-123")
+        assert str(exc.value) == nintendo.SWITCH_REFUSED_UNEXPLAINED
+
+    def test_a_devices_reply_without_the_expected_key_is_an_error_not_an_empty_library(self, caplog):
+        with respx.mock:
+            self._mock_token()
+            respx.get(f"{nintendo.MOON_API_BASE}{nintendo.OWNED_DEVICES_PATH}").mock(
+                return_value=httpx.Response(200, json={"items": [{"deviceId": "secret-device"}]})
+            )
+            with caplog.at_level("WARNING"):
+                with pytest.raises(nintendo.NintendoRequestRejectedError) as exc:
+                    nintendo.fetch_library("session-token", "na-123")
+        assert str(exc.value) == nintendo.SWITCH_REPLY_UNEXPECTED
+        assert "ownedDevices" in caplog.text
+        assert "secret-device" not in caplog.text
+
+    def test_a_summaries_reply_without_the_expected_key_is_an_error(self, caplog):
+        with respx.mock:
+            self._mock_token()
+            respx.get(f"{nintendo.MOON_API_BASE}{nintendo.OWNED_DEVICES_PATH}").mock(
+                return_value=httpx.Response(200, json={"ownedDevices": [{"deviceId": "device-1"}]})
+            )
+            respx.get(f"{nintendo.MOON_API_BASE}{nintendo.DAILY_SUMMARIES_PATH}").mock(
+                return_value=httpx.Response(200, json={"items": [{"date": "2026-01-01"}]})
+            )
+            with caplog.at_level("WARNING"):
+                with pytest.raises(nintendo.NintendoRequestRejectedError) as exc:
+                    nintendo.fetch_library("session-token", "na-123")
+        assert str(exc.value) == nintendo.SWITCH_REPLY_UNEXPECTED
+        assert "dailySummaries" in caplog.text
+
+    def test_an_account_with_no_consoles_still_reports_zero_devices(self):
+        with respx.mock:
+            self._mock_token()
+            respx.get(f"{nintendo.MOON_API_BASE}{nintendo.OWNED_DEVICES_PATH}").mock(
+                return_value=httpx.Response(200, json={"ownedDevices": []})
+            )
             result = nintendo.fetch_library("session-token", "na-123")
         assert result == {"titles": [], "device_count": 0}
+
+    def test_sends_the_model_header(self):
+        assert nintendo._MOON_HEADERS["X-Moon-Model"] == nintendo.MOON_DEVICE_MODEL
 
     def test_a_server_error_says_nintendo_could_not_be_reached(self):
         with respx.mock:
