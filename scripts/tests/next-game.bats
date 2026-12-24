@@ -1854,8 +1854,11 @@ use_fake_op() {
   cat > "$NG_TEST_DIR/bin/op" <<'FAKE'
 #!/usr/bin/env bash
 echo "$*" >> "$NG_TEST_DIR/op-calls"
-if [[ "$1" != run ]]; then echo "fake op: unsupported: $1" >&2; exit 2; fi
-[[ -f "$NG_TEST_DIR/op-fails" ]] && { echo "[ERROR] not signed in" >&2; exit 1; }
+# whoami is the one read-only question the script asks before doing anything:
+# it prints no secret, and fails the way the real one does when signed out.
+if [[ "$1" != run && "$1" != whoami ]]; then echo "fake op: unsupported: $1" >&2; exit 2; fi
+[[ -f "$NG_TEST_DIR/op-fails" ]] && { echo "[ERROR] You are not currently signed in." >&2; exit 1; }
+[[ "$1" == whoami ]] && exit 0
 shift
 tpl=""
 while [[ $# -gt 0 && "$1" != -- ]]; do
@@ -2021,6 +2024,143 @@ last_secret_log() { tail -n 1 "$NG_TEST_DIR/secret-log"; }
   run "$SCRIPTS/next-game" up
   [ "$status" -ne 0 ]
   run ! grep -qx "compose up -d" "$NG_TEST_CALLS"
+}
+
+# Not signed in to 1Password must be caught before anything changes: no backup,
+# no pull, no Docker call. The message names every way out in plain words.
+assert_signin_help() {
+  [[ "$output" == *"not signed in to 1Password"* ]]
+  [[ "$output" == *'eval $(op signin)'* ]]
+  [[ "$output" == *"op account add"* ]]
+  [[ "$output" == *"next-game secrets off"* ]]
+  [[ "$output" != *"[ERROR]"* ]]
+}
+
+@test "update with 1Password signed out stops first: no backup, no pull, no rebuild" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-fails"
+  : > "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" update
+  [ "$status" -ne 0 ]
+  assert_signin_help
+  [[ "$output" == *"next-game update"* ]]
+  [[ "$output" != *"Backup saved"* ]]
+  [[ "$output" != *"Rebuilding"* ]]
+  run ! grep -q "^compose up" "$NG_TEST_CALLS"
+  [ -z "$(backups)" ]
+}
+
+@test "rebuild with 1Password signed out stops first and changes nothing" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-fails"
+  : > "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" rebuild
+  [ "$status" -ne 0 ]
+  assert_signin_help
+  [[ "$output" == *"next-game rebuild"* ]]
+  [[ "$output" != *"Backup saved"* ]]
+  run ! grep -q "^compose up" "$NG_TEST_CALLS"
+}
+
+@test "up with 1Password signed out explains how to sign in" {
+  use_fake_op; write_template; secrets_on
+  : > "$NG_TEST_DIR/op-fails"
+  : > "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" up
+  [ "$status" -ne 0 ]
+  assert_signin_help
+  [[ "$output" == *"next-game up"* ]]
+  run ! grep -q "^compose up" "$NG_TEST_CALLS"
+}
+
+@test "wipe-db and restore with 1Password signed out stop before touching the database" {
+  use_fake_op; write_template; secrets_on
+  : > "$NG_TEST_DIR/op-fails"
+  : > "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" wipe-db
+  [ "$status" -ne 0 ]
+  assert_signin_help
+  printf 'x' > "$NG_TEST_DIR/some.dump"
+  run "$SCRIPTS/next-game" restore "$NG_TEST_DIR/some.dump"
+  [ "$status" -ne 0 ]
+  assert_signin_help
+  run ! grep -qE "dropdb|stop" "$NG_TEST_CALLS"
+}
+
+@test "lan on and off with 1Password signed out save nothing while the frontend runs" {
+  use_fake_op; write_template; secrets_on
+  printf 'postgres\nfrontend\nbackend\n' > "$NG_TEST_DIR/running"
+  : > "$NG_TEST_DIR/op-fails"
+  run "$SCRIPTS/next-game" lan on 192.168.1.50
+  [ "$status" -ne 0 ]
+  assert_signin_help
+  [ ! -e "$NG_CONFIG_DIR/lan-host" ]
+  run "$SCRIPTS/next-game" lan status
+  [[ "$output" == *"off"* ]]
+}
+
+@test "ai failure text names eval for the sign-in" {
+  use_fake_op; write_template; secrets_on
+  printf 'postgres\nfrontend\nbackend\nollama\n' > "$NG_TEST_DIR/running"
+  : > "$NG_TEST_DIR/op-fails"
+  run "$SCRIPTS/next-game" ai off
+  [ "$status" -ne 0 ]
+  assert_signin_help
+  run "$SCRIPTS/next-game" ai status
+  [[ "$output" == *"AI: on"* ]]
+}
+
+@test "dev stops with the sign-in steps when signed out (the op run backstop)" {
+  fake_dev_tools; use_fake_op; write_template; secrets_on
+  : > "$NG_TEST_DIR/op-fails"
+  run "$SCRIPTS/next-game" dev backend
+  [ "$status" -ne 0 ]
+  assert_signin_help
+}
+
+@test "a command that must start the stopped app stops first when signed out" {
+  use_fake_op; write_template with-key; secrets_on
+  : > "$NG_TEST_DIR/op-fails"
+  : > "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" encrypt-tokens
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"Backup saved"* ]]
+  run ! grep -q "^compose up" "$NG_TEST_CALLS"
+}
+
+@test "the sign-in message mentions unlocking the 1Password app" {
+  use_fake_op; write_template; secrets_on
+  : > "$NG_TEST_DIR/op-fails"
+  run "$SCRIPTS/next-game" up
+  [[ "$output" == *"unlock the app"* ]]
+}
+
+@test "once signed in again, the same update goes through" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-fails"
+  run "$SCRIPTS/next-game" update
+  [ "$status" -ne 0 ]
+  rm "$NG_TEST_DIR/op-fails"
+  run "$SCRIPTS/next-game" update
+  [ "$status" -eq 0 ]
+  grep -q "^compose up -d --build" "$NG_TEST_CALLS"
+}
+
+@test "with the .env file in use, a signed-out op is never asked about" {
+  use_fake_op; write_template
+  : > "$NG_TEST_DIR/op-fails"
+  run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  [ -z "$(op_calls)" ]
+}
+
+@test "help shows the sign-in check with an example" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"not signed in"* ]]
+  [[ "$output" == *"eval "* ]]
 }
 
 @test "rebuild and the AI switch also go through op run" {
