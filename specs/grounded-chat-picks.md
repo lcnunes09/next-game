@@ -106,10 +106,11 @@ Each item is a small PR. Written 2026-12-24.
 ### Cold start
 The ranker learns taste from games with playtime (or rated with playtime). With none it returns nothing, and the chat used to say it found no games, which was untrue.
 - [x] With no played games the chat suggests well-rated games from the Discover pool (same exclusions: owned, hidden, dismissed, editions), genres already in the library first, then best IGDB rating first.
-- [x] The answer opens by saying nothing is played yet, so taste cannot be matched, and that suggestions get more personal as the player plays and rates.
-- [x] A cold reason states only the IGDB rating and how many games of that genre the library holds ("none played yet"). It claims no similarity and shows no "Strength".
+- [x] The answer opens with a note that says only what is true: an empty library ("Your library is empty"), only hidden games with play time, games with a played status but no usable play time, or nothing played yet. "Starting with genres you already own" appears only when a pick matches a library genre. Hidden games never feed the library-genre preference.
+- [x] A cold reason states only the IGDB rating and how many games of that genre the library holds ("none played yet" only when nothing is played; an empty library claims nothing about it). It claims no similarity and shows no "Strength".
 - [x] With 1 or 2 played games the ranker is used and the answer opens with "I'm going on only N games you have played, so these matches are rough".
 - [x] Cold picks are not saved as deliveries: they are not ranker output, so outcomes measured from them would skew calibration. The "I already have X" feedback still works.
+- The ratings sentence counts ratings on games with no play time, which the ranker ignores for taste; it is accurate, so left as is.
 - Threshold: fewer than 3 seed games (`COLD_START_SEEDS`). A guess, to be revisited with real calibration data.
 
 ### Ratings in reasons
