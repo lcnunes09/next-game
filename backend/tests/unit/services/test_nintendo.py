@@ -61,13 +61,42 @@ class TestParseRedirect:
         assert code == "abc"
         assert state == "xyz"
 
-    def test_an_unrelated_url_is_rejected(self):
-        with pytest.raises(nintendo.NintendoAuthenticationError):
-            nintendo.parse_redirect("https://example.com/not-the-right-thing")
+    def test_a_fragment_with_extra_fields_still_works(self):
+        # The shape Nintendo's page really produces: session_state first.
+        pasted = f"npf{nintendo.CLIENT_ID}://auth#session_state=s1&session_token_code=eyJ.a.b&state=1.ver.2.sig"
+        code, state = nintendo.parse_redirect(pasted)
+        assert code == "eyJ.a.b"
+        assert state == "1.ver.2.sig"
 
-    def test_a_url_missing_state_is_rejected(self):
-        with pytest.raises(nintendo.NintendoAuthenticationError):
+    def test_tolerates_quotes_wrapped_lines_and_html_escaped_ampersands(self):
+        pasted = f'"npf{nintendo.CLIENT_ID}://auth#session_token_code=abc&amp;\nstate=xyz"'
+        assert nintendo.parse_redirect(pasted) == ("abc", "xyz")
+
+    def test_the_sign_in_page_address_gets_its_own_message(self):
+        pasted = f"https://accounts.nintendo.com/connect/1.0.0/authorize?client_id={nintendo.CLIENT_ID}&state=xyz"
+        with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+            nintendo.parse_redirect(pasted)
+        assert str(exc.value) == nintendo.PASTED_PAGE_ADDRESS
+
+    def test_an_unrelated_text_is_not_recognised(self):
+        with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+            nintendo.parse_redirect("hello there")
+        assert str(exc.value) == nintendo.LINK_NOT_RECOGNISED
+
+    def test_a_url_missing_state_says_the_link_was_cut_short(self):
+        with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
             nintendo.parse_redirect(f"npf{nintendo.CLIENT_ID}://auth?session_token_code=abc")
+        assert str(exc.value) == nintendo.LINK_MISSING_CODE
+
+    def test_a_refused_sign_in_is_reported_as_such(self):
+        with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+            nintendo.parse_redirect(f"npf{nintendo.CLIENT_ID}://auth#error=access_denied&state=xyz")
+        assert str(exc.value) == nintendo.LINK_DECLINED
+
+    def test_the_pasted_secret_is_never_in_the_error(self):
+        with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+            nintendo.parse_redirect(f"npf{nintendo.CLIENT_ID}://auth?session_token_code=SECRETCODE")
+        assert "SECRETCODE" not in str(exc.value)
 
 
 class TestExchangeSessionTokenCode:
@@ -111,6 +140,45 @@ class TestExchangeSessionTokenCode:
             )
             with pytest.raises(nintendo.NintendoAuthenticationError):
                 nintendo.exchange_session_token_code("code", "verifier")
+
+    def test_a_rejected_code_says_used_or_expired_and_logs_only_the_status(self, caplog):
+        with respx.mock:
+            respx.post(f"{nintendo.NA_API_BASE}/api/session_token").mock(
+                return_value=httpx.Response(400, json={"error": "invalid_grant", "code": "SECRETCODE"})
+            )
+            with caplog.at_level("WARNING"):
+                with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+                    nintendo.exchange_session_token_code("SECRETCODE", "SECRETVERIFIER")
+        assert str(exc.value) == nintendo.LINK_USED_OR_EXPIRED
+        assert "400" in caplog.text
+        assert "SECRET" not in caplog.text
+
+    def test_a_nintendo_outage_says_unreachable_not_expired(self):
+        with respx.mock:
+            respx.post(f"{nintendo.NA_API_BASE}/api/session_token").mock(
+                return_value=httpx.Response(503)
+            )
+            with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+                nintendo.exchange_session_token_code("code", "verifier")
+        assert str(exc.value) == nintendo.LINK_UNREACHABLE
+
+    @pytest.mark.parametrize("status", [408, 429])
+    def test_a_throttled_or_timed_out_nintendo_says_unreachable(self, status):
+        with respx.mock:
+            respx.post(f"{nintendo.NA_API_BASE}/api/session_token").mock(return_value=httpx.Response(status))
+            with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+                nintendo.exchange_session_token_code("code", "verifier")
+        assert str(exc.value) == nintendo.LINK_UNREACHABLE
+
+    def test_unreachable_advice_does_not_say_to_reuse_the_single_use_link(self):
+        assert "same link" not in nintendo.LINK_UNREACHABLE
+
+    def test_a_network_failure_says_unreachable(self):
+        with respx.mock:
+            respx.post(f"{nintendo.NA_API_BASE}/api/session_token").mock(side_effect=httpx.ConnectError("boom"))
+            with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+                nintendo.exchange_session_token_code("code", "verifier")
+        assert str(exc.value) == nintendo.LINK_UNREACHABLE
 
     def test_a_200_with_no_session_token_raises(self):
         with respx.mock:
@@ -180,6 +248,21 @@ def _daily_summary(date: str, entries: list[tuple[str, int, str, str]]) -> dict:
             }
         ],
     }
+
+
+class TestLinkAccountIdentityFailure:
+    def test_a_failed_identity_fetch_says_to_start_over(self):
+        with respx.mock:
+            respx.post(f"{nintendo.NA_API_BASE}/api/session_token").mock(
+                return_value=httpx.Response(200, json={"session_token": "real-token"})
+            )
+            respx.post(f"{nintendo.NA_API_BASE}/api/token").mock(
+                return_value=httpx.Response(200, json={"access_token": "a"})
+            )
+            respx.get(f"{nintendo.NA_ACCOUNT_API_BASE}/users/me").mock(return_value=httpx.Response(500))
+            with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
+                nintendo.link_account("code", "verifier")
+        assert str(exc.value) == nintendo.LINK_IDENTITY_FAILED
 
 
 class TestFetchLibrary:

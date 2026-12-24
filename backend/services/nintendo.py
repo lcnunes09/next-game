@@ -143,31 +143,82 @@ def authorization_url(challenge: str, state: str) -> str:
     return f"{NA_API_BASE}/authorize?{urlencode(params)}"
 
 
+#: Shown when the pasted text is the sign-in page's own address (https://...)
+#: rather than the redirect link behind the red button.
+PASTED_PAGE_ADDRESS = (
+    "That's the address of the Nintendo sign-in page, not the link behind the "
+    "red button. Right-click the red button on that page, choose Copy link, "
+    "and paste that here."
+)
+LINK_NOT_RECOGNISED = (
+    "That doesn't look like the link behind the red button — it should start "
+    "with npf and contain session_token_code. Right-click the button, choose "
+    "Copy link, and paste the whole thing."
+)
+LINK_MISSING_CODE = (
+    "That link is missing the sign-in code. Copy the whole address, including "
+    "everything after the '#' or '?'."
+)
+LINK_DECLINED = (
+    "Nintendo reported that the sign-in was cancelled or refused. Start the "
+    "link again and choose the red button."
+)
+LINK_USED_OR_EXPIRED = (
+    "Nintendo rejected that link — it was already used or has expired. Start "
+    "the link again and paste the new one."
+)
+LINK_UNREACHABLE = (
+    "Nintendo could not be reached just now. Try again in a moment, and if "
+    "it still fails, start the link again to get a new one."
+)
+LINK_IDENTITY_FAILED = (
+    "Nintendo accepted the sign-in but would not share the account details. "
+    "That link is now used up — start the link again."
+)
+
+
+def _clean_pasted(pasted: str) -> str:
+    """Strip what copying leaves around the link: whitespace, quotes or angle
+    brackets, and HTML-escaped ampersands. Never logged."""
+    cleaned = "".join(pasted.split())  # a wrapped paste may contain newlines
+    cleaned = cleaned.strip("\"'<>`")
+    return cleaned.replace("&amp;", "&")
+
+
 def parse_redirect(pasted: str) -> tuple[str, str]:
     """(session_token_code, state) out of the URL the user pasted back.
 
-    The browser lands on `npf<client_id>://auth?session_token_code=...&
-    state=...` (or, depending on the browser, the same pair as a URL
-    fragment rather than a query string) and fails to open it — there is no
-    handler registered for a scheme only Nintendo's own native apps claim.
-    Both shapes are checked since nothing about which one a given browser
-    surfaces has been confirmed yet (see specs/nintendo-switch-sync.md's
-    open questions).
-    """
-    pasted = pasted.strip()
-    parsed = urlparse(pasted)
-    query = parse_qs(parsed.query)
-    if not query.get("session_token_code") and parsed.fragment:
-        query = parse_qs(parsed.fragment)
+    The browser lands on `npf<client_id>://auth#session_token_code=...&
+    state=...` (Nintendo uses a fragment; a query string is accepted too)
+    and fails to open it — there is no handler registered for a scheme only
+    Nintendo's own native apps claim. The red button's own link has the same
+    shape, so copying it works as well.
 
-    code = (query.get("session_token_code") or [None])[0]
-    state = (query.get("state") or [None])[0]
+    Every failure says which mistake it was, because the cause differs: the
+    sign-in page's address pasted by mistake, a link of the wrong shape, or
+    a link cut short. The pasted text itself is never echoed or logged — it
+    acts like a temporary sign-in.
+    """
+    cleaned = _clean_pasted(pasted)
+    if not cleaned:
+        raise NintendoAuthenticationError(LINK_NOT_RECOGNISED)
+
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() in ("http", "https"):
+        raise NintendoAuthenticationError(PASTED_PAGE_ADDRESS)
+
+    query = parse_qs(parsed.query)
+    fragment = parse_qs(parsed.fragment)
+    values = {**query, **fragment}
+    code = (values.get("session_token_code") or [None])[0]
+    state = (values.get("state") or [None])[0]
+
+    if not code and values.get("error"):
+        raise NintendoAuthenticationError(LINK_DECLINED)
+    if not code and not state:
+        raise NintendoAuthenticationError(LINK_NOT_RECOGNISED)
     if not code or not state:
-        raise NintendoAuthenticationError(
-            "That doesn't look like the link Nintendo sent you back to — "
-            "make sure you copied the whole address, including everything "
-            "after the '?'."
-        )
+        raise NintendoAuthenticationError(LINK_MISSING_CODE)
     return code, state
 
 
@@ -197,11 +248,16 @@ def exchange_session_token_code(
             timeout=15,
         )
         response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        # The status code only — the response body and the code itself are
+        # credentials-adjacent and stay out of the logs.
+        logger.warning("Nintendo session_token exchange refused: HTTP %s", exc.response.status_code)
+        if exc.response.status_code >= 500 or exc.response.status_code in (408, 429):
+            raise NintendoAuthenticationError(LINK_UNREACHABLE) from exc
+        raise NintendoAuthenticationError(LINK_USED_OR_EXPIRED) from exc
     except httpx.HTTPError as exc:
-        raise NintendoAuthenticationError(
-            "That Nintendo link didn't work — it may already be used or "
-            "expired. Start the link again and paste the new redirect."
-        ) from exc
+        logger.warning("Nintendo session_token exchange failed: %s", type(exc).__name__)
+        raise NintendoAuthenticationError(LINK_UNREACHABLE) from exc
 
     data = response.json()
     session_token = data.get("session_token")
@@ -276,7 +332,12 @@ def link_account(code: str, verifier: str) -> dict:
     """
     session_token, expires_at = exchange_session_token_code(code, verifier)
     access_token = _mint_access_token(session_token, lane=Lane.INTERACTIVE, timeout=30.0)
-    identity = fetch_identity(access_token)
+    try:
+        identity = fetch_identity(access_token)
+    except httpx.HTTPError as exc:
+        # The code is single-use and already spent here, so say to start over.
+        logger.warning("Nintendo identity fetch failed: %s", type(exc).__name__)
+        raise NintendoAuthenticationError(LINK_IDENTITY_FAILED) from exc
     return {"session_token": session_token, "expires_at": expires_at, **identity}
 
 

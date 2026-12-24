@@ -132,9 +132,9 @@ the same for every install):
 
 1. Go to **Settings → Platforms → Link Nintendo Account** — this opens a
    new tab to sign in with your Nintendo Account
-2. After signing in, your browser will fail to open the page it redirects
-   to (a page only Nintendo's own apps can open) — copy that address from
-   the address bar, or from a "Couldn't open page" screen
+2. Nintendo asks which account to use. Right-click the red button
+   ("Use this account") and choose **Copy link**. The link starts with
+   `npf` and only works once, so paste it right away
 3. Paste it back into the field that appeared in Settings, and press **Link**
 
 Then press **Sync** to import your library. Sync is manual only — nothing
