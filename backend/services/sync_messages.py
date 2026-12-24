@@ -13,7 +13,15 @@ STEAM_PROFILE_NOT_FOUND = (
     "Steam profile not found. Make sure your Steam profile is set to public, then sync again."
 )
 
-XBOX_AUTH_EXPIRED = "The Xbox authorisation is no longer valid. Link the account again."
+XBOX_AUTH_EXPIRED = (
+    "The Xbox authorisation is no longer valid. Select Reconnect to link the account again."
+)
+# Wording older versions stored; still classified as expired until the next sync
+# replaces it. Left out of ALL_CLASSIFIED on purpose: it is covered by the
+# REAL_MESSAGES table in tests/unit/test_sync_error_messages.py.
+XBOX_AUTH_EXPIRED_LEGACY = (
+    "The Xbox authorisation is no longer valid. Link the account again."
+)
 
 PSN_SESSION_EXPIRED = (
     "That PlayStation session has expired — link your account again on the Platforms tab."
@@ -44,7 +52,7 @@ SWITCH_LINK_EXPIRED = "This Nintendo link has expired or was already used. Start
 
 #: Messages that mean "the stored authorisation no longer works".
 TOKEN_EXPIRED_MESSAGES = frozenset({
-    XBOX_AUTH_EXPIRED, PSN_SESSION_EXPIRED, PSN_CODE_REJECTED, PSN_CODE_STOPPED,
+    XBOX_AUTH_EXPIRED, XBOX_AUTH_EXPIRED_LEGACY, PSN_SESSION_EXPIRED, PSN_CODE_REJECTED, PSN_CODE_STOPPED,
     PSN_AUTH_MISSING, TOKEN_UNREADABLE, SWITCH_LINK_STOPPED, SWITCH_LINK_EXPIRED,
 })
 

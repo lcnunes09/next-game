@@ -101,6 +101,63 @@ describe("PlatformsTab", () => {
       expect(api.getXboxLinkUrl).toHaveBeenCalledOnce()
     })
 
+    describe("when the saved authorisation is no longer valid", () => {
+      const expired = platform({
+        platform: "xbox",
+        label: "Xbox",
+        linked: true,
+        sync_last_error: "The Xbox authorisation is no longer valid. Select Reconnect to link the account again.",
+      })
+
+      it("offers a Reconnect button next to Sync and Unlink", async () => {
+        vi.mocked(api.getPlatforms).mockResolvedValue([expired])
+
+        render(<PlatformsTab />)
+
+        expect(await screen.findByRole("button", { name: "Reconnect Xbox" })).toBeInTheDocument()
+        expect(screen.getByRole("button", { name: /^sync/i })).toBeInTheDocument()
+        expect(screen.getByRole("button", { name: /^unlink/i })).toBeInTheDocument()
+      })
+
+      it("starts the normal Xbox link flow when Reconnect is pressed, without unlinking", async () => {
+        const user = userEvent.setup()
+        vi.mocked(api.getPlatforms).mockResolvedValue([expired])
+        vi.mocked(api.getXboxLinkUrl).mockImplementation(() => new Promise(() => {}))
+
+        render(<PlatformsTab />)
+        await user.click(await screen.findByRole("button", { name: "Reconnect Xbox" }))
+
+        expect(api.getXboxLinkUrl).toHaveBeenCalledOnce()
+        expect(api.unlinkPlatform).not.toHaveBeenCalled()
+      })
+
+      it("offers Reconnect after any failed sync, like PlayStation and Switch do", async () => {
+        vi.mocked(api.getPlatforms).mockResolvedValue([{ ...expired, sync_last_error: "Xbox sync failed: timeout" }])
+
+        render(<PlatformsTab />)
+
+        expect(await screen.findByRole("button", { name: "Reconnect Xbox" })).toBeInTheDocument()
+      })
+
+      it("does not offer Reconnect when Xbox is not linked", async () => {
+        vi.mocked(api.getPlatforms).mockResolvedValue([{ ...expired, linked: false }])
+
+        render(<PlatformsTab />)
+
+        await screen.findByText("Xbox")
+        expect(screen.queryByRole("button", { name: "Reconnect Xbox" })).not.toBeInTheDocument()
+      })
+
+      it("does not offer Reconnect while the link works", async () => {
+        vi.mocked(api.getPlatforms).mockResolvedValue([{ ...expired, sync_last_error: null }])
+
+        render(<PlatformsTab />)
+
+        await screen.findByRole("button", { name: /^unlink/i })
+        expect(screen.queryByRole("button", { name: "Reconnect Xbox" })).not.toBeInTheDocument()
+      })
+    })
+
     it("explains the missing app registration when not configured", async () => {
       vi.mocked(api.getPlatforms).mockResolvedValue([
         platform({ platform: "xbox", label: "Xbox", available: false, unavailable_reason: "not_configured" }),

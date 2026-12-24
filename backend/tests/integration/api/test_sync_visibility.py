@@ -102,7 +102,7 @@ class TestSources:
     async def test_expired_token_needs_reconnect(self, client: AsyncClient, db):
         user = make_user(db)
         _link(db, user, platforms.XBOX,
-              sync_last_error="The Xbox authorisation is no longer valid. Link the account again.")
+              sync_last_error=sync_messages.XBOX_AUTH_EXPIRED)
         xbox = _by_platform((await client.get("/api/library/sync-status")).json())["xbox"]
         assert xbox["status"] == "needs_attention"
         assert xbox["error_code"] == "token_expired"

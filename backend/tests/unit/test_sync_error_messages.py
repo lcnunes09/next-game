@@ -7,6 +7,8 @@ from services.sync_status import classify_error
 # The messages exactly as users see them today. A wording change must break
 # this table, so classify_error cannot silently fall back to a generic code.
 REAL_MESSAGES = [
+    ("The Xbox authorisation is no longer valid. Select Reconnect to link the account again.", "token_expired"),
+    # Wording stored by earlier versions must keep classifying as expired.
     ("The Xbox authorisation is no longer valid. Link the account again.", "token_expired"),
     ("That PlayStation session has expired — link your account again on the Platforms tab.", "token_expired"),
     ("That PlayStation code didn't work — it may be malformed, already "
