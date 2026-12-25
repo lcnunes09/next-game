@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, BackgroundTasks
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, defer, joinedload
 from typing import Optional
 
 from database import get_db
@@ -29,8 +29,16 @@ def _base_library_query(user: User, db: Session, include_hidden: bool = False):
     q = (
         db.query(UserGame)
         # sources drive the platform badges; without eager loading each card
-        # costs its own query
-        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
+        # costs its own query. The game's embedding vector (about 1.5 KB) and
+        # artwork candidate list are never part of UserGameRead, yet were read
+        # and decoded for every row of every library request.
+        .options(
+            joinedload(UserGame.game).options(
+                defer(Game.metadata_embedding),
+                defer(Game.igdb_artwork_candidates),
+            ),
+            joinedload(UserGame.sources),
+        )
         .filter(UserGame.user_id == user.id)
     )
     if not include_hidden:
@@ -69,7 +77,8 @@ def get_library(
     offset: int = 0,
     db: Session = Depends(get_db),
 ):
-    query = _base_library_query(user, db, include_hidden)
+    # Ordered so that offset/limit pages never repeat or skip a row.
+    query = _base_library_query(user, db, include_hidden).order_by(UserGame.id)
     games = query.offset(offset).limit(limit).all()
     _attach_subscription_sources(db, user, games)
     return games

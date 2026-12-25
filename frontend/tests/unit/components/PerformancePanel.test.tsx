@@ -67,4 +67,30 @@ describe("PerformancePanel", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(/couldn.t collect performance metrics/i)
     expect(screen.getByRole("button", { name: /refresh/i })).toBeInTheDocument()
   })
+
+  function mockApiCalls(calls: { name: string; status: number }[]) {
+    const real = performance.getEntriesByType.bind(performance)
+    vi.spyOn(performance, "getEntriesByType").mockImplementation((type: string) =>
+      type === "resource"
+        ? (calls.map((c) => ({
+            name: `http://localhost/api/proxy/${c.name}`,
+            duration: 40,
+            transferSize: 500,
+            responseStatus: c.status,
+          })) as unknown as PerformanceEntryList)
+        : real(type)
+    )
+  }
+
+  it("does not flag a 404 on a game's review lookup, but flags a 404 elsewhere", async () => {
+    mockApiCalls([
+      { name: "reviews/game/2156", status: 404 },
+      { name: "stats/summary", status: 404 },
+    ])
+    await renderPanel()
+    const text = document.body.textContent ?? ""
+    expect(text).toContain("1 API call(s) failed or timed out: stats/summary (404")
+    expect(text).not.toContain("failed or timed out: reviews/game/2156")
+    expect(text).not.toMatch(/failed or timed out:[^.]*reviews\/game\/2156/)
+  })
 })

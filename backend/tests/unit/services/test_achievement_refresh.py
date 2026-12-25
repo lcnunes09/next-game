@@ -35,13 +35,14 @@ def _schema(total, hidden=()):
     }
 
 
-def _run(db, argv, *, player, schema=None, reason=None):
+def _run(db, argv, *, player, schema=None, reason=None, live=None):
     """Run the command with Steam's two answers faked; no network is touched.
     `schema` may be a count (a plain schema of that size) or a ready dict."""
     if isinstance(schema, int):
         schema = _schema(schema)
     with patch.object(refresh, "fetch_player_achievements", AsyncMock(return_value=(player, reason))), \
          patch.object(refresh, "fetch_schema", AsyncMock(return_value=schema)), \
+         patch.object(refresh, "fetch_live", AsyncMock(return_value=live)), \
          patch.object(completion_capture, "capture_completion_date_async", AsyncMock()) as capture:
         result = refresh.run(argv, db)
     _run.capture = capture
@@ -300,3 +301,215 @@ def test_percent_and_underscore_in_a_name_are_not_wildcards(db):
     _, lines = _run(db, ["%"], player=_steam(1, 1))
 
     assert any("No game" in line for line in lines)
+
+
+# ── achievements Steam lists but nobody can earn ──────────────────────────────
+
+def _live(count):
+    return frozenset(f"A{i}" for i in range(count))
+
+
+def test_unearnable_achievements_are_not_counted_and_the_mismatch_is_explained(db):
+    """Reported shape: 111 on the account's list, 59 live, 59 unlocked."""
+    user = make_user(db, steam_id=STEAM_ID)
+    ug, source = _owned(db, user, unlocked=59, total=111)
+
+    code, lines = _run(db, ["The Farmer"], player=_steam(59, 111), schema=111, live=_live(59))
+
+    assert code == 0
+    db.refresh(source)
+    db.refresh(ug)
+    assert (source.achievements_unlocked, source.achievements_total) == (59, 59)
+    assert (ug.achievement_unlocked, ug.achievement_count) == (59, 59)
+    assert any("111" in line and "59" in line and "live" in line for line in lines)
+    assert not any(line.startswith("Still locked") for line in lines)
+
+
+def test_an_unanswered_live_list_falls_back_to_the_account_list_with_a_notice(db):
+    user = make_user(db, steam_id=STEAM_ID)
+    _, source = _owned(db, user, unlocked=10, total=20)
+
+    _, lines = _run(db, ["The Farmer"], player=_steam(10, 20), schema=20, live=None)
+
+    db.refresh(source)
+    assert source.achievements_total == 20
+    assert any("did not answer" in line for line in lines)
+
+
+def test_an_empty_answer_changes_nothing(db):
+    """A private profile or a game without stats must never zero a game."""
+    user = make_user(db, steam_id=STEAM_ID)
+    _, source = _owned(db, user, unlocked=47, total=48)
+
+    code, lines = _run(db, ["The Farmer"], player=[], schema=48, live=_live(48))
+
+    assert code == 1
+    db.refresh(source)
+    assert (source.achievements_unlocked, source.achievements_total) == (47, 48)
+
+
+# ── recompute for every game ──────────────────────────────────────────────────
+
+def _inspect_from(table):
+    """A fake of what Steam says per app id: {appid: result dict}."""
+    async def inspect(steam_id, appid):
+        return table.get(appid, {"status": "failed"})
+    return inspect
+
+
+def _ok(unlocked, total, listed):
+    return {"status": "ok", "unlocked": unlocked, "total": total, "listed": listed,
+            "dropped": listed - total, "score": round(unlocked / total * 100, 2)}
+
+
+def _library(db):
+    user = make_user(db, steam_id=STEAM_ID)
+    shapes = {
+        1: ("Broken Total", 59, 111),   # unreleased achievements counted
+        2: ("Normal", 10, 20),          # nothing to drop
+        3: ("Hidden Ones", 5, 12),      # hidden achievements are live
+        4: ("Steam Down", 3, 9),        # the call fails
+        5: ("Private", 0, 10),          # empty answer
+        6: ("Odd Live List", 8, 16),    # live list unusable
+    }
+    rows = {}
+    for appid, (name, unlocked, total) in shapes.items():
+        rows[appid] = _owned(db, user, appid=appid, name=name, unlocked=unlocked, total=total)
+    return user, rows
+
+
+TABLE = {
+    1: _ok(59, 59, 111),
+    2: _ok(10, 20, 20),
+    3: _ok(5, 12, 12),
+    5: {"status": "empty"},
+    6: {"status": "unknown_live"},
+}
+
+
+def test_the_dry_run_reports_which_games_would_change_and_writes_nothing(db):
+    _, rows = _library(db)
+    before = {a: (s.achievements_unlocked, s.achievements_total) for a, (_, s) in rows.items()}
+
+    code, lines = refresh.recompute_all(db, apply=False, inspect=_inspect_from(TABLE))
+
+    assert code == 0
+    assert any("Broken Total: 59 of 111 -> 59 of 59" in line for line in lines)
+    assert any("Would change 1 of 6" in line for line in lines)
+    assert any("Nothing was written" in line for line in lines)
+    for appid, (ug, source) in rows.items():
+        db.refresh(source)
+        assert (source.achievements_unlocked, source.achievements_total) == before[appid]
+
+
+def test_apply_changes_only_the_game_with_a_clearly_valid_new_total(db):
+    _, rows = _library(db)
+    before = {a: (s.achievements_unlocked, s.achievements_total) for a, (_, s) in rows.items()}
+
+    code, lines = refresh.recompute_all(db, apply=True, inspect=_inspect_from(TABLE))
+
+    assert code == 0
+    assert any("Changed 1 of 6" in line for line in lines)
+    for appid, (ug, source) in rows.items():
+        db.refresh(source)
+        db.refresh(ug)
+        expected = (59, 59) if appid == 1 else before[appid]
+        assert (source.achievements_unlocked, source.achievements_total) == expected
+    assert (rows[1][0].achievement_unlocked, rows[1][0].achievement_count) == (59, 59)
+    assert rows[2][0].achievement_count != 59
+
+
+def test_a_new_total_below_what_the_player_already_unlocked_is_never_written(db):
+    user = make_user(db, steam_id=STEAM_ID)
+    _, source = _owned(db, user, unlocked=30, total=40)
+    table = {2060160: _ok(25, 25, 40)}  # fewer unlocked than stored: suspicious
+
+    _, lines = refresh.recompute_all(db, apply=True, inspect=_inspect_from(table))
+
+    db.refresh(source)
+    assert (source.achievements_unlocked, source.achievements_total) == (30, 40)
+    assert any("Changed 0" in line for line in lines)
+
+
+def test_a_new_total_is_never_higher_than_the_stored_one(db):
+    user = make_user(db, steam_id=STEAM_ID)
+    _, source = _owned(db, user, unlocked=10, total=20)
+
+    refresh.recompute_all(db, apply=True, inspect=_inspect_from({2060160: _ok(10, 30, 31)}))
+
+    db.refresh(source)
+    assert source.achievements_total == 20
+
+
+def test_other_platforms_are_never_touched_by_the_recompute(db):
+    user = make_user(db, steam_id=STEAM_ID)
+    ug, _ = _owned(db, user, unlocked=59, total=111)
+    other = make_user_game_source(db, ug, platforms.PS5, platform_game_id="NPWR1")
+    other.achievements_unlocked, other.achievements_total = 3, 10
+    db.commit()
+
+    refresh.recompute_all(db, apply=True, inspect=_inspect_from({2060160: _ok(59, 59, 111)}))
+
+    db.refresh(other)
+    assert (other.achievements_unlocked, other.achievements_total) == (3, 10)
+    db.refresh(ug)
+    assert ug.achievement_count == 59 + 10
+
+
+def test_games_without_achievements_are_not_even_asked_about(db):
+    user = make_user(db, steam_id=STEAM_ID)
+    _owned(db, user, unlocked=0, total=0)
+    asked = []
+
+    async def inspect(steam_id, appid):
+        asked.append(appid)
+        return {"status": "failed"}
+
+    _, lines = refresh.recompute_all(db, apply=False, inspect=inspect)
+
+    assert asked == []
+    assert any("0 of 0" in line for line in lines)
+
+
+def test_the_recompute_prints_no_secret(db):
+    _library(db)
+    _, lines = refresh.recompute_all(db, apply=False, inspect=_inspect_from(TABLE))
+    text = "\n".join(lines)
+    assert STEAM_ID not in text and "fake-steam-key" not in text
+
+
+def test_the_recompute_arguments_are_checked(db, capsys):
+    assert refresh.main(["--recompute-all", "--wrong"]) == 2
+
+
+def test_one_failing_game_does_not_stop_the_others(db):
+    _, rows = _library(db)
+
+    async def inspect(steam_id, appid):
+        if appid == 1:
+            raise RuntimeError("boom")
+        return TABLE.get(appid, {"status": "failed"})
+
+    _, lines = refresh.recompute_all(db, apply=True, inspect=inspect)
+
+    db.refresh(rows[1][1])
+    assert rows[1][1].achievements_total == 111
+    assert any("1 game(s) hit an unexpected error" in line for line in lines)
+    assert any("Changed 0 of 6" in line for line in lines)
+
+
+def test_an_error_after_one_game_was_changed_keeps_that_change(db):
+    _, rows = _library(db)
+    table = dict(TABLE)
+    table[3] = None  # raises on use
+
+    async def inspect(steam_id, appid):
+        if appid == 3:
+            raise RuntimeError("boom")
+        return table[appid] if appid in table else {"status": "failed"}
+
+    _, lines = refresh.recompute_all(db, apply=True, inspect=inspect)
+
+    db.refresh(rows[1][1])
+    assert rows[1][1].achievements_total == 59
+    assert any("Changed 1 of 6" in line for line in lines)

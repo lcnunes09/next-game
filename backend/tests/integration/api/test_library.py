@@ -16,6 +16,8 @@ Tests cover:
 - POST /{steam_id}/sync       — triggers background sync (mocked)
 - Health check
 """
+import re
+
 import pytest
 from unittest.mock import patch, AsyncMock
 from httpx import AsyncClient
@@ -1399,3 +1401,42 @@ class TestInAppSyncCacheClearing:
             await _sync_library_bg(STEAM_ID)
 
         changed.assert_called_once()
+
+
+@pytest.mark.asyncio
+class TestLibraryListCost:
+    """The list endpoint is the heaviest call on the Library page; what it reads
+    must not grow with columns the response never shows."""
+
+    @staticmethod
+    async def _statements(client: AsyncClient, path: str) -> list[str]:
+        from sqlalchemy import event
+        from tests.conftest import test_engine
+
+        seen: list[str] = []
+
+        def _record(_conn, _cursor, statement, *_rest):
+            seen.append(statement)
+
+        event.listen(test_engine, "before_cursor_execute", _record)
+        try:
+            response = await client.get(path)
+        finally:
+            event.remove(test_engine, "before_cursor_execute", _record)
+        assert response.status_code == 200
+        return seen
+
+    async def test_list_does_not_read_columns_the_response_never_shows(self, client: AsyncClient, db):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1, name="Alpha")
+        make_user_game(db, user, game)
+
+        statements = await self._statements(client, "/api/library")
+
+        library_reads = [s for s in statements if "FROM user_games" in s]
+        assert library_reads, "expected the list to read user_games"
+        # Whole-word match: metadata_embedding_version is a small column the
+        # response may still read.
+        for statement in library_reads:
+            assert not re.search(r"\bmetadata_embedding\b", statement)
+            assert not re.search(r"\bigdb_artwork_candidates\b", statement)

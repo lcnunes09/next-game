@@ -950,3 +950,27 @@ class TestStatesAreOnlyValidForTheirOwnPurpose:
         payload = "nintendo.abc.verifier.notanumber"
         sig = hmac.new(api_platforms.settings.api_secret_key.encode(), payload.encode(), hashlib.sha256).hexdigest()[:32]
         assert api_platforms._verify_nintendo_state(f"{payload}.{sig}") is None
+
+
+@pytest.mark.asyncio
+async def test_resolving_a_known_caller_costs_one_lookup(client: AsyncClient, db):
+    """Every route resolves the caller first; for someone already known that is
+    one joined read, not a read, a write transaction and a refresh."""
+    from sqlalchemy import event
+    from tests.conftest import test_engine
+
+    make_user(db)
+    seen: list[str] = []
+
+    def _record(_conn, _cursor, statement, *_rest):
+        seen.append(statement)
+
+    event.listen(test_engine, "before_cursor_execute", _record)
+    try:
+        response = await client.get("/api/platforms")
+    finally:
+        event.remove(test_engine, "before_cursor_execute", _record)
+
+    assert response.status_code == 200
+    identity_reads = [s for s in seen if "FROM platform_accounts" in s and "users" in s]
+    assert len(identity_reads) == 1

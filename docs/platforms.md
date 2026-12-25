@@ -75,6 +75,49 @@ for nearly all of them. Games the Xbox app merely detected running on Windows
 are skipped — those are usually Steam games you already own, and Xbox has no
 playtime for them.
 
+### Checking what Xbox sends for Mythic Achievements
+
+Xbox announced Mythic Achievements in September 2026: a game earns one when
+every original achievement in it is unlocked (add-ons do not count), and it is
+awarded back to games finished years ago. The app's sync does not read it yet,
+so the year wrap-up card cannot count it. Run this to see what Xbox actually
+sends for your account:
+
+```
+next-game xbox-mythic-probe
+```
+
+It only reads from Xbox, pauses between asks and takes under a minute. It asks
+once for the title history, then for the achievements of up to five of your most
+finished games, using the newer achievements version (6) that carries
+achievement groups; the sync uses version 2, which has none. It keeps nothing,
+except the refreshed Xbox sign-in that Microsoft hands back, which every sync
+keeps as well.
+
+It prints, without any game or achievement names, ids, gamertag or sign-in
+details: which fields the title history and an achievement record have, any
+field whose name holds `mythic`, the distinct values of any tier, rarity or
+category field with how often each occurs, how many achievement groups each
+game has by type (`BaseGame` is the original game), how many are complete, and
+how many unlocked achievements count as Mythic. The last line is the
+conclusion:
+
+- `Xbox sends Mythic data ...`: a Mythic field or a completed original-game
+  group came back, so the wrap-up card can count it.
+- `Xbox sends Mythic or group fields, but none of them is set ...`: the fields
+  exist but no finished game showed a Mythic, or Xbox has not filled them in for
+  your games yet.
+- `no Mythic field was found ...`: Xbox did not send one for the games asked.
+- `unknown`: no reply could be read.
+
+Where this comes from: Xbox's own announcement describes Mythic only as a
+feature. The field names are from third-party analysis of the Xbox app
+([XCT's Mythic notes](https://xct.live/wiki/mythic)): it reports achievement
+groups (`groupIds`, a `completion` block with `groupType` `BaseGame` and
+`isComplete`) and, in the title history, `isMythic` and `mythicsUnlocked`. Xbox
+has not published developer documentation for them, so treat them as likely,
+not promised, and let the probe's output settle it.
+
 ## PlayStation (optional)
 
 NextGame runs fully on Steam alone. Linking PlayStation brings in the games

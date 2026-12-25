@@ -701,3 +701,103 @@ class TestFetchAchievementDetail:
         ach_url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
         respx.get(ach_url).mock(return_value=httpx.Response(500))
         assert await fetch_achievement_detail(STEAM_ID, 570) is None
+
+
+# ── earnable totals: Steam lists achievements nobody can unlock ───────────────
+
+LIVE_URL = f"{STEAM_API_BASE}/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v0002/"
+
+
+def _player_json(unlocked, locked):
+    return {"playerstats": {"success": True, "achievements": (
+        [{"apiname": f"A{i}", "achieved": 1} for i in range(unlocked)]
+        + [{"apiname": f"L{i}", "achieved": 0} for i in range(locked)]
+    )}}
+
+
+def _live_json(names):
+    return {"achievementpercentages": {"achievements": [{"name": n, "percent": 5.0} for n in names]}}
+
+
+@pytest.fixture(autouse=True)
+def _fresh_live_cache():
+    from api import steam
+    steam._live_names_cache.clear()
+    yield
+    steam._live_names_cache.clear()
+
+
+class TestEarnableTotals:
+    @respx.mock
+    async def test_total_counts_only_live_achievements(self):
+        """Shape of the reported game: 111 listed for the account, 59 live,
+        59 unlocked. The total must be 59, not 111."""
+        respx.get(ACH_URL).mock(return_value=httpx.Response(200, json=_player_json(59, 52)))
+        respx.get(LIVE_URL).mock(return_value=httpx.Response(200, json=_live_json(f"A{i}" for i in range(59))))
+        result = await fetch_achievements(STEAM_ID, 2060160)
+        assert (result["unlocked"], result["total"], result["score"]) == (59, 59, 100.0)
+
+    @respx.mock
+    async def test_live_list_with_every_locked_one_changes_nothing(self):
+        respx.get(ACH_URL).mock(return_value=httpx.Response(200, json=_player_json(3, 2)))
+        respx.get(LIVE_URL).mock(return_value=httpx.Response(
+            200, json=_live_json(["A0", "A1", "A2", "L0", "L1"])))
+        result = await fetch_achievements(STEAM_ID, 570)
+        assert (result["unlocked"], result["total"]) == (3, 5)
+
+    @respx.mock
+    async def test_failed_live_list_keeps_the_players_numbers(self):
+        respx.get(ACH_URL).mock(return_value=httpx.Response(200, json=_player_json(3, 2)))
+        respx.get(LIVE_URL).mock(return_value=httpx.Response(500))
+        result = await fetch_achievements(STEAM_ID, 570)
+        assert (result["unlocked"], result["total"]) == (3, 5)
+
+    @respx.mock
+    async def test_empty_live_list_keeps_the_players_numbers(self):
+        respx.get(ACH_URL).mock(return_value=httpx.Response(200, json=_player_json(3, 2)))
+        respx.get(LIVE_URL).mock(return_value=httpx.Response(200, json=_live_json([])))
+        result = await fetch_achievements(STEAM_ID, 570)
+        assert (result["unlocked"], result["total"]) == (3, 5)
+
+    @respx.mock
+    async def test_failed_player_call_still_returns_none(self):
+        respx.get(ACH_URL).mock(return_value=httpx.Response(403))
+        assert await fetch_achievements(STEAM_ID, 570) is None
+
+    @respx.mock
+    async def test_game_without_achievements_is_unchanged(self):
+        respx.get(ACH_URL).mock(return_value=httpx.Response(
+            200, json={"playerstats": {"success": True, "achievements": []}}))
+        live = respx.get(LIVE_URL).mock(return_value=httpx.Response(200, json=_live_json(["A0"])))
+        result = await fetch_achievements(STEAM_ID, 570)
+        assert result["total"] == 0 and not live.called
+
+    @respx.mock
+    async def test_completed_game_skips_the_extra_call(self):
+        respx.get(ACH_URL).mock(return_value=httpx.Response(200, json=_player_json(4, 0)))
+        live = respx.get(LIVE_URL).mock(return_value=httpx.Response(200, json=_live_json(["A0"])))
+        result = await fetch_achievements(STEAM_ID, 570)
+        assert (result["unlocked"], result["total"]) == (4, 4) and not live.called
+
+    @respx.mock
+    async def test_live_list_is_asked_once_per_game_and_needs_no_key(self):
+        respx.get(ACH_URL).mock(return_value=httpx.Response(200, json=_player_json(1, 2)))
+        live = respx.get(LIVE_URL).mock(return_value=httpx.Response(200, json=_live_json(["A0", "L0", "L1"])))
+        await fetch_achievements(STEAM_ID, 570)
+        await fetch_achievements(STEAM_ID, 570)
+        assert live.call_count == 1
+        assert "key" not in live.calls[0].request.url.params
+
+    @respx.mock
+    async def test_a_failed_live_list_is_asked_again_next_time(self):
+        respx.get(ACH_URL).mock(return_value=httpx.Response(200, json=_player_json(1, 2)))
+        live = respx.get(LIVE_URL).mock(side_effect=[
+            httpx.Response(500),
+            httpx.Response(200, json=_live_json([])),
+            httpx.Response(200, json=_live_json(["A0", "L0"])),
+        ])
+        first = await fetch_achievements(STEAM_ID, 570)
+        second = await fetch_achievements(STEAM_ID, 570)
+        third = await fetch_achievements(STEAM_ID, 570)
+        assert live.call_count == 3
+        assert (first["total"], second["total"], third["total"]) == (3, 3, 2)

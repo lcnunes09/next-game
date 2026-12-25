@@ -71,6 +71,9 @@ case "$*" in
   # The Switch history probe prints its summary lines.
   "compose exec -T backend python -m services.switch_history_probe"*)
     echo "switch-history-probe ran" ;;
+  # The Xbox Mythic probe prints its summary lines.
+  "compose exec -T backend python -m services.xbox_mythic_probe"*)
+    echo "xbox-mythic-probe ran" ;;
   # The slow unlock-date fetch commands.
   "compose exec -T backend python -m services.unlock_dates_cli "*)
     echo "unlock-dates: ${*: -1}" ;;
@@ -2893,6 +2896,27 @@ FAKE
   [[ "$(help_entry switch-history-probe | grep -c 'Example: next-game switch-history-probe')" == 1 ]]
 }
 
+@test "xbox-mythic-probe runs the probe in the backend" {
+  run "$SCRIPTS/next-game" xbox-mythic-probe
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"xbox-mythic-probe ran"* ]]
+  grep -q "services.xbox_mythic_probe" "$NG_TEST_CALLS"
+}
+
+@test "xbox-mythic-probe takes no arguments" {
+  run "$SCRIPTS/next-game" xbox-mythic-probe now
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game xbox-mythic-probe"* ]]
+  run grep -q "xbox_mythic_probe" "$NG_TEST_CALLS"
+  [ "$status" -ne 0 ]
+}
+
+@test "xbox-mythic-probe help has the command and an example" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"xbox-mythic-probe"* ]]
+  [[ "$(help_entry xbox-mythic-probe | grep -c 'Example: next-game xbox-mythic-probe')" == 1 ]]
+}
+
 @test "refresh-achievements passes the game name to the backend as one argument" {
   run "$SCRIPTS/next-game" refresh-achievements "Portal 2"
   [ "$status" -eq 0 ]
@@ -2959,6 +2983,34 @@ FAKE
   [[ "$output" == *"enrichment status|retry <game>"* ]]
   [[ "$output" == *"Example: next-game enrichment status"* ]]
   [[ "$(help_entry enrichment | grep -c 'Example: next-game enrichment status')" == 1 ]]
+}
+
+@test "recompute-achievements without --apply only reports and takes no backup" {
+  run "$SCRIPTS/next-game" recompute-achievements
+  [ "$status" -eq 0 ]
+  grep -q "services.achievement_refresh --recompute-all" "$NG_TEST_CALLS"
+  ! grep -q -- "--apply" "$NG_TEST_CALLS"
+  [ "$(count_calls 'compose exec -T postgres pg_dump')" -eq 0 ]
+}
+
+@test "recompute-achievements --apply takes a backup before it writes" {
+  run "$SCRIPTS/next-game" recompute-achievements --apply
+  [ "$status" -eq 0 ]
+  [ "$(call_line 'compose exec -T postgres pg_dump')" -lt "$(call_line 'compose exec -T backend python -m services.achievement_refresh --recompute-all')" ]
+  grep -q -- "--recompute-all --apply" "$NG_TEST_CALLS"
+}
+
+@test "recompute-achievements refuses an unknown argument and calls nothing" {
+  run "$SCRIPTS/next-game" recompute-achievements --everything
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game recompute-achievements"* ]]
+  ! grep -q "achievement_refresh" "$NG_TEST_CALLS"
+}
+
+@test "the help lists recompute-achievements with an example" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"recompute-achievements [--apply]"* ]]
+  [[ "$output" == *"Example: next-game recompute-achievements"* ]]
 }
 
 @test "the help prints each command's example once" {

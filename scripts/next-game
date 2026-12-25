@@ -445,6 +445,17 @@ usage() {
     "keeps nothing. It prints, per date or month, whether Nintendo answered and" \
     "how many games and minutes it holds: no game names, ids or sign-in details." \
     "It ends with one conclusion line. Needs the app running and the Switch linked."
+  help_section "Xbox Mythic check"
+  help_cmd "xbox-mythic-probe" "xbox-mythic-probe" \
+    "Ask Xbox what it tells this app about Mythic Achievements, so the year wrap-up" \
+    "card can count them. It reads the title history and the achievements of up to" \
+    "five of your most finished games (using the newer achievements version that has" \
+    "achievement groups), pausing between asks. It prints only field names and counts:" \
+    "which fields a record has, how often any tier, rarity or Mythic field holds each" \
+    "value, and how many unlocked achievements carry a Mythic. No game or achievement" \
+    "names, ids, gamertag or sign-in details. It keeps nothing except the refreshed" \
+    "Xbox sign-in that Microsoft hands back, as every sync does." \
+    "Needs the app running and Xbox linked."
   help_section "Unlock dates"
   help_cmd "unlock-dates start [--anytime]|pause|resume|stop|status" "unlock-dates status" \
     "Steam and PlayStation keep the date of each achievement or trophy only for games" \
@@ -470,7 +481,21 @@ usage() {
     "was stored, what Steam says now, which achievements are still locked (hidden ones" \
     "are marked), whether Steam's own list for the game differs from your account's," \
     "why Steam did not answer when it did not, and any other platform copy added to the" \
-    "same total. It changes only that one game."
+    "same total. Achievements Steam lists but no longer offers (unreleased or retired)" \
+    "are not counted, and the command says how many it left out. It changes only that" \
+    "one game."
+  help_cmd "recompute-achievements [--apply]" "recompute-achievements" \
+    "Check every Steam game's achievement total against the achievements Steam really" \
+    "offers, for games whose total was inflated by unreleased or retired ones. By" \
+    "default it only reports, per game, the stored and the corrected numbers, and" \
+    "writes nothing. With --apply it first takes a backup (undo: next-game restore)," \
+    "then corrects only the games where Steam answered clearly and the new total is" \
+    "lower than the stored one but still covers every achievement you unlocked." \
+    "Other platforms' numbers and games Steam did not answer for are left alone." \
+    "It is slow on a big library (it paces itself); check first, apply second." \
+    "Steam's list of offered achievements is remembered for a day, so one a developer" \
+    "added very recently may be left out until the next day's sync or run." \
+    "Example: next-game recompute-achievements --apply"
   help_section "Game details"
   help_cmd "enrichment status|retry <game>" "enrichment status" \
     "A game's genres, play-time estimates and IGDB rating come from IGDB and" \
@@ -861,6 +886,12 @@ cmd_switch_history_probe() {
   compose exec -T backend python -m services.switch_history_probe || die "Could not run the check. Is the app running? Try: next-game up"
 }
 
+# next-game xbox-mythic-probe
+cmd_xbox_mythic_probe() {
+  [ $# -eq 0 ] || die "Usage: next-game xbox-mythic-probe"
+  compose exec -T backend python -m services.xbox_mythic_probe || die "Could not run the check. Is the app running? Try: next-game up"
+}
+
 run_unlock_dates_cli() { compose exec -T backend python -m services.unlock_dates_cli "$@"; }
 
 # next-game unlock-dates start [--anytime]|pause|resume|stop|status
@@ -896,6 +927,25 @@ cmd_enrichment() {
   ensure_backend
   compose exec -T backend python -m services.enrichment_cli "$@" \
     || die "That did not finish. Read the message above, or check that the app is running: next-game status"
+}
+
+# next-game recompute-achievements [--apply]
+cmd_recompute_achievements() {
+  local apply=""
+  case "${1:-}" in
+    "") ;;
+    --apply) apply="--apply" ;;
+    *) die "Usage: next-game recompute-achievements [--apply]" ;;
+  esac
+  [[ $# -le 1 ]] || die "Usage: next-game recompute-achievements [--apply]"
+  ensure_backend
+  if [[ -n "$apply" ]]; then
+    # Writing changes stored totals, so a restorable copy comes first. A failed
+    # backup stops everything (backup_db dies by itself).
+    backup_db pre-recompute-achievements
+  fi
+  compose exec -T backend python -m services.achievement_refresh --recompute-all $apply \
+    || die "Could not check the achievement totals. Read the message above, or check that the app is running: next-game status"
 }
 
 # next-game recs-compare [folder]
@@ -1773,8 +1823,10 @@ main() {
     playtime-history) cmd_playtime_history "$@" ;;
     unlock-dates) cmd_unlock_dates "$@" ;;
     switch-history-probe) cmd_switch_history_probe "$@" ;;
+    xbox-mythic-probe) cmd_xbox_mythic_probe "$@" ;;
     refresh-achievements) cmd_refresh_achievements "$@" ;;
     enrichment) cmd_enrichment "$@" ;;
+    recompute-achievements) cmd_recompute_achievements "$@" ;;
     recs-compare) cmd_recs_compare "$@" ;;
     secrets) cmd_secrets "$@" ;;
     dev) cmd_dev "$@" ;;
