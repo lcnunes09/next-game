@@ -2918,7 +2918,9 @@ FAKE
 @test "the help prints each command's example once" {
   run "$SCRIPTS/next-game" help
   [ "$status" -eq 0 ]
-  # help_cmd adds the "Example:" line itself, so none may be repeated by hand.
+  # help_cmd adds the "Example:" line itself, so repeating it by hand shows it
+  # twice. A few commands list a second, different example on purpose, so only
+  # identical lines are flagged.
   local dupes
   dupes="$(printf '%s\n' "$output" | sed 's/\x1b\[[0-9;]*m//g' | grep 'Example: next-game' | sort | uniq -d)"
   [ -z "$dupes" ]
