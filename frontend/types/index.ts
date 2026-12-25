@@ -647,7 +647,7 @@ export type WrapUpCard =
       platinum: WrapUpGameRef[]
       steam_100: WrapUpGameRef[]
       xbox_100: WrapUpGameRef[]
-      mythic: { status: "needs_data"; count: null }
+      mythic: { status: "not_counted"; count: null }
       total_games: number
       unlocked: number
       possible: number

@@ -110,6 +110,19 @@ conclusion:
 - `no Mythic field was found ...`: Xbox did not send one for the games asked.
 - `unknown`: no reply could be read.
 
+The cross-check lines count titles carrying `isMythic` against titles whose
+achievements are all unlocked, and show the account total Xbox reports
+(`mythicsUnlocked`). What these two fields mean is not verified: an earlier
+owner run showed `isMythic` on 9 of 45 titles against a total of 1, so the flag
+is not simply "a Mythic was unlocked". Neither comes with a date in the title
+history, so the year wrap-up shows no Mythic number: its card says "not counted
+yet", and games with every achievement unlocked still show under Xbox 100%. That
+earlier run also asked Xbox only for achievements still to earn, so every game
+looked unfinished and per-achievement Mythic data was never seen; the check now
+asks for all achievements, so run it again after updating. The per-game line
+that compares with the title history is skipped as "differ" noise above 500
+achievements, where one ask returns only the first 500.
+
 Where this comes from: Xbox's own announcement describes Mythic only as a
 feature. The field names are from third-party analysis of the Xbox app
 ([XCT's Mythic notes](https://xct.live/wiki/mythic)): it reports achievement

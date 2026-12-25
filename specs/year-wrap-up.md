@@ -30,7 +30,7 @@ what is added in later phases.
 - [ ] Nintendo: games always count; hours only for titles that report them.
 - [ ] Each card reports a state: `available`, `partial`, `no_data` or `needs_data`, with a one-line note saying why.
 - [ ] Hours that are lifetime totals are labelled as such. They are never shown as "hours in the year".
-- [ ] Xbox Mythic achievements stay `needs_data`. Nothing is guessed.
+- [ ] Xbox Mythic achievements are not counted (the card says "not counted yet", `mythic.status` is `not_counted`). Nothing is guessed. See year-wrap-up-truthful-data.md.
 - [ ] The wrap-up honours a platform filter and never includes hidden games.
 
 ### Nice-to-have
@@ -79,7 +79,7 @@ Endpoint: `GET /api/wrap-up?year=YYYY&platforms=steam,xbox,playstation,nintendo`
 | 4 | Most played, top 10 | `partial` (lifetime hours) |
 | 5 | Welcome back | `partial` (from achievement unlock dates; "first unlock", not first played) |
 | 6 | What you like to play | `partial` (games with no reported hours count as one hour) |
-| 7 | Platinum, Mythic, Steam 100% | `partial`; Mythic `needs_data` |
+| 7 | Platinum, Mythic, Steam 100% | `partial`; Mythic `not_counted` |
 | 8 | Play calendar and streak | `partial` (days with a dated event) |
 | 9 | Rhythm | `partial` (weekday only; hour of day needs session times) |
 | 10 | New vs classic | `available` |
@@ -97,7 +97,7 @@ Hours in the year (growth between weekly snapshots, shown per month, never from 
 Story (1080 × 1920) and poster (1080 × 1350) PNGs, drawn on a canvas in the browser and saved by the browser's own download. Nothing is uploaded and no dependency is added.
 
 - The account name is left off by default. A switch on the page turns it on; only then is the account read.
-- Only cards that are `available` or `partial` are drawn. `needs_data` and `no_data` cards are left out, never shown as real numbers. Mythic never appears.
+- Only cards that are `available` or `partial` are drawn. `needs_data` and `no_data` cards are left out, never shown as real numbers. Mythic never shows a number.
 - The headline is hours in the year only when snapshots produced them; otherwise it is the games count. Lifetime hours are always labelled "lifetime".
 - The platform bar splits by games, not hours. The finished-games total is the distinct count from the card, and long lines are fitted or wrapped inside the image.
 - Cover art is not drawn yet: store CDNs do not allow canvas reads, which would block saving. A later step could fetch covers through the backend.
