@@ -19,6 +19,18 @@ export const STATUS_LABEL: Record<WrapUpStatus, string> = {
   needs_data: "Needs new data",
 }
 
+/**
+ * The badge on a card. A card that measured its coverage says so in words
+ * ("12 of 14 games rated"); "Complete" appears only when the backend marked it
+ * available, which it does only at 90% coverage or more.
+ */
+export function badgeLabel(card: WrapUpCard): string {
+  const text = card.coverage?.text
+  if (card.status === "available") return text ? `${STATUS_LABEL.available} · ${text}` : STATUS_LABEL.available
+  if (card.status === "partial" && text) return text
+  return STATUS_LABEL[card.status]
+}
+
 export const CARD_TITLES: Record<WrapUpCard["id"], string> = {
   total_hours: "Total hours",
   games_played: "Games played",

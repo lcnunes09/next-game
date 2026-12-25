@@ -3,6 +3,7 @@ import {
   calendarWeeks,
   cloudSizes,
   formatHours,
+  badgeLabel,
   STATUS_LABEL,
   CARD_TITLES,
   WRAP_UP_PLATFORMS,
@@ -21,6 +22,22 @@ describe("labels", () => {
     expect(Object.keys(STATUS_LABEL).sort()).toEqual(["available", "needs_data", "no_data", "partial"])
     expect(Object.keys(CARD_TITLES)).toHaveLength(12)
     expect(WRAP_UP_PLATFORMS.map((p) => p.value)).toEqual(["playstation", "xbox", "steam", "nintendo"])
+  })
+})
+
+describe("badgeLabel", () => {
+  const base = { id: "ratings", note: "n", data: {} } as never
+  it("shows what the card covers instead of a fixed word", () => {
+    const covered = { basis: "games", covered: 12, total: 14, text: "12 of 14 games rated" }
+    expect(badgeLabel({ ...(base as object), status: "partial", coverage: covered } as never)).toBe("12 of 14 games rated")
+  })
+  it("says Complete only for an available card", () => {
+    expect(badgeLabel({ ...(base as object), status: "available" } as never)).toBe("Complete")
+    expect(badgeLabel({ ...(base as object), status: "available", coverage: { basis: "games", covered: 9, total: 10, text: "9 of 10 games rated" } } as never)).toBe("Complete · 9 of 10 games rated")
+  })
+  it("falls back to the status word without coverage", () => {
+    expect(badgeLabel({ ...(base as object), status: "partial" } as never)).toBe("Partial")
+    expect(badgeLabel({ ...(base as object), status: "no_data" } as never)).toBe("No data yet")
   })
 })
 

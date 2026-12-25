@@ -214,7 +214,7 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
       const sizes = cloudSizes(words)
       return (
         <div className="space-y-3">
-          <ul aria-label="Genres and tags by hours played" className="flex flex-wrap items-baseline justify-center gap-x-4 gap-y-1">
+          <ul aria-label="Genres and tags by number of games" className="flex flex-wrap items-baseline justify-center gap-x-4 gap-y-1">
             {words.map((w, i) => (
               <li
                 key={w.word}

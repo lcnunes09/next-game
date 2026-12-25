@@ -1,5 +1,5 @@
 """Integration tests for GET /api/wrap-up (specs/year-wrap-up.md)."""
-from datetime import date, datetime
+from datetime import timedelta, date, datetime
 
 from httpx import AsyncClient
 
@@ -35,7 +35,9 @@ async def test_played_game_shows_up_in_games_played(client: AsyncClient, db):
     assert body["has_activity"] is True
     assert cards["games_played"]["data"]["count"] == 1
     assert cards["top_game"]["data"]["name"] == "Portal 2"
-    assert cards["taste"]["data"]["words"][0]["word"] == "Puzzle"
+    # One game is below the word cloud's floor, so the card says so instead of drawing it.
+    assert cards["taste"]["status"] == "no_data"
+    assert "8 games with genres or tags" in cards["taste"]["note"]
 
 
 async def test_hidden_games_are_left_out(client: AsyncClient, db):
@@ -81,7 +83,9 @@ async def test_unlock_dates_feed_calendar_and_platinum(client: AsyncClient, db):
     db.commit()
     cards = {c["id"]: c for c in (await client.get("/api/wrap-up")).json()["cards"]}
     assert [g["name"] for g in cards["completion"]["data"]["platinum"]] == ["Trophy Game"]
-    assert cards["calendar"]["data"]["play_days"] == 3  # two unlock days plus the last-played day
+    # Three dated days are below the calendar's floor, so no calendar is drawn.
+    assert cards["calendar"]["status"] == "no_data"
+    assert "20 days" in cards["calendar"]["note"]
 
 
 async def test_other_years_are_not_mixed_in(client: AsyncClient, db):
@@ -109,12 +113,13 @@ async def test_snapshots_and_switch_days_are_read(client: AsyncClient, db):
     zelda = make_game(db, steam_appid=None, name="Zelda")
     zug = make_user_game(db, user, zelda, playtime_minutes=0, status="playing")
     make_user_game_source(db, zug, "switch")
-    db.add(SwitchPlayDay(user_id=user.id, game_id=zelda.id, play_date=date(YEAR, 6, 6)))
+    for i in range(22):
+        db.add(SwitchPlayDay(user_id=user.id, game_id=zelda.id, play_date=date(YEAR, 5, 1) + timedelta(days=2 * i)))
     db.commit()
     cards = {c["id"]: c for c in (await client.get("/api/wrap-up")).json()["cards"]}
     assert cards["total_hours"]["data"]["hours"] == 2.0
     assert cards["games_played"]["data"]["count"] == 2
-    assert date(YEAR, 6, 6).isoformat() in cards["calendar"]["data"]["days"]
+    assert date(YEAR, 5, 3).isoformat() in cards["calendar"]["data"]["days"]
 
 
 async def test_hidden_games_snapshots_are_not_counted(client: AsyncClient, db):

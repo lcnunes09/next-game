@@ -4,7 +4,7 @@ Year wrap-up card builders (specs/year-wrap-up.md, Phase 1).
 The builders take plain rows and return plain dicts, so every rule is tested
 here without a database. The endpoint tests live in tests/integration/api.
 """
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -181,18 +181,28 @@ def test_top_ten_shows_fewer_when_fewer_played():
 
 # ── comebacks ────────────────────────────────────────────────────────────────
 
-def test_comeback_needs_a_full_year_away_between_unlocks():
-    g = game(1, "Old favourite")
-    events = [
-        EventRow(1, "steam", datetime(YEAR - 4, 6, 1), None),
-        EventRow(1, "steam", datetime(YEAR - 3, 6, 1), None),
-        EventRow(1, "steam", datetime(YEAR, 2, 1), None),
+def comeback_events(gid):
+    return [
+        EventRow(gid, "steam", datetime(YEAR - 4, 6, 1), None),
+        EventRow(gid, "steam", datetime(YEAR - 3, 6, 1), None),
+        EventRow(gid, "steam", datetime(YEAR, 2, 1), None),
     ]
-    by_id, _ = cards([g], events)
+
+
+def test_comeback_needs_a_full_year_away_between_unlocks():
+    games = [game(1, "Old favourite"), game(2, "Other")]
+    by_id, _ = cards(games, comeback_events(1) + comeback_events(2))
     entries = by_id["comebacks"]["data"]["entries"]
-    assert [e["name"] for e in entries] == ["Old favourite"]
+    assert sorted(e["name"] for e in entries) == ["Old favourite", "Other"]
     assert entries[0]["first_year"] == YEAR - 4
     assert entries[0]["last_year_before"] == YEAR - 3
+
+
+def test_one_comeback_is_not_enough_to_show_the_card():
+    by_id, _ = cards([game(1, "Old favourite")], comeback_events(1))
+    card = by_id["comebacks"]
+    assert card["status"] == "no_data"
+    assert "2 games" in card["note"] and "1 so far" in card["note"]
 
 
 def test_no_comeback_when_played_last_year_too():
@@ -210,20 +220,35 @@ def test_no_comeback_without_any_earlier_dated_activity():
 
 # ── taste ────────────────────────────────────────────────────────────────────
 
-def test_taste_weights_genres_and_tags_by_hours_without_double_counting():
-    g = game(1, genres=["RPG", "Action"], steam_tags=["rpg", "Open World"],
-             sources=[src(minutes=120, last_played=datetime(YEAR, 1, 1))])
-    by_id, _ = cards([g])
+def eight_games(**kw):
+    return [game(i, f"G{i}", **kw) for i in range(1, 9)]
+
+
+def test_taste_sizes_words_by_how_many_games_carry_them():
+    games = eight_games(genres=["RPG"], steam_tags=["rpg", "Open World"])
+    games[0] = game(1, "G1", genres=["RPG", "Action"], steam_tags=["rpg"],
+                    sources=[src(minutes=6000, last_played=datetime(YEAR, 1, 1))])
+    by_id, _ = cards(games)
     words = {x["word"]: x["weight"] for x in by_id["taste"]["data"]["words"]}
-    assert words["RPG"] == 2.0
-    assert set(words) == {"RPG", "Action", "Open World"}
+    # A game counts once per word, and hours do not change the size.
+    assert words["RPG"] == 8
+    assert words["Action"] == 1
+    assert words["Open World"] == 7
     assert by_id["taste"]["status"] == "partial"
 
 
-def test_taste_gives_games_without_hours_a_minimum_weight():
-    g = game(1, genres=["Party"], sources=[src("switch", None, datetime(YEAR, 1, 1))])
-    by_id, _ = cards([g])
-    assert by_id["taste"]["data"]["words"][0]["weight"] == 1.0
+def test_taste_is_not_shown_below_eight_games_with_words():
+    by_id, _ = cards(eight_games(genres=["RPG"])[:7])
+    card = by_id["taste"]
+    assert card["status"] == "no_data"
+    assert "8 games with genres or tags" in card["note"] and "7 so far" in card["note"]
+
+
+def test_taste_coverage_counts_games_with_words():
+    games = eight_games(genres=["RPG"]) + [game(9, "Bare"), game(10, "Bare2")]
+    card = cards(games)[0]["taste"]
+    assert card["coverage"] == {"basis": "games", "covered": 8, "total": 10,
+                                "text": "8 of 10 games have genres or tags"}
 
 
 def test_taste_is_no_data_without_genres():
@@ -268,33 +293,62 @@ def test_completion_totals_are_named_as_lifetime_counts():
 
 # ── calendar and rhythm ──────────────────────────────────────────────────────
 
+def january_game():
+    """A game whose own last-played day falls on the first evidence day, so it adds no extra day."""
+    return game(1, sources=[src(minutes=60, last_played=datetime(YEAR, 1, 5))])
+
+
+def evidence_days(n, start=date(YEAR, 1, 5), step=1):
+    from datetime import timedelta
+    return [EventRow(1, "steam", datetime.combine(start + timedelta(days=i * step), datetime.min.time()), None)
+            for i in range(n)]
+
+
 def test_calendar_marks_dated_days_and_finds_longest_streak():
     g = game(1, sources=[src(minutes=60, last_played=datetime(YEAR, 3, 10))])
-    events = [EventRow(1, "steam", datetime(YEAR, 3, d), None) for d in (1, 2, 3, 3, 5)]
+    events = evidence_days(12) + evidence_days(8, start=date(YEAR, 3, 1), step=2)
+    events.append(EventRow(1, "steam", datetime(YEAR, 1, 5), None))
     by_id, _ = cards([g], events)
     data = by_id["calendar"]["data"]
     assert by_id["calendar"]["status"] == "partial"
-    assert data["play_days"] == 5
-    assert data["days"]["2026-03-03"] == 2
-    assert data["longest_streak"] == 3
-    assert data["streak_end"] == "2026-03-03"
+    assert data["days"]["2026-01-05"] == 2
+    assert data["longest_streak"] == 12
+    assert data["streak_end"] == "2026-01-16"
+    assert by_id["calendar"]["coverage"]["basis"] == "evidence_days"
+
+
+def test_calendar_needs_twenty_evidence_days_over_six_weeks():
+    g = january_game()
+    few, _ = cards([g], evidence_days(18))
+    assert few["calendar"]["status"] == "no_data"
+    assert "20 days" in few["calendar"]["note"]
+    # 25 days, but all inside three weeks.
+    short, _ = cards([g], evidence_days(25))
+    assert short["calendar"]["status"] == "no_data"
+    assert "6 weeks" in short["calendar"]["note"]
+    enough, _ = cards([g], evidence_days(22, step=2))
+    assert enough["calendar"]["status"] == "partial"
 
 
 def test_calendar_ignores_days_outside_the_year():
     g = game(1, sources=[src(minutes=60, last_played=datetime(YEAR, 3, 10))])
-    events = [EventRow(1, "steam", datetime(YEAR - 1, 12, 31), None)]
+    events = evidence_days(22, step=2) + [EventRow(1, "steam", datetime(YEAR - 1, 12, 31), None)]
     by_id, _ = cards([g], events)
-    assert by_id["calendar"]["data"]["play_days"] == 1
+    assert by_id["calendar"]["data"]["play_days"] == 23
+
+
+def test_rhythm_needs_thirty_evidence_days():
+    by_id, _ = cards([january_game()], evidence_days(29))
+    assert by_id["rhythm"]["status"] == "no_data"
+    assert "30 days" in by_id["rhythm"]["note"]
 
 
 def test_rhythm_counts_days_per_weekday_and_weekend_share():
-    # 2026-03-07 is a Saturday, 2026-03-09 a Monday.
-    g = game(1, sources=[src(minutes=60, last_played=datetime(YEAR, 3, 9))])
-    events = [EventRow(1, "steam", datetime(YEAR, 3, 7), None)]
-    by_id, _ = cards([g], events)
+    # 2026-01-05 is a Monday; 30 days give two of each weekday except two with three.
+    by_id, _ = cards([january_game()], evidence_days(35))
     data = by_id["rhythm"]["data"]
-    assert data["weekday_days"][0] == 1 and data["weekday_days"][5] == 1
-    assert data["weekend_share"] == 0.5
+    assert data["weekday_days"] == [5] * 7
+    assert data["weekend_share"] == 0.29
     assert by_id["rhythm"]["status"] == "partial"
     assert "time of day" not in by_id["rhythm"]["note"].lower()
 
@@ -307,19 +361,19 @@ def rhythm_for(weekday_counts):
         first = day + timedelta(days=weekday)
         events += [EventRow(1, "steam", datetime.combine(first + timedelta(weeks=k), datetime.min.time()), None)
                    for k in range(n)]
-    return cards([game(1)], events)[0]["rhythm"]["data"]
+    return cards([january_game()], events)[0]["rhythm"]["data"]
 
 
 def test_best_weekday_is_none_when_two_days_tie():
-    assert rhythm_for([5, 5, 1, 1, 1, 1, 1])["best_weekday"] is None
+    assert rhythm_for([10, 10, 2, 2, 2, 2, 2])["best_weekday"] is None
 
 
 def test_best_weekday_is_none_when_no_day_stands_out():
-    assert rhythm_for([4, 4, 4, 4, 5, 4, 4])["best_weekday"] is None
+    assert rhythm_for([5, 5, 5, 5, 6, 5, 5])["best_weekday"] is None
 
 
 def test_best_weekday_is_named_when_one_day_clearly_leads():
-    assert rhythm_for([2, 2, 2, 9, 2, 2, 2])["best_weekday"] == 3
+    assert rhythm_for([4, 4, 4, 16, 4, 4, 4])["best_weekday"] == 3
 
 
 # ── new vs classic ───────────────────────────────────────────────────────────
@@ -327,49 +381,67 @@ def test_best_weekday_is_named_when_one_day_clearly_leads():
 def test_new_vs_classic_counts_release_years():
     games = [
         game(1, release_year=YEAR), game(2, release_year=YEAR - 1),
-        game(3, release_year=2001), game(4, release_year=None),
+        game(3, release_year=2001), game(4, release_year=1999), game(5, release_year=2005),
+        game(6, release_year=None),
     ]
     by_id, _ = cards(games)
     data = by_id["new_vs_classic"]["data"]
     assert data["new_count"] == 1
-    assert data["classic_count"] == 2
+    assert data["classic_count"] == 4
     assert data["unknown_count"] == 1
     labels = {b["label"]: b["count"] for b in data["buckets"]}
-    assert labels[str(YEAR)] == 1 and labels["Earlier"] == 1
+    assert labels[str(YEAR)] == 1 and labels["Earlier"] == 3
 
 
-def test_new_vs_classic_is_partial_while_some_games_have_no_release_year():
-    by_id, _ = cards([game(1, release_year=YEAR), game(2, release_year=None)])
+def test_new_vs_classic_needs_five_games_with_a_release_year():
+    by_id, _ = cards([game(i, release_year=2001) for i in range(1, 5)] + [game(9, release_year=None)])
     card = by_id["new_vs_classic"]
+    assert card["status"] == "no_data"
+    assert "5 games with a release year" in card["note"] and "4 so far" in card["note"]
+
+
+def test_new_vs_classic_badge_counts_games_with_a_release_year():
+    games = [game(i, release_year=2001) for i in range(1, 7)] + [game(9, release_year=None)]
+    card = cards(games)[0]["new_vs_classic"]
     assert card["status"] == "partial"
+    assert card["coverage"]["text"] == "6 of 7 games have a release year"
     assert "1 game has no release year" in card["note"]
 
 
-def test_new_vs_classic_is_available_when_every_game_has_a_release_year():
-    by_id, _ = cards([game(1, release_year=YEAR), game(2, release_year=2001)])
-    assert by_id["new_vs_classic"]["status"] == "available"
+def test_complete_needs_at_least_ninety_percent_coverage():
+    ninety = [game(i, release_year=2001) for i in range(1, 10)] + [game(10, release_year=None)]
+    assert cards(ninety)[0]["new_vs_classic"]["status"] == "available"
+    below = [game(i, release_year=2001) for i in range(1, 9)] + [game(9), game(10)]
+    assert cards(below)[0]["new_vs_classic"]["status"] == "partial"
 
 
 # ── ratings ──────────────────────────────────────────────────────────────────
 
-def test_ratings_is_partial_with_a_tiny_sample():
-    by_id, _ = cards([game(1, "A", personal_rating=7), game(2, "B")])
+def test_ratings_need_three_rated_games():
+    by_id, _ = cards([game(1, "A", personal_rating=7), game(2, "B", personal_rating=8), game(3, "C")])
     card = by_id["ratings"]
+    assert card["status"] == "no_data"
+    assert "3 rated games" in card["note"] and "2 so far" in card["note"]
+
+
+def test_ratings_badge_says_how_many_games_are_rated():
+    games = [game(i, f"G{i}", personal_rating=6 + i % 4) for i in range(1, 4)] + [game(4, "D"), game(5, "E")]
+    card = cards(games)[0]["ratings"]
     assert card["status"] == "partial"
-    assert "Rate more games" in card["note"]
+    assert card["coverage"]["text"] == "3 of 5 games rated"
 
 
-def test_ratings_is_available_with_enough_ratings():
+def test_ratings_complete_only_when_nearly_every_game_is_rated():
     games = [game(i, f"G{i}", personal_rating=6 + i % 4) for i in range(1, 6)]
-    by_id, _ = cards(games)
-    assert by_id["ratings"]["status"] == "available"
+    assert cards(games)[0]["ratings"]["status"] == "available"
 
 
 def test_ratings_histogram_average_and_top():
-    games = [game(1, "A", personal_rating=9), game(2, "B", personal_rating=7), game(3, "C")]
+    games = [game(1, "A", personal_rating=9), game(2, "B", personal_rating=7),
+             game(3, "C", personal_rating=8), game(4, "D")]
     by_id, _ = cards(games)
     data = by_id["ratings"]["data"]
-    assert data["rated_count"] == 2
+    assert data["rated_count"] == 3
     assert data["average"] == 8.0
     assert data["histogram"][8] == 1 and data["histogram"][6] == 1 and len(data["histogram"]) == 10
     assert data["top"][0]["name"] == "A"
@@ -457,6 +529,7 @@ def test_year_boundaries_and_a_streak_across_a_month_end():
     events = [EventRow(1, "steam", datetime(YEAR - 1, 12, 31, 23, 59), None)] + [
         EventRow(1, "steam", datetime(YEAR, 3, d), None) for d in (30, 31)
     ] + [EventRow(1, "steam", datetime(YEAR, 4, 1), None)]
+    events += evidence_days(18, start=date(YEAR, 1, 10), step=3)  # enough dated days to show the calendar
     by_id, _ = cards([g], events)
     data = by_id["calendar"]["data"]
     assert "2026-01-01" in data["days"] and f"{YEAR - 1}-12-31" not in data["days"]
@@ -534,11 +607,11 @@ def test_without_snapshots_hours_still_need_new_data():
 
 def test_switch_play_days_feed_the_calendar_and_count_as_played():
     g = game(1, "Zelda", [src("switch", None, None)])
-    events = [EventRow(1, "switch", datetime(YEAR, 5, d), None) for d in (1, 2)]
+    events = [EventRow(1, "switch", datetime(YEAR, 5, 1) + timedelta(days=2 * i), None) for i in range(22)]
     by_id, _ = cards([g], events)
     assert by_id["games_played"]["data"]["count"] == 1
-    assert by_id["calendar"]["data"]["play_days"] == 2
-    assert by_id["calendar"]["data"]["longest_streak"] == 2
+    assert by_id["calendar"]["data"]["play_days"] == 22
+    assert by_id["calendar"]["data"]["longest_streak"] == 1
     off, _ = cards([g], events, platforms=["steam"])
     assert off["games_played"]["data"]["count"] == 0
 
@@ -651,5 +724,5 @@ def test_near_ties_in_year_hours_are_ordered_by_minutes_not_rounded_hours():
 
 
 def test_the_standout_weekday_boundary():
-    assert rhythm_for([2, 2, 2, 3, 2, 2, 2])["best_weekday"] is None   # 3 < 1.3 x 2.14
-    assert rhythm_for([2, 2, 2, 4, 2, 2, 2])["best_weekday"] == 3      # 4 >= 1.3 x 2.29
+    assert rhythm_for([5, 5, 5, 6, 5, 5, 5])["best_weekday"] is None   # 6 < 1.3 x 5.14
+    assert rhythm_for([5, 5, 5, 7, 5, 5, 5])["best_weekday"] == 3      # 7 >= 1.3 x 5.29

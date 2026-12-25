@@ -1,4 +1,4 @@
-import { CARD_TITLES, STATUS_LABEL } from "@/lib/wrapUp"
+import { badgeLabel, CARD_TITLES } from "@/lib/wrapUp"
 import { cn } from "@/lib/utils"
 import type { WrapUpCard } from "@/types"
 import { memo } from "react"
@@ -32,7 +32,7 @@ function WrapUpCardFrameImpl({
           {String(position).padStart(2, "0")} · {CARD_TITLES[card.id]}
         </h2>
         <span className={cn("shrink-0 rounded-full border px-2 py-0.5 text-2xs", STATUS_CLASS[card.status])} title={card.note}>
-          {STATUS_LABEL[card.status]}
+          {badgeLabel(card)}
         </span>
       </header>
       <WrapUpCardBody card={card} year={year} />

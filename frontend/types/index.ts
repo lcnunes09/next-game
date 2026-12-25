@@ -619,6 +619,16 @@ interface WrapUpCardOf<I extends string, D> {
   status: WrapUpStatus
   note: string
   data: D
+  /** How much of what the card covers has the data it needs; absent when a card measures nothing. */
+  coverage?: WrapUpCoverage
+}
+
+export interface WrapUpCoverage {
+  basis: "games" | "evidence_days"
+  covered: number
+  total: number
+  /** A ready sentence such as "12 of 14 games rated". */
+  text: string
 }
 
 export type WrapUpCard =
