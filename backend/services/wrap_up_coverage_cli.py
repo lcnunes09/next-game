@@ -15,7 +15,7 @@ from datetime import date
 from sqlalchemy.orm import Session
 
 from models import User
-from services import wrap_up
+from services import time_zone, wrap_up
 
 USAGE = "usage: python -m services.wrap_up_coverage_cli [year]"
 _MIN_YEAR = 2000
@@ -50,7 +50,7 @@ def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
     lines: list[str] = []
     for position, user in enumerate(users, start=1):
         games, events, snapshots, first_weeks = wrap_up.load_rows(db, user, year)
-        result = wrap_up.build_wrap_up(games, events, year, None, snapshots, first_weeks)
+        result = wrap_up.build_wrap_up(games, events, year, None, snapshots, first_weeks, time_zone.zone_name(user.time_zone))
         lines.append(f"Year wrap-up coverage for {year} (counts only)" + (f", account {position}" if len(users) > 1 else ""))
         lines += [_card_line(card) for card in result["cards"]]
     return 0, lines

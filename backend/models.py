@@ -42,6 +42,8 @@ class User(Base):
     # Whether the AI chat keeps its turns on this machine (see ChatTurn). On by
     # default; `next-game data chat off` turns it off.
     chat_learning = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    # IANA zone the wrap-up cuts play days in; stored times are UTC (services/time_zone.py).
+    time_zone = Column(String(64), nullable=False, default="UTC", server_default=text("'UTC'"))
     # Sync state lives on PlatformAccount — see services/sync_state.py. It is
     # per-account by necessity: one platform failing must not mark another stale.
 

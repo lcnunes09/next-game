@@ -9,7 +9,7 @@ from api.deps import current_user
 from database import get_db
 from models import User
 from schemas import WrapUpRead
-from services import wrap_up
+from services import time_zone, wrap_up
 
 router = APIRouter()
 
@@ -39,4 +39,5 @@ def get_wrap_up(
             raise HTTPException(status_code=422, detail=f"unknown platform: {', '.join(unknown)}")
 
     games, events, snapshots, first_weeks = wrap_up.load_rows(db, user, chosen_year)
-    return wrap_up.build_wrap_up(games, events, chosen_year, requested, snapshots, first_weeks)
+    return wrap_up.build_wrap_up(games, events, chosen_year, requested, snapshots, first_weeks,
+                                  time_zone.zone_name(user.time_zone))

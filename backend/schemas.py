@@ -16,6 +16,12 @@ class UserRead(UserBase):
     id: int
     created_at: datetime
     last_sync_at: Optional[datetime] = None
+    time_zone: str = "UTC"
+
+
+class TimeZoneUpdate(BaseModel):
+    """An IANA zone name; the endpoint checks it against the zone database."""
+    time_zone: str = Field(max_length=64)
 
 
 # ── Game ──────────────────────────────────────────────────────
