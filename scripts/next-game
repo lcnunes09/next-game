@@ -115,19 +115,41 @@ require_op() {
     || die "Secrets come from 1Password, but $(display_path "$ENV_TEMPLATE") was not found. Restore it with: git checkout .env.tpl, or go back to the .env file with: next-game secrets off"
 }
 
-# Whether the 1Password CLI has a signed-in session. `op whoami` only asks who
-# is signed in; it reads no secret and changes nothing.
-op_signed_in() { op whoami >/dev/null 2>&1; }
+# Whether the 1Password CLI can really read the secrets now. `op whoami` is not
+# enough: it can answer from the saved account alone while `op run` still has no
+# session (a stale one in WSL did exactly that, and update only found out after
+# the backup and the pull). So this does the real thing with a command that
+# prints and keeps nothing: `op run --env-file=.env.tpl -- true` resolves every
+# reference in the template and then runs `true`. What op said is kept in OP_LAST_ERROR (never shown
+# unless it is not a sign-in problem; it holds no secret value).
+OP_LAST_ERROR=""
+OP_READ_OK=false
+op_signed_in() {
+  # One successful read is enough for the whole command: each read can make the
+  # 1Password app ask for approval, and the command's later steps ask again.
+  $OP_READ_OK && return 0
+  OP_LAST_ERROR=""
+  OP_LAST_ERROR="$(op run --env-file="$ENV_TEMPLATE" -- true 2>&1 >/dev/null)" || return 1
+  OP_LAST_ERROR=""
+  OP_READ_OK=true
+}
 
 # Stops with the exact steps when op is installed but not signed in. $1 is the
 # command to run again afterwards. Plain words, so the raw op error never has
 # to be decoded. A session lasts a short while, so this is the common case.
 require_op_signed_in() {
   op_signed_in && return 0
-  die "Secrets come from 1Password, but you are not signed in to 1Password in this terminal (a sign-in expires after a while), so nothing was changed. Do this, then run: ${1:-the same command again}
+  # op's words are shown only when they do not look like a sign-in problem (a
+  # reference that does not resolve, say), and then together with the steps,
+  # because a message nobody expected may still be one.
+  local said=""
+  if [[ -n "$OP_LAST_ERROR" && ! "$OP_LAST_ERROR" =~ ([Ss]ign|[Ss]ession|[Aa]uthori[sz]|[Aa]uthenticat|[Uu]nlock) ]]; then
+    said=" (op said: $OP_LAST_ERROR)"
+  fi
+  die "Secrets come from 1Password, but you are not signed in to 1Password in this terminal (a sign-in expires after a while)$said, so nothing was changed. Do this, then run: ${1:-the same command again}
   1. Sign in again: eval \$(op signin)
      (If you use the 1Password app with the CLI, unlock the app instead.)
-     Type your 1Password password when asked. The eval is needed: a plain 'op signin' only prints text and signs in nothing. A wrong password can fail without a clear message, so check with: op whoami
+     Type your 1Password password when asked. The eval is needed: a plain 'op signin' only prints text and signs in nothing. A wrong password can fail without a clear message, so check by running the same command again
   2. First time on this machine, so op knows no account yet: op account add, then step 1.
   3. Not using 1Password for now: next-game secrets off"
 }
@@ -362,7 +384,8 @@ usage() {
     "in the app's environment and never in a file. Needs the 1Password CLI (op)" \
     "and a signed-in session (sign-ins expire: if the commands that start the app" \
     "say you are not signed in, run: eval \$(op signin), then try again; they stop" \
-    "before changing anything). Check with: op whoami." \
+    "before changing anything). The check is op run --env-file=.env.tpl -- true," \
+    "which reads every reference in .env.tpl once and keeps nothing." \
     "Off by default: without it, .env works as before." \
     "Nothing is read from 1Password when you turn this on or off."
   help_cmd "dev frontend|backend" "dev frontend" \
@@ -451,8 +474,10 @@ usage() {
     "tells this app about Mythic Achievements, so the year wrap-up card can count" \
     "them. It reads the title history and the achievements of up to five of your" \
     "most finished games, pausing between asks, and prints which fields a record has" \
-    "and how often any tier, rarity or Mythic field holds each value (no game" \
-    "names, ids, gamertag or sign-in details). It keeps nothing except the" \
+    "and how often any tier, rarity or Mythic field holds each value, how the" \
+    "per-title isMythic flag lines up with fully unlocked games, and whether each" \
+    "game's reply agrees with the title history (no game names, ids, gamertag or" \
+    "sign-in details). It keeps nothing except the" \
     "refreshed Xbox sign-in that Microsoft hands back, as every sync does." \
     "Needs the app running and Xbox linked."
   help_section "Unlock dates"

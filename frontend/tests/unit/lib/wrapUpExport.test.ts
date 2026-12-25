@@ -62,7 +62,7 @@ describe("buildExportPlan", () => {
     const g = { game_id: 9, name: "Twice", steam_appid: null, igdb_cover_url: null, platforms: ["steam" as const, "xbox" as const], lifetime_hours: 5 }
     const read = withCard(wrapUpFixture(), {
       id: "completion",
-      data: { platinum: [g], steam_100: [g], xbox_100: [g], mythic: { status: "needs_data", count: null }, total_games: 1, unlocked: 3, possible: 3 },
+      data: { platinum: [g], steam_100: [g], xbox_100: [g], mythic: { status: "not_counted", count: null }, total_games: 1, unlocked: 3, possible: 3 },
     } as never)
     expect(buildExportPlan(read, "story", null).completion).toBe("1 game finished: 1 platinum · 1 Steam 100% · 1 Xbox 100%")
   })

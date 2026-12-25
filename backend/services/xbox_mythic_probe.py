@@ -136,6 +136,17 @@ def _keys(items: list[Any]) -> list[str]:
 # ----- the title history ---------------------------------------------------
 
 @dataclass
+class HubCross:
+    """How the per-title `isMythic` flag lines up with titles whose every
+    achievement is unlocked, plus the account total Xbox reports. Counts only."""
+    flagged: int = 0
+    flagged_complete: int = 0
+    complete: int = 0
+    complete_unflagged: int = 0
+    account_total: Optional[int] = None
+
+
+@dataclass
 class HubSummary:
     readable: bool = True
     titles: int = 0
@@ -143,6 +154,42 @@ class HubSummary:
     title_fields: list[str] = field(default_factory=list)
     achievement_fields: list[str] = field(default_factory=list)
     mythic_fields: list[MythicField] = field(default_factory=list)
+    cross: HubCross = field(default_factory=HubCross)
+
+
+def _cross_check(body: dict, titles: list[Any]) -> HubCross:
+    cross = HubCross()
+    summary = body.get("achievementSummary")
+    total = summary.get("mythicsUnlocked") if isinstance(summary, dict) else None
+    cross.account_total = total if isinstance(total, int) and not isinstance(total, bool) else None
+    for raw in titles:
+        if not isinstance(raw, dict):
+            continue
+        block = raw.get("achievement")
+        block = block if isinstance(block, dict) else {}
+        flagged = block.get("isMythic") is True
+        current, total_ach = block.get("currentAchievements"), block.get("totalAchievements")
+        complete = isinstance(current, int) and isinstance(total_ach, int) and total_ach > 0 and current >= total_ach
+        cross.flagged += flagged
+        cross.complete += complete
+        cross.flagged_complete += flagged and complete
+        cross.complete_unflagged += complete and not flagged
+    return cross
+
+
+def hub_progress(body: Any) -> dict[str, tuple[int, int]]:
+    """Unlocked and total achievements per title id, as the title history says."""
+    titles = body.get("titles") if isinstance(body, dict) else None
+    out: dict[str, tuple[int, int]] = {}
+    for raw in titles if isinstance(titles, list) else []:
+        block = raw.get("achievement") if isinstance(raw, dict) else None
+        if not isinstance(block, dict):
+            continue
+        parsed = xbox.parse_title(raw)
+        current, total = block.get("currentAchievements"), block.get("totalAchievements")
+        if parsed.title_id and isinstance(current, int) and isinstance(total, int):
+            out[parsed.title_id] = (current, total)
+    return out
 
 
 def summarise_hub(body: Any) -> HubSummary:
@@ -160,6 +207,7 @@ def summarise_hub(body: Any) -> HubSummary:
     found: dict[str, MythicField] = {}
     _find_mythic_fields(body, "", found)
     summary.mythic_fields = sorted(found.values(), key=lambda f: f.path)
+    summary.cross = _cross_check(body, titles)
     return summary
 
 
@@ -255,7 +303,7 @@ def summarise_game(body: Any) -> GameSummary:
                 # Any set field named Mythic (true, a number above zero, text
                 # other than "false") marks the record.
                 marked = True
-            if isinstance(value, (str, bool)) and any(w in leaf for w in _VALUE_WORDS):
+            if isinstance(value, (str, bool)) and (leaf == "progressstate" or any(w in leaf for w in _VALUE_WORDS)):
                 text = _safe_text(value, own)
                 counts = values.setdefault(name, {})
                 counts[text] = counts.get(text, 0) + 1
@@ -298,6 +346,27 @@ def _mythic_text(fields: list[MythicField]) -> str:
     if not fields:
         return "none"
     return "; ".join(f"{f.path} (present {f.present}, set {f.set})" for f in fields)
+
+
+def _cross_lines(cross: HubCross, titles: int) -> list[str]:
+    total = "not sent" if cross.account_total is None else str(cross.account_total)
+    return [
+        f"  flagged isMythic: {cross.flagged} of {titles} titles ({cross.flagged_complete} of them fully unlocked)",
+        f"  fully unlocked but not flagged: {cross.complete_unflagged}",
+        f"  account total mythicsUnlocked: {total}",
+    ]
+
+
+def _agreement(history: Optional[tuple[int, int]], summary: GameSummary) -> str:
+    if history is None:
+        return "  title history has no count for this game"
+    current, total = history
+    if total > PAGE_SIZE:
+        return f"  title history says {current} of {total} unlocked; not compared (one ask returns at most {PAGE_SIZE})"
+    said = f"title history says {current} of {total} unlocked"
+    if current == summary.unlocked:
+        return f"  {said}; this reply agrees"
+    return f"  {said}; this reply says {summary.unlocked} (they differ)"
 
 
 def _game_lines(number: int, count: int, reply: Reply, summary: Optional[GameSummary]) -> list[str]:
@@ -392,7 +461,9 @@ async def probe(fetch: Fetch, pause: Pause) -> list[str]:
         f"  title fields: {_list(hub.title_fields)}",
         f"  achievement block fields: {_list(hub.achievement_fields)}",
         f"  fields naming Mythic: {_mythic_text(hub.mythic_fields)}",
+        *_cross_lines(hub.cross, hub.titles),
     ]
+    progress = _guarded(hub_progress, hub_reply.body, {})
     ids = _guarded(lambda body: pick_games(body, GAMES_TO_ASK), hub_reply.body, [])
     if not ids:
         lines.append("no game with achievements to ask about")
@@ -411,8 +482,16 @@ async def probe(fetch: Fetch, pause: Pause) -> list[str]:
         if summary is not None:
             summaries.append(summary)
         lines += _game_lines(number, len(ids), reply, summary)
+        if summary is not None and summary.readable:
+            lines.append(_agreement(progress.get(title_id), summary))
     lines.append(_conclusion(hub, summaries))
     return lines
+
+
+def game_params(title_id: Optional[str]) -> dict[str, Any]:
+    """The achievements ask. It must not carry `possibleOnly`: that hides what
+    is already unlocked, so every game looked unfinished in the first run."""
+    return {"titleId": title_id, "maxItems": PAGE_SIZE}
 
 
 def _real_fetch(client) -> Fetch:
@@ -433,7 +512,7 @@ def _real_fetch(client) -> Fetch:
         else:
             response = await client.session.get(
                 f"{xbox.ACHIEVEMENTS_URL}/users/xuid({xuid})/achievements",
-                params={"titleId": title_id, "maxItems": PAGE_SIZE, "possibleOnly": "true"},
+                params=game_params(title_id),
                 headers={"x-xbl-contract-version": GROUPS_CONTRACT},
             )
         try:
