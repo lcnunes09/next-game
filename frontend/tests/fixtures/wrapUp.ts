@@ -18,20 +18,20 @@ export function wrapUpFixture(overrides: Partial<WrapUpRead> = {}): WrapUpRead {
       data: { count: 5, by_platform: { steam: 4, nintendo: 2 }, multi_platform: 1, nintendo_games: 2, nintendo_games_with_hours: 1 },
     },
     {
-      id: "top_game", status: "partial", note: "Lifetime hours.",
+      id: "top_game", status: "partial", note: "All-time hours.",
       data: { ...game(1, "Hades", 80), genres: ["Roguelike"], share_of_hours: 0.5, achievements: { unlocked: 20, total: 40 } },
     },
-    { id: "top_ten", status: "partial", note: "Lifetime hours.", data: { entries: [game(1, "Hades", 80), game(2, "Celeste", 20)] } },
+    { id: "top_ten", status: "partial", note: "All-time hours.", data: { entries: [game(1, "Hades", 80), game(2, "Celeste", 20)] } },
     {
       id: "comebacks", status: "partial", note: "From unlock dates.",
       data: { entries: [{ ...game(3, "Old Favourite"), first_year: 2020, last_year_before: 2022 }] },
     },
     { id: "taste", status: "partial", note: "Sized by hours.", data: { words: [{ word: "Roguelike", weight: 80 }, { word: "Platformer", weight: 20 }, { word: "Indie", weight: 10 }] } },
     {
-      id: "completion", status: "partial", note: "Mythic not counted yet.",
+      id: "completion", status: "partial", note: "Dated by the last unlock.",
       data: {
         platinum: [game(4, "Platinum Game")], steam_100: [game(5, "Steam Done")], xbox_100: [],
-        mythic: { status: "not_counted", count: null }, total_games: 2, unlocked: 30, possible: 60,
+        total_games: 2, lifetime_unlocked: 30, lifetime_possible: 60,
       },
     },
     { id: "calendar", status: "partial", note: "Dated days only.", data: { days: { "2026-03-01": 2, "2026-03-02": 1 }, play_days: 2, longest_streak: 2, streak_end: "2026-03-02" } },
@@ -46,7 +46,7 @@ export function wrapUpFixture(overrides: Partial<WrapUpRead> = {}): WrapUpRead {
       data: {
         type: { key: "deep_diver", name: "The Deep Diver", description: "You live in one game.", why: "your top game took 50% of hours" },
         also: [],
-        needs_data: [{ key: "night_owl", name: "The Night Owl", rule: "40% of play after 10pm." }],
+        needs_data: [{ key: "regular", name: "The Regular", rule: "A play streak of 21 days or more." }],
       },
     },
   ]

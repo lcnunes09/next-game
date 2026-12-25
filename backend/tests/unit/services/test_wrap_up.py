@@ -233,7 +233,7 @@ def test_taste_is_no_data_without_genres():
 
 # ── completion ───────────────────────────────────────────────────────────────
 
-def test_completion_lists_platinum_steam_and_xbox_and_marks_mythic_not_counted():
+def test_completion_lists_platinum_steam_and_xbox():
     plat = game(1, "Plat", [src("playstation", 60, datetime(YEAR, 1, 1))])
     steam = game(2, "SteamDone", [src("steam", 60, datetime(YEAR, 1, 1), 10, 10)], completed_at=datetime(YEAR, 6, 1))
     xbox = game(3, "XboxDone", [src("xbox", 60, datetime(YEAR, 1, 1), 5, 5)], completed_at=datetime(YEAR, 7, 1))
@@ -247,21 +247,23 @@ def test_completion_lists_platinum_steam_and_xbox_and_marks_mythic_not_counted()
     assert [e["name"] for e in data["platinum"]] == ["Plat"]
     assert [e["name"] for e in data["steam_100"]] == ["SteamDone"]
     assert [e["name"] for e in data["xbox_100"]] == ["XboxDone"]
-    assert data["mythic"] == {"status": "not_counted", "count": None}
+    assert "mythic" not in data
+    assert "Mythic" not in card["note"]
     assert data["total_games"] == 3
 
 
-def test_completion_is_no_data_when_nothing_finished_but_keeps_mythic_marker():
+def test_completion_is_no_data_when_nothing_finished():
     by_id, _ = cards([game(1)])
     assert by_id["completion"]["status"] == "no_data"
-    assert by_id["completion"]["data"]["mythic"]["status"] == "not_counted"
+    assert "mythic" not in by_id["completion"]["data"]
 
 
-def test_completion_totals_unlocks_across_played_games():
+def test_completion_totals_are_named_as_lifetime_counts():
     g = game(1, sources=[src("steam", 60, datetime(YEAR, 1, 1), 12, 20)])
-    by_id, _ = cards([g])
-    assert by_id["completion"]["data"]["unlocked"] == 12
-    assert by_id["completion"]["data"]["possible"] == 20
+    data = cards([g])[0]["completion"]["data"]
+    assert data["lifetime_unlocked"] == 12
+    assert data["lifetime_possible"] == 20
+    assert "unlocked" not in data and "possible" not in data
 
 
 # ── calendar and rhythm ──────────────────────────────────────────────────────
@@ -294,6 +296,30 @@ def test_rhythm_counts_days_per_weekday_and_weekend_share():
     assert data["weekday_days"][0] == 1 and data["weekday_days"][5] == 1
     assert data["weekend_share"] == 0.5
     assert by_id["rhythm"]["status"] == "partial"
+    assert "time of day" not in by_id["rhythm"]["note"].lower()
+
+
+def rhythm_for(weekday_counts):
+    """Rhythm data for a year with the given number of evidence days on each weekday (Monday first)."""
+    from datetime import timedelta
+    events, day = [], date(YEAR, 1, 5)  # a Monday
+    for weekday, n in enumerate(weekday_counts):
+        first = day + timedelta(days=weekday)
+        events += [EventRow(1, "steam", datetime.combine(first + timedelta(weeks=k), datetime.min.time()), None)
+                   for k in range(n)]
+    return cards([game(1)], events)[0]["rhythm"]["data"]
+
+
+def test_best_weekday_is_none_when_two_days_tie():
+    assert rhythm_for([5, 5, 1, 1, 1, 1, 1])["best_weekday"] is None
+
+
+def test_best_weekday_is_none_when_no_day_stands_out():
+    assert rhythm_for([4, 4, 4, 4, 5, 4, 4])["best_weekday"] is None
+
+
+def test_best_weekday_is_named_when_one_day_clearly_leads():
+    assert rhythm_for([2, 2, 2, 9, 2, 2, 2])["best_weekday"] == 3
 
 
 # ── new vs classic ───────────────────────────────────────────────────────────
@@ -387,7 +413,7 @@ def test_deep_diver_when_top_game_dominates():
 def test_types_needing_rhythm_data_are_listed_as_off():
     by_id, _ = cards([game(1)])
     off = {t["key"] for t in by_id["player_type"]["data"]["needs_data"]}
-    assert off == {"regular", "night_owl", "weekend_warrior"}
+    assert off == {"regular", "weekend_warrior"}
     assert by_id["player_type"]["status"] == "partial"
 
 
@@ -410,7 +436,7 @@ def test_hundred_percent_is_dated_by_its_last_unlock():
 def test_achievement_totals_follow_the_platform_filter():
     g = game(1, "Both", [src("steam", 60, datetime(YEAR, 1, 1), 5, 10), src("xbox", 60, datetime(YEAR, 1, 1), 1, 10)])
     by_id, _ = cards([g], platforms=["xbox"])
-    assert (by_id["completion"]["data"]["unlocked"], by_id["completion"]["data"]["possible"]) == (1, 10)
+    assert (by_id["completion"]["data"]["lifetime_unlocked"], by_id["completion"]["data"]["lifetime_possible"]) == (1, 10)
     assert by_id["top_game"]["data"]["achievements"] == {"unlocked": 1, "total": 10}
 
 
@@ -466,7 +492,8 @@ def test_a_year_with_no_pair_of_snapshots_is_not_a_counted_zero():
 
 
 def test_months_without_a_pair_are_unknown_not_zero():
-    snaps = [snap(1, date(YEAR, 3, 2), 60), snap(1, date(YEAR, 3, 9), 120), snap(1, date(YEAR, 3, 16), 120)]
+    snaps = [snap(1, date(YEAR, 1, 5), 60), snap(1, date(YEAR, 3, 2), 60),
+             snap(1, date(YEAR, 3, 9), 120), snap(1, date(YEAR, 3, 16), 120)]
     data = cards([game(1)], snapshots=snaps)[0]["total_hours"]["data"]
     assert data["by_month"][2] == 1.0
     assert data["by_month"][0] is None and data["by_month"][3] is None
@@ -514,3 +541,115 @@ def test_switch_play_days_feed_the_calendar_and_count_as_played():
     assert by_id["calendar"]["data"]["longest_streak"] == 2
     off, _ = cards([g], events, platforms=["steam"])
     assert off["games_played"]["data"]["count"] == 0
+
+
+# ── hours for a year only when tracking covers it ────────────────────────────
+
+def test_a_year_tracked_only_from_late_december_has_no_hours_headline():
+    snaps = [snap(1, date(YEAR, 12, 21), 600), snap(1, date(YEAR, 12, 28), 660)]
+    card = cards([game(1, sources=[src(minutes=660, last_played=datetime(YEAR, 12, 29))])], snapshots=snaps)[0]["total_hours"]
+    assert card["status"] == "needs_data"
+    assert card["data"]["hours"] is None
+    assert card["data"]["tracked_since"] == f"{YEAR}-12-21"
+    assert card["data"]["lifetime_hours"] == 11.0
+    assert f"the week of {YEAR}-12-21" in card["note"]
+    assert "began on" not in card["note"]
+
+
+def test_a_year_tracked_from_its_first_week_keeps_the_hours_headline():
+    snaps = [snap(1, date(YEAR, 1, 5), 600), snap(1, date(YEAR, 1, 12), 660)]
+    assert cards([game(1)], snapshots=snaps)[0]["total_hours"]["data"]["hours"] == 1.0
+
+
+def test_a_platform_tracked_later_than_the_year_start_withholds_the_headline():
+    snaps = [snap(1, date(YEAR, 1, 5), 0), snap(1, date(YEAR, 1, 12), 60),
+             snap(2, date(YEAR, 6, 1), 0, "xbox"), snap(2, date(YEAR, 6, 8), 60, "xbox")]
+    assert cards([game(1), game(2)], snapshots=snaps)[0]["total_hours"]["data"]["hours"] is None
+
+
+def test_the_hours_headline_is_labelled_at_least():
+    snaps = [snap(1, date(YEAR, 1, 5), 600), snap(1, date(YEAR, 1, 12), 660)]
+    assert cards([game(1)], snapshots=snaps)[0]["total_hours"]["data"]["at_least"] is True
+
+
+# ── top game and top ten: all-time label now, year hours once tracked ────────
+
+def test_top_cards_say_their_hours_are_all_time_without_year_tracking():
+    a = game(1, "Small", [src(minutes=60, last_played=datetime(YEAR, 1, 1))])
+    b = game(2, "Big", [src(minutes=180, last_played=datetime(YEAR, 1, 1))])
+    by_id, _ = cards([a, b])
+    top = by_id["top_game"]
+    assert top["data"]["hours_basis"] == "all_time" and top["data"]["hours"] == 3.0
+    assert "all-time" in top["note"].lower()
+    ten = by_id["top_ten"]["data"]["entries"]
+    assert {e["hours_basis"] for e in ten} == {"all_time"}
+    assert "all-time" in by_id["top_ten"]["note"].lower()
+
+
+def test_top_cards_rank_by_year_hours_once_the_year_is_tracked():
+    # Game 1 has the bigger lifetime total; game 2 grew more inside the year.
+    a = game(1, "Old giant", [src(minutes=9000, last_played=datetime(YEAR, 2, 1))])
+    b = game(2, "Year favourite", [src(minutes=600, last_played=datetime(YEAR, 2, 1))])
+    snaps = [snap(1, date(YEAR, 1, 5), 8940), snap(1, date(YEAR, 3, 2), 9000),
+             snap(2, date(YEAR, 1, 5), 0), snap(2, date(YEAR, 3, 2), 600)]
+    by_id, _ = cards([a, b], snapshots=snaps)
+    top = by_id["top_game"]["data"]
+    assert top["name"] == "Year favourite"
+    assert top["hours_basis"] == "year" and top["hours"] == 10.0
+    assert top["lifetime_hours"] == 10.0
+    assert [e["name"] for e in by_id["top_ten"]["data"]["entries"]] == ["Year favourite", "Old giant"]
+    assert by_id["top_ten"]["data"]["entries"][1]["hours"] == 1.0
+    assert "all-time" not in by_id["top_game"]["note"].lower()
+    assert top["share_of_hours"] == round(10 / 11, 2)
+
+
+def test_year_ranked_cards_drop_games_with_no_counted_hours():
+    a = game(1, "Quiet", [src(minutes=9000, last_played=datetime(YEAR, 2, 1))])
+    snaps = [snap(1, date(YEAR, 1, 5), 9000), snap(1, date(YEAR, 3, 2), 9000)]
+    by_id, _ = cards([a], snapshots=snaps)
+    assert by_id["top_game"]["status"] == "no_data"
+    assert by_id["top_ten"]["status"] == "no_data"
+
+
+def test_a_first_week_on_the_5th_covers_the_year_and_one_on_the_12th_does_not():
+    covered = [snap(1, date(YEAR, 1, 5), 600), snap(1, date(YEAR, 1, 12), 660)]
+    assert cards([game(1)], snapshots=covered)[0]["total_hours"]["data"]["hours"] == 1.0
+    late = [snap(1, date(YEAR, 1, 12), 600), snap(1, date(YEAR, 1, 19), 660)]
+    assert cards([game(1)], snapshots=late)[0]["total_hours"]["data"]["hours"] is None
+
+
+def test_a_platform_with_played_games_but_no_snapshots_withholds_the_headline_and_year_ranking():
+    steam = game(1, "Tracked", [src("steam", 600, datetime(YEAR, 2, 1))])
+    xbox = game(2, "Untracked", [src("xbox", 9000, datetime(YEAR, 2, 1))])
+    snaps = [snap(1, date(YEAR, 1, 5), 540), snap(1, date(YEAR, 3, 2), 600)]
+    by_id, _ = cards([steam, xbox], snapshots=snaps)
+    assert by_id["total_hours"]["data"]["hours"] is None
+    assert by_id["top_game"]["data"]["hours_basis"] == "all_time"
+    assert by_id["top_game"]["data"]["name"] == "Untracked"
+
+
+def test_switch_without_minutes_does_not_block_coverage():
+    steam = game(1, "Tracked", [src("steam", 600, datetime(YEAR, 2, 1))])
+    zelda = game(2, "Zelda", [src("switch", None, datetime(YEAR, 2, 1))])
+    snaps = [snap(1, date(YEAR, 1, 5), 540), snap(1, date(YEAR, 3, 2), 600)]
+    assert cards([steam, zelda], snapshots=snaps)[0]["total_hours"]["data"]["hours"] == 1.0
+
+
+def test_covered_year_without_a_pair_says_no_game_has_two_checks_yet():
+    card = cards([game(1)], snapshots=[snap(1, date(YEAR, 1, 5), 600)])[0]["total_hours"]
+    assert card["status"] == "needs_data"
+    assert "two weekly checks" in card["note"]
+    assert "since the week of" not in card["note"]
+
+
+def test_near_ties_in_year_hours_are_ordered_by_minutes_not_rounded_hours():
+    a = game(1, "A first by name", [src(minutes=600, last_played=datetime(YEAR, 2, 1))])
+    b = game(2, "B", [src(minutes=600, last_played=datetime(YEAR, 2, 1))])
+    snaps = [snap(1, date(YEAR, 1, 5), 0), snap(1, date(YEAR, 3, 2), 600),
+             snap(2, date(YEAR, 1, 5), 0), snap(2, date(YEAR, 3, 2), 603)]
+    assert cards([a, b], snapshots=snaps)[0]["top_game"]["data"]["name"] == "B"
+
+
+def test_the_standout_weekday_boundary():
+    assert rhythm_for([2, 2, 2, 3, 2, 2, 2])["best_weekday"] is None   # 3 < 1.3 x 2.14
+    assert rhythm_for([2, 2, 2, 4, 2, 2, 2])["best_weekday"] == 3      # 4 >= 1.3 x 2.29
