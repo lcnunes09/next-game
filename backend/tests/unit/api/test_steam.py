@@ -787,3 +787,17 @@ class TestEarnableTotals:
         await fetch_achievements(STEAM_ID, 570)
         assert live.call_count == 1
         assert "key" not in live.calls[0].request.url.params
+
+    @respx.mock
+    async def test_a_failed_live_list_is_asked_again_next_time(self):
+        respx.get(ACH_URL).mock(return_value=httpx.Response(200, json=_player_json(1, 2)))
+        live = respx.get(LIVE_URL).mock(side_effect=[
+            httpx.Response(500),
+            httpx.Response(200, json=_live_json([])),
+            httpx.Response(200, json=_live_json(["A0", "L0"])),
+        ])
+        first = await fetch_achievements(STEAM_ID, 570)
+        second = await fetch_achievements(STEAM_ID, 570)
+        third = await fetch_achievements(STEAM_ID, 570)
+        assert live.call_count == 3
+        assert (first["total"], second["total"], third["total"]) == (3, 3, 2)

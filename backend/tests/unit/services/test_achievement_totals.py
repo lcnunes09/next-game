@@ -75,3 +75,18 @@ def test_a_fully_unlocked_game_never_loses_anything():
     player = _player(8, 0)
     kept, dropped = earnable_subset(player, {"A0"})
     assert len(kept) == 8 and dropped == 0
+
+
+def test_names_are_compared_ignoring_case():
+    player = _player(2, 1)
+    live = {n.lower() for n in _names(player)}
+    kept, dropped = earnable_subset(player, live)
+    assert kept == player and dropped == 0
+
+
+def test_a_list_with_no_shared_names_logs_counts_only(caplog):
+    player = _player(2, 2)
+    with caplog.at_level("WARNING"):
+        earnable_subset(player, {"X1", "X2", "X3"})
+    assert "live=3, account=4" in caplog.text
+    assert "A0" not in caplog.text and "X1" not in caplog.text

@@ -480,3 +480,36 @@ def test_the_recompute_prints_no_secret(db):
 
 def test_the_recompute_arguments_are_checked(db, capsys):
     assert refresh.main(["--recompute-all", "--wrong"]) == 2
+
+
+def test_one_failing_game_does_not_stop_the_others(db):
+    _, rows = _library(db)
+
+    async def inspect(steam_id, appid):
+        if appid == 1:
+            raise RuntimeError("boom")
+        return TABLE.get(appid, {"status": "failed"})
+
+    _, lines = refresh.recompute_all(db, apply=True, inspect=inspect)
+
+    db.refresh(rows[1][1])
+    assert rows[1][1].achievements_total == 111
+    assert any("1 game(s) hit an unexpected error" in line for line in lines)
+    assert any("Changed 0 of 6" in line for line in lines)
+
+
+def test_an_error_after_one_game_was_changed_keeps_that_change(db):
+    _, rows = _library(db)
+    table = dict(TABLE)
+    table[3] = None  # raises on use
+
+    async def inspect(steam_id, appid):
+        if appid == 3:
+            raise RuntimeError("boom")
+        return table[appid] if appid in table else {"status": "failed"}
+
+    _, lines = refresh.recompute_all(db, apply=True, inspect=inspect)
+
+    db.refresh(rows[1][1])
+    assert rows[1][1].achievements_total == 59
+    assert any("Changed 1 of 6" in line for line in lines)

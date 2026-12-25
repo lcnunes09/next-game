@@ -482,6 +482,8 @@ usage() {
     "lower than the stored one but still covers every achievement you unlocked." \
     "Other platforms' numbers and games Steam did not answer for are left alone." \
     "It is slow on a big library (it paces itself); check first, apply second." \
+    "Steam's list of offered achievements is remembered for a day, so one a developer" \
+    "added very recently may be left out until the next day's sync or run." \
     "Example: next-game recompute-achievements --apply"
   help_section "Recommendation checks"
   help_cmd "recs-compare [folder]" "recs-compare" \

@@ -10,6 +10,7 @@ The rule is deliberately conservative, because a wrong filter would corrupt
 totals for every game:
 
 * An achievement the player has unlocked is always kept, whatever any list says.
+* Names are compared ignoring case.
 * A locked achievement is dropped only when the live list answered, is not
   empty, and shares at least one achievement with the player's list (so a
   list in a different naming scheme can never wipe a game out).
@@ -18,7 +19,10 @@ totals for every game:
 """
 from __future__ import annotations
 
+import logging
 from typing import Iterable, Optional
+
+logger = logging.getLogger(__name__)
 
 
 def _is_unlocked(entry: dict) -> bool:
@@ -37,12 +41,20 @@ def earnable_subset(
     """
     if not isinstance(player, list) or not player:
         return player, 0
-    live = set(live_names or ())
+    live = {str(n).casefold() for n in (live_names or ())}
     if not live:
         return player, 0
+
+    def is_live(entry: dict) -> bool:
+        return str(entry.get("apiname", "")).casefold() in live
+
     entries = [a for a in player if isinstance(a, dict)]
-    if not any(a.get("apiname") in live for a in entries):
+    if not any(is_live(a) for a in entries):
+        logger.warning(
+            "Steam's live achievement list shares no name with the account list "
+            "(live=%d, account=%d); keeping the account list", len(live), len(entries),
+        )
         return player, 0
 
-    kept = [a for a in player if not isinstance(a, dict) or _is_unlocked(a) or a.get("apiname") in live]
+    kept = [a for a in player if not isinstance(a, dict) or _is_unlocked(a) or is_live(a)]
     return kept, len(player) - len(kept)

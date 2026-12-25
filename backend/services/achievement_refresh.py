@@ -20,6 +20,7 @@ account id or a key.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import sys
 from typing import Optional
@@ -32,6 +33,8 @@ from services import completion_capture
 from services.achievement_totals import earnable_subset
 from services.library_rollup import recompute, upsert_source
 from services.rate_limiter import Lane
+
+logger = logging.getLogger(__name__)
 
 USAGE = 'usage: next-game refresh-achievements "<game name or Steam app id>"'
 
@@ -252,6 +255,41 @@ async def _inspect_game(steam_id: str, appid: int, lane: Lane = Lane.BACKGROUND)
     return {"status": "ok", "listed": len(player), "dropped": dropped, **summary}
 
 
+def _recompute_one(db, user, user_game, game, source, *, apply, inspect):
+    """Check one Steam game. Returns "unasked", "unusable" or "same" (no change), or a one
+    element tuple holding the report line when the game changes (and, with
+    `apply`, has been written)."""
+    steam_id = _steam_id(db, user)
+    try:
+        appid = int(source.platform_game_id or game.steam_appid or 0)
+    except ValueError:
+        appid = 0
+    if not steam_id or not appid:
+        return "unasked"
+    found = asyncio.run(inspect(steam_id, appid))
+    old = (source.achievements_unlocked or 0, source.achievements_total or 0)
+    if found["status"] != "ok":
+        return "unusable"
+    new = (found["unlocked"], found["total"])
+    valid = (
+        found["dropped"] > 0
+        and 0 < new[1] < old[1]
+        and new[0] <= new[1]
+        and new[0] >= old[0]
+    )
+    if not valid:
+        return "same"
+    if apply:
+        upsert_source(
+            db, user_game, platforms.STEAM, format=source.format, platform_game_id=str(appid),
+            achievements_unlocked=new[0], achievements_total=new[1],
+            completion_pct=float(found["score"]),
+        )
+        recompute(db, user_game)
+        db.commit()
+    return (f"{game.name}: {_ratio(*old)} -> {_ratio(*new)}",)
+
+
 def recompute_all(db: Session, *, apply: bool, inspect=None) -> tuple[int, list[str]]:
     """Check every Steam game's stored total against Steam's live list.
 
@@ -273,43 +311,25 @@ def recompute_all(db: Session, *, apply: bool, inspect=None) -> tuple[int, list[
         .all()
     )
     lines: list[str] = []
-    counts = {"checked": 0, "change": 0, "same": 0, "kept": 0}
+    counts = {"checked": 0, "change": 0, "same": 0, "kept": 0, "errors": 0}
     changed_users: set[int] = set()
     for user, user_game, game, source in rows:
-        steam_id = _steam_id(db, user)
         try:
-            appid = int(source.platform_game_id or game.steam_appid or 0)
-        except ValueError:
-            appid = 0
-        if not steam_id or not appid:
-            counts["kept"] += 1
+            outcome = _recompute_one(db, user, user_game, game, source, apply=apply, inspect=inspect)
+        except Exception as exc:
+            # One game failing must not stop the rest; earlier commits stay valid.
+            db.rollback()
+            logger.warning("recompute-achievements: a game failed (%s)", type(exc).__name__)
+            outcome = "error"
+        if isinstance(outcome, str):
+            counts["checked"] += outcome != "unasked"
+            counts["same" if outcome == "same" else "kept"] += 1
+            counts["errors"] += outcome == "error"
             continue
         counts["checked"] += 1
-        found = asyncio.run(inspect(steam_id, appid))
-        old = (source.achievements_unlocked or 0, source.achievements_total or 0)
-        if found["status"] != "ok":
-            counts["kept"] += 1
-            continue
-        new = (found["unlocked"], found["total"])
-        valid = (
-            found["dropped"] > 0
-            and 0 < new[1] < old[1]
-            and new[0] <= new[1]
-            and new[0] >= old[0]
-        )
-        if not valid:
-            counts["same"] += 1
-            continue
         counts["change"] += 1
-        lines.append(f"{game.name}: {_ratio(*old)} -> {_ratio(*new)}")
+        lines.append(outcome[0])
         if apply:
-            upsert_source(
-                db, user_game, platforms.STEAM, format=source.format, platform_game_id=str(appid),
-                achievements_unlocked=new[0], achievements_total=new[1],
-                completion_pct=float(found["score"]),
-            )
-            recompute(db, user_game)
-            db.commit()
             changed_users.add(user.id)
     if apply and changed_users:
         from services.library_cache import library_changed
@@ -323,6 +343,9 @@ def recompute_all(db: Session, *, apply: bool, inspect=None) -> tuple[int, list[
         f"{counts['same']} already correct, {counts['kept']} left as they are "
         "(Steam did not answer, the list was empty, or the new numbers did not look safe)."
     )
+    if counts["errors"]:
+        lines.append(f"{counts['errors']} game(s) hit an unexpected error and were skipped; "
+                     "run the command again to retry them.")
     if not apply:
         lines.append("Nothing was written. Run `next-game backup`, then "
                      "`next-game recompute-achievements --apply` to write these.")
