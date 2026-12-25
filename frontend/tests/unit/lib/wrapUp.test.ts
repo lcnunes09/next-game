@@ -28,12 +28,14 @@ describe("labels", () => {
 describe("badgeLabel", () => {
   const base = { id: "ratings", note: "n", data: {} } as never
   it("shows what the card covers instead of a fixed word", () => {
-    const covered = { basis: "games", covered: 12, total: 14, text: "12 of 14 games rated" }
+    const covered = { unit: "games", covered: 12, total: 14, text: "12 of 14 games rated" }
     expect(badgeLabel({ ...(base as object), status: "partial", coverage: covered } as never)).toBe("12 of 14 games rated")
   })
-  it("says Complete only for an available card", () => {
-    expect(badgeLabel({ ...(base as object), status: "available" } as never)).toBe("Complete")
-    expect(badgeLabel({ ...(base as object), status: "available", coverage: { basis: "games", covered: 9, total: 10, text: "9 of 10 games rated" } } as never)).toBe("Complete · 9 of 10 games rated")
+  it("never prints Complete without the numbers behind it", () => {
+    expect(badgeLabel({ ...(base as object), status: "available" } as never)).toBe("Partial")
+  })
+  it("says Complete only for an available card, with its coverage", () => {
+    expect(badgeLabel({ ...(base as object), status: "available", coverage: { unit: "games", covered: 9, total: 10, text: "9 of 10 games rated" } } as never)).toBe("Complete · 9 of 10 games rated")
   })
   it("falls back to the status word without coverage", () => {
     expect(badgeLabel({ ...(base as object), status: "partial" } as never)).toBe("Partial")

@@ -267,10 +267,10 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
       const weeks = calendarWeeks(year, d.days)
       return (
         <div className="space-y-3">
-          <h3 className="text-xl font-semibold text-text-primary">{d.play_days} {d.play_days === 1 ? "day" : "days"} of play</h3>
+          <h3 className="text-xl font-semibold text-text-primary">{d.play_days} {d.play_days === 1 ? "day" : "days"} with a sign of play</h3>
           <div
             role="img"
-            aria-label={`Calendar of ${d.play_days} ${d.play_days === 1 ? "day" : "days"} with dated play in ${year}`}
+            aria-label={`Calendar of ${d.play_days} ${d.play_days === 1 ? "day" : "days"} with a sign of play in ${year}`}
             className="flex gap-0.5 overflow-x-auto pb-1"
           >
             {weeks.map((week, w) => (
@@ -300,9 +300,9 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
           <h3 className="text-xl font-semibold text-text-primary">
             {d.best_weekday === null ? "No single day stands out" : `${WEEKDAYS[d.best_weekday]}s were your day`}
           </h3>
-          <p className="text-sm text-text-secondary">{Math.round(d.weekend_share * 100)}% of your play days fell on a weekend.</p>
+          <p className="text-sm text-text-secondary">{Math.round(d.weekend_share * 100)}% of your days with a sign of play fell on a weekend.</p>
           <BarChart
-            ariaLabel="Play days by weekday"
+            ariaLabel="Days with a sign of play by weekday"
             items={d.weekday_days.map((n, i) => ({
               key: WEEKDAYS[i],
               label: WEEKDAYS[i][0],

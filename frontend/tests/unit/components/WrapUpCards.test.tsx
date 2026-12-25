@@ -10,7 +10,8 @@ const renderCard = (id: string) =>
 
 describe("WrapUpCardFrame", () => {
   it.each([
-    ["available", "games_played", "Complete"],
+    ["available", "new_vs_classic", "Complete · 5 of 5 games have a release year"],
+    ["partial", "games_played", "Partial"],
     ["partial", "top_game", "Partial"],
     ["no_data", "ratings", "No data yet"],
     ["needs_data", "total_hours", "Needs new data"],
@@ -85,7 +86,7 @@ describe("WrapUpCardFrame", () => {
 
   it("draws the calendar and streak", () => {
     renderCard("calendar")
-    expect(screen.getByRole("img", { name: /2 days with dated play in 2026/ })).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: /22 days with a sign of play in 2026/ })).toBeInTheDocument()
     expect(screen.getByText(/Longest streak: 2 days, ending 2026-03-02/)).toBeInTheDocument()
   })
 
@@ -94,8 +95,8 @@ describe("WrapUpCardFrame", () => {
     if (card.id !== "calendar") throw new Error("fixture changed")
     const one = { ...card, data: { ...card.data, days: { "2026-03-01": 1 }, play_days: 1, longest_streak: 1 } } as WrapUpCard
     render(<WrapUpCardFrame card={one} position={1} year={2026} />)
-    expect(screen.getByRole("heading", { name: "1 day of play" })).toBeInTheDocument()
-    expect(screen.getByRole("img", { name: /Calendar of 1 day with dated play/ })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "1 day with a sign of play" })).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: /Calendar of 1 day with a sign of play/ })).toBeInTheDocument()
   })
 
   it("lists the top ten, the word cloud and the comebacks", () => {

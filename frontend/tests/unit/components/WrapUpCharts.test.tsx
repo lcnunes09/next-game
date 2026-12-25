@@ -43,7 +43,7 @@ const px = (el: HTMLElement) => {
 }
 
 describe.each([
-  ["rhythm", rhythm, "Play days by weekday", [8, 6, 7, 14, 9, 10, 5]],
+  ["rhythm", rhythm, "Days with a sign of play by weekday", [8, 6, 7, 14, 9, 10, 5]],
   ["new_vs_classic", newVsClassic, "Games played by release year", [9, 4, 3, 5, 4, 3, 3, 0, 12]],
   ["ratings", ratings, "Number of games per rating", [0, 0, 1, 1, 2, 3, 5, 4, 3, 1]],
   ["total_hours", totalHours, "Hours counted per month", [10, 20, 30, 0, 5, 8, 9, 10, 4, 3, 1]],

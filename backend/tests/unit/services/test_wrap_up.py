@@ -247,7 +247,7 @@ def test_taste_is_not_shown_below_eight_games_with_words():
 def test_taste_coverage_counts_games_with_words():
     games = eight_games(genres=["RPG"]) + [game(9, "Bare"), game(10, "Bare2")]
     card = cards(games)[0]["taste"]
-    assert card["coverage"] == {"basis": "games", "covered": 8, "total": 10,
+    assert card["coverage"] == {"unit": "games", "covered": 8, "total": 10,
                                 "text": "8 of 10 games have genres or tags"}
 
 
@@ -299,7 +299,6 @@ def january_game():
 
 
 def evidence_days(n, start=date(YEAR, 1, 5), step=1):
-    from datetime import timedelta
     return [EventRow(1, "steam", datetime.combine(start + timedelta(days=i * step), datetime.min.time()), None)
             for i in range(n)]
 
@@ -314,7 +313,7 @@ def test_calendar_marks_dated_days_and_finds_longest_streak():
     assert data["days"]["2026-01-05"] == 2
     assert data["longest_streak"] == 12
     assert data["streak_end"] == "2026-01-16"
-    assert by_id["calendar"]["coverage"]["basis"] == "evidence_days"
+    assert by_id["calendar"]["coverage"] == {"unit": "days", "count": 21, "text": "21 days with a sign of play"}
 
 
 def test_calendar_needs_twenty_evidence_days_over_six_weeks():
@@ -330,6 +329,18 @@ def test_calendar_needs_twenty_evidence_days_over_six_weeks():
     assert enough["calendar"]["status"] == "partial"
 
 
+def test_calendar_floor_is_exactly_twenty_days_and_a_forty_two_day_span():
+    g = january_game()
+    assert cards([g], evidence_days(19, step=3))[0]["calendar"]["status"] == "no_data"
+    # 20 days spaced 3 apart span 58 days.
+    assert cards([g], evidence_days(20, step=3))[0]["calendar"]["status"] == "partial"
+    # 21 days, the last on day 41 of the span (a span of 41 days), is one day short; 42 days passes.
+    assert cards([g], evidence_days(21, step=2)[:-1] + [evidence_days(1, start=date(YEAR, 2, 14))[0]])[0][
+        "calendar"]["status"] == "no_data"
+    assert cards([g], evidence_days(21, step=2)[:-1] + [evidence_days(1, start=date(YEAR, 2, 15))[0]])[0][
+        "calendar"]["status"] == "partial"
+
+
 def test_calendar_ignores_days_outside_the_year():
     g = game(1, sources=[src(minutes=60, last_played=datetime(YEAR, 3, 10))])
     events = evidence_days(22, step=2) + [EventRow(1, "steam", datetime(YEAR - 1, 12, 31), None)]
@@ -341,6 +352,23 @@ def test_rhythm_needs_thirty_evidence_days():
     by_id, _ = cards([january_game()], evidence_days(29))
     assert by_id["rhythm"]["status"] == "no_data"
     assert "30 days" in by_id["rhythm"]["note"]
+
+
+def test_rhythm_floor_is_exactly_thirty_days():
+    assert cards([january_game()], evidence_days(29))[0]["rhythm"]["status"] == "no_data"
+    assert cards([january_game()], evidence_days(30))[0]["rhythm"]["status"] == "partial"
+
+
+def test_complete_status_is_exact_and_never_complete_for_no_games():
+    assert w._complete_status(9, 10) == "available"
+    assert w._complete_status(89, 100) == "partial"
+    assert w._complete_status(0, 0) == "partial"
+
+
+def test_games_played_is_never_marked_complete():
+    by_id, _ = cards([game(1)])
+    assert by_id["games_played"]["status"] == "partial"
+    assert "not counted" in by_id["games_played"]["note"]
 
 
 def test_rhythm_counts_days_per_weekday_and_weekend_share():

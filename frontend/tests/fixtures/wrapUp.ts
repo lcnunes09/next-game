@@ -9,12 +9,22 @@ export const game = (id: number, name: string, hours = 10): WrapUpGameRef => ({
   lifetime_hours: hours,
 })
 
+/** 22 days with a sign of play: March 1 and 2, then every second day from March 4 (six weeks in all). */
+const CALENDAR_DAYS: Record<string, number> = Object.fromEntries([
+  ["2026-03-01", 2],
+  ["2026-03-02", 1],
+  ...Array.from({ length: 20 }, (_, i): [string, number] => [
+    new Date(Date.UTC(2026, 2, 4 + 2 * i)).toISOString().slice(0, 10),
+    1,
+  ]),
+])
+
 /** Every card in a believable state, in the order the backend sends them. */
 export function wrapUpFixture(overrides: Partial<WrapUpRead> = {}): WrapUpRead {
   const cards: WrapUpCard[] = [
     { id: "total_hours", status: "needs_data", note: "Needs weekly snapshots.", data: { hours: null, lifetime_hours: 120 } },
     {
-      id: "games_played", status: "available", note: "Counts once.",
+      id: "games_played", status: "partial", note: "Counts once.",
       data: { count: 5, by_platform: { steam: 4, nintendo: 2 }, multi_platform: 1, nintendo_games: 2, nintendo_games_with_hours: 1 },
     },
     {
@@ -26,7 +36,11 @@ export function wrapUpFixture(overrides: Partial<WrapUpRead> = {}): WrapUpRead {
       id: "comebacks", status: "partial", note: "From unlock dates.",
       data: { entries: [{ ...game(3, "Old Favourite"), first_year: 2020, last_year_before: 2022 }] },
     },
-    { id: "taste", status: "partial", note: "Sized by hours.", data: { words: [{ word: "Roguelike", weight: 80 }, { word: "Platformer", weight: 20 }, { word: "Indie", weight: 10 }] } },
+    {
+      id: "taste", status: "partial", note: "Genres and Steam tags, sized by how many games you played carry them.",
+      data: { words: [{ word: "Roguelike", weight: 5 }, { word: "Platformer", weight: 3 }, { word: "Indie", weight: 2 }] },
+      coverage: { unit: "games", covered: 8, total: 10, text: "8 of 10 games have genres or tags" },
+    },
     {
       id: "completion", status: "partial", note: "Dated by the last unlock.",
       data: {
@@ -34,11 +48,20 @@ export function wrapUpFixture(overrides: Partial<WrapUpRead> = {}): WrapUpRead {
         total_games: 2, lifetime_unlocked: 30, lifetime_possible: 60,
       },
     },
-    { id: "calendar", status: "partial", note: "Dated days only.", data: { days: { "2026-03-01": 2, "2026-03-02": 1 }, play_days: 2, longest_streak: 2, streak_end: "2026-03-02" } },
-    { id: "rhythm", status: "partial", note: "Weekday only.", data: { weekday_days: [1, 0, 0, 0, 0, 1, 0], weekend_share: 0.5, best_weekday: 0 } },
+    {
+      id: "calendar", status: "partial", note: "Days with a dated unlock or last-played date.",
+      data: { days: CALENDAR_DAYS, play_days: 22, longest_streak: 2, streak_end: "2026-03-02" },
+      coverage: { unit: "days", count: 22, text: "22 days with a sign of play" },
+    },
+    {
+      id: "rhythm", status: "partial", note: "Weekday only.",
+      data: { weekday_days: [8, 4, 4, 4, 4, 4, 6], weekend_share: 0.31, best_weekday: 0 },
+      coverage: { unit: "days", count: 34, text: "34 days with a sign of play" },
+    },
     {
       id: "new_vs_classic", status: "available", note: "From the game database.",
       data: { buckets: [{ label: "Earlier", count: 1 }, { label: "2026", count: 2 }], new_count: 2, classic_count: 1, unknown_count: 0 },
+      coverage: { unit: "games", covered: 5, total: 5, text: "5 of 5 games have a release year" },
     },
     { id: "ratings", status: "no_data", note: "No ratings on the games played this year.", data: {} as never },
     {

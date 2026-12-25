@@ -623,13 +623,10 @@ interface WrapUpCardOf<I extends string, D> {
   coverage?: WrapUpCoverage
 }
 
-export interface WrapUpCoverage {
-  basis: "games" | "evidence_days"
-  covered: number
-  total: number
-  /** A ready sentence such as "12 of 14 games rated". */
-  text: string
-}
+/** Games a card covers ("12 of 14 games rated") or, for day-count cards, the days with a sign of play. */
+export type WrapUpCoverage =
+  | { unit: "games"; covered: number; total: number; text: string }
+  | { unit: "days"; count: number; text: string }
 
 export type WrapUpCard =
   | WrapUpCardOf<"total_hours", {

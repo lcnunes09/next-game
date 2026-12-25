@@ -194,13 +194,18 @@ def _card(
     return card
 
 
-def _coverage(basis: str, covered: int, total: int, text: str) -> dict:
-    """How much of what a card covers has the data it needs: ``covered`` of ``total`` ``basis`` items."""
-    return {"basis": basis, "covered": covered, "total": total, "text": text}
+def _coverage(covered: int, total: int, text: str) -> dict:
+    """How many of a card's games have the data it needs: ``covered`` of ``total`` games."""
+    return {"unit": "games", "covered": covered, "total": total, "text": text}
+
+
+def _day_coverage(days: int) -> dict:
+    """A day-count card has no denominator: the count itself is the evidence."""
+    return {"unit": "days", "count": days, "text": f"{days} days with a sign of play"}
 
 
 def _complete_status(covered: int, total: int) -> str:
-    return "available" if total > 0 and covered / total >= COMPLETE_SHARE else "partial"
+    return "available" if total > 0 and covered * 10 >= total * 9 else "partial"
 
 
 def _too_little(card_id: str, need: int, have: int, what: str) -> dict:
@@ -316,7 +321,7 @@ def _games_played(played: list[_Played]) -> dict:
         if any(platform_group(s.platform) == "nintendo" and (s.playtime_minutes or 0) > 0 for s in p.sources)
     )
     status, note = (
-        ("available", "A game on more than one platform counts once.")
+        ("partial", "A game on more than one platform counts once. Games with no dated sign of play this year are not counted.")
         if played else ("no_data", "No dated play found for this year yet.")
     )
     return _card("games_played", status, note, {
@@ -425,7 +430,7 @@ def _taste(played: list[_Played]) -> dict:
         "taste", "partial",
         "Genres and Steam tags, sized by how many games you played carry them.",
         {"words": [{"word": display[k], "weight": v} for k, v in top]},
-        _coverage("games", with_words, len(played), f"{with_words} of {len(played)} games have genres or tags"),
+        _coverage(with_words, len(played), f"{with_words} of {len(played)} games have genres or tags"),
     )
 
 
@@ -501,7 +506,7 @@ def _calendar(days: Counter) -> dict:
     if not days:
         return _card("calendar", "no_data", "No dated play found for this year yet.")
     if len(days) < MIN_CALENDAR_DAYS:
-        return _too_little("calendar", MIN_CALENDAR_DAYS, len(days), "days with dated play")
+        return _too_little("calendar", MIN_CALENDAR_DAYS, len(days), "days with a sign of play")
     ordered = sorted(date.fromisoformat(d) for d in days)
     if (ordered[-1] - ordered[0]).days + 1 < MIN_CALENDAR_SPAN_DAYS:
         return _card(
@@ -513,7 +518,7 @@ def _calendar(days: Counter) -> dict:
         "calendar", "partial",
         "Days with a dated unlock or a last-played date, cut at midnight UTC, plus Switch play days (the console's own dates). Real streaks are longer.",
         {"days": dict(days), "play_days": len(days), "longest_streak": streak, "streak_end": streak_end},
-        _coverage("evidence_days", len(days), len(days), f"{len(days)} days with dated play"),
+        _day_coverage(len(days)),
     )
 
 
@@ -530,17 +535,17 @@ def _rhythm(days: Counter) -> dict:
     if not days:
         return _card("rhythm", "no_data", "No dated play found for this year yet.")
     if len(days) < MIN_RHYTHM_DAYS:
-        return _too_little("rhythm", MIN_RHYTHM_DAYS, len(days), "days with dated play")
+        return _too_little("rhythm", MIN_RHYTHM_DAYS, len(days), "days with a sign of play")
     per_weekday = [0] * 7
     for iso in days:
         per_weekday[date.fromisoformat(iso).weekday()] += 1
     weekend = (per_weekday[5] + per_weekday[6]) / sum(per_weekday)
     return _card(
         "rhythm", "partial",
-        "Weekdays of days with a dated unlock, last-played date or Switch play day, cut at midnight UTC.",
+        "Weekdays of days with a sign of play: a dated unlock, a last-played date or a Switch play day, cut at midnight UTC.",
         {"weekday_days": per_weekday, "weekend_share": round(weekend, 2),
          "best_weekday": _standout_weekday(per_weekday)},
-        _coverage("evidence_days", len(days), len(days), f"{len(days)} days with dated play"),
+        _day_coverage(len(days)),
     )
 
 
@@ -564,7 +569,7 @@ def _new_vs_classic(played: list[_Played], year: int) -> dict:
         "new_vs_classic", _complete_status(len(years), len(played)), note,
         {"buckets": buckets, "new_count": sum(1 for y in years if y >= year),
          "classic_count": sum(1 for y in years if y < year), "unknown_count": unknown},
-        _coverage("games", len(years), len(played), f"{len(years)} of {len(played)} games have a release year"),
+        _coverage(len(years), len(played), f"{len(years)} of {len(played)} games have a release year"),
     )
 
 
@@ -585,7 +590,7 @@ def _ratings(played: list[_Played]) -> dict:
          "average": round(sum(p.row.personal_rating for p in rated) / len(rated), 1),
          "histogram": histogram,
          "top": [{**_ref(p), "rating": p.row.personal_rating} for p in top]},
-        _coverage("games", len(rated), len(played), f"{len(rated)} of {len(played)} games rated"),
+        _coverage(len(rated), len(played), f"{len(rated)} of {len(played)} games rated"),
     )
 
 
