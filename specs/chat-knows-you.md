@@ -25,9 +25,14 @@ Three separate gaps sit behind that one reply.
    against names. It has no idea that "Phantasy Star" is a series, that the
    catalog holds several entries of it, which release years they have, or
    which of them the player owns or wishlisted. When a lookup finds nothing
-   the model is handed an empty block and improvises. (Whether the wishlist
-   search failing for the same title shares a cause is unconfirmed; PR 445 is
-   investigating it. This spec treats it as a prerequisite, see Phase 0.)
+   the model is handed an empty block and improvises. The same confusion
+   existed in the add-game search: a lookup that failed (revoked token, rate
+   limit, outage) came back as an empty list and was shown as "Nothing
+   found" (fixed in PR 445, which added a strict mode that raises
+   `IgdbUnavailable` and a "Couldn't reach IGDB" message). The exact failure
+   behind the original search was never confirmed. The rule that fix
+   established applies here too: **a failed lookup is never reported as
+   "not found"**.
 2. **No picture of the player.** The chat reads the library facts per
    question, but there is no compact, checked summary of what is actually
    known about the player's taste, platforms and habits, so it cannot say
@@ -61,10 +66,21 @@ two.
       status each come from one lookup and are written by code, not by the
       model.
 - [ ] **Series resolution.** A named series resolves to every entry we know
-      about (catalog plus library plus wishlist), with release year, platforms
-      it was released on, and for each entry whether it is owned (on which
-      platform), wishlisted, or neither. Ports and remasters that point at a
-      parent (`igdb_version_parent`) are grouped under it, not listed twice.
+      about (catalog plus library plus wishlist) that is **linked to the
+      series by id**, with release year, platforms it was released on, and for
+      each entry whether it is owned (on which platform), wishlisted, or
+      neither. Ports and remasters that point at a parent
+      (`igdb_version_parent`) are grouped under it, not listed twice.
+- [ ] **Stem matches are possible matches only.** A game found only because
+      its name shares words with the series is shown under "possible match",
+      is not counted in "N entries I know about", and gets no owned, wishlist,
+      fit or availability statement. If the Phase 0 spike finds no usable
+      series id, Phase 1b ships with stem matching only and every entry is a
+      possible match.
+- [ ] **A failed lookup says so.** A lookup that could not reach its source
+      (error, rate limit, cap, off, offline) is reported as "could not reach
+      <source>" and is never turned into "not found" or "no results". Online
+      lookups use the strict IGDB mode from PR 445 (`strict=True`).
 - [ ] **Honest completeness.** The answer says "entries I know about" and the
       count, and says when the list may be incomplete (catalog only, online
       lookup off or unavailable). It never says a game "does not exist" or "is
@@ -85,8 +101,10 @@ two.
       delisting, or physical or second-hand availability would matter and was
       not looked up. This is written by code, always present when relevant.
 - [ ] **Fit assessment with honest reasons.** Per entry, a band
-      (`Strong fit`, `Good fit`, `Mixed`, `Not enough to say`) produced by the
-      existing ranker (see `enhanced-recommendations.md`), with reasons drawn
+      (`Strong fit`, `Good fit`, `Mixed`, `Not enough to say`) derived from the
+      existing ranker's strength (see `enhanced-recommendations.md` and
+      `recommendations-outside-library.md`, which already scores catalog games
+      that are not owned), with reasons drawn
       only from facts that cleared the coverage floors in section 3. When the
       floors are not met the band is `Not enough to say` and the reason says
       what is missing.
@@ -101,7 +119,7 @@ two.
       names its source and date; offline falls back to stored data with a
       stated reason.
 - [ ] Tests first for every phase. A golden transcript for the series question
-      is the acceptance test of Phase 1.
+      is the acceptance test of Phase 1b.
 - [ ] Any new CLI command or option gets help text with an example in the same
       PR (project rule).
 
@@ -111,7 +129,7 @@ two.
       (Phase 6).
 - [ ] A web search API as an extra, opt-in source (Phase 5, only on the
       owner's say-so).
-- [ ] `next-game` command to print the profile card.
+- [ ] A `next-game data` subcommand to print the profile card.
 
 ### Out of scope
 - Giving the model a free browsing or search tool.
@@ -133,12 +151,13 @@ two.
 
 | Part of a good answer | Source | Verdict | Rule |
 |---|---|---|---|
-| The series and its entries, years | `Game` rows (name, `release_year`, `igdb_version_parent`) plus a new series identifier from IGDB (Phase 1) | Can state, as "entries I know about" | Show the count; flag when catalog only |
-| Which entries the player owns or wishlisted | `UserGame`, wishlist | Can state | Written by code |
+| The series and its entries, years | `Game` rows linked by a new series identifier from IGDB (Phase 1a), plus `release_year` and `igdb_version_parent` | Can state, as "entries I know about" | Show the count; flag when catalog only |
+| A name that only looks like a series entry (shares a title stem, no series id) | Title match | **Cannot state as fact** | Shown as "possible match", left out of the count, no ownership or availability claims |
+| Which entries the player owns or wishlisted | `UserGame` and wishlist rows joined by `Game` id | Can state, for id-linked entries only | Written by code; never from a title match |
 | Platforms an entry was released on | `Game.igdb_platforms` (IGDB) | Can state | Label "released on" (not "available now") |
 | Platforms the player has | Linked accounts and `UserGame.platforms` | Can state, with the last-sync date per platform | Switch history before pairing is not recorded; say so when relevant |
 | Included in the player's subscription | `SubscriptionCatalogEntry` for the tiers the player says they have | Can state with a date | "In the catalog as of <sync date>"; catalogs rotate |
-| Steam store page, price, sale, removed from sale | Steam store call the app already makes (Phase 4) | Can state with a date, Steam only | Stored link needs only the app id; price needs a live call |
+| Steam store page, price, sale, removed from sale | Steam store call the app already makes (Phase 4) | Can state with a date, Steam only | Stored link needs only the app id; price needs a live call. Price is requested for one **store region, a setting** (default: the app's configured country, never inferred from anything personal) and printed with its currency and region; without a region setting, no price is shown |
 | Other stores, prices, delisting | none | **Cannot state** | Fixed "could not check" line, never a guess |
 | Physical or second-hand | none | **Cannot state** | Omitted; the "could not check" line covers it |
 | Fit with the player's taste | Ranker over library, ratings, playtime | Can state when floors are met | Band plus reasons; else `Not enough to say` |
@@ -150,12 +169,13 @@ two.
 
 | Decision | Option A | Option B | Chosen | Reason |
 |---|---|---|---|---|
-| Who writes the facts | Model, given facts | Code writes the answer card; model optional | **B** | Same as `chat_picks.py`: a 7B local model contradicts itself (the screenshot). Facts are deterministic; the model, if used at all, adds a validated sentence (Phase 6). |
+| Who writes the facts | Model, given facts | Code writes the answer card; model optional | **B** | Same as `chat_picks.py`: a 7B local model contradicts itself (a reply that says both that it has no library information and that the game is not in the library). Facts are deterministic; the model, if used at all, adds a validated sentence (Phase 6). |
 | Series identity | Match on title words | Store IGDB's series (collection/franchise) ids on `Game` | **Both, in order** | Title matching is the fallback and is what fails on spin-offs with the same stem. Stored ids are exact. Needs one migration and a backfill (`backfill_platforms` precedent). IGDB field names are confirmed in the Phase 0 spike before the migration is written. |
 | Where the series list comes from | Live call each time | Stored catalog first, live call only to fill gaps (Phase 4) | **Stored first** | Cheap, works offline, no personal data leaves; the live call is a bounded refresh. |
 | Internet for the model | Free web tool for the model | The app performs bounded lookups and passes results as facts | **App lookups** | See 3c. |
 | Fit score | New score in the chat | Reuse the ranker's score and reasons | **Reuse** | One source of truth with Discover and the picks; floors and cold-start behaviour already exist (`COLD_START_SEEDS`, honest empty-library notes). |
 | Fit display | 1 to 5 stars | Bands, plus "Strength N%" where the picks already show it | **Bands** | Stars imply precision the data cannot support, and would disagree with the picks' wording. |
+| Band thresholds | Invented cut-offs | Cut-offs taken from the ranker's own calibration output (`data recs-compare`, calibration report) | **Calibration** | A band must mean something measured. Proposed start: `Strong` at or above the strength the picks already call strong, `Good` from the median strength of games the player went on to play, `Mixed` below that, `Not enough to say` whenever the ranker's cold-start or floor rules apply. Phase 3c records the final numbers in this spec, with the calibration run they came from. If calibration data is too thin, only `Not enough to say` and the strength the picks already show are used. |
 | Profile card storage | Stored text the model keeps updating | Computed on demand from rows, cached, plus owner notes stored | **Computed** | Cannot drift from the data; "owner-visible" is then a view, not a second copy. Only the hide switches and the notes are stored. |
 | Where owner notes go in the prompt | As facts | As quoted statements: "You told me: ..." | **Quoted** | They are the owner's words, not verified data, and must never become a claim about taste or numbers. |
 
@@ -182,17 +202,27 @@ prompt-injection rule at once.
   owner notes, platform list, subscription tier, or conversation text. This is
   enforced by one function that builds every outbound query from a `LookupKey`
   (title or id only), and by a test that fails if any other type reaches an
-  outbound client.
+  outbound client. A title typed in chat is untrusted input into an IGDB query:
+  it is length-limited, stripped of control characters, and escaped with the
+  helper the IGDB search already uses (`igdb_match.search_term`, as in
+  `search_igdb_candidates`). A test sends quotes, semicolons and newlines.
 - **Setting**: `chat online lookups`, one switch for the allow-listed sources
   (IGDB, Steam store), plus a separate switch for a search API (default off,
-  needs a key). A CLI command in the `next-game` tool mirrors it (`status`,
-  `on`, `off`) with help and an example. Off means no outbound call is made
+  needs a key). A switch in the `next-game` tool mirrors it
+  (`next-game chat-lookups on|off|status`, see Phase 4) with help and an
+  example. Off means no outbound call is made
   from chat at all.
 - **Visible**: an answer that used an online source says so and names the
   source and date ("from IGDB, 25 Dec"). Settings shows today's chat lookup
   count against the cap.
 - **Default**: see open question 2. IGDB and the Steam store are already used
   by the app for enrichment, so a title-only lookup adds no new third party.
+  Three things are stated plainly rather than hidden: (a) a lookup also
+  reveals the machine's IP address and the app's User-Agent to that service;
+  (b) a chat lookup sends a title the player just typed (it could be a gift),
+  not only titles from their own library; (c) a fork needs its own IGDB
+  credentials. The Phase 4 PR adds a line on all three to the README privacy
+  section.
 
 ### 3e. Rate limits, caching, forks
 
@@ -201,10 +231,13 @@ prompt-injection rule at once.
   (`guarded_call()`, per-day cap, 429 and Retry-After, breaker). Phase 4 does
   not start until that policy's Phase 1a has merged, or else it uses the
   existing `rate_limiter` with the same setting names so the move is a rename.
-- Chat-specific caps, all settings with a default and a higher ceiling (the
-  same clamp-and-warn rule as the policy spec): at most 3 lookups per message,
-  50 per day (ceiling 200), at most 1 live series refresh per series per 7
-  days.
+- Chat calls count against the same per-service daily caps IGDB and the Steam
+  store already have in the policy spec, so chat cannot starve background
+  enrichment. The chat caps below are lower sub-limits inside those caps, not
+  a second budget: at most 3 lookups per message, 50 per day (ceiling 200, and
+  never above what the service cap leaves), at most 1 live series refresh per
+  series per 7 days. All are settings with a default and a higher ceiling (the
+  same clamp-and-warn rule as the policy spec).
 - Cache: series lists 7 days; Steam price and sale status 6 hours; a "not
   found" result 1 hour (so a typo is not retried in a loop). Every cached
   fact keeps its fetch date, which is what the answer prints.
@@ -266,6 +299,26 @@ about 250 tokens when given to the model.
 | Series not found at all | "I could not find this in my saved catalog" and, when lookups are on, "or on IGDB when I looked on <date>", then a question for a different spelling. Never "no information about your library". |
 | Model off or busy | The answer card is code only, so it still works. This is a new property: the card needs no model. |
 
+### 3i. How this fits the existing chat specs
+
+- **Question precedence** (`grounded-chat-picks.md`): the gift, buy and play
+  clarifying questions are skipped for messages that name a series. Here the
+  rule is explicit: if a series resolves to more than one entry and none is
+  named, the "which entry" question is the only question this turn. At most
+  one clarifying question per turn and one round per topic per thread, as
+  today. The existing gift or play question never fires on the same turn.
+- **Profile answers**: the picks module already computes profile answers
+  (totals, genres, ratings gaps). After Phase 3 those answers read the profile
+  card, which becomes the single source of truth, so a hidden line stays hidden
+  everywhere and the two cannot disagree.
+- **Glossary** (`chat-visible-grounding.md`): series resolution runs before the
+  glossary and the unrecognised-filter note, so a series name is no longer an
+  "unknown word". The glossary still handles nicknames that map to nothing.
+- **Feedback and learning**: the answer card goes through the same thumbs,
+  "this is wrong" note, "how this was counted" line and chat-learning capture
+  as other answers (source `series_card`). Learning never changes a fact on
+  the card.
+
 ---
 
 ## 4. Implementation plan
@@ -278,23 +331,23 @@ need no new outside calls.
 **Goal**: Remove the unknowns that decide the data model and the sources.
 
 **Work**:
-- Land or close PR 445 (wishlist search misses an existing IGDB game). The
-  chat's online lookup reuses the same search path, so it must be correct
-  first. Record the confirmed cause here.
+- PR 445 is merged: IGDB search failures are no longer shown as "Nothing
+  found". The chat's online lookup reuses `search_igdb_candidates(strict=True)`
+  and the same `IgdbUnavailable` handling; nothing else is needed from it.
 - A short read-only spike, recorded in the change log: which IGDB fields
   identify a series (collections, franchises) and which carry store links and
   external ids; what the Steam store response says for a game removed from
-  sale and for a free game; whether the existing price data includes region.
+  sale and for a free game; and how a Steam price response depends on the
+  region (a price is only stated with its currency and region, see 3a).
   If a field we need does not exist, the matching row in 3a moves to "cannot
   state" before any code is written.
 
 **Test plan**: none (documentation); the spike's findings update sections 3a
 and 4.
 
-### Phase 1: Series resolution and the answer card (backend)
+### Phase 1a: Series ids stored (backend)
 
-**Goal**: The series question is answered by code, with no contradiction and
-with an ambiguity question.
+**Goal**: Games carry an exact series identifier.
 
 **Changes**:
 - `backend/alembic/versions/...` adds nullable `Game.igdb_series_ids` and
@@ -302,8 +355,19 @@ with an ambiguity question.
   enrichment and ingest calls at no extra request cost, with a backfill
   following `backfill_platforms`, exposed in the existing `data` command group
   with help and an example.
+
+**Test plan**: migration up and down; the parser reads the series fields from
+recorded IGDB responses; backfill is idempotent and counts calls against the
+IGDB cap.
+
+### Phase 1b: Series resolution and the answer card (backend)
+
+**Goal**: The series question is answered by code, with no contradiction and
+with an ambiguity question.
+
+**Changes**:
 - `backend/services/series_lookup.py`: `resolve_series(message, db)` (stored
-  ids first, title stems second), `SeriesEntry` (name, year, released-on
+  ids give entries; title stems give possible matches only), `SeriesEntry` (name, year, released-on
   platforms, owned platform or none, wishlisted, parent grouping).
 - `backend/services/chat_title_card.py`: renders the answer card (entries,
   owned and wishlist flags, the completeness line, the fixed could-not-check
@@ -313,14 +377,15 @@ with an ambiguity question.
   when the series matches several entries and none is named.
 
 **Test plan**:
-- Unit: series grouping with ports and remasters; stem fallback; ambiguity vs
-  a named entry; completeness wording; the card never contains the strings
+- Unit: series grouping with ports and remasters; a stem-only match is a
+  possible match with no ownership, wishlist, fit or availability line and is
+  not counted (a spin-off sharing a stem with a game the player owns must not
+  be reported as owned); ambiguity vs a named entry; completeness wording; the card never contains the strings
   "no information about your library".
 - Golden transcript: a fixture catalog with five entries of one series, one
   owned, one wishlisted; the question "someone recommended <series>, what do
   you think, where do I buy it" yields the card and the question, and the
   contradiction cannot occur.
-- Migration up and down; backfill is idempotent.
 
 ### Phase 2: Where to get it, from stored data (backend)
 
@@ -339,24 +404,40 @@ stale sync date shown, no tier means no subscription claim, Steam link built
 only with an app id, "could not check" line present whenever relevant and
 absent when the answer is only about ownership.
 
-### Phase 3: Profile card, fit bands, Settings view (full-stack)
+### Phase 3a: Profile card service and endpoint (backend)
 
-**Goal**: The card exists, is editable, and feeds fit bands and reasons.
+**Goal**: The card is computed, with floors, and readable through the API.
 
-**Changes**:
-- `backend/services/profile_card.py`: lines with floors, hide state, notes
-  (new small table or columns on `UserProfile`; migration).
-- `backend/services/chat_fit.py`: per-entry band from the ranker's score for
-  an arbitrary catalog game, reasons from card lines only.
-- `GET/PUT /api/profile/card` (hide switches, notes); a Settings page with the
-  card, per-line hide, and notes.
-- Floors are settings; the final values are written into section 3g after
-  testing on the owner's real library.
+**Changes**: `backend/services/profile_card.py` (lines, floors, hide state,
+notes; a small table or columns on `UserProfile`, migration);
+`GET/PUT /api/profile/card`; the picks module's profile answers read the card
+(3i). Floors are settings; a tuned floor is recorded in the change log.
 
-**Test plan**: Unit per floor (one below, one at the floor); hidden line
-absent from fit reasons; cold-start library gives `Not enough to say`; notes
-length limit; notes never appear as claims. Integration: card endpoint.
-E2E/accessibility: Settings page keyboard use and labels.
+**Test plan**: unit per floor (one below, one at the floor); hidden line
+absent; notes length limit; notes never appear as claims; the profile answer
+and the card agree.
+
+### Phase 3b: Settings page for the card (frontend)
+
+**Goal**: The owner can see, hide and annotate what the assistant knows.
+
+**Changes**: a Settings section "What the assistant knows about you" with the
+lines, a hide switch each, the notes area, and a clear-all control.
+
+**Test plan**: component tests; end-to-end and accessibility check of keyboard
+use and labels; the page shows the floor message for a line below its floor.
+
+### Phase 3c: Fit bands (backend)
+
+**Goal**: Each series entry gets a band with honest reasons.
+
+**Changes**: `backend/services/chat_fit.py`: per-entry band from the ranker's
+strength for any catalog game (thresholds from section 3b, calibration run
+recorded here), reasons from visible card lines only.
+
+**Test plan**: a library below the cold-start floor gives `Not enough to say`;
+a hidden line is never a reason; band edges at and either side of each
+threshold; a game not in the library is scored.
 
 ### Phase 4: Online lookups (backend, Settings, CLI)
 
@@ -366,8 +447,12 @@ E2E/accessibility: Settings page keyboard use and labels.
 - `backend/services/chat_lookup.py`: `LookupKey` (title or id only), IGDB
   series refresh and Steam store check through `guarded_call()` or the
   interactive lane, caches and caps from 3e, source and date on every result.
-- Setting and CLI: `next-game` command for chat lookups (`status`, `on`,
-  `off`) with help and an example.
+- Setting and CLI: a feature switch spelled like the existing `ai`,
+  `daily-sync` and `lan` switches, which stay top-level
+  (`next-game chat-lookups on|off|status`), with help and an example, a line in
+  `docs/commands.md`, and a line in `cli-command-groups.md` recording that it
+  is a switch, not a group member. It is separate from `ai`, so lookups can be
+  off while the AI stays on.
 - Offline behaviour from 3h.
 
 **Test plan**: Unit: outbound-payload test (nothing but a `LookupKey` reaches
@@ -421,7 +506,7 @@ For each, the recommendation is the default if the owner does not answer.
       games for era). *Recommend start with these and tune on the real library
       in Phase 3.*
 - [ ] **9. Dependency on the platform-call-safety spec** (still under review).
-      *Recommend Phases 1 to 3 go first; Phase 4 starts after its Phase 1a, or
+      *Recommend Phases 1 to 3 go first; Phase 4 starts after that spec's Phase 1a, or
       uses the existing limiter with matching setting names.*
 - [ ] **10. Closing paragraph (Phase 6).** Worth a model call once the card
       exists, or is the code-only card enough? *Recommend decide after using
@@ -434,3 +519,4 @@ For each, the recommendation is the default if the owner does not answer.
 | Date | Change | Author |
 |---|---|---|
 | 2026-12-25 | Initial draft | Claude |
+| 2026-12-25 | Review fixes: PR 445 merged (failed lookup is never "not found"); ids not title stems decide ownership, stems are possible matches only; band thresholds; shared service caps; query escaping; privacy lines; Steam price region setting; interplay with the picks, glossary and feedback specs; smaller phases; switch placement | Claude |
