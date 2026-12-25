@@ -26,8 +26,20 @@ export function isExpectedMiss(label: string, status: number | undefined): boole
 /** A short, plain reason for a failed call, used in the Performance message. */
 export function describeFailure(label: string, status: number | undefined): string {
   if (status === undefined || status === 0) return `${label} (no response, possibly timed out)`
-  if (status === 404) return `${label} (404 not found)`
+  if (status === 404) return `${label} (404, the item or route was not found)`
   if (status >= 500) return `${label} (server error ${status})`
-  if (status === 401 || status === 403) return `${label} (not authorised, ${status}; sign in again)`
+  if (status === 401 || status === 403) return `${label} (rejected with ${status}; check the API key or sign-in)`
   return `${label} (HTTP ${status})`
+}
+
+/** The advice that fits the kinds of failure seen, instead of one fixed tail. */
+export function failureAdvice(statuses: (number | undefined)[]): string {
+  const noResponse = statuses.some((s) => s === undefined || s === 0 || s >= 500)
+  const rejected = statuses.some((s) => s === 401 || s === 403)
+  const missing = statuses.some((s) => s === 404)
+  const parts: string[] = []
+  if (noResponse) parts.push("Check backend logs and ensure services are running.")
+  if (rejected) parts.push("Check that the API key or sign-in is still valid.")
+  if (missing) parts.push("A 404 means the backend does not know that item or route.")
+  return parts.join(" ")
 }

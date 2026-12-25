@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { isExpectedMiss, describeFailure } from "@/lib/performanceCalls"
+import { isExpectedMiss, describeFailure, failureAdvice } from "@/lib/performanceCalls"
 
 describe("isExpectedMiss", () => {
   it("treats a 404 on a game's review lookup as normal (no review written yet)", () => {
@@ -20,10 +20,20 @@ describe("isExpectedMiss", () => {
 describe("describeFailure", () => {
   it("names the call and the likely cause", () => {
     expect(describeFailure("stats/x", 500)).toBe("stats/x (server error 500)")
-    expect(describeFailure("stats/x", 404)).toBe("stats/x (404 not found)")
-    expect(describeFailure("stats/x", 401)).toContain("sign in again")
+    expect(describeFailure("stats/x", 404)).toContain("404")
+    expect(describeFailure("stats/x", 401)).toContain("API key")
     expect(describeFailure("stats/x", undefined)).toContain("timed out")
     expect(describeFailure("stats/x", 0)).toContain("timed out")
     expect(describeFailure("stats/x", 418)).toBe("stats/x (HTTP 418)")
+  })
+})
+
+describe("failureAdvice", () => {
+  it("only suggests backend logs when the server did not answer well", () => {
+    expect(failureAdvice([500])).toContain("backend logs")
+    expect(failureAdvice([undefined])).toContain("backend logs")
+    expect(failureAdvice([404])).not.toContain("backend logs")
+    expect(failureAdvice([401])).toContain("API key")
+    expect(failureAdvice([401])).not.toContain("backend logs")
   })
 })

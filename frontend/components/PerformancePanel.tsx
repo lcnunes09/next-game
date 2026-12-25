@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from "react"
 import { RefreshCw, CheckCircle, AlertTriangle, XCircle, Info, Download } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { isExpectedMiss, describeFailure } from "@/lib/performanceCalls"
+import { isExpectedMiss, describeFailure, failureAdvice } from "@/lib/performanceCalls"
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -639,7 +639,7 @@ function Recommendations({ snap }: { snap: PerfSnapshot }) {
   // Failed API calls
   const failedCalls = snap.apiCalls.filter((c) => c.failed)
   if (failedCalls.length > 0)
-    items.push({ type: "bad", text: `${failedCalls.length} API call(s) failed or timed out: ${failedCalls.map((c) => describeFailure(c.label, c.status)).join(", ")}. Check backend logs and ensure services are running.` })
+    items.push({ type: "bad", text: `${failedCalls.length} API call(s) failed or timed out: ${failedCalls.map((c) => describeFailure(c.label, c.status)).join(", ")}. ${failureAdvice(failedCalls.map((c) => c.status))}` })
 
   // Slow API calls - but distinguish between expected slow calls and problematic ones
   const slowCalls = snap.apiCalls.filter((c) => !c.failed && c.duration > 800)
