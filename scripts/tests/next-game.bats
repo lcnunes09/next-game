@@ -3278,3 +3278,39 @@ FAKE
     [[ "$(help_entry "$name" | grep -c "Example: next-game $name")" == 1 ]] || { echo "no single example: $name"; return 1; }
   done
 }
+
+@test "backup schedule status warns when the saved cron line still uses the old command" {
+  printf '17 * * * * "/x/next-game" scheduled-backup >> /tmp/log 2>&1 # next-game-daily-backup\n' > "$NG_TEST_DIR/crontab"
+  run "$SCRIPTS/next-game" backup schedule status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Daily backup: on"* ]]
+  [[ "$output" == *"old command"* ]]
+  [[ "$output" == *"next-game backup schedule on"* ]]
+}
+
+@test "backup schedule status says nothing extra when the cron line is current" {
+  "$SCRIPTS/next-game" backup schedule on
+  run "$SCRIPTS/next-game" backup schedule status
+  [[ "$output" == *"Daily backup: on"* ]]
+  [[ "$output" != *"old command"* ]]
+}
+
+@test "backup run-scheduled rejects extra arguments and calls nothing" {
+  run "$SCRIPTS/next-game" backup run-scheduled now
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"usage: next-game backup run-scheduled"* ]]
+  [ ! -s "$NG_TEST_CALLS" ]
+}
+
+@test "the old scheduled-backup name saves a backup when none is recent" {
+  run "$SCRIPTS/next-game" scheduled-backup
+  [ "$status" -eq 0 ]
+  [ "$(backups | wc -l)" -eq 1 ]
+}
+
+@test "the old wipe-db name stops on a wrong answer and changes nothing" {
+  answer "wrong"
+  run "$SCRIPTS/next-game" wipe-db
+  [ "$status" -ne 0 ]
+  [ "$(grep -c dropdb "$NG_TEST_CALLS")" -eq 0 ]
+}

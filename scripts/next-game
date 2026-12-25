@@ -1563,7 +1563,7 @@ cmd_backup() {
     prune) cmd_prune "$@" ;;
     keep) cmd_retention "$@" ;;
     schedule) cmd_schedule "$@" ;;
-    run-scheduled) cmd_scheduled_backup ;;
+    run-scheduled) [[ $# -eq 0 ]] || die "usage: next-game backup run-scheduled"; cmd_scheduled_backup ;;
     offsite) cmd_offsite "$@" ;;
     restore) cmd_restore "$@" ;;
     wipe) [[ $# -eq 0 ]] || die "usage: next-game backup wipe"; cmd_wipe_db ;;
@@ -1673,6 +1673,12 @@ cmd_schedule() {
       ;;
     status)
       say "Daily backup: $(schedule_state)"
+      # A line saved by an earlier version calls the old name, which stops
+      # working when the old names are removed; saying so now keeps the daily
+      # backup from stopping without a sign.
+      if grep -qF -- "$CRON_TAG" <<< "$(cron_table)" && grep -F -- "$CRON_TAG" <<< "$(cron_table)" | grep -q ' scheduled-backup '; then
+        say "The saved schedule still uses the old command. Run: next-game backup schedule on"
+      fi
       ;;
   esac
 }

@@ -133,7 +133,7 @@ ever printed by `next-game` except by the explicit `key show` command below.
   would undo the protection.
 - Each backup gets a small sidecar `<dump>.keyid` holding only the key fingerprint
   that was active, so the tooling can tell which key a dump needs.
-- `next-game restore <file>` compares the sidecar with the current key, and after
+- `next-game backup restore <file>` compares the sidecar with the current key, and after
   the restore runs the same startup check. On a mismatch it prints a warning with
   the fingerprint to look for ("these tokens need key `a1b2c3d4`"), never a failure:
   the restore itself is valid and the library is intact.

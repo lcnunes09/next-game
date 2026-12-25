@@ -1,6 +1,6 @@
 # Spec: Database protection
 
-> **Status**: `done` — hook, backups, restore, wipe, external volume and guarded `down` shipped (#306, #307, #309); pruning (newest 5, changeable with `next-game retention`), daily backup and the off-machine copy shipped
+> **Status**: `done` — hook, backups, restore, wipe, external volume and guarded `down` shipped (#306, #307, #309); pruning (newest 5, changeable with `next-game backup keep`), daily backup and the off-machine copy shipped
 > **Area**: `tooling` (Claude Code hook, `scripts/next-game`, `docker-compose.yml`)
 > **Last updated**: 2026-12-23
 
@@ -27,7 +27,7 @@ The owner wants a blocker so that does not happen.
       or wipe the database, and tells the agent why and what to do instead.
 - [x] `next-game backup` writes a verified `pg_dump` to a folder outside the
       repo.
-- [x] `next-game restore <file>` and `next-game wipe-db` are the only
+- [x] `next-game backup restore <file>` and `next-game backup wipe` are the only
       sanctioned destructive paths. Each takes a fresh backup first, and only
       goes on after the owner types the database name at the terminal.
 - [x] `next-game update` and `next-game rebuild` take a backup before
@@ -67,10 +67,10 @@ The owner wants a blocker so that does not happen.
 | Backup verification | Trust exit code; `pg_restore --list` | Both, plus non-empty | A truncated dump is useless; listing its table of contents proves it is readable. |
 | Compose-level guard | None; `external: true` volume | `external: true`, `name: next-game_postgres_data` | Compose never removes an external volume on `down -v` (checked with a throwaway project). The cost: a fresh machine must create it once; `next-game up` does that. |
 
-| Pruning | Delete by age; keep the newest N | Newest N (default 5; saved with `next-game retention N`; `NG_BACKUP_KEEP` overrides) | Count is predictable however often backups run. Prune runs after every backup and by hand (`next-game prune --keep N`). |
+| Pruning | Delete by age; keep the newest N | Newest N (default 5; saved with `next-game backup keep N`; `NG_BACKUP_KEEP` overrides) | Count is predictable however often backups run. Prune runs after every backup and by hand (`next-game backup prune --keep N`). |
 | What pruning may delete | Any dump; only verified, non-safety dumps | Only older `nextgame-*.dump` files that read back with `pg_restore --list` | If any of the newest N does not read back, nothing is deleted. An older dump that does not read back is kept and reported. `-pre-restore` and `-pre-wipe` copies are never pruned. A prune failure never fails the backup. |
-| Daily backup | systemd timer; cron; Docker Desktop task | Hourly cron job (`next-game schedule on`) running `scheduled-backup` | WSL may be off at any fixed hour, so cron checks hourly and saves one only when none is under 23 hours old. It never starts Docker or Postgres. Needs cron running in WSL. |
-| Off-machine copy | Cloud sync; external disk; a Windows folder | A folder on the Windows side (`next-game offsite set /mnt/c/...`) | No new dependency; survives a WSL reset. Each dump is copied after backup, checked with `cmp`, mode 600. Pruning never deletes from it. A cloud or disk copy can be added by pointing the folder at a synced or mounted path. |
+| Daily backup | systemd timer; cron; Docker Desktop task | Hourly cron job (`next-game backup schedule on`) running `backup run-scheduled` (older installs call it `scheduled-backup`; the old name still works) | WSL may be off at any fixed hour, so cron checks hourly and saves one only when none is under 23 hours old. It never starts Docker or Postgres. Needs cron running in WSL. |
+| Off-machine copy | Cloud sync; external disk; a Windows folder | A folder on the Windows side (`next-game backup offsite on /mnt/c/...`) | No new dependency; survives a WSL reset. Each dump is copied after backup, checked with `cmp`, mode 600. Pruning never deletes from it. A cloud or disk copy can be added by pointing the folder at a synced or mounted path. |
 
 ### What each layer covers
 
@@ -100,7 +100,7 @@ One PR: the parts are small and only make sense together.
 - `scripts/db-guard.py` — the hook.
 - `.claude/settings.json` — register the hook. Agents are denied edits to
   this file, so the owner applies this one change (see the PR).
-- `scripts/next-game` — `backup`, `restore`, `wipe-db`; backup before
+- `scripts/next-game` — `backup`, `backup restore`, `backup wipe`; backup before
   `update`; `down` rejects arguments; `up` creates the external volume.
 - `docker-compose.yml` — `postgres_data` becomes external.
 - `docs/commands.md` — commands and limits.
@@ -111,7 +111,7 @@ One PR: the parts are small and only make sense together.
   `docker volume ls`, `alembic upgrade head`) pass; malformed input fails
   closed.
 - `scripts/tests/next-game.bats`: backup writes and verifies a dump; a failed
-  dump leaves no file and fails; `wipe-db`/`restore` abort on a wrong answer
+  dump leaves no file and fails; `backup wipe`/`backup restore` abort on a wrong answer
   or no terminal, and take a backup before touching anything; `update` stops
   when the backup fails; `down -v` is refused.
 - Manual: real backup and `pg_restore --list` against the running stack.
@@ -120,8 +120,8 @@ One PR: the parts are small and only make sense together.
 
 `next-game help` lists every command in sections (the backup commands in two
 of their own), shows an example for each, and carries a `WARNING:` line on each
-command that deletes or overwrites data (`wipe-db`, `restore`, `prune`,
-`retention`). The service names come first, and folders in the home directory
+command that deletes or overwrites data (`backup wipe`, `backup restore`, `backup prune`,
+`backup keep`). The service names come first, and folders in the home directory
 are written as `~/...` so nothing personal is printed. `status` also reports
 whether the daily backup is on or off (it describes a state, so it fits there
 rather than in the static help). Colors are off for non-terminals, `NO_COLOR`
