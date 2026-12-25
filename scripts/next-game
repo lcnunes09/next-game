@@ -438,22 +438,23 @@ usage() {
     "delete. It cannot be rebuilt for past weeks; backups made earlier keep their" \
     "own copy. To remove it: next-game playtime-history delete"
   help_section "Temporary checks"
-  help_cmd "debug switch-history|xbox-mythic" "debug switch-history" \
-    "These are temporary checks, each answering one question; each is removed once answered." \
-    "They only read: nothing in the app changes and nothing is kept. They print" \
-    "counts and field names, never game names, ids or sign-in details." \
-    "Both need the app running and the platform linked." \
-    "switch-history: asks Nintendo how far back its play history goes for your" \
-    "linked Switch, to learn whether games played before the console was paired" \
-    "can be imported. Takes about a minute (it pauses between asks) and ends with" \
-    "one conclusion line. Run it after playing a Switch game, as an empty history" \
-    "right after pairing says nothing." \
-    "xbox-mythic: asks Xbox what it tells this app about Mythic Achievements, so" \
-    "the year wrap-up card can count them. It reads the title history and the" \
-    "achievements of up to five of your most finished games, pausing between asks," \
-    "and prints which fields a record has and how often any tier, rarity or Mythic" \
-    "field holds each value. It keeps nothing except the refreshed Xbox sign-in" \
-    "that Microsoft hands back, as every sync does."
+  help_cmd "debug switch-history" "debug switch-history" \
+    "A temporary check, removed once its question is answered. Asks Nintendo how" \
+    "far back its play history goes for your linked Switch, to learn whether games" \
+    "played before the console was paired can be imported. It only reads: nothing" \
+    "in the app changes and nothing is kept. Takes about a minute (it pauses" \
+    "between asks), prints counts only (no game names, ids or sign-in details) and" \
+    "ends with one conclusion line. Run it after playing a Switch game, as an empty" \
+    "history right after pairing says nothing. Needs the app running and the Switch linked."
+  help_cmd "debug xbox-mythic" "debug xbox-mythic" \
+    "A temporary check, removed once its question is answered. Asks Xbox what it" \
+    "tells this app about Mythic Achievements, so the year wrap-up card can count" \
+    "them. It reads the title history and the achievements of up to five of your" \
+    "most finished games, pausing between asks, and prints which fields a record has" \
+    "and how often any tier, rarity or Mythic field holds each value (no game" \
+    "names, ids, gamertag or sign-in details). It keeps nothing except the" \
+    "refreshed Xbox sign-in that Microsoft hands back, as every sync does." \
+    "Needs the app running and Xbox linked."
   help_section "Unlock dates"
   help_cmd "unlock-dates start [--anytime]|pause|resume|stop|status" "unlock-dates status" \
     "Steam and PlayStation keep the date of each achievement or trophy only for games" \

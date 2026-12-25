@@ -1,4 +1,4 @@
-"""`next-game xbox-mythic-probe`: asks Xbox which fields an achievement record
+"""`next-game debug xbox-mythic`: asks Xbox which fields an achievement record
 and the title history carry, and prints only field names and counts. Every
 reply here is fake; no test goes near a real Xbox server."""
 import asyncio

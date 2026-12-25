@@ -2933,14 +2933,25 @@ FAKE
   [[ "$stderr" == *"now: next-game debug switch-history"* ]]
 }
 
-@test "the old names are not in the help, but debug is, as temporary with examples" {
+@test "an old name with extra arguments fails with the new usage line and calls nothing" {
+  run "$SCRIPTS/next-game" switch-history-probe now
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game debug switch-history"* ]]
+  run "$SCRIPTS/next-game" xbox-mythic-probe now
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game debug xbox-mythic"* ]]
+  [ ! -s "$NG_TEST_CALLS" ]
+}
+
+@test "the old names are not in the help, but each debug check is, as temporary with its own example" {
   run "$SCRIPTS/next-game" help
   [[ "$output" != *"  switch-history-probe"* ]]
   [[ "$output" != *"  xbox-mythic-probe"* ]]
-  [[ "$(help_entry debug)" == *"temporary"* ]]
-  [[ "$(help_entry debug)" == *"debug switch-history"* ]]
-  [[ "$(help_entry debug)" == *"debug switch-history|xbox-mythic"* ]]
-  [[ "$(help_entry debug | grep -c 'Example: next-game debug')" == 1 ]]
+  local name
+  for name in "debug switch-history" "debug xbox-mythic"; do
+    [[ "$(help_entry "$name")" == *"temporary"* ]] || { echo "not marked temporary: $name"; return 1; }
+    [[ "$(help_entry "$name" | grep -c "Example: next-game $name")" == 1 ]] || { echo "no single example: $name"; return 1; }
+  done
 }
 
 @test "refresh-achievements passes the game name to the backend as one argument" {

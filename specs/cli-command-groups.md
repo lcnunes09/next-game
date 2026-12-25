@@ -26,14 +26,18 @@ confirmations, backups before destructive steps); the shape is the problem.
       prints one short note on stderr naming the new command, and is left out
       of the help.
 - [ ] `next-game backup ...` holds backup, prune, keep (was retention),
-      schedule, offsite, restore and wipe (was wipe-db).
+      schedule, offsite, restore and wipe (was wipe-db). *(PR 2: backup group)*
 - [ ] `next-game data ...` holds the data upkeep commands (chat, playtime,
-      unlock-dates, recs-compare, achievements).
-- [ ] Every on/off switch is spelled `on|off|status`.
+      unlock-dates, recs-compare, achievements). *(PR 3: data group)*
+- [ ] Every on/off switch is spelled `on|off|status` (`offsite set` becomes
+      `offsite on`). *(PR 2: backup group)*
 - [ ] `refresh-achievements` and `recompute-achievements` become one
       `data achievements` command: a dry run first, `--apply` to write, with a
-      backup before anything is written.
+      backup before anything is written. *(PR 3, together with the data group)*
 - [ ] Settings page: a few switches the owner would click (chat learning).
+      *(PR 4: Settings switches)*
+
+PR 1 (this change) is the `debug` group and the old-name mechanism.
 
 ### Out of scope
 - Moving anything that controls Docker, secrets, backups, restore or wipe into
@@ -49,8 +53,14 @@ confirmations, backups before destructive steps); the shape is the problem.
 |---|---|---|
 | Where old names are handled | One table (`old_name_target`) read before the dispatcher | The dispatcher and the "help lists every command" test only see new names; removing an alias is deleting one line |
 | Where the old-name note goes | stderr | Output a script reads stays the same |
-| How long aliases last | One release | Long enough to notice, short enough not to become the new sprawl |
+| How long aliases last | One release: no release has been tagged yet, so the old names are removed in the release after v0.1.0 | Long enough to notice, short enough not to become the new sprawl |
 | Removing a probe | Delete its command, backend module, tests and docs in one change once its question is answered | Dead diagnostics cost review and test time |
+
+### Removing the old names
+Every old name is one line in `old_name_target` in `scripts/next-game`. The
+Release keeper deletes those lines (and the matching old-name tests) in the
+change that prepares the release after v0.1.0; the release notes for v0.1.0
+say the old names are on their way out.
 
 ### Temporary checks and when they go
 - `debug switch-history`: the first run was inconclusive. Run it again after a

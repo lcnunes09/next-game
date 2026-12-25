@@ -1,4 +1,4 @@
-"""`next-game switch-history-probe`: asks Nintendo's Parental Controls service
+"""`next-game debug switch-history`: asks Nintendo's Parental Controls service
 how far back its play history goes, and prints only statuses, counts and dates.
 
 A diagnostic with no side effects: it only reads from Nintendo, writes nothing

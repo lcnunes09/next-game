@@ -1,4 +1,4 @@
-"""`next-game xbox-mythic-probe`: asks Xbox which fields its achievement data
+"""`next-game debug xbox-mythic`: asks Xbox which fields its achievement data
 carries for Mythic Achievements, and prints only field names and counts.
 
 Background: Xbox's Mythic Achievement (announced September 2026) is a whole-game

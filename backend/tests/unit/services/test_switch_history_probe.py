@@ -1,4 +1,4 @@
-"""`next-game switch-history-probe`: asks Nintendo how far back its play history
+"""`next-game debug switch-history`: asks Nintendo how far back its play history
 goes, and prints only statuses, counts and dates. Every reply here is fake; no
 test goes near a real Nintendo server."""
 from datetime import date
