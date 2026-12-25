@@ -1,6 +1,6 @@
 # Spec: next-game command groups
 
-> **Status**: `in-progress`: temporary checks under `debug` (this change); backup and data groups, merged achievements command and Settings toggles to follow
+> **Status**: `in-progress`: debug group (PR 1) and backup group (PR 2) built; data group and merged achievements command, then Settings switches, to follow
 > **Area**: `tooling` (`scripts/next-game`, `docs/commands.md`, Settings page)
 > **Last updated**: 2026-12-25
 
@@ -25,11 +25,11 @@ confirmations, backups before destructive steps); the shape is the problem.
 - [x] A command that moved keeps working under its old name for one release,
       prints one short note on stderr naming the new command, and is left out
       of the help.
-- [ ] `next-game backup ...` holds backup, prune, keep (was retention),
+- [x] `next-game backup ...` holds backup, prune, keep (was retention),
       schedule, offsite, restore and wipe (was wipe-db). *(PR 2: backup group)*
 - [ ] `next-game data ...` holds the data upkeep commands (chat, playtime,
       unlock-dates, recs-compare, achievements). *(PR 3: data group)*
-- [ ] Every on/off switch is spelled `on|off|status` (`offsite set` becomes
+- [x] Every on/off switch is spelled `on|off|status` (`offsite set` becomes
       `offsite on`). *(PR 2: backup group)*
 - [ ] `refresh-achievements` and `recompute-achievements` become one
       `data achievements` command: a dry run first, `--apply` to write, with a

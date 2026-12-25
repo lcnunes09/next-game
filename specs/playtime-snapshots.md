@@ -68,7 +68,7 @@ Checked against the sync code (`api/steam.py`, `services/xbox.py`, `services/psn
 | When rows are written | Weekly job only | Weekly job plus after each platform sync | Both | Manual syncs would otherwise leave a week with stale values. Same function either way. |
 | Several copies on one platform | Sum known minutes | Keep one per format | Sum | Physical copies carry no synced minutes, so a sum does not double count in practice. Null when no copy reports minutes. |
 
-**Security and privacy.** The table holds game ids, minutes and dates only: no names, notes or text. It is a normal table, so `next-game backup`, `restore` and `wipe-db` already cover it. `next-game playtime-history delete` removes it all. Snapshots never leave the machine and no exported image carries them.
+**Security and privacy.** The table holds game ids, minutes and dates only: no names, notes or text. It is a normal table, so `next-game backup`, `backup restore` and `backup wipe` already cover it. `next-game playtime-history delete` removes it all. Snapshots never leave the machine and no exported image carries them.
 
 **Table `playtime_snapshots`**
 

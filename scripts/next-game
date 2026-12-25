@@ -20,7 +20,7 @@ BIN_DIR="${NG_BIN_DIR:-$HOME/.local/bin}"
 # Outside the repo, so `git clean -fdx` or a fresh clone cannot take the backups.
 BACKUP_DIR="${NG_BACKUP_DIR:-$HOME/next-game-backups}"
 # How many dumps to keep when pruning (the newest ones). Order of precedence:
-# NG_BACKUP_KEEP, then the number saved by `next-game retention N`, then 5.
+# NG_BACKUP_KEEP, then the number saved by `next-game backup keep N`, then 5.
 DEFAULT_BACKUP_KEEP=5
 KEEP_FILE="${NG_CONFIG_DIR:-$HOME/.config/next-game}/backup-keep"
 # A backup newer than this many minutes counts as today's backup.
@@ -425,26 +425,33 @@ usage() {
     "sign-in expired, it signs you in itself (it asks for your password) and" \
     "carries on; if that fails it stops first and says what to do."
 
-  help_section "Backups: save and tidy"
-  help_cmd "backup" "backup" \
-    "Save a verified copy of the database to $(display_path "$BACKUP_DIR")."
-  help_cmd "retention [N]" "retention 7" \
+  help_section "Backups (the database's safety; all run on this computer)"
+  help_cmd "backup [now]" "backup" \
+    "Save a verified copy of the database to $(display_path "$BACKUP_DIR")." \
+    "The other backup commands below all start with: next-game backup"
+  help_cmd "backup keep [N]" "backup keep 7" \
     "Show or set how many backups are kept (default 5)." \
     "WARNING: lowering it deletes the older backups at the next backup or prune."
-  help_cmd "prune [--keep N]" "prune --keep 3" \
-    "Delete the oldest backups, keeping the newest N (default the retention" \
+  help_cmd "backup prune [--keep N]" "backup prune --keep 3" \
+    "Delete the oldest backups, keeping the newest N (default the keep" \
     "setting). Skips anything that does not read back." \
     "WARNING: deletes backup files. Backups from before a restore or wipe are kept."
-
-  help_section "Backups: automatic and off-machine"
-  help_cmd "schedule on|off|status" "schedule on" \
+  help_cmd "backup schedule on|off|status" "backup schedule on" \
     "Back up automatically once a day (needs cron running)."
-  help_cmd "scheduled-backup" "scheduled-backup" \
+  help_cmd "backup run-scheduled" "backup run-scheduled" \
     "What the schedule runs every hour; it saves a backup only when none is" \
     "under 23 hours old. You rarely need to run it yourself."
-  help_cmd "offsite set <folder>|off|status|now" "offsite set /mnt/c/Users/me/next-game-backups" \
+  help_cmd "backup offsite on <folder>|off|status|now" "backup offsite on /mnt/c/Users/me/next-game-backups" \
     "Also copy every backup to another folder, such as one on Windows" \
     "(/mnt/c/...). 'now' copies the ones still missing. Nothing is deleted there."
+  help_cmd "backup restore <file>" "backup restore ~/next-game-backups/nextgame-20261220-030000.dump" \
+    "Replace the database with a backup. Backs up first and asks you to type" \
+    "the database name." \
+    "WARNING: everything in the database now is replaced by the backup."
+  help_cmd "backup wipe" "backup wipe" \
+    "Start over with an empty database. Backs up first and asks you to type" \
+    "the database name." \
+    "WARNING: deletes every table and row in the database."
 
   help_section "Chat learning data"
   help_cmd "chat-data status|report|on|off|export [folder]|candidates [folder]|delete" "chat-data report" \
@@ -531,7 +538,7 @@ usage() {
     "Check every Steam game's achievement total against the achievements Steam really" \
     "offers, for games whose total was inflated by unreleased or retired ones. By" \
     "default it only reports, per game, the stored and the corrected numbers, and" \
-    "writes nothing. With --apply it first takes a backup (undo: next-game restore)," \
+    "writes nothing. With --apply it first takes a backup (undo: next-game backup restore)," \
     "then corrects only the games where Steam answered clearly and the new total is" \
     "lower than the stored one but still covers every achievement you unlocked." \
     "Other platforms' numbers and games Steam did not answer for are left alone." \
@@ -573,16 +580,6 @@ usage() {
     "WARNING: lose the key and those accounts must be linked again. new --force" \
     "replaces it (the old file is kept beside it); prune removes old keys, which" \
     "older backups may still need."
-
-  help_section "Replace or delete the database"
-  help_cmd "restore <file>" "restore ~/next-game-backups/nextgame-20261220-030000.dump" \
-    "Replace the database with a backup. Backs up first and asks you to type" \
-    "the database name." \
-    "WARNING: everything in the database now is replaced by the backup."
-  help_cmd "wipe-db" "wipe-db" \
-    "Start over with an empty database. Backs up first and asks you to type" \
-    "the database name." \
-    "WARNING: deletes every table and row in the database."
 
   help_section "Setup and help"
   help_cmd "install" "install" \
@@ -1084,7 +1081,7 @@ backup_db() {
 }
 
 # Dumps that prune may delete: every regular backup, but not the safety copies
-# that restore and wipe-db take before they destroy anything.
+# that backup restore and backup wipe take before they destroy anything.
 prunable_backups() {
   local file
   for file in "$BACKUP_DIR"/nextgame-*.dump; do
@@ -1327,7 +1324,7 @@ cmd_up() {
 }
 
 cmd_down() {
-  (( $# == 0 )) || die "down takes no options and never deletes data. To start over with an empty database, run: next-game wipe-db"
+  (( $# == 0 )) || die "down takes no options and never deletes data. To start over with an empty database, run: next-game backup wipe"
   ensure_docker
   say "Stopping NextGame (your data is kept)"
   compose down
@@ -1549,9 +1546,29 @@ cmd_daily_sync() {
   esac
 }
 
-cmd_backup() {
+cmd_backup_now() {
   ensure_docker
   backup_db
+}
+
+# next-game backup [now|prune|keep|schedule|offsite|restore|wipe|run-scheduled]
+# Everything about the database's safety in one place, so the names to type are
+# found by typing "next-game backup". All of these run on this computer and never
+# through the app (specs/cli-command-groups.md).
+cmd_backup() {
+  local sub="${1:-now}"
+  (( $# > 0 )) && shift
+  case "$sub" in
+    now) [[ $# -eq 0 ]] || die "usage: next-game backup now"; cmd_backup_now ;;
+    prune) cmd_prune "$@" ;;
+    keep) cmd_retention "$@" ;;
+    schedule) cmd_schedule "$@" ;;
+    run-scheduled) [[ $# -eq 0 ]] || die "usage: next-game backup run-scheduled"; cmd_scheduled_backup ;;
+    offsite) cmd_offsite "$@" ;;
+    restore) cmd_restore "$@" ;;
+    wipe) [[ $# -eq 0 ]] || die "usage: next-game backup wipe"; cmd_wipe_db ;;
+    *) die "usage: next-game backup [now|prune [--keep N]|keep [N]|schedule on|off|status|offsite on <folder>|off|status|now|restore <file>|wipe]" ;;
+  esac
 }
 
 cmd_prune() {
@@ -1559,8 +1576,8 @@ cmd_prune() {
   keep="$(backup_keep)"
   case "${1:-}" in
     "") ;;
-    --keep) [[ $# -eq 2 ]] || die "usage: next-game prune [--keep N]"; keep="$2" ;;
-    *) die "usage: next-game prune [--keep N]" ;;
+    --keep) [[ $# -eq 2 ]] || die "usage: next-game backup prune [--keep N]"; keep="$2" ;;
+    *) die "usage: next-game backup prune [--keep N]" ;;
   esac
   ensure_docker
   ensure_postgres
@@ -1587,7 +1604,7 @@ cmd_retention() {
     [[ -z "${NG_BACKUP_KEEP:-}" ]] || say "(NG_BACKUP_KEEP is set in this shell and overrides the saved value.)"
     return 0
   fi
-  [[ $# -eq 1 && "$1" =~ ^[1-9][0-9]*$ ]] || die "usage: next-game retention [N]  (N is a whole number, 1 or more)"
+  [[ $# -eq 1 && "$1" =~ ^[1-9][0-9]*$ ]] || die "usage: next-game backup keep [N]  (N is a whole number, 1 or more)"
   mkdir -p "$(dirname "$KEEP_FILE")"
   printf '%s\n' "$1" > "$KEEP_FILE"
   say "Keeping the newest $1 backups from now on. Older ones go at the next backup or prune."
@@ -1595,9 +1612,10 @@ cmd_retention() {
 
 cmd_offsite() {
   case "${1:-}" in
-    set)
+    on|set)
+      [[ "$1" != set ]] || printf 'next-game: "backup offsite set" is now: next-game backup offsite on <folder> (the old spelling still works for this release)\n' >&2
       local dir="${2:-}"
-      [[ "$dir" == /* ]] || die "usage: next-game offsite set <absolute folder>"
+      [[ "$dir" == /* ]] || die "usage: next-game backup offsite on <absolute folder>"
       [[ "$dir/" != "$BACKUP_DIR/"* ]] || die "The copy folder must be outside $BACKUP_DIR."
       mkdir -p "$dir" || die "Cannot create $dir."
       mkdir -p "$(dirname "$COPY_DIR_FILE")"
@@ -1615,10 +1633,10 @@ cmd_offsite() {
       if [[ -n "$dest" ]]; then say "Off-machine copy: $dest"; else say "Off-machine copy: off"; fi
       ;;
     now)
-      [[ -n "$(copy_dir)" ]] || die "No copy folder set. Run: next-game offsite set <folder>"
+      [[ -n "$(copy_dir)" ]] || die "No copy folder set. Run: next-game backup offsite on <folder>"
       copy_backups
       ;;
-    *) die "usage: next-game offsite set <folder>|off|status|now" ;;
+    *) die "usage: next-game backup offsite on <folder>|off|status|now" ;;
   esac
 }
 
@@ -1635,7 +1653,7 @@ schedule_state() {
 cmd_schedule() {
   case "${1:-}" in
     on|off|status) ;;
-    *) die "usage: next-game schedule on|off|status" ;;
+    *) die "usage: next-game backup schedule on|off|status" ;;
   esac
   command -v crontab >/dev/null 2>&1 || die "crontab is not installed, so nothing can be scheduled."
   case "$1" in
@@ -1643,7 +1661,7 @@ cmd_schedule() {
       [[ "$SCRIPT_PATH$BACKUP_DIR" != *%* ]] || die "cron cannot handle a % in the path of next-game or the backup folder."
       mkdir -p "$BACKUP_DIR"
       { cron_without_ours
-        printf '17 * * * * "%s" scheduled-backup >> "%s/schedule.log" 2>&1 %s\n' "$SCRIPT_PATH" "$BACKUP_DIR" "$CRON_TAG"
+        printf '17 * * * * "%s" backup run-scheduled >> "%s/schedule.log" 2>&1 %s\n' "$SCRIPT_PATH" "$BACKUP_DIR" "$CRON_TAG"
       } | crontab -
       say "Daily backup is on: checked every hour, saved when none is under 23 hours old."
       pgrep -x 'cron|crond' >/dev/null 2>&1 \
@@ -1655,15 +1673,23 @@ cmd_schedule() {
       ;;
     status)
       say "Daily backup: $(schedule_state)"
+      # A line saved by an earlier version calls the old name, which stops
+      # working when the old names are removed; saying so now keeps the daily
+      # backup from stopping without a sign.
+      local saved
+      saved="$(cron_table | grep -F -- "$CRON_TAG" || true)"
+      if [[ "$saved" == *" scheduled-backup "* ]]; then
+        say "The saved schedule still uses the old command. Run: next-game backup schedule on"
+      fi
       ;;
   esac
 }
 
 cmd_restore() {
   local file="${1:-}"
-  [[ -n "$file" ]] || die "usage: next-game restore <backup file>"
+  [[ -n "$file" ]] || die "usage: next-game backup restore <backup file>"
   [[ -f "$file" && -r "$file" ]] || die "No backup file at $file"
-  preflight_secrets "next-game restore $file"
+  preflight_secrets "next-game backup restore $file"
   ensure_docker
   ensure_postgres
   pg pg_restore --list < "$file" >/dev/null 2>&1 || die "$file is not a readable backup; nothing was changed."
@@ -1678,7 +1704,7 @@ cmd_restore() {
 }
 
 cmd_wipe_db() {
-  preflight_secrets "next-game wipe-db"
+  preflight_secrets "next-game backup wipe"
   ensure_docker
   backup_db pre-wipe
   confirm_db_name "delete every table and row in the database"
@@ -1901,6 +1927,13 @@ old_name_target() {
   case "$1" in
     switch-history-probe) printf 'debug switch-history' ;;
     xbox-mythic-probe) printf 'debug xbox-mythic' ;;
+    prune) printf 'backup prune' ;;
+    retention) printf 'backup keep' ;;
+    schedule) printf 'backup schedule' ;;
+    scheduled-backup) printf 'backup run-scheduled' ;;
+    offsite) printf 'backup offsite' ;;
+    restore) printf 'backup restore' ;;
+    wipe-db) printf 'backup wipe' ;;
     *) return 1 ;;
   esac
 }
@@ -1911,7 +1944,10 @@ main() {
   cd "$REPO"
   local target
   if target="$(old_name_target "$command")"; then
-    printf 'next-game: %s has moved. It is now: next-game %s (the old name still works for this release)\n' "$command" "$target" >&2
+    # Cron lines saved by an earlier version call scheduled-backup every hour;
+    # a note on each run would only fill the log. `backup schedule on` rewrites
+    # the line with the new name.
+    [[ "$command" == scheduled-backup ]] || printf 'next-game: %s has moved. It is now: next-game %s (the old name still works for this release)\n' "$command" "$target" >&2
     # shellcheck disable=SC2086  # the replacement is fixed words, split on purpose
     set -- $target "$@"
     command="$1"
@@ -1939,16 +1975,9 @@ main() {
     secrets) cmd_secrets "$@" ;;
     dev) cmd_dev "$@" ;;
     lan) cmd_lan "$@" ;;
-    backup) cmd_backup ;;
-    prune) cmd_prune "$@" ;;
-    schedule) cmd_schedule "$@" ;;
-    retention) cmd_retention "$@" ;;
-    offsite) cmd_offsite "$@" ;;
-    scheduled-backup) cmd_scheduled_backup ;;
-    restore) cmd_restore "$@" ;;
+    backup) cmd_backup "$@" ;;
     key) cmd_key "$@" ;;
     encrypt-tokens) cmd_encrypt_tokens ;;
-    wipe-db) cmd_wipe_db ;;
     install) cmd_install ;;
     help|-h|--help) usage ;;
     *) usage 2 >&2; exit 2 ;;

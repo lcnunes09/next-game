@@ -63,8 +63,8 @@ RULES: list[tuple[str, str]] = [
         "unregistering Docker Desktop's WSL distro deletes every Docker volume",
     ),
     (
-        r"\bnext-game\s+(?:wipe-db|restore)\b",
-        "`next-game wipe-db` and `restore` replace the database and are for the owner to run in their own terminal",
+        r"\bnext-game\s+(?:wipe-db|restore|backup\s+(?:wipe|restore))\b",
+        "`next-game backup wipe` and `backup restore` (and their old names `wipe-db` and `restore`) replace the database and are for the owner to run in their own terminal",
     ),
     (
         r"(?:\.config/next-game|\$\{?ng_config_dir\}?|\$\{?key_file\}?|/run/secrets)/[^\s'\"]*token-key",
@@ -123,7 +123,7 @@ def main() -> None:
             f"This command could delete the NextGame database: {reason}. "
             "Do not try another way to run it. Ask the owner to run it in their own "
             "terminal if it is really needed; `next-game backup` takes a backup first, "
-            "and `next-game wipe-db` is the guarded way to start over."
+            "and `next-game backup wipe` is the guarded way to start over."
         )
 
 

@@ -107,8 +107,8 @@ The `next-game backup` command writes database dumps to a folder in your home
 directory, readable only by you. Two options copy them elsewhere, and both are
 off until you turn them on:
 
-- `next-game schedule on` runs a backup about once a day.
-- `next-game offsite set <folder>` also copies each backup to another folder,
+- `next-game backup schedule on` runs a backup about once a day.
+- `next-game backup offsite on <folder>` also copies each backup to another folder,
   for example on another drive.
 
 These files contain your whole library (the platform tokens inside them are
