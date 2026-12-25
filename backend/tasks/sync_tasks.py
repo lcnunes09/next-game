@@ -500,14 +500,20 @@ def scheduled_platform_sync_task(platform: str):
     (specs/year-wrap-up-truthful-data.md). The sync itself is the one a press of Sync runs."""
     from datetime import datetime, timezone
 
+    from config import get_settings
     from database import SessionLocal
     import platforms
     from services import scheduled_syncs
 
-    tasks = {platforms.XBOX: sync_xbox_library_task, platforms.PLAYSTATION: sync_psn_library_task}
+    tasks = {
+        platforms.XBOX: sync_xbox_library_task.delay,
+        platforms.PLAYSTATION: sync_psn_library_task.delay,
+    }
     db = SessionLocal()
     try:
-        return scheduled_syncs.queue_daily(db, platform, datetime.now(timezone.utc), tasks[platform].delay)
+        return scheduled_syncs.run_scheduled(
+            db, platform, datetime.now(timezone.utc), tasks, enabled=get_settings().daily_platform_sync
+        )
     finally:
         db.close()
 

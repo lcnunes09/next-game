@@ -41,6 +41,7 @@ FRONTEND_PORT=3000
 # Present (containing "off") when the AI is turned off. Absent means on, which
 # is the default, so an existing install keeps working as before.
 AI_FILE="${NG_CONFIG_DIR:-$HOME/.config/next-game}/ai"
+DAILY_SYNC_FILE="${NG_CONFIG_DIR:-$HOME/.config/next-game}/daily-sync"
 # The key that encrypts stored platform tokens (specs/token-encryption.md). It
 # is created here, outside the repo, the backups and the off-machine copy, and
 # mounted read-only into the backend and workers. One key per line, newest
@@ -58,6 +59,8 @@ ENV_TEMPLATE="$REPO/.env.tpl"
 PYTHON="${NG_PYTHON:-$REPO/.venv/bin/python}"
 # The services that read the AI setting (AI_ENABLED in docker-compose.yml).
 AI_SERVICES=(backend celery celery-sync celery-beat)
+# The worker that runs the daily Xbox and PlayStation sync reads DAILY_PLATFORM_SYNC.
+DAILY_SYNC_SERVICES=(celery)
 
 say() { printf '==> %s\n' "$*"; }
 die() { printf 'next-game: %s\n' "$*" >&2; exit 1; }
@@ -70,6 +73,10 @@ ai_is_on() { [[ ! -f "$AI_FILE" ]] || [[ "$(head -n 1 "$AI_FILE")" != off ]]; }
 
 ai_state() { if ai_is_on; then printf 'on'; else printf 'off'; fi; }
 
+# Whether the daily Xbox and PlayStation sync is on: anything but a saved "off".
+daily_sync_is_on() { [[ ! -f "$DAILY_SYNC_FILE" ]] || [[ "$(head -n 1 "$DAILY_SYNC_FILE")" != off ]]; }
+daily_sync_state() { if daily_sync_is_on; then printf 'on'; else printf 'off'; fi; }
+
 # Every Compose call goes through here so the LAN, AI and key-file settings are
 # applied the same way everywhere (up, rebuild, restart, ...). The variables are
 # cleared or set from the saved settings first, so a value left in the shell
@@ -77,11 +84,12 @@ ai_state() { if ai_is_on; then printf 'on'; else printf 'off'; fi; }
 # `next-game lan on` and `next-game ai off` can. The key file is passed on only
 # once it exists: Docker would create a folder at a path that does not exist.
 compose() {
-  local host ai=true
+  local host ai=true daily=true
   local -a unset_vars=() set_vars=()
   host="$(lan_host)"
   ai_is_on || ai=false
-  set_vars+=("NG_AI_ENABLED=$ai")
+  daily_sync_is_on || daily=false
+  set_vars+=("NG_AI_ENABLED=$ai" "NG_DAILY_SYNC=$daily")
   if [[ -n "$host" ]]; then
     set_vars+=(NG_FRONTEND_BIND=0.0.0.0 "NG_PUBLIC_URL=http://$host:$FRONTEND_PORT")
   else
@@ -354,6 +362,15 @@ usage() {
     "memory; the rest of the app works the same. Your data and the downloaded" \
     "model are kept. On by default. If the secrets come from 1Password and you" \
     "are not signed in, the command stops, changes nothing and says what to do."
+
+  help_cmd "daily-sync on|off|status" "daily-sync status" \
+    "Xbox and PlayStation sync once a day by themselves (about 07:15 and 07:30 UTC," \
+    "never in the quiet hours 01:00 to 06:00 UTC), so play can be placed on a day." \
+    "It runs only while the app is running; a day it missed is not made up." \
+    "PlayStation waits while its request budget is busy, and a sign-in that has" \
+    "expired is skipped until you link again. Off means they sync only when you" \
+    "press Sync. On by default. status shows the setting and each platform's last" \
+    "scheduled run (counts only)."
 
   help_cmd "secrets on|off|status" "secrets on" \
     "This is optional. Get your secrets (API keys, the auth secrets, the token key) from" \
@@ -1254,6 +1271,7 @@ cmd_status() {
   say "Daily backup: $(schedule_state)"
   say "LAN access: $(lan_state)"
   say "AI: $(ai_state)"
+  say "Daily sync: $(daily_sync_state)"
   say "Secrets: $(secrets_state)"
 }
 
@@ -1385,6 +1403,42 @@ cmd_ai() {
       ;;
     status) say "AI: $(ai_state)" ;;
     *) die "usage: next-game ai on|off|status" ;;
+  esac
+}
+
+# Restarts only the worker that runs the daily sync. When the app is stopped,
+# the setting simply waits for the next `next-game up`.
+cmd_daily_sync() {
+  case "${1:-}" in
+    off|on)
+      local mode="$1" previous=""
+      if docker_ready && backend_running; then preflight_secrets "next-game daily-sync $mode"; fi
+      [[ -f "$DAILY_SYNC_FILE" ]] && previous="$(cat "$DAILY_SYNC_FILE")"
+      mkdir -p "$(dirname "$DAILY_SYNC_FILE")"
+      if [[ "$mode" == off ]]; then printf 'off\n' > "$DAILY_SYNC_FILE"; else rm -f "$DAILY_SYNC_FILE"; fi
+      if docker_ready && grep -qx backend < <(compose ps --status running --services 2>/dev/null); then
+        if ! compose up -d --no-deps "${DAILY_SYNC_SERVICES[@]}"; then
+          if [[ -n "$previous" ]]; then printf '%s\n' "$previous" > "$DAILY_SYNC_FILE"; else rm -f "$DAILY_SYNC_FILE"; fi
+          die "Could not restart the worker with the daily sync $mode, so nothing was changed: it is still $(daily_sync_state). If the secrets come from 1Password, sign in to it (unlock the 1Password app, or run: eval \$(op signin)) and run: next-game daily-sync $mode. To avoid 1Password, run: next-game secrets off"
+        fi
+      else
+        say "The app is not running. The setting applies the next time you run: next-game up"
+      fi
+      if [[ "$mode" == off ]]; then
+        say "Daily sync is off: Xbox and PlayStation sync only when you press Sync."
+      else
+        say "Daily sync is on: Xbox about 07:15 UTC and PlayStation about 07:30 UTC, while the app is running."
+      fi
+      ;;
+    status)
+      say "Daily sync: $(daily_sync_state)"
+      say "Xbox about 07:15 UTC, PlayStation about 07:30 UTC, never in the quiet hours (01:00 to 06:00 UTC)."
+      say "It runs only while the app is running; a day it missed is not made up."
+      if docker_ready && backend_running; then
+        compose exec -T backend python -m services.daily_sync_cli status || say "Could not read the last runs."
+      fi
+      ;;
+    *) die "usage: next-game daily-sync on|off|status" ;;
   esac
 }
 
@@ -1746,6 +1800,7 @@ main() {
     logs) cmd_logs "$@" ;;
     llm) cmd_llm "$@" ;;
     ai) cmd_ai "$@" ;;
+    daily-sync) cmd_daily_sync "$@" ;;
     chat-data) cmd_chat_data "$@" ;;
     playtime-history) cmd_playtime_history "$@" ;;
     unlock-dates) cmd_unlock_dates "$@" ;;

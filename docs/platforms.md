@@ -67,7 +67,7 @@ next-game up
 ```
 
 Then go to **Settings → Platforms → Link**, sign in with the Microsoft account
-your Xbox uses, and press **Sync**. Xbox also syncs by itself once a day, at about 07:15 UTC,
+your Xbox uses, and press **Sync**. Xbox also syncs by itself once a day while the app is running, at about 07:15 UTC,
 never in the quiet hours (01:00 to 06:00 UTC). It uses the saved sign-in and skips
 a day when a sync is already running.
 
@@ -93,7 +93,7 @@ already holds once you're signed in to PSN.
    press **Link**
 
 Then press **Sync** to import your library. PlayStation also syncs by itself
-once a day, at about 07:30 UTC, never in the quiet hours (01:00 to 06:00 UTC). It
+once a day while the app is running, at about 07:30 UTC, never in the quiet hours (01:00 to 06:00 UTC). It
 waits while the app's own PlayStation request budget is busy, and it skips the day
 without recording an error once the sign-in code below has expired.
 

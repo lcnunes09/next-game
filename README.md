@@ -127,8 +127,8 @@ The app contacts these services, and nothing else, while it runs:
 | IGDB (Twitch) | Descriptions, genres, artwork, release data | Your IGDB client id and secret, and game titles or ids |
 | HowLongToBeat | Time-to-beat estimates | Game titles |
 | Steam and IGDB image servers | Cover art | Image requests from your computer, so they can see your IP address |
-| Xbox, if linked | Library, playtime, achievements | Your Microsoft sign-in token. Syncs once a day and when you press Sync. |
-| PlayStation, if linked | Library, playtime, trophies, PlayStation Plus catalog | Your PlayStation sign-in token. Syncs once a day while the sign-in is valid, and when you press Sync. |
+| Xbox, if linked | Library, playtime, achievements | Your Microsoft sign-in token. Syncs once a day while the app is running (turn off with `next-game daily-sync off`) and when you press Sync. |
+| PlayStation, if linked | Library, playtime, trophies, PlayStation Plus catalog | Your PlayStation sign-in token. Syncs once a day while the app is running and the sign-in is valid (turn off with `next-game daily-sync off`), and when you press Sync. |
 | Nintendo, if linked | Playtime | Your Nintendo sign-in token. Only when you press Sync. |
 | Xbox Game Pass catalog | Which games are in Game Pass | A public, anonymous request with no account information. Runs weekly. |
 
