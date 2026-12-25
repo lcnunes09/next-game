@@ -1676,7 +1676,9 @@ cmd_schedule() {
       # A line saved by an earlier version calls the old name, which stops
       # working when the old names are removed; saying so now keeps the daily
       # backup from stopping without a sign.
-      if grep -qF -- "$CRON_TAG" <<< "$(cron_table)" && grep -F -- "$CRON_TAG" <<< "$(cron_table)" | grep -q ' scheduled-backup '; then
+      local saved
+      saved="$(cron_table | grep -F -- "$CRON_TAG" || true)"
+      if [[ "$saved" == *" scheduled-backup "* ]]; then
         say "The saved schedule still uses the old command. Run: next-game backup schedule on"
       fi
       ;;
