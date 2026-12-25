@@ -646,6 +646,25 @@ class TestSearchIgdbForCatalog:
         assert response.status_code == 503
 
 
+    async def test_returns_502_when_igdb_itself_fails(self, client: AsyncClient, db):
+        """A failed lookup must not look like "no games match" to the user."""
+        from api.igdb import IgdbUnavailable
+
+        make_user(db)
+        with patch("api.catalog.search_igdb_candidates", new=AsyncMock(side_effect=IgdbUnavailable("HTTP 401"))):
+            response = await client.get("/api/catalog/search-igdb", params={"q": "Phantasy Star"})
+
+        assert response.status_code == 502
+        assert "IGDB" in response.json()["detail"]
+
+    async def test_asks_for_strict_failure_handling(self, client: AsyncClient, db):
+        make_user(db)
+        with patch("api.catalog.search_igdb_candidates", new=AsyncMock(return_value=[])) as mocked:
+            await client.get("/api/catalog/search-igdb", params={"q": "Phantasy Star"})
+
+        assert mocked.call_args.kwargs["strict"] is True
+
+
 @pytest.mark.asyncio
 class TestAddCatalogGameFromIgdb:
     """
