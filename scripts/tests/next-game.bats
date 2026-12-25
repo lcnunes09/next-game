@@ -78,6 +78,10 @@ case "$*" in
   "compose exec -T backend python -m services.achievement_refresh "*)
     [[ -f "$NG_TEST_DIR/refresh-fails" ]] && exit 1
     echo "refresh-achievements: ${*: -1}" ;;
+  # Games whose details never finish loading.
+  "compose exec -T backend python -m services.enrichment_cli "*)
+    [[ -f "$NG_TEST_DIR/enrichment-fails" ]] && exit 1
+    echo "enrichment: $*" ;;
   "volume inspect "*) [[ ! -f "$NG_TEST_DIR/no-volume" ]] ;;
   # A build stamps the images with what the script exported; ps reads it back.
   "compose up -d --build "*)
@@ -2913,6 +2917,48 @@ FAKE
   run "$SCRIPTS/next-game" help
   [[ "$output" == *"refresh-achievements <game>"* ]]
   [[ "$output" == *"Example: next-game refresh-achievements"* ]]
+}
+
+@test "enrichment status runs the backend command" {
+  run "$SCRIPTS/next-game" enrichment status
+  [ "$status" -eq 0 ]
+  grep -q "services.enrichment_cli status" "$NG_TEST_CALLS"
+}
+
+@test "enrichment retry passes the game name to the backend as one argument" {
+  run "$SCRIPTS/next-game" enrichment retry "Grand Theft Auto VI"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Grand Theft Auto VI"* ]]
+  grep -q "services.enrichment_cli retry Grand Theft Auto VI" "$NG_TEST_CALLS"
+}
+
+@test "enrichment retry without a game shows its usage and calls nothing" {
+  run "$SCRIPTS/next-game" enrichment retry
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game enrichment"* ]]
+  run grep -q "enrichment_cli" "$NG_TEST_CALLS"
+  [ "$status" -ne 0 ]
+}
+
+@test "enrichment with an unknown word shows its usage and calls nothing" {
+  run "$SCRIPTS/next-game" enrichment wipe
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game enrichment"* ]]
+  run grep -q "enrichment_cli" "$NG_TEST_CALLS"
+  [ "$status" -ne 0 ]
+}
+
+@test "enrichment exits with an error when the backend call fails" {
+  touch "$NG_TEST_DIR/enrichment-fails"
+  run "$SCRIPTS/next-game" enrichment status
+  [ "$status" -ne 0 ]
+}
+
+@test "the help lists enrichment with an example" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"enrichment status|retry <game>"* ]]
+  [[ "$output" == *"Example: next-game enrichment status"* ]]
+  [[ "$(help_entry enrichment | grep -c 'Example: next-game enrichment status')" == 1 ]]
 }
 
 @test "the help prints each command's example once" {

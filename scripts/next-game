@@ -471,6 +471,16 @@ usage() {
     "are marked), whether Steam's own list for the game differs from your account's," \
     "why Steam did not answer when it did not, and any other platform copy added to the" \
     "same total. It changes only that one game."
+  help_section "Game details"
+  help_cmd "enrichment status|retry <game>" "enrichment status" \
+    "A game's genres, play-time estimates and IGDB rating come from IGDB and" \
+    "HowLongToBeat. A lookup that fails is retried with growing waits (15 minutes," \
+    "1, 4 and 12 hours) and given up on after the fifth failure, so a game never loads" \
+    "for ever. status lists the games that are retrying, gave up, or that you own with" \
+    "no IGDB match (counts first, then one line per game, with the kind of the last" \
+    "error, never a message). retry starts one game over and asks both sites right" \
+    "now, printing what each said; <game> is part of its name (in quotes if it has" \
+    "spaces) or the number status shows. It prints game names. Needs the app running."
   help_section "Recommendation checks"
   help_cmd "recs-compare [folder]" "recs-compare" \
     "Check whether a heavier ranking method would pick your games better than the" \
@@ -873,6 +883,19 @@ cmd_refresh_achievements() {
   ensure_backend
   compose exec -T backend python -m services.achievement_refresh "$@" \
     || die "Could not refresh that game. Read the message above, or check that the app is running: next-game status"
+}
+
+# next-game enrichment status | retry <game>
+cmd_enrichment() {
+  local sub="${1:-}"
+  case "$sub" in
+    status) [[ $# -eq 1 ]] || die "Usage: next-game enrichment status | retry <game name or number>" ;;
+    retry) [[ $# -eq 2 && -n "$2" ]] || die "Usage: next-game enrichment status | retry <game name or number>" ;;
+    *) die "Usage: next-game enrichment status | retry <game name or number>" ;;
+  esac
+  ensure_backend
+  compose exec -T backend python -m services.enrichment_cli "$@" \
+    || die "That did not finish. Read the message above, or check that the app is running: next-game status"
 }
 
 # next-game recs-compare [folder]
@@ -1751,6 +1774,7 @@ main() {
     unlock-dates) cmd_unlock_dates "$@" ;;
     switch-history-probe) cmd_switch_history_probe "$@" ;;
     refresh-achievements) cmd_refresh_achievements "$@" ;;
+    enrichment) cmd_enrichment "$@" ;;
     recs-compare) cmd_recs_compare "$@" ;;
     secrets) cmd_secrets "$@" ;;
     dev) cmd_dev "$@" ;;

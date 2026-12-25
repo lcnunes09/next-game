@@ -80,6 +80,19 @@ Your Xbox, PlayStation and Switch sign-ins are encrypted with a key kept in `~/.
 
 **Linking a platform fails with a message about the token encryption key.** No usable key is configured, so the sign-in was not saved (it is never stored unencrypted). Run `next-game up`, which creates the key, and try again.
 
+## A game's details stay grey or say "taking longer than usual"
+
+A game's genres, play-time estimates and IGDB rating come from two websites, IGDB and HowLongToBeat. When one of them fails for a game (not "no match", which is a normal answer), the app tries again after 15 minutes, 1 hour, 4 hours and 12 hours, and gives up after the fifth failure, so nothing loads for ever. The game's detail view stops showing grey boxes after 20 seconds and says what is going on, with a **Try again** button.
+
+To see every game that is stuck, and start one over from the terminal:
+
+```bash
+next-game enrichment status
+next-game enrichment retry "Game name"
+```
+
+`status` shows how many times each lookup failed and the kind of the last error (for example `TimeoutError`). If the same kind appears for many games, the cause is usually outside the app: the site changed, or the app cannot reach it. A game that IGDB simply does not know (an unreleased or very small title) shows "no match" and is not retried by itself.
+
 ## Another device on the home network cannot open the app
 
 See the troubleshooting table at the end of [lan-access.md](lan-access.md).

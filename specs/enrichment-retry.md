@@ -1,6 +1,6 @@
 # Spec: Game details that never finish loading
 
-> **Status**: `in-progress`
+> **Status**: `done`
 > **Area**: `full-stack`
 > **Last updated**: 2026-12-25
 
@@ -89,3 +89,4 @@ the command and its help.
 | Date | Change | Author |
 |---|---|---|
 | 2026-12-25 | Spec written | Claude |
+| 2026-12-25 | Phases 1-3 built: retry cap and stored state (migration 0076), detail view timeout with Try again, `next-game enrichment status\|retry` | Claude |
