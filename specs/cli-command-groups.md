@@ -1,6 +1,6 @@
 # Spec: next-game command groups
 
-> **Status**: `in-progress`: debug group, backup group, data group and the merged achievements command built; Settings switches to follow
+> **Status**: `in-progress`: debug group, backup group, data group, the merged achievements command and the Settings chat learning switch built
 > **Area**: `tooling` (`scripts/next-game`, `docs/commands.md`, Settings page)
 > **Last updated**: 2026-12-25
 
@@ -34,7 +34,7 @@ confirmations, backups before destructive steps); the shape is the problem.
 - [x] `refresh-achievements` and `recompute-achievements` become one
       `data achievements` command: a dry run first, `--apply` to write, with a
       backup before anything is written. *(PR 3, together with the data group)*
-- [ ] Settings page: a few switches the owner would click (chat learning).
+- [x] Settings page: the chat learning switch (`GET`/`PUT /api/llm/chat/learning`, counts only, no delete endpoint).
       *(PR 4: Settings switches)*
 
 PR 1 (this change) is the `debug` group and the old-name mechanism.

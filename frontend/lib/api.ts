@@ -357,6 +357,24 @@ export function sendChatFeedback(body: { turn_id: number; rating?: 1 | -1; corre
   return apiFetch<void>(`/api/llm/chat/feedback`, { method: "POST", body: JSON.stringify(body) })
 }
 
+export interface ChatLearningState {
+  enabled: boolean
+  turns: number
+  feedback: number
+  glossary: number
+  retention_months: number
+}
+
+/** Whether chat learning is on, with counts of what is saved (never any text). */
+export function getChatLearning(): Promise<ChatLearningState> {
+  return apiFetch<ChatLearningState>(`/api/llm/chat/learning`)
+}
+
+/** Turn chat learning on or off. Turning it off keeps what is already saved. */
+export function setChatLearning(enabled: boolean): Promise<ChatLearningState> {
+  return apiFetch<ChatLearningState>(`/api/llm/chat/learning`, { method: "PUT", body: JSON.stringify({ enabled }) })
+}
+
 export interface GlossaryState {
   enabled: boolean
   entries: { id: number; phrase: string; kind: string; target_label: string | null; state: string }[]

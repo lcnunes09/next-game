@@ -105,7 +105,7 @@ Constraints: the response shape change is additive (`response` stays), the proxy
 
 ### Phase L4 — Quality report and retrieval tuning
 **Goal**: show whether the chat is getting better, and tune only what the offline score supports.
-**Changes**: weekly report on Settings and in `chat-data status`; selector and prompt changes are made only when the replay score does not drop.
+**Changes**: weekly report on Settings and in `data chat status`; selector and prompt changes are made only when the replay score does not drop.
 **Test plan**: report numbers match seeded turns; a change that lowers the replay score is rejected by a test.
 
 ---
@@ -149,7 +149,7 @@ Rules: everything stays on this machine; nothing stored is ever read back into a
 
 ## Learning from use (L2 part a: glossary storage and rules)
 
-A glossary entry maps a short phrase the player uses (2 to 40 letters, digits and spaces; apostrophes and hyphens are accepted and dropped, so "co-op" is stored as "co op") to exactly one fixed thing: a genre or tag the library already has, one of the five statuses, one known platform, or one game the player owns. Rules enforced when saving: the target is never free text; the library's own genre words, the app's built-in status, platform and genre words and exact game titles always win and an entry that would shadow one is refused; a phrase can be used once; at most 100 entries per player; nothing is saved while learning is off; `chat-data delete` removes the glossary with the turns. An entry whose game or genre has left the library is listed as "no longer matching". This part stores and checks entries only; applying them to a question is a later step, so no answer changes yet.
+A glossary entry maps a short phrase the player uses (2 to 40 letters, digits and spaces; apostrophes and hyphens are accepted and dropped, so "co-op" is stored as "co op") to exactly one fixed thing: a genre or tag the library already has, one of the five statuses, one known platform, or one game the player owns. Rules enforced when saving: the target is never free text; the library's own genre words, the app's built-in status, platform and genre words and exact game titles always win and an entry that would shadow one is refused; a phrase can be used once; at most 100 entries per player; nothing is saved while learning is off; `data chat delete` removes the glossary with the turns. An entry whose game or genre has left the library is listed as "no longer matching". This part stores and checks entries only; applying them to a question is a later step, so no answer changes yet.
 
 ## Learning from use (L2 part b: applying the glossary)
 

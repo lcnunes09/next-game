@@ -80,7 +80,7 @@ Built as designed in project note grounded-chat-design.md, on the owner's reques
 - `services/chat_questions.py` writes the question and chips and applies the answer; `chat_picks.is_fresh_request` says whether a message opens a new request. The chips travel in the `chips` field of the chat response (`label` shown, `message` sent when tapped). The question text starts with "Before I pick", which is how a later turn knows the round happened. It asks once per thread, so a second gift topic in the same thread is answered directly. The text does not mention tapping until the chat page shows chips (Phase 2b).
 - Logging: counts only (`asked`, `skipped_just_pick`, `skipped_enough_said`, with a `topic` code), never text. "Just pick" skips the gift question only when it is in the message that opens the request, not earlier in the thread.
 - The play question is skipped for messages that only look vague (wishlist, series, "with friends", deck, a choice between titles with "or"), and a reply counts as its answer only when it names a genre an unfinished game has, or says "just pick" or "not sure".
-- Chat learning and `chat-data delete` behave as for any turn: the question turn is stored only while learning is on and is deleted with the rest.
+- Chat learning and `data chat delete` behave as for any turn: the question turn is stored only while learning is on and is deleted with the rest.
 - Phase 2b (frontend): the chat page shows the chips under the question; until then the question reads fine and a typed answer works.
 - Phase 2c: the vague "what should I play" question (`chat_questions.play_clarification`, `play_answer`). The question text ends its first line with "so the pick fits you" (gift: "so the list fits you"), so each topic knows its own round. Time of day or session length is not asked, since nothing in the answer path applies it.
 
@@ -95,7 +95,7 @@ Each item is a small PR. Written 2026-12-24.
 - [x] "I already have X" or "not interested in X", naming a pick already shown, stores a `dismiss` for X (same as the Discover dismiss button), drops X and refills the list. Saying it twice keeps one row; an undone dismissal is switched back on. A question ("should I start it?") is not feedback.
 - [x] A saving failure is logged and never changes the answer.
 - [x] With chat learning off, no delivery and no dismissal is saved; the answer is the same.
-- [x] `chat-data delete` (and the retention prune) also remove the chat deliveries and the outcomes measured from them. Dismissals stay: they are ordinary Discover feedback and cannot be told apart. Thread deletion is in "Pick records follow their thread" below.
+- [x] `data chat delete` (and the retention prune) also remove the chat deliveries and the outcomes measured from them. Dismissals stay: they are ordinary Discover feedback and cannot be told apart. Thread deletion is in "Pick records follow their thread" below.
 - [x] The same picks sent again within 10 minutes (a retry or double send) are not delivered twice.
 - [x] Feedback is only the phrase, the shown pick names and filler: "skip to Hades" or "i don't want to wait, tell me more about Hades" go to the model.
 - [x] The strength shown with a pick is saved on its delivery, so calibration compares outcomes with what the player saw. A pick with no ranker strength is saved with none.
@@ -129,7 +129,7 @@ The ranker learns taste from games with playtime (or rated with playtime). With 
 ### Pick records follow their thread
 - [x] A chat delivery stores the chat thread that made it (`recommendation_delivered.chat_thread_id`, nullable, migration 0071).
 - [x] Deleting one chat thread removes the pick records that thread made and the outcomes measured from them. Other threads, Discover rows and other accounts are untouched.
-- [x] Records made before the link existed (and requests sent without a thread) stay as unlinked rows: a thread delete does not remove them, `chat-data delete` and the retention prune still do.
+- [x] Records made before the link existed (and requests sent without a thread) stay as unlinked rows: a thread delete does not remove them, `data chat delete` and the retention prune still do.
 - [x] The thread's turns and pick records are deleted in one transaction. The retry check (same pick within 10 minutes) looks at the same thread only, so a pick shown in two threads keeps a record for each.
 - [x] The migration only adds a nullable column and index; it is reversible and leaves existing rows as they were.
 
