@@ -51,6 +51,8 @@ see or retry it.
 - [ ] `next-game enrichment status` lists games that are retrying, gave up or
       found no match; `next-game enrichment retry <game>` retries one.
 
+- [x] "Gave up" is not permanent: `next-game enrichment retry` or the Try again button asks again, resetting only the lookup that failed or never settled (a hand-linked match is never re-matched; the command line resets both because it names the game). The manual `recheck_unmatched_task` skips games given up on after errors. A reset is allowed once per game per minute.
+
 ### Out of scope
 - Slow library, stats and platforms endpoints (another thread).
 - Reviews for one game (PR 422).

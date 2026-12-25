@@ -1516,7 +1516,12 @@ def recheck_unmatched_task(self, batch_size: int = RECHECK_BATCH):
     try:
         igdb_candidates = (
             db.query(Game)
-            .filter(Game.igdb_enriched_at.isnot(None), Game.igdb_match_method.in_(["none", None]))
+            .filter(
+                Game.igdb_enriched_at.isnot(None), Game.igdb_match_method.in_(["none", None]),
+                # A game given up on after errors is not "found nothing": it
+                # waits for someone to retry it (next-game enrichment retry).
+                Game.igdb_last_error.is_(None),
+            )
             .limit(batch_size)
             .all()
         )
@@ -1525,6 +1530,7 @@ def recheck_unmatched_task(self, batch_size: int = RECHECK_BATCH):
             .filter(
                 Game.hltb_enriched_at.isnot(None),
                 Game.hltb_main.is_(None), Game.hltb_extra.is_(None), Game.hltb_completionist.is_(None),
+                Game.hltb_last_error.is_(None),
             )
             .limit(batch_size)
             .all()

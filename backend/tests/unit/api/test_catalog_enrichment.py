@@ -963,3 +963,34 @@ class TestRetryEnrichment:
 
     def test_unknown_game_is_a_404(self, client, test_user):
         assert client.post("/api/catalog/retry-enrichment/999999", headers=_AUTH).status_code == 404
+
+
+class TestRetryEnrichmentSafety:
+    def test_only_the_lookup_that_failed_is_reset(self, client, test_user, db_session):
+        game = _make_game(
+            db_session, igdb_match_method="manual", hltb_enriched_at=None,
+            hltb_attempts=5, hltb_last_error="RuntimeError",
+        )
+        client.post(f"/api/catalog/retry-enrichment/{game.id}", headers=_AUTH)
+        db_session.refresh(game)
+        assert game.igdb_match_method == "manual"
+        assert game.igdb_enriched_at is not None
+
+    @patch("api.catalog.safe_redis_from_url")
+    def test_a_second_reset_within_a_minute_is_refused(self, factory, client, test_user, db_session):
+        factory.return_value.set.side_effect = [True, None]
+        game = _make_game(db_session)
+        first = client.post(f"/api/catalog/retry-enrichment/{game.id}", headers=_AUTH)
+        second = client.post(f"/api/catalog/retry-enrichment/{game.id}", headers=_AUTH)
+        assert first.status_code == 200
+        assert second.status_code == 429
+
+    @patch("api.catalog.enrichment_state.record_failure", side_effect=RuntimeError("row gone"))
+    @patch("api.igdb.enrich_game", side_effect=RuntimeError("boom"))
+    def test_a_failure_that_cannot_be_recorded_does_not_break_the_response(
+        self, _enrich, _record, client, test_user, db_session
+    ):
+        game = _make_game(db_session, igdb_enriched_at=None)
+        response = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
+        assert response.status_code == 200
+        assert response.json()["igdb_status"] == "error"

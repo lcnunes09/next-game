@@ -92,17 +92,30 @@ def state(game: Game) -> State:
     return "retrying" if retrying else "ok"
 
 
-def retry_now(db: Session, game: Game) -> None:
-    """Put both lookups back to "never tried", so the next open or job asks again.
+def retry_now(db: Session, game: Game, force: bool = False) -> list[str]:
+    """Put the lookups that need it back to "never tried"; returns which ones.
 
-    Used by the detail view's Retry button and ``next-game enrichment retry``.
-    A game that settled with a plain "no match" is re-asked too: someone chose to.
+    Only a lookup with a recorded failure, or one not settled yet, is reset. A
+    lookup that settled (a match, a hand-linked match, a plain "no match") is
+    left alone, because asking again would re-match automatically and could
+    replace a match someone linked by hand. ``force`` (the command line, which
+    names the game on purpose) resets both. Commits.
     """
+    reset = []
     for source in SOURCES:
+        needs = (
+            getattr(game, f"{source}_last_error") is not None
+            or getattr(game, f"{source}_enriched_at") is None
+        )
+        if not (needs or force):
+            continue
         record_success(game, source)
         setattr(game, f"{source}_enriched_at", None)
-    game.hltb_listed_no_data = None
+        if source == "hltb":
+            game.hltb_listed_no_data = None
+        reset.append(source)
     db.commit()
+    return reset
 
 
 def stuck_games(db: Session) -> list[dict]:

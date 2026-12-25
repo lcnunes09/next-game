@@ -44,6 +44,11 @@ _ENRICH_COOLDOWN_SECONDS = 30
 _ENRICH_COOLDOWN_KEY = "catalog:enrich:cooldown:{game_id}"
 
 
+#: At most one reset per game per this many seconds (retry_enrichment below).
+_RETRY_LIMIT_SECONDS = 60
+_RETRY_LIMIT_KEY = "catalog:retry-enrichment:{game_id}"
+
+
 def _enrich_recently_attempted(game_id: int) -> bool:
     """
     True if this game was enriched (or attempted) within the last cooldown
@@ -449,7 +454,14 @@ def _record_failed_lookup(db: Session, game: Game, source: str, error: Exception
     """Count a failed lookup (see services/enrichment_state.py) and name the
     outcome for the response: ``error`` while it will be tried again, ``gave_up``
     once it will not."""
-    return "gave_up" if enrichment_state.record_failure(db, game, source, error) == "gave_up" else "error"
+    try:
+        return "gave_up" if enrichment_state.record_failure(db, game, source, error) == "gave_up" else "error"
+    except Exception:  # noqa: BLE001
+        # A game the failure itself removed (a half-done merge) cannot be
+        # counted; the response must still go out.
+        db.rollback()
+        logger.exception("Catalog enrich: could not record the failed %s lookup", source)
+        return "error"
 
 
 @router.post("/retry-enrichment/{game_id}")
@@ -468,8 +480,13 @@ def retry_enrichment(
     game = db.query(Game).filter(Game.id == game_id).first()
     if not game:
         raise HTTPException(status_code=404, detail="Game not found")
-    enrichment_state.retry_now(db, game)
     client = safe_redis_from_url(settings.redis_url)
+    # One reset per game per minute: this clears the lookup cooldown, so
+    # without a limit a loop of reset + lookup would only be held back by the
+    # shared rate limiter.
+    if client is not None and not client.set(_RETRY_LIMIT_KEY.format(game_id=game_id), "1", nx=True, ex=_RETRY_LIMIT_SECONDS):
+        raise HTTPException(status_code=429, detail="That game was just reset. Give it a minute.")
+    enrichment_state.retry_now(db, game)
     if client is not None:
         client.delete(_ENRICH_COOLDOWN_KEY.format(game_id=game_id))
     db.refresh(game)

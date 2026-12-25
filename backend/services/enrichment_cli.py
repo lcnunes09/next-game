@@ -93,7 +93,7 @@ def _retry(db: Session, query: str) -> tuple[int, list[str]]:
         return 2, lines
     game = games[0]
     name, game_id = game.name, game.id
-    es.retry_now(db, game)
+    es.retry_now(db, game, force=True)
     try:
         from api.catalog import _ENRICH_COOLDOWN_KEY
         from config import get_settings

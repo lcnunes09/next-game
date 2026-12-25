@@ -104,15 +104,37 @@ class TestRetryNow:
         game = _game(db)
         for _ in range(es.MAX_ATTEMPTS):
             es.record_failure(db, game, "hltb", RuntimeError("x"), now=NOW)
-        es.retry_now(db, game)
+        # IGDB never settled either, so both are asked again.
+        assert es.retry_now(db, game) == ["igdb", "hltb"]
         assert (game.hltb_attempts, game.hltb_last_error, game.hltb_next_attempt_at) == (0, None, None)
         assert game.hltb_enriched_at is None
         assert es.state(game) == "ok"
 
-    def test_a_clean_no_match_is_left_alone_unless_asked(self, db):
-        game = _game(db, hltb_enriched_at=NOW)
-        es.retry_now(db, game)
-        assert game.hltb_enriched_at is None  # an explicit retry always re-asks
+    def test_a_manual_igdb_match_survives_when_only_howlongtobeat_failed(self, db):
+        game = _game(db, igdb_enriched_at=NOW, igdb_match_method="manual", igdb_id=77)
+        for _ in range(es.MAX_ATTEMPTS):
+            es.record_failure(db, game, "hltb", RuntimeError("x"), now=NOW)
+        assert es.retry_now(db, game) == ["hltb"]
+        assert game.igdb_enriched_at == NOW
+        assert game.igdb_match_method == "manual"
+
+    def test_a_hand_linked_howlongtobeat_match_survives_when_only_igdb_failed(self, db):
+        game = _game(db, hltb_enriched_at=NOW, hltb_main=12.0)
+        for _ in range(es.MAX_ATTEMPTS):
+            es.record_failure(db, game, "igdb", RuntimeError("x"), now=NOW)
+        assert es.retry_now(db, game) == ["igdb"]
+        assert game.hltb_enriched_at == NOW
+        assert game.hltb_main == 12.0
+
+    def test_a_settled_no_match_is_left_alone_without_force(self, db):
+        game = _game(db, hltb_enriched_at=NOW, igdb_enriched_at=NOW)
+        assert es.retry_now(db, game) == []
+        assert game.hltb_enriched_at == NOW
+
+    def test_force_asks_both_again(self, db):
+        game = _game(db, hltb_enriched_at=NOW, igdb_enriched_at=NOW)
+        assert es.retry_now(db, game, force=True) == ["igdb", "hltb"]
+        assert game.hltb_enriched_at is None and game.igdb_enriched_at is None
 
 
 class TestStuckGames:
