@@ -7,6 +7,7 @@ import {
   formatHours,
   PLATFORM_LABEL,
   rankedHours,
+  rankedHoursText,
 } from "@/lib/wrapUp"
 import type { WrapUpCard, WrapUpGameRef } from "@/types"
 
@@ -70,7 +71,7 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
         return (
           <div className="space-y-3">
             <h3 className="text-xl font-semibold text-text-primary">Your {year} hours are not counted yet</h3>
-            <p className="text-sm text-text-secondary">{tracked_since ? `Weekly playtime checks began on ${tracked_since}.` : "Weekly playtime checks have not started for these platforms."}</p>
+            <p className="text-sm text-text-secondary">{tracked_since ? `Weekly playtime checks have run since the week of ${tracked_since}.` : "Weekly playtime checks have not started for these platforms."}</p>
             <p className="text-sm text-text-muted">
               For context, the games you played this year hold {formatHours(lifetime_hours)} all-time hours.
             </p>
@@ -80,7 +81,7 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
       return (
         <div className="space-y-3">
           <Big>{formatHours(hours)}</Big>
-          <p className="text-text-secondary">{at_least ? "hours at least, counted since" : "hours counted since"} {tracked_since}</p>
+          <p className="text-text-secondary">{at_least ? "hours at least, counted since the week of" : "hours counted since the week of"} {tracked_since}</p>
           <BarChart
             ariaLabel="Hours counted per month"
             gap="gap-1"
@@ -143,7 +144,7 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
           </div>
           <Big>{formatHours(rankedHours(g).hours)}</Big>
           <p className="text-text-secondary">
-            {rankedHours(g).basis === "year" ? "hours this year" : "all-time hours"} · {Math.round(g.share_of_hours * 100)}% of the hours across the games you played
+            {rankedHours(g).basis === "year" ? "hours counted this year" : "all-time hours"} · {Math.round(g.share_of_hours * 100)}% of the hours across the games you played
           </p>
           {g.achievements ? (
             <div className="flex items-center gap-3 text-sm">
@@ -164,17 +165,18 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
 
     case "top_ten": {
       const { entries } = card.data
-      const max = rankedHours(entries[0]).hours || 1
-      const yearBasis = rankedHours(entries[0]).basis === "year"
+      const first = entries[0] ? rankedHours(entries[0]) : null
+      const max = first?.hours || 1
+      const yearBasis = first?.basis === "year"
       return (
         <div>
-          <p className="mb-2 text-xs text-text-muted">{yearBasis ? "Hours this year" : "All-time hours"}</p>
+          <p className="mb-2 text-xs text-text-muted">{yearBasis ? "Hours counted this year" : "All-time hours"}</p>
         <ol className="space-y-2">
           {entries.map((g, i) => (
             <li key={g.game_id} className="flex items-center gap-3 text-sm">
               <span className="w-5 text-right font-orbitron text-xs text-text-muted">{i + 1}</span>
               <span className="w-40 truncate text-text-primary" title={g.name}>{g.name}</span>
-              <Bar value={rankedHours(g).hours} max={max} label={`${formatHours(rankedHours(g).hours)} ${yearBasis ? "hours this year" : "all-time hours"}`} />
+              <Bar value={rankedHours(g).hours} max={max} label={rankedHoursText(g)} />
               <span className="w-14 text-right text-text-secondary">{formatHours(rankedHours(g).hours)}h</span>
             </li>
           ))}

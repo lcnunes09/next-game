@@ -55,18 +55,19 @@ describe("WrapUpCardFrame", () => {
     if (card.id !== "top_game") throw new Error("fixture changed")
     const year = { ...card, data: { ...card.data, hours: 12, hours_basis: "year" } } as WrapUpCard
     render(<WrapUpCardFrame card={year} position={1} year={2026} />)
-    expect(screen.getByText(/hours this year · 50%/)).toBeInTheDocument()
+    expect(screen.getByText(/hours counted this year · 50%/)).toBeInTheDocument()
   })
 
   it("names the day tracking began and shows all-time hours only as context", () => {
     const card: WrapUpCard = {
-      id: "total_hours", status: "needs_data", note: "Weekly playtime checks began on 2026-12-21.",
+      id: "total_hours", status: "needs_data", note: "Weekly playtime checks have run since the week of 2026-12-21.",
       data: { hours: null, lifetime_hours: 120, tracked_since: "2026-12-21" },
     }
     render(<WrapUpCardFrame card={card} position={1} year={2026} />)
-    expect(screen.getAllByText(/Weekly playtime checks began on 2026-12-21/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/Weekly playtime checks have run since the week of 2026-12-21/).length).toBeGreaterThan(0)
     expect(screen.getByText(/120 all-time hours/)).toBeInTheDocument()
     expect(screen.queryByText(/lifetime/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/began on/)).not.toBeInTheDocument()
   })
 
   it("says no single day stands out when there is no leading weekday", () => {
@@ -128,7 +129,7 @@ describe("WrapUpCardFrame", () => {
     }
     render(<WrapUpCardFrame card={card} position={1} year={2026} />)
     expect(screen.getByText("12.5")).toBeInTheDocument()
-    expect(screen.getByText(/hours at least, counted since 2026-03-02/)).toBeInTheDocument()
+    expect(screen.getByText(/hours at least, counted since the week of 2026-03-02/)).toBeInTheDocument()
     expect(screen.getByRole("list", { name: "Hours counted per month" })).toBeInTheDocument()
     expect(screen.getByText("Jan: not counted")).toBeInTheDocument()
     expect(screen.getByText("Mar: 5 hours")).toBeInTheDocument()

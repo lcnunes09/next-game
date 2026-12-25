@@ -1,4 +1,4 @@
-import { formatHours, PLATFORM_LABEL, rankedHours, rankedHoursText } from "@/lib/wrapUp"
+import { formatHours, PLATFORM_LABEL, rankedHours, rankedHoursShort, rankedHoursText } from "@/lib/wrapUp"
 import type { WrapUpCard, WrapUpPlatform, WrapUpRead } from "@/types"
 
 /**
@@ -61,7 +61,10 @@ export function buildExportPlan(read: WrapUpRead, kind: ExportKind, name: string
   // Year hours lead only when the snapshots really produced them; otherwise the games count does.
   const headline =
     hours && hours.hours !== null
-      ? { value: formatHours(hours.hours), label: `hours played in ${read.year}` }
+      ? {
+          value: formatHours(hours.hours),
+          label: hours.at_least ? `hours at least, counted in ${read.year}` : `hours counted in ${read.year}`,
+        }
       : { value: String(games?.count ?? 0), label: "games played" }
 
   const platforms = games
@@ -99,9 +102,7 @@ export function buildExportPlan(read: WrapUpRead, kind: ExportKind, name: string
     topFive: (topTen?.entries ?? []).slice(0, TOP_ROWS[kind]).map((g) => ({
       name: g.name,
       hours: rankedHours(g).hours,
-      hoursLabel: rankedHours(g).hours > 0
-        ? `${formatHours(rankedHours(g).hours)}h ${rankedHours(g).basis === "year" ? "this year" : "all-time"}`
-        : null,
+      hoursLabel: rankedHours(g).hours > 0 ? rankedHoursShort(g) : null,
     })),
     platforms,
     completion:

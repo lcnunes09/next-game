@@ -30,7 +30,15 @@ describe("buildExportPlan", () => {
       id: "total_hours", status: "partial",
       data: { hours: 42.5, lifetime_hours: 900, by_month: [], tracked_since: "2026-01-05" },
     } as never)
-    expect(buildExportPlan(read, "poster", null).headline).toEqual({ value: "42.5", label: "hours played in 2026" })
+    expect(buildExportPlan(read, "poster", null).headline).toEqual({ value: "42.5", label: "hours counted in 2026" })
+  })
+
+  it("labels counted year hours as a floor when the card says they are at least", () => {
+    const read = withCard(wrapUpFixture(), {
+      id: "total_hours", status: "partial",
+      data: { hours: 42.5, at_least: true, lifetime_hours: 900, by_month: [], tracked_since: "2026-01-05" },
+    } as never)
+    expect(buildExportPlan(read, "poster", null).headline).toEqual({ value: "42.5", label: "hours at least, counted in 2026" })
   })
 
   it("never shows lifetime hours as hours in the year", () => {
@@ -57,7 +65,7 @@ describe("buildExportPlan", () => {
       id: "top_game",
       data: { ...game(1, "Hades", 80), hours: 12, hours_basis: "year", genres: [], share_of_hours: 0.5, achievements: null },
     } as never)
-    expect(buildExportPlan(read, "story", null).topGame).toMatchObject({ hoursLabel: "12 hours this year" })
+    expect(buildExportPlan(read, "story", null).topGame).toMatchObject({ hoursLabel: "12 hours counted this year" })
   })
 
   it("keeps Mythic out of the completion line", () => {

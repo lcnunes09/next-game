@@ -552,7 +552,8 @@ def test_a_year_tracked_only_from_late_december_has_no_hours_headline():
     assert card["data"]["hours"] is None
     assert card["data"]["tracked_since"] == f"{YEAR}-12-21"
     assert card["data"]["lifetime_hours"] == 11.0
-    assert f"{YEAR}-12-21" in card["note"]
+    assert f"the week of {YEAR}-12-21" in card["note"]
+    assert "began on" not in card["note"]
 
 
 def test_a_year_tracked_from_its_first_week_keeps_the_hours_headline():
@@ -608,3 +609,47 @@ def test_year_ranked_cards_drop_games_with_no_counted_hours():
     by_id, _ = cards([a], snapshots=snaps)
     assert by_id["top_game"]["status"] == "no_data"
     assert by_id["top_ten"]["status"] == "no_data"
+
+
+def test_a_first_week_on_the_5th_covers_the_year_and_one_on_the_12th_does_not():
+    covered = [snap(1, date(YEAR, 1, 5), 600), snap(1, date(YEAR, 1, 12), 660)]
+    assert cards([game(1)], snapshots=covered)[0]["total_hours"]["data"]["hours"] == 1.0
+    late = [snap(1, date(YEAR, 1, 12), 600), snap(1, date(YEAR, 1, 19), 660)]
+    assert cards([game(1)], snapshots=late)[0]["total_hours"]["data"]["hours"] is None
+
+
+def test_a_platform_with_played_games_but_no_snapshots_withholds_the_headline_and_year_ranking():
+    steam = game(1, "Tracked", [src("steam", 600, datetime(YEAR, 2, 1))])
+    xbox = game(2, "Untracked", [src("xbox", 9000, datetime(YEAR, 2, 1))])
+    snaps = [snap(1, date(YEAR, 1, 5), 540), snap(1, date(YEAR, 3, 2), 600)]
+    by_id, _ = cards([steam, xbox], snapshots=snaps)
+    assert by_id["total_hours"]["data"]["hours"] is None
+    assert by_id["top_game"]["data"]["hours_basis"] == "all_time"
+    assert by_id["top_game"]["data"]["name"] == "Untracked"
+
+
+def test_switch_without_minutes_does_not_block_coverage():
+    steam = game(1, "Tracked", [src("steam", 600, datetime(YEAR, 2, 1))])
+    zelda = game(2, "Zelda", [src("switch", None, datetime(YEAR, 2, 1))])
+    snaps = [snap(1, date(YEAR, 1, 5), 540), snap(1, date(YEAR, 3, 2), 600)]
+    assert cards([steam, zelda], snapshots=snaps)[0]["total_hours"]["data"]["hours"] == 1.0
+
+
+def test_covered_year_without_a_pair_says_no_game_has_two_checks_yet():
+    card = cards([game(1)], snapshots=[snap(1, date(YEAR, 1, 5), 600)])[0]["total_hours"]
+    assert card["status"] == "needs_data"
+    assert "two weekly checks" in card["note"]
+    assert "since the week of" not in card["note"]
+
+
+def test_near_ties_in_year_hours_are_ordered_by_minutes_not_rounded_hours():
+    a = game(1, "A first by name", [src(minutes=600, last_played=datetime(YEAR, 2, 1))])
+    b = game(2, "B", [src(minutes=600, last_played=datetime(YEAR, 2, 1))])
+    snaps = [snap(1, date(YEAR, 1, 5), 0), snap(1, date(YEAR, 3, 2), 600),
+             snap(2, date(YEAR, 1, 5), 0), snap(2, date(YEAR, 3, 2), 603)]
+    assert cards([a, b], snapshots=snaps)[0]["top_game"]["data"]["name"] == "B"
+
+
+def test_the_standout_weekday_boundary():
+    assert rhythm_for([2, 2, 2, 3, 2, 2, 2])["best_weekday"] is None   # 3 < 1.3 x 2.14
+    assert rhythm_for([2, 2, 2, 4, 2, 2, 2])["best_weekday"] == 3      # 4 >= 1.3 x 2.29

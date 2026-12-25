@@ -219,16 +219,30 @@ def _year_growth(
     return growth, measured, dict(per_game)
 
 
-def _tracking(first_weeks: dict[str, date], year: int, selected: set[str]) -> tuple[Optional[date], bool]:
-    """When weekly checks began for the chosen platforms, and whether they cover the whole year.
+def _tracking(
+    first_weeks: dict[str, date], year: int, selected: set[str], needed: set[str]
+) -> tuple[Optional[date], bool]:
+    """The first week of weekly checks for the chosen platforms, and whether they cover the whole year.
 
-    Every chosen platform that has snapshots must have begun by the first week
-    of the year; one that began later leaves part of the year uncounted.
+    ``needed`` holds the platform groups with played games that report minutes.
+    Each needs a first week by the first week of the year; a group with none, or
+    one that began later, leaves part of the year uncounted. The first week is a
+    baseline, not a count: play before the second check of a game is unknown.
     """
-    begun = [d for platform, d in first_weeks.items() if platform_group(platform) in selected]
+    begun = {platform: d for platform, d in first_weeks.items() if platform_group(platform) in selected}
     if not begun:
         return None, False
-    return min(begun), max(begun) <= date(year, 1, FIRST_WEEK_LAST_DAY)
+    started = {platform_group(platform) for platform in begun}
+    covered = needed <= started and max(begun.values()) <= date(year, 1, FIRST_WEEK_LAST_DAY)
+    return min(begun.values()), covered
+
+
+def _groups_with_minutes(played: list[_Played]) -> set[str]:
+    """Groups in which a played game reports minutes. Nintendo records none, so it never needs checks."""
+    return {
+        platform_group(s.platform) for p in played for s in p.sources
+        if (s.playtime_minutes or 0) > 0 and platform_group(s.platform) != "nintendo"
+    }
 
 
 def _total_hours(
@@ -240,20 +254,20 @@ def _total_hours(
 ) -> dict:
     lifetime = round(sum(p.minutes for p in played) / 60, 1)
     growth, measured, _ = _year_growth(snapshots, year, selected)
-    since, covers_year = _tracking(first_weeks, year, selected)
+    since, covers_year = _tracking(first_weeks, year, selected, _groups_with_minutes(played))
     tracked_since = since.isoformat() if since else None
 
     if not covers_year or not any(measured):
+        context = " The all-time hours of the games you played are shown for context."
         if since is None:
-            note = (
-                "Weekly playtime checks have not recorded anything for these platforms yet, so hours for "
-                f"{year} cannot be counted. The all-time hours of the games you played are shown for context."
-            )
+            note = f"Weekly playtime checks have not recorded anything for these platforms yet, so hours for {year} cannot be counted." + context
+        elif covers_year:
+            note = f"No game has two weekly checks inside {year} yet, so hours for {year} are not counted." + context
         else:
             note = (
-                f"Weekly playtime checks began on {since.isoformat()}, so hours for {year} are not counted. "
-                "The all-time hours of the games you played are shown for context."
-            )
+                f"Weekly playtime checks have run since the week of {since.isoformat()}, "
+                f"which does not cover the whole of {year} on every platform, so hours for {year} are not counted."
+            ) + context
         return _card(
             "total_hours", "needs_data", note,
             {"hours": None, "lifetime_hours": lifetime, "tracked_since": tracked_since},
@@ -292,11 +306,13 @@ def _games_played(played: list[_Played]) -> dict:
 def _ranked(played: list[_Played], year_hours: Optional[dict[int, float]]) -> list[tuple[_Played, float]]:
     """Games with the hours they are ranked by: the year's counted hours when tracking covers the year, else all-time."""
     if year_hours is None:
-        pairs = [(p, p.hours) for p in played if p.minutes > 0]
+        exact = [(p, p.minutes / 60) for p in played if p.minutes > 0]
     else:
-        pairs = [(p, round(year_hours.get(p.row.game_id, 0.0), 1)) for p in played]
-        pairs = [(p, h) for p, h in pairs if h > 0]
-    return sorted(pairs, key=lambda pair: (-pair[1], pair[0].row.name))
+        exact = [(p, year_hours.get(p.row.game_id, 0.0)) for p in played]
+        exact = [(p, h) for p, h in exact if round(h, 1) > 0]
+    # Sorted on the unrounded hours; rounding is for display only.
+    exact.sort(key=lambda pair: (-pair[1], pair[0].row.name))
+    return [(p, round(h, 1)) for p, h in exact]
 
 
 def _basis(year_hours: Optional[dict[int, float]]) -> str:
@@ -614,7 +630,7 @@ def build_wrap_up(
             first_weeks[snapshot.platform] = min(snapshot.week_start, first_weeks.get(snapshot.platform, snapshot.week_start))
     played = _select_played(games, events, year, set(chosen))
     snapshots = snapshots or []
-    _, covers_year = _tracking(first_weeks, year, set(chosen))
+    _, covers_year = _tracking(first_weeks, year, set(chosen), _groups_with_minutes(played))
     year_hours = _year_growth(snapshots, year, set(chosen))[2] if covers_year else None
     days = _play_days(played, year)
     comebacks = _comebacks(played, year)
