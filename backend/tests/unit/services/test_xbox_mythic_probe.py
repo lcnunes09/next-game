@@ -238,9 +238,17 @@ class TestGameAgainstHistory:
         assert "title history says 3 of 3 unlocked; this reply says 0 (they differ)" in "\n".join(_run(fake))
 
 
+class TestLargeGames:
+    def test_a_game_larger_than_one_page_is_not_compared(self):
+        hub = probe.Reply(200, {"titles": [_hub_title("T1", 600, 700)]})
+        fake = FakeXbox(hub, {"T1": probe.Reply(200, _game_reply(unlocked=500, total=500))})
+        text = "\n".join(_run(fake))
+        assert "not compared" in text and "(they differ)" not in text
+
+
 class TestProbe:
     def _fake(self, **kw) -> FakeXbox:
-        hub = probe.Reply(200, {"titles": [_hub_title("TITLE-777", 3, 3, isMythic=True)]})
+        hub = probe.Reply(200, {"titles": [_hub_title("TITLE-777", 3, 3, mythic=True)]})
         ids = [f"ACH-SECRET-{i}" for i in range(3)]
         games = {"TITLE-777": probe.Reply(200, _game_reply(
             unlocked=3, total=3, groups={"g1": _group("BaseGame", ids, ids, True)}))}
@@ -250,7 +258,7 @@ class TestProbe:
         text = "\n".join(_run(self._fake()))
         for secret in SECRETS:
             assert secret not in text
-        assert "titles[].isMythic" in text
+        assert "titles[].achievement.isMythic" in text
         assert "BaseGame" in text
         assert "unlocked achievements marked Mythic: 3" in text
 

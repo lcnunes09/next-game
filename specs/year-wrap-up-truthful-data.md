@@ -78,7 +78,7 @@ Remove the 2026 headline, use Steam's two-week figure for its first snapshot, re
 Play-change log, daily Xbox and PlayStation syncs, time zone setting. Hours by month then come from the log and snapshots; the wrap-up reads both and labels the basis.
 
 ### Phase 6 — Optional
-Xbox rarity probe (prints field names and a count only). Outcome 2026-12-25: Xbox sends an account total and a per-title flag with no date, so the card says that and shows no Mythic number, achievements per month, most active month.
+Xbox rarity probe (prints field names and a count only). Status 2026-12-25: the title history has an account total and a per-title flag with no date, their meaning is unverified, and the first run could not see unlocked achievements; the card says "not counted yet" until the fixed probe is re-run, achievements per month, most active month.
 
 **Test plan**: tests first. Unit tests per builder for below floor, at floor and full coverage; badge text from numbers; frontend tests for bar height, badge and floor lines; bats for the new command's help.
 

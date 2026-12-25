@@ -361,6 +361,8 @@ def _agreement(history: Optional[tuple[int, int]], summary: GameSummary) -> str:
     if history is None:
         return "  title history has no count for this game"
     current, total = history
+    if total > PAGE_SIZE:
+        return f"  title history says {current} of {total} unlocked; not compared (one ask returns at most {PAGE_SIZE})"
     said = f"title history says {current} of {total} unlocked"
     if current == summary.unlocked:
         return f"  {said}; this reply agrees"

@@ -457,7 +457,6 @@ usage() {
     "game's reply agrees with the title history. No game or achievement" \
     "names, ids, gamertag or sign-in details. It keeps nothing except the refreshed" \
     "Xbox sign-in that Microsoft hands back, as every sync does." \
-    "Example: next-game xbox-mythic-probe" \
     "Needs the app running and Xbox linked."
   help_section "Unlock dates"
   help_cmd "unlock-dates start [--anytime]|pause|resume|stop|status" "unlock-dates status" \
