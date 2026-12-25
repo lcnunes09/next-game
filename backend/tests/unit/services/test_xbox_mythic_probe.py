@@ -160,6 +160,27 @@ class TestSummariseGame:
         body["achievements"][0]["rarity"]["currentCategory"] = "Secret Achievement name with spaces"
         assert probe.summarise_game(body).values["rarity.currentCategory"] == {"(other text)": 1}
 
+    def test_a_value_that_repeats_the_record_or_game_name_is_hidden(self):
+        body = _game_reply(unlocked=2, total=2)
+        body["achievements"][0]["name"] = "Hades"
+        body["achievements"][0]["rarity"]["currentCategory"] = "Hades"
+        body["achievements"][1]["titleAssociations"] = [{"name": "Celeste"}]
+        body["achievements"][1]["rarity"]["currentCategory"] = "celeste"
+        assert probe.summarise_game(body).values["rarity.currentCategory"] == {"(other text)": 2}
+
+    def test_text_false_in_a_mythic_field_is_not_set(self):
+        body = _game_reply(unlocked=2, total=2)
+        body["achievements"][0]["isMythic"] = "false"
+        body["achievements"][1]["isMythic"] = "true"
+        assert probe.summarise_game(body).unlocked_mythic == 1
+
+    def test_a_number_in_a_mythic_field_marks_an_unlocked_record_only_when_above_zero(self):
+        body = _game_reply(unlocked=2, total=3)
+        body["achievements"][0]["mythicCount"] = 0
+        body["achievements"][1]["mythicCount"] = 2
+        body["achievements"][2]["mythicCount"] = 5  # locked, so not counted
+        assert probe.summarise_game(body).unlocked_mythic == 1
+
     def test_an_unknown_shape_is_unreadable_not_empty(self):
         assert probe.summarise_game({"other": 1}).readable is False
         assert probe.summarise_game(None).readable is False
@@ -188,6 +209,40 @@ class TestProbe:
         fake = FakeXbox(probe.Reply(200, {"titles": [_hub_title("T1", 2, 2)]}),
                         {"T1": probe.Reply(200, _game_reply(unlocked=2, total=2))})
         assert _run(fake)[-1].startswith("Conclusion: no Mythic field")
+
+    def test_an_empty_history_is_unknown_not_a_negative(self):
+        lines = _run(FakeXbox(probe.Reply(200, {"titles": []})))
+        assert lines[-1].startswith("Conclusion: unknown")
+        assert "no Mythic field was found" not in "\n".join(lines)
+
+    def test_a_history_with_no_achievements_is_unknown(self):
+        lines = _run(FakeXbox(probe.Reply(200, {"titles": [_hub_title("T1", 0, 0)]})))
+        assert lines[-1].startswith("Conclusion: unknown")
+
+    def test_every_game_refused_is_unknown_not_a_negative(self):
+        hub = probe.Reply(200, {"titles": [_hub_title("A", 3, 3), _hub_title("B", 2, 2)]})
+        lines = _run(FakeXbox(hub, {"A": probe.Reply(400, None), "B": probe.Reply(404, None)}))
+        assert lines[-1].startswith("Conclusion: unknown")
+
+    @pytest.mark.parametrize("status", [401, 403])
+    def test_a_refused_sign_in_on_a_game_stops_the_run_with_the_reconnect_hint(self, status):
+        hub = probe.Reply(200, {"titles": [_hub_title("A", 3, 3), _hub_title("B", 2, 2)]})
+        fake = FakeXbox(hub, {"A": probe.Reply(status, None), "B": probe.Reply(200, _game_reply(unlocked=2, total=2))})
+        lines = _run(fake)
+        assert len([1 for k, *_ in fake.asked if k == "game"]) == 1
+        assert any("Reconnect Xbox" in line for line in lines)
+        assert lines[-1].startswith("Conclusion: unknown")
+
+    def test_a_refused_title_history_with_401_gives_the_reconnect_hint(self):
+        assert any("Reconnect Xbox" in line for line in _run(FakeXbox(probe.Reply(401, None))))
+
+    def test_a_reply_that_breaks_the_summary_is_reported_not_raised(self, monkeypatch):
+        def explode(body):
+            raise ValueError("secret detail")
+
+        monkeypatch.setattr(probe, "summarise_game", explode)
+        text = "\n".join(_run(self._fake()))
+        assert "secret detail" not in text and "unreadable" in text
 
     def test_a_refused_title_history_stops_before_asking_about_games(self):
         fake = FakeXbox(probe.Reply(403, None))

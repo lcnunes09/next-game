@@ -79,7 +79,9 @@ def _is_set(value: Any) -> bool:
         return value
     if isinstance(value, (int, float)):
         return value != 0
-    if isinstance(value, (str, list, dict)):
+    if isinstance(value, str):
+        return value.strip().lower() not in ("", "false", "0", "no", "none", "null")
+    if isinstance(value, (list, dict)):
         return len(value) > 0
     return False
 
@@ -100,12 +102,27 @@ def _find_mythic_fields(node: Any, path: str, found: dict[str, MythicField]) -> 
             _find_mythic_fields(item, f"{path}[]", found)
 
 
-def _safe_text(value: Any) -> str:
+def _safe_text(value: Any, own_names: frozenset[str] = frozenset()) -> str:
+    """A short label may be printed; anything else, and any word that is the
+    record's own name or a game name (a one-word title), is hidden."""
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, str):
-        return value if _SAFE_WORD.match(value) else OTHER_TEXT
+    if isinstance(value, str) and _SAFE_WORD.match(value) and value.lower() not in own_names:
+        return value
     return OTHER_TEXT
+
+
+def _own_names(record: dict) -> frozenset[str]:
+    """Lower-cased names a record carries (its own and its game's), so a value
+    that merely repeats one is never printed."""
+    names: set[str] = set()
+    for key in ("name", "description", "lockedDescription"):
+        if isinstance(record.get(key), str):
+            names.add(record[key].strip().lower())
+    for assoc in record.get("titleAssociations") or []:
+        if isinstance(assoc, dict) and isinstance(assoc.get("name"), str):
+            names.add(assoc["name"].strip().lower())
+    return frozenset(names)
 
 
 def _keys(items: list[Any]) -> list[str]:
@@ -230,14 +247,19 @@ def summarise_game(body: Any) -> GameSummary:
         if _is_set(record.get("groupIds")):
             summary.group_ids_filled += 1
         marked = False
+        own = _own_names(record)
         for name, value in _record_fields(record):
             names.add(name)
             leaf = name.rsplit(".", 1)[-1].lower()
+            if "mythic" in leaf and _is_set(value):
+                # Any set field named Mythic (true, a number above zero, text
+                # other than "false") marks the record.
+                marked = True
             if isinstance(value, (str, bool)) and any(w in leaf for w in _VALUE_WORDS):
-                text = _safe_text(value)
+                text = _safe_text(value, own)
                 counts = values.setdefault(name, {})
                 counts[text] = counts.get(text, 0) + 1
-                if "mythic" in leaf and _is_set(value) or (isinstance(value, str) and value.lower() == "mythic"):
+                if isinstance(value, str) and value.strip().lower() == "mythic":
                     marked = True
         if marked and unlocked:
             mythic_ids.add(key)
@@ -304,9 +326,11 @@ def _game_lines(number: int, count: int, reply: Reply, summary: Optional[GameSum
 
 
 def _conclusion(hub: Optional[HubSummary], games: list[GameSummary]) -> str:
-    answered = ([hub] if hub and hub.readable else []) + [g for g in games if g.readable]
-    if not answered:
-        return "Conclusion: unknown. No reply could be read, so this check cannot say what Xbox sends."
+    readable_games = [g for g in games if g.readable]
+    hub_found = hub is not None and hub.readable and any(f.set for f in hub.mythic_fields)
+    if not readable_games and not hub_found:
+        return ("Conclusion: unknown. No game's achievements could be read, so this check cannot say "
+                "what Xbox sends.")
     hub_set = any(f.set for f in (hub.mythic_fields if hub and hub.readable else []))
     games_set = sum(g.unlocked_mythic for g in games) > 0 or any(
         f.set for g in games for f in g.mythic_fields)
@@ -323,6 +347,16 @@ def _conclusion(hub: Optional[HubSummary], games: list[GameSummary]) -> str:
         return ("Conclusion: Xbox sends Mythic or group fields, but none of them is set for the games asked "
                 "(no finished game showed a Mythic).")
     return "Conclusion: no Mythic field was found in the replies for the games asked."
+
+
+def _guarded(summarise: Callable[[Any], Any], body: Any, unreadable: Any) -> Any:
+    """A reply of an odd shape is reported as unreadable, never raised: an
+    error after the sign-in was refreshed would lose Microsoft's new token."""
+    try:
+        return summarise(body)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Xbox mythic probe: summary failed (%s)", type(exc).__name__)
+        return unreadable
 
 
 async def probe(fetch: Fetch, pause: Pause) -> list[str]:
@@ -343,9 +377,11 @@ async def probe(fetch: Fetch, pause: Pause) -> list[str]:
     if hub_reply.status != 200:
         lines.append(f"title history: nothing ({_status_text(hub_reply)})"
                      + (" (Xbox could not be reached just now)" if hub_reply.status is None else ""))
+        if hub_reply.status in (401, 403):
+            lines.append(SIGN_IN_STOPPED)
         lines.append(_conclusion(None, []))
         return lines
-    hub = summarise_hub(hub_reply.body)
+    hub = _guarded(summarise_hub, hub_reply.body, HubSummary(readable=False))
     if not hub.readable:
         lines.append("title history: answered 200, unreadable (a reply this check cannot read)")
         lines.append(_conclusion(hub, []))
@@ -357,17 +393,21 @@ async def probe(fetch: Fetch, pause: Pause) -> list[str]:
         f"  achievement block fields: {_list(hub.achievement_fields)}",
         f"  fields naming Mythic: {_mythic_text(hub.mythic_fields)}",
     ]
-    ids = pick_games(hub_reply.body, GAMES_TO_ASK)
+    ids = _guarded(lambda body: pick_games(body, GAMES_TO_ASK), hub_reply.body, [])
     if not ids:
         lines.append("no game with achievements to ask about")
     summaries: list[GameSummary] = []
     for number, title_id in enumerate(ids, start=1):
         await pause(PAUSE_SECONDS)
         reply = await ask("game", title_id)
+        if reply.status in (401, 403):
+            lines.append(f"game {number} of {len(ids)}: Xbox refused the ask (HTTP {reply.status}), so the "
+                         f"check stopped early. {SIGN_IN_STOPPED}")
+            break
         if reply.status == 429:
             lines.append(f"game {number} of {len(ids)}: Xbox said too many requests, so the check stopped early")
             break
-        summary = summarise_game(reply.body) if reply.status == 200 else None
+        summary = _guarded(summarise_game, reply.body, GameSummary(readable=False)) if reply.status == 200 else None
         if summary is not None:
             summaries.append(summary)
         lines += _game_lines(number, len(ids), reply, summary)
