@@ -11,8 +11,11 @@ are added to the same game.
 
 Run inside the backend container, by `next-game data achievements`:
 
-    python -m services.achievement_refresh "<game name or Steam app id>"
-    python -m services.achievement_refresh --recompute-all [--apply]
+    python -m services.achievement_refresh [--apply] "<game name or Steam app id>"
+    python -m services.achievement_refresh --all [--apply]
+
+Nothing is written without --apply (the host command takes a backup first).
+`--recompute-all` is the older spelling of `--all` and still works.
 
 Output is plain lines. It prints the game name, never an
 account id or a key.
@@ -115,6 +118,16 @@ def _steam_id(db: Session, user: User) -> Optional[str]:
 
 def _ratio(unlocked: Optional[int], total: Optional[int]) -> str:
     return f"{unlocked or 0} of {total or 0}"
+
+
+def _game_total_with(user_game, steam_source, now: dict) -> tuple[int, int]:
+    """The game-level (unlocked, total) once the Steam copy holds `now`: the sum
+    over every copy, as library_rollup.recompute adds them up, without writing."""
+    others = [s for s in user_game.sources if s.id != steam_source.id]
+    return (
+        now["unlocked"] + sum(s.achievements_unlocked or 0 for s in others),
+        now["total"] + sum(s.achievements_total or 0 for s in others),
+    )
 
 
 def run(argv: list[str], db: Session, *, apply: bool = False) -> tuple[int, list[str]]:
@@ -230,6 +243,13 @@ def run(argv: list[str], db: Session, *, apply: bool = False) -> tuple[int, list
         lines.append(f"Would change: {_ratio(*before)} -> {_ratio(now['unlocked'], now['total'])}. "
                      "Nothing was written. Run it again with --apply to write this "
                      f'(`next-game data achievements --apply "{game.name}"`).')
+    elif game_before != _game_total_with(user_game, source, now):
+        lines.append(
+            "Would repair: the Steam numbers already match, but the game total is out of date "
+            f"({_ratio(*game_before)} -> {_ratio(*_game_total_with(user_game, source, now))}). "
+            "Nothing was written. Run it again with --apply to write this "
+            f'(`next-game data achievements --apply "{game.name}"`).'
+        )
     else:
         lines.append("Unchanged: the stored numbers already match Steam. If Steam's own page shows more, "
                      "Steam has not passed them on to the Web API yet.")

@@ -474,7 +474,6 @@ usage() {
     "With no word it lists them; delete removes one; clear removes all of them," \
     "after you type clear. They are also removed by data chat delete and kept off" \
     "while chat learning is off."
-  help_section "Playtime history"
   help_cmd "data playtime status|delete" "data playtime status" \
     "The app records each game's total playtime once a week (and after each sync)" \
     "on this computer only, so a year wrap-up can later show hours per month." \
@@ -486,27 +485,6 @@ usage() {
     "delete: remove the whole history, including Switch play days and play" \
     "changes, after you type delete. It cannot be rebuilt for past weeks; backups" \
     "made earlier keep their own copy. To remove it: next-game data playtime delete"
-  help_section "Temporary checks"
-  help_cmd "debug switch-history" "debug switch-history" \
-    "A temporary check, removed once its question is answered. Asks Nintendo how" \
-    "far back its play history goes for your linked Switch, to learn whether games" \
-    "played before the console was paired can be imported. It only reads: nothing" \
-    "in the app changes and nothing is kept. Takes about a minute (it pauses" \
-    "between asks), prints counts only (no game names, ids or sign-in details) and" \
-    "ends with one conclusion line. Run it after playing a Switch game, as an empty" \
-    "history right after pairing says nothing. Needs the app running and the Switch linked."
-  help_cmd "debug xbox-mythic" "debug xbox-mythic" \
-    "A temporary check, removed once its question is answered. Asks Xbox what it" \
-    "tells this app about Mythic Achievements, so the year wrap-up card can count" \
-    "them. It reads the title history and the achievements of up to five of your" \
-    "most finished games, pausing between asks, and prints which fields a record has" \
-    "and how often any tier, rarity or Mythic field holds each value, how the" \
-    "per-title isMythic flag lines up with fully unlocked games, and whether each" \
-    "game's reply agrees with the title history (no game names, ids, gamertag or" \
-    "sign-in details). It keeps nothing except the" \
-    "refreshed Xbox sign-in that Microsoft hands back, as every sync does." \
-    "Needs the app running and Xbox linked."
-  help_section "Unlock dates"
   help_cmd "data unlock-dates start [--anytime]|pause|resume|stop|status" "data unlock-dates status" \
     "Steam and PlayStation keep the date of each achievement or trophy only for games" \
     "you opened or finished, so the year wrap-up calendar and streaks lack dates for" \
@@ -522,7 +500,6 @@ usage() {
     "already fetched, and start later continues with the rest." \
     "status shows the state, how many games are dated and how many wait (counts only)." \
     "Example: next-game data unlock-dates start"
-  help_section "Achievements"
   help_cmd "data achievements <game>|--all [--apply]" "data achievements \"Portal 2\"" \
     "Ask Steam again about achievement totals. With a game (part of its name, in" \
     "quotes if it has spaces, or its Steam app id) it checks that one game; use it" \
@@ -552,13 +529,32 @@ usage() {
     "error, never a message). retry starts one game over and asks both sites right" \
     "now, printing what each said; <game> is part of its name (in quotes if it has" \
     "spaces) or the number status shows. It prints game names. Needs the app running."
-  help_section "Recommendation checks"
   help_cmd "data recs-compare [folder]" "data recs-compare" \
     "Check whether a heavier ranking method would pick your games better than the" \
     "simple one the app uses today, using your own library and history. It only" \
     "reads: nothing in the database changes. Saves a plain-language report as a" \
     "file in a folder outside the repository (default ~/next-game-recs-reports)," \
     "with counts and scores only, no game names. The app must be running."
+  help_section "Temporary checks (each is removed once its question is answered)"
+  help_cmd "debug switch-history" "debug switch-history" \
+    "A temporary check, removed once its question is answered. Asks Nintendo how" \
+    "far back its play history goes for your linked Switch, to learn whether games" \
+    "played before the console was paired can be imported. It only reads: nothing" \
+    "in the app changes and nothing is kept. Takes about a minute (it pauses" \
+    "between asks), prints counts only (no game names, ids or sign-in details) and" \
+    "ends with one conclusion line. Run it after playing a Switch game, as an empty" \
+    "history right after pairing says nothing. Needs the app running and the Switch linked."
+  help_cmd "debug xbox-mythic" "debug xbox-mythic" \
+    "A temporary check, removed once its question is answered. Asks Xbox what it" \
+    "tells this app about Mythic Achievements, so the year wrap-up card can count" \
+    "them. It reads the title history and the achievements of up to five of your" \
+    "most finished games, pausing between asks, and prints which fields a record has" \
+    "and how often any tier, rarity or Mythic field holds each value, how the" \
+    "per-title isMythic flag lines up with fully unlocked games, and whether each" \
+    "game's reply agrees with the title history (no game names, ids, gamertag or" \
+    "sign-in details). It keeps nothing except the" \
+    "refreshed Xbox sign-in that Microsoft hands back, as every sync does." \
+    "Needs the app running and Xbox linked."
   help_section "Sign-in tokens and the key"
   help_cmd "encrypt-tokens" "encrypt-tokens" \
     "Back up, then encrypt any platform sign-in tokens still stored as plain" \
@@ -976,7 +972,9 @@ cmd_achievements() {
       --apply) apply=true ;;
       --all) all=true ;;
       -*) die "$usage" ;;
-      *) [[ -z "$game" ]] || die "$usage"; game="$arg" ;;
+      # Several words are one name, as the old refresh-achievements took them
+      # (next-game data achievements Portal 2).
+      *) game="${game:+$game }$arg" ;;
     esac
   done
   if $all; then

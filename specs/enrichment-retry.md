@@ -48,10 +48,10 @@ see or retry it.
       detail view and the command line).
 - [ ] The detail view stops showing placeholders after 20 seconds and says in
       plain words what is going on, with a Retry button.
-- [ ] `next-game enrichment status` lists games that are retrying, gave up or
-      found no match; `next-game enrichment retry <game>` retries one.
+- [ ] `next-game data enrichment status` lists games that are retrying, gave up or
+      found no match; `next-game data enrichment retry <game>` retries one.
 
-- [x] "Gave up" is not permanent: `next-game enrichment retry` or the Try again button asks again, resetting only the lookup that failed or never settled (a hand-linked match is never re-matched; the command line resets both because it names the game). The manual `recheck_unmatched_task` skips games given up on after errors. A reset is allowed once per game per minute.
+- [x] "Gave up" is not permanent: `next-game data enrichment retry` or the Try again button asks again, resetting only the lookup that failed or never settled (a hand-linked match is never re-matched; the command line resets both because it names the game). The manual `recheck_unmatched_task` skips games given up on after errors. A reset is allowed once per game per minute.
 
 ### Out of scope
 - Slow library, stats and platforms endpoints (another thread).
@@ -79,7 +79,7 @@ endpoint, read model, `POST /api/catalog/retry-enrichment/{id}`.
 Placeholders give up after 20 s with an explanation and a Retry button.
 
 ### Phase 3 — Command line
-`next-game enrichment status|retry`, with help, example and docs.
+`next-game data enrichment status|retry`, with help, example and docs.
 
 ## 5. Testing strategy
 Unit tests for the state rules, job tests for skipping and rollback, endpoint

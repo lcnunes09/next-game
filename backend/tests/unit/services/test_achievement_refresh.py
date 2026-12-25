@@ -506,7 +506,9 @@ def test_a_single_game_check_without_apply_reports_and_writes_nothing(db):
 
 def test_a_single_game_check_that_already_matches_says_so_without_asking_for_apply(db):
     user = make_user(db, steam_id=STEAM_ID)
-    _owned(db, user, unlocked=48, total=48)
+    ug, _ = _owned(db, user, unlocked=48, total=48)
+    ug.achievement_unlocked, ug.achievement_count = 48, 48
+    db.commit()
 
     _, lines = _run(db, ["The Farmer"], player=_steam(48, 48), schema=48, apply=False)
 
@@ -545,3 +547,17 @@ def test_an_error_after_one_game_was_changed_keeps_that_change(db):
     db.refresh(rows[1][1])
     assert rows[1][1].achievements_total == 59
     assert any("Changed 1 of 6" in line for line in lines)
+
+
+def test_a_dry_run_says_when_only_the_game_total_is_out_of_date(db):
+    user = make_user(db, steam_id=STEAM_ID)
+    ug, source = _owned(db, user, unlocked=48, total=48)
+    ug.achievement_unlocked, ug.achievement_count = 47, 48
+    db.commit()
+
+    _, lines = _run(db, ["The Farmer"], player=_steam(48, 48), schema=48, apply=False)
+
+    assert any(line.startswith("Would repair") and "47 of 48 -> 48 of 48" in line for line in lines)
+    assert not any(line.startswith("Unchanged") for line in lines)
+    db.refresh(ug)
+    assert (ug.achievement_unlocked, ug.achievement_count) == (47, 48)

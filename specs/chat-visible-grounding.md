@@ -90,7 +90,7 @@ Constraints: the response shape change is additive (`response` stays), the proxy
 
 ### Phase L1 — Capture and feedback (learning)
 **Goal**: store turns and let the player rate and correct them, behind a switch.
-**Changes**: migration for `chat_turns` and `chat_feedback`; a setting `chat_learning` (default on) in the user's settings; router writes a turn after the answer; `POST /api/llm/chat/feedback`; thumbs and "this is wrong" controls on each answer; `next-game chat-data status|off|on|export|delete` with help and an example; README privacy section.
+**Changes**: migration for `chat_turns` and `chat_feedback`; a setting `chat_learning` (default on) in the user's settings; router writes a turn after the answer; `POST /api/llm/chat/feedback`; thumbs and "this is wrong" controls on each answer; `next-game data chat status|off|on|export|delete` with help and an example; README privacy section.
 **Test plan**: nothing is stored when off; delete removes turns and feedback; a deleted thread deletes its turns; backup and restore keep the rows; the command help lists every subcommand.
 
 ### Phase L2 — Personal glossary
@@ -100,7 +100,7 @@ Constraints: the response shape change is additive (`response` stays), the proxy
 
 ### Phase L3 — Offline evaluation and growing the golden set
 **Goal**: stored turns improve the tests, not the answers directly.
-**Changes**: `next-game chat-data export` writes anonymised candidates to a local folder; the harness replays them (`-m learned`, skipped when the folder is absent); documentation of the review step before any case enters the repository.
+**Changes**: `next-game data chat export` writes anonymised candidates to a local folder; the harness replays them (`-m learned`, skipped when the folder is absent); documentation of the review step before any case enters the repository.
 **Test plan**: the export contains no game name or figure; the replay fails when a validator is removed.
 
 ### Phase L4 — Quality report and retrieval tuning
@@ -138,10 +138,10 @@ Decisions, each easy to change later:
 
 | Question | Default | Where to change it |
 |---|---|---|
-| Learning on or off | On, per account; `next-game chat-data off` / `on` | `users.chat_learning` |
+| Learning on or off | On, per account; `next-game data chat off` / `on` | `users.chat_learning` |
 | Retention | 12 months, pruned when a turn is saved | `CHAT_LEARNING_RETENTION_MONTHS` |
 | What a correction holds | Free text (500 characters) plus an optional game from the answer | `services/chat_learning.py` |
-| Review and export | `next-game chat-data export [folder]`, default outside the repository; no ids, thread ids or paths in the file | `services/chat_data_cli.py` |
+| Review and export | `next-game data chat export [folder]`, default outside the repository; no ids, thread ids or paths in the file | `services/chat_data_cli.py` |
 | Personal glossary | Later phase; limited to genre, status, platform and game nicknames | not started |
 | Ranking from feedback | None yet | not started |
 
@@ -161,4 +161,4 @@ When the chat does not recognise a word the player used and learning is on, the 
 
 ## Learning from use (L2 part d: command line)
 
-`next-game chat-data glossary` lists the saved words, `glossary delete <word>` removes one, `glossary clear` removes all after the player types `clear`. `chat-data status` and `chat-data delete` also report the glossary count.
+`next-game data chat glossary` lists the saved words, `glossary delete <word>` removes one, `glossary clear` removes all after the player types `clear`. `chat-data status` and `chat-data delete` also report the glossary count.

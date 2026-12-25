@@ -3296,7 +3296,7 @@ FAKE
 
 @test "data achievements refuses bad arguments and calls nothing" {
   local args
-  for args in "" "--all Portal" "--apply" "--everything" "one two"; do
+  for args in "" "--all Portal" "--apply" "--everything"; do
     : > "$NG_TEST_CALLS"
     # shellcheck disable=SC2086
     run "$SCRIPTS/next-game" data achievements $args
@@ -3305,6 +3305,15 @@ FAKE
     ! grep -q "achievement_refresh" "$NG_TEST_CALLS"
     [ "$(count_calls 'compose exec -T postgres pg_dump')" -eq 0 ]
   done
+}
+
+@test "data achievements joins several words into one game name" {
+  run "$SCRIPTS/next-game" data achievements The Farmer Was Replaced
+  [ "$status" -eq 0 ]
+  grep -q "services.achievement_refresh The Farmer Was Replaced" "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" refresh-achievements The Farmer Was Replaced
+  [ "$status" -eq 0 ]
+  grep -q -- "services.achievement_refresh --apply The Farmer Was Replaced" "$NG_TEST_CALLS"
 }
 
 @test "data achievements exits with an error when the backend call fails" {
@@ -3366,4 +3375,14 @@ FAKE
   for name in "data chat" "data playtime" "data unlock-dates" "data enrichment" "data recs-compare" "data achievements"; do
     [[ "$(help_entry "$name" | grep -c "Example: next-game $name")" -ge 1 ]] || { echo "no example: $name"; return 1; }
   done
+}
+
+@test "the data section holds only data commands and the temporary checks have their own section" {
+  run env NO_COLOR=1 "$SCRIPTS/next-game" help
+  local data_section
+  data_section="$(awk '/^Your data/ {p=1; next} p && /^[A-Za-z]/ {exit} p' <<< "$output")"
+  [[ "$data_section" == *"  data enrichment"* ]]
+  [[ "$data_section" == *"  data achievements"* ]]
+  [[ "$data_section" != *"  debug "* ]]
+  [[ "$output" == *$'\nTemporary checks'* ]]
 }
