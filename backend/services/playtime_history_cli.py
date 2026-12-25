@@ -4,7 +4,7 @@ inside the backend container:
     python -m services.playtime_history_cli status | delete --yes
 
 Output is plain lines and counts only: no game names (specs/playtime-snapshots.md,
-Phase 2).
+Phase 2). Delete also clears the play-change log (specs/year-wrap-up-truthful-data.md).
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import sys
 from sqlalchemy.orm import Session
 
 from models import User
-from services import playtime_snapshots, switch_play_days
+from services import play_changes, playtime_snapshots, switch_play_days
 
 USAGE = "usage: python -m services.playtime_history_cli status|delete --yes"
 
@@ -28,6 +28,8 @@ def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
         rows = sum(c["rows"] for c in counts)
         days = sum(switch_play_days.counts(db, user)["days"] for user in users)
         extra = [f"switch play days: {days}"] if days else []
+        changes = sum(play_changes.counts(db, user)["rows"] for user in users)
+        extra += [f"play changes: {changes}"] if changes else []
         if rows == 0:
             return 0, ["rows: 0", "weeks recorded: 0", *extra]
         firsts = [c["first_week"] for c in counts if c["first_week"]]
@@ -39,7 +41,9 @@ def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
         if "--yes" not in argv[1:]:
             return 2, ["This deletes the whole weekly playtime history. Run again with --yes to confirm."]
         removed = sum(
-            playtime_snapshots.delete_all(db, user) + switch_play_days.delete_all(db, user) for user in users
+            playtime_snapshots.delete_all(db, user) + switch_play_days.delete_all(db, user)
+            + play_changes.delete_all(db, user)
+            for user in users
         )
         db.commit()
         return 0, [f"deleted rows: {removed}"]

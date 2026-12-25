@@ -617,6 +617,41 @@ class PlaytimeSnapshot(Base):
     recorded_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
 
 
+class PlayChange(Base):
+    """
+    One growth in a game's lifetime minutes seen after a platform sync
+    (specs/year-wrap-up-truthful-data.md, play-change log).
+
+    minutes_gained is the growth since the previous check; days_since_check is
+    how long that window was, null when the platform had no earlier check. A
+    short window places the play on a day, a long one only between two dates.
+    Holds ids, minutes and dates only, and is never back-filled.
+    """
+    __tablename__ = "play_changes"
+    __table_args__ = (Index("ix_play_changes_user_observed", "user_id", "observed_on"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    game_id = Column(Integer, ForeignKey("games.id", ondelete="CASCADE"), nullable=False)
+    platform = Column(String(20), nullable=False)
+    observed_on = Column(Date, nullable=False)
+    minutes_gained = Column(Integer, nullable=False)
+    days_since_check = Column(Integer, nullable=True)
+    recorded_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
+class PlaytimeCheck(Base):
+    """When a platform's playtime was last compared after a sync, so the next
+    play change knows how long its window was."""
+    __tablename__ = "playtime_checks"
+    __table_args__ = (UniqueConstraint("user_id", "platform", name="uq_playtime_check_platform"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    platform = Column(String(20), nullable=False)
+    checked_at = Column(DateTime, nullable=False)
+
+
 class SwitchPlayDay(Base):
     """
     One day a Switch game was played (specs/playtime-snapshots.md, Phase 3).

@@ -432,10 +432,12 @@ usage() {
     "The app records each game's total playtime once a week (and after each sync)" \
     "on this computer only, so a year wrap-up can later show hours per month." \
     "Switch games keep only the days they were played (no hours), so a year wrap-up" \
-    "calendar can include them." \
-    "status: how many weekly records and Switch play days exist (counts only)." \
-    "delete: remove the whole history, including Switch play days, after you type" \
-    "delete. It cannot be rebuilt for past weeks; backups made earlier keep their" \
+    "calendar can include them. After each sync it also logs how many minutes a" \
+    "game gained since the previous check (ids, minutes and dates only)." \
+    "status: how many weekly records, Switch play days and play changes exist" \
+    "(counts only)." \
+    "delete: remove the whole history, including Switch play days and play changes," \
+    "after you type delete. It cannot be rebuilt for past weeks; backups made earlier keep their" \
     "own copy. To remove it: next-game playtime-history delete"
   help_section "Switch history check"
   help_cmd "switch-history-probe" "switch-history-probe" \

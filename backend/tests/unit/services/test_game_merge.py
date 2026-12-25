@@ -667,3 +667,20 @@ def test_playtime_snapshots_of_other_platforms_and_users_move_too(db):
     db.commit()
 
     assert db.query(PlaytimeSnapshot).filter_by(game_id=catalog.id).count() == 3
+
+
+def test_play_changes_follow_the_kept_game(db):
+    from datetime import date
+    from models import PlayChange
+
+    user = make_user(db)
+    catalog = _catalog_game(db)
+    owned, _ = _owned_xbox_game(db, user)
+    db.add(PlayChange(user_id=user.id, game_id=owned.id, platform="xbox",
+                      observed_on=date(2026, 3, 5), minutes_gained=30))
+    db.commit()
+
+    game_merge.merge(db, loser=owned, winner=catalog)
+    db.commit()
+
+    assert [r.game_id for r in db.query(PlayChange).all()] == [catalog.id]
