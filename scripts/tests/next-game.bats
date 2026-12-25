@@ -2939,6 +2939,34 @@ FAKE
   [[ "$output" == *"Example: next-game refresh-achievements"* ]]
 }
 
+@test "recompute-achievements without --apply only reports and takes no backup" {
+  run "$SCRIPTS/next-game" recompute-achievements
+  [ "$status" -eq 0 ]
+  grep -q "services.achievement_refresh --recompute-all" "$NG_TEST_CALLS"
+  ! grep -q -- "--apply" "$NG_TEST_CALLS"
+  [ "$(count_calls 'compose exec -T postgres pg_dump')" -eq 0 ]
+}
+
+@test "recompute-achievements --apply takes a backup before it writes" {
+  run "$SCRIPTS/next-game" recompute-achievements --apply
+  [ "$status" -eq 0 ]
+  [ "$(call_line 'compose exec -T postgres pg_dump')" -lt "$(call_line 'compose exec -T backend python -m services.achievement_refresh --recompute-all')" ]
+  grep -q -- "--recompute-all --apply" "$NG_TEST_CALLS"
+}
+
+@test "recompute-achievements refuses an unknown argument and calls nothing" {
+  run "$SCRIPTS/next-game" recompute-achievements --everything
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game recompute-achievements"* ]]
+  ! grep -q "achievement_refresh" "$NG_TEST_CALLS"
+}
+
+@test "the help lists recompute-achievements with an example" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"recompute-achievements [--apply]"* ]]
+  [[ "$output" == *"Example: next-game recompute-achievements"* ]]
+}
+
 @test "the help prints each command's example once" {
   run "$SCRIPTS/next-game" help
   [ "$status" -eq 0 ]

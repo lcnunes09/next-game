@@ -481,7 +481,21 @@ usage() {
     "was stored, what Steam says now, which achievements are still locked (hidden ones" \
     "are marked), whether Steam's own list for the game differs from your account's," \
     "why Steam did not answer when it did not, and any other platform copy added to the" \
-    "same total. It changes only that one game."
+    "same total. Achievements Steam lists but no longer offers (unreleased or retired)" \
+    "are not counted, and the command says how many it left out. It changes only that" \
+    "one game."
+  help_cmd "recompute-achievements [--apply]" "recompute-achievements" \
+    "Check every Steam game's achievement total against the achievements Steam really" \
+    "offers, for games whose total was inflated by unreleased or retired ones. By" \
+    "default it only reports, per game, the stored and the corrected numbers, and" \
+    "writes nothing. With --apply it first takes a backup (undo: next-game restore)," \
+    "then corrects only the games where Steam answered clearly and the new total is" \
+    "lower than the stored one but still covers every achievement you unlocked." \
+    "Other platforms' numbers and games Steam did not answer for are left alone." \
+    "It is slow on a big library (it paces itself); check first, apply second." \
+    "Steam's list of offered achievements is remembered for a day, so one a developer" \
+    "added very recently may be left out until the next day's sync or run." \
+    "Example: next-game recompute-achievements --apply"
   help_section "Recommendation checks"
   help_cmd "recs-compare [folder]" "recs-compare" \
     "Check whether a heavier ranking method would pick your games better than the" \
@@ -890,6 +904,25 @@ cmd_refresh_achievements() {
   ensure_backend
   compose exec -T backend python -m services.achievement_refresh "$@" \
     || die "Could not refresh that game. Read the message above, or check that the app is running: next-game status"
+}
+
+# next-game recompute-achievements [--apply]
+cmd_recompute_achievements() {
+  local apply=""
+  case "${1:-}" in
+    "") ;;
+    --apply) apply="--apply" ;;
+    *) die "Usage: next-game recompute-achievements [--apply]" ;;
+  esac
+  [[ $# -le 1 ]] || die "Usage: next-game recompute-achievements [--apply]"
+  ensure_backend
+  if [[ -n "$apply" ]]; then
+    # Writing changes stored totals, so a restorable copy comes first. A failed
+    # backup stops everything (backup_db dies by itself).
+    backup_db pre-recompute-achievements
+  fi
+  compose exec -T backend python -m services.achievement_refresh --recompute-all $apply \
+    || die "Could not check the achievement totals. Read the message above, or check that the app is running: next-game status"
 }
 
 # next-game recs-compare [folder]
@@ -1769,6 +1802,7 @@ main() {
     switch-history-probe) cmd_switch_history_probe "$@" ;;
     xbox-mythic-probe) cmd_xbox_mythic_probe "$@" ;;
     refresh-achievements) cmd_refresh_achievements "$@" ;;
+    recompute-achievements) cmd_recompute_achievements "$@" ;;
     recs-compare) cmd_recs_compare "$@" ;;
     secrets) cmd_secrets "$@" ;;
     dev) cmd_dev "$@" ;;

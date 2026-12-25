@@ -15,6 +15,7 @@ callers do not overwrite existing achievement stats with zeros.
 """
 import asyncio
 import logging
+import time
 import httpx
 from sqlalchemy.orm import Session
 from dataclasses import dataclass
@@ -296,7 +297,72 @@ async def fetch_achievements(
     achievements = await _fetch_player_achievements_raw(steam_id, appid, client=client, stats=stats)
     if achievements is None:
         return None
+    achievements = await _only_earnable(achievements, appid, client=client, lane=Lane.BACKGROUND)
     return summarize_achievements(achievements)
+
+
+#: Live achievement names per app id: {appid: (fetched_at, frozenset)}. The
+#: list changes only when a developer patches the game, so a day is plenty,
+#: and it spares a second Steam call per game on every sync.
+_LIVE_NAMES_TTL_SECONDS = 24 * 3600
+_live_names_cache: dict[int, tuple[float, frozenset]] = {}
+
+
+async def fetch_live_achievement_names(
+    appid: int, client: Optional[httpx.AsyncClient] = None, *, lane: Lane = Lane.BACKGROUND
+) -> frozenset | None:
+    """Names of the achievements Steam currently lists as live for a game
+    (GetGlobalAchievementPercentagesForApp, a public call that needs no key).
+
+    None when Steam did not give a usable list; callers then keep the player's
+    own list as it is. Failures are never cached.
+    """
+    cached = _live_names_cache.get(appid)
+    if cached is not None and time.monotonic() - cached[0] < _LIVE_NAMES_TTL_SECONDS:
+        return cached[1]
+
+    url = f"{STEAM_API_BASE}/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v0002/"
+    params = {"gameid": appid, "format": "json"}
+    try:
+        await _acquire_steam_web(lane)
+    except RateLimitTimeout:
+        return None
+    try:
+        if client is not None:
+            resp = await client.get(url, params=params)
+        else:
+            async with httpx.AsyncClient(timeout=15) as own:
+                resp = await own.get(url, params=params)
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+    except Exception:
+        return None
+
+    block = data.get("achievementpercentages") if isinstance(data, dict) else None
+    entries = block.get("achievements") if isinstance(block, dict) else None
+    if not isinstance(entries, list):
+        return None
+    names = frozenset(e["name"] for e in entries if isinstance(e, dict) and e.get("name"))
+    if not names:
+        return None
+    _live_names_cache[appid] = (time.monotonic(), names)
+    return names
+
+
+async def _only_earnable(
+    achievements: list, appid: int, client: Optional[httpx.AsyncClient] = None, *, lane: Lane
+) -> list:
+    """Drop locked achievements Steam does not list as live (see
+    services/achievement_totals.py). Anything unclear leaves the list as is."""
+    from services.achievement_totals import earnable_subset
+
+    has_locked = any(isinstance(a, dict) and not _achievement_is_unlocked(a) for a in achievements)
+    if not has_locked:
+        return achievements
+    live = await fetch_live_achievement_names(appid, client, lane=lane)
+    kept, _ = earnable_subset(achievements, live)
+    return kept
 
 
 def summarize_achievements(achievements: list[dict]) -> dict:
@@ -373,6 +439,7 @@ async def fetch_achievement_detail(steam_id: str, appid: int, *, lane: Lane = La
     achievements = await _fetch_player_achievements_raw(steam_id, appid, lane=lane)
     if achievements is None:
         return None
+    achievements = await _only_earnable(achievements, appid, lane=lane)
     schema = await fetch_achievement_schema(appid, lane=lane) or {}
 
     entries = []
