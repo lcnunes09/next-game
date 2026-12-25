@@ -1900,6 +1900,10 @@ if [[ "$1" == signin ]]; then
 fi
 # Signed out (op-fails) until the script itself exports the session that signin
 # printed: so a test fails if the script stops reading signin's export line.
+# op-whoami-ok: whoami still answers (it can, from the saved account alone)
+# while the commands that really need a session fail, as seen on a real machine.
+[[ "$1" == whoami && -f "$NG_TEST_DIR/op-whoami-ok" ]] && exit 0
+[[ "$1" == run && -f "$NG_TEST_DIR/op-bad-reference" ]] && { echo "[ERROR] could not resolve item: no such vault" >&2; exit 1; }
 if [[ -f "$NG_TEST_DIR/op-fails" && "${OP_SESSION_fake:-}" != tokenvalue123 ]]; then
   echo "[ERROR] You are not currently signed in." >&2; exit 1
 fi
@@ -2099,6 +2103,47 @@ assert_signin_help() {
 # update signs in by itself when it can ask: a script cannot hand a session to
 # the parent shell, so it signs in inside its own process and carries on.
 # NG_ASSUME_INTERACTIVE stands in for a real terminal, which bats does not have.
+# `op whoami` can say yes while `op run` still has no session, so the check has
+# to try the real thing. Before this, update backed up, pulled, and only then
+# died with op's raw "not currently signed in" error.
+@test "update catches a sign-in that whoami misses, before any backup or pull" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-fails"
+  : > "$NG_TEST_DIR/op-whoami-ok"
+  : > "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" update
+  [ "$status" -ne 0 ]
+  assert_signin_help
+  [[ "$output" != *"Backup saved"* ]]
+  [[ "$output" != *"Rebuilding"* ]]
+  run ! grep -q "^compose up" "$NG_TEST_CALLS"
+  [ -z "$(backups)" ]
+}
+
+@test "update says so when op cannot read a reference, instead of asking to sign in" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-bad-reference"
+  : > "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" update
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"could not resolve item"* ]]
+  [[ "$output" != *"not signed in to 1Password"* ]]
+  [[ "$output" != *"Backup saved"* ]]
+}
+
+@test "update signs in by itself when whoami says yes but op run has no session" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-fails"
+  : > "$NG_TEST_DIR/op-whoami-ok"
+  NG_ASSUME_INTERACTIVE=1 run "$SCRIPTS/next-game" update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Signing in to 1Password"* ]]
+  grep -q "^compose up -d --build" "$NG_TEST_CALLS"
+}
+
 @test "update signs in to 1Password by itself and then goes through" {
   use_fake_op; write_template; secrets_on
   make_repo main
