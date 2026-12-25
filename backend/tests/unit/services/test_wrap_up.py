@@ -312,7 +312,32 @@ def test_new_vs_classic_counts_release_years():
     assert labels[str(YEAR)] == 1 and labels["Earlier"] == 1
 
 
+def test_new_vs_classic_is_partial_while_some_games_have_no_release_year():
+    by_id, _ = cards([game(1, release_year=YEAR), game(2, release_year=None)])
+    card = by_id["new_vs_classic"]
+    assert card["status"] == "partial"
+    assert "1 game has no release year" in card["note"]
+
+
+def test_new_vs_classic_is_available_when_every_game_has_a_release_year():
+    by_id, _ = cards([game(1, release_year=YEAR), game(2, release_year=2001)])
+    assert by_id["new_vs_classic"]["status"] == "available"
+
+
 # ── ratings ──────────────────────────────────────────────────────────────────
+
+def test_ratings_is_partial_with_a_tiny_sample():
+    by_id, _ = cards([game(1, "A", personal_rating=7), game(2, "B")])
+    card = by_id["ratings"]
+    assert card["status"] == "partial"
+    assert "Rate more games" in card["note"]
+
+
+def test_ratings_is_available_with_enough_ratings():
+    games = [game(i, f"G{i}", personal_rating=6 + i % 4) for i in range(1, 6)]
+    by_id, _ = cards(games)
+    assert by_id["ratings"]["status"] == "available"
+
 
 def test_ratings_histogram_average_and_top():
     games = [game(1, "A", personal_rating=9), game(2, "B", personal_rating=7), game(3, "C")]

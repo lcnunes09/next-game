@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react"
 import { RefreshCw, CheckCircle, AlertTriangle, XCircle, Info, Download } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { isExpectedMiss, describeFailure, failureAdvice } from "@/lib/performanceCalls"
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -147,7 +148,8 @@ function collect(totalGames: number, catalogMetrics?: CatalogMetrics): PerfSnaps
       const label = e.name.replace(/^.*\/api\/proxy\//, "").replace(/^.*\/api\//, "")
       // responseStatus is non-standard but available in some browsers
       const status = (e as PerformanceResourceTiming & { responseStatus?: number }).responseStatus ?? 0
-      const failed = e.duration === 0 || status >= 400 || (e.duration > 30000 && e.transferSize === 0)
+      // A 404 from "does this game have a review yet?" is a normal answer, not a fault.
+      const failed = !isExpectedMiss(label, status) && (e.duration === 0 || status >= 400 || (e.duration > 30000 && e.transferSize === 0))
       return {
         label,
         duration: e.duration,
@@ -637,7 +639,7 @@ function Recommendations({ snap }: { snap: PerfSnapshot }) {
   // Failed API calls
   const failedCalls = snap.apiCalls.filter((c) => c.failed)
   if (failedCalls.length > 0)
-    items.push({ type: "bad", text: `${failedCalls.length} API call(s) failed or timed out: ${failedCalls.map((c) => c.label).join(", ")}. Check backend logs and ensure services are running.` })
+    items.push({ type: "bad", text: `${failedCalls.length} API call(s) failed or timed out: ${failedCalls.map((c) => describeFailure(c.label, c.status)).join(", ")}. ${failureAdvice(failedCalls.map((c) => c.status))}` })
 
   // Slow API calls - but distinguish between expected slow calls and problematic ones
   const slowCalls = snap.apiCalls.filter((c) => !c.failed && c.duration > 800)

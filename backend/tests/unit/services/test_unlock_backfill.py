@@ -27,8 +27,8 @@ def _source(db, user, platform=platforms.STEAM, *, appid=1, unlocked=3, last_pla
 
 
 def _psn_account(db, user, *, expired=False):
-    # Relative to the fixed test clock (NIGHT), not the real date, so the test
-    # does not start failing once the real date passes NIGHT.
+    # Relative to the fixed NIGHT the batches run at, not the wall clock, so the
+    # result does not change with the day the suite is run.
     expires = NIGHT + (timedelta(days=-1) if expired else timedelta(days=5))
     db.add(PlatformAccount(user_id=user.id, platform=platforms.PLAYSTATION, platform_user_id="psn-1",
                            oauth_token="fake-npsso", oauth_expires_at=expires.replace(tzinfo=None)))
