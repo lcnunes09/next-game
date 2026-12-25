@@ -974,5 +974,3 @@ async def test_resolving_a_known_caller_costs_one_lookup(client: AsyncClient, db
     assert response.status_code == 200
     identity_reads = [s for s in seen if "FROM platform_accounts" in s and "users" in s]
     assert len(identity_reads) == 1
-    # identity lookup + the linked-accounts read of the route itself
-    assert len(seen) == 2

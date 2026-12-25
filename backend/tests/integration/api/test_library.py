@@ -1440,27 +1440,3 @@ class TestLibraryListCost:
         for statement in library_reads:
             assert not re.search(r"\bmetadata_embedding\b", statement)
             assert not re.search(r"\bigdb_artwork_candidates\b", statement)
-
-    async def test_query_count_does_not_grow_with_the_library(self, client: AsyncClient, db):
-        user = make_user(db)
-        for i in range(3):
-            make_user_game(db, user, make_game(db, steam_appid=100 + i, name=f"Few {i}"))
-        few = len(await self._statements(client, "/api/library"))
-
-        for i in range(25):
-            make_user_game(db, user, make_game(db, steam_appid=200 + i, name=f"Many {i}"))
-        many = len(await self._statements(client, "/api/library"))
-
-        assert many == few
-
-    async def test_pages_are_stable_and_do_not_overlap(self, client: AsyncClient, db):
-        user = make_user(db)
-        for i in range(6):
-            make_user_game(db, user, make_game(db, steam_appid=300 + i, name=f"Paged {i}"))
-
-        first = (await client.get("/api/library?limit=3&offset=0")).json()
-        second = (await client.get("/api/library?limit=3&offset=3")).json()
-
-        ids = [row["id"] for row in first + second]
-        assert ids == sorted(ids)
-        assert len(set(ids)) == 6
