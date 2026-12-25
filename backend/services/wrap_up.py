@@ -336,10 +336,11 @@ def _games_played(played: list[_Played]) -> dict:
 def _ranked(played: list[_Played], year_hours: Optional[dict[int, float]]) -> list[tuple[_Played, float]]:
     """Games with the hours they are ranked by: the year's counted hours when tracking covers the year, else all-time."""
     if year_hours is None:
-        exact = [(p, p.minutes / 60) for p in played if p.minutes > 0]
+        exact = [(p, p.minutes / 60) for p in played]
     else:
         exact = [(p, year_hours.get(p.row.game_id, 0.0)) for p in played]
-        exact = [(p, h) for p, h in exact if round(h, 1) > 0]
+    # A game under 3 minutes would show as 0.0 hours, which says nothing, so it is not ranked.
+    exact = [(p, h) for p, h in exact if round(h, 1) > 0]
     # Sorted on the unrounded hours; rounding is for display only.
     exact.sort(key=lambda pair: (-pair[1], pair[0].row.name))
     return [(p, round(h, 1)) for p, h in exact]
@@ -598,61 +599,85 @@ _TYPE_TEXT = {
     "completionist": ("The Completionist", "You like to finish what you start, all the way to 100%."),
     "finisher": ("The Finisher", "You see games through to the end."),
     "deep_diver": ("The Deep Diver", "You pick a game and live in it."),
-    "explorer": ("The Explorer", "You try many games and spread your time."),
+    "explorer": ("The Explorer", "You try many games."),
     "returner": ("The Returner", "You go back to old favourites."),
     "trend_chaser": ("The Trend Chaser", "You play what just came out."),
+    "regular": ("The Regular", "Your days with a sign of play are spread across most weeks."),
+    "weekend_warrior": ("The Weekend Warrior", "Most of your days with a sign of play fall on weekends."),
     "sampler": ("The Sampler", "You try a lot and drop what does not click."),
-    "steady_player": ("The Steady Player", "You keep a balanced, steady mix."),
+    "no_clear_type": ("No clear type yet", "No single pattern stands out in the data we have."),
 }
-#: Types that need play-time rhythm data that is not stored yet.
-_TYPES_NEEDING_DATA = (
-    ("regular", "The Regular", "A play streak of 21 days or more."),
-    ("weekend_warrior", "The Weekend Warrior", "55% or more of play on weekends."),
-)
+#: Thresholds a type needs; changing one changes who gets the type, so they live here, named.
+EXPLORER_MIN_GAMES = 15
+TREND_CHASER_SHARE = 0.40
+REGULAR_MIN_WEEKS = 20
+WEEKEND_WARRIOR_SHARE = 0.55
+FINISHER_MIN_GAMES = 5
+FINISHER_SHARE = 0.35
+SAMPLER_SHARE = 0.20
 
 
-def _player_type(played: list[_Played], year: int, comeback_count: int, completed_count: int) -> dict:
-    off = [{"key": k, "name": n, "rule": r} for k, n, r in _TYPES_NEEDING_DATA]
+def _player_type(
+    played: list[_Played], year: int, comeback_count: int, completed_count: int,
+    days: Counter, year_hours: Optional[dict[int, float]],
+) -> dict:
+    """Types come only from measurements we have. A type whose data is missing is left out, not listed as locked."""
     if not played:
-        return _card("player_type", "no_data", "No games played this year yet.", {"needs_data": off})
+        return _card("player_type", "no_data", "No games played this year yet.")
 
     count = len(played)
-    minutes = sorted((p.minutes for p in played), reverse=True)
-    total = sum(minutes)
-    top1 = minutes[0] / total if total else 0.0
-    top3 = sum(minutes[:3]) / total if total else 0.0
     finished = sum(1 for p in played if p.row.status == "played")
     abandoned = sum(1 for p in played if p.row.status == "abandoned")
-    new_share = (
-        sum(p.minutes for p in played if (p.row.release_year or 0) >= year) / total if total else 0.0
-    )
+    with_year = [p for p in played if p.row.release_year]
+    new_games = sum(1 for p in with_year if p.row.release_year >= year)
     pct = lambda x: f"{round(x * 100)}%"  # noqa: E731
-    # Status is game-level on purpose: a finished or dropped game is one decision, whichever platform it is on.
+
+    # Hours count only when they are the year's own: lifetime hours say nothing about this year.
+    # Fewer than five games with hours would make any share meaningless (one game is always 100%).
+    hours = sorted((h for h in (year_hours or {}).values() if h > 0), reverse=True)
+    if len(hours) < MIN_BAR_ITEMS:
+        hours = []
+    total_hours = sum(hours)
+    top1 = hours[0] / total_hours if total_hours else 0.0
+    top3 = sum(hours[:3]) / total_hours if total_hours else 0.0
+    # Days with a sign of play, and the weeks they fall in.
+    weekdays = [date.fromisoformat(d) for d in days]
+    weeks = {d.isocalendar()[:2] for d in weekdays}
+    weekend_share = sum(1 for d in weekdays if d.weekday() >= 5) / len(weekdays) if weekdays else 0.0
+    enough_days = len(weekdays) >= MIN_RHYTHM_DAYS
 
     # Checked in this order; the first that qualifies is the type, the rest are runner-ups.
+    # finished and dropped are statuses the owner set by hand, so the text says "marked".
     checks = [
         ("completionist", completed_count >= 3, f"{completed_count} games at 100%"),
-        ("finisher", finished >= 5 and finished / count >= 0.35,
-         f"{finished} finished, {pct(finished / count)} of games played"),
-        ("deep_diver", total > 0 and (top1 >= 0.20 or top3 >= 0.55),
-         f"your top game took {pct(top1)} of hours and the top three {pct(top3)}"),
-        ("explorer", count >= 15 and top1 < 0.18, f"{count} games played and none over {pct(max(top1, 0.0))} of hours"),
+        ("finisher", finished >= FINISHER_MIN_GAMES and finished / count >= FINISHER_SHARE,
+         f"you marked {finished} games finished, {pct(finished / count)} of games played"),
+        ("deep_diver", total_hours > 0 and (top1 >= 0.20 or top3 >= 0.55),
+         f"your top game took {pct(top1)} of the hours counted this year and the top three {pct(top3)}"),
+        ("explorer", count >= EXPLORER_MIN_GAMES, f"{count} games played this year"),
         ("returner", comeback_count >= 2, f"{comeback_count} games back after a year away"),
-        ("trend_chaser", total > 0 and new_share >= 0.40, f"{pct(new_share)} of hours in games released this year"),
-        ("sampler", abandoned / count >= 0.20, f"{pct(abandoned / count)} of games played were dropped"),
+        ("trend_chaser", len(with_year) >= MIN_BAR_ITEMS and new_games / max(len(with_year), 1) >= TREND_CHASER_SHARE,
+         f"{new_games} of {len(with_year)} games with a release year came out this year"),
+        ("regular", enough_days and len(weeks) >= REGULAR_MIN_WEEKS,
+         f"{len(days)} days with a sign of play across {len(weeks)} weeks"),
+        ("weekend_warrior", enough_days and weekend_share >= WEEKEND_WARRIOR_SHARE,
+         f"{pct(weekend_share)} of {len(days)} days with a sign of play fell on a weekend"),
+        ("sampler", abandoned / count >= SAMPLER_SHARE,
+         f"you marked {abandoned} games dropped, {pct(abandoned / count)} of games played"),
     ]
     matched = [
         {"key": key, "name": _TYPE_TEXT[key][0], "description": _TYPE_TEXT[key][1], "why": why}
         for key, ok, why in checks if ok
     ]
     if not matched:
-        matched = [{"key": "steady_player", "name": _TYPE_TEXT["steady_player"][0],
-                    "description": _TYPE_TEXT["steady_player"][1],
-                    "why": f"{count} games played, none standing out"}]
+        matched = [{"key": "no_clear_type", "name": _TYPE_TEXT["no_clear_type"][0],
+                    "description": _TYPE_TEXT["no_clear_type"][1],
+                    "why": f"{count} {'game' if count == 1 else 'games'} played, none of the patterns reached its threshold"}]
     return _card(
         "player_type", "partial",
-        "Rule-based on the numbers above. Types that need rhythm data stay off until it exists.",
-        {"type": matched[0], "also": matched[1:3], "needs_data": off},
+        "Rule-based on the counts and dates above. A type shows only when its data exists; "
+        "finished and dropped are the statuses you set yourself.",
+        {"type": matched[0], "also": matched[1:3]},
     )
 
 
@@ -700,6 +725,7 @@ def build_wrap_up(
             played, year,
             len(comebacks["data"].get("entries", [])),
             completion["data"]["total_games"],
+            days, year_hours,
         ),
     }
     return {

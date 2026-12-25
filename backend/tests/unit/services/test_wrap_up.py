@@ -482,9 +482,22 @@ def test_ratings_no_data_when_none_rated():
 
 # ── player type ──────────────────────────────────────────────────────────────
 
-def test_player_type_falls_back_to_steady_player():
+def type_keys(by_id):
+    data = by_id["player_type"]["data"]
+    return [t["key"] for t in [data["type"], *data["also"]]]
+
+
+def test_fallback_does_not_claim_a_measurement():
     by_id, _ = cards([game(1)])
-    assert by_id["player_type"]["data"]["type"]["key"] == "steady_player"
+    fallback = by_id["player_type"]["data"]["type"]
+    assert fallback["key"] == "no_clear_type"
+    assert fallback["name"] == "No clear type yet"
+    assert "steady" not in fallback["description"].lower()
+
+
+def test_locked_types_are_not_listed_on_the_card():
+    by_id, _ = cards([game(1)])
+    assert "needs_data" not in by_id["player_type"]["data"]
 
 
 def test_completionist_wins_with_three_hundred_percent_games():
@@ -496,25 +509,69 @@ def test_completionist_wins_with_three_hundred_percent_games():
     assert "3" in t["type"]["why"]
 
 
-def test_explorer_needs_fifteen_games_and_no_dominant_game():
-    games = [game(i, f"G{i}", [src(minutes=60, last_played=datetime(YEAR, 1, 1))]) for i in range(1, 16)]
+def test_explorer_is_decided_by_game_count_not_hours():
+    games = [game(i, f"G{i}", [src(minutes=60, last_played=datetime(YEAR, 1, 1))]) for i in range(1, 15)]
+    assert "explorer" not in type_keys(cards(games)[0])
+    games.append(game(15, "G15", [src(minutes=60000, last_played=datetime(YEAR, 1, 1))]))
     by_id, _ = cards(games)
-    keys = [t["key"] for t in [by_id["player_type"]["data"]["type"], *by_id["player_type"]["data"]["also"]]]
-    assert "explorer" in keys
+    assert "explorer" in type_keys(by_id)
+    why = next(t["why"] for t in [by_id["player_type"]["data"]["type"], *by_id["player_type"]["data"]["also"]]
+               if t["key"] == "explorer")
+    assert "15 games" in why and "hours" not in why
 
 
-def test_deep_diver_when_top_game_dominates():
-    games = [game(1, "Huge", [src(minutes=6000, last_played=datetime(YEAR, 1, 1))]),
-             game(2, "Tiny", [src(minutes=60, last_played=datetime(YEAR, 1, 1))])]
-    by_id, _ = cards(games)
+def test_trend_chaser_counts_games_released_this_year():
+    def games(new, old):
+        return ([game(i, f"N{i}", release_year=YEAR) for i in range(new)]
+                + [game(100 + i, f"O{i}", release_year=2010) for i in range(old)])
+    assert "trend_chaser" in type_keys(cards(games(4, 6))[0])      # 4 of 10 is 40%
+    assert "trend_chaser" not in type_keys(cards(games(3, 7))[0])  # 3 of 10 is 30%
+    assert "trend_chaser" not in type_keys(cards(games(2, 2))[0])  # under five games with a release year
+
+
+def test_deep_diver_needs_the_years_hours_not_lifetime_hours():
+    games = [game(i, f"G{i}", [src(minutes=6000 if i == 1 else 60, last_played=datetime(YEAR, 1, 1))])
+             for i in range(1, 6)]
+    assert "deep_diver" not in type_keys(cards(games)[0])
+    snaps = year_snaps({i: (3000 if i == 1 else 60) for i in range(1, 6)})
+    by_id, _ = cards(games, snapshots=snaps)
     assert by_id["player_type"]["data"]["type"]["key"] == "deep_diver"
+    assert "hours counted this year" in by_id["player_type"]["data"]["type"]["why"]
 
 
-def test_types_needing_rhythm_data_are_listed_as_off():
-    by_id, _ = cards([game(1)])
-    off = {t["key"] for t in by_id["player_type"]["data"]["needs_data"]}
-    assert off == {"regular", "weekend_warrior"}
-    assert by_id["player_type"]["status"] == "partial"
+def test_status_based_types_say_the_status_was_set_by_hand():
+    games = [game(i, f"G{i}", status="played") for i in range(1, 7)]
+    t = next(t for t in [cards(games)[0]["player_type"]["data"]["type"]] if t["key"] == "finisher")
+    assert "marked" in t["why"]
+    dropped = [game(i, f"D{i}", status="abandoned") for i in range(1, 6)]
+    by_id, _ = cards(dropped)
+    why = next(t["why"] for t in [by_id["player_type"]["data"]["type"], *by_id["player_type"]["data"]["also"]]
+               if t["key"] == "sampler")
+    assert "marked" in why
+
+
+def weekly_days(weeks, per_week, weekend=False):
+    """Evidence days: ``per_week`` days in each of ``weeks`` weeks, starting Monday 2026-01-05 (or Saturday)."""
+    start = date(YEAR, 1, 10) if weekend else date(YEAR, 1, 5)
+    out = []
+    for w_ in range(weeks):
+        for d in range(per_week):
+            out.append(EventRow(1, "steam", datetime.combine(start + timedelta(weeks=w_, days=d), datetime.min.time()), None))
+    return out
+
+
+def test_regular_needs_evidence_in_twenty_weeks_and_thirty_days():
+    g = january_game()
+    assert "regular" in type_keys(cards([g], weekly_days(20, 2))[0])
+    assert "regular" not in type_keys(cards([g], weekly_days(19, 2))[0])      # 19 weeks
+    assert "regular" not in type_keys(cards([g], weekly_days(20, 1))[0])      # 20 days, under the floor
+
+
+def test_weekend_warrior_needs_thirty_days_and_a_weekend_share_of_55_percent():
+    g = january_game()
+    assert "weekend_warrior" in type_keys(cards([g], weekly_days(16, 2, weekend=True))[0])   # 32 days, all weekend
+    assert "weekend_warrior" not in type_keys(cards([g], weekly_days(14, 2, weekend=True))[0])  # 28 days
+    assert "weekend_warrior" not in type_keys(cards([g], weekly_days(35, 1))[0])             # Mondays only
 
 
 # ── review fixes ─────────────────────────────────────────────────────────────
@@ -754,3 +811,71 @@ def test_near_ties_in_year_hours_are_ordered_by_minutes_not_rounded_hours():
 def test_the_standout_weekday_boundary():
     assert rhythm_for([5, 5, 5, 6, 5, 5, 5])["best_weekday"] is None   # 6 < 1.3 x 5.14
     assert rhythm_for([5, 5, 5, 7, 5, 5, 5])["best_weekday"] == 3      # 7 >= 1.3 x 5.29
+
+
+# ── player type floors and boundaries ────────────────────────────────────────
+
+def year_snaps(minutes_by_game):
+    out = []
+    for gid, minutes in minutes_by_game.items():
+        out += [snap(gid, date(YEAR, 1, 5), 0), snap(gid, date(YEAR, 3, 2), minutes)]
+    return out
+
+
+def test_deep_diver_needs_five_games_with_hours_this_year():
+    def build(n):
+        gs = [game(i, f"G{i}", [src(minutes=60, last_played=datetime(YEAR, 1, 1))]) for i in range(1, n + 1)]
+        return cards(gs, snapshots=year_snaps({i: (6000 if i == 1 else 60) for i in range(1, n + 1)}))[0]
+    assert "deep_diver" not in type_keys(build(4))
+    assert "deep_diver" in type_keys(build(5))
+
+
+def test_trend_chaser_needs_exactly_five_games_with_a_release_year():
+    four = [game(i, f"N{i}", release_year=YEAR) for i in range(1, 5)]
+    assert "trend_chaser" not in type_keys(cards(four)[0])
+    five = four + [game(5, "N5", release_year=YEAR)]
+    assert "trend_chaser" in type_keys(cards(five)[0])
+
+
+def test_weekend_warrior_share_boundary_is_55_percent():
+    g = january_game()
+    # 21 weekend days of 38 is 55.3%; 20 of 38 is 52.6% (the game's own Monday adds one weekday).
+    def mix(weekend, weekday):
+        sat = [EventRow(1, "steam", datetime.combine(date(YEAR, 1, 10) + timedelta(weeks=i), datetime.min.time()), None)
+               for i in range(weekend)]
+        mon = [EventRow(1, "steam", datetime.combine(date(YEAR, 1, 5) + timedelta(weeks=i, days=1), datetime.min.time()), None)
+               for i in range(weekday)]
+        return cards([g], sat + mon)[0]
+    assert "weekend_warrior" in type_keys(mix(21, 16))
+    assert "weekend_warrior" not in type_keys(mix(20, 17))
+
+
+def test_regular_needs_thirty_days_at_twenty_weeks():
+    g = january_game()
+    # 20 weeks with 1 day each is 20 days; add 10 more days in the first weeks for exactly 30.
+    events = weekly_days(20, 1) + [EventRow(1, "steam", datetime.combine(date(YEAR, 1, 6) + timedelta(weeks=i), datetime.min.time()), None)
+                                   for i in range(10)]
+    assert "regular" in type_keys(cards([g], events)[0])
+    assert "regular" not in type_keys(cards([g], events[:-2])[0])  # 28 days
+
+
+def test_player_type_descriptions_say_days_with_a_sign_of_play():
+    from services.wrap_up import _TYPE_TEXT
+    assert "sign of play" in _TYPE_TEXT["regular"][1]
+    assert "sign of play" in _TYPE_TEXT["weekend_warrior"][1]
+
+
+def test_games_with_under_three_minutes_are_not_ranked_and_do_not_crash():
+    by_id, _ = cards([game(1, "Blip", [src(minutes=1, last_played=datetime(YEAR, 1, 1))])])
+    assert by_id["top_game"]["status"] == "no_data"
+
+
+def test_fallback_text_says_one_game_for_a_single_game():
+    why = cards([game(1)])[0]["player_type"]["data"]["type"]["why"]
+    assert why.startswith("1 game played")
+
+
+def test_fifteen_games_are_called_games():
+    why = cards([game(i, f"G{i}", [src(minutes=1, last_played=datetime(YEAR, 1, 1))]) for i in range(1, 16)])[0][
+        "player_type"]["data"]
+    assert "15 games played" in " ".join(t["why"] for t in [why["type"], *why["also"]])

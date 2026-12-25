@@ -93,6 +93,17 @@ describe("buildExportPlan", () => {
     expect(buildExportPlan(read, "story", null).calendar).toBeNull()
   })
 
+  it("does not put the fallback type on an image", () => {
+    const read = wrapUpFixture()
+    read.cards = read.cards.map((c) =>
+      c.id === "player_type"
+        ? { ...c, data: { type: { key: "no_clear_type", name: "No clear type yet", description: "d", why: "w" }, also: [] } }
+        : c
+    ) as typeof read.cards
+    expect(buildExportPlan(read, "story", null).playerType).toBeNull()
+    expect(buildExportPlan(read, "poster", null).playerType).toBeNull()
+  })
+
   it("splits the platform bar by games, not hours", () => {
     const plan = buildExportPlan(wrapUpFixture(), "story", null)
     expect(plan.platforms).toEqual([

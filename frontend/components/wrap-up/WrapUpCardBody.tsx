@@ -378,14 +378,6 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
               Also a bit of: {d.also.map((t) => `${t.name} (${t.why})`).join("; ")}.
             </p>
           )}
-          <details className="text-sm text-text-muted">
-            <summary className="cursor-pointer">Types waiting for more data</summary>
-            <ul className="mt-2 space-y-1">
-              {d.needs_data.map((t) => (
-                <li key={t.key}><strong className="text-text-secondary">{t.name}</strong>: {t.rule}</li>
-              ))}
-            </ul>
-          </details>
         </div>
       )
     }
