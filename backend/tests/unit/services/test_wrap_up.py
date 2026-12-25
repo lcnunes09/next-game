@@ -879,3 +879,70 @@ def test_fifteen_games_are_called_games():
     why = cards([game(i, f"G{i}", [src(minutes=1, last_played=datetime(YEAR, 1, 1))]) for i in range(1, 16)])[0][
         "player_type"]["data"]
     assert "15 games played" in " ".join(t["why"] for t in [why["type"], *why["also"]])
+
+
+# ── the owner's time zone (specs/year-wrap-up-truthful-data.md) ──────────────
+
+SAO_PAULO = "America/Sao_Paulo"  # UTC-3 all year since 2019
+
+
+def zoned(games, events, zone):
+    result = w.build_wrap_up(list(games), list(events), YEAR, None, [], None, zone)
+    return {c["id"]: c for c in result["cards"]}
+
+
+def test_an_unlock_just_after_midnight_utc_counts_on_the_previous_local_day():
+    # 01:00 UTC on Tuesday 6 January is Monday evening in Sao Paulo.
+    events = [EventRow(1, "steam", datetime(YEAR, 1, 6, 1, 0), None)]
+    assert w._play_days([_played(events)], YEAR, SAO_PAULO) == {"2026-01-05": 1}
+    assert w._play_days([_played(events)], YEAR, "UTC") == {"2026-01-06": 1}
+
+
+def test_a_last_played_time_is_cut_in_the_owners_zone_too():
+    p = _played([], last_played=datetime(YEAR, 1, 6, 1, 0))
+    assert w._play_days([p], YEAR, SAO_PAULO) == {"2026-01-05": 1}
+
+
+def test_switch_play_days_are_dates_and_never_shift():
+    events = [EventRow(1, "switch", datetime(YEAR, 1, 6), None)]
+    p = _played(events, platform="switch", last_played=datetime(YEAR, 1, 6))
+    assert w._play_days([p], YEAR, SAO_PAULO) == {"2026-01-06": 2}
+
+
+def test_the_year_is_the_local_year_for_play_days():
+    # 01:00 UTC on 1 Jan 2026 is still 31 Dec 2025 in Sao Paulo; 01:00 UTC on 1 Jan 2027 is 31 Dec 2026.
+    events = [
+        EventRow(1, "steam", datetime(YEAR, 1, 1, 1, 0), None),
+        EventRow(1, "steam", datetime(YEAR + 1, 1, 1, 1, 0), None),
+    ]
+    assert w._play_days([_played(events)], YEAR, SAO_PAULO) == {"2026-12-31": 1}
+
+
+def test_weekdays_follow_the_owners_zone():
+    # Mondays at 01:00 UTC are Sunday evenings in Sao Paulo: all 35 land on Sunday.
+    events = [EventRow(1, "steam", datetime(YEAR, 1, 5, 1, 0) + timedelta(weeks=k), None) for k in range(35)]
+    no_last_played = game(1, sources=[src(minutes=60)])
+    by_id = zoned([no_last_played], events, SAO_PAULO)
+    assert by_id["rhythm"]["data"]["weekday_days"] == [0, 0, 0, 0, 0, 0, 35]
+    assert zoned([no_last_played], events, "UTC")["rhythm"]["data"]["weekday_days"] == [35, 0, 0, 0, 0, 0, 0]
+
+
+def test_the_notes_name_the_zone_that_cut_the_days():
+    events = evidence_days(35, step=2)
+    by_id = zoned([january_game()], events, SAO_PAULO)
+    assert "America/Sao_Paulo" in by_id["calendar"]["note"]
+    assert "America/Sao_Paulo" in by_id["rhythm"]["note"]
+    assert "UTC" not in by_id["rhythm"]["note"]
+    assert "midnight in UTC" in zoned([january_game()], events, "UTC")["rhythm"]["note"]
+
+
+def test_no_zone_given_means_utc():
+    events = [EventRow(1, "steam", datetime(YEAR, 1, 6, 1, 0), None)]
+    assert w.build_wrap_up([january_game()], events, YEAR)["year"] == YEAR
+    assert w._play_days([_played(events)], YEAR) == {"2026-01-06": 1}
+
+
+def _played(events, platform="steam", last_played=None):
+    sources = [src(platform, 60, last_played)]
+    return w._Played(row=game(1, sources=sources), groups=[w.platform_group(platform)], minutes=60,
+                     events=list(events), sources=sources)

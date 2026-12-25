@@ -37,7 +37,7 @@ An audit of the twelve cards and the player types against the stored data found 
 ### Also approved (owner, 2026-12-25)
 - [ ] A play-change log: on each sync, one row per game and platform whose lifetime minutes grew (user, game, platform, date observed, minutes gained, days since the last check). Ids, minutes and dates only; no back-fill; removable with the existing `playtime-history delete`; part of backups; Switch records no minutes. A day counts as a play day only when the gap since the last check is 2 days or less; otherwise it is "played between X and Y".
 - [ ] Daily scheduled Xbox and PlayStation syncs, inside the existing PlayStation request budget and off during quiet hours.
-- [ ] A time zone setting. Days and weekdays are computed in the owner's zone from stored timestamps (unlock and last-played times); Switch play days are already dates and stay as they are. Default UTC until set.
+- [x] A time zone setting (Settings > Profile; `users.time_zone`, migration 0078). Days and weekdays are computed in the owner's zone from stored timestamps (unlock and last-played times); Switch play days are already dates and stay as they are. Default UTC until set. The calendar and rhythm notes name the zone. Only play days use it: which games count as played this year, and the weekly snapshot weeks (Monday, UTC), still follow UTC.
 
 ### Out of scope
 - Time of play. No platform API in use provides it.
@@ -103,3 +103,4 @@ Still open: the shorter wording for "dated sign of play" in pages and images (bu
 |---|---|---|
 | 2026-12-25 | Initial draft from the data audit | Claude |
 | 2026-12-25 | Owner decisions recorded, play-change log, daily syncs and time zone added, approved | Claude |
+| 2026-12-25 | Time zone setting built; its scope (play days only) written down | Claude |

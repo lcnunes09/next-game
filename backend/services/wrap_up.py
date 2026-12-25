@@ -28,6 +28,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 import platforms as platform_ids
+from services import time_zone as tz
 from models import PlaytimeSnapshot, SwitchPlayDay, User, UserGame, UserGameAchievement, UserGameSource
 
 #: Platforms shown to the owner, in display order.
@@ -479,15 +480,29 @@ def _completion(played: list[_Played], year: int) -> dict:
     )
 
 
-def _play_days(played: list[_Played], year: int) -> Counter:
+def _play_days(played: list[_Played], year: int, zone: str = tz.DEFAULT) -> Counter:
+    """Days with a sign of play, cut at midnight in the owner's zone (specs/year-wrap-up-truthful-data.md).
+
+    Stored times are UTC. A Switch play day is already a calendar date from the
+    console, so it is never shifted; every other time is cut in ``zone``.
+    """
+    def day_of(moment: datetime, platform: str) -> date:
+        if platform_group(platform) == "nintendo":
+            return moment.date()
+        return tz.local_date(moment, zone)
+
     days: Counter = Counter()
     for p in played:
         for event in p.events:
-            if _in_year(event.when, year):
-                days[event.when.date().isoformat()] += 1
+            day = day_of(event.when, event.platform)
+            if day.year == year:
+                days[day.isoformat()] += 1
         for source in p.sources:
-            if _in_year(source.last_played, year):
-                days[source.last_played.date().isoformat()] += 1
+            if source.last_played is None:
+                continue
+            day = day_of(source.last_played, source.platform)
+            if day.year == year:
+                days[day.isoformat()] += 1
     return days
 
 
@@ -503,7 +518,7 @@ def _longest_streak(days: Counter) -> tuple[int, Optional[str]]:
     return best, best_end.isoformat() if best_end else None
 
 
-def _calendar(days: Counter) -> dict:
+def _calendar(days: Counter, zone: str = tz.DEFAULT) -> dict:
     if not days:
         return _card("calendar", "no_data", "No dated play found for this year yet.")
     if len(days) < MIN_CALENDAR_DAYS:
@@ -517,7 +532,7 @@ def _calendar(days: Counter) -> dict:
     streak, streak_end = _longest_streak(days)
     return _card(
         "calendar", "partial",
-        "Days with a dated unlock or a last-played date, cut at midnight UTC, plus Switch play days (the console's own dates). Real streaks are longer.",
+        f"Days with a dated unlock or a last-played date, cut at midnight in {zone}, plus Switch play days (the console's own dates). Real streaks are longer.",
         {"days": dict(days), "play_days": len(days), "longest_streak": streak, "streak_end": streak_end},
         _day_coverage(len(days)),
     )
@@ -532,7 +547,7 @@ def _standout_weekday(per_weekday: list[int]) -> Optional[int]:
     return leaders[0]
 
 
-def _rhythm(days: Counter) -> dict:
+def _rhythm(days: Counter, zone: str = tz.DEFAULT) -> dict:
     if not days:
         return _card("rhythm", "no_data", "No dated play found for this year yet.")
     if len(days) < MIN_RHYTHM_DAYS:
@@ -543,7 +558,7 @@ def _rhythm(days: Counter) -> dict:
     weekend = (per_weekday[5] + per_weekday[6]) / sum(per_weekday)
     return _card(
         "rhythm", "partial",
-        "Weekdays of days with a sign of play: a dated unlock, a last-played date or a Switch play day, cut at midnight UTC.",
+        f"Weekdays of days with a sign of play: a dated unlock, a last-played date or a Switch play day, cut at midnight in {zone}.",
         {"weekday_days": per_weekday, "weekend_share": round(weekend, 2),
          "best_weekday": _standout_weekday(per_weekday)},
         _day_coverage(len(days)),
@@ -696,6 +711,7 @@ def build_wrap_up(
     platforms: Optional[list[str]] = None,
     snapshots: Optional[list[SnapshotRow]] = None,
     first_weeks: Optional[dict[str, date]] = None,
+    time_zone: str = tz.DEFAULT,
 ) -> dict:
     chosen = normalize_platforms(platforms)
     if first_weeks is None:
@@ -706,7 +722,8 @@ def build_wrap_up(
     snapshots = snapshots or []
     _, covers_year = _tracking(first_weeks, year, set(chosen), _groups_with_minutes(played))
     year_hours = _year_growth(snapshots, year, set(chosen))[2] if covers_year else None
-    days = _play_days(played, year)
+    zone = tz.zone_name(time_zone)
+    days = _play_days(played, year, zone)
     comebacks = _comebacks(played, year)
     completion = _completion(played, year)
     cards = {
@@ -717,8 +734,8 @@ def build_wrap_up(
         "comebacks": comebacks,
         "taste": _taste(played),
         "completion": completion,
-        "calendar": _calendar(days),
-        "rhythm": _rhythm(days),
+        "calendar": _calendar(days, zone),
+        "rhythm": _rhythm(days, zone),
         "new_vs_classic": _new_vs_classic(played, year),
         "ratings": _ratings(played),
         "player_type": _player_type(
