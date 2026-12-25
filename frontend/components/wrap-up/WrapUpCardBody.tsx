@@ -1,3 +1,4 @@
+import { BarChart } from "@/components/wrap-up/BarChart"
 import { CoverThumb } from "@/components/cards/CoverThumb"
 import { cn, steamLibraryCoverUrl } from "@/lib/utils"
 import {
@@ -75,28 +76,21 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
           </div>
         )
       }
-      const max = Math.max(...by_month.map((h) => h ?? 0), 1)
       return (
         <div className="space-y-3">
           <Big>{formatHours(hours)}</Big>
           <p className="text-text-secondary">hours counted since {tracked_since}</p>
-          <ul className="flex h-24 items-end gap-1" aria-label="Hours counted per month">
-            {by_month.map((h, i) => (
-              <li
-                key={MONTHS[i]}
-                className="flex flex-1 flex-col items-center justify-end gap-1"
-                title={h === null ? `${MONTHS[i]}: not counted` : `${MONTHS[i]}: ${formatHours(h)}h`}
-              >
-                {h === null ? (
-                  <div className="w-full border-b border-dashed border-bg-border" />
-                ) : (
-                  <div className="w-full rounded-t bg-purple-500" style={{ height: `${Math.max(4, (100 * h) / max)}%` }} />
-                )}
-                <span className="text-2xs text-text-muted" aria-hidden="true">{MONTHS[i][0]}</span>
-                <span className="sr-only">{MONTHS[i]}: {h === null ? "not counted" : `${formatHours(h)} hours`}</span>
-              </li>
-            ))}
-          </ul>
+          <BarChart
+            ariaLabel="Hours counted per month"
+            gap="gap-1"
+            items={by_month.map((h, i) => ({
+              key: MONTHS[i],
+              label: MONTHS[i][0],
+              value: h,
+              valueText: h === null ? undefined : formatHours(h),
+              description: `${MONTHS[i]}: ${h === null ? "not counted" : `${formatHours(h)} hours`}`,
+            }))}
+          />
           <p className="text-xs text-text-muted">Months with a dashed line are not counted.</p>
         </div>
       )
@@ -300,63 +294,70 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
 
     case "rhythm": {
       const d = card.data
-      const max = Math.max(...d.weekday_days, 1)
       return (
         <div className="space-y-3">
           <h3 className="text-xl font-semibold text-text-primary">{WEEKDAYS[d.best_weekday]}s were your day</h3>
           <p className="text-sm text-text-secondary">{Math.round(d.weekend_share * 100)}% of your play days fell on a weekend.</p>
-          <ul className="flex h-24 items-end gap-2" aria-label="Play days by weekday">
-            {d.weekday_days.map((n, i) => (
-              <li key={WEEKDAYS[i]} className="flex flex-1 flex-col items-center justify-end gap-1" title={`${WEEKDAYS[i]}: ${n}`}>
-                <div
-                  className={cn("w-full rounded-t", i === d.best_weekday ? "bg-green-400" : "bg-purple-500")}
-                  style={{ height: `${Math.max(4, (100 * n) / max)}%` }}
-                />
-                <span className="text-2xs text-text-muted">{WEEKDAYS[i][0]}</span>
-              </li>
-            ))}
-          </ul>
+          <BarChart
+            ariaLabel="Play days by weekday"
+            items={d.weekday_days.map((n, i) => ({
+              key: WEEKDAYS[i],
+              label: WEEKDAYS[i][0],
+              value: n,
+              description: `${WEEKDAYS[i]}: ${n} play days`,
+              highlight: i === d.best_weekday,
+            }))}
+          />
         </div>
       )
     }
 
     case "new_vs_classic": {
       const d = card.data
-      const max = Math.max(...d.buckets.map((b) => b.count), 1)
       return (
         <div className="space-y-3">
           <p className="text-sm text-text-secondary">
             {d.new_count} released in {year}, {d.classic_count} older.
             {d.unknown_count > 0 ? ` ${d.unknown_count} have no release year.` : ""}
           </p>
-          <ul className="flex h-28 items-end gap-2" aria-label="Games played by release year">
-            {d.buckets.map((b) => (
-              <li key={b.label} className="flex flex-1 flex-col items-center justify-end gap-1" title={`${b.label}: ${b.count}`}>
-                <div className="w-full rounded-t bg-catalog-500" style={{ height: `${Math.max(4, (100 * b.count) / max)}%` }} />
-                <span className="text-2xs text-text-muted">{b.label}</span>
-              </li>
-            ))}
-          </ul>
+          <BarChart
+            ariaLabel="Games played by release year"
+            barClass="bg-catalog-500"
+            plotPx={112}
+            gap="gap-1"
+            items={d.buckets.map((b) => ({
+              key: b.label,
+              label: b.label,
+              value: b.count,
+              description: `${b.label}: ${b.count} games`,
+            }))}
+          />
         </div>
       )
     }
 
     case "ratings": {
       const d = card.data
-      const max = Math.max(...d.histogram, 1)
       return (
         <div className="space-y-3">
           <p className="text-sm text-text-secondary">
             {d.rated_count} rated, averaging {d.average} out of 10.
           </p>
-          <ul className="flex h-20 items-end gap-1" aria-label="Number of games per rating">
-            {d.histogram.map((n, i) => (
-              <li key={i} className="flex flex-1 flex-col items-center justify-end gap-1" title={`${i + 1}: ${n}`}>
-                <div className="w-full rounded-t bg-warning-400" style={{ height: `${Math.max(4, (100 * n) / max)}%` }} />
-                <span className="text-2xs text-text-muted">{i + 1}</span>
-              </li>
-            ))}
-          </ul>
+          <BarChart
+            ariaLabel="Number of games per rating"
+            barClass="bg-warning-400"
+            plotPx={80}
+            gap="gap-1"
+            items={d.histogram.map((n, i) => ({
+              key: String(i + 1),
+              label: String(i + 1),
+              value: n,
+              description: `Rated ${i + 1}: ${n} games`,
+            }))}
+          />
+          {d.rated_count < 5 && (
+            <p className="text-sm text-text-muted">Rate more games to see your pattern.</p>
+          )}
           <p className="text-sm text-text-muted">
             Top rated: {d.top.map((g) => `${g.name} (${g.rating})`).join(", ")}
           </p>
