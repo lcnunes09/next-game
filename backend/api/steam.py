@@ -143,9 +143,8 @@ async def fetch_owned_games(steam_id: str) -> list[dict]:
         recent_games = data.get("response", {}).get("games", [])
         
         # Merge recent games into owned games (avoid duplicates)
-        # Note: GetRecentlyPlayedGames doesn't include rtime_last_played,
-        # but we can infer these were played recently. Mark with a flag
-        # so sync logic can set last_played to current time.
+        # Note: GetRecentlyPlayedGames doesn't include rtime_last_played, so
+        # these games keep no last-played time. The flag marks where they came from.
         owned_appids = {g["appid"] for g in owned_games}
         for game in recent_games:
             if game["appid"] not in owned_appids:
@@ -554,14 +553,11 @@ async def upsert_user_game(
 
     db.flush()  # a new UserGame needs its id before a source can point at it
 
+    # Only Steam's own timestamp is a last-played time. GetRecentlyPlayedGames
+    # carries none, so the sync day is never stored as one: it would count as a
+    # play day without evidence (specs/year-wrap-up-truthful-data.md).
     rtime = steam_game.get("rtime_last_played")
-    if rtime:
-        last_played = datetime.fromtimestamp(rtime, tz=timezone.utc)
-    elif steam_game.get("_from_recent_api") and not ug.last_played:
-        # From GetRecentlyPlayedGames, which carries no rtime_last_played
-        last_played = datetime.now(timezone.utc)
-    else:
-        last_played = None
+    last_played = datetime.fromtimestamp(rtime, tz=timezone.utc) if rtime else None
 
     source = upsert_source(
         db,
