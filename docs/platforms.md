@@ -47,14 +47,9 @@ played there, with playtime and achievements, alongside your Steam library.
 It needs a Microsoft app registration, which is why it's optional:
 
 1. Go to [Azure → App registrations](https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade) → **New registration**
-2. **Supported account types**: choose the option that includes personal accounts. Either of these works:
-   - *Personal Microsoft accounts only*
-   - *Accounts in any organizational directory and personal Microsoft accounts*
-
-   A single-organization app ("this directory only") is rejected for Xbox sign-in.
+2. **Supported account types**: *Personal Microsoft accounts only*
 3. **Redirect URI**: platform **Web**, exactly `http://localhost:8000/api/platforms/xbox/callback`
-4. **Overview**: copy the **Application (client) ID**. It is a GUID like `00000000-0000-0000-0000-000000000000`. The *Directory (tenant) ID* and *Object ID* shown beside it are different values and will not work.
-5. **Certificates & secrets → New client secret**, then copy the **Value** column
+4. **Certificates & secrets → New client secret**, then copy the **Value** column
 
    > The table shows two columns and it catches almost everyone: the **Value**
    > (~40 chars, usually contains `~`) is what you need. The **Secret ID** is a
@@ -136,9 +131,9 @@ the same for every install):
 
 1. Go to **Settings → Platforms → Link Nintendo Account** — this opens a
    new tab to sign in with your Nintendo Account
-2. Nintendo asks which account to use. Right-click the red button
-   ("Use this account") and choose **Copy link**. The link starts with
-   `npf` and only works once, so paste it right away
+2. After signing in, your browser will fail to open the page it redirects
+   to (a page only Nintendo's own apps can open) — copy that address from
+   the address bar, or from a "Couldn't open page" screen
 3. Paste it back into the field that appeared in Settings, and press **Link**
 
 Then press **Sync** to import your library. Sync is manual only — nothing
@@ -148,6 +143,47 @@ servers unless you press the button.
 **No achievements or trophies** — the Switch doesn't have a platform-wide
 system for either (confirmed true for Switch 2 as well), so only playtime
 comes across for these titles.
+
+### Checking how far back Nintendo history goes
+
+Nintendo's Parental Controls service may only know about play from the day a
+console was paired, or it may hold older months. Run this to find out for your
+own account:
+
+```
+next-game switch-history-probe
+```
+
+It only reads from Nintendo, changes nothing and keeps nothing, and pauses
+between its asks, so it takes about a minute. It also works when your secrets
+come from 1Password. It asks for:
+
+- the daily summary, once. That Nintendo call takes no date, so it only ever
+  shows the most recent days and says nothing about the past,
+- the list of months Nintendo says it has, and
+- the monthly summary for each of the last 14 months, which is what shows
+  whether older history exists.
+
+For each ask it prints whether Nintendo answered (`answered 200`, `empty`,
+`unreadable`, or `nothing (HTTP 404)` and other statuses), how many games, and
+how many minutes. It never prints game names, console or account ids, tokens or
+raw replies, so the output can be shared as it is. The last line is the
+conclusion, one of:
+
+- `Nintendo returned data back to <date> and nothing older`: that is the oldest
+  day with any play, and the months asked before it were empty or missing.
+- `Nintendo returned data back to <date>, the oldest month asked, so there may be
+  more`: history reaches at least as far as the check looked. If the line also
+  says the month list reaches back further, older months can be asked next.
+- `Nintendo returned no play data in the months asked`: nothing came back.
+- `unknown`: no monthly ask got a readable answer (all refused, missing or
+  unanswered), or Nintendo answered in a shape this check does not know. This is
+  not the same as no data. Share the printed lines so the check can be adjusted.
+  Data found with `some replies could not be read` means there may be more.
+
+A line `nothing (no answer)` means the connection dropped or the request budget
+was busy; run it again. `HTTP 400` or `HTTP 404` for a month means Nintendo
+holds nothing for it (or refused the question).
 
 > This uses an unofficial API — Nintendo offers no consumer API at all.
 > Community tools built on the same access (`stat.ink` and its predecessors)

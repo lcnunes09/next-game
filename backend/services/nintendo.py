@@ -489,6 +489,54 @@ def _moon_get(
     return _json_or_unreadable(response)
 
 
+@dataclass(frozen=True)
+class MoonReply:
+    """What Nintendo answered, for the history probe: the HTTP status (None
+    when no answer came at all) and the JSON body of a good answer. Never
+    holds the address, headers or an error body."""
+
+    status: Optional[int]
+    body: Optional[dict] = None
+
+
+def mint_moon_token(session_token: str, *, lane: Lane = Lane.INTERACTIVE, timeout: float = 60.0) -> str:
+    """A fresh Parental Controls bearer token from the saved session token.
+    For callers outside this module (the history probe); never persisted."""
+    return _mint_access_token(session_token, lane=lane, timeout=timeout, return_moon_token=True)
+
+
+def probe_get(
+    token: str, path: str, params: Optional[dict] = None, *,
+    lane: Lane = Lane.INTERACTIVE, timeout: float = 60.0,
+) -> MoonReply:
+    """GET one Parental Controls path and return the status instead of
+    raising, so a diagnostic can tell 200, empty, 404 and other refusals
+    apart. Read-only; a failed or unreadable reply carries no body. Only the
+    status is logged."""
+    try:
+        acquire(settings.redis_url, "nintendo_moon", lane=lane, timeout=timeout)
+    except RateLimitTimeout:
+        logger.warning("Nintendo probe waited too long for a request slot")
+        return MoonReply(status=None)
+    try:
+        response = httpx.get(
+            f"{MOON_API_BASE}{path}",
+            params=params,
+            headers={**_MOON_HEADERS, "Authorization": f"Bearer {token}"},
+            timeout=15,
+        )
+    except httpx.HTTPError as exc:
+        logger.warning("Nintendo probe request failed: %s", type(exc).__name__)
+        return MoonReply(status=None)
+    if response.status_code != 200:
+        return MoonReply(status=response.status_code)
+    try:
+        body = response.json()
+    except ValueError:
+        return MoonReply(status=200)
+    return MoonReply(status=200, body=body if isinstance(body, dict) else None)
+
+
 def _error_code(response: httpx.Response) -> Optional[str]:
     """Nintendo's `errorCode` from a refusal body, short and safe to log; the
     rest of the body is never read out."""
