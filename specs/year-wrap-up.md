@@ -30,7 +30,7 @@ what is added in later phases.
 - [ ] Nintendo: games always count; hours only for titles that report them.
 - [ ] Each card reports a state: `available`, `partial`, `no_data` or `needs_data`, with a one-line note saying why.
 - [ ] Hours that are lifetime totals are labelled as such. They are never shown as "hours in the year".
-- [ ] Xbox Mythic achievements stay `needs_data`. Nothing is guessed.
+- [ ] Xbox Mythic achievements are not counted (the card says "not counted yet", `mythic.status` is `not_counted`). Nothing is guessed. See year-wrap-up-truthful-data.md.
 - [ ] The wrap-up honours a platform filter and never includes hidden games.
 
 ### Nice-to-have
@@ -79,7 +79,7 @@ Endpoint: `GET /api/wrap-up?year=YYYY&platforms=steam,xbox,playstation,nintendo`
 | 4 | Most played, top 10 | `partial` (lifetime hours) |
 | 5 | Welcome back | `partial` (from achievement unlock dates; "first unlock", not first played) |
 | 6 | What you like to play | `partial` (games with no reported hours count as one hour) |
-| 7 | Platinum, Mythic, Steam 100% | `partial`; Mythic `needs_data` |
+| 7 | Platinum, Mythic, Steam 100% | `partial`; Mythic `not_counted` |
 | 8 | Play calendar and streak | `partial` (days with a dated event) |
 | 9 | Rhythm | `partial` (weekday only; hour of day needs session times) |
 | 10 | New vs classic | `available` |

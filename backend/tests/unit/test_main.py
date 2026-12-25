@@ -39,3 +39,15 @@ class TestLifespan:
                 pass
         mock_get_embedder.assert_not_called()
         mock_embed_batch.assert_not_called()
+
+
+def test_gzip_uses_a_cheap_compression_level():
+    """Level 9 spends about twice the CPU of level 6 on the large library list
+    for a few percent fewer bytes, on the local network that is a bad trade."""
+    from fastapi.middleware.gzip import GZipMiddleware
+    from main import app
+
+    gzip_layers = [m for m in app.user_middleware if m.cls is GZipMiddleware]
+
+    assert len(gzip_layers) == 1
+    assert gzip_layers[0].kwargs["compresslevel"] <= 6

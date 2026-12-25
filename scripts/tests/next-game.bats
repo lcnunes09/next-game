@@ -71,6 +71,9 @@ case "$*" in
   # The Switch history probe prints its summary lines.
   "compose exec -T backend python -m services.switch_history_probe"*)
     echo "switch-history-probe ran" ;;
+  # The Xbox Mythic probe prints its summary lines.
+  "compose exec -T backend python -m services.xbox_mythic_probe"*)
+    echo "xbox-mythic-probe ran" ;;
   # The slow unlock-date fetch commands.
   "compose exec -T backend python -m services.unlock_dates_cli "*)
     echo "unlock-dates: ${*: -1}" ;;
@@ -1897,6 +1900,11 @@ if [[ "$1" == signin ]]; then
 fi
 # Signed out (op-fails) until the script itself exports the session that signin
 # printed: so a test fails if the script stops reading signin's export line.
+# op-whoami-ok: whoami still answers (it can, from the saved account alone)
+# while the commands that really need a session fail, as seen on a real machine.
+[[ "$1" == whoami && -f "$NG_TEST_DIR/op-whoami-ok" ]] && exit 0
+[[ "$1" == run && -f "$NG_TEST_DIR/op-auth-error" ]] && { echo "[ERROR] authentication required" >&2; exit 1; }
+[[ "$1" == run && -f "$NG_TEST_DIR/op-bad-reference" ]] && { echo "[ERROR] could not resolve item: no such vault" >&2; exit 1; }
 if [[ -f "$NG_TEST_DIR/op-fails" && "${OP_SESSION_fake:-}" != tokenvalue123 ]]; then
   echo "[ERROR] You are not currently signed in." >&2; exit 1
 fi
@@ -2096,6 +2104,67 @@ assert_signin_help() {
 # update signs in by itself when it can ask: a script cannot hand a session to
 # the parent shell, so it signs in inside its own process and carries on.
 # NG_ASSUME_INTERACTIVE stands in for a real terminal, which bats does not have.
+# `op whoami` can say yes while `op run` still has no session, so the check has
+# to try the real thing. Before this, update backed up, pulled, and only then
+# died with op's raw "not currently signed in" error.
+@test "update catches a sign-in that whoami misses, before any backup or pull" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-fails"
+  : > "$NG_TEST_DIR/op-whoami-ok"
+  : > "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" update
+  [ "$status" -ne 0 ]
+  assert_signin_help
+  [[ "$output" != *"Backup saved"* ]]
+  [[ "$output" != *"Rebuilding"* ]]
+  run ! grep -q "^compose up" "$NG_TEST_CALLS"
+  [ -z "$(backups)" ]
+}
+
+@test "update shows what op said when it is not a sign-in message, with the steps" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-bad-reference"
+  : > "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" update
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"could not resolve item"* ]]
+  [[ "$output" == *'eval $(op signin)'* ]]
+  [[ "$output" != *"Backup saved"* ]]
+}
+
+@test "update treats an authentication message as a sign-in problem and hides the raw line" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-auth-error"
+  run "$SCRIPTS/next-game" update
+  [ "$status" -ne 0 ]
+  assert_signin_help
+  [[ "$output" != *"authentication required"* ]]
+}
+
+@test "update reads the 1Password references once for the whole command" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  run "$SCRIPTS/next-game" update
+  [ "$status" -eq 0 ]
+  # The check, then the single compose call that really needs the values.
+  [ "$(op_calls | grep -c '^run ')" -le 2 ]
+  [ "$(op_calls | grep -c -- '-- true')" -eq 1 ]
+}
+
+@test "update signs in by itself when whoami says yes but op run has no session" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-fails"
+  : > "$NG_TEST_DIR/op-whoami-ok"
+  NG_ASSUME_INTERACTIVE=1 run "$SCRIPTS/next-game" update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Signing in to 1Password"* ]]
+  grep -q "^compose up -d --build" "$NG_TEST_CALLS"
+}
+
 @test "update signs in to 1Password by itself and then goes through" {
   use_fake_op; write_template; secrets_on
   make_repo main
@@ -2889,6 +2958,27 @@ FAKE
   [[ "$(help_entry switch-history-probe | grep -c 'Example: next-game switch-history-probe')" == 1 ]]
 }
 
+@test "xbox-mythic-probe runs the probe in the backend" {
+  run "$SCRIPTS/next-game" xbox-mythic-probe
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"xbox-mythic-probe ran"* ]]
+  grep -q "services.xbox_mythic_probe" "$NG_TEST_CALLS"
+}
+
+@test "xbox-mythic-probe takes no arguments" {
+  run "$SCRIPTS/next-game" xbox-mythic-probe now
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game xbox-mythic-probe"* ]]
+  run grep -q "xbox_mythic_probe" "$NG_TEST_CALLS"
+  [ "$status" -ne 0 ]
+}
+
+@test "xbox-mythic-probe help has the command and an example" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"xbox-mythic-probe"* ]]
+  [[ "$(help_entry xbox-mythic-probe | grep -c 'Example: next-game xbox-mythic-probe')" == 1 ]]
+}
+
 @test "refresh-achievements passes the game name to the backend as one argument" {
   run "$SCRIPTS/next-game" refresh-achievements "Portal 2"
   [ "$status" -eq 0 ]
@@ -2913,6 +3003,34 @@ FAKE
   run "$SCRIPTS/next-game" help
   [[ "$output" == *"refresh-achievements <game>"* ]]
   [[ "$output" == *"Example: next-game refresh-achievements"* ]]
+}
+
+@test "recompute-achievements without --apply only reports and takes no backup" {
+  run "$SCRIPTS/next-game" recompute-achievements
+  [ "$status" -eq 0 ]
+  grep -q "services.achievement_refresh --recompute-all" "$NG_TEST_CALLS"
+  ! grep -q -- "--apply" "$NG_TEST_CALLS"
+  [ "$(count_calls 'compose exec -T postgres pg_dump')" -eq 0 ]
+}
+
+@test "recompute-achievements --apply takes a backup before it writes" {
+  run "$SCRIPTS/next-game" recompute-achievements --apply
+  [ "$status" -eq 0 ]
+  [ "$(call_line 'compose exec -T postgres pg_dump')" -lt "$(call_line 'compose exec -T backend python -m services.achievement_refresh --recompute-all')" ]
+  grep -q -- "--recompute-all --apply" "$NG_TEST_CALLS"
+}
+
+@test "recompute-achievements refuses an unknown argument and calls nothing" {
+  run "$SCRIPTS/next-game" recompute-achievements --everything
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game recompute-achievements"* ]]
+  ! grep -q "achievement_refresh" "$NG_TEST_CALLS"
+}
+
+@test "the help lists recompute-achievements with an example" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"recompute-achievements [--apply]"* ]]
+  [[ "$output" == *"Example: next-game recompute-achievements"* ]]
 }
 
 @test "the help prints each command's example once" {

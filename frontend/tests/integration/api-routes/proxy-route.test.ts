@@ -13,10 +13,12 @@
  * - Identity headers come from the session, never from client-supplied data
  * - GET/HEAD are forwarded without a body; POST/PATCH/PUT/DELETE forward the request body
  * - Relays the upstream status and body back untouched
+ * - Compresses large responses for a browser that accepts gzip, and leaves small ones alone
  * - Returns 503 when the backend is unreachable, without leaking the raw error to the response
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { NextRequest } from "next/server"
+import { gunzipSync } from "node:zlib"
 
 vi.mock("@/lib/auth", () => ({
   getSession: vi.fn(),
@@ -211,6 +213,57 @@ describe("Proxy route (app/api/proxy/[...path]/route.ts)", () => {
 
     expect(res.status).toBe(404)
     expect(await res.json()).toEqual({ detail: "Game not found" })
+  })
+
+  describe("compression", () => {
+    const bigBody = JSON.stringify(
+      Array.from({ length: 400 }, (_, i) => ({ id: i, name: `Game number ${i}`, description: "x".repeat(40) }))
+    )
+
+    function requestAccepting(acceptEncoding: string | null) {
+      const headers: Record<string, string> = acceptEncoding ? { "Accept-Encoding": acceptEncoding } : {}
+      const request = new NextRequest("http://localhost:3000/api/proxy/library", { headers })
+      return { request, params: Promise.resolve({ path: ["library"] }) }
+    }
+
+    it("gzips a large response when the browser accepts it, and the body round-trips", async () => {
+      await withSession()
+      mockFetch.mockResolvedValue(new Response(bigBody, { status: 200 }))
+
+      const { GET } = await import("../../../app/api/proxy/[...path]/route")
+      const { request, params } = requestAccepting("gzip, deflate, br")
+      const res = await GET(request, { params })
+
+      expect(res.headers.get("Content-Encoding")).toBe("gzip")
+      expect(res.headers.get("Vary")).toContain("Accept-Encoding")
+      const raw = Buffer.from(await res.arrayBuffer())
+      expect(raw.length).toBeLessThan(bigBody.length / 4)
+      expect(gunzipSync(raw).toString("utf8")).toBe(bigBody)
+    })
+
+    it("leaves a small response uncompressed", async () => {
+      await withSession()
+      mockFetch.mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+
+      const { GET } = await import("../../../app/api/proxy/[...path]/route")
+      const { request, params } = requestAccepting("gzip")
+      const res = await GET(request, { params })
+
+      expect(res.headers.get("Content-Encoding")).toBeNull()
+      expect(await res.json()).toEqual({ ok: true })
+    })
+
+    it("sends plain text to a client that does not accept gzip", async () => {
+      await withSession()
+      mockFetch.mockResolvedValue(new Response(bigBody, { status: 200 }))
+
+      const { GET } = await import("../../../app/api/proxy/[...path]/route")
+      const { request, params } = requestAccepting(null)
+      const res = await GET(request, { params })
+
+      expect(res.headers.get("Content-Encoding")).toBeNull()
+      expect(await res.text()).toBe(bigBody)
+    })
   })
 
   it("returns 503 without leaking the raw error when the backend is unreachable", async () => {
