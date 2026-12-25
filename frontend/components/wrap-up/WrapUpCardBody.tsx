@@ -66,7 +66,36 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
 
   switch (card.id) {
     case "total_hours": {
-      const { hours, lifetime_hours, by_month, tracked_since, at_least } = card.data
+      const { hours, lifetime_hours, by_month, tracked_since, at_least, log_since, unplaced_hours } = card.data
+      const monthsChart = by_month && (
+        <BarChart
+          ariaLabel="Hours counted per month"
+          gap="gap-1"
+          items={by_month.map((h, i) => ({
+            key: MONTHS[i],
+            label: MONTHS[i][0],
+            value: h,
+            // Whole hours above the bar so twelve labels fit on a phone;
+            // the exact figure stays in the description.
+            valueText: h === null ? undefined : String(Math.round(h)),
+            description: `${MONTHS[i]}: ${h === null ? "not counted" : `${formatHours(h)} ${h === 1 ? "hour" : "hours"}`}`,
+          }))}
+        />
+      )
+      if (hours === null && by_month?.some((h) => h !== null)) {
+        // Part of the year is measured: show those months, never a year total (specs/year-wrap-up-truthful-data.md, Phase 5).
+        return (
+          <div className="space-y-3">
+            <h3 className="text-xl font-semibold text-text-primary">Your {year} hours are not counted for the whole year</h3>
+            {monthsChart}
+            <p className="text-xs text-text-muted">
+              Months with a bar are counted from the play log and weekly checks{log_since ? `, the log starting ${log_since}` : ""}; months follow your time zone, the first month may be partial and each figure is at least what you played. Months with a dashed line are not counted.
+              {unplaced_hours ? ` ${unplaced_hours} more hours cannot be placed in one month.` : ""}
+            </p>
+            <p className="text-xs text-text-muted">For context, the games you played this year hold {formatHours(lifetime_hours)} all-time hours.</p>
+          </div>
+        )
+      }
       if (hours === null || !by_month) {
         return (
           <div className="space-y-3">
@@ -82,19 +111,7 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
         <div className="space-y-3">
           <Big>{formatHours(hours)}</Big>
           <p className="text-text-secondary">{at_least ? "hours at least, counted since the week of" : "hours counted since the week of"} {tracked_since}</p>
-          <BarChart
-            ariaLabel="Hours counted per month"
-            gap="gap-1"
-            items={by_month.map((h, i) => ({
-              key: MONTHS[i],
-              label: MONTHS[i][0],
-              value: h,
-              // Whole hours above the bar so twelve labels fit on a phone;
-              // the exact figure stays in the description.
-              valueText: h === null ? undefined : String(Math.round(h)),
-              description: `${MONTHS[i]}: ${h === null ? "not counted" : `${formatHours(h)} ${h === 1 ? "hour" : "hours"}`}`,
-            }))}
-          />
+          {monthsChart}
           <p className="text-xs text-text-muted">Months with a dashed line are not counted.</p>
         </div>
       )

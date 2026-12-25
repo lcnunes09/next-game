@@ -38,6 +38,7 @@ def get_wrap_up(
         if unknown:
             raise HTTPException(status_code=422, detail=f"unknown platform: {', '.join(unknown)}")
 
+    zone = time_zone.zone_name(user.time_zone)
     games, events, snapshots, first_weeks = wrap_up.load_rows(db, user, chosen_year)
     return wrap_up.build_wrap_up(games, events, chosen_year, requested, snapshots, first_weeks,
-                                  time_zone.zone_name(user.time_zone))
+                                  time_zone=zone, changes=wrap_up.load_changes(db, user, chosen_year, zone))

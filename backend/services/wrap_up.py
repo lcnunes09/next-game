@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session, joinedload
 
 import platforms as platform_ids
 from services import time_zone as tz
-from models import PlaytimeSnapshot, SwitchPlayDay, User, UserGame, UserGameAchievement, UserGameSource
+from models import PlayChange, PlaytimeSnapshot, SwitchPlayDay, User, UserGame, UserGameAchievement, UserGameSource
 
 #: Platforms shown to the owner, in display order.
 GROUPS: tuple[str, ...] = ("playstation", "xbox", "steam", "nintendo")
@@ -107,6 +107,16 @@ class SnapshotRow:
     playtime_2weeks: Optional[int] = None
     #: The platform's last-played time as it stood at the check, kept as dated evidence.
     last_played: Optional[datetime] = None
+
+
+@dataclass(frozen=True)
+class ChangeRow:
+    """One play-change log row: minutes a game's lifetime total grew between two checks."""
+    game_id: int
+    platform: str
+    observed_on: date
+    window_start: date
+    minutes_gained: int
 
 
 def platform_group(platform: str) -> Optional[str]:
@@ -287,6 +297,33 @@ def _year_growth(
     return growth, measured, dict(per_game)
 
 
+def _log_growth(
+    changes: list[ChangeRow], year: int, selected: set[str]
+) -> tuple[list[float], list[bool], float, Optional[date]]:
+    """Hours per month from the play-change log (specs/year-wrap-up-truthful-data.md, Phase 5).
+
+    A month is measured only when it has log rows. A row whose window began in an
+    earlier month cannot be placed in one month, so it is counted apart as
+    unplaced hours and never added to a month.
+    """
+    growth = [0.0] * 12
+    measured = [False] * 12
+    unplaced = 0.0
+    since: Optional[date] = None
+    for change in changes:
+        if platform_group(change.platform) not in selected or change.observed_on.year != year:
+            continue
+        since = change.observed_on if since is None else min(since, change.observed_on)
+        hours = change.minutes_gained / 60
+        if (change.window_start.year, change.window_start.month) != (year, change.observed_on.month):
+            unplaced += hours
+            continue
+        month = change.observed_on.month - 1
+        growth[month] += hours
+        measured[month] = True
+    return growth, measured, unplaced, since
+
+
 def _tracking(
     first_weeks: dict[str, date], year: int, selected: set[str], needed: set[str]
 ) -> tuple[Optional[date], bool]:
@@ -313,15 +350,33 @@ def _groups_with_minutes(played: list[_Played]) -> set[str]:
     }
 
 
+def _months(growth: list[float], measured: list[bool], unplaced: float, log_since: Optional[date]) -> dict:
+    """The per-month fields of the hours card; an unmeasured month is None, never zero."""
+    return {
+        "by_month": [round(g, 1) if m else None for g, m in zip(growth, measured)],
+        "unplaced_hours": round(unplaced, 1),
+        "log_since": log_since.isoformat() if log_since else None,
+    }
+
+
 def _total_hours(
     played: list[_Played],
     snapshots: list[SnapshotRow],
     first_weeks: dict[str, date],
     year: int,
     selected: set[str],
+    changes: list[ChangeRow],
+    zone: str = tz.DEFAULT,
 ) -> dict:
     lifetime = round(sum(p.minutes for p in played) / 60, 1)
     growth, measured, _ = _year_growth(snapshots, year, selected)
+    # A month the log covers takes the larger of the log and the weekly checks, because the log may
+    # have started mid-month; each is a floor, so the larger one is the better floor.
+    log_growth, log_measured, unplaced, log_since = _log_growth(changes, year, selected)
+    for i in range(12):
+        if log_measured[i]:
+            growth[i] = max(growth[i], log_growth[i]) if measured[i] else log_growth[i]
+            measured[i] = True
     since, covers_year = _tracking(first_weeks, year, selected, _groups_with_minutes(played))
     tracked_since = since.isoformat() if since else None
 
@@ -336,17 +391,23 @@ def _total_hours(
                 f"Weekly playtime checks have run since the week of {since.isoformat()}, "
                 f"which does not cover the whole of {year} on every platform, so hours for {year} are not counted."
             ) + context
-        return _card(
-            "total_hours", "needs_data", note,
-            {"hours": None, "lifetime_hours": lifetime, "tracked_since": tracked_since},
-        )
+        data = {"hours": None, "lifetime_hours": lifetime, "tracked_since": tracked_since}
+        if any(log_measured):
+            # A partly covered year shows only the months the play log touches; snapshot-only months stay out.
+            shown = [m and l for m, l in zip(measured, log_measured)]
+            data.update(_months(growth, shown, unplaced, log_since))
+            note += (
+                f" Months with a bar are counted from the play log and weekly checks and are at least what you played;"
+                " the first month may be partial, months follow your time zone ({zone}), and months without a bar are not counted."
+            )
+        return _card("total_hours", "needs_data", note, data)
     return _card(
         "total_hours", "partial",
         f"Counted from weekly snapshots since {tracked_since}, by the week each was recorded (weeks start on Monday, UTC). "
         "A game counts from its second snapshot, or from its first when Steam reports its last two weeks; other play before tracking is not known, and the last days of the year may be missing until the next year's first snapshot. "
         "This is at least what you played.",
         {"hours": round(sum(growth), 1), "at_least": True,
-         "by_month": [round(g, 1) if m else None for g, m in zip(growth, measured)],
+         **_months(growth, measured, unplaced, log_since),
          "tracked_since": tracked_since, "lifetime_hours": lifetime},
     )
 
@@ -827,7 +888,9 @@ def build_wrap_up(
     snapshots: Optional[list[SnapshotRow]] = None,
     first_weeks: Optional[dict[str, date]] = None,
     time_zone: str = tz.DEFAULT,
+    changes: Optional[list[ChangeRow]] = None,
 ) -> dict:
+    changes = changes or []
     chosen = normalize_platforms(platforms)
     if first_weeks is None:
         first_weeks = {}
@@ -844,7 +907,7 @@ def build_wrap_up(
     completion = _completion(played, year)
     have = _floor_counts(played, days, len(comeback_entries))
     cards = {
-        "total_hours": _total_hours(played, snapshots, first_weeks, year, set(chosen)),
+        "total_hours": _total_hours(played, snapshots, first_weeks, year, set(chosen), changes, tz.zone_name(time_zone)),
         "games_played": _games_played(played),
         "top_game": _top_game(played, year_hours),
         "top_ten": _top_ten(played, year_hours),
@@ -950,3 +1013,31 @@ def load_rows(db: Session, user: User, year: int) -> tuple[list[GameRow], list[E
         .all()
     }
     return games, events, snapshots, first_weeks
+
+
+def load_changes(db: Session, user: User, year: int, zone: str = tz.DEFAULT) -> list[ChangeRow]:
+    """The user's play-change log rows for visible games, with days cut in the owner's time zone.
+
+    The log keeps UTC times (specs/year-wrap-up-truthful-data.md, time zone setting). Both the
+    day a change was seen and the day its window began are cut in ``zone`` with the same helper,
+    so a window can never look like it began after it ended. The query takes a day of margin
+    each side of the year; ``_log_growth`` keeps only days inside the year.
+    """
+    visible_games = (
+        select(UserGame.game_id)
+        .where(UserGame.user_id == user.id, UserGame.hidden.isnot(True))
+        .scalar_subquery()
+    )
+    return [
+        ChangeRow(r.game_id, r.platform, tz.local_date(r.recorded_at, zone),
+                  tz.local_date(r.window_start, zone), r.minutes_gained)
+        for r in db.query(
+            PlayChange.game_id, PlayChange.platform, PlayChange.recorded_at,
+            PlayChange.window_start, PlayChange.minutes_gained,
+        ).filter(
+            PlayChange.user_id == user.id,
+            PlayChange.game_id.in_(visible_games),
+            PlayChange.observed_on >= date(year - 1, 12, 31),
+            PlayChange.observed_on <= date(year + 1, 1, 1),
+        ).all()
+    ]

@@ -105,3 +105,6 @@ scripts/psn-spike/
 # anonymous, no credentials involved, so the scripts themselves are tracked.
 # Only the generated catalog dumps (large, and stale within a month) aren't.
 scripts/subscriptions-spike/*.json
+
+# Stray model output when training is run from the repo root
+/model_artifacts/
