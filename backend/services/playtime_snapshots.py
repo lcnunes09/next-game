@@ -83,25 +83,6 @@ def _collect(db: Session, user: User, platform: Optional[str]) -> dict[tuple[int
     return state
 
 
-def _latest_minutes(db: Session, user: User, platform: str, week: date) -> dict[tuple[int, str], Optional[int]]:
-    """Each game's lifetime minutes as of its newest snapshot up to this week, for one platform."""
-    newest = (
-        db.query(PlaytimeSnapshot.game_id, func.max(PlaytimeSnapshot.week_start).label("week_start"))
-        .filter(PlaytimeSnapshot.user_id == user.id, PlaytimeSnapshot.platform == platform,
-                PlaytimeSnapshot.week_start <= week)
-        .group_by(PlaytimeSnapshot.game_id)
-        .subquery()
-    )
-    rows = (
-        db.query(PlaytimeSnapshot.game_id, PlaytimeSnapshot.platform, PlaytimeSnapshot.playtime_minutes)
-        .filter(PlaytimeSnapshot.user_id == user.id, PlaytimeSnapshot.platform == platform)
-        .join(newest, (PlaytimeSnapshot.game_id == newest.c.game_id)
-              & (PlaytimeSnapshot.week_start == newest.c.week_start))
-        .all()
-    )
-    return {(game_id, plat): minutes for game_id, plat, minutes in rows}
-
-
 def record_week(db: Session, user: User, *, platform: Optional[str] = None,
                 now: Optional[datetime] = None) -> int:
     """Write or refresh this week's rows. Returns how many rows were added or
@@ -115,9 +96,6 @@ def record_week(db: Session, user: User, *, platform: Optional[str] = None,
     existing = {(row.game_id, row.platform): row for row in existing_query.all()}
 
     state = _collect(db, user, platform)
-    # Only a sync-driven call (one platform) is a fresh look at a platform; the
-    # weekly job re-reads stored data and must not look like a check.
-    previous = _latest_minutes(db, user, platform, week) if platform is not None else {}
 
     changed = 0
     for key, values in state.items():
@@ -131,9 +109,11 @@ def record_week(db: Session, user: User, *, platform: Optional[str] = None,
                 setattr(row, field, values[field])
             row.recorded_at = _naive(moment)
             changed += 1
+    # Only a sync-driven call (one platform) is a fresh look at a platform; the
+    # weekly job re-reads stored data and must not look like a check.
     if platform is not None:
         play_changes.record_changes(
-            db, user, platform, moment, previous,
+            db, user, platform, moment,
             {key: values["playtime_minutes"] for key, values in state.items()},
         )
     db.flush()

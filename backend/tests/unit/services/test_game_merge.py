@@ -676,11 +676,16 @@ def test_play_changes_follow_the_kept_game(db):
     user = make_user(db)
     catalog = _catalog_game(db)
     owned, _ = _owned_xbox_game(db, user)
-    db.add(PlayChange(user_id=user.id, game_id=owned.id, platform="xbox",
-                      observed_on=date(2026, 3, 5), minutes_gained=30))
+    from models import PlayBaseline
+    db.add(PlayChange(user_id=user.id, game_id=owned.id, platform="xbox", observed_on=date(2026, 3, 5),
+                      minutes_gained=30, window_start=datetime(2026, 3, 4), days_since_check=1))
+    db.add_all([PlayBaseline(user_id=user.id, game_id=g.id, platform="xbox", minutes=100, checked_at=datetime(2026, 3, 4))
+                for g in (owned, catalog)])
     db.commit()
 
     game_merge.merge(db, loser=owned, winner=catalog)
     db.commit()
 
     assert [r.game_id for r in db.query(PlayChange).all()] == [catalog.id]
+    # Merged totals are not play, so the kept game starts from a fresh baseline.
+    assert db.query(PlayBaseline).count() == 0

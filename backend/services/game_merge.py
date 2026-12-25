@@ -27,7 +27,7 @@ from models import (
     UserGameSource,
     UserWishlist,
 )
-from services import library_rollup
+from services import library_rollup, play_changes
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +120,9 @@ def merge(db: Session, loser: Game, winner: Game) -> Game:
     _merge_subscription_catalog(db, loser, winner)
     _merge_playtime_snapshots(db, loser, winner)
     _merge_switch_play_days(db, loser, winner)
+    # Merged totals are not play: both games start from a fresh baseline.
+    play_changes.forget_game(db, loser.id)
+    play_changes.forget_game(db, winner.id)
     _repoint_simple_tables(db, loser, winner)
     _fill_gaps(db, loser, winner)
 

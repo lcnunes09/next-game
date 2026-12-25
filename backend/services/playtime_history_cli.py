@@ -39,7 +39,7 @@ def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
                    f"first week: {min(firsts).isoformat()}", f"latest week: {max(lasts).isoformat()}", *extra]
     if command == "delete":
         if "--yes" not in argv[1:]:
-            return 2, ["This deletes the whole weekly playtime history. Run again with --yes to confirm."]
+            return 2, ["This deletes the whole weekly playtime history, the Switch play days and the play changes. Run again with --yes to confirm."]
         removed = sum(
             playtime_snapshots.delete_all(db, user) + switch_play_days.delete_all(db, user)
             + play_changes.delete_all(db, user)

@@ -76,7 +76,8 @@ def test_status_counts_play_changes_and_delete_removes_them(db):
     user = make_user(db)
     _recorded(db, user)
     game = db.query(PlaytimeSnapshot).first().game_id
-    db.add(PlayChange(user_id=user.id, game_id=game, platform="steam", observed_on=WED.date(), minutes_gained=30))
+    db.add(PlayChange(user_id=user.id, game_id=game, platform="steam", observed_on=WED.date(), minutes_gained=30,
+                      window_start=WED.replace(tzinfo=None), days_since_check=1))
     db.commit()
 
     _, lines = cli.run(["status"], db)
