@@ -1,0 +1,302 @@
+# Spec: Safe outbound calls to platforms and metadata services
+
+> **Status**: `review`
+> **Area**: `backend`
+> **Last updated**: 2026-12-25
+
+---
+
+## 1. Problem / motivation
+
+NextGame talks to services it has no agreement with. The Xbox Live, PlayStation
+Network and Nintendo Switch Parental Controls routes are unofficial and
+reverse-engineered, and Steam's store pages and the IGDB and HowLongToBeat
+lookups are used well beyond what their publishers document. The app is open
+source, so anyone who forks it inherits these calls. A fork must not be able to
+hammer a service by accident, and the owner's own accounts must not be put at
+risk by a bug or a busy day.
+
+Today the safeguards are uneven:
+
+| Service | Pacing between calls | Hard cap | 429 / Retry-After | Stop after repeated failures |
+|---|---|---|---|---|
+| Steam Web API | shared token bucket | per-bucket rate only | honoured, bounded | no |
+| IGDB, HowLongToBeat, Steam store, SteamSpy | shared token bucket | per-bucket rate only | Steam reviews only (to be re-checked in code when the build starts) | no |
+| Nintendo | shared token bucket (`nintendo_moon`, 0.11/s) | per-bucket rate only | treated as a temporary error, no wait | no |
+| PlayStation | library's own pacing plus a Redis budget of 100 per 15 minutes | 100 per 15 minutes | not read | no |
+| Xbox | none | none | not read, a throttled call is logged at debug level and ignored | no |
+
+Concrete problems found in review of the daily Xbox and PlayStation syncs:
+
+- **Xbox** makes about `2 x games + 3` calls back to back. A 500-game library
+  is about 1,000 calls in a burst. A throttled call is silently dropped, so a
+  sync can finish "successfully" with missing playtime or achievements.
+- **PlayStation** reports the app's own budget stop, or a 429 from Sony, as
+  "code stopped working". That message counts as a failed sign-in, so the daily
+  PlayStation sync switches itself off until the owner links again.
+- **No service** has a daily call cap, a circuit breaker, or a way to see how
+  many calls were made today.
+- **User-Agent** is set inconsistently. Nintendo copies the official app's
+  string, which is needed for that route to work and stays as it is. Other
+  clients send the library default.
+
+This spec adds one shared outbound-call policy that every client goes through,
+with conservative defaults a fork inherits, and with distinct, honest statuses
+so a throttle is never mistaken for a broken sign-in.
+
+---
+
+## 2. Requirements
+
+### Must-have
+- [ ] One shared policy module that every platform and metadata client uses
+      before and after each outbound call. Per-service numbers live in one
+      table, not scattered through client code.
+- [ ] **Pacing floor**: a minimum gap between consecutive calls to the same
+      service, enforced across processes. A true floor needs a bucket of
+      capacity 1 (existing buckets have capacity 2 to 5 and allow bursts), so
+      platform services get a dedicated capacity-1 bucket. Test: two
+      back-to-back calls are at least the floor apart.
+- [ ] **Hard per-sync cap and per-day cap** on calls per service. Reaching a cap
+      ends the run as `partial`, keeps what was already fetched, and the next
+      run continues where this one stopped (see "Resuming a capped run").
+- [ ] **429 and Retry-After**: a 429 (or a 503 with Retry-After) makes every
+      process that uses that service wait, by reusing the existing
+      `rate_limiter.penalize()`, for the stated time, bounded by a maximum.
+      Calls the Xbox code currently swallows become counted, visible events. A
+      normal 404 (for example "title without that stat") still counts as a call
+      but is neither a throttle nor an error.
+- [ ] **Exponential backoff with jitter** for throttles, 5xx and timeouts only.
+- [ ] **Escalating pause**: after repeated throttles or 5xx in a row the service
+      pauses (steps in section 3). A pause ends sooner if the service gave its
+      own Retry-After. Authentication rejections are not part of this rule.
+- [ ] **Rejected sign-in is immediate**: an authentication rejection from the
+      service is `sign_in_failed` at once, with no retry and no backoff, so a
+      bad token is never retried into a lockout.
+- [ ] **Circuit breaker**: after repeated failures the service is blocked for a
+      cool-down, then one trial call is allowed.
+- [ ] **Distinct outcomes**. Every sync ends in exactly one of: `ok`,
+      `partial` (cap or budget reached, resumes next run), `throttled`,
+      `paused`, `sign_in_failed`, `error`. Only `sign_in_failed` may mark the
+      account as needing a new sign-in or switch the daily sync off. A budget
+      stop or a 429 must never do so. An unreadable stored token (lost
+      encryption key) maps to `sign_in_failed`.
+- [ ] **Library-level counting for Xbox and PlayStation**: calls made inside the
+      third-party libraries (token refresh, title history, profile, stats,
+      achievements) are paced and counted through a hook on the library's
+      request path, as PSN already does. Phase 3 and the PSN phase each begin
+      with a short spike on how the library reports a 429 and its headers, and
+      whether it retries by itself (which would double-count).
+- [ ] **Descriptive User-Agent** for every client that is free to choose one:
+      `NextGame/<version> (+<repository URL>)`. The URL is a setting whose
+      default is this repository, so a fork can point it at its own. It carries
+      no personal data. Where a service only works with an official app's
+      string (Nintendo), that string is kept and the reason is documented next
+      to it. PSN's is set inside the library; Phase 6 states whether it is an
+      exception too.
+- [ ] **Conservative defaults with higher ceilings**. Every number is a setting
+      read from the environment. Each has a default and a higher compiled-in
+      ceiling. A value above the ceiling is clamped and a warning is logged at
+      startup. A fork can slow things down freely and raise a cap up to the
+      ceiling; going beyond it needs a code change.
+- [ ] **Visibility**: a section in the existing status output and a Settings
+      line show, per service, calls used today, the daily cap, and the state
+      (`ok`, `slowed`, `paused until <local time>`). No new top-level command.
+- [ ] **Docs**: a plain section in `docs/platforms.md` and a short README note
+      saying these routes are unofficial, how the app limits itself, the
+      defaults, that all limits may change without notice, and that a fork is
+      responsible for its own use and for following each service's terms.
+- [ ] Any new CLI output or option gets help text with an example in the same PR.
+
+### Out of scope
+- Changing the daily-sync schedule or which platforms sync daily. The owner has
+  approved daily Xbox and PlayStation syncs; this spec only makes the calls safe.
+- Official-API features or different authentication routes.
+- Per-user limits (the app is single-user).
+- Anything that hides or disguises traffic. Pacing and honest identification
+  are the point; nothing here evades a service's own limits.
+
+---
+
+## 3. Architectural considerations
+
+| Decision | Option A | Option B | Chosen | Reason |
+|---|---|---|---|---|
+| Where the policy lives | Replace `rate_limiter.py` and `psn_rate_limit.py` | New `services/call_policy.py` layered on the existing buckets | **B** | The token bucket, `penalize()` and tests already work across processes. The new layer adds only daily counts, pause state, breaker and outcomes. |
+| Coordination store | In-process state | Redis keys | **Redis** | Celery children and the API are separate processes. |
+| Redis down | Fail open | Fail closed for platform routes, degraded pacing for metadata | **Split** | PSN already fails closed. Xbox and Nintendo join it because they are unofficial account routes. **This is a behaviour change for Nintendo**, which today degrades like every bucket; it gets its own test. |
+| Retrying | Each client retries its own way | One `guarded_call()` wrapper | **Wrapper** | One place to read Retry-After, apply jitter and count calls. |
+| Third-party libraries | Wrap only our own calls | Also hook the library's request method | **Both** | Calls deep inside the libraries were the unpaced ones. |
+| Failure classification | Message text (today) | Outcome enum | **Enum** | Fixes the PSN bug at its root: the failed-sign-in flag keys off `sign_in_failed`, not off message text. |
+| Limits configuration | Hard-coded | Settings with defaults and higher ceilings | **Settings** | A fork can tune within bounds. |
+
+### What is reused and what is new
+- Reused: bucket state, `acquire`, `penalize`, local fallback for metadata hosts.
+- New Redis state only: `calls:<service>:<utc-date>` (day count, expires after 3
+  days), `calls:<service>:pause` (pause level and end time), and
+  `calls:<service>:failures` (recent failure count and breaker state).
+- PlayStation keeps three layers, with one source of truth for the number that
+  decides a stop: PSNAWP's own pacing (unchanged), the 15-minute window in
+  `psn_rate_limit.py` (stays the budget and fail-closed rule, app cap 100 per
+  15 minutes), and the new per-sync and per-day caps (counted from the same
+  request hook, so there is one counter, not two).
+
+### Settings naming
+Pattern: `NG_CALLS_<SERVICE>_<FIELD>`, with `<SERVICE>` in `XBOX`, `PSN`,
+`NINTENDO`, `STEAM_WEB`, `STEAM_STORE`, `STEAMSPY`, `IGDB`, `HLTB` and `<FIELD>`
+in `GAP_SECONDS`, `SYNC_CAP`, `DAY_CAP`. Shared: `NG_CALLS_MAX_ATTEMPTS`,
+`NG_CALLS_USER_AGENT_URL`. The full table with defaults and ceilings is in
+`.env.example`, written in Phase 1a.
+
+### Fixed numbers (defaults; not settings unless noted)
+- Retry-After: honoured up to 15 minutes; a longer value is treated as a pause.
+- Backoff: base 2 s, factor 2, maximum 60 s, full jitter, 3 attempts per call.
+- Pause steps after repeated throttles or 5xx (3 in a row): 1 hour, then 6 hours,
+  then until the next UTC midnight (the same boundary the day counts use; Settings shows the time in the owner's local time). The step resets after a clean sync. A test covers a pause crossing midnight.
+- Circuit breaker: opens after 5 failures in 10 minutes, stays open 15 minutes,
+  then allows one trial call.
+- Gaps are in seconds, as decimals.
+
+### Proposed defaults and ceilings
+All "calls" are real outbound HTTP requests, including retries and 404s.
+
+| Service | Gap | Per-sync cap (default / ceiling) | Per-day cap (default / ceiling) | Basis |
+|---|---|---|---|---|
+| Xbox | 3 s | 300 / 600 | 600 / 1,200 | No published limit for this route (unverified). A 3 s gap is deliberately cautious. A 300-call run takes about 15 minutes, and a 500-game library (about 1,000 calls) takes about 4 daily runs (about 148 games per run). No Celery time limit is configured today; Phase 3 checks this again. |
+| PlayStation | 3 s (library's own) | 60 / 100 | 200 / 300 | Community-reported ceiling is about 300 per 15 minutes (not confirmed by Sony). Existing app budget of 100 per 15 minutes stays. A daily run is estimated at 15 to 25 calls; the new counter will measure it. |
+| Nintendo | 9 s (existing bucket) | 40 / 80 | 100 / 200 | Unofficial, no published limit. |
+| Steam Web API | 1 s (existing) | 3,000 / 5,000 | 50,000 / 90,000 | Steam's published key quota is 100,000 per day. |
+| Steam store | existing bucket | 300 / 600 | 2,000 / 4,000 | Community-reported about 200 per 5 minutes; may change. |
+| SteamSpy | existing bucket | 300 / 600 | 2,000 / 4,000 | The service documents its own per-second limit; the build cites it. |
+| IGDB | existing bucket | 2,000 / 4,000 | 20,000 / 40,000 | Documented 4 per second. |
+| HowLongToBeat | existing bucket | 200 / 400 | 1,500 / 3,000 | Unofficial; slow on purpose. |
+
+A "sync" or "run" means one task execution: one Celery task run for a platform
+sync or one batch of an enrichment job.
+
+### Resuming a capped run
+When a run ends `partial`, every title already fetched is committed (writes are
+saved in small groups, as Steam sync does today). Each game stores a "last
+fetched" time per service. The next run orders games by oldest "last fetched"
+first, games never fetched going first. So a library bigger than one day's cap
+is covered across days and every title is eventually reached, with no title
+starved. The same rule applies to the enrichment jobs that already track an
+"enriched at" time.
+
+### Outcome model
+```
+guarded_call(service, request) -> response, or raises CallBlocked(reason)
+reason in {daily_cap, sync_cap, throttled, paused, breaker_open, redis_unavailable}
+```
+Clients translate `CallBlocked` into `partial`, `throttled` or `paused`. Only an
+authentication rejection from the service becomes `sign_in_failed`. New
+user-facing text for each outcome is added to `services/sync_messages.py`, and
+only the sign-in text is in the failed-sign-in list.
+
+### Security and privacy notes
+- The User-Agent and logs carry no tokens, gamertags, Steam IDs, emails or
+  hostnames. Error text keeps passing through the existing sanitiser.
+- Counters store only a service name, a date and a number.
+- Limits are plain settings, not credentials.
+
+---
+
+## 4. Implementation plan
+
+Each phase is its own small PR, tests first. Phase 2 does not depend on Phase 1
+and ships first, because it fixes the most harmful bug.
+
+### Phase 1a — Counts, caps, state, settings
+**Goal**: tested `services/call_policy.py` with day and sync counts, caps, pause
+state and settings with ceilings; not yet used by any client.
+**Changes**: `backend/services/call_policy.py`, `backend/config.py`,
+`.env.example`. The database change for resuming is named here: a
+`platform_fetch_log` table (user, service, game, last fetched at) with an Alembic
+migration, written by the clients and read by the resume order.
+**Test plan**: caps stop calls; counts expire; capacity-1 bucket gives a real
+gap; settings above the ceiling are clamped with a warning; Redis down fails
+closed for platform services and degrades for metadata.
+
+### Phase 1b — Retry, backoff, breaker
+**Goal**: `guarded_call()` with Retry-After (via `penalize`), jittered backoff,
+escalating pause and the breaker.
+**Test plan**: Retry-After honoured and bounded at 15 minutes; backoff within
+bounds with a fixed random seed; three throttles in a row raise the pause step;
+auth rejection never retries; breaker opens, waits, allows one trial, closes.
+
+### Phase 2 — PlayStation sign-in outcome fix (ships first)
+**Goal**: a budget stop or a 429 never marks the PSN sign-in failed.
+**Changes**: replace the message-text list with the outcome; narrow the
+catch-all in `services/psn.py` that turns every exception into "code stopped
+working", after a short spike on how PSNAWP reports a 429 and its headers; new messages in `sync_messages.py`; Settings shows the status.
+**Test plan**: budget stop and a 429 leave the account signed in and the daily
+sync on; a real rejected code still marks it failed; an unreadable token maps to
+`sign_in_failed`.
+
+### Phase 3 — Xbox
+**Goal**: Xbox calls are paced, capped, counted and handle 429.
+**First**: a short spike on how `xbox-webapi` reports a 429, its headers, and
+any automatic retry; note the result in this spec.
+**Changes**: the library request hook, `services/xbox.py`, `services/xbox_sync.py`,
+resume order from "Resuming a capped run".
+**Test plan**: 404 counts but is not an error; 429 waits and retries; repeated
+throttles end the sync as `throttled`; a capped run ends `partial` with data
+kept, the next run continues, and every title is eventually covered; no silent
+drops.
+
+### Phase 4a — PlayStation onto the shared policy
+Move the caps to the shared counter, keep
+the 15-minute budget. **Tests**: one counter only; cap gives `partial`.
+
+### Phase 4b — Nintendo
+Move to the shared policy and to fail closed. The `nintendo_moon` bucket keeps capacity 2 only if a test shows two calls in a row stay within the 9 s average; otherwise it moves to capacity 1. **Tests**: Redis down refuses calls
+(behaviour change); cap gives `partial`; 429 pauses.
+
+### Phase 4c — Steam
+Move the existing 429 handling onto `guarded_call`. **Tests**: existing Steam
+tests keep passing; day cap stops a sync as `partial`.
+
+### Phase 5 — IGDB, HowLongToBeat, Steam store, SteamSpy
+Existing chokepoints call the policy. **Tests**: each chokepoint counts, honours
+Retry-After and stops at its cap; enrichment resumes by oldest "enriched at".
+
+### Phase 6 — User-Agent
+`services/http_identity.py` used by IGDB, HLTB, Steam and Xbox session headers;
+the repository URL is a setting. Nintendo (and PSN if it is set inside the
+library) documented as exceptions. **Tests**: the string has no personal data
+and follows the format; Nintendo's string is unchanged.
+
+### Phase 7 — Visibility and docs
+Status section, Settings line, `docs/platforms.md`, README note,
+`docs/commands.md` entry. **Tests**: status output lists every service with its
+count and state; the help text and its example exist; docs build rule (no
+personal paths) passes.
+
+---
+
+## 5. Open questions
+
+Each has a recommendation in plain words.
+
+- [ ] **How slow and how many calls?** Xbox waits 3 seconds between calls and
+      makes at most 300 per sync and 600 per day; larger libraries finish over
+      several days. Recommendation: accept; slower is safer for an account you
+      cannot replace.
+- [ ] **Where do you see the usage?** A section in the existing status output
+      plus a Settings line, with no new command. Recommendation: accept.
+- [ ] **How long does a service rest after being told to slow down?**
+      Recommendation: follow the service's own wait time if it gives one,
+      otherwise rest 1 hour, then 6 hours, then until the next morning
+      (your local time).
+- [ ] **Can a manual Sync press override a rest?** Recommendation: never when the
+      service asked us to slow down; once per cool-down when the app itself
+      paused after errors.
+
+---
+
+## 6. Change log
+
+| Date | Change | Author |
+|---|---|---|
+| 2026-12-25 | Initial draft | Claude |
+| 2026-12-25 | Review fixes: 3 s Xbox gap, resume order, ceilings above defaults, named settings and fixed numbers, auth errors immediate, library hook required, PSN fix first, phases split | Claude |
