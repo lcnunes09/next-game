@@ -946,3 +946,55 @@ def _played(events, platform="steam", last_played=None):
     sources = [src(platform, 60, last_played)]
     return w._Played(row=game(1, sources=sources), groups=[w.platform_group(platform)], minutes=60,
                      events=list(events), sources=sources)
+
+
+# ── Steam first-snapshot two-week figure and snapshot last-played evidence ───
+# specs/year-wrap-up-truthful-data.md
+
+def snap2(gid, week, minutes, two_weeks=None, last_played=None, platform="steam"):
+    return SnapshotRow(game_id=gid, platform=platform, week_start=week, playtime_minutes=minutes,
+                       playtime_2weeks=two_weeks, last_played=last_played)
+
+
+def test_a_first_steam_snapshot_counts_its_two_week_minutes():
+    snaps = [snap(2, date(YEAR, 1, 5), 0), snap(2, date(YEAR, 1, 12), 0),
+             snap2(1, date(YEAR, 2, 2), 5000, two_weeks=120), snap2(1, date(YEAR, 2, 9), 5060)]
+    data = cards([game(1), game(2)], snapshots=snaps)[0]["total_hours"]["data"]
+    assert data["hours"] == 3.0
+    assert data["by_month"][1] == 3.0
+
+
+def test_a_first_check_in_early_january_leaves_out_its_two_week_minutes():
+    """Its 14 days can reach back into the previous year, which this year must not count."""
+    snaps = [snap2(1, date(YEAR, 1, 5), 5000, two_weeks=120), snap2(1, date(YEAR, 1, 12), 5060)]
+    assert cards([game(1)], snapshots=snaps)[0]["total_hours"]["data"]["hours"] == 1.0
+
+
+def test_the_two_week_figure_is_ignored_after_the_first_snapshot_and_when_it_exceeds_lifetime():
+    cover = [snap(9, date(YEAR, 1, 5), 0), snap(9, date(YEAR, 1, 12), 0)]
+    later = cover + [snap2(1, date(YEAR, 2, 2), 5000), snap2(1, date(YEAR, 2, 9), 5060, two_weeks=600)]
+    assert cards([game(1)], snapshots=later)[0]["total_hours"]["data"]["hours"] == 1.0
+    impossible = cover + [snap2(2, date(YEAR, 2, 2), 100, two_weeks=500), snap2(2, date(YEAR, 2, 9), 100)]
+    assert cards([game(2)], snapshots=impossible)[0]["total_hours"]["data"]["hours"] == 0.0
+
+
+def test_a_single_snapshot_with_a_two_week_figure_is_still_not_a_counted_year():
+    by_id, _ = cards([game(1)], snapshots=[snap2(1, date(YEAR, 3, 2), 5000, two_weeks=90)])
+    assert by_id["total_hours"]["status"] == "needs_data"
+    assert by_id["total_hours"]["data"]["hours"] is None
+
+
+def test_a_snapshot_last_played_in_the_year_is_a_play_day_and_counts_the_game_as_played():
+    g = game(1, sources=[src(minutes=60, last_played=datetime(YEAR + 1, 2, 2))])
+    snaps = [snap2(1, date(YEAR, 5, 4), 60, last_played=datetime(YEAR, 5, 6, 20, 0))]
+    by_id, _ = cards([g], snapshots=snaps)
+    assert by_id["games_played"]["data"]["count"] == 1
+
+
+def test_snapshot_last_played_dedupes_with_the_source_and_respects_the_year():
+    snaps = [snap2(1, date(YEAR, 5, 4), 60, last_played=datetime(YEAR, 5, 6)),
+             snap2(1, date(YEAR, 5, 11), 60, last_played=datetime(YEAR, 5, 6)),
+             snap2(1, date(YEAR, 5, 18), 60, last_played=datetime(YEAR - 1, 5, 6))]
+    g = game(1, sources=[src(minutes=60, last_played=datetime(YEAR, 5, 6))])
+    days = w._play_days(w._select_played([g], [], YEAR, set(w.GROUPS), snaps), YEAR)
+    assert sum(days.values()) == 1 and list(days) == [f"{YEAR}-05-06"]
