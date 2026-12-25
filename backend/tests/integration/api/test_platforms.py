@@ -658,6 +658,23 @@ class TestGeneralisedUnlink:
 
         assert db.query(UserGame).count() == 1
 
+    async def test_unlinking_drops_that_platforms_play_baselines_only(self, client: AsyncClient, db):
+        from datetime import datetime
+        from models import Game, PlayBaseline
+
+        user = make_user(db)
+        game = Game(name="Baseline Game")
+        db.add(game)
+        db.flush()
+        db.add_all([PlayBaseline(user_id=user.id, game_id=game.id, platform=p, minutes=60, checked_at=datetime(2026, 3, 4))
+                    for p in (platforms.XBOX, platforms.STEAM)])
+        sync_state.ensure_account(db, user, platforms.XBOX, "id-1")
+        db.commit()
+
+        await client.delete(f"/api/platforms/{platforms.XBOX}")
+
+        assert [b.platform for b in db.query(PlayBaseline).all()] == [platforms.STEAM]
+
     async def test_unlinking_an_account_that_is_not_linked_404s(self, client: AsyncClient, db):
         make_user(db)
 
