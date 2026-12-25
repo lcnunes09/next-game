@@ -13,6 +13,9 @@ import userEvent from "@testing-library/user-event"
 import { AiDatasetTab } from "@/app/(app)/settings/tabs/AiDatasetTab"
 import type { RecheckUnmatchedStatus, HltbEnrichmentStatus } from "@/lib/api"
 
+// The chat learning switch has its own tests (ChatLearningCard.test.tsx).
+vi.mock("@/components/settings/ChatLearningCard", () => ({ ChatLearningCard: () => null }))
+
 vi.mock("@/lib/api", () => ({
   getDatasetStats: vi.fn().mockResolvedValue({
     games_covered: 0, total_reviews: 0, training_pairs: 0, positive_reviews: 0,

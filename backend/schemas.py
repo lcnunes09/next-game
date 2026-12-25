@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field, StrictBool
 from typing import Optional, List, Literal
 from datetime import datetime
 
@@ -1013,6 +1013,20 @@ class GlossaryOptions(BaseModel):
     genres: List[str]
     statuses: List[str]
     platforms: List[str]
+
+
+class ChatLearningIn(BaseModel):
+    # StrictBool: "maybe", 1 or null must not silently turn the switch on or off.
+    enabled: StrictBool
+
+
+class ChatLearningRead(BaseModel):
+    """The switch and counts only; never any saved text."""
+    enabled: bool
+    turns: int
+    feedback: int
+    glossary: int
+    retention_months: int
 
 
 class GlossaryRead(BaseModel):

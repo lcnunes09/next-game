@@ -11,7 +11,7 @@ from config import get_settings
 from database import get_db
 from api.deps import current_user
 from models import ChatGlossaryEntry, User
-from schemas import ChatChip, GlossaryEntryIn, GlossaryEntryRead, GlossaryRead, ChatFeedbackIn, ChatGameRef, ChatMessage, ChatResponse, LlmStatusRead, LlmWarmRead, MoodSearchRead
+from schemas import ChatChip, ChatLearningIn, ChatLearningRead, GlossaryEntryIn, GlossaryEntryRead, GlossaryRead, ChatFeedbackIn, ChatGameRef, ChatMessage, ChatResponse, LlmStatusRead, LlmWarmRead, MoodSearchRead
 from llm.chat_call import ChatCall
 from llm.chat_guard import BLANK_MESSAGE_REPLY, INSTRUCTIONS_REPLY, asks_for_instructions, has_no_question
 from llm.ollama_client import AiDisabled, ChatCancelled, ChatModelError, ChatReport, chat, model_status, warm_model
@@ -183,6 +183,21 @@ def _suggestion(db: Session, user: User, word: Optional[str]) -> Optional[str]:
     if not word or not chat_glossary.is_savable(word) or not chat_learning.is_on(user) or chat_glossary.is_known_phrase(db, user, word):
         return None
     return word
+
+
+@router.get("/chat/learning", response_model=ChatLearningRead)
+def learning_state(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    # status() also removes entries past the retention period, as every read of
+    # the saved data does, so this GET is not strictly read-only.
+    return chat_learning.status(db, user)
+
+
+@router.put("/chat/learning", response_model=ChatLearningRead)
+def learning_switch(body: ChatLearningIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Turn keeping chat turns on or off. Turning it off keeps what is already
+    saved; removing it is `next-game data chat delete`, run on this computer."""
+    chat_learning.set_enabled(db, user, body.enabled)
+    return chat_learning.status(db, user)
 
 
 @router.get("/chat/glossary", response_model=GlossaryRead)

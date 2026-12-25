@@ -12,6 +12,7 @@ import { SectionHeader } from "@/components/ui/section-header"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
 import { UnmatchedIgdbModal } from "@/components/UnmatchedIgdbModal"
+import { ChatLearningCard } from "@/components/settings/ChatLearningCard"
 import { cn, formatLocalDate } from "@/lib/utils"
 import {
   getDatasetStats, getModelStatus, pullLibraryReviews, cancelPullLibrary, getPullStatus,
@@ -377,6 +378,8 @@ export function AiDatasetTab({ session }: { session: Session | null }) {
 
   return (
     <div className="space-y-6">
+
+      <ChatLearningCard />
 
       {/* Model status */}
       <Card className="p-6">
