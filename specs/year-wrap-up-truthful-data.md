@@ -75,7 +75,7 @@ Changes listed in section 2.
 Remove the 2026 headline, use Steam's two-week figure for its first snapshot, read snapshot `last_played`, stop the Steam fallback day.
 
 ### Phase 5 — New data (approved)
-Play-change log, daily Xbox and PlayStation syncs, time zone setting. Hours by month then come from the log and snapshots; the wrap-up reads both and labels the basis.
+Play-change log, daily Xbox and PlayStation syncs, time zone setting. Hours by month then come from the log and snapshots; the wrap-up reads both and labels the basis. As built: a month takes the larger of the log and the weekly checks (each is a floor, and the log may start mid-month); a month with no rows is not counted, never zero; a log row whose window began in an earlier month is reported as unplaced hours and sits in no month; a partly covered year shows only months the log touches, with no year total; months are UTC months until the time zone setting (PR 442) is used here.
 
 ### Phase 6 — Optional
 Xbox rarity probe (prints field names and a count only). Status 2026-12-25: the title history has an account total and a per-title flag with no date, their meaning is unverified, and the first run could not see unlocked achievements; the card says "not counted yet" until the fixed probe is re-run, achievements per month, most active month.

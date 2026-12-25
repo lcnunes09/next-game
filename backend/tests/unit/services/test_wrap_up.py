@@ -917,10 +917,33 @@ def test_log_rows_of_other_years_and_unselected_platforms_are_ignored():
     assert "by_month" not in data and data["hours"] is None
 
 
-def test_the_log_wins_over_snapshots_for_a_month_both_cover():
+def test_a_month_both_cover_takes_the_larger_floor():
     snaps = [snap(1, date(YEAR, 12, 21), 0), snap(1, date(YEAR, 12, 28), 600)]
-    data = hours_data([chg(1, date(YEAR, 12, 24), 120)], snapshots=snaps)
-    assert data["by_month"][11] == 2.0
+    assert hours_data([chg(1, date(YEAR, 12, 24), 120)], snapshots=snaps)["by_month"][11] == 10.0
+    assert hours_data([chg(1, date(YEAR, 12, 24), 1200)], snapshots=snaps)["by_month"][11] == 20.0
+
+
+def test_snapshot_only_months_do_not_appear_in_a_partly_covered_year():
+    snaps = [snap(1, date(YEAR, 12, 21), 0), snap(1, date(YEAR, 12, 28), 600)]
+    data = hours_data([chg(1, date(YEAR, 3, 3), 60)], snapshots=snaps)
+    assert data["by_month"][2] == 1.0 and data["by_month"][11] is None
+
+
+def test_snapshots_without_log_rows_leave_a_partly_covered_year_as_before():
+    snaps = [snap(1, date(YEAR, 12, 21), 0), snap(1, date(YEAR, 12, 28), 600)]
+    card = cards([game(1)], snapshots=snaps)[0]["total_hours"]
+    assert "by_month" not in card["data"] and "play log" not in card["note"]
+
+
+def test_a_window_from_december_into_january_is_unplaced_in_both_years():
+    row = ChangeRow(1, "steam", date(YEAR, 1, 1), date(YEAR - 1, 12, 31), 120)
+    data = hours_data([row, chg(1, date(YEAR, 1, 5), 60)])
+    assert data["by_month"][0] == 1.0 and data["unplaced_hours"] == 2.0
+
+
+def test_a_month_with_only_window_crossing_rows_stays_uncounted():
+    data = hours_data([chg(1, date(YEAR, 4, 2), 600, gap=10), chg(1, date(YEAR, 6, 2), 60)])
+    assert data["by_month"][3] is None and data["by_month"][5] == 1.0
 
 
 def test_snapshot_months_stay_when_the_log_has_none_for_them():

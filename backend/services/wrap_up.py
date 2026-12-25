@@ -331,11 +331,13 @@ def _total_hours(
 ) -> dict:
     lifetime = round(sum(p.minutes for p in played) / 60, 1)
     growth, measured, _ = _year_growth(snapshots, year, selected)
-    # A month the log covers uses the log; other months keep their snapshot growth.
+    # A month the log covers takes the larger of the log and the weekly checks, because the log may
+    # have started mid-month; each is a floor, so the larger one is the better floor.
     log_growth, log_measured, unplaced, log_since = _log_growth(changes, year, selected)
     for i in range(12):
         if log_measured[i]:
-            growth[i], measured[i] = log_growth[i], True
+            growth[i] = max(growth[i], log_growth[i]) if measured[i] else log_growth[i]
+            measured[i] = True
     since, covers_year = _tracking(first_weeks, year, selected, _groups_with_minutes(played))
     tracked_since = since.isoformat() if since else None
 
@@ -351,11 +353,13 @@ def _total_hours(
                 f"which does not cover the whole of {year} on every platform, so hours for {year} are not counted."
             ) + context
         data = {"hours": None, "lifetime_hours": lifetime, "tracked_since": tracked_since}
-        if any(measured):
-            data.update(_months(growth, measured, unplaced, log_since))
+        if any(log_measured):
+            # A partly covered year shows only the months the play log touches; snapshot-only months stay out.
+            shown = [m and l for m, l in zip(measured, log_measured)]
+            data.update(_months(growth, shown, unplaced, log_since))
             note += (
-                " Months with a bar are counted from the play log and are at least what you played;"
-                " the first month may be partial, and months without a bar are not counted."
+                " Months with a bar are counted from the play log and weekly checks and are at least what you played;"
+                " the first month may be partial, months are UTC months, and months without a bar are not counted."
             )
         return _card("total_hours", "needs_data", note, data)
     return _card(

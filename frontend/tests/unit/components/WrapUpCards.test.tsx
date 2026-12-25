@@ -151,7 +151,7 @@ describe("WrapUpCardFrame", () => {
     }
     render(<WrapUpCardFrame card={card} position={1} year={2026} />)
     expect(screen.getByRole("heading", { name: "Your 2026 hours are not counted for the whole year" })).toBeInTheDocument()
-    expect(screen.getByText(/Months with a bar are counted from the play log, starting 2026-12-24/)).toBeInTheDocument()
+    expect(screen.getByText(/Months with a bar are counted from the play log and weekly checks, the log starting 2026-12-24/)).toBeInTheDocument()
     expect(screen.getByRole("list", { name: "Hours counted per month" })).toBeInTheDocument()
     expect(screen.getByText("Dec: 2 hours")).toBeInTheDocument()
     expect(screen.getByText("Jan: not counted")).toBeInTheDocument()
