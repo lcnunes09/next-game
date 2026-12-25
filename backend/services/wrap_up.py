@@ -44,6 +44,8 @@ MAX_CLOUD_WORDS = 30
 MIN_TASTE_WEIGHT_HOURS = 1.0
 #: Release years shown one by one; older ones share an "Earlier" bar.
 RELEASE_YEARS_SHOWN = 8
+#: Fewest ratings before the ratings card counts as complete.
+MIN_RATINGS_FOR_PATTERN = 5
 
 
 # ── rows ─────────────────────────────────────────────────────────────────────
@@ -423,8 +425,15 @@ def _new_vs_classic(played: list[_Played], year: int) -> dict:
     buckets = [{"label": "Earlier", "count": counts[0]}] + [
         {"label": str(y), "count": counts[y]} for y in range(first_shown, year + 1)
     ]
+    # Complete only when every game played has a release year; otherwise the
+    # counts leave games out and the card says so.
+    status = "partial" if unknown else "available"
+    note = "Release year from the game database."
+    if unknown:
+        noun = "game has" if unknown == 1 else "games have"
+        note = f"{unknown} {noun} no release year yet, so they are left out of the chart."
     return _card(
-        "new_vs_classic", "available", "Release year from the game database.",
+        "new_vs_classic", status, note,
         {"buckets": buckets, "new_count": sum(1 for y in years if y >= year),
          "classic_count": sum(1 for y in years if y < year), "unknown_count": unknown},
     )
@@ -438,8 +447,12 @@ def _ratings(played: list[_Played]) -> dict:
     for p in rated:
         histogram[min(max(p.row.personal_rating, 1), 10) - 1] += 1
     top = sorted(rated, key=lambda p: (-p.row.personal_rating, p.row.name))[:3]
+    # Too few ratings show no pattern, so the card is not marked complete.
+    enough = len(rated) >= MIN_RATINGS_FOR_PATTERN
     return _card(
-        "ratings", "available", "Your own ratings, on a 1 to 10 scale.",
+        "ratings", "available" if enough else "partial",
+        "Your own ratings, on a 1 to 10 scale." if enough
+        else "Rate more games to see your pattern. Ratings are never guessed.",
         {"rated_count": len(rated),
          "average": round(sum(p.row.personal_rating for p in rated) / len(rated), 1),
          "histogram": histogram,
