@@ -99,6 +99,11 @@ describe("WrapUpCardFrame", () => {
     expect(screen.getByRole("img", { name: /Calendar of 1 day with a sign of play/ })).toBeInTheDocument()
   })
 
+  it("does not list player types that are locked", () => {
+    renderCard("player_type")
+    expect(screen.queryByText(/waiting for more data/i)).not.toBeInTheDocument()
+  })
+
   it("lists the top ten, the word cloud and the comebacks", () => {
     renderCard("top_ten")
     expect(screen.getAllByRole("listitem")).toHaveLength(2)

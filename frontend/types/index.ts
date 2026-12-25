@@ -687,7 +687,6 @@ export type WrapUpCard =
   | WrapUpCardOf<"player_type", {
       type: WrapUpPlayerType
       also: WrapUpPlayerType[]
-      needs_data: { key: string; name: string; rule: string }[]
     }>
 
 export interface WrapUpRead {

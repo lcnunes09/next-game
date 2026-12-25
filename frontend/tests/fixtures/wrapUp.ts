@@ -69,7 +69,6 @@ export function wrapUpFixture(overrides: Partial<WrapUpRead> = {}): WrapUpRead {
       data: {
         type: { key: "deep_diver", name: "The Deep Diver", description: "You live in one game.", why: "your top game took 50% of hours" },
         also: [],
-        needs_data: [{ key: "regular", name: "The Regular", rule: "A play streak of 21 days or more." }],
       },
     },
   ]
