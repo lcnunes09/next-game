@@ -40,16 +40,22 @@ CARD_ORDER: tuple[str, ...] = (
 
 #: Words kept in the taste cloud.
 MAX_CLOUD_WORDS = 30
-#: A game with no reported hours still counts this much in the taste cloud.
-MIN_TASTE_WEIGHT_HOURS = 1.0
 #: Release years shown one by one; older ones share an "Earlier" bar.
 RELEASE_YEARS_SHOWN = 8
 #: A weekday stands out when it has this many times the average day's count.
 STANDOUT_FACTOR = 1.3
 #: The first Monday of a year is never later than this day of January.
 FIRST_WEEK_LAST_DAY = 7
-#: Fewest ratings before the ratings card counts as complete.
-MIN_RATINGS_FOR_PATTERN = 5
+#: Fewest items a chart or average needs before it is shown (specs/year-wrap-up-truthful-data.md).
+MIN_BAR_ITEMS = 5
+MIN_RATINGS = 3
+MIN_CALENDAR_DAYS = 20
+MIN_CALENDAR_SPAN_DAYS = 42
+MIN_RHYTHM_DAYS = 30
+MIN_COMEBACKS = 2
+MIN_CLOUD_GAMES = 8
+#: A card says "Complete" only when at least this share of the games it covers has the data it needs.
+COMPLETE_SHARE = 0.9
 
 
 # ── rows ─────────────────────────────────────────────────────────────────────
@@ -179,8 +185,32 @@ def _ref(p: _Played, hours: Optional[float] = None, basis: str = "all_time") -> 
     }
 
 
-def _card(card_id: str, status: str, note: str, data: Optional[dict] = None) -> dict:
-    return {"id": card_id, "status": status, "note": note, "data": data or {}}
+def _card(
+    card_id: str, status: str, note: str, data: Optional[dict] = None, coverage: Optional[dict] = None
+) -> dict:
+    card = {"id": card_id, "status": status, "note": note, "data": data or {}}
+    if coverage is not None:
+        card["coverage"] = coverage
+    return card
+
+
+def _coverage(covered: int, total: int, text: str) -> dict:
+    """How many of a card's games have the data it needs: ``covered`` of ``total`` games."""
+    return {"unit": "games", "covered": covered, "total": total, "text": text}
+
+
+def _day_coverage(days: int) -> dict:
+    """A day-count card has no denominator: the count itself is the evidence."""
+    return {"unit": "days", "count": days, "text": f"{days} days with a sign of play"}
+
+
+def _complete_status(covered: int, total: int) -> str:
+    return "available" if total > 0 and covered * 10 >= total * 9 else "partial"
+
+
+def _too_little(card_id: str, need: int, have: int, what: str) -> dict:
+    """A card below its sample floor shows no chart, so a thin sample is never read as a pattern."""
+    return _card(card_id, "no_data", f"Not enough data yet: {need} {what} are needed, {have} so far.")
 
 
 # ── cards ────────────────────────────────────────────────────────────────────
@@ -291,7 +321,7 @@ def _games_played(played: list[_Played]) -> dict:
         if any(platform_group(s.platform) == "nintendo" and (s.playtime_minutes or 0) > 0 for s in p.sources)
     )
     status, note = (
-        ("available", "A game on more than one platform counts once.")
+        ("partial", "A game on more than one platform counts once. Games with no dated sign of play this year are not counted.")
         if played else ("no_data", "No dated play found for this year yet.")
     )
     return _card("games_played", status, note, {
@@ -367,6 +397,8 @@ def _comebacks(played: list[_Played], year: int) -> dict:
             "comebacks", "no_data",
             "No old game with dated unlocks or Switch play days found coming back this year.",
         )
+    if len(entries) < MIN_COMEBACKS:
+        return _too_little("comebacks", MIN_COMEBACKS, len(entries), "games back after a year away")
     return _card(
         "comebacks", "partial",
         "Found from achievement and trophy unlock dates and Switch play days, so games with neither cannot show up here.",
@@ -375,10 +407,11 @@ def _comebacks(played: list[_Played], year: int) -> dict:
 
 
 def _taste(played: list[_Played]) -> dict:
-    weights: dict[str, float] = defaultdict(float)
+    # Sized by how many games carry a word: hours would let one long game outweigh the rest.
+    weights: dict[str, int] = defaultdict(int)
     display: dict[str, str] = {}
+    with_words = 0
     for p in played:
-        weight = max(p.minutes / 60, MIN_TASTE_WEIGHT_HOURS)
         seen: set[str] = set()
         for word in [*(p.row.genres or []), *(p.row.steam_tags or [])]:
             key = word.strip().lower()
@@ -386,14 +419,18 @@ def _taste(played: list[_Played]) -> dict:
                 continue
             seen.add(key)
             display.setdefault(key, word.strip())
-            weights[key] += weight
+            weights[key] += 1
+        with_words += 1 if seen else 0
     if not weights:
         return _card("taste", "no_data", "The games played this year have no genres or tags yet.")
+    if with_words < MIN_CLOUD_GAMES:
+        return _too_little("taste", MIN_CLOUD_GAMES, with_words, "games with genres or tags")
     top = sorted(weights.items(), key=lambda kv: (-kv[1], kv[0]))[:MAX_CLOUD_WORDS]
     return _card(
         "taste", "partial",
-        "Genres and Steam tags, sized by lifetime hours. A game with no reported hours counts as one hour.",
-        {"words": [{"word": display[k], "weight": round(v, 1)} for k, v in top]},
+        "Genres and Steam tags, sized by how many games you played carry them.",
+        {"words": [{"word": display[k], "weight": v} for k, v in top]},
+        _coverage(with_words, len(played), f"{with_words} of {len(played)} games have genres or tags"),
     )
 
 
@@ -468,11 +505,20 @@ def _longest_streak(days: Counter) -> tuple[int, Optional[str]]:
 def _calendar(days: Counter) -> dict:
     if not days:
         return _card("calendar", "no_data", "No dated play found for this year yet.")
+    if len(days) < MIN_CALENDAR_DAYS:
+        return _too_little("calendar", MIN_CALENDAR_DAYS, len(days), "days with a sign of play")
+    ordered = sorted(date.fromisoformat(d) for d in days)
+    if (ordered[-1] - ordered[0]).days + 1 < MIN_CALENDAR_SPAN_DAYS:
+        return _card(
+            "calendar", "no_data",
+            f"Not enough data yet: the dated days must span at least {MIN_CALENDAR_SPAN_DAYS // 7} weeks.",
+        )
     streak, streak_end = _longest_streak(days)
     return _card(
         "calendar", "partial",
         "Days with a dated unlock or a last-played date, cut at midnight UTC, plus Switch play days (the console's own dates). Real streaks are longer.",
         {"days": dict(days), "play_days": len(days), "longest_streak": streak, "streak_end": streak_end},
+        _day_coverage(len(days)),
     )
 
 
@@ -488,15 +534,18 @@ def _standout_weekday(per_weekday: list[int]) -> Optional[int]:
 def _rhythm(days: Counter) -> dict:
     if not days:
         return _card("rhythm", "no_data", "No dated play found for this year yet.")
+    if len(days) < MIN_RHYTHM_DAYS:
+        return _too_little("rhythm", MIN_RHYTHM_DAYS, len(days), "days with a sign of play")
     per_weekday = [0] * 7
     for iso in days:
         per_weekday[date.fromisoformat(iso).weekday()] += 1
     weekend = (per_weekday[5] + per_weekday[6]) / sum(per_weekday)
     return _card(
         "rhythm", "partial",
-        "Weekdays of days with a dated unlock, last-played date or Switch play day, cut at midnight UTC.",
+        "Weekdays of days with a sign of play: a dated unlock, a last-played date or a Switch play day, cut at midnight UTC.",
         {"weekday_days": per_weekday, "weekend_share": round(weekend, 2),
          "best_weekday": _standout_weekday(per_weekday)},
+        _day_coverage(len(days)),
     )
 
 
@@ -505,22 +554,22 @@ def _new_vs_classic(played: list[_Played], year: int) -> dict:
     unknown = len(played) - len(years)
     if not years:
         return _card("new_vs_classic", "no_data", "The games played this year have no release year yet.")
+    if len(years) < MIN_BAR_ITEMS:
+        return _too_little("new_vs_classic", MIN_BAR_ITEMS, len(years), "games with a release year")
     first_shown = year - RELEASE_YEARS_SHOWN + 1
     counts = Counter(min(y, year) if y >= first_shown else 0 for y in years)
     buckets = [{"label": "Earlier", "count": counts[0]}] + [
         {"label": str(y), "count": counts[y]} for y in range(first_shown, year + 1)
     ]
-    # Complete only when every game played has a release year; otherwise the
-    # counts leave games out and the card says so.
-    status = "partial" if unknown else "available"
     note = "Release year from the game database."
     if unknown:
         noun = "game has" if unknown == 1 else "games have"
         note = f"{unknown} {noun} no release year yet, so they are left out of the chart."
     return _card(
-        "new_vs_classic", status, note,
+        "new_vs_classic", _complete_status(len(years), len(played)), note,
         {"buckets": buckets, "new_count": sum(1 for y in years if y >= year),
          "classic_count": sum(1 for y in years if y < year), "unknown_count": unknown},
+        _coverage(len(years), len(played), f"{len(years)} of {len(played)} games have a release year"),
     )
 
 
@@ -528,20 +577,20 @@ def _ratings(played: list[_Played]) -> dict:
     rated = [p for p in played if p.row.personal_rating]
     if not rated:
         return _card("ratings", "no_data", "No ratings on the games played this year. Ratings are never guessed.")
+    if len(rated) < MIN_RATINGS:
+        return _too_little("ratings", MIN_RATINGS, len(rated), "rated games")
     histogram = [0] * 10
     for p in rated:
         histogram[min(max(p.row.personal_rating, 1), 10) - 1] += 1
     top = sorted(rated, key=lambda p: (-p.row.personal_rating, p.row.name))[:3]
-    # Too few ratings show no pattern, so the card is not marked complete.
-    enough = len(rated) >= MIN_RATINGS_FOR_PATTERN
     return _card(
-        "ratings", "available" if enough else "partial",
-        "Your own ratings, on a 1 to 10 scale." if enough
-        else "Rate more games to see your pattern. Ratings are never guessed.",
+        "ratings", _complete_status(len(rated), len(played)),
+        "Your own ratings, on a 1 to 10 scale. Ratings are never guessed.",
         {"rated_count": len(rated),
          "average": round(sum(p.row.personal_rating for p in rated) / len(rated), 1),
          "histogram": histogram,
          "top": [{**_ref(p), "rating": p.row.personal_rating} for p in top]},
+        _coverage(len(rated), len(played), f"{len(rated)} of {len(played)} games rated"),
     )
 
 

@@ -83,8 +83,14 @@ describe("buildExportPlan", () => {
     expect(buildExportPlan(read, "story", null).completion).toBe("1 game finished: 1 platinum · 1 Steam 100% · 1 Xbox 100%")
   })
 
-  it("describes the calendar by play days and streak", () => {
-    expect(buildExportPlan(wrapUpFixture(), "story", null).calendar).toBe("2 play days · longest streak 2 days")
+  it("describes the calendar by days with a sign of play and the streak", () => {
+    expect(buildExportPlan(wrapUpFixture(), "story", null).calendar).toBe("22 days with a sign of play · longest streak 2 days")
+  })
+
+  it("leaves the calendar line out when the calendar is below its floor", () => {
+    const read = wrapUpFixture()
+    read.cards = read.cards.map((c) => (c.id === "calendar" ? { id: "calendar", status: "no_data", note: "Not enough data yet.", data: {} } : c)) as typeof read.cards
+    expect(buildExportPlan(read, "story", null).calendar).toBeNull()
   })
 
   it("splits the platform bar by games, not hours", () => {

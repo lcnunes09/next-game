@@ -619,7 +619,14 @@ interface WrapUpCardOf<I extends string, D> {
   status: WrapUpStatus
   note: string
   data: D
+  /** How much of what the card covers has the data it needs; absent when a card measures nothing. */
+  coverage?: WrapUpCoverage
 }
+
+/** Games a card covers ("12 of 14 games rated") or, for day-count cards, the days with a sign of play. */
+export type WrapUpCoverage =
+  | { unit: "games"; covered: number; total: number; text: string }
+  | { unit: "days"; count: number; text: string }
 
 export type WrapUpCard =
   | WrapUpCardOf<"total_hours", {

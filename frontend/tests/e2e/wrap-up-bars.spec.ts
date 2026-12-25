@@ -14,7 +14,7 @@ const chartCards = (): WrapUpCard[] => [
     id: "total_hours", status: "available", note: "Counted from weekly snapshots.",
     data: { hours: 100, lifetime_hours: 900, tracked_since: "2026-01-05", by_month: [10, 20, 30, 0, 5, null, 8, 9, 10, 4, 3, 12.5] },
   },
-  { id: "rhythm", status: "partial", note: "Weekdays.", data: { weekday_days: [8, 6, 7, 14, 9, 10, 5], weekend_share: 0.3, best_weekday: 3 } },
+  { id: "rhythm", status: "partial", note: "Weekdays.", data: { weekday_days: [8, 6, 7, 14, 9, 10, 5], weekend_share: 0.3, best_weekday: 3 }, coverage: { unit: "days", count: 59, text: "59 days with a sign of play" } },
   {
     id: "new_vs_classic", status: "partial", note: "19 games have no release year yet, so they are left out of the chart.",
     data: {
@@ -25,9 +25,11 @@ const chartCards = (): WrapUpCard[] => [
       ],
       new_count: 12, classic_count: 31, unknown_count: 19,
     },
+    coverage: { unit: "games", covered: 43, total: 62, text: "43 of 62 games have a release year" },
   },
   {
     id: "ratings", status: "available", note: "Your own ratings.",
+    coverage: { unit: "games", covered: 20, total: 21, text: "20 of 21 games rated" },
     data: { rated_count: 20, average: 7.4, histogram: [0, 0, 1, 1, 2, 3, 5, 4, 3, 1], top: [] },
   },
 ]
@@ -51,7 +53,7 @@ for (const [name, size] of [["phone", { width: 360, height: 800 }], ["desktop", 
   test(`wrap-up bars are visible on ${name}`, async ({ page }) => {
     await page.setViewportSize(size)
     await openWrapUp(page)
-    for (const label of ["Hours counted per month", "Play days by weekday", "Games played by release year", "Number of games per rating"]) {
+    for (const label of ["Hours counted per month", "Days with a sign of play by weekday", "Games played by release year", "Number of games per rating"]) {
       const chart = page.getByRole("list", { name: label })
       await chart.scrollIntoViewIfNeeded()
       const boxes = await chart.getByTestId("bar").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height))
