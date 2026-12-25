@@ -1025,6 +1025,14 @@ class WrapUpCard(BaseModel):
     status: Literal["available", "partial", "no_data", "needs_data"]
     note: str
     data: dict = Field(default_factory=dict)
+    # games or days behind the card, from the builder; absent when a card measures nothing
+    coverage: Optional[dict] = None
+    # What the numbers stand on (specs/year-wrap-up-truthful-data.md, Phase 2).
+    basis: Literal["measured", "dated_evidence", "lifetime", "none"] = "none"
+    # {"need": N, "have": M} for a card with a sample floor, else null
+    floor: Optional[dict] = None
+    # One plain line saying how the card is counted
+    how_counted: str = ""
 
 
 class WrapUpRead(BaseModel):

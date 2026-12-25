@@ -535,6 +535,12 @@ usage() {
     "reads: nothing in the database changes. Saves a plain-language report as a" \
     "file in a folder outside the repository (default ~/next-game-recs-reports)," \
     "with counts and scores only, no game names. The app must be running."
+  help_cmd "data wrap-up-coverage [year]" "data wrap-up-coverage 2026" \
+    "Shows, for each year wrap-up card, what its numbers stand on (measured," \
+    "dated_evidence, lifetime or none), its status, how many games or days sit" \
+    "behind it and its sample floor, so you can see why a card shows a chart or" \
+    "a 'not enough data yet' line. It only reads: nothing is changed or saved." \
+    "Counts only, no game names. Default year: this year. The app must be running."
   help_section "Temporary checks (each is removed once its question is answered)"
   help_cmd "debug switch-history" "debug switch-history" \
     "A temporary check, removed once its question is answered. Asks Nintendo how" \
@@ -996,7 +1002,7 @@ cmd_achievements() {
 # Everything about the app's own data, run through the backend container. None
 # of it needs the host (Docker, secrets, backups stay under their own commands).
 cmd_data() {
-  local usage="Usage: next-game data chat|playtime|unlock-dates|enrichment|recs-compare|achievements"
+  local usage="Usage: next-game data chat|playtime|unlock-dates|enrichment|recs-compare|achievements|wrap-up-coverage"
   local sub="${1:-}"
   [[ -n "$sub" ]] || die "$usage"
   shift
@@ -1007,8 +1013,16 @@ cmd_data() {
     enrichment) cmd_enrichment "$@" ;;
     recs-compare) cmd_recs_compare "$@" ;;
     achievements) cmd_achievements "$@" ;;
+    wrap-up-coverage) cmd_wrap_up_coverage "$@" ;;
     *) die "$usage" ;;
   esac
+}
+
+# next-game data wrap-up-coverage [year]
+# Read-only: prints counts per wrap-up card (specs/year-wrap-up-truthful-data.md).
+cmd_wrap_up_coverage() {
+  [[ $# -le 1 && ( $# -eq 0 || "$1" =~ ^[0-9]{4}$ ) ]] || die "Usage: next-game data wrap-up-coverage [year]"
+  compose exec -T backend python -m services.wrap_up_coverage_cli "$@" || die "Could not read the coverage. Is the app running? Try: next-game up"
 }
 
 # next-game data recs-compare [folder]

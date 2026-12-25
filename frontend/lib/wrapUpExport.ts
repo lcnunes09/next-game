@@ -34,6 +34,8 @@ export interface ExportPlan {
   completion: string | null
   calendar: string | null
   playerType: string | null
+  /** How the headline is counted, from the card it stands on; null when the card has no such line. */
+  howCounted: string | null
 }
 
 const TOP_ROWS: Record<ExportKind, number> = { story: 5, poster: 4 }
@@ -115,6 +117,7 @@ export function buildExportPlan(read: WrapUpRead, kind: ExportKind, name: string
         : null,
     // "No clear type yet" is an honest card line but not something to put on an image.
     playerType: type && type.type.key !== "no_clear_type" ? type.type.name : null,
+    howCounted: (hours && hours.hours !== null ? read.cards.find((c) => c.id === "total_hours") : read.cards.find((c) => c.id === "games_played"))?.how_counted ?? null,
   }
 }
 
@@ -153,6 +156,24 @@ function theme() {
     sans: pick("--font-inter", "") || "Inter, sans-serif",
     display: pick("--font-orbitron", "") || "Orbitron, sans-serif",
   }
+}
+
+/** Splits text into lines no wider than maxWidth at the given size. */
+function wrapLines(ctx: CanvasRenderingContext2D, s: string, maxWidth: number, size: number, font: string): string[] {
+  ctx.font = `500 ${size}px ${font}`
+  const lines: string[] = []
+  let line = ""
+  for (const word of s.split(" ")) {
+    const next = line ? `${line} ${word}` : word
+    if (line && ctx.measureText(next).width > maxWidth) {
+      lines.push(line)
+      line = word
+    } else {
+      line = next
+    }
+  }
+  if (line) lines.push(line)
+  return lines
 }
 
 export function drawExport(ctx: CanvasRenderingContext2D, plan: ExportPlan): void {
@@ -268,6 +289,12 @@ export function drawExport(ctx: CanvasRenderingContext2D, plan: ExportPlan): voi
     }
   }
 
+  if (plan.howCounted && !plan.isEmpty) {
+    // Wrapped to the margins; the last line sits just above the footer.
+    const lines = wrapLines(ctx, plan.howCounted, W - left * 2, 24, t.sans)
+    const footer = H - (poster ? 30 : 70)
+    lines.forEach((line, i) => text(line, left, footer - 36 - (lines.length - 1 - i) * 30, 24, t.muted, t.sans, 500))
+  }
   text("Made with Next Game", left, H - (poster ? 30 : 70), 24, t.muted)
 }
 

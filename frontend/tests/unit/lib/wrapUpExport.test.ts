@@ -20,6 +20,37 @@ describe("buildExportPlan", () => {
     expect(buildExportPlan(wrapUpFixture(), "story", "Sam").playerName).toBe("Sam")
   })
 
+  it("carries how the headline is counted, from the card it stands on", () => {
+    expect(buildExportPlan(wrapUpFixture(), "story", null).howCounted).toBe("How games_played is counted.")
+    const read = withCard(wrapUpFixture(), {
+      id: "total_hours", status: "partial",
+      data: { hours: 12, lifetime_hours: 100, at_least: true, tracked_since: "2026-01-05" },
+    })
+    expect(buildExportPlan(read, "poster", null).howCounted).toBe("How total_hours is counted.")
+  })
+
+  it("leaves the how-counted line out when the card has none", () => {
+    const read = withCard(wrapUpFixture(), { id: "games_played", how_counted: undefined })
+    expect(buildExportPlan(read, "story", null).howCounted).toBeNull()
+  })
+
+  it("draws the how-counted line on the image", () => {
+    const { ctx, texts } = fakeContext()
+    drawExport(ctx, buildExportPlan(wrapUpFixture(), "story", null))
+    expect(texts).toContain("How games_played is counted.")
+  })
+
+  it("wraps a long how-counted line inside the margins", () => {
+    const long = "Games with a dated unlock, a last-played date or a Switch play day in the year; a game on several platforms counts once."
+    const read = withCard(wrapUpFixture(), { id: "games_played", how_counted: long })
+    const { ctx, draws } = fakeContext()
+    drawExport(ctx, buildExportPlan(read, "story", null))
+    const lines = draws.filter((d) => long.includes(d.text) && d.text.length > 10)
+    expect(lines.length).toBeGreaterThan(1)
+    expect(lines.map((d) => d.text).join(" ")).toBe(long)
+    for (const line of lines) expect(line.x + line.width).toBeLessThanOrEqual(1080 - 80)
+  })
+
   it("falls back to the games count while year hours are not known", () => {
     const plan = buildExportPlan(wrapUpFixture(), "story", null)
     expect(plan.headline).toEqual({ value: "5", label: "games played" })
