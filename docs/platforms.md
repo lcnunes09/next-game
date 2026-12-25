@@ -84,7 +84,7 @@ so the year wrap-up card cannot count it. Run this to see what Xbox actually
 sends for your account:
 
 ```
-next-game xbox-mythic-probe
+next-game debug xbox-mythic
 ```
 
 It only reads from Xbox, pauses between asks and takes under a minute. It asks
@@ -194,7 +194,7 @@ console was paired, or it may hold older months. Run this to find out for your
 own account:
 
 ```
-next-game switch-history-probe
+next-game debug switch-history
 ```
 
 It only reads from Nintendo, changes nothing and keeps nothing, and pauses

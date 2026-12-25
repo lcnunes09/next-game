@@ -437,25 +437,23 @@ usage() {
     "delete: remove the whole history, including Switch play days, after you type" \
     "delete. It cannot be rebuilt for past weeks; backups made earlier keep their" \
     "own copy. To remove it: next-game playtime-history delete"
-  help_section "Switch history check"
-  help_cmd "switch-history-probe" "switch-history-probe" \
-    "Ask Nintendo how far back its play history goes for your linked Switch, to" \
-    "learn whether games played before the console was paired can be imported." \
-    "It only reads, takes about a minute (it pauses between asks), and changes and" \
-    "keeps nothing. It prints, per date or month, whether Nintendo answered and" \
-    "how many games and minutes it holds: no game names, ids or sign-in details." \
-    "It ends with one conclusion line. Needs the app running and the Switch linked."
-  help_section "Xbox Mythic check"
-  help_cmd "xbox-mythic-probe" "xbox-mythic-probe" \
-    "Ask Xbox what it tells this app about Mythic Achievements, so the year wrap-up" \
-    "card can count them. It reads the title history and the achievements of up to" \
-    "five of your most finished games (using the newer achievements version that has" \
-    "achievement groups), pausing between asks. It prints only field names and counts:" \
-    "which fields a record has, how often any tier, rarity or Mythic field holds each" \
-    "value, and how many unlocked achievements carry a Mythic. No game or achievement" \
-    "names, ids, gamertag or sign-in details. It keeps nothing except the refreshed" \
-    "Xbox sign-in that Microsoft hands back, as every sync does." \
-    "Needs the app running and Xbox linked."
+  help_section "Temporary checks"
+  help_cmd "debug switch-history|xbox-mythic" "debug switch-history" \
+    "These are temporary checks, each answering one question; each is removed once answered." \
+    "They only read: nothing in the app changes and nothing is kept. They print" \
+    "counts and field names, never game names, ids or sign-in details." \
+    "Both need the app running and the platform linked." \
+    "switch-history: asks Nintendo how far back its play history goes for your" \
+    "linked Switch, to learn whether games played before the console was paired" \
+    "can be imported. Takes about a minute (it pauses between asks) and ends with" \
+    "one conclusion line. Run it after playing a Switch game, as an empty history" \
+    "right after pairing says nothing." \
+    "xbox-mythic: asks Xbox what it tells this app about Mythic Achievements, so" \
+    "the year wrap-up card can count them. It reads the title history and the" \
+    "achievements of up to five of your most finished games, pausing between asks," \
+    "and prints which fields a record has and how often any tier, rarity or Mythic" \
+    "field holds each value. It keeps nothing except the refreshed Xbox sign-in" \
+    "that Microsoft hands back, as every sync does."
   help_section "Unlock dates"
   help_cmd "unlock-dates start [--anytime]|pause|resume|stop|status" "unlock-dates status" \
     "Steam and PlayStation keep the date of each achievement or trophy only for games" \
@@ -870,16 +868,24 @@ cmd_playtime_history() {
   esac
 }
 
-# next-game switch-history-probe
-cmd_switch_history_probe() {
-  [ $# -eq 0 ] || die "Usage: next-game switch-history-probe"
-  compose exec -T backend python -m services.switch_history_probe || die "Could not run the check. Is the app running? Try: next-game up"
-}
-
-# next-game xbox-mythic-probe
-cmd_xbox_mythic_probe() {
-  [ $# -eq 0 ] || die "Usage: next-game xbox-mythic-probe"
-  compose exec -T backend python -m services.xbox_mythic_probe || die "Could not run the check. Is the app running? Try: next-game up"
+# next-game debug switch-history|xbox-mythic
+# Temporary checks, each there to answer one question and then be removed
+# (specs/cli-command-groups.md). They live under `debug` so the everyday help
+# stays short, and a new one must say here when it goes.
+cmd_debug() {
+  local usage="Usage: next-game debug switch-history|xbox-mythic. These are temporary checks and will be removed once their question is answered."
+  local sub="${1:-}"
+  [[ -n "$sub" ]] || die "$usage"
+  shift
+  case "$sub" in
+    switch-history)
+      [ $# -eq 0 ] || die "Usage: next-game debug switch-history"
+      compose exec -T backend python -m services.switch_history_probe || die "Could not run the check. Is the app running? Try: next-game up" ;;
+    xbox-mythic)
+      [ $# -eq 0 ] || die "Usage: next-game debug xbox-mythic"
+      compose exec -T backend python -m services.xbox_mythic_probe || die "Could not run the check. Is the app running? Try: next-game up" ;;
+    *) die "$usage" ;;
+  esac
 }
 
 run_unlock_dates_cli() { compose exec -T backend python -m services.unlock_dates_cli "$@"; }
@@ -1782,10 +1788,30 @@ cmd_install() {
   esac
 }
 
+# Commands that moved into a group keep working for one release under their old
+# name: this maps an old name to the words that replace it. The note goes to
+# stderr, so a script reading the output of an old name still gets only that
+# output. Delete a line here when its release has passed.
+old_name_target() {
+  case "$1" in
+    switch-history-probe) printf 'debug switch-history' ;;
+    xbox-mythic-probe) printf 'debug xbox-mythic' ;;
+    *) return 1 ;;
+  esac
+}
+
 main() {
   local command="${1:-help}"
   (( $# > 0 )) && shift
   cd "$REPO"
+  local target
+  if target="$(old_name_target "$command")"; then
+    printf 'next-game: %s has moved. It is now: next-game %s (the old name still works for this release)\n' "$command" "$target" >&2
+    # shellcheck disable=SC2086  # the replacement is fixed words, split on purpose
+    set -- $target "$@"
+    command="$1"
+    shift
+  fi
   case "$command" in
     up) cmd_up "$@" ;;
     down) cmd_down "$@" ;;
@@ -1799,8 +1825,7 @@ main() {
     chat-data) cmd_chat_data "$@" ;;
     playtime-history) cmd_playtime_history "$@" ;;
     unlock-dates) cmd_unlock_dates "$@" ;;
-    switch-history-probe) cmd_switch_history_probe "$@" ;;
-    xbox-mythic-probe) cmd_xbox_mythic_probe "$@" ;;
+    debug) cmd_debug "$@" ;;
     refresh-achievements) cmd_refresh_achievements "$@" ;;
     recompute-achievements) cmd_recompute_achievements "$@" ;;
     recs-compare) cmd_recs_compare "$@" ;;

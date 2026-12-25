@@ -2870,47 +2870,77 @@ FAKE
   [[ "$output" == *"Example: next-game unlock-dates start"* ]]
 }
 
-@test "switch-history-probe runs the probe in the backend" {
-  run "$SCRIPTS/next-game" switch-history-probe
+@test "debug switch-history runs the probe in the backend" {
+  run "$SCRIPTS/next-game" debug switch-history
   [ "$status" -eq 0 ]
   [[ "$output" == *"switch-history-probe ran"* ]]
   grep -q "services.switch_history_probe" "$NG_TEST_CALLS"
 }
 
-@test "switch-history-probe takes no arguments" {
-  run "$SCRIPTS/next-game" switch-history-probe now
+@test "debug switch-history takes no arguments" {
+  run "$SCRIPTS/next-game" debug switch-history now
   [ "$status" -ne 0 ]
-  [[ "$output" == *"Usage: next-game switch-history-probe"* ]]
+  [[ "$output" == *"Usage: next-game debug switch-history"* ]]
   run grep -q "switch_history_probe" "$NG_TEST_CALLS"
   [ "$status" -ne 0 ]
 }
 
-@test "switch-history-probe help has the command and an example" {
-  run "$SCRIPTS/next-game" help
-  [[ "$output" == *"switch-history-probe"* ]]
-  [[ "$output" == *"Example: next-game switch-history-probe"* ]]
-  [[ "$(help_entry switch-history-probe | grep -c 'Example: next-game switch-history-probe')" == 1 ]]
-}
-
-@test "xbox-mythic-probe runs the probe in the backend" {
-  run "$SCRIPTS/next-game" xbox-mythic-probe
+@test "debug xbox-mythic runs the probe in the backend" {
+  run "$SCRIPTS/next-game" debug xbox-mythic
   [ "$status" -eq 0 ]
   [[ "$output" == *"xbox-mythic-probe ran"* ]]
   grep -q "services.xbox_mythic_probe" "$NG_TEST_CALLS"
 }
 
-@test "xbox-mythic-probe takes no arguments" {
-  run "$SCRIPTS/next-game" xbox-mythic-probe now
+@test "debug xbox-mythic takes no arguments" {
+  run "$SCRIPTS/next-game" debug xbox-mythic now
   [ "$status" -ne 0 ]
-  [[ "$output" == *"Usage: next-game xbox-mythic-probe"* ]]
+  [[ "$output" == *"Usage: next-game debug xbox-mythic"* ]]
   run grep -q "xbox_mythic_probe" "$NG_TEST_CALLS"
   [ "$status" -ne 0 ]
 }
 
-@test "xbox-mythic-probe help has the command and an example" {
+@test "debug with no name lists the checks and says they are temporary" {
+  run "$SCRIPTS/next-game" debug
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game debug switch-history|xbox-mythic"* ]]
+  [[ "$output" == *"temporary"* ]]
+  [ ! -s "$NG_TEST_CALLS" ]
+}
+
+@test "debug refuses a name it does not know" {
+  run "$SCRIPTS/next-game" debug nonsense
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game debug switch-history|xbox-mythic"* ]]
+  [ ! -s "$NG_TEST_CALLS" ]
+}
+
+@test "the old probe names still work and point to the new ones" {
+  run "$SCRIPTS/next-game" switch-history-probe
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"switch-history-probe ran"* ]]
+  [[ "$output" == *"now: next-game debug switch-history"* ]]
+  run "$SCRIPTS/next-game" xbox-mythic-probe
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"xbox-mythic-probe ran"* ]]
+  [[ "$output" == *"now: next-game debug xbox-mythic"* ]]
+}
+
+@test "an old name prints its note on stderr, not on the output a script reads" {
+  run --separate-stderr "$SCRIPTS/next-game" switch-history-probe
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"now:"* ]]
+  [[ "$stderr" == *"now: next-game debug switch-history"* ]]
+}
+
+@test "the old names are not in the help, but debug is, as temporary with examples" {
   run "$SCRIPTS/next-game" help
-  [[ "$output" == *"xbox-mythic-probe"* ]]
-  [[ "$(help_entry xbox-mythic-probe | grep -c 'Example: next-game xbox-mythic-probe')" == 1 ]]
+  [[ "$output" != *"  switch-history-probe"* ]]
+  [[ "$output" != *"  xbox-mythic-probe"* ]]
+  [[ "$(help_entry debug)" == *"temporary"* ]]
+  [[ "$(help_entry debug)" == *"debug switch-history"* ]]
+  [[ "$(help_entry debug)" == *"debug switch-history|xbox-mythic"* ]]
+  [[ "$(help_entry debug | grep -c 'Example: next-game debug')" == 1 ]]
 }
 
 @test "refresh-achievements passes the game name to the backend as one argument" {
