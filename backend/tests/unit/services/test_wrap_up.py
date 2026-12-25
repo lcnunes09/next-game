@@ -1150,20 +1150,32 @@ def test_how_counted_names_the_time_zone_the_days_are_cut_in():
 
 # ── statuses the app set itself are not "marked" (specs/year-wrap-up-truthful-data.md, Phase 3) ──
 
-def test_auto_set_played_status_does_not_make_a_finisher():
-    # Sync sets Played from 100% achievements; the owner never chose it.
-    games = [game(i, f"G{i}", status="played", status_locked=False) for i in range(1, 8)]
-    by_id, _ = cards(games)
+def types_of(by_id):
     data = by_id["player_type"]["data"]
-    assert "finisher" not in {t["key"] for t in [data["type"], *data["also"]]}
+    return {t["key"]: t for t in [data["type"], *data["also"]]}
 
 
-def test_only_hand_set_statuses_are_counted_in_the_finisher_reason():
-    by_hand = [game(i, f"H{i}", status="played", status_locked=True) for i in range(1, 6)]
-    auto = [game(i, f"A{i}", status="played", status_locked=False) for i in range(6, 12)]
-    data = cards(by_hand + auto)[0]["player_type"]["data"]
-    finisher = next(t for t in [data["type"], *data["also"]] if t["key"] == "finisher")
-    assert "marked 5 games finished" in finisher["why"]
+def test_played_without_evidence_does_not_make_a_finisher():
+    # Played, not set by hand, and no complete achievements behind it: nothing to stand on.
+    games = [game(i, f"G{i}", status="played", status_locked=False) for i in range(1, 8)]
+    assert "finisher" not in types_of(cards(games)[0])
+
+
+def test_played_from_all_achievements_counts_as_finished():
+    games = [game(i, f"G{i}", status="played", achievement_count=10, achievement_unlocked=10) for i in range(1, 7)]
+    by_id, _ = cards(games)
+    why = types_of(by_id)["finisher"]["why"]
+    assert "6 games finished (0 marked by you, 6 with all achievements earned)" in why
+    assert by_id["player_type"]["data"]["finished"] == {"by_hand": 0, "by_achievements": 6}
+
+
+def test_hand_marked_and_achievement_finishes_are_kept_apart():
+    by_hand = [game(i, f"H{i}", status="played", status_locked=True) for i in range(1, 4)]
+    earned = [game(i, f"A{i}", status="played", achievement_count=5, achievement_unlocked=5) for i in range(4, 7)]
+    unproven = [game(7, "U", status="played")]
+    by_id, _ = cards(by_hand + earned + unproven)
+    assert by_id["player_type"]["data"]["finished"] == {"by_hand": 3, "by_achievements": 3}
+    assert "6 games finished (3 marked by you, 3 with all achievements earned)" in types_of(by_id)["finisher"]["why"]
 
 
 def test_auto_set_dropped_status_does_not_make_a_sampler():

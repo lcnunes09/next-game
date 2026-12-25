@@ -752,10 +752,19 @@ def _player_type(
         return _card("player_type", "no_data", "No games played this year yet.")
 
     count = len(played)
-    # Only statuses the owner set by hand count as "marked": sync sets Played itself from 100%
-    # achievements, so an unlocked row says nothing about the owner's choice
+    # Finished = marked by hand, or set to Played by the app because every achievement was earned.
+    # A Played status without that evidence (an unlocked row with missing achievement totals) is not
+    # counted. The two counts stay apart so the reason can say which is which
     # (specs/year-wrap-up-truthful-data.md, Phase 3).
-    finished = sum(1 for p in played if p.row.status == "played" and p.row.status_locked)
+    def all_earned(p: _Played) -> bool:
+        return p.row.achievement_count > 0 and p.row.achievement_unlocked >= p.row.achievement_count
+
+    finished_by_hand = sum(1 for p in played if p.row.status == "played" and p.row.status_locked)
+    finished_by_achievements = sum(
+        1 for p in played if p.row.status == "played" and not p.row.status_locked and all_earned(p)
+    )
+    finished = finished_by_hand + finished_by_achievements
+    # Dropped is only ever set by hand.
     abandoned = sum(1 for p in played if p.row.status == "abandoned" and p.row.status_locked)
     with_year = [p for p in played if p.row.release_year]
     new_games = sum(1 for p in with_year if p.row.release_year >= year)
@@ -780,7 +789,8 @@ def _player_type(
     checks = [
         ("completionist", completed_count >= 3, f"{completed_count} games at 100%"),
         ("finisher", finished >= FINISHER_MIN_GAMES and finished / count >= FINISHER_SHARE,
-         f"you marked {finished} games finished, {pct(finished / count)} of games played"),
+         f"{finished} games finished ({finished_by_hand} marked by you, {finished_by_achievements} with all achievements earned), "
+         f"{pct(finished / count)} of games played"),
         ("deep_diver", total_hours > 0 and (top1 >= 0.20 or top3 >= 0.55),
          f"your top game took {pct(top1)} of the hours counted this year and the top three {pct(top3)}"),
         ("explorer", count >= EXPLORER_MIN_GAMES, f"{count} games played this year"),
@@ -805,8 +815,9 @@ def _player_type(
     return _card(
         "player_type", "partial",
         "Rule-based on the counts and dates above. A type shows only when its data exists; "
-        "finished and dropped are the statuses you set yourself.",
-        {"type": matched[0], "also": matched[1:3]},
+        "Finished means marked by you or every achievement earned; dropped is only what you marked.",
+        {"type": matched[0], "also": matched[1:3],
+         "finished": {"by_hand": finished_by_hand, "by_achievements": finished_by_achievements}},
     )
 
 
