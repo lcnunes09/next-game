@@ -785,7 +785,7 @@ def _player_type(
     enough_days = len(weekdays) >= MIN_RHYTHM_DAYS
 
     # Checked in this order; the first that qualifies is the type, the rest are runner-ups.
-    # finished and dropped are statuses the owner set by hand, so the text says "marked".
+    # Finished is hand-marked or all achievements earned (the text splits the two); dropped is hand-marked only.
     checks = [
         ("completionist", completed_count >= 3, f"{completed_count} games at 100%"),
         ("finisher", finished >= FINISHER_MIN_GAMES and finished / count >= FINISHER_SHARE,

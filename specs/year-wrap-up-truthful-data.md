@@ -69,7 +69,7 @@ Empty bars (with a rendered-height test), the weekday tie, relabelling lifetime 
 Envelope fields, computed badge, floors, "how this is counted" lines, and a read-only `next-game data wrap-up-coverage [year]` command that prints counts only (with help and an example).
 
 ### Phase 3 — Player types
-Changes listed in section 2.
+Changes listed in section 2. Finisher counts games marked Played by hand plus games the app set to Played because every achievement was earned; the two counts are kept apart and named in the reason. Dropped counts hand-set statuses only.
 
 ### Phase 4 — Hours for the year
 Remove the 2026 headline, use Steam's two-week figure for its first snapshot, read snapshot `last_played`, stop the Steam fallback day.
