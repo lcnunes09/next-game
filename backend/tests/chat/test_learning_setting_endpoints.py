@@ -48,3 +48,13 @@ async def test_a_body_that_is_not_a_boolean_is_refused(client, user):
 async def test_there_is_no_delete_endpoint(client, user):
     r = await client.delete("/api/llm/chat/learning")
     assert r.status_code == 405
+
+
+async def test_the_switch_and_counts_belong_to_the_signed_in_account_only(client, db, user):
+    other = make_user(db, steam_id="76561198000000042")
+    chat_learning.record_turn(db, other, thread_id="t", question="q", answer="a", source="facts",
+                              dropped_sentences=0, selectors="", model_ms=1)
+    body = (await client.put("/api/llm/chat/learning", json={"enabled": False})).json()
+    assert body["turns"] == 0
+    db.refresh(other)
+    assert chat_learning.is_on(other) is True

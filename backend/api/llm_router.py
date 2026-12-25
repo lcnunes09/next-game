@@ -187,6 +187,8 @@ def _suggestion(db: Session, user: User, word: Optional[str]) -> Optional[str]:
 
 @router.get("/chat/learning", response_model=ChatLearningRead)
 def learning_state(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    # status() also removes entries past the retention period, as every read of
+    # the saved data does, so this GET is not strictly read-only.
     return chat_learning.status(db, user)
 
 
