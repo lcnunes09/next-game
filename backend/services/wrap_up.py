@@ -424,13 +424,18 @@ def _top_ten(played: list[_Played], year_hours: Optional[dict[int, float]]) -> d
     )
 
 
-def _comebacks(played: list[_Played], year: int) -> dict:
+def _comeback_entries(played: list[_Played], year: int) -> list[dict]:
     entries = []
     for p in played:
         earlier = sorted({e.when.year for e in p.events if e.when.year < year})
         if earlier and earlier[-1] <= year - 2:
             entries.append({**_ref(p), "first_year": earlier[0], "last_year_before": earlier[-1]})
     entries.sort(key=lambda e: (-(year - e["last_year_before"]), e["name"]))
+    return entries
+
+
+def _comebacks(played: list[_Played], year: int) -> dict:
+    entries = _comeback_entries(played, year)
     if not entries:
         return _card(
             "comebacks", "no_data",
@@ -739,6 +744,73 @@ def _player_type(
     )
 
 
+# ── how a card is counted (specs/year-wrap-up-truthful-data.md, Phase 2) ──────
+#: One plain line per card, shown under it and on exported images. The two hour
+#: cards have a second wording for when hours are the year's own.
+_HOW_COUNTED = {
+    "games_played": "Games with a dated sign of play in the year (an unlock date, a stored last-played date or a Switch play day); a game on several platforms counts once.",
+    "comebacks": "Games whose latest dated unlock or Switch play day before this year was at least two years earlier, and that show a sign of play this year.",
+    "taste": "Genres and tags of the games played this year, each sized by how many of those games carry it.",
+    "completion": "Platinum trophies and games at 100%, dated by the last unlock or the stored completion date; achievement totals are all-time.",
+    "calendar": "Days with an unlock date, a stored last-played date or a Switch play day, cut at midnight in {zone}; shown from 20 such days spread over at least 6 weeks; no hours and no time of day.",
+    "rhythm": "The weekdays of those days with a sign of play, cut at midnight in {zone}; no hours and no time of day.",
+    "new_vs_classic": "Release year of the games played this year, from the game database.",
+    "ratings": "Your own ratings of the games played this year; never guessed.",
+    "player_type": "Rules over the counts on the other cards; a type shows only when its data exists.",
+}
+_HOURS_COUNTED = {
+    "total_hours": (
+        "Added up from weekly playtime checks during the year; play before a game's first check is not known.",
+        "Hours for the year are not counted until weekly checks cover the whole year; all-time hours are shown for context.",
+    ),
+    "top_game": (
+        "Ranked by the hours counted from weekly checks during the year.",
+        "Ranked by all-time hours of the games played this year, until weekly checks cover the whole year.",
+    ),
+    "top_ten": (
+        "Ranked by the hours counted from weekly checks during the year.",
+        "Ranked by all-time hours of the games played this year, until weekly checks cover the whole year.",
+    ),
+}
+#: Cards read straight from a stored value, not inferred from a date.
+_MEASURED = {"taste", "new_vs_classic", "ratings"}
+_FLOOR_NEEDS = {
+    "comebacks": MIN_COMEBACKS, "taste": MIN_CLOUD_GAMES, "calendar": MIN_CALENDAR_DAYS,
+    "rhythm": MIN_RHYTHM_DAYS, "new_vs_classic": MIN_BAR_ITEMS, "ratings": MIN_RATINGS,
+}
+
+
+def _floor_counts(played: list[_Played], days: Counter, comeback_count: int) -> dict[str, int]:
+    """How many items each floored card has now, whether or not the card was drawn."""
+    return {
+        "comebacks": comeback_count,
+        "taste": sum(1 for p in played if any(w.strip() for w in [*(p.row.genres or []), *(p.row.steam_tags or [])])),
+        "calendar": len(days),
+        "rhythm": len(days),
+        "new_vs_classic": sum(1 for p in played if p.row.release_year),
+        "ratings": sum(1 for p in played if p.row.personal_rating),
+    }
+
+
+def _annotate(card: dict, played: bool, year_hours_known: bool, have: dict[str, int], zone: str) -> dict:
+    """Adds `basis` (what the numbers stand on), `floor` and `how_counted`, so a card never claims more than it has."""
+    card_id = card["id"]
+    if card_id in _HOURS_COUNTED:
+        basis = "measured" if year_hours_known and card["status"] != "no_data" else "lifetime"
+        counted = _HOURS_COUNTED[card_id][0 if basis == "measured" else 1]
+    else:
+        basis = "measured" if card_id in _MEASURED else "dated_evidence"
+        counted = _HOW_COUNTED[card_id].format(zone=zone)
+    if not played or card["status"] == "no_data":
+        basis = "none"
+    need = _FLOOR_NEEDS.get(card_id)
+    card.update(
+        basis=basis, how_counted=counted,
+        floor={"need": need, "have": have[card_id]} if need is not None else None,
+    )
+    return card
+
+
 # ── assembler ────────────────────────────────────────────────────────────────
 
 def normalize_platforms(requested: Optional[list[str]]) -> list[str]:
@@ -767,8 +839,10 @@ def build_wrap_up(
     year_hours = _year_growth(snapshots, year, set(chosen))[2] if covers_year else None
     zone = tz.zone_name(time_zone)
     days = _play_days(played, year, zone)
+    comeback_entries = _comeback_entries(played, year)
     comebacks = _comebacks(played, year)
     completion = _completion(played, year)
+    have = _floor_counts(played, days, len(comeback_entries))
     cards = {
         "total_hours": _total_hours(played, snapshots, first_weeks, year, set(chosen)),
         "games_played": _games_played(played),
@@ -792,7 +866,7 @@ def build_wrap_up(
         "year": year,
         "platforms": chosen,
         "has_activity": bool(played),
-        "cards": [cards[c] for c in CARD_ORDER],
+        "cards": [_annotate(cards[c], bool(played), year_hours is not None, have, zone) for c in CARD_ORDER],
     }
 
 

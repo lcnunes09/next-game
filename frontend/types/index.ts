@@ -621,7 +621,16 @@ interface WrapUpCardOf<I extends string, D> {
   data: D
   /** How much of what the card covers has the data it needs; absent when a card measures nothing. */
   coverage?: WrapUpCoverage
+  /** What the numbers stand on; the backend always sends it (specs/year-wrap-up-truthful-data.md). */
+  basis?: WrapUpBasis
+  /** The sample floor of a card that has one: items needed and items there now. */
+  floor?: { need: number; have: number } | null
+  /** One plain line saying how the card is counted; also drawn on exported images. */
+  how_counted?: string
 }
+
+/** measured: read from stored values or weekly checks; dated_evidence: inferred from dates; lifetime: all-time only; none: nothing to stand on. */
+export type WrapUpBasis = "measured" | "dated_evidence" | "lifetime" | "none"
 
 /** Games a card covers ("12 of 14 games rated") or, for day-count cards, the days with a sign of play. */
 export type WrapUpCoverage =

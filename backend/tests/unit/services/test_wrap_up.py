@@ -881,6 +881,65 @@ def test_fifteen_games_are_called_games():
     assert "15 games played" in " ".join(t["why"] for t in [why["type"], *why["also"]])
 
 
+# ── how a card is counted: basis, floor, one line (specs/year-wrap-up-truthful-data.md, Phase 2) ──
+
+def test_every_card_says_its_basis_floor_and_how_it_is_counted():
+    _, result = cards([game(1)])
+    assert [c["id"] for c in result["cards"]] == list(w.CARD_ORDER)
+    for card in result["cards"]:
+        assert card["basis"] in {"measured", "dated_evidence", "lifetime", "none"}
+        assert card["how_counted"].endswith(".")
+        assert "floor" in card
+
+
+def test_an_empty_card_has_basis_none():
+    by_id, _ = cards([])
+    assert {c["basis"] for c in by_id.values()} == {"none"}
+
+
+def test_hours_card_is_lifetime_until_snapshots_cover_the_year():
+    by_id, _ = cards([game(1, sources=[src(minutes=600, last_played=datetime(YEAR, 3, 1))])])
+    assert by_id["total_hours"]["basis"] == "lifetime"
+    assert by_id["top_game"]["basis"] == "lifetime"
+    assert "all-time" in by_id["top_game"]["how_counted"]
+    assert "not counted" in by_id["total_hours"]["how_counted"]
+
+
+def test_hours_cards_are_measured_when_snapshots_cover_the_year():
+    g = game(1, sources=[src(minutes=600, last_played=datetime(YEAR, 3, 1))])
+    snaps = [SnapshotRow(1, "steam", date(YEAR, 1, 5), 0), SnapshotRow(1, "steam", date(YEAR, 6, 1), 600)]
+    by_id, _ = cards([g], snapshots=snaps)
+    assert by_id["total_hours"]["basis"] == "measured"
+    assert by_id["top_game"]["basis"] == "measured"
+    assert "weekly" in by_id["total_hours"]["how_counted"]
+
+
+def test_dated_cards_are_dated_evidence_and_attribute_cards_are_measured():
+    by_id, _ = cards(eight_games(genres=["RPG"]))
+    assert by_id["games_played"]["basis"] == "dated_evidence"
+    assert by_id["taste"]["basis"] == "measured"
+
+
+def test_floor_reports_what_is_needed_and_what_is_there():
+    by_id, _ = cards(eight_games(genres=["RPG"])[:7])
+    assert by_id["taste"]["floor"] == {"need": 8, "have": 7}
+    by_id, _ = cards([game(1, personal_rating=5), game(2, personal_rating=6)])
+    assert by_id["ratings"]["floor"] == {"need": 3, "have": 2}
+    assert by_id["games_played"]["floor"] is None
+
+
+def test_floor_for_calendar_counts_days_with_a_sign_of_play():
+    g = game(1, sources=[src(minutes=60, last_played=datetime(YEAR, 3, 10))])
+    by_id, _ = cards([g], evidence_days(12))
+    assert by_id["calendar"]["floor"] == {"need": 20, "have": 13}
+    assert by_id["rhythm"]["floor"] == {"need": 30, "have": 13}
+
+
+def test_how_counted_lines_do_not_promise_a_true_play_date_and_the_calendar_names_its_span():
+    by_id, _ = cards([game(1)])
+    assert "stored last-played date" in by_id["games_played"]["how_counted"]
+    assert "6 weeks" in by_id["calendar"]["how_counted"]
+
 # ── the owner's time zone (specs/year-wrap-up-truthful-data.md) ──────────────
 
 SAO_PAULO = "America/Sao_Paulo"  # UTC-3 all year since 2019
@@ -998,3 +1057,10 @@ def test_snapshot_last_played_dedupes_with_the_source_and_respects_the_year():
     g = game(1, sources=[src(minutes=60, last_played=datetime(YEAR, 5, 6))])
     days = w._play_days(w._select_played([g], [], YEAR, set(w.GROUPS), snaps), YEAR)
     assert sum(days.values()) == 1 and list(days) == [f"{YEAR}-05-06"]
+
+
+def test_how_counted_names_the_time_zone_the_days_are_cut_in():
+    result = w.build_wrap_up([game(1)], [], YEAR, None, [], None, "Europe/Lisbon")
+    by_id = {c["id"]: c for c in result["cards"]}
+    assert "midnight in Europe/Lisbon" in by_id["calendar"]["how_counted"]
+    assert "midnight in Europe/Lisbon" in by_id["rhythm"]["how_counted"]
