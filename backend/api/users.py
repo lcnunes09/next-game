@@ -4,9 +4,9 @@ from sqlalchemy.orm import Session
 from database import get_db
 from api.deps import current_steam_id, current_user
 from models import User
-from schemas import UserRead
+from schemas import TimeZoneUpdate, UserRead
 import platforms
-from services import sync_state
+from services import sync_state, time_zone
 
 router = APIRouter()
 
@@ -22,7 +22,18 @@ def get_user(db: Session = Depends(get_db), user: User = Depends(current_user)):
         avatar_url=user.avatar_url,
         created_at=user.created_at,
         last_sync_at=account.last_sync_at if account else None,
+        time_zone=time_zone.zone_name(user.time_zone),
     )
+
+
+@router.put("/time-zone", response_model=UserRead)
+def set_time_zone(body: TimeZoneUpdate, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Save the zone the year wrap-up uses to cut days (specs/year-wrap-up-truthful-data.md)."""
+    if not time_zone.is_valid(body.time_zone):
+        raise HTTPException(status_code=422, detail="time_zone must be an IANA zone name such as Europe/Lisbon")
+    user.time_zone = body.time_zone
+    db.commit()
+    return get_user(db=db, user=user)
 
 
 @router.delete("", status_code=204)

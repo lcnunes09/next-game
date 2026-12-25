@@ -89,7 +89,7 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
             <h3 className="text-xl font-semibold text-text-primary">Your {year} hours are not counted for the whole year</h3>
             {monthsChart}
             <p className="text-xs text-text-muted">
-              Months with a bar are counted from the play log and weekly checks{log_since ? `, the log starting ${log_since}` : ""}; months are UTC months, the first month may be partial and each figure is at least what you played. Months with a dashed line are not counted.
+              Months with a bar are counted from the play log and weekly checks{log_since ? `, the log starting ${log_since}` : ""}; months follow your time zone, the first month may be partial and each figure is at least what you played. Months with a dashed line are not counted.
               {unplaced_hours ? ` ${unplaced_hours} more hours cannot be placed in one month.` : ""}
             </p>
             <p className="text-xs text-text-muted">For context, the games you played this year hold {formatHours(lifetime_hours)} all-time hours.</p>

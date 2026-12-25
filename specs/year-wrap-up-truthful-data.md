@@ -37,7 +37,7 @@ An audit of the twelve cards and the player types against the stored data found 
 ### Also approved (owner, 2026-12-25)
 - [ ] A play-change log: on each sync, one row per game and platform whose lifetime minutes grew (user, game, platform, date observed, minutes gained, days since the last check). Ids, minutes and dates only; no back-fill; removable with the existing `playtime-history delete`; part of backups; Switch records no minutes. A day counts as a play day only when the gap since the last check is 2 days or less; otherwise it is "played between X and Y".
 - [ ] Daily scheduled Xbox and PlayStation syncs, inside the existing PlayStation request budget and off during quiet hours.
-- [ ] A time zone setting. Days and weekdays are computed in the owner's zone from stored timestamps (unlock and last-played times); Switch play days are already dates and stay as they are. Default UTC until set.
+- [x] A time zone setting (Settings > Profile; `users.time_zone`, migration 0078). Days and weekdays are computed in the owner's zone from stored timestamps (unlock and last-played times); Switch play days are already dates and stay as they are. Default UTC until set. The calendar and rhythm notes name the zone. Only play days use it: which games count as played this year, and the weekly snapshot weeks (Monday, UTC), still follow UTC.
 
 ### Out of scope
 - Time of play. No platform API in use provides it.
@@ -75,7 +75,7 @@ Changes listed in section 2.
 Remove the 2026 headline, use Steam's two-week figure for its first snapshot, read snapshot `last_played`, stop the Steam fallback day.
 
 ### Phase 5 — New data (approved)
-Play-change log, daily Xbox and PlayStation syncs, time zone setting. Hours by month then come from the log and snapshots; the wrap-up reads both and labels the basis. As built: a month takes the larger of the log and the weekly checks (each is a floor, and the log may start mid-month); a month with no rows is not counted, never zero; a log row whose window began in an earlier month is reported as unplaced hours and sits in no month; a partly covered year shows only months the log touches, with no year total; months are UTC months until the time zone setting (PR 442) is used here.
+Play-change log, daily Xbox and PlayStation syncs, time zone setting. Hours by month then come from the log and snapshots; the wrap-up reads both and labels the basis. As built: a month takes the larger of the log and the weekly checks (each is a floor, and the log may start mid-month); a month with no rows is not counted, never zero; a log row whose window began in an earlier month is reported as unplaced hours and sits in no month; a partly covered year shows only months the log touches, with no year total; months follow the owner's saved time zone (the day a change was seen and the day its window began are cut with the same helper), and the card names the zone.
 
 ### Phase 6 — Optional
 Xbox rarity probe (prints field names and a count only). Status 2026-12-25: the title history has an account total and a per-title flag with no date, their meaning is unverified, and the first run could not see unlocked achievements; the card says "not counted yet" until the fixed probe is re-run, achievements per month, most active month.
@@ -103,3 +103,4 @@ Still open: the shorter wording for "dated sign of play" in pages and images (bu
 |---|---|---|
 | 2026-12-25 | Initial draft from the data audit | Claude |
 | 2026-12-25 | Owner decisions recorded, play-change log, daily syncs and time zone added, approved | Claude |
+| 2026-12-25 | Time zone setting built; its scope (play days only) written down | Claude |

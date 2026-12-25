@@ -149,3 +149,45 @@ async def test_play_change_log_gives_monthly_hours_and_hides_hidden_games(client
     card = {c["id"]: c for c in (await client.get("/api/wrap-up")).json()["cards"]}["total_hours"]
     assert card["data"]["by_month"][2] == 1.5
     assert card["data"]["log_since"] == when.date().isoformat()
+
+
+async def test_play_change_months_follow_the_owners_time_zone(client: AsyncClient, db):
+    """A change seen at 03:00 UTC on 1 April is still 31 March in Los Angeles (specs/year-wrap-up-truthful-data.md)."""
+    user = make_user(db)
+    ug, _ = _played_game(db, user, "Late Night", 3)
+    seen = datetime(YEAR, 4, 1, 3, 0)
+    db.add(PlayChange(user_id=user.id, game_id=ug.game_id, platform="steam", observed_on=seen.date(),
+                      minutes_gained=120, window_start=datetime(YEAR, 3, 30, 12, 0),
+                      days_since_check=2, recorded_at=seen))
+    db.commit()
+
+    def data(body):
+        return {c["id"]: c for c in body["cards"]}["total_hours"]["data"]
+
+    utc = data((await client.get("/api/wrap-up", params={"year": YEAR})).json())
+    assert "by_month" not in utc  # the window crosses March into April, so no month can hold it
+    await client.put("/api/users/time-zone", json={"time_zone": "America/Los_Angeles"})
+    local = data((await client.get("/api/wrap-up", params={"year": YEAR})).json())
+    assert local["by_month"][2] == 2.0 and local["unplaced_hours"] == 0.0
+
+
+async def test_play_days_use_the_zone_the_owner_saved(client: AsyncClient, db):
+    """Mondays at 01:00 UTC are Sunday evenings in Sao Paulo (specs/year-wrap-up-truthful-data.md)."""
+    user = make_user(db)
+    game = make_game(db, steam_appid=77, name="Night Run")
+    ug = make_user_game(db, user, game, playtime_minutes=60, status="playing")
+    source = make_user_game_source(db, ug, "steam", playtime_minutes=60)
+    for k in range(35):
+        db.add(UserGameAchievement(
+            user_game_source_id=source.id, external_key=f"A{k}", name=f"A{k}",
+            unlocked=True, unlocked_at=datetime(YEAR, 1, 5, 1, 0) + timedelta(weeks=k),
+        ))
+    db.commit()
+
+    def weekdays(body):
+        return {c["id"]: c for c in body["cards"]}["rhythm"]["data"]["weekday_days"]
+
+    assert weekdays((await client.get("/api/wrap-up", params={"year": YEAR})).json())[0] == 35
+    await client.put("/api/users/time-zone", json={"time_zone": "America/Sao_Paulo"})
+    after = weekdays((await client.get("/api/wrap-up", params={"year": YEAR})).json())
+    assert after[0] == 0 and after[6] == 35
