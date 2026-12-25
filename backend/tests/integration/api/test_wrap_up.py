@@ -211,3 +211,21 @@ async def test_play_days_use_the_zone_the_owner_saved(client: AsyncClient, db):
     await client.put("/api/users/time-zone", json={"time_zone": "America/Sao_Paulo"})
     after = weekdays((await client.get("/api/wrap-up", params={"year": YEAR})).json())
     assert after[0] == 0 and after[6] == 35
+
+
+async def test_only_hand_set_played_statuses_make_a_finisher(client: AsyncClient, db):
+    # Sync-set Played rows are not "marked" (specs/year-wrap-up-truthful-data.md, Phase 3).
+    user = make_user(db)
+    for i in range(1, 7):
+        ug, _ = _played_game(db, user, f"Auto {i}", i)
+        ug.status = "played"
+    db.commit()
+    data = {c["id"]: c for c in (await client.get("/api/wrap-up")).json()["cards"]}["player_type"]["data"]
+    assert "finisher" not in {t["key"] for t in [data["type"], *data["also"]]}
+
+    for ug in db.query(type(ug)).filter_by(user_id=user.id).all():
+        ug.status_locked = True
+    db.commit()
+    data = {c["id"]: c for c in (await client.get("/api/wrap-up")).json()["cards"]}["player_type"]["data"]
+    finisher = next(t for t in [data["type"], *data["also"]] if t["key"] == "finisher")
+    assert "marked 6 games finished" in finisher["why"]
