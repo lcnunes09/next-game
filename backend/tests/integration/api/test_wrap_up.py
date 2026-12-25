@@ -3,7 +3,7 @@ from datetime import timedelta, date, datetime
 
 from httpx import AsyncClient
 
-from models import PlaytimeSnapshot, SwitchPlayDay, UserGameAchievement, UserGameSource
+from models import PlayChange, PlaytimeSnapshot, SwitchPlayDay, UserGameAchievement, UserGameSource
 from tests.conftest import make_game, make_user, make_user_game, make_user_game_source
 
 YEAR = date.today().year
@@ -132,3 +132,20 @@ async def test_hidden_games_snapshots_are_not_counted(client: AsyncClient, db):
     db.commit()
     cards = {c["id"]: c for c in (await client.get("/api/wrap-up")).json()["cards"]}
     assert cards["total_hours"]["status"] == "needs_data"
+
+
+async def test_play_change_log_gives_monthly_hours_and_hides_hidden_games(client: AsyncClient, db):
+    """Monthly hours come from the log (specs/year-wrap-up-truthful-data.md, Phase 5)."""
+    user = make_user(db)
+    ug, _ = _played_game(db, user, "Logged", 1)
+    hidden, _ = _played_game(db, user, "Hidden", 2)
+    hidden.hidden = True
+    when = datetime(YEAR, 3, 10, 6, 0)
+    for game_id, minutes in ((ug.game_id, 90), (hidden.game_id, 600)):
+        db.add(PlayChange(user_id=user.id, game_id=game_id, platform="steam", observed_on=when.date(),
+                          minutes_gained=minutes, window_start=when - timedelta(days=1),
+                          days_since_check=1, recorded_at=when))
+    db.commit()
+    card = {c["id"]: c for c in (await client.get("/api/wrap-up")).json()["cards"]}["total_hours"]
+    assert card["data"]["by_month"][2] == 1.5
+    assert card["data"]["log_since"] == when.date().isoformat()

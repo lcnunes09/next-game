@@ -638,6 +638,10 @@ export type WrapUpCard =
       tracked_since?: string | null
       /** True when the figure is a floor: play before tracking is not known. */
       at_least?: boolean
+      /** First day the play log saw a change this year (ISO date); only with by_month. */
+      log_since?: string | null
+      /** Hours whose window spans two months, so they sit in no month. */
+      unplaced_hours?: number
     }>
   | WrapUpCardOf<"games_played", {
       count: number

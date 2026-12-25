@@ -39,4 +39,5 @@ def get_wrap_up(
             raise HTTPException(status_code=422, detail=f"unknown platform: {', '.join(unknown)}")
 
     games, events, snapshots, first_weeks = wrap_up.load_rows(db, user, chosen_year)
-    return wrap_up.build_wrap_up(games, events, chosen_year, requested, snapshots, first_weeks)
+    return wrap_up.build_wrap_up(games, events, chosen_year, requested, snapshots, first_weeks,
+                                  wrap_up.load_changes(db, user, chosen_year))

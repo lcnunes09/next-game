@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from services import wrap_up as w
-from services.wrap_up import EventRow, GameRow, SnapshotRow, SourceRow
+from services.wrap_up import ChangeRow, EventRow, GameRow, SnapshotRow, SourceRow
 
 YEAR = 2026
 
@@ -38,8 +38,8 @@ def game(gid, name="Game", sources=None, **kw):
     )
 
 
-def cards(games, events=(), platforms=None, snapshots=()):
-    result = w.build_wrap_up(list(games), list(events), YEAR, platforms, list(snapshots))
+def cards(games, events=(), platforms=None, snapshots=(), changes=()):
+    result = w.build_wrap_up(list(games), list(events), YEAR, platforms, list(snapshots), changes=list(changes))
     return {c["id"]: c for c in result["cards"]}, result
 
 
@@ -879,3 +879,62 @@ def test_fifteen_games_are_called_games():
     why = cards([game(i, f"G{i}", [src(minutes=1, last_played=datetime(YEAR, 1, 1))]) for i in range(1, 16)])[0][
         "player_type"]["data"]
     assert "15 games played" in " ".join(t["why"] for t in [why["type"], *why["also"]])
+
+
+# ── monthly hours from the play-change log (specs/year-wrap-up-truthful-data.md, Phase 5) ──
+
+def chg(gid, day, minutes, platform="steam", gap=1):
+    return ChangeRow(gid, platform, day, day - timedelta(days=gap), minutes)
+
+
+def hours_data(changes, snapshots=(), platforms=None):
+    return cards([game(1)], snapshots=snapshots, changes=changes, platforms=platforms)[0]["total_hours"]["data"]
+
+
+def test_log_rows_give_hours_for_the_months_they_cover_and_no_headline_for_the_year():
+    data = hours_data([chg(1, date(YEAR, 12, 24), 90), chg(1, date(YEAR, 12, 26), 30)])
+    assert data["by_month"][11] == 2.0
+    assert all(m is None for m in data["by_month"][:11])
+    assert data["hours"] is None
+    assert data["log_since"] == f"{YEAR}-12-24"
+
+
+def test_a_month_without_log_rows_is_unknown_not_zero():
+    data = hours_data([chg(1, date(YEAR, 3, 3), 60), chg(1, date(YEAR, 5, 3), 60)])
+    assert data["by_month"][2] == 1.0 and data["by_month"][4] == 1.0
+    assert data["by_month"][3] is None
+
+
+def test_a_log_row_whose_window_crosses_a_month_is_not_placed_in_either():
+    data = hours_data([chg(1, date(YEAR, 4, 2), 600, gap=10), chg(1, date(YEAR, 4, 20), 60)])
+    assert data["by_month"][3] == 1.0
+    assert data["unplaced_hours"] == 10.0
+
+
+def test_log_rows_of_other_years_and_unselected_platforms_are_ignored():
+    rows = [chg(1, date(YEAR - 1, 12, 30), 60), chg(1, date(YEAR, 6, 1), 60, "xbox")]
+    data = hours_data(rows, platforms=["steam"])
+    assert "by_month" not in data and data["hours"] is None
+
+
+def test_the_log_wins_over_snapshots_for_a_month_both_cover():
+    snaps = [snap(1, date(YEAR, 12, 21), 0), snap(1, date(YEAR, 12, 28), 600)]
+    data = hours_data([chg(1, date(YEAR, 12, 24), 120)], snapshots=snaps)
+    assert data["by_month"][11] == 2.0
+
+
+def test_snapshot_months_stay_when_the_log_has_none_for_them():
+    snaps = [snap(1, date(YEAR, 1, 5), 0), snap(1, date(YEAR, 1, 12), 60)]
+    data = hours_data([chg(1, date(YEAR, 2, 3), 120)], snapshots=snaps)
+    assert data["by_month"][0] == 1.0 and data["by_month"][1] == 2.0
+
+
+def test_the_year_headline_is_the_sum_of_months_when_tracking_covers_the_year():
+    snaps = [snap(1, date(YEAR, 1, 5), 0), snap(1, date(YEAR, 1, 12), 60)]
+    data = hours_data([chg(1, date(YEAR, 2, 3), 120)], snapshots=snaps)
+    assert data["hours"] == 3.0
+
+
+def test_no_log_rows_leave_the_card_as_before():
+    data = hours_data([])
+    assert data["hours"] is None and "by_month" not in data
