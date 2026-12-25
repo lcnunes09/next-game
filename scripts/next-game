@@ -470,8 +470,7 @@ usage() {
     "was stored, what Steam says now, which achievements are still locked (hidden ones" \
     "are marked), whether Steam's own list for the game differs from your account's," \
     "why Steam did not answer when it did not, and any other platform copy added to the" \
-    "same total. It changes only that one game." \
-    "Example: next-game refresh-achievements \"Portal 2\""
+    "same total. It changes only that one game."
   help_section "Recommendation checks"
   help_cmd "recs-compare [folder]" "recs-compare" \
     "Check whether a heavier ranking method would pick your games better than the" \

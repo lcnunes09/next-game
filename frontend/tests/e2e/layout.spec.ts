@@ -147,6 +147,13 @@ test.describe("Layout contract", () => {
   }
 
   test("every page title has the same anatomy and sits in the same place", async ({ page }) => {
+    // This one test visits every route in turn, so its time grows with the
+    // route list: the shared per-test limit is sized for a single page. On a
+    // cold dev server each route also compiles on its first visit. The value is
+    // a total ceiling (15 s for each route), not a per-route cap: every wait
+    // below still fails on its own limit, so a broken route fails quickly.
+    // Only this test gets it, rather than raising the limit for every test.
+    test.setTimeout(AUTHENTICATED_ROUTES.length * 15_000)
     await page.setViewportSize({ width: 1440, height: 1000 })
     await setup(page)
     const seen: Record<string, { x: number; y: number; size: string; icon: number; subtitle: number; edge: number }> = {}
