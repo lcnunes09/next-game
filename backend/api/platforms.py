@@ -36,7 +36,7 @@ from database import get_db
 from models import User
 from models import PlatformAccount, UserGame, UserGameSource
 from services.rate_limiter import RateLimitTimeout
-from services import nintendo, ps_plus_sync, psn, sync_messages, sync_state, token_crypto, xbox
+from services import nintendo, play_changes, ps_plus_sync, psn, sync_messages, sync_state, token_crypto, xbox
 
 router = APIRouter()
 
@@ -679,5 +679,7 @@ def unlink_platform(platform: str, user: User = Depends(current_user), db: Sessi
     if account is None:
         raise HTTPException(status_code=404, detail=f"No {platforms.label(platform)} account is linked")
     db.delete(account)
+    # A different account's totals must not read as play against this one's.
+    play_changes.forget_platform(db, user, platform)
     db.commit()
     logger.info("%s account unlinked for user %s", platforms.label(platform), user.id)

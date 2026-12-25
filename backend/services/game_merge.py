@@ -27,7 +27,7 @@ from models import (
     UserGameSource,
     UserWishlist,
 )
-from services import library_rollup
+from services import library_rollup, play_changes
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ _UNIQUE_FIELDS = ("steam_appid", "igdb_id")
 
 #: Tables that reference a game and have no per-user uniqueness to reconcile —
 #: their rows can simply be repointed.
-_SIMPLE_TABLES = ("recommendation_delivered", "recommendation_feedback", "user_review")
+_SIMPLE_TABLES = ("recommendation_delivered", "recommendation_feedback", "user_review", "play_changes")
 
 
 def conflicts(db: Session, loser: Game, winner: Game) -> Optional[str]:
@@ -120,6 +120,9 @@ def merge(db: Session, loser: Game, winner: Game) -> Game:
     _merge_subscription_catalog(db, loser, winner)
     _merge_playtime_snapshots(db, loser, winner)
     _merge_switch_play_days(db, loser, winner)
+    # Merged totals are not play: both games start from a fresh baseline.
+    play_changes.forget_game(db, loser.id)
+    play_changes.forget_game(db, winner.id)
     _repoint_simple_tables(db, loser, winner)
     _fill_gaps(db, loser, winner)
 

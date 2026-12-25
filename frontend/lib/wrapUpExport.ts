@@ -1,4 +1,4 @@
-import { formatHours, PLATFORM_LABEL } from "@/lib/wrapUp"
+import { formatHours, PLATFORM_LABEL, rankedHours, rankedHoursShort, rankedHoursText } from "@/lib/wrapUp"
 import type { WrapUpCard, WrapUpPlatform, WrapUpRead } from "@/types"
 
 /**
@@ -6,7 +6,7 @@ import type { WrapUpCard, WrapUpPlatform, WrapUpRead } from "@/types"
  *
  * Two steps keep the rules testable without a canvas:
  *   1. `buildExportPlan` decides WHAT may be said. It only reads cards that are
- *      `available` or `partial`, and labels lifetime hours as lifetime.
+ *      `available` or `partial`, and labels all-time hours as all-time.
  *   2. `drawExport` only draws that plan.
  * Nothing is uploaded: the image is drawn on a canvas and saved by the browser.
  */
@@ -61,7 +61,10 @@ export function buildExportPlan(read: WrapUpRead, kind: ExportKind, name: string
   // Year hours lead only when the snapshots really produced them; otherwise the games count does.
   const headline =
     hours && hours.hours !== null
-      ? { value: formatHours(hours.hours), label: `hours played in ${read.year}` }
+      ? {
+          value: formatHours(hours.hours),
+          label: hours.at_least ? `hours at least, counted in ${read.year}` : `hours counted in ${read.year}`,
+        }
       : { value: String(games?.count ?? 0), label: "games played" }
 
   const platforms = games
@@ -94,12 +97,12 @@ export function buildExportPlan(read: WrapUpRead, kind: ExportKind, name: string
       ? `${plural(games.count, "game")} · ${plural(platforms.length, "platform")}`
       : null,
     topGame: top
-      ? { name: top.name, hoursLabel: top.lifetime_hours > 0 ? `${formatHours(top.lifetime_hours)} lifetime hours` : null }
+      ? { name: top.name, hoursLabel: rankedHours(top).hours > 0 ? rankedHoursText(top) : null }
       : null,
     topFive: (topTen?.entries ?? []).slice(0, TOP_ROWS[kind]).map((g) => ({
       name: g.name,
-      hours: g.lifetime_hours,
-      hoursLabel: g.lifetime_hours > 0 ? `${formatHours(g.lifetime_hours)}h lifetime` : null,
+      hours: rankedHours(g).hours,
+      hoursLabel: rankedHours(g).hours > 0 ? rankedHoursShort(g) : null,
     })),
     platforms,
     completion:

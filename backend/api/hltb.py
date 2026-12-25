@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from database import get_db
 from models import Game
 from config import get_settings
-from services import igdb_match
+from services import enrichment_state, igdb_match
 from services.rate_limiter import acquire_async, Lane, RateLimitTimeout
 
 router = APIRouter()
@@ -245,6 +245,7 @@ async def enrich_game_hltb(
     else:
         game.hltb_listed_no_data = False
     game.hltb_enriched_at = datetime.now(timezone.utc)
+    enrichment_state.record_success(game, "hltb")
     db.commit()
     return times is not None and any(times.values())
 
@@ -294,6 +295,7 @@ async def apply_manual_hltb_match(
     game.hltb_coop = times.get("hltb_coop")
     game.hltb_listed_no_data = not any(times.values())
     game.hltb_enriched_at = datetime.now(timezone.utc)
+    enrichment_state.record_success(game, "hltb")
     db.commit()
     return game
 

@@ -6,6 +6,8 @@ import {
   cloudSizes,
   formatHours,
   PLATFORM_LABEL,
+  rankedHours,
+  rankedHoursText,
 } from "@/lib/wrapUp"
 import type { WrapUpCard, WrapUpGameRef } from "@/types"
 
@@ -64,14 +66,14 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
 
   switch (card.id) {
     case "total_hours": {
-      const { hours, lifetime_hours, by_month, tracked_since } = card.data
+      const { hours, lifetime_hours, by_month, tracked_since, at_least } = card.data
       if (hours === null || !by_month) {
         return (
           <div className="space-y-3">
             <h3 className="text-xl font-semibold text-text-primary">Your {year} hours are not counted yet</h3>
-            <p className="text-sm text-text-secondary">{card.note}</p>
+            <p className="text-sm text-text-secondary">{tracked_since ? `Weekly playtime checks have run since the week of ${tracked_since}.` : "Weekly playtime checks have not started for these platforms."}</p>
             <p className="text-sm text-text-muted">
-              For context, the games you played this year hold {formatHours(lifetime_hours)} hours over their whole lifetime.
+              For context, the games you played this year hold {formatHours(lifetime_hours)} all-time hours.
             </p>
           </div>
         )
@@ -79,7 +81,7 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
       return (
         <div className="space-y-3">
           <Big>{formatHours(hours)}</Big>
-          <p className="text-text-secondary">hours counted since {tracked_since}</p>
+          <p className="text-text-secondary">{at_least ? "hours at least, counted since the week of" : "hours counted since the week of"} {tracked_since}</p>
           <BarChart
             ariaLabel="Hours counted per month"
             gap="gap-1"
@@ -140,9 +142,9 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
               {g.genres.length > 0 && <p className="text-sm text-text-muted">{g.genres.join(" · ")}</p>}
             </div>
           </div>
-          <Big>{formatHours(g.lifetime_hours)}</Big>
+          <Big>{formatHours(rankedHours(g).hours)}</Big>
           <p className="text-text-secondary">
-            lifetime hours · {Math.round(g.share_of_hours * 100)}% of the hours across the games you played
+            {rankedHours(g).basis === "year" ? "hours counted this year" : "all-time hours"} · {Math.round(g.share_of_hours * 100)}% of the hours across the games you played
           </p>
           {g.achievements ? (
             <div className="flex items-center gap-3 text-sm">
@@ -163,17 +165,19 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
 
     case "top_ten": {
       const { entries } = card.data
-      const max = entries[0]?.lifetime_hours ?? 1
+      const first = entries[0] ? rankedHours(entries[0]) : null
+      const max = first?.hours || 1
+      const yearBasis = first?.basis === "year"
       return (
         <div>
-          <p className="mb-2 text-xs text-text-muted">Lifetime hours</p>
+          <p className="mb-2 text-xs text-text-muted">{yearBasis ? "Hours counted this year" : "All-time hours"}</p>
         <ol className="space-y-2">
           {entries.map((g, i) => (
             <li key={g.game_id} className="flex items-center gap-3 text-sm">
               <span className="w-5 text-right font-orbitron text-xs text-text-muted">{i + 1}</span>
               <span className="w-40 truncate text-text-primary" title={g.name}>{g.name}</span>
-              <Bar value={g.lifetime_hours} max={max} label={`${formatHours(g.lifetime_hours)} hours`} />
-              <span className="w-14 text-right text-text-secondary">{formatHours(g.lifetime_hours)}h</span>
+              <Bar value={rankedHours(g).hours} max={max} label={rankedHoursText(g)} />
+              <span className="w-14 text-right text-text-secondary">{formatHours(rankedHours(g).hours)}h</span>
             </li>
           ))}
         </ol>
@@ -242,7 +246,7 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
           <h3 className="text-xl font-semibold text-text-primary">
             {d.total_games} game{d.total_games === 1 ? "" : "s"} taken all the way
           </h3>
-          <div className="grid gap-4 sm:grid-cols-4">
+          <div className="grid gap-4 sm:grid-cols-3">
             {columns.map((c) => (
               <div key={c.title}>
                 <p className="font-orbitron text-3xl text-warning-300">{c.games.length}</p>
@@ -250,13 +254,9 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
                 <GameList games={c.games} empty="None this year" />
               </div>
             ))}
-            <div>
-              <p className="mb-2 text-xs text-text-muted">Xbox Mythic</p>
-              <p className="text-sm text-text-muted">Not counted yet: Xbox&apos;s Mythic figures could not be matched to a date. A game with every achievement unlocked still shows under Xbox 100%.</p>
-            </div>
           </div>
           <p className="text-sm text-text-secondary">
-            Across the games you played, {d.unlocked} of {d.possible} achievements and trophies are unlocked.
+            Across the games you played, {d.lifetime_unlocked} of {d.lifetime_possible} achievements and trophies are unlocked, counted over all time.
           </p>
         </div>
       )
@@ -297,7 +297,9 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
       const d = card.data
       return (
         <div className="space-y-3">
-          <h3 className="text-xl font-semibold text-text-primary">{WEEKDAYS[d.best_weekday]}s were your day</h3>
+          <h3 className="text-xl font-semibold text-text-primary">
+            {d.best_weekday === null ? "No single day stands out" : `${WEEKDAYS[d.best_weekday]}s were your day`}
+          </h3>
           <p className="text-sm text-text-secondary">{Math.round(d.weekend_share * 100)}% of your play days fell on a weekend.</p>
           <BarChart
             ariaLabel="Play days by weekday"

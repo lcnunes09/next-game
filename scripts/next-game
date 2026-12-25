@@ -41,6 +41,7 @@ FRONTEND_PORT=3000
 # Present (containing "off") when the AI is turned off. Absent means on, which
 # is the default, so an existing install keeps working as before.
 AI_FILE="${NG_CONFIG_DIR:-$HOME/.config/next-game}/ai"
+DAILY_SYNC_FILE="${NG_CONFIG_DIR:-$HOME/.config/next-game}/daily-sync"
 # The key that encrypts stored platform tokens (specs/token-encryption.md). It
 # is created here, outside the repo, the backups and the off-machine copy, and
 # mounted read-only into the backend and workers. One key per line, newest
@@ -58,6 +59,8 @@ ENV_TEMPLATE="$REPO/.env.tpl"
 PYTHON="${NG_PYTHON:-$REPO/.venv/bin/python}"
 # The services that read the AI setting (AI_ENABLED in docker-compose.yml).
 AI_SERVICES=(backend celery celery-sync celery-beat)
+# The worker that runs the daily Xbox and PlayStation sync reads DAILY_PLATFORM_SYNC.
+DAILY_SYNC_SERVICES=(celery)
 
 say() { printf '==> %s\n' "$*"; }
 die() { printf 'next-game: %s\n' "$*" >&2; exit 1; }
@@ -70,6 +73,10 @@ ai_is_on() { [[ ! -f "$AI_FILE" ]] || [[ "$(head -n 1 "$AI_FILE")" != off ]]; }
 
 ai_state() { if ai_is_on; then printf 'on'; else printf 'off'; fi; }
 
+# Whether the daily Xbox and PlayStation sync is on: anything but a saved "off".
+daily_sync_is_on() { [[ ! -f "$DAILY_SYNC_FILE" ]] || [[ "$(head -n 1 "$DAILY_SYNC_FILE")" != off ]]; }
+daily_sync_state() { if daily_sync_is_on; then printf 'on'; else printf 'off'; fi; }
+
 # Every Compose call goes through here so the LAN, AI and key-file settings are
 # applied the same way everywhere (up, rebuild, restart, ...). The variables are
 # cleared or set from the saved settings first, so a value left in the shell
@@ -77,11 +84,12 @@ ai_state() { if ai_is_on; then printf 'on'; else printf 'off'; fi; }
 # `next-game lan on` and `next-game ai off` can. The key file is passed on only
 # once it exists: Docker would create a folder at a path that does not exist.
 compose() {
-  local host ai=true
+  local host ai=true daily=true
   local -a unset_vars=() set_vars=()
   host="$(lan_host)"
   ai_is_on || ai=false
-  set_vars+=("NG_AI_ENABLED=$ai")
+  daily_sync_is_on || daily=false
+  set_vars+=("NG_AI_ENABLED=$ai" "NG_DAILY_SYNC=$daily")
   if [[ -n "$host" ]]; then
     set_vars+=(NG_FRONTEND_BIND=0.0.0.0 "NG_PUBLIC_URL=http://$host:$FRONTEND_PORT")
   else
@@ -377,6 +385,15 @@ usage() {
     "model are kept. On by default. If the secrets come from 1Password and you" \
     "are not signed in, the command stops, changes nothing and says what to do."
 
+  help_cmd "daily-sync on|off|status" "daily-sync status" \
+    "Xbox and PlayStation sync once a day by themselves (about 07:15 and 07:30 UTC," \
+    "never in the quiet hours 01:00 to 06:00 UTC), so play can be placed on a day." \
+    "It runs only while the app is running; a day it missed is not made up." \
+    "PlayStation waits while its request budget is busy, and a sign-in that has" \
+    "expired is skipped until you link again. Off means they sync only when you" \
+    "press Sync. On by default. status shows the setting and each platform's last" \
+    "scheduled run (counts only)."
+
   help_cmd "secrets on|off|status" "secrets on" \
     "This is optional. Get your secrets (API keys, the auth secrets, the token key) from" \
     "1Password instead of the .env file. When on, the commands that start the app" \
@@ -455,11 +472,13 @@ usage() {
     "The app records each game's total playtime once a week (and after each sync)" \
     "on this computer only, so a year wrap-up can later show hours per month." \
     "Switch games keep only the days they were played (no hours), so a year wrap-up" \
-    "calendar can include them." \
-    "status: how many weekly records and Switch play days exist (counts only)." \
-    "delete: remove the whole history, including Switch play days, after you type" \
-    "delete. It cannot be rebuilt for past weeks; backups made earlier keep their" \
-    "own copy. To remove it: next-game playtime-history delete"
+    "calendar can include them. After each sync it also logs how many minutes a" \
+    "game gained since the previous check (ids, minutes and dates only)." \
+    "status: how many weekly records, Switch play days and play changes exist" \
+    "(counts only)." \
+    "delete: remove the whole history, including Switch play days and play" \
+    "changes, after you type delete. It cannot be rebuilt for past weeks; backups" \
+    "made earlier keep their own copy. To remove it: next-game playtime-history delete"
   help_section "Temporary checks"
   help_cmd "debug switch-history" "debug switch-history" \
     "A temporary check, removed once its question is answered. Asks Nintendo how" \
@@ -520,6 +539,16 @@ usage() {
     "Steam's list of offered achievements is remembered for a day, so one a developer" \
     "added very recently may be left out until the next day's sync or run." \
     "Example: next-game recompute-achievements --apply"
+  help_section "Game details"
+  help_cmd "enrichment status|retry <game>" "enrichment status" \
+    "A game's genres, play-time estimates and IGDB rating come from IGDB and" \
+    "HowLongToBeat. A lookup that fails is retried with growing waits (15 minutes," \
+    "1, 4 and 12 hours) and given up on after the fifth failure, so a game never loads" \
+    "for ever. status lists the games that are retrying, gave up, or that you own with" \
+    "no IGDB match (counts first, then one line per game, with the kind of the last" \
+    "error, never a message). retry starts one game over and asks both sites right" \
+    "now, printing what each said; <game> is part of its name (in quotes if it has" \
+    "spaces) or the number status shows. It prints game names. Needs the app running."
   help_section "Recommendation checks"
   help_cmd "recs-compare [folder]" "recs-compare" \
     "Check whether a heavier ranking method would pick your games better than the" \
@@ -884,7 +913,7 @@ cmd_playtime_history() {
     status)
       run_playtime_history_cli status || die "Could not read the playtime history. Is the app running? Try: next-game up" ;;
     delete)
-      say "This permanently deletes the whole weekly playtime history and the recorded Switch play days. Past weeks cannot be rebuilt. Backups keep their own copy."
+      say "This permanently deletes the whole weekly playtime history, the recorded Switch play days and the play changes. Past weeks cannot be rebuilt. Backups keep their own copy."
       printf 'Type delete to continue: '
       local reply
       read -r reply
@@ -936,6 +965,19 @@ cmd_refresh_achievements() {
   ensure_backend
   compose exec -T backend python -m services.achievement_refresh "$@" \
     || die "Could not refresh that game. Read the message above, or check that the app is running: next-game status"
+}
+
+# next-game enrichment status | retry <game>
+cmd_enrichment() {
+  local sub="${1:-}"
+  case "$sub" in
+    status) [[ $# -eq 1 ]] || die "Usage: next-game enrichment status | retry <game name or number>" ;;
+    retry) [[ $# -eq 2 && -n "$2" ]] || die "Usage: next-game enrichment status | retry <game name or number>" ;;
+    *) die "Usage: next-game enrichment status | retry <game name or number>" ;;
+  esac
+  ensure_backend
+  compose exec -T backend python -m services.enrichment_cli "$@" \
+    || die "That did not finish. Read the message above, or check that the app is running: next-game status"
 }
 
 # next-game recompute-achievements [--apply]
@@ -1336,6 +1378,7 @@ cmd_status() {
   say "Daily backup: $(schedule_state)"
   say "LAN access: $(lan_state)"
   say "AI: $(ai_state)"
+  say "Daily sync: $(daily_sync_state)"
   say "Secrets: $(secrets_state)"
 }
 
@@ -1467,6 +1510,42 @@ cmd_ai() {
       ;;
     status) say "AI: $(ai_state)" ;;
     *) die "usage: next-game ai on|off|status" ;;
+  esac
+}
+
+# Restarts only the worker that runs the daily sync. When the app is stopped,
+# the setting simply waits for the next `next-game up`.
+cmd_daily_sync() {
+  case "${1:-}" in
+    off|on)
+      local mode="$1" previous=""
+      if docker_ready && backend_running; then preflight_secrets "next-game daily-sync $mode"; fi
+      [[ -f "$DAILY_SYNC_FILE" ]] && previous="$(cat "$DAILY_SYNC_FILE")"
+      mkdir -p "$(dirname "$DAILY_SYNC_FILE")"
+      if [[ "$mode" == off ]]; then printf 'off\n' > "$DAILY_SYNC_FILE"; else rm -f "$DAILY_SYNC_FILE"; fi
+      if docker_ready && grep -qx backend < <(compose ps --status running --services 2>/dev/null); then
+        if ! compose up -d --no-deps "${DAILY_SYNC_SERVICES[@]}"; then
+          if [[ -n "$previous" ]]; then printf '%s\n' "$previous" > "$DAILY_SYNC_FILE"; else rm -f "$DAILY_SYNC_FILE"; fi
+          die "Could not restart the worker with the daily sync $mode, so nothing was changed: it is still $(daily_sync_state). If the secrets come from 1Password, sign in to it (unlock the 1Password app, or run: eval \$(op signin)) and run: next-game daily-sync $mode. To avoid 1Password, run: next-game secrets off"
+        fi
+      else
+        say "The app is not running. The setting applies the next time you run: next-game up"
+      fi
+      if [[ "$mode" == off ]]; then
+        say "Daily sync is off: Xbox and PlayStation sync only when you press Sync."
+      else
+        say "Daily sync is on: Xbox about 07:15 UTC and PlayStation about 07:30 UTC, while the app is running."
+      fi
+      ;;
+    status)
+      say "Daily sync: $(daily_sync_state)"
+      say "Xbox about 07:15 UTC, PlayStation about 07:30 UTC, never in the quiet hours (01:00 to 06:00 UTC)."
+      say "It runs only while the app is running; a day it missed is not made up."
+      if docker_ready && backend_running; then
+        compose exec -T backend python -m services.daily_sync_cli status || say "Could not read the last runs."
+      fi
+      ;;
+    *) die "usage: next-game daily-sync on|off|status" ;;
   esac
 }
 
@@ -1848,11 +1927,13 @@ main() {
     logs) cmd_logs "$@" ;;
     llm) cmd_llm "$@" ;;
     ai) cmd_ai "$@" ;;
+    daily-sync) cmd_daily_sync "$@" ;;
     chat-data) cmd_chat_data "$@" ;;
     playtime-history) cmd_playtime_history "$@" ;;
     unlock-dates) cmd_unlock_dates "$@" ;;
     debug) cmd_debug "$@" ;;
     refresh-achievements) cmd_refresh_achievements "$@" ;;
+    enrichment) cmd_enrichment "$@" ;;
     recompute-achievements) cmd_recompute_achievements "$@" ;;
     recs-compare) cmd_recs_compare "$@" ;;
     secrets) cmd_secrets "$@" ;;

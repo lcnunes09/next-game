@@ -97,8 +97,8 @@ Hours in the year (growth between weekly snapshots, shown per month, never from 
 Story (1080 × 1920) and poster (1080 × 1350) PNGs, drawn on a canvas in the browser and saved by the browser's own download. Nothing is uploaded and no dependency is added.
 
 - The account name is left off by default. A switch on the page turns it on; only then is the account read.
-- Only cards that are `available` or `partial` are drawn. `needs_data` and `no_data` cards are left out, never shown as real numbers. Mythic never shows a number.
-- The headline is hours in the year only when snapshots produced them; otherwise it is the games count. Lifetime hours are always labelled "lifetime".
+- Only cards that are `available` or `partial` are drawn. `needs_data` and `no_data` cards are left out, never shown as real numbers. Mythic never appears.
+- The headline is hours in the year only when snapshots produced them; otherwise it is the games count. Lifetime hours are labelled "all-time" (see specs/year-wrap-up-truthful-data.md), and counted year hours are labelled "at least".
 - The platform bar splits by games, not hours. The finished-games total is the distinct count from the card, and long lines are fitted or wrapped inside the image.
 - Cover art is not drawn yet: store CDNs do not allow canvas reads, which would block saving. A later step could fetch covers through the backend.
 

@@ -494,18 +494,41 @@ def run_psn_sync(db, account) -> dict:
         db.commit()
 
 
+@celery_app.task(name="tasks.sync_tasks.scheduled_platform_sync_task")
+def scheduled_platform_sync_task(platform: str):
+    """Once a day per platform: queue the Xbox or PlayStation sync when it is safe
+    (specs/year-wrap-up-truthful-data.md). The sync itself is the one a press of Sync runs."""
+    from datetime import datetime, timezone
+
+    from config import get_settings
+    from database import SessionLocal
+    import platforms
+    from services import scheduled_syncs
+
+    tasks = {
+        platforms.XBOX: sync_xbox_library_task.delay,
+        platforms.PLAYSTATION: sync_psn_library_task.delay,
+    }
+    db = SessionLocal()
+    try:
+        return scheduled_syncs.run_scheduled(
+            db, platform, datetime.now(timezone.utc), tasks, enabled=get_settings().daily_platform_sync
+        )
+    finally:
+        db.close()
+
+
 @celery_app.task(name="tasks.sync_tasks.sync_psn_library_task", bind=True, max_retries=2)
 def sync_psn_library_task(self, user_id: int = None):
     """
     Sync the linked PlayStation library.
 
-    Deliberately absent from celery_app.py's beat_schedule — PSN sync only
-    ever runs when a user explicitly triggers it. Two reasons: the npsso
-    credential expires roughly every 10 days with no silent renewal (measured
-    against a real account, not the ~60 days PSNAWP's own docs claim), so a
-    background schedule would routinely find nothing to do and just accumulate
-    stale-token errors; and there is no rate-limit headroom on a single PSN
-    account to spend on speculative syncs nobody asked for.
+    Run by a press of Sync, and once a day by scheduled_platform_sync_task,
+    which only queues it while the sign-in is valid and the request window has
+    room: the npsso credential expires roughly every 10 days with no silent
+    renewal, so an expired one is skipped there instead of accumulating
+    stale-token errors, and the single PSN account has little rate-limit
+    headroom to spend.
 
     PSNAWP is synchronous, unlike xbox-webapi — no run_async needed here.
     """
@@ -663,6 +686,29 @@ def sync_switch_library_task(self, user_id: int = None):
 IGDB_ENRICH_BATCH = 500  # games per run
 
 
+def _record_lookup_failure(db, game, source: str, exc: BaseException, name: str) -> None:
+    """Count a failed lookup. Never raises: a game the failure itself removed
+    (a merge that was rolled back half-way) must not stop the rest of the batch."""
+    from services import enrichment_state
+
+    try:
+        if enrichment_state.record_failure(db, game, source, exc) == "gave_up":
+            logger.warning("%s enrichment gave up on %r after repeated failures", source.upper(), name)
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        logger.exception("Could not record the failed %s lookup for %r", source, name)
+
+
+def _lookup_due(model, source: str):
+    """SQL filter: the lookup is not waiting out a back-off."""
+    from datetime import datetime, timezone
+
+    from sqlalchemy import or_
+
+    column = getattr(model, f"{source}_next_attempt_at")
+    return or_(column.is_(None), column <= datetime.now(timezone.utc).replace(tzinfo=None))
+
+
 def enrich_pending_games(db, batch_size: int = IGDB_ENRICH_BATCH) -> dict:
     """
     Match the next batch of unenriched games to IGDB.
@@ -683,10 +729,12 @@ def enrich_pending_games(db, batch_size: int = IGDB_ENRICH_BATCH) -> dict:
     # Every game awaiting enrichment, not only the Steam ones. The old filter
     # meant an Xbox title could never be enriched at all.
     owned = select(UserGame.game_id).distinct().scalar_subquery()
+    # Games waiting out a back-off are left alone, and games that never failed
+    # go first, so a few that keep failing cannot hold back the rest.
     games = (
         db.query(Game)
-        .filter(Game.igdb_enriched_at.is_(None))
-        .order_by(Game.id.in_(owned).desc(), Game.id)
+        .filter(Game.igdb_enriched_at.is_(None), _lookup_due(Game, "igdb"))
+        .order_by(Game.id.in_(owned).desc(), Game.igdb_attempts, Game.id)
         .limit(batch_size)
         .all()
     )
@@ -707,7 +755,7 @@ def enrich_pending_games(db, batch_size: int = IGDB_ENRICH_BATCH) -> dict:
             logger.info("IGDB enrichment stopping early — rate limit budget exhausted (%d/%d processed)",
                         processed, len(games))
             break
-        except Exception:
+        except Exception as exc:
             # A failed flush poisons the session. Without this rollback every
             # remaining game raises PendingRollbackError, and one bad row costs
             # the whole run — which is how 181 library games sat unenriched
@@ -716,6 +764,9 @@ def enrich_pending_games(db, batch_size: int = IGDB_ENRICH_BATCH) -> dict:
             failed += 1
             processed += 1
             logger.exception("IGDB enrichment failed for %r", name)
+            # Counted, backed off and finally given up on, instead of being
+            # picked again on the very next run.
+            _record_lookup_failure(db, game, "igdb", exc, name)
 
     return {"processed": processed, "enriched": enriched, "failed": failed}
 
@@ -1321,6 +1372,56 @@ RECHECK_UNMATCHED_LOCK_KEY = "recheck_unmatched_active"
 RECHECK_UNMATCHED_LOCK_TTL = 3600
 
 
+def enrich_pending_hltb_games(db, batch_size: int = 100, cancelled=lambda: False, progress=lambda done: None) -> dict:
+    """
+    Look up the next batch of games on HowLongToBeat.
+
+    Library games go first, then games that never failed before games that did,
+    and a game waiting out a back-off is left alone: a few games whose lookup
+    keeps raising used to fill the batch on every run and hold back every game
+    behind them. A raised error is counted and backed off (see
+    services/enrichment_state.py); waiting on the rate limiter is not an error.
+
+    Kept separate from the Celery task so it can be called and tested directly.
+    """
+    from sqlalchemy import select
+
+    from models import Game, UserGame
+    from api.hltb import enrich_game_hltb
+    from services.rate_limiter import RateLimitTimeout
+
+    owned = select(UserGame.game_id).distinct().scalar_subquery()
+    games = (
+        db.query(Game)
+        .filter(Game.hltb_enriched_at.is_(None), _lookup_due(Game, "hltb"))
+        .order_by(Game.id.in_(owned).desc(), Game.hltb_attempts, Game.id)
+        .limit(batch_size)
+        .all()
+    )
+    processed = 0
+    failed = 0
+    for game in games:
+        if cancelled():
+            logger.info("HLTB enrichment cancelled by user (%d/%d processed)", processed, len(games))
+            break
+        name = game.name
+        try:
+            run_async(enrich_game_hltb(game, db))
+            processed += 1
+            progress(processed)
+        except RateLimitTimeout:
+            logger.info("HLTB enrichment stopping early — rate limit budget exhausted (%d/%d processed)",
+                        processed, len(games))
+            break
+        except Exception as exc:
+            db.rollback()
+            processed += 1
+            failed += 1
+            logger.exception("HLTB enrichment failed for %r", name)
+            _record_lookup_failure(db, game, "hltb", exc, name)
+    return {"processed": processed, "failed": failed}
+
+
 @celery_app.task(name="tasks.sync_tasks.enrich_hltb_task", bind=True, max_retries=3)
 def enrich_hltb_task(self, batch_size: int = 100):
     """
@@ -1334,8 +1435,6 @@ def enrich_hltb_task(self, batch_size: int = 100):
     """
     from database import SessionLocal
     from models import Game
-    from api.hltb import enrich_game_hltb
-    from services.rate_limiter import RateLimitTimeout
     from celery import current_app
 
     db = SessionLocal()
@@ -1361,33 +1460,18 @@ def enrich_hltb_task(self, batch_size: int = 100):
             f"{0}:{total_unenriched}:{self.request.id}"
         )
 
-        games = db.query(Game).filter(Game.hltb_enriched_at.is_(None)).limit(batch_size).all()
-        results = []
-
-        for idx, game in enumerate(games, 1):
-            if redis_client.get(cancel_key):
-                logger.info("HLTB enrichment cancelled by user (%d/%d processed)", len(results), len(games))
-                break
-            try:
-                success = run_async(enrich_game_hltb(game, db))
-                results.append({"appid": game.steam_appid, "success": success})
-
-                # Update progress
-                redis_client.setex(
-                    progress_key,
-                    3600,
-                    f"{idx}:{total_unenriched}:{self.request.id}"
-                )
-            except RateLimitTimeout:
-                logger.info("HLTB enrichment stopping early — rate limit budget exhausted (%d/%d processed)",
-                            len(results), len(games))
-                break
-            except Exception:
-                results.append({"appid": game.steam_appid, "success": False})
+        result = enrich_pending_hltb_games(
+            db,
+            batch_size,
+            cancelled=lambda: bool(redis_client.get(cancel_key)),
+            progress=lambda done: redis_client.setex(
+                progress_key, 3600, f"{done}:{total_unenriched}:{self.request.id}"
+            ),
+        )
 
         # Clear progress on completion
         redis_client.delete(progress_key)
-        return {"enriched": len(results), "total_remaining": total_unenriched - len(results)}
+        return {"enriched": result["processed"], "total_remaining": total_unenriched - result["processed"]}
     finally:
         redis_client.delete(HLTB_BUCKET_LOCK_KEY)
         redis_client.delete(cancel_key)
@@ -1455,7 +1539,12 @@ def recheck_unmatched_task(self, batch_size: int = RECHECK_BATCH):
     try:
         igdb_candidates = (
             db.query(Game)
-            .filter(Game.igdb_enriched_at.isnot(None), Game.igdb_match_method.in_(["none", None]))
+            .filter(
+                Game.igdb_enriched_at.isnot(None), Game.igdb_match_method.in_(["none", None]),
+                # A game given up on after errors is not "found nothing": it
+                # waits for someone to retry it (next-game enrichment retry).
+                Game.igdb_last_error.is_(None),
+            )
             .limit(batch_size)
             .all()
         )
@@ -1464,6 +1553,7 @@ def recheck_unmatched_task(self, batch_size: int = RECHECK_BATCH):
             .filter(
                 Game.hltb_enriched_at.isnot(None),
                 Game.hltb_main.is_(None), Game.hltb_extra.is_(None), Game.hltb_completionist.is_(None),
+                Game.hltb_last_error.is_(None),
             )
             .limit(batch_size)
             .all()

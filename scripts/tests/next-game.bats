@@ -27,6 +27,8 @@ echo "bind=${NG_FRONTEND_BIND-unset} url=${NG_PUBLIC_URL-unset}" >> "$NG_TEST_DI
 echo "keyfile=${NG_TOKEN_KEY_FILE-unset}" >> "$NG_TEST_DIR/key-log"
 # What the AI setting looked like for this call, for the ai tests.
 echo "ai=${NG_AI_ENABLED-unset}" >> "$NG_TEST_DIR/ai-log"
+# What the daily sync setting looked like for this call, for the daily-sync tests.
+echo "dailysync=${NG_DAILY_SYNC-unset}" >> "$NG_TEST_DIR/dailysync-log"
 # Which secrets the call could see, for the 1Password tests. Only whether they
 # are set is logged, never a value.
 echo "auth=${AUTH_SECRET:+set} steam=${STEAM_API_KEY:+set} tokenkey=${TOKEN_ENCRYPTION_KEY:+set}" >> "$NG_TEST_DIR/secret-log"
@@ -65,6 +67,9 @@ case "$*" in
       candidates) [[ -f "$NG_TEST_DIR/no-candidates" ]] || echo '{"question":"q"}' ;;
       *) echo "chat-data: ${*: -1}" ;;
     esac ;;
+  # The daily Xbox and PlayStation sync status lines.
+  "compose exec -T backend python -m services.daily_sync_cli "*)
+    echo "xbox: no scheduled run recorded yet" ;;
   # The weekly playtime history commands.
   "compose exec -T backend python -m services.playtime_history_cli "*)
     echo "playtime-history: ${*: -1}" ;;
@@ -81,6 +86,10 @@ case "$*" in
   "compose exec -T backend python -m services.achievement_refresh "*)
     [[ -f "$NG_TEST_DIR/refresh-fails" ]] && exit 1
     echo "refresh-achievements: ${*: -1}" ;;
+  # Games whose details never finish loading.
+  "compose exec -T backend python -m services.enrichment_cli "*)
+    [[ -f "$NG_TEST_DIR/enrichment-fails" ]] && exit 1
+    echo "enrichment: $*" ;;
   "volume inspect "*) [[ ! -f "$NG_TEST_DIR/no-volume" ]] ;;
   # A build stamps the images with what the script exported; ps reads it back.
   "compose up -d --build "*)
@@ -1190,6 +1199,81 @@ next_state() { cat "$NG_CONFIG_DIR/lan-host" 2>/dev/null || true; }
   [[ "$(grep -c 'host_ip: 0.0.0.0' <<< "$output")" -eq 1 ]]
 }
 
+
+# ── daily-sync on|off|status ──────────────────────────────────────────────────
+
+last_daily() { tail -n 1 "$NG_TEST_DIR/dailysync-log"; }
+
+@test "daily-sync status says on when it was never changed, with the times and the catch" {
+  run "$SCRIPTS/next-game" daily-sync status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Daily sync: on"* ]]
+  [[ "$output" == *"07:15 UTC"* ]]
+  [[ "$output" == *"07:30 UTC"* ]]
+  [[ "$output" == *"only while the app is running"* ]]
+  [[ "$output" == *"not made up"* ]]
+}
+
+@test "daily-sync status asks the backend for the last runs while the app is running" {
+  printf 'postgres\nfrontend\nbackend\n' > "$NG_TEST_DIR/running"
+  run "$SCRIPTS/next-game" daily-sync status
+  [ "$status" -eq 0 ]
+  grep -q "services.daily_sync_cli status" "$NG_TEST_CALLS"
+  [[ "$output" == *"xbox: no scheduled run recorded yet"* ]]
+}
+
+@test "daily-sync without a valid subcommand shows its usage" {
+  run "$SCRIPTS/next-game" daily-sync
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"usage: next-game daily-sync on|off|status"* ]]
+  run "$SCRIPTS/next-game" daily-sync maybe
+  [ "$status" -ne 0 ]
+}
+
+@test "daily-sync off saves the setting and restarts only the worker that runs it" {
+  printf 'postgres\nfrontend\nbackend\ncelery\n' > "$NG_TEST_DIR/running"
+  run "$SCRIPTS/next-game" daily-sync off
+  [ "$status" -eq 0 ]
+  grep -qx "compose up -d --no-deps celery" "$NG_TEST_CALLS"
+  [[ "$(last_daily)" == "dailysync=false" ]]
+  [[ "$output" == *"Daily sync is off"* ]]
+  run "$SCRIPTS/next-game" daily-sync status
+  [[ "$output" == *"Daily sync: off"* ]]
+}
+
+@test "daily-sync on after off turns it back on" {
+  "$SCRIPTS/next-game" daily-sync off
+  printf 'postgres\nbackend\ncelery\n' > "$NG_TEST_DIR/running"
+  run "$SCRIPTS/next-game" daily-sync on
+  [ "$status" -eq 0 ]
+  [[ "$(last_daily)" == "dailysync=true" ]]
+  run "$SCRIPTS/next-game" daily-sync status
+  [[ "$output" == *"Daily sync: on"* ]]
+}
+
+@test "daily-sync off only changes the setting while the app is stopped" {
+  run "$SCRIPTS/next-game" daily-sync off
+  [ "$status" -eq 0 ]
+  [ "$(count_calls "compose up -d --no-deps celery")" -eq 0 ]
+  [[ "$output" == *"next time you run: next-game up"* ]]
+}
+
+@test "daily-sync off with 1Password not signed in fails loudly and keeps the old setting" {
+  use_fake_op; write_template; secrets_on
+  : > "$NG_TEST_DIR/op-fails"
+  printf 'postgres\nfrontend\nbackend\ncelery\n' > "$NG_TEST_DIR/running"
+  run "$SCRIPTS/next-game" daily-sync off
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"1Password"* ]]
+  run "$SCRIPTS/next-game" daily-sync status
+  [[ "$output" == *"Daily sync: on"* ]]
+}
+
+@test "the help lists daily-sync with one example" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"daily-sync on|off|status"* ]]
+  [[ "$(help_entry daily-sync | grep -c 'Example: next-game daily-sync status')" == 1 ]]
+}
 
 # ── ai on|off|status ──────────────────────────────────────────────────────────
 
@@ -3044,6 +3128,48 @@ FAKE
   run "$SCRIPTS/next-game" help
   [[ "$output" == *"refresh-achievements <game>"* ]]
   [[ "$output" == *"Example: next-game refresh-achievements"* ]]
+}
+
+@test "enrichment status runs the backend command" {
+  run "$SCRIPTS/next-game" enrichment status
+  [ "$status" -eq 0 ]
+  grep -q "services.enrichment_cli status" "$NG_TEST_CALLS"
+}
+
+@test "enrichment retry passes the game name to the backend as one argument" {
+  run "$SCRIPTS/next-game" enrichment retry "Grand Theft Auto VI"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Grand Theft Auto VI"* ]]
+  grep -q "services.enrichment_cli retry Grand Theft Auto VI" "$NG_TEST_CALLS"
+}
+
+@test "enrichment retry without a game shows its usage and calls nothing" {
+  run "$SCRIPTS/next-game" enrichment retry
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game enrichment"* ]]
+  run grep -q "enrichment_cli" "$NG_TEST_CALLS"
+  [ "$status" -ne 0 ]
+}
+
+@test "enrichment with an unknown word shows its usage and calls nothing" {
+  run "$SCRIPTS/next-game" enrichment wipe
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game enrichment"* ]]
+  run grep -q "enrichment_cli" "$NG_TEST_CALLS"
+  [ "$status" -ne 0 ]
+}
+
+@test "enrichment exits with an error when the backend call fails" {
+  touch "$NG_TEST_DIR/enrichment-fails"
+  run "$SCRIPTS/next-game" enrichment status
+  [ "$status" -ne 0 ]
+}
+
+@test "the help lists enrichment with an example" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"enrichment status|retry <game>"* ]]
+  [[ "$output" == *"Example: next-game enrichment status"* ]]
+  [[ "$(help_entry enrichment | grep -c 'Example: next-game enrichment status')" == 1 ]]
 }
 
 @test "recompute-achievements without --apply only reports and takes no backup" {

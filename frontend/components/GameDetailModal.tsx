@@ -17,11 +17,16 @@ import { STATUS_CONFIG } from "@/lib/statuses"
 import { ADDABLE_PLATFORM_CONFIG, PS_CONSOLE_CONFIG, platformConfig } from "@/lib/platforms"
 import { isPlatformExclusive } from "@/lib/igdbPlatforms"
 import type { UserGame, UserGameSource, GameStatus } from "@/types"
-import { updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch } from "@/lib/api"
+import { updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch, retryEnrichment } from "@/lib/api"
 import { toast } from "sonner"
 
 // Mirrors IGDB_METADATA_STALENESS_DAYS in tasks/sync_tasks.py.
 const IGDB_METADATA_STALENESS_DAYS = 90
+
+// How long the grey placeholders may stay before the view says what is going
+// on instead. The server's own lookup is capped at 8 seconds, so by now either
+// it answered or something is wrong; waiting longer only hides that.
+const DETAILS_PLACEHOLDER_TIMEOUT_MS = 20_000
 
 interface GameDetailModalProps {
   userGame?: UserGame | null  // Optional - for library games
@@ -55,6 +60,12 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const [hltbLinkInput, setHltbLinkInput] = useState("")
   const [submittingHltbLink, setSubmittingHltbLink] = useState(false)
   const [recheckingIgdb, setRecheckingIgdb] = useState(false)
+  // True once the placeholders have waited too long (or the lookup request
+  // failed): the view then stops shimmering and explains instead. `retryNonce`
+  // makes the lookup run again from Try again even when no game field changed.
+  const [detailsStalled, setDetailsStalled] = useState(false)
+  const [retryingDetails, setRetryingDetails] = useState(false)
+  const [retryNonce, setRetryNonce] = useState(0)
   const [localStatus, setLocalStatus] = useState<GameStatus>(userGame?.status ?? "backlog")
   const [statusLocked, setStatusLocked] = useState(userGame?.status_locked ?? false)
   const [localRating, setLocalRating] = useState(userGame?.personal_rating ?? 0)
@@ -198,7 +209,9 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
           applyGameUpdate(gameId, result.game)
         })
         .catch(() => {
-          if (!cancelled) toast.error(`Couldn't check for updated info on "${gameName}"`)
+          if (cancelled) return
+          setDetailsStalled(true)
+          toast.error(`Couldn't check for updated info on "${gameName}"`)
         })
     })
 
@@ -206,7 +219,19 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, game?.id, game?.igdb_enriched_at, game?.hltb_enriched_at, game?.steam_tags])
+  }, [open, game?.id, game?.igdb_enriched_at, game?.hltb_enriched_at, game?.steam_tags, retryNonce])
+
+  // Placeholders must not wait for ever: after a while, say what is going on.
+  // Switching to another game starts a fresh wait.
+  const stillLoading = !!game && liveDetailsState(userGame?.details_state, game) === "pending"
+  useEffect(() => {
+    setDetailsStalled(false)
+  }, [game?.id, open])
+  useEffect(() => {
+    if (!open || !stillLoading || detailsStalled) return
+    const timer = setTimeout(() => setDetailsStalled(true), DETAILS_PLACEHOLDER_TIMEOUT_MS)
+    return () => clearTimeout(timer)
+  }, [open, stillLoading, detailsStalled, game?.id, retryNonce])
 
   // status/rating/favorite auto-save, batched into one PATCH — mirrors what
   // the old manual Save button sent, just triggered by the change itself.
@@ -324,7 +349,28 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   // Library rows say whether details are still loading (pending), found
   // (ready) or not found (unavailable); other rows carry no state.
   const detailsState = liveDetailsState(userGame?.details_state, game)
-  const detailsPending = detailsState === "pending"
+  // Placeholders only while waiting is still reasonable; after that the note
+  // below explains and the boxes show "—" like any missing value.
+  const detailsPending = detailsState === "pending" && !detailsStalled
+  const detailsNotice: "stalled" | "gave_up" | null =
+    game.enrichment_state === "gave_up" ? "gave_up" : detailsState === "pending" && detailsStalled ? "stalled" : null
+
+  // Forget the earlier failures on the server, then ask for the details again.
+  const handleRetryDetails = async () => {
+    if (retryingDetails) return
+    const gameId = game.id
+    setRetryingDetails(true)
+    try {
+      const result = await retryEnrichment(gameId)
+      applyGameUpdate(gameId, result.game)
+      setDetailsStalled(false)
+      setRetryNonce((n) => n + 1)
+    } catch {
+      toast.error(`Couldn't restart the lookup for "${game.name}"`)
+    } finally {
+      setRetryingDetails(false)
+    }
+  }
 
   const hltbNoTimes =
     !detailsPending && !!game.hltb_enriched_at && !game.hltb_main && !game.hltb_extra
@@ -657,6 +703,24 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
               loading={detailsPending}
             />
           </div>
+          {detailsNotice && (
+            <div className="-mt-2 mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted" role="status">
+              <p>
+                {detailsNotice === "gave_up"
+                  ? "We couldn't load details for this game after several tries."
+                  : "Details for this game are taking longer than usual. The app keeps trying in the background."}
+              </p>
+              <button
+                type="button"
+                onClick={handleRetryDetails}
+                disabled={retryingDetails}
+                className="inline-flex items-center gap-1 text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <RotateCcw className={cn("h-3 w-3", retryingDetails && "animate-spin")} aria-hidden="true" />
+                Try again
+              </button>
+            </div>
+          )}
           {hltbNoTimes && (
             <div className="-mt-2 mb-4">
               <p className="text-xs text-text-muted flex items-center gap-1.5 flex-wrap">

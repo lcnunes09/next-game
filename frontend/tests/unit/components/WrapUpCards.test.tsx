@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { render, screen, within } from "@testing-library/react"
+import { cleanup, render, screen, within } from "@testing-library/react"
 import { WrapUpCardFrame } from "@/components/wrap-up/WrapUpCardFrame"
 import type { WrapUpCard } from "@/types"
 import { wrapUpFixture } from "../../fixtures/wrapUp"
@@ -22,7 +22,7 @@ describe("WrapUpCardFrame", () => {
   it("never shows fake year hours when hours need snapshots", () => {
     renderCard("total_hours")
     expect(screen.getByText(/not counted yet/)).toBeInTheDocument()
-    expect(screen.getByText(/120 hours over their whole lifetime/)).toBeInTheDocument()
+    expect(screen.getByText(/120 all-time hours/)).toBeInTheDocument()
   })
 
   it("shows the note instead of numbers for a card with no data", () => {
@@ -32,17 +32,50 @@ describe("WrapUpCardFrame", () => {
 
   it("explains partial cards under the content", () => {
     renderCard("top_game")
-    expect(screen.getByText("Lifetime hours.", { selector: "p" })).toBeInTheDocument()
+    expect(screen.getByText("All-time hours.", { selector: "p" })).toBeInTheDocument()
     expect(screen.getByText("Hades")).toBeInTheDocument()
     expect(screen.getByText("20/40")).toBeInTheDocument()
   })
 
-  it("says Mythic is not counted yet and shows no number", () => {
+  it("shows no Mythic slot and calls the achievement totals all-time", () => {
     renderCard("completion")
-    expect(screen.getByText("Xbox Mythic")).toBeInTheDocument()
-    expect(screen.getByText(/Not counted yet: Xbox.s Mythic figures/)).toBeInTheDocument()
-    expect(screen.queryByLabelText("Not counted yet")).not.toBeInTheDocument()
+    expect(screen.queryByText(/Mythic/)).not.toBeInTheDocument()
     expect(screen.getByText("Platinum Game")).toBeInTheDocument()
+    expect(screen.getByText(/30 of 60 achievements and trophies are unlocked, counted over all time/)).toBeInTheDocument()
+  })
+
+  it("labels the top game and top ten hours as all-time, or as this year's when counted", () => {
+    renderCard("top_game")
+    expect(screen.getByText(/all-time hours · 50%/)).toBeInTheDocument()
+    cleanup()
+    renderCard("top_ten")
+    expect(screen.getByText("All-time hours")).toBeInTheDocument()
+    cleanup()
+    const card = cardById("top_game")
+    if (card.id !== "top_game") throw new Error("fixture changed")
+    const year = { ...card, data: { ...card.data, hours: 12, hours_basis: "year" } } as WrapUpCard
+    render(<WrapUpCardFrame card={year} position={1} year={2026} />)
+    expect(screen.getByText(/hours counted this year · 50%/)).toBeInTheDocument()
+  })
+
+  it("names the day tracking began and shows all-time hours only as context", () => {
+    const card: WrapUpCard = {
+      id: "total_hours", status: "needs_data", note: "Weekly playtime checks have run since the week of 2026-12-21.",
+      data: { hours: null, lifetime_hours: 120, tracked_since: "2026-12-21" },
+    }
+    render(<WrapUpCardFrame card={card} position={1} year={2026} />)
+    expect(screen.getAllByText(/Weekly playtime checks have run since the week of 2026-12-21/).length).toBeGreaterThan(0)
+    expect(screen.getByText(/120 all-time hours/)).toBeInTheDocument()
+    expect(screen.queryByText(/lifetime/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/began on/)).not.toBeInTheDocument()
+  })
+
+  it("says no single day stands out when there is no leading weekday", () => {
+    const card = cardById("rhythm")
+    if (card.id !== "rhythm") throw new Error("fixture changed")
+    const flat = { ...card, data: { ...card.data, best_weekday: null } } as WrapUpCard
+    render(<WrapUpCardFrame card={flat} position={1} year={2026} />)
+    expect(screen.getByRole("heading", { name: "No single day stands out" })).toBeInTheDocument()
   })
 
   it("says Nintendo hours are known for only some titles", () => {
@@ -78,7 +111,7 @@ describe("WrapUpCardFrame", () => {
     renderCard("player_type")
     expect(screen.getByRole("heading", { name: "The Deep Diver" })).toBeInTheDocument()
     expect(screen.getByText(/your top game took 50% of hours/)).toBeInTheDocument()
-    expect(within(screen.getByRole("article")).getByText("The Night Owl")).toBeInTheDocument()
+    expect(within(screen.getByRole("article")).queryByText("The Night Owl")).not.toBeInTheDocument()
   })
 
   it("renders the remaining chart cards without error", () => {
@@ -92,11 +125,11 @@ describe("WrapUpCardFrame", () => {
   it("shows counted hours by month when snapshots exist", () => {
     const card: WrapUpCard = {
       id: "total_hours", status: "partial", note: "Counted from snapshots.",
-      data: { hours: 12.5, lifetime_hours: 120, tracked_since: "2026-03-02", by_month: [null, null, 5, 7.5, null, null, null, null, null, null, null, null] },
+      data: { hours: 12.5, at_least: true, lifetime_hours: 120, tracked_since: "2026-03-02", by_month: [null, null, 5, 7.5, null, null, null, null, null, null, null, null] },
     }
     render(<WrapUpCardFrame card={card} position={1} year={2026} />)
     expect(screen.getByText("12.5")).toBeInTheDocument()
-    expect(screen.getByText(/hours counted since 2026-03-02/)).toBeInTheDocument()
+    expect(screen.getByText(/hours at least, counted since the week of 2026-03-02/)).toBeInTheDocument()
     expect(screen.getByRole("list", { name: "Hours counted per month" })).toBeInTheDocument()
     expect(screen.getByText("Jan: not counted")).toBeInTheDocument()
     expect(screen.getByText("Mar: 5 hours")).toBeInTheDocument()

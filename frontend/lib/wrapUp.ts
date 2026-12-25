@@ -1,4 +1,4 @@
-import type { WrapUpCard, WrapUpPlatform, WrapUpStatus } from "@/types"
+import type { WrapUpCard, WrapUpGameRef, WrapUpPlatform, WrapUpStatus } from "@/types"
 
 export const WRAP_UP_PLATFORMS: { value: WrapUpPlatform; label: string }[] = [
   { value: "playstation", label: "PlayStation" },
@@ -32,6 +32,23 @@ export const CARD_TITLES: Record<WrapUpCard["id"], string> = {
   new_vs_classic: "New and classic",
   ratings: "Your ratings",
   player_type: "Player type",
+}
+
+/** The hours a ranking card sorts a game by, and whether they are all-time or the year's. */
+export function rankedHours(g: WrapUpGameRef): { hours: number; basis: "all_time" | "year" } {
+  return { hours: g.hours ?? g.lifetime_hours, basis: g.hours_basis ?? "all_time" }
+}
+
+/** "80 all-time hours" or "12 hours counted this year"; never the bare word "hours" for an all-time figure. */
+export function rankedHoursText(g: WrapUpGameRef): string {
+  const { hours, basis } = rankedHours(g)
+  return `${formatHours(hours)} ${basis === "year" ? "hours counted this year" : "all-time hours"}`
+}
+
+/** The short form for list rows: "80h all-time" or "12h counted this year". */
+export function rankedHoursShort(g: WrapUpGameRef): string {
+  const { hours, basis } = rankedHours(g)
+  return `${formatHours(hours)}h ${basis === "year" ? "counted this year" : "all-time"}`
 }
 
 /** 12.0 shows as "12", 1234.4 as "1,234.4". */

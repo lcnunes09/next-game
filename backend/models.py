@@ -219,6 +219,18 @@ class Game(Base):
     # library that hadn't been reached at all yet.
     reviews_exhausted_at = Column(DateTime, nullable=True)
 
+    # Failed IGDB / HowLongToBeat lookups (a raised error, not a "no match"):
+    # how many in a row, when the next try is allowed, and the exception CLASS
+    # of the last one (never its message). The fifth failure stamps the lookup
+    # as attempted so nothing retries it again by itself. See
+    # services/enrichment_state.py and specs/enrichment-retry.md.
+    igdb_attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    hltb_attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    igdb_next_attempt_at = Column(DateTime, nullable=True)
+    hltb_next_attempt_at = Column(DateTime, nullable=True)
+    igdb_last_error = Column(String(100), nullable=True)
+    hltb_last_error = Column(String(100), nullable=True)
+
     # Enhanced features for recommendation system (Phase 0A)
     steam_tags = Column(ARRAY(String), nullable=True)
     popularity_score = Column(Float, nullable=True)
@@ -615,6 +627,51 @@ class PlaytimeSnapshot(Base):
     last_played = Column(DateTime, nullable=True)
     synced_at = Column(DateTime, nullable=True)
     recorded_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
+class PlayChange(Base):
+    """
+    One growth in a game's lifetime minutes seen after a platform sync
+    (specs/year-wrap-up-truthful-data.md, play-change log).
+
+    minutes_gained is the growth since that game's previous check, and
+    window_start is when that check happened, so the play lies between
+    window_start and recorded_at. days_since_check is that window in whole days,
+    rounded up; a short window places the play on its observed day, a long one
+    only between two dates. observed_on is a UTC date; recorded_at is kept so
+    days can be recomputed in another time zone. Holds ids, minutes and dates
+    only, and is never back-filled.
+    """
+    __tablename__ = "play_changes"
+    __table_args__ = (Index("ix_play_changes_user_observed", "user_id", "observed_on"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    game_id = Column(Integer, ForeignKey("games.id", ondelete="CASCADE"), nullable=False)
+    platform = Column(String(20), nullable=False)
+    observed_on = Column(Date, nullable=False)
+    minutes_gained = Column(Integer, nullable=False)
+    window_start = Column(DateTime, nullable=False)
+    days_since_check = Column(Integer, nullable=False)
+    recorded_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
+class PlayBaseline(Base):
+    """
+    The highest lifetime minutes seen for one game on one platform after a sync,
+    and when it was last checked: what the next sync compares against. Only a
+    higher total moves it, so a dip and recovery is never counted as play. A game
+    seen for the first time sets a baseline and logs nothing.
+    """
+    __tablename__ = "play_baselines"
+    __table_args__ = (UniqueConstraint("user_id", "game_id", "platform", name="uq_play_baseline"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    game_id = Column(Integer, ForeignKey("games.id", ondelete="CASCADE"), nullable=False)
+    platform = Column(String(20), nullable=False)
+    minutes = Column(Integer, nullable=False)
+    checked_at = Column(DateTime, nullable=False)
 
 
 class SwitchPlayDay(Base):

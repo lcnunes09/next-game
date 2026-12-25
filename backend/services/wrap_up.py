@@ -44,6 +44,10 @@ MAX_CLOUD_WORDS = 30
 MIN_TASTE_WEIGHT_HOURS = 1.0
 #: Release years shown one by one; older ones share an "Earlier" bar.
 RELEASE_YEARS_SHOWN = 8
+#: A weekday stands out when it has this many times the average day's count.
+STANDOUT_FACTOR = 1.3
+#: The first Monday of a year is never later than this day of January.
+FIRST_WEEK_LAST_DAY = 7
 #: Fewest ratings before the ratings card counts as complete.
 MIN_RATINGS_FOR_PATTERN = 5
 
@@ -161,7 +165,8 @@ def _select_played(
     return played
 
 
-def _ref(p: _Played) -> dict:
+def _ref(p: _Played, hours: Optional[float] = None, basis: str = "all_time") -> dict:
+    """A game reference. ``hours`` is the figure a card ranks by, ``basis`` says whether it is all-time or the year's."""
     return {
         "game_id": p.row.game_id,
         "name": p.row.name,
@@ -169,6 +174,8 @@ def _ref(p: _Played) -> dict:
         "igdb_cover_url": p.row.igdb_cover_url,
         "platforms": p.groups,
         "lifetime_hours": p.hours,
+        "hours": p.hours if hours is None else hours,
+        "hours_basis": basis,
     }
 
 
@@ -178,6 +185,66 @@ def _card(card_id: str, status: str, note: str, data: Optional[dict] = None) -> 
 
 # ── cards ────────────────────────────────────────────────────────────────────
 
+def _year_growth(
+    snapshots: list[SnapshotRow], year: int, selected: set[str]
+) -> tuple[list[float], list[bool], dict[int, float]]:
+    """Hours gained per month of the year, which months were measured, and hours gained per game.
+
+    The growth between two snapshots of one game and platform is time played in
+    between. A game's first snapshot is only a baseline, and a drop is a
+    platform glitch more often than a reset, so it keeps the older baseline.
+    """
+    growth = [0.0] * 12
+    measured = [False] * 12
+    per_game: dict[int, float] = defaultdict(float)
+    series: dict[tuple[int, str], list[SnapshotRow]] = defaultdict(list)
+    for snapshot in snapshots:
+        if platform_group(snapshot.platform) in selected:
+            series[(snapshot.game_id, snapshot.platform)].append(snapshot)
+    for (game_id, _platform), rows in series.items():
+        baseline: Optional[int] = None
+        for row in sorted(rows, key=lambda r: r.week_start):
+            if row.playtime_minutes is None:
+                continue
+            if baseline is not None and row.playtime_minutes >= baseline:
+                if row.week_start.year == year:
+                    gained = (row.playtime_minutes - baseline) / 60
+                    month = row.week_start.month - 1
+                    growth[month] += gained
+                    measured[month] = True
+                    per_game[game_id] += gained
+                baseline = row.playtime_minutes
+            elif baseline is None:
+                baseline = row.playtime_minutes
+    return growth, measured, dict(per_game)
+
+
+def _tracking(
+    first_weeks: dict[str, date], year: int, selected: set[str], needed: set[str]
+) -> tuple[Optional[date], bool]:
+    """The first week of weekly checks for the chosen platforms, and whether they cover the whole year.
+
+    ``needed`` holds the platform groups with played games that report minutes.
+    Each needs a first week by the first week of the year; a group with none, or
+    one that began later, leaves part of the year uncounted. The first week is a
+    baseline, not a count: play before the second check of a game is unknown.
+    """
+    begun = {platform: d for platform, d in first_weeks.items() if platform_group(platform) in selected}
+    if not begun:
+        return None, False
+    started = {platform_group(platform) for platform in begun}
+    covered = needed <= started and max(begun.values()) <= date(year, 1, FIRST_WEEK_LAST_DAY)
+    return min(begun.values()), covered
+
+
+def _groups_with_minutes(played: list[_Played]) -> set[str]:
+    """Groups in which a played game reports minutes. Nintendo records none, so it never needs checks."""
+    return {
+        platform_group(s.platform) for p in played for s in p.sources
+        if (s.playtime_minutes or 0) > 0 and platform_group(s.platform) != "nintendo"
+    }
+
+
 def _total_hours(
     played: list[_Played],
     snapshots: list[SnapshotRow],
@@ -186,42 +253,31 @@ def _total_hours(
     selected: set[str],
 ) -> dict:
     lifetime = round(sum(p.minutes for p in played) / 60, 1)
-    # The growth between two snapshots of one game and platform is time played
-    # in between. A game's first snapshot is only a baseline, and a drop is a
-    # platform glitch more often than a reset, so it keeps the older baseline.
-    growth = [0.0] * 12
-    measured = [False] * 12
-    series: dict[tuple[int, str], list[SnapshotRow]] = defaultdict(list)
-    for snapshot in snapshots:
-        if platform_group(snapshot.platform) in selected:
-            series[(snapshot.game_id, snapshot.platform)].append(snapshot)
-    for rows in series.values():
-        baseline: Optional[int] = None
-        for row in sorted(rows, key=lambda r: r.week_start):
-            if row.playtime_minutes is None:
-                continue
-            if baseline is not None and row.playtime_minutes >= baseline:
-                if row.week_start.year == year:
-                    month = row.week_start.month - 1
-                    growth[month] += (row.playtime_minutes - baseline) / 60
-                    measured[month] = True
-                baseline = row.playtime_minutes
-            elif baseline is None:
-                baseline = row.playtime_minutes
+    growth, measured, _ = _year_growth(snapshots, year, selected)
+    since, covers_year = _tracking(first_weeks, year, selected, _groups_with_minutes(played))
+    tracked_since = since.isoformat() if since else None
 
-    if not any(measured):
+    if not covers_year or not any(measured):
+        context = " The all-time hours of the games you played are shown for context."
+        if since is None:
+            note = f"Weekly playtime checks have not recorded anything for these platforms yet, so hours for {year} cannot be counted." + context
+        elif covers_year:
+            note = f"No game has two weekly checks inside {year} yet, so hours for {year} are not counted." + context
+        else:
+            note = (
+                f"Weekly playtime checks have run since the week of {since.isoformat()}, "
+                f"which does not cover the whole of {year} on every platform, so hours for {year} are not counted."
+            ) + context
         return _card(
-            "total_hours", "needs_data",
-            f"Playtime is stored as a lifetime total per game. Hours for {year} need two weekly snapshots of a game inside the year, which do not exist yet for these platforms.",
-            {"hours": None, "lifetime_hours": lifetime},
+            "total_hours", "needs_data", note,
+            {"hours": None, "lifetime_hours": lifetime, "tracked_since": tracked_since},
         )
-    since = [d for platform, d in first_weeks.items() if platform_group(platform) in selected]
-    tracked_since = min(since).isoformat() if since else None
     return _card(
         "total_hours", "partial",
         f"Counted from weekly snapshots since {tracked_since}, by the week each was recorded (weeks start on Monday, UTC). "
-        "A game counts from its second snapshot, play before tracking is not known, and the last days of the year may be missing until the next year's first snapshot.",
-        {"hours": round(sum(growth), 1),
+        "A game counts from its second snapshot, play before tracking is not known, and the last days of the year may be missing until the next year's first snapshot. "
+        "This is at least what you played.",
+        {"hours": round(sum(growth), 1), "at_least": True,
          "by_month": [round(g, 1) if m else None for g, m in zip(growth, measured)],
          "tracked_since": tracked_since, "lifetime_hours": lifetime},
     )
@@ -247,35 +303,55 @@ def _games_played(played: list[_Played]) -> dict:
     })
 
 
-def _ranked(played: list[_Played]) -> list[_Played]:
-    return sorted((p for p in played if p.minutes > 0), key=lambda p: (-p.minutes, p.row.name))
+def _ranked(played: list[_Played], year_hours: Optional[dict[int, float]]) -> list[tuple[_Played, float]]:
+    """Games with the hours they are ranked by: the year's counted hours when tracking covers the year, else all-time."""
+    if year_hours is None:
+        exact = [(p, p.minutes / 60) for p in played if p.minutes > 0]
+    else:
+        exact = [(p, year_hours.get(p.row.game_id, 0.0)) for p in played]
+        exact = [(p, h) for p, h in exact if round(h, 1) > 0]
+    # Sorted on the unrounded hours; rounding is for display only.
+    exact.sort(key=lambda pair: (-pair[1], pair[0].row.name))
+    return [(p, round(h, 1)) for p, h in exact]
 
 
-def _top_game(played: list[_Played]) -> dict:
-    ranked = _ranked(played)
+def _basis(year_hours: Optional[dict[int, float]]) -> str:
+    return "all_time" if year_hours is None else "year"
+
+
+def _top_game(played: list[_Played], year_hours: Optional[dict[int, float]]) -> dict:
+    ranked = _ranked(played, year_hours)
     if not ranked:
-        return _card("top_game", "no_data", "No hours reported for the games played this year.")
-    top = ranked[0]
-    total = sum(p.minutes for p in played)
+        return _card("top_game", "no_data", "No hours counted for the games played this year.")
+    top, hours = ranked[0]
+    total = sum(h for _, h in ranked)
     row = top.row
     unlocked, possible = top.achievements
     achievements = {"unlocked": unlocked, "total": possible} if possible > 0 else None
+    note = (
+        "Ranked by all-time hours among the games played this year. Hours for the year are counted from weekly checks once a whole year is covered."
+        if year_hours is None else
+        "Ranked by the hours counted from weekly checks during the year. This is at least what was played."
+    )
     return _card(
-        "top_game", "partial",
-        "Ranked by lifetime hours among games played this year. Hours for the year need weekly snapshots.",
-        {**_ref(top), "genres": list(row.genres or []),
-         "share_of_hours": round(top.minutes / total, 2), "achievements": achievements},
+        "top_game", "partial", note,
+        {**_ref(top, hours, _basis(year_hours)), "genres": list(row.genres or []),
+         "share_of_hours": round(hours / total, 2), "achievements": achievements},
     )
 
 
-def _top_ten(played: list[_Played]) -> dict:
-    ranked = _ranked(played)[:10]
+def _top_ten(played: list[_Played], year_hours: Optional[dict[int, float]]) -> dict:
+    ranked = _ranked(played, year_hours)[:10]
     if not ranked:
-        return _card("top_ten", "no_data", "No hours reported for the games played this year.")
+        return _card("top_ten", "no_data", "No hours counted for the games played this year.")
+    note = (
+        "Ranked by all-time hours among the games played this year. Shows fewer than ten when fewer were played."
+        if year_hours is None else
+        "Ranked by the hours counted from weekly checks during the year. Shows fewer than ten when fewer have counted hours."
+    )
     return _card(
-        "top_ten", "partial",
-        "Ranked by lifetime hours among games played this year. Shows fewer than ten when fewer were played.",
-        {"entries": [_ref(p) for p in ranked]},
+        "top_ten", "partial", note,
+        {"entries": [_ref(p, h, _basis(year_hours)) for p, h in ranked]},
     )
 
 
@@ -351,16 +427,16 @@ def _completion(played: list[_Played], year: int) -> dict:
         "platinum": [_ref(p) for p in platinum.values()],
         "steam_100": [_ref(p) for p in steam],
         "xbox_100": [_ref(p) for p in xbox],
-        "mythic": {"status": "not_counted", "count": None},
         "total_games": len(distinct),
-        "unlocked": sum(p.achievements[0] for p in played),
-        "possible": sum(p.achievements[1] for p in played),
+        # Lifetime counts on the copies of the games played this year, not unlocks dated in the year.
+        "lifetime_unlocked": sum(p.achievements[0] for p in played),
+        "lifetime_possible": sum(p.achievements[1] for p in played),
     }
     if not distinct:
         return _card("completion", "no_data", "No game reached 100% this year.", data)
     return _card(
         "completion", "partial",
-        "Platinum and 100% are dated by the last unlock, or by the stored completion date when no unlock has a date. Xbox Mythic achievements are not counted yet: Xbox's Mythic figures could not be matched to a date.",
+        "Platinum and 100% are dated by the last unlock, or by the stored completion date when no unlock has a date.",
         data,
     )
 
@@ -400,6 +476,15 @@ def _calendar(days: Counter) -> dict:
     )
 
 
+def _standout_weekday(per_weekday: list[int]) -> Optional[int]:
+    """The weekday that clearly leads, or None when days tie or none rises above the average."""
+    best = max(per_weekday)
+    leaders = [i for i, n in enumerate(per_weekday) if n == best]
+    if len(leaders) > 1 or best < STANDOUT_FACTOR * sum(per_weekday) / 7:
+        return None
+    return leaders[0]
+
+
 def _rhythm(days: Counter) -> dict:
     if not days:
         return _card("rhythm", "no_data", "No dated play found for this year yet.")
@@ -409,9 +494,9 @@ def _rhythm(days: Counter) -> dict:
     weekend = (per_weekday[5] + per_weekday[6]) / sum(per_weekday)
     return _card(
         "rhythm", "partial",
-        "Weekdays of days with a dated unlock, last-played date or Switch play day, cut at midnight UTC. Time of day needs session times, which are not stored.",
+        "Weekdays of days with a dated unlock, last-played date or Switch play day, cut at midnight UTC.",
         {"weekday_days": per_weekday, "weekend_share": round(weekend, 2),
-         "best_weekday": per_weekday.index(max(per_weekday))},
+         "best_weekday": _standout_weekday(per_weekday)},
     )
 
 
@@ -473,7 +558,6 @@ _TYPE_TEXT = {
 #: Types that need play-time rhythm data that is not stored yet.
 _TYPES_NEEDING_DATA = (
     ("regular", "The Regular", "A play streak of 21 days or more."),
-    ("night_owl", "The Night Owl", "40% or more of play between 10pm and 4am."),
     ("weekend_warrior", "The Weekend Warrior", "55% or more of play on weekends."),
 )
 
@@ -545,14 +629,17 @@ def build_wrap_up(
         for snapshot in snapshots or []:
             first_weeks[snapshot.platform] = min(snapshot.week_start, first_weeks.get(snapshot.platform, snapshot.week_start))
     played = _select_played(games, events, year, set(chosen))
+    snapshots = snapshots or []
+    _, covers_year = _tracking(first_weeks, year, set(chosen), _groups_with_minutes(played))
+    year_hours = _year_growth(snapshots, year, set(chosen))[2] if covers_year else None
     days = _play_days(played, year)
     comebacks = _comebacks(played, year)
     completion = _completion(played, year)
     cards = {
-        "total_hours": _total_hours(played, snapshots or [], first_weeks, year, set(chosen)),
+        "total_hours": _total_hours(played, snapshots, first_weeks, year, set(chosen)),
         "games_played": _games_played(played),
-        "top_game": _top_game(played),
-        "top_ten": _top_ten(played),
+        "top_game": _top_game(played, year_hours),
+        "top_ten": _top_ten(played, year_hours),
         "comebacks": comebacks,
         "taste": _taste(played),
         "completion": completion,

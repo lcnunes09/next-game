@@ -18,6 +18,7 @@ from api.deps import current_user
 from api.igdb import search_igdb_candidates, fetch_igdb_game, _apply_igdb_match
 from models import Game, GamePlatformRef, RecommendationFeedback, SubscriptionCatalogEntry, User, UserGame, UserWishlist
 from schemas import UserGameRead, GameRead, UserGameSourceRead
+from services import enrichment_state
 from services.game_features import fetch_steam_appdetails
 from services.igdb_match import search_term, cover_image_url
 from services.rate_limiter import Lane, RateLimitTimeout
@@ -41,6 +42,11 @@ _ENRICH_DEADLINE_SECONDS = 8.0
 #: full stop.
 _ENRICH_COOLDOWN_SECONDS = 30
 _ENRICH_COOLDOWN_KEY = "catalog:enrich:cooldown:{game_id}"
+
+
+#: At most one reset per game per this many seconds (retry_enrichment below).
+_RETRY_LIMIT_SECONDS = 60
+_RETRY_LIMIT_KEY = "catalog:retry-enrichment:{game_id}"
 
 
 def _enrich_recently_attempted(game_id: int) -> bool:
@@ -444,6 +450,49 @@ async def add_catalog_game_from_igdb(
     return game
 
 
+def _record_failed_lookup(db: Session, game: Game, source: str, error: Exception) -> str:
+    """Count a failed lookup (see services/enrichment_state.py) and name the
+    outcome for the response: ``error`` while it will be tried again, ``gave_up``
+    once it will not."""
+    try:
+        return "gave_up" if enrichment_state.record_failure(db, game, source, error) == "gave_up" else "error"
+    except Exception:  # noqa: BLE001
+        # A game the failure itself removed (a half-done merge) cannot be
+        # counted; the response must still go out.
+        db.rollback()
+        logger.exception("Catalog enrich: could not record the failed %s lookup", source)
+        return "error"
+
+
+@router.post("/retry-enrichment/{game_id}")
+def retry_enrichment(
+    game_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """
+    Start one game's IGDB and HowLongToBeat lookups over: forget earlier
+    failures and the wait for the next attempt, and mark both lookups as not
+    tried yet. The detail view's Retry button and `next-game enrichment retry`
+    use this. It does not look anything up itself; the caller asks the enrich
+    endpoint next (the cooldown that would hold that back is cleared here).
+    """
+    game = db.query(Game).filter(Game.id == game_id).first()
+    if not game:
+        raise HTTPException(status_code=404, detail="Game not found")
+    client = safe_redis_from_url(settings.redis_url)
+    # One reset per game per minute: this clears the lookup cooldown, so
+    # without a limit a loop of reset + lookup would only be held back by the
+    # shared rate limiter.
+    if client is not None and not client.set(_RETRY_LIMIT_KEY.format(game_id=game_id), "1", nx=True, ex=_RETRY_LIMIT_SECONDS):
+        raise HTTPException(status_code=429, detail="That game was just reset. Give it a minute.")
+    enrichment_state.retry_now(db, game)
+    if client is not None:
+        client.delete(_ENRICH_COOLDOWN_KEY.format(game_id=game_id))
+    db.refresh(game)
+    return {"game_id": game_id, "game": GameRead.model_validate(game).model_dump(mode="json")}
+
+
 @router.post("/enrich/{game_id}")
 async def enrich_catalog_game(
     game_id: int,
@@ -464,10 +513,16 @@ async def enrich_catalog_game(
     other failure on one step doesn't block the rest, and the response
     always reflects whatever did get filled in this call.
     """
-    if _enrich_recently_attempted(game_id):
-        return {"status": "cooldown", "game_id": game_id}
-
     game = db.query(Game).filter(Game.id == game_id).first()
+
+    if _enrich_recently_attempted(game_id):
+        # The open detail view still needs the game as it is now: without it
+        # nothing on screen can settle while the cooldown runs.
+        return {
+            "status": "cooldown",
+            "game_id": game_id,
+            "game": GameRead.model_validate(game).model_dump(mode="json") if game else None,
+        }
 
     if not game:
         return {"status": "not_found", "game_id": game_id}
@@ -550,7 +605,10 @@ async def enrich_catalog_game(
         and game.igdb_match_method not in (None, "none")
         and game.igdb_enriched_at < staleness_cutoff
     )
-    if (game.igdb_enriched_at is None or is_stale) and _remaining() > 0:
+    igdb_due = enrichment_state.is_due(game, "igdb")
+    if (game.igdb_enriched_at is None or is_stale) and not igdb_due:
+        igdb_status = "retry_later"
+    if (game.igdb_enriched_at is None or is_stale) and igdb_due and _remaining() > 0:
         try:
             from api.igdb import enrich_game
             matched = await enrich_game(game, db, lane=Lane.INTERACTIVE, timeout=_remaining())
@@ -567,11 +625,15 @@ async def enrich_catalog_game(
             igdb_status = "rate_limited"
             logger.info("Catalog enrich: IGDB enrichment skipped for game_id=%s — rate limit budget exhausted", game_id)
         except Exception as e:
-            igdb_status = "error"
-            logger.error("Catalog enrich: IGDB enrichment failed for game_id=%s: %s", game_id, e)
+            db.rollback()
+            igdb_status = _record_failed_lookup(db, game, "igdb", e)
+            logger.error("Catalog enrich: IGDB enrichment failed for game_id=%s: %s", game_id, type(e).__name__)
 
     # 3. Enrich HLTB if missing
-    if not game.hltb_enriched_at and _remaining() > 0:
+    hltb_due = enrichment_state.is_due(game, "hltb")
+    if not game.hltb_enriched_at and not hltb_due:
+        hltb_status = "retry_later"
+    if not game.hltb_enriched_at and hltb_due and _remaining() > 0:
         try:
             from api.hltb import enrich_game_hltb
             matched = await enrich_game_hltb(game, db, lane=Lane.INTERACTIVE, timeout=_remaining())
@@ -585,8 +647,9 @@ async def enrich_catalog_game(
             hltb_status = "rate_limited"
             logger.info("Catalog enrich: HLTB enrichment skipped for game_id=%s — rate limit budget exhausted", game_id)
         except Exception as e:
-            hltb_status = "error"
-            logger.error("Catalog enrich: HLTB enrichment failed for game_id=%s: %s", game_id, e)
+            db.rollback()
+            hltb_status = _record_failed_lookup(db, game, "hltb", e)
+            logger.error("Catalog enrich: HLTB enrichment failed for game_id=%s: %s", game_id, type(e).__name__)
 
     # 4. Enrich real Steam community tags if missing. enrich_game_features is
     # sync (blocking HTTP calls) — run off the event loop so it doesn't
