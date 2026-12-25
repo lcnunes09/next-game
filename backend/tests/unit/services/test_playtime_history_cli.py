@@ -69,3 +69,20 @@ def test_delete_with_yes_removes_only_the_history(db):
 def test_an_unknown_command_prints_usage(db):
     code, lines = cli.run(["frobnicate"], db)
     assert code == 2 and lines[0].startswith("usage:")
+
+
+def test_status_counts_play_changes_and_delete_removes_them(db):
+    from models import PlayChange
+    user = make_user(db)
+    _recorded(db, user)
+    game = db.query(PlaytimeSnapshot).first().game_id
+    db.add(PlayChange(user_id=user.id, game_id=game, platform="steam", observed_on=WED.date(), minutes_gained=30,
+                      window_start=WED.replace(tzinfo=None), days_since_check=1))
+    db.commit()
+
+    _, lines = cli.run(["status"], db)
+    assert "play changes: 1" in lines
+
+    code, out = cli.run(["delete", "--yes"], db)
+    assert code == 0 and out == ["deleted rows: 2"]
+    assert db.query(PlayChange).count() == 0

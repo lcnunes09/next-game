@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 import platforms
 from models import PlaytimeSnapshot, User, UserGame, UserGameSource
+from services import play_changes
 
 #: Platforms whose minutes are never recorded (owner decision, spec section 2).
 NO_MINUTES_PLATFORMS = frozenset({platforms.SWITCH})
@@ -94,8 +95,10 @@ def record_week(db: Session, user: User, *, platform: Optional[str] = None,
         existing_query = existing_query.filter_by(platform=platform)
     existing = {(row.game_id, row.platform): row for row in existing_query.all()}
 
+    state = _collect(db, user, platform)
+
     changed = 0
-    for key, values in _collect(db, user, platform).items():
+    for key, values in state.items():
         row = existing.get(key)
         if row is None:
             db.add(PlaytimeSnapshot(user_id=user.id, game_id=key[0], platform=key[1], week_start=week,
@@ -106,6 +109,13 @@ def record_week(db: Session, user: User, *, platform: Optional[str] = None,
                 setattr(row, field, values[field])
             row.recorded_at = _naive(moment)
             changed += 1
+    # Only a sync-driven call (one platform) is a fresh look at a platform; the
+    # weekly job re-reads stored data and must not look like a check.
+    if platform is not None:
+        play_changes.record_changes(
+            db, user, platform, moment,
+            {key: values["playtime_minutes"] for key, values in state.items()},
+        )
     db.flush()
     return changed
 

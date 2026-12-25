@@ -47,6 +47,9 @@ x-backend-env: &backend-env
   # "AI is turned off" and never contacts Ollama; /health is unaffected.
   # A plain `docker compose up` keeps the AI on.
   AI_ENABLED: ${NG_AI_ENABLED:-true}
+  # `next-game daily-sync off` sets NG_DAILY_SYNC=false: Xbox and PlayStation then
+  # sync only when Sync is pressed. A plain `docker compose up` keeps it on.
+  DAILY_PLATFORM_SYNC: ${NG_DAILY_SYNC:-true}
   # The key that encrypts stored platform tokens is mounted from the owner's
   # config folder (see the volumes below). A TOKEN_ENCRYPTION_KEY in .env wins
   # over this file. Never bake a key into the image or this file.

@@ -116,6 +116,10 @@ class Settings(BaseSettings):
     # Ollama. Set by `next-game ai on|off` (specs/model-lifecycle.md, Phase 4).
     ai_enabled: bool = True
 
+    # Whether Xbox and PlayStation sync once a day on their own. Set by
+    # `next-game daily-sync on|off` (specs/year-wrap-up-truthful-data.md).
+    daily_platform_sync: bool = True
+
     # Ollama
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "mistral:7b"
