@@ -12,6 +12,7 @@ are added to the same game.
 Run inside the backend container, by `next-game refresh-achievements`:
 
     python -m services.achievement_refresh "<game name or Steam app id>"
+    python -m services.achievement_refresh --recompute-all [--apply]
 
 Output is plain lines. It prints the game name, never an
 account id or a key.
@@ -28,6 +29,7 @@ from sqlalchemy.orm import Session
 import platforms
 from models import Game, User, UserGame, UserGameSource
 from services import completion_capture
+from services.achievement_totals import earnable_subset
 from services.library_rollup import recompute, upsert_source
 from services.rate_limiter import Lane
 
@@ -44,6 +46,14 @@ async def fetch_player_achievements(steam_id: str, appid: int) -> tuple[Optional
         steam_id, appid, lane=Lane.INTERACTIVE, outcome=outcome,
     )
     return achievements, outcome.reason
+
+
+async def fetch_live(appid: int) -> Optional[frozenset]:
+    """Names of the achievements Steam lists as live for the game (None if it
+    did not answer)."""
+    from api.steam import fetch_live_achievement_names
+
+    return await fetch_live_achievement_names(appid, lane=Lane.INTERACTIVE)
 
 
 async def fetch_schema(appid: int) -> Optional[dict]:
@@ -145,16 +155,31 @@ def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
         ) + " Nothing was changed. Try again in a few minutes.")
         return 1, lines
 
+    if not player:
+        lines.append("Steam answered with no achievements for this account. Nothing was changed.")
+        return 1, lines
+
     schema = asyncio.run(fetch_schema(appid))
+    live = asyncio.run(fetch_live(appid))
+    listed = len(player)
+    player, dropped = earnable_subset(player, live)
     now = summarize_achievements(player)
     before = (source.achievements_unlocked, source.achievements_total)
     game_before = (user_game.achievement_unlocked, user_game.achievement_count)
     lines.append(f"Stored before: {_ratio(*before)} achievements")
     lines.append(f"Steam says now: {_ratio(now['unlocked'], now['total'])} achievements")
-    if schema is not None and len(schema) != now["total"]:
+    if dropped:
+        lines.append(
+            f"Steam lists {listed} achievements for this game on your account, but only {now['total']} "
+            f"are live and can be earned. The other {dropped} are not counted."
+        )
+    elif live is None:
+        lines.append("Steam's list of live achievements did not answer, so every achievement on "
+                     "your account's list is counted.")
+    if schema is not None and len(schema) != listed:
         lines.append(
             f"Note: Steam's own list for this game has {len(schema)} achievements, but the list "
-            f"for your account has {now['total']}. The app can only count what the account list holds."
+            f"for your account has {listed}."
         )
 
     unreadable = sum(
@@ -203,12 +228,120 @@ def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
     return 0, lines
 
 
+async def _inspect_game(steam_id: str, appid: int, lane: Lane = Lane.BACKGROUND) -> dict:
+    """What Steam says now for one game, or why nothing can be said.
+
+    `status` is "ok" (numbers in `unlocked`/`total`, plus `listed`, the length
+    of the account's own list), or "failed" / "empty" / "unknown_live" when the
+    stored numbers must be left alone.
+    """
+    from api.steam import FetchOutcome, _fetch_player_achievements_raw, fetch_live_achievement_names
+    from api.steam import summarize_achievements
+
+    outcome = FetchOutcome()
+    player = await _fetch_player_achievements_raw(steam_id, appid, lane=lane, outcome=outcome)
+    if player is None:
+        return {"status": "failed"}
+    if not player:
+        return {"status": "empty"}
+    live = await fetch_live_achievement_names(appid, lane=lane)
+    if live is None:
+        return {"status": "unknown_live"}
+    kept, dropped = earnable_subset(player, live)
+    summary = summarize_achievements(kept)
+    return {"status": "ok", "listed": len(player), "dropped": dropped, **summary}
+
+
+def recompute_all(db: Session, *, apply: bool, inspect=None) -> tuple[int, list[str]]:
+    """Check every Steam game's stored total against Steam's live list.
+
+    A dry run (the default) writes nothing. A game is changed only when every
+    one of these holds: both Steam calls answered, the account's list is not
+    empty, some achievements are really not live, the new total is smaller than
+    the stored one, still covers every unlocked achievement, and unlocked did
+    not go down. Anything else keeps the stored numbers. Only Steam copies are
+    ever touched; other platforms' numbers are not read or written.
+    """
+    inspect = inspect or _inspect_game
+    rows = (
+        db.query(User, UserGame, Game, UserGameSource)
+        .join(UserGame, UserGame.user_id == User.id)
+        .join(Game, Game.id == UserGame.game_id)
+        .join(UserGameSource, UserGameSource.user_game_id == UserGame.id)
+        .filter(UserGameSource.platform == platforms.STEAM, UserGameSource.achievements_total > 0)
+        .order_by(Game.name)
+        .all()
+    )
+    lines: list[str] = []
+    counts = {"checked": 0, "change": 0, "same": 0, "kept": 0}
+    changed_users: set[int] = set()
+    for user, user_game, game, source in rows:
+        steam_id = _steam_id(db, user)
+        try:
+            appid = int(source.platform_game_id or game.steam_appid or 0)
+        except ValueError:
+            appid = 0
+        if not steam_id or not appid:
+            counts["kept"] += 1
+            continue
+        counts["checked"] += 1
+        found = asyncio.run(inspect(steam_id, appid))
+        old = (source.achievements_unlocked or 0, source.achievements_total or 0)
+        if found["status"] != "ok":
+            counts["kept"] += 1
+            continue
+        new = (found["unlocked"], found["total"])
+        valid = (
+            found["dropped"] > 0
+            and 0 < new[1] < old[1]
+            and new[0] <= new[1]
+            and new[0] >= old[0]
+        )
+        if not valid:
+            counts["same"] += 1
+            continue
+        counts["change"] += 1
+        lines.append(f"{game.name}: {_ratio(*old)} -> {_ratio(*new)}")
+        if apply:
+            upsert_source(
+                db, user_game, platforms.STEAM, format=source.format, platform_game_id=str(appid),
+                achievements_unlocked=new[0], achievements_total=new[1],
+                completion_pct=float(found["score"]),
+            )
+            recompute(db, user_game)
+            db.commit()
+            changed_users.add(user.id)
+    if apply and changed_users:
+        from services.library_cache import library_changed
+
+        for uid in changed_users:
+            library_changed(uid)
+
+    verb = "Changed" if apply else "Would change"
+    lines.append(
+        f"{verb} {counts['change']} of {counts['checked']} Steam games checked. "
+        f"{counts['same']} already correct, {counts['kept']} left as they are "
+        "(Steam did not answer, the list was empty, or the new numbers did not look safe)."
+    )
+    if not apply:
+        lines.append("Nothing was written. Run `next-game backup`, then "
+                     "`next-game recompute-achievements --apply` to write these.")
+    return 0, lines
+
+
 def main(argv: list[str]) -> int:
     from database import SessionLocal
 
     db = SessionLocal()
     try:
-        code, lines = run(argv, db)
+        if argv and argv[0] == "--recompute-all":
+            extra = argv[1:]
+            if extra not in ([], ["--apply"]):
+                print("usage: next-game recompute-achievements [--apply]")
+                return 2
+            code, lines = recompute_all(db, apply=bool(extra))
+        else:
+            code, lines = run(argv, db)
     finally:
         db.close()
     for line in lines:
