@@ -494,18 +494,35 @@ def run_psn_sync(db, account) -> dict:
         db.commit()
 
 
+@celery_app.task(name="tasks.sync_tasks.scheduled_platform_sync_task")
+def scheduled_platform_sync_task(platform: str):
+    """Once a day per platform: queue the Xbox or PlayStation sync when it is safe
+    (specs/year-wrap-up-truthful-data.md). The sync itself is the one a press of Sync runs."""
+    from datetime import datetime, timezone
+
+    from database import SessionLocal
+    import platforms
+    from services import scheduled_syncs
+
+    tasks = {platforms.XBOX: sync_xbox_library_task, platforms.PLAYSTATION: sync_psn_library_task}
+    db = SessionLocal()
+    try:
+        return scheduled_syncs.queue_daily(db, platform, datetime.now(timezone.utc), tasks[platform].delay)
+    finally:
+        db.close()
+
+
 @celery_app.task(name="tasks.sync_tasks.sync_psn_library_task", bind=True, max_retries=2)
 def sync_psn_library_task(self, user_id: int = None):
     """
     Sync the linked PlayStation library.
 
-    Deliberately absent from celery_app.py's beat_schedule — PSN sync only
-    ever runs when a user explicitly triggers it. Two reasons: the npsso
-    credential expires roughly every 10 days with no silent renewal (measured
-    against a real account, not the ~60 days PSNAWP's own docs claim), so a
-    background schedule would routinely find nothing to do and just accumulate
-    stale-token errors; and there is no rate-limit headroom on a single PSN
-    account to spend on speculative syncs nobody asked for.
+    Run by a press of Sync, and once a day by scheduled_platform_sync_task,
+    which only queues it while the sign-in is valid and the request window has
+    room: the npsso credential expires roughly every 10 days with no silent
+    renewal, so an expired one is skipped there instead of accumulating
+    stale-token errors, and the single PSN account has little rate-limit
+    headroom to spend.
 
     PSNAWP is synchronous, unlike xbox-webapi — no run_async needed here.
     """

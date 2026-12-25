@@ -45,12 +45,30 @@ celery_app.conf.task_routes = {
     "tasks.sync_tasks.refresh_recommendations_task": {"queue": CELERY_SYNC_QUEUE},
 }
 
+#: Hour and minute (UTC) of the daily Xbox and PlayStation syncs. Both fall
+#: after the quiet hours (services/unlock_backfill.py), and PlayStation runs
+#: fifteen minutes after Xbox so the two never queue together.
+DAILY_SYNC_TIMES_UTC = {"xbox": (7, 15), "playstation": (7, 30)}
+
 # Scheduled tasks
 celery_app.conf.beat_schedule = {
     "sync-library-daily": {
         "task": "tasks.sync_tasks.sync_library_task",
         "schedule": crontab(hour=6, minute=0),
         "args": [],
+    },
+    # Xbox and PlayStation, once a day after the quiet hours, so each platform is
+    # checked daily and a play change can be placed on a day
+    # (specs/year-wrap-up-truthful-data.md).
+    "sync-xbox-daily": {
+        "task": "tasks.sync_tasks.scheduled_platform_sync_task",
+        "schedule": crontab(hour=DAILY_SYNC_TIMES_UTC["xbox"][0], minute=DAILY_SYNC_TIMES_UTC["xbox"][1]),
+        "args": ["xbox"],
+    },
+    "sync-playstation-daily": {
+        "task": "tasks.sync_tasks.scheduled_platform_sync_task",
+        "schedule": crontab(hour=DAILY_SYNC_TIMES_UTC["playstation"][0], minute=DAILY_SYNC_TIMES_UTC["playstation"][1]),
+        "args": ["playstation"],
     },
     # Monday, half an hour after the daily Steam sync, so the first snapshot of
     # each week holds fresh Steam figures (specs/playtime-snapshots.md).

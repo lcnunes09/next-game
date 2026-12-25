@@ -67,8 +67,9 @@ next-game up
 ```
 
 Then go to **Settings → Platforms → Link**, sign in with the Microsoft account
-your Xbox uses, and press **Sync**. Sync is manual only: nothing runs on a
-schedule for Xbox, so it never contacts Microsoft's Xbox services unless you press the button.
+your Xbox uses, and press **Sync**. Xbox also syncs by itself once a day, at about 07:15 UTC,
+never in the quiet hours (01:00 to 06:00 UTC). It uses the saved sign-in and skips
+a day when a sync is already running.
 
 **What comes across:** Xbox reports playtime for most titles and achievements
 for nearly all of them. Games the Xbox app merely detected running on Windows
@@ -91,9 +92,10 @@ already holds once you're signed in to PSN.
 3. Go to **Settings → Platforms**, paste it into the PlayStation field, and
    press **Link**
 
-Then press **Sync** to import your library. Sync is manual only — nothing
-runs on a schedule for PlayStation, so it never touches Sony's servers unless
-you press the button.
+Then press **Sync** to import your library. PlayStation also syncs by itself
+once a day, at about 07:30 UTC, never in the quiet hours (01:00 to 06:00 UTC). It
+waits while the app's own PlayStation request budget is busy, and it skips the day
+without recording an error once the sign-in code below has expired.
 
 **The code expires in about 10 days.** This isn't a bug to work around; PSN
 simply doesn't offer anything longer-lived (confirmed against a real account —
