@@ -9,7 +9,7 @@ that's only missing one of the four isn't re-fetched on the rest.
 import os
 
 import pytest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -513,7 +513,11 @@ class TestEnrichCooldown:
         second = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH)
 
         assert first.json()["status"] != "cooldown"
-        assert second.json() == {"status": "cooldown", "game_id": game.id}
+        body = second.json()
+        assert (body["status"], body["game_id"]) == ("cooldown", game.id)
+        # The open detail view needs the game as it is now, or it has nothing
+        # to settle on while the cooldown runs.
+        assert body["game"]["id"] == game.id
 
     @patch("api.catalog.safe_redis_from_url")
     def test_a_different_game_is_not_affected_by_another_games_cooldown(
@@ -869,3 +873,93 @@ class TestManualHltbMatch:
         )
 
         assert response.status_code == 401
+
+
+class TestFailedLookupsAreRemembered:
+    """specs/enrichment-retry.md: a raised error is counted, backed off and
+    finally given up on, and the response says which."""
+
+    @patch("api.igdb.enrich_game")
+    def test_a_failed_igdb_lookup_is_counted_and_waits(self, mock_enrich, client, test_user, db_session):
+        game = _make_game(db_session, igdb_enriched_at=None)
+        mock_enrich.side_effect = RuntimeError("boom")
+
+        data = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH).json()
+
+        assert data["igdb_status"] == "error"
+        db_session.refresh(game)
+        assert game.igdb_attempts == 1
+        assert game.igdb_last_error == "RuntimeError"
+        assert game.igdb_next_attempt_at is not None
+        assert data["game"]["enrichment_state"] == "retrying"
+
+    @patch("api.igdb.enrich_game")
+    def test_a_game_waiting_for_its_next_attempt_is_not_asked_again(
+        self, mock_enrich, client, test_user, db_session
+    ):
+        game = _make_game(
+            db_session, igdb_enriched_at=None, igdb_attempts=1, igdb_last_error="RuntimeError",
+            igdb_next_attempt_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=1),
+        )
+
+        data = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH).json()
+
+        assert data["igdb_status"] == "retry_later"
+        mock_enrich.assert_not_called()
+
+    @patch("api.igdb.enrich_game")
+    def test_the_fifth_failure_gives_up_and_the_game_settles(self, mock_enrich, client, test_user, db_session):
+        game = _make_game(db_session, igdb_enriched_at=None, igdb_attempts=4, igdb_last_error="RuntimeError")
+        mock_enrich.side_effect = RuntimeError("boom")
+
+        data = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH).json()
+
+        assert data["igdb_status"] == "gave_up"
+        assert data["game"]["enrichment_state"] == "gave_up"
+        assert data["game"]["igdb_enriched_at"] is not None  # no longer "loading"
+
+    @patch("api.hltb.enrich_game_hltb")
+    def test_a_failed_hltb_lookup_is_counted_too(self, mock_hltb, client, test_user, db_session):
+        game = _make_game(db_session, hltb_enriched_at=None, hltb_main=None, hltb_extra=None, hltb_completionist=None)
+        mock_hltb.side_effect = RuntimeError("boom")
+
+        data = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH).json()
+
+        assert data["hltb_status"] == "error"
+        db_session.refresh(game)
+        assert game.hltb_attempts == 1
+
+    @patch("api.igdb.enrich_game")
+    def test_waiting_on_the_rate_limiter_is_not_counted(self, mock_enrich, client, test_user, db_session):
+        game = _make_game(db_session, igdb_enriched_at=None)
+        mock_enrich.side_effect = RateLimitTimeout("busy")
+
+        data = client.post(f"/api/catalog/enrich/{game.id}", headers=_AUTH).json()
+
+        assert data["igdb_status"] == "rate_limited"
+        db_session.refresh(game)
+        assert game.igdb_attempts == 0
+
+
+class TestRetryEnrichment:
+    def test_resets_a_game_that_gave_up_and_returns_it(self, client, test_user, db_session):
+        game = _make_game(
+            db_session, igdb_attempts=5, igdb_last_error="RuntimeError", igdb_match_method="none",
+        )
+
+        response = client.post(f"/api/catalog/retry-enrichment/{game.id}", headers=_AUTH)
+
+        assert response.status_code == 200
+        db_session.refresh(game)
+        assert (game.igdb_attempts, game.igdb_last_error) == (0, None)
+        assert game.igdb_enriched_at is None
+        assert response.json()["game"]["enrichment_state"] == "ok"
+
+    def test_clears_the_enrich_cooldown_so_the_next_open_really_asks(self, client, test_user, db_session):
+        game = _make_game(db_session)
+        with patch("api.catalog.safe_redis_from_url") as factory:
+            client.post(f"/api/catalog/retry-enrichment/{game.id}", headers=_AUTH)
+            factory.return_value.delete.assert_called_once_with(f"catalog:enrich:cooldown:{game.id}")
+
+    def test_unknown_game_is_a_404(self, client, test_user):
+        assert client.post("/api/catalog/retry-enrichment/999999", headers=_AUTH).status_code == 404
