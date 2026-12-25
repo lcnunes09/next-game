@@ -336,10 +336,11 @@ def _games_played(played: list[_Played]) -> dict:
 def _ranked(played: list[_Played], year_hours: Optional[dict[int, float]]) -> list[tuple[_Played, float]]:
     """Games with the hours they are ranked by: the year's counted hours when tracking covers the year, else all-time."""
     if year_hours is None:
-        exact = [(p, p.minutes / 60) for p in played if p.minutes > 0]
+        exact = [(p, p.minutes / 60) for p in played]
     else:
         exact = [(p, year_hours.get(p.row.game_id, 0.0)) for p in played]
-        exact = [(p, h) for p, h in exact if round(h, 1) > 0]
+    # A game under 3 minutes would show as 0.0 hours, which says nothing, so it is not ranked.
+    exact = [(p, h) for p, h in exact if round(h, 1) > 0]
     # Sorted on the unrounded hours; rounding is for display only.
     exact.sort(key=lambda pair: (-pair[1], pair[0].row.name))
     return [(p, round(h, 1)) for p, h in exact]
@@ -601,8 +602,8 @@ _TYPE_TEXT = {
     "explorer": ("The Explorer", "You try many games."),
     "returner": ("The Returner", "You go back to old favourites."),
     "trend_chaser": ("The Trend Chaser", "You play what just came out."),
-    "regular": ("The Regular", "You show up week after week."),
-    "weekend_warrior": ("The Weekend Warrior", "Your play lands on weekends."),
+    "regular": ("The Regular", "Your days with a sign of play are spread across most weeks."),
+    "weekend_warrior": ("The Weekend Warrior", "Most of your days with a sign of play fall on weekends."),
     "sampler": ("The Sampler", "You try a lot and drop what does not click."),
     "no_clear_type": ("No clear type yet", "No single pattern stands out in the data we have."),
 }
@@ -611,6 +612,9 @@ EXPLORER_MIN_GAMES = 15
 TREND_CHASER_SHARE = 0.40
 REGULAR_MIN_WEEKS = 20
 WEEKEND_WARRIOR_SHARE = 0.55
+FINISHER_MIN_GAMES = 5
+FINISHER_SHARE = 0.35
+SAMPLER_SHARE = 0.20
 
 
 def _player_type(
@@ -629,7 +633,10 @@ def _player_type(
     pct = lambda x: f"{round(x * 100)}%"  # noqa: E731
 
     # Hours count only when they are the year's own: lifetime hours say nothing about this year.
-    hours = sorted((year_hours or {}).values(), reverse=True)
+    # Fewer than five games with hours would make any share meaningless (one game is always 100%).
+    hours = sorted((h for h in (year_hours or {}).values() if h > 0), reverse=True)
+    if len(hours) < MIN_BAR_ITEMS:
+        hours = []
     total_hours = sum(hours)
     top1 = hours[0] / total_hours if total_hours else 0.0
     top3 = sum(hours[:3]) / total_hours if total_hours else 0.0
@@ -643,7 +650,7 @@ def _player_type(
     # finished and dropped are statuses the owner set by hand, so the text says "marked".
     checks = [
         ("completionist", completed_count >= 3, f"{completed_count} games at 100%"),
-        ("finisher", finished >= 5 and finished / count >= 0.35,
+        ("finisher", finished >= FINISHER_MIN_GAMES and finished / count >= FINISHER_SHARE,
          f"you marked {finished} games finished, {pct(finished / count)} of games played"),
         ("deep_diver", total_hours > 0 and (top1 >= 0.20 or top3 >= 0.55),
          f"your top game took {pct(top1)} of the hours counted this year and the top three {pct(top3)}"),
@@ -655,7 +662,7 @@ def _player_type(
          f"{len(days)} days with a sign of play across {len(weeks)} weeks"),
         ("weekend_warrior", enough_days and weekend_share >= WEEKEND_WARRIOR_SHARE,
          f"{pct(weekend_share)} of {len(days)} days with a sign of play fell on a weekend"),
-        ("sampler", abandoned / count >= 0.20,
+        ("sampler", abandoned / count >= SAMPLER_SHARE,
          f"you marked {abandoned} games dropped, {pct(abandoned / count)} of games played"),
     ]
     matched = [
@@ -665,7 +672,7 @@ def _player_type(
     if not matched:
         matched = [{"key": "no_clear_type", "name": _TYPE_TEXT["no_clear_type"][0],
                     "description": _TYPE_TEXT["no_clear_type"][1],
-                    "why": f"{count} games played, none of the patterns reached its threshold"}]
+                    "why": f"{count} {'game' if count == 1 else 'games'} played, none of the patterns reached its threshold"}]
     return _card(
         "player_type", "partial",
         "Rule-based on the counts and dates above. A type shows only when its data exists; "

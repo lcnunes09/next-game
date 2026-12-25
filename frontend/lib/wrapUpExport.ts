@@ -113,7 +113,8 @@ export function buildExportPlan(read: WrapUpRead, kind: ExportKind, name: string
       calendar && calendar.play_days > 0
         ? `${plural(calendar.play_days, "day")} with a sign of play · longest streak ${plural(calendar.longest_streak, "day")}`
         : null,
-    playerType: type ? type.type.name : null,
+    // "No clear type yet" is an honest card line but not something to put on an image.
+    playerType: type && type.type.key !== "no_clear_type" ? type.type.name : null,
   }
 }
 
