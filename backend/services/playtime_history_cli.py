@@ -1,4 +1,4 @@
-"""Commands for the weekly playtime history, run by `next-game playtime-history`
+"""Commands for the weekly playtime history, run by `next-game data playtime`
 inside the backend container:
 
     python -m services.playtime_history_cli status | delete --yes

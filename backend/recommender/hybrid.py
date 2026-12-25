@@ -2574,7 +2574,7 @@ def build_training_examples(db: Session, user: User) -> list[dict]:
 
     The single source of truth for how a library becomes ranker training data.
     `retrain_models` trains on it and the offline ranker comparison
-    (`next-game recs-compare`) evaluates on it, so both label a real library the
+    (`next-game data recs-compare`) evaluates on it, so both label a real library the
     same way. Read-only: it queries and never writes, flushes or commits.
     """
     # Build user profile

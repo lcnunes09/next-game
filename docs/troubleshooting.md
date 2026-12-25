@@ -87,8 +87,8 @@ A game's genres, play-time estimates and IGDB rating come from two websites, IGD
 To see every game that is stuck, and start one over from the terminal:
 
 ```bash
-next-game enrichment status
-next-game enrichment retry "Game name"
+next-game data enrichment status
+next-game data enrichment retry "Game name"
 ```
 
 `status` shows how many times each lookup failed and the kind of the last error (for example `TimeoutError`). If the same kind appears for many games, the cause is usually outside the app: the site changed, or the app cannot reach it. A game that IGDB simply does not know (an unreleased or very small title) shows "no match" and is not retried by itself.

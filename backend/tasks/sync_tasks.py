@@ -1542,7 +1542,7 @@ def recheck_unmatched_task(self, batch_size: int = RECHECK_BATCH):
             .filter(
                 Game.igdb_enriched_at.isnot(None), Game.igdb_match_method.in_(["none", None]),
                 # A game given up on after errors is not "found nothing": it
-                # waits for someone to retry it (next-game enrichment retry).
+                # waits for someone to retry it (next-game data enrichment retry).
                 Game.igdb_last_error.is_(None),
             )
             .limit(batch_size)

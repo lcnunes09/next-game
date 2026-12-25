@@ -3688,7 +3688,7 @@ class TestBuildTrainingExamples:
     """The labeling shared by retraining and the offline ranker comparison.
 
     retrain_models used to hold this logic inline; it now lives in
-    build_training_examples so the comparison (`next-game recs-compare`) labels
+    build_training_examples so the comparison (`next-game data recs-compare`) labels
     a real library exactly the way retraining does. These tests pin the labeling
     rules so neither caller can drift from the other.
     """

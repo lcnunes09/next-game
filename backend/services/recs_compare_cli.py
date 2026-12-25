@@ -1,4 +1,4 @@
-"""The ranker comparison on a real library, run by `next-game recs-compare`
+"""The ranker comparison on a real library, run by `next-game data recs-compare`
 inside the backend container:
 
     python -m services.recs_compare_cli

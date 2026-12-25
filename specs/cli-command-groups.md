@@ -1,6 +1,6 @@
 # Spec: next-game command groups
 
-> **Status**: `in-progress`: debug group (PR 1) and backup group (PR 2) built; data group and merged achievements command, then Settings switches, to follow
+> **Status**: `in-progress`: debug group, backup group, data group and the merged achievements command built; Settings switches to follow
 > **Area**: `tooling` (`scripts/next-game`, `docs/commands.md`, Settings page)
 > **Last updated**: 2026-12-25
 
@@ -27,11 +27,11 @@ confirmations, backups before destructive steps); the shape is the problem.
       of the help.
 - [x] `next-game backup ...` holds backup, prune, keep (was retention),
       schedule, offsite, restore and wipe (was wipe-db). *(PR 2: backup group)*
-- [ ] `next-game data ...` holds the data upkeep commands (chat, playtime,
+- [x] `next-game data ...` holds the data upkeep commands (chat, playtime,
       unlock-dates, recs-compare, achievements). *(PR 3: data group)*
 - [x] Every on/off switch is spelled `on|off|status` (`offsite set` becomes
       `offsite on`). *(PR 2: backup group)*
-- [ ] `refresh-achievements` and `recompute-achievements` become one
+- [x] `refresh-achievements` and `recompute-achievements` become one
       `data achievements` command: a dry run first, `--apply` to write, with a
       backup before anything is written. *(PR 3, together with the data group)*
 - [ ] Settings page: a few switches the owner would click (chat learning).

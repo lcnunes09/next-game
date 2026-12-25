@@ -1,5 +1,5 @@
-"""`next-game refresh-achievements`: ask Steam again about ONE game and say
-what changed.
+"""`next-game data achievements`: ask Steam again about ONE game (or every Steam
+game with --all) and say what would change; --apply writes it.
 
 The library sync only keeps the last numbers Steam gave it. When one game call
 fails (rate limit, timeout) its old numbers stay, so a game finished since can
@@ -9,7 +9,7 @@ guessed: the numbers it had, the numbers Steam gives now, how many achievements
 Steam's own list for the game holds, and any other platform copy whose totals
 are added to the same game.
 
-Run inside the backend container, by `next-game refresh-achievements`:
+Run inside the backend container, by `next-game data achievements`:
 
     python -m services.achievement_refresh "<game name or Steam app id>"
     python -m services.achievement_refresh --recompute-all [--apply]
@@ -36,7 +36,7 @@ from services.rate_limiter import Lane
 
 logger = logging.getLogger(__name__)
 
-USAGE = 'usage: next-game refresh-achievements "<game name or Steam app id>"'
+USAGE = 'usage: next-game data achievements <game name or Steam app id>|--all [--apply]'
 
 
 async def fetch_player_achievements(steam_id: str, appid: int) -> tuple[Optional[list[dict]], Optional[str]]:
@@ -117,8 +117,11 @@ def _ratio(unlocked: Optional[int], total: Optional[int]) -> str:
     return f"{unlocked or 0} of {total or 0}"
 
 
-def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
-    """Refresh one game. Returns the exit code and the lines to print."""
+def run(argv: list[str], db: Session, *, apply: bool = False) -> tuple[int, list[str]]:
+    """Check one game against Steam. Returns the exit code and the lines to print.
+
+    Nothing is written unless `apply` is true: a check shows what Steam says
+    and what would change, and the owner decides."""
     query = " ".join(argv).strip()
     if not query:
         return 2, [USAGE]
@@ -198,30 +201,38 @@ def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
             lines.append(f"Still locked: {name}" + (" (hidden achievement)" if info.get("hidden") else ""))
 
     changed = before != (now["unlocked"], now["total"])
-    source = upsert_source(
-        db, user_game, platforms.STEAM, format=source.format, platform_game_id=str(appid),
-        achievements_unlocked=now["unlocked"], achievements_total=now["total"],
-        completion_pct=float(now["score"]),
-    )
-    # Always rebuild the game-level totals: they are what the app shows, and
-    # they can be stale even when the source row already matches Steam.
-    recompute(db, user_game)
-    db.commit()
-    asyncio.run(completion_capture.capture_completion_date_async(db, user_game, source, steam_id=steam_id))
-    db.commit()
-    from services.library_cache import library_changed
+    if apply:
+        source = upsert_source(
+            db, user_game, platforms.STEAM, format=source.format, platform_game_id=str(appid),
+            achievements_unlocked=now["unlocked"], achievements_total=now["total"],
+            completion_pct=float(now["score"]),
+        )
+        # Always rebuild the game-level totals: they are what the app shows, and
+        # they can be stale even when the source row already matches Steam.
+        recompute(db, user_game)
+        db.commit()
+        asyncio.run(completion_capture.capture_completion_date_async(db, user_game, source, steam_id=steam_id))
+        db.commit()
+        from services.library_cache import library_changed
 
-    library_changed(user.id)
+        library_changed(user.id)
 
-    game_now = (user_game.achievement_unlocked, user_game.achievement_count)
-    if changed:
-        lines.append(f"Updated: {_ratio(*before)} -> {_ratio(now['unlocked'], now['total'])}.")
-    elif game_before != game_now:
-        lines.append("Updated: the Steam numbers already matched, but the game total was out of date and is repaired.")
+        game_now = (user_game.achievement_unlocked, user_game.achievement_count)
+        if changed:
+            lines.append(f"Updated: {_ratio(*before)} -> {_ratio(now['unlocked'], now['total'])}.")
+        elif game_before != game_now:
+            lines.append("Updated: the Steam numbers already matched, but the game total was out of date and is repaired.")
+        else:
+            lines.append("Unchanged: the stored numbers already match Steam. If Steam's own page shows more, "
+                         "Steam has not passed them on to the Web API yet.")
+        lines.append(f"Game total: {_ratio(*game_before)} -> {_ratio(*game_now)}")
+    elif changed:
+        lines.append(f"Would change: {_ratio(*before)} -> {_ratio(now['unlocked'], now['total'])}. "
+                     "Nothing was written. Run it again with --apply to write this "
+                     f'(`next-game data achievements --apply "{game.name}"`).')
     else:
         lines.append("Unchanged: the stored numbers already match Steam. If Steam's own page shows more, "
                      "Steam has not passed them on to the Web API yet.")
-    lines.append(f"Game total: {_ratio(*game_before)} -> {_ratio(*game_now)}")
 
     for other in [s for s in user_game.sources if s.id != source.id and (s.achievements_total or 0) > 0]:
         lines.append(
@@ -347,24 +358,29 @@ def recompute_all(db: Session, *, apply: bool, inspect=None) -> tuple[int, list[
         lines.append(f"{counts['errors']} game(s) hit an unexpected error and were skipped; "
                      "run the command again to retry them.")
     if not apply:
-        lines.append("Nothing was written. Run `next-game backup`, then "
-                     "`next-game recompute-achievements --apply` to write these.")
+        lines.append("Nothing was written. Run `next-game data achievements --all --apply` "
+                     "to write these (it takes a backup first).")
     return 0, lines
 
 
 def main(argv: list[str]) -> int:
     from database import SessionLocal
 
+    # `--recompute-all` is the name the command had before `--all`.
+    args = ["--all" if a == "--recompute-all" else a for a in argv]
+    apply = "--apply" in args
+    rest = [a for a in args if a != "--apply"]
+    every = "--all" in rest
+    rest = [a for a in rest if a != "--all"]
+    if (every and rest) or (not every and not rest) or any(a.startswith("--") for a in rest):
+        print(USAGE)
+        return 2
     db = SessionLocal()
     try:
-        if argv and argv[0] == "--recompute-all":
-            extra = argv[1:]
-            if extra not in ([], ["--apply"]):
-                print("usage: next-game recompute-achievements [--apply]")
-                return 2
-            code, lines = recompute_all(db, apply=bool(extra))
+        if every:
+            code, lines = recompute_all(db, apply=apply)
         else:
-            code, lines = run(argv, db)
+            code, lines = run(rest, db, apply=apply)
     finally:
         db.close()
     for line in lines:

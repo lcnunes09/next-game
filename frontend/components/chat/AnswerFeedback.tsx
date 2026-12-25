@@ -53,7 +53,7 @@ export function AnswerFeedback({
   }
 
   if (failed === "off") {
-    return <p role="alert" className="mt-2 text-xs text-text-muted">Chat learning is turned off, so this was not saved. Turn it on with `next-game chat-data on`.</p>
+    return <p role="alert" className="mt-2 text-xs text-text-muted">Chat learning is turned off, so this was not saved. Turn it on with `next-game data chat on`.</p>
   }
 
   if (done) return <p className="mt-2 text-xs text-text-muted">Thanks, noted. It stays on this computer.</p>

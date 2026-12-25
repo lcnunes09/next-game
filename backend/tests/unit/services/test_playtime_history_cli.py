@@ -1,4 +1,4 @@
-"""`next-game playtime-history` backend commands (specs/playtime-snapshots.md,
+"""`next-game data playtime` backend commands (specs/playtime-snapshots.md,
 Phase 2): counts only, and a delete that needs an explicit --yes."""
 from datetime import datetime, timezone
 

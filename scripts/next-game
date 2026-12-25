@@ -453,8 +453,8 @@ usage() {
     "the database name." \
     "WARNING: deletes every table and row in the database."
 
-  help_section "Chat learning data"
-  help_cmd "chat-data status|report|on|off|export [folder]|candidates [folder]|delete" "chat-data report" \
+  help_section "Your data (every command here starts with: next-game data)"
+  help_cmd "data chat status|report|on|off|export [folder]|candidates [folder]|delete" "data chat report" \
     "The AI chat keeps your questions, its answers and your thumbs on this computer" \
     "only, so its quality can be measured. Nothing is sent anywhere." \
     "status: whether it is on, and how many answers and notes are kept (counts only)." \
@@ -466,16 +466,16 @@ usage() {
     "candidates: save only the questions that went badly (a note, a thumbs down," \
     "or a fallback to facts), worst first, as a file in the same kind of folder," \
     "to turn into test cases. Review it before copying anything into the repository." \
-    "Example: next-game chat-data candidates" \
+    "Example: next-game data chat candidates" \
     "delete: remove all of them, after you type delete, and the exported files in" \
     "the default folder. Exports saved in another folder are left for you to remove."
-  help_cmd "chat-data glossary [delete <word>|clear]" "chat-data glossary delete binned" \
+  help_cmd "data chat glossary [delete <word>|clear]" "data chat glossary delete binned" \
     "The words you taught the chat (for example 'binned' meaning abandoned games)." \
     "With no word it lists them; delete removes one; clear removes all of them," \
-    "after you type clear. They are also removed by chat-data delete and kept off" \
+    "after you type clear. They are also removed by data chat delete and kept off" \
     "while chat learning is off."
   help_section "Playtime history"
-  help_cmd "playtime-history status|delete" "playtime-history status" \
+  help_cmd "data playtime status|delete" "data playtime status" \
     "The app records each game's total playtime once a week (and after each sync)" \
     "on this computer only, so a year wrap-up can later show hours per month." \
     "Switch games keep only the days they were played (no hours), so a year wrap-up" \
@@ -485,7 +485,7 @@ usage() {
     "(counts only)." \
     "delete: remove the whole history, including Switch play days and play" \
     "changes, after you type delete. It cannot be rebuilt for past weeks; backups" \
-    "made earlier keep their own copy. To remove it: next-game playtime-history delete"
+    "made earlier keep their own copy. To remove it: next-game data playtime delete"
   help_section "Temporary checks"
   help_cmd "debug switch-history" "debug switch-history" \
     "A temporary check, removed once its question is answered. Asks Nintendo how" \
@@ -507,7 +507,7 @@ usage() {
     "refreshed Xbox sign-in that Microsoft hands back, as every sync does." \
     "Needs the app running and Xbox linked."
   help_section "Unlock dates"
-  help_cmd "unlock-dates start [--anytime]|pause|resume|stop|status" "unlock-dates status" \
+  help_cmd "data unlock-dates start [--anytime]|pause|resume|stop|status" "data unlock-dates status" \
     "Steam and PlayStation keep the date of each achievement or trophy only for games" \
     "you opened or finished, so the year wrap-up calendar and streaks lack dates for" \
     "older games. This fetches the rest slowly in the background, a few games every" \
@@ -521,33 +521,29 @@ usage() {
     "pause keeps its place and resume continues; stop ends the run and keeps the dates" \
     "already fetched, and start later continues with the rest." \
     "status shows the state, how many games are dated and how many wait (counts only)." \
-    "Example: next-game unlock-dates start"
+    "Example: next-game data unlock-dates start"
   help_section "Achievements"
-  help_cmd "refresh-achievements <game>" "refresh-achievements \"Portal 2\"" \
-    "Ask Steam again about one game's achievements and fix its numbers. Use it when a" \
-    "game you finished shows below 100%: a sync that Steam rejected or slowed down" \
-    "keeps the old numbers for that game until a later sync works. <game> is part of" \
-    "its name (put it in quotes if it has spaces) or its Steam app id. It prints what" \
-    "was stored, what Steam says now, which achievements are still locked (hidden ones" \
-    "are marked), whether Steam's own list for the game differs from your account's," \
-    "why Steam did not answer when it did not, and any other platform copy added to the" \
-    "same total. Achievements Steam lists but no longer offers (unreleased or retired)" \
-    "are not counted, and the command says how many it left out. It changes only that" \
-    "one game."
-  help_cmd "recompute-achievements [--apply]" "recompute-achievements" \
-    "Check every Steam game's achievement total against the achievements Steam really" \
-    "offers, for games whose total was inflated by unreleased or retired ones. By" \
-    "default it only reports, per game, the stored and the corrected numbers, and" \
-    "writes nothing. With --apply it first takes a backup (undo: next-game backup restore)," \
-    "then corrects only the games where Steam answered clearly and the new total is" \
-    "lower than the stored one but still covers every achievement you unlocked." \
+  help_cmd "data achievements <game>|--all [--apply]" "data achievements \"Portal 2\"" \
+    "Ask Steam again about achievement totals. With a game (part of its name, in" \
+    "quotes if it has spaces, or its Steam app id) it checks that one game; use it" \
+    "when a game you finished shows below 100%: a sync that Steam rejected or" \
+    "slowed down keeps the old numbers until a later sync works. With --all it" \
+    "checks every Steam game whose total was inflated by unreleased or retired" \
+    "achievements; that is slow on a big library (it paces itself)." \
+    "Without --apply it only reports what it would change and writes nothing." \
+    "It prints what is stored, what Steam says now, which achievements are still" \
+    "locked (hidden ones are marked), whether Steam's own list for the game differs" \
+    "from your account's, why Steam did not answer when it did not, and any other" \
+    "platform copy added to the same total. Achievements Steam lists but no longer" \
+    "offers are not counted, and the command says how many it left out." \
+    "With --apply it first takes a backup (undo: next-game backup restore), then" \
+    "writes only where Steam answered clearly; with --all, only where the new total" \
+    "is lower than the stored one but still covers every achievement you unlocked." \
     "Other platforms' numbers and games Steam did not answer for are left alone." \
-    "It is slow on a big library (it paces itself); check first, apply second." \
     "Steam's list of offered achievements is remembered for a day, so one a developer" \
     "added very recently may be left out until the next day's sync or run." \
-    "Example: next-game recompute-achievements --apply"
-  help_section "Game details"
-  help_cmd "enrichment status|retry <game>" "enrichment status" \
+    "Example: next-game data achievements --all --apply"
+  help_cmd "data enrichment status|retry <game>" "data enrichment status" \
     "A game's genres, play-time estimates and IGDB rating come from IGDB and" \
     "HowLongToBeat. A lookup that fails is retried with growing waits (15 minutes," \
     "1, 4 and 12 hours) and given up on after the fifth failure, so a game never loads" \
@@ -557,7 +553,7 @@ usage() {
     "now, printing what each said; <game> is part of its name (in quotes if it has" \
     "spaces) or the number status shows. It prints game names. Needs the app running."
   help_section "Recommendation checks"
-  help_cmd "recs-compare [folder]" "recs-compare" \
+  help_cmd "data recs-compare [folder]" "data recs-compare" \
     "Check whether a heavier ranking method would pick your games better than the" \
     "simple one the app uses today, using your own library and history. It only" \
     "reads: nothing in the database changes. Saves a plain-language report as a" \
@@ -839,7 +835,7 @@ require_folder_outside_repo() {
 run_recs_compare_cli() { compose exec -T backend python -m services.recs_compare_cli; }
 run_chat_data_cli() { compose exec -T backend python -m services.chat_data_cli "$@"; }
 
-# next-game chat-data status|report|on|off|export [folder]|candidates [folder]|glossary [delete <word>|clear]|delete
+# next-game data chat status|report|on|off|export [folder]|candidates [folder]|glossary [delete <word>|clear]|delete
 cmd_chat_data() {
   local sub="${1:-status}"
   shift || true
@@ -887,7 +883,7 @@ cmd_chat_data() {
         "") run_chat_data_cli glossary || die "Could not read the saved words. Is the app running? Try: next-game up" ;;
         delete)
           shift
-          [ -n "${1:-}" ] || die "Usage: next-game chat-data glossary delete <word>"
+          [ -n "${1:-}" ] || die "Usage: next-game data chat glossary delete <word>"
           run_chat_data_cli glossary delete "$@" || die "Nothing was removed." ;;
         clear)
           printf 'This removes every word you taught the chat. Type clear to continue: '
@@ -895,15 +891,15 @@ cmd_chat_data() {
           read -r answer
           [ "$answer" = "clear" ] || die "Nothing was removed."
           run_chat_data_cli glossary clear --yes || die "Could not remove them. Is the app running? Try: next-game up" ;;
-        *) die "Usage: next-game chat-data glossary [delete <word>|clear]" ;;
+        *) die "Usage: next-game data chat glossary [delete <word>|clear]" ;;
       esac ;;
-    *) die "Usage: next-game chat-data status|report|on|off|export [folder]|candidates [folder]|glossary|delete" ;;
+    *) die "Usage: next-game data chat status|report|on|off|export [folder]|candidates [folder]|glossary|delete" ;;
   esac
 }
 
 run_playtime_history_cli() { compose exec -T backend python -m services.playtime_history_cli "$@"; }
 
-# next-game playtime-history status|delete
+# next-game data playtime status|delete
 cmd_playtime_history() {
   local sub="${1:-status}"
   case "$sub" in
@@ -916,7 +912,7 @@ cmd_playtime_history() {
       read -r reply
       [ "$reply" = "delete" ] || die "Nothing was deleted."
       run_playtime_history_cli delete --yes || die "Could not delete. Is the app running? Try: next-game up" ;;
-    *) die "Usage: next-game playtime-history status|delete" ;;
+    *) die "Usage: next-game data playtime status|delete" ;;
   esac
 }
 
@@ -942,63 +938,84 @@ cmd_debug() {
 
 run_unlock_dates_cli() { compose exec -T backend python -m services.unlock_dates_cli "$@"; }
 
-# next-game unlock-dates start [--anytime]|pause|resume|stop|status
+# next-game data unlock-dates start [--anytime]|pause|resume|stop|status
 cmd_unlock_dates() {
   local sub="${1:-status}"
   case "$sub" in
     start)
       shift
-      [[ $# -eq 0 || ( $# -eq 1 && "$1" == "--anytime" ) ]] || die "Usage: next-game unlock-dates start [--anytime]"
+      [[ $# -eq 0 || ( $# -eq 1 && "$1" == "--anytime" ) ]] || die "Usage: next-game data unlock-dates start [--anytime]"
       run_unlock_dates_cli start "$@" || die "Could not start. Is the app running? Try: next-game up" ;;
     pause|resume|stop|status)
       run_unlock_dates_cli "$sub" || die "Could not run that. Is the app running? Try: next-game up" ;;
-    *) die "Usage: next-game unlock-dates start [--anytime]|pause|resume|stop|status" ;;
+    *) die "Usage: next-game data unlock-dates start [--anytime]|pause|resume|stop|status" ;;
   esac
 }
 
-# next-game refresh-achievements <game>
-cmd_refresh_achievements() {
-  [[ $# -ge 1 ]] || die "Usage: next-game refresh-achievements <game name or Steam app id>"
-  ensure_backend
-  compose exec -T backend python -m services.achievement_refresh "$@" \
-    || die "Could not refresh that game. Read the message above, or check that the app is running: next-game status"
-}
-
-# next-game enrichment status | retry <game>
+# next-game data enrichment status | retry <game>
 cmd_enrichment() {
   local sub="${1:-}"
   case "$sub" in
-    status) [[ $# -eq 1 ]] || die "Usage: next-game enrichment status | retry <game name or number>" ;;
-    retry) [[ $# -eq 2 && -n "$2" ]] || die "Usage: next-game enrichment status | retry <game name or number>" ;;
-    *) die "Usage: next-game enrichment status | retry <game name or number>" ;;
+    status) [[ $# -eq 1 ]] || die "Usage: next-game data enrichment status | retry <game name or number>" ;;
+    retry) [[ $# -eq 2 && -n "$2" ]] || die "Usage: next-game data enrichment status | retry <game name or number>" ;;
+    *) die "Usage: next-game data enrichment status | retry <game name or number>" ;;
   esac
   ensure_backend
   compose exec -T backend python -m services.enrichment_cli "$@" \
     || die "That did not finish. Read the message above, or check that the app is running: next-game status"
 }
 
-# next-game recompute-achievements [--apply]
-cmd_recompute_achievements() {
-  local apply=""
-  case "${1:-}" in
-    "") ;;
-    --apply) apply="--apply" ;;
-    *) die "Usage: next-game recompute-achievements [--apply]" ;;
-  esac
-  [[ $# -le 1 ]] || die "Usage: next-game recompute-achievements [--apply]"
-  ensure_backend
-  if [[ -n "$apply" ]]; then
-    # Writing changes stored totals, so a restorable copy comes first. A failed
-    # backup stops everything (backup_db dies by itself).
-    backup_db pre-recompute-achievements
+# next-game data achievements <game>|--all [--apply]
+# A check by default: nothing is written without --apply, and --apply takes a
+# backup first. A failed backup stops everything (backup_db dies by itself).
+cmd_achievements() {
+  local usage="Usage: next-game data achievements <game name or Steam app id>|--all [--apply]"
+  local apply=false all=false game="" arg
+  for arg in "$@"; do
+    case "$arg" in
+      --apply) apply=true ;;
+      --all) all=true ;;
+      -*) die "$usage" ;;
+      *) [[ -z "$game" ]] || die "$usage"; game="$arg" ;;
+    esac
+  done
+  if $all; then
+    [[ -z "$game" ]] || die "$usage"
+  else
+    [[ -n "$game" ]] || die "$usage"
   fi
-  compose exec -T backend python -m services.achievement_refresh --recompute-all $apply \
+  ensure_backend
+  $apply && backup_db pre-achievements
+  local -a args=()
+  $all && args+=(--all)
+  $apply && args+=(--apply)
+  $all || args+=("$game")
+  compose exec -T backend python -m services.achievement_refresh "${args[@]}" \
     || die "Could not check the achievement totals. Read the message above, or check that the app is running: next-game status"
 }
 
-# next-game recs-compare [folder]
+# next-game data chat|playtime|unlock-dates|enrichment|recs-compare|achievements
+# Everything about the app's own data, run through the backend container. None
+# of it needs the host (Docker, secrets, backups stay under their own commands).
+cmd_data() {
+  local usage="Usage: next-game data chat|playtime|unlock-dates|enrichment|recs-compare|achievements"
+  local sub="${1:-}"
+  [[ -n "$sub" ]] || die "$usage"
+  shift
+  case "$sub" in
+    chat) cmd_chat_data "$@" ;;
+    playtime) cmd_playtime_history "$@" ;;
+    unlock-dates) cmd_unlock_dates "$@" ;;
+    enrichment) cmd_enrichment "$@" ;;
+    recs-compare) cmd_recs_compare "$@" ;;
+    achievements) cmd_achievements "$@" ;;
+    *) die "$usage" ;;
+  esac
+}
+
+# next-game data recs-compare [folder]
 cmd_recs_compare() {
-  [[ $# -le 1 ]] || die "Usage: next-game recs-compare [folder]"
+  [[ $# -le 1 ]] || die "Usage: next-game data recs-compare [folder]"
   local folder="${1:-$HOME/next-game-recs-reports}"
   require_folder_outside_repo "$folder" "a report about your library"
   ensure_backend
@@ -1934,6 +1951,13 @@ old_name_target() {
     offsite) printf 'backup offsite' ;;
     restore) printf 'backup restore' ;;
     wipe-db) printf 'backup wipe' ;;
+    chat-data) printf 'data chat' ;;
+    playtime-history) printf 'data playtime' ;;
+    unlock-dates) printf 'data unlock-dates' ;;
+    enrichment) printf 'data enrichment' ;;
+    recs-compare) printf 'data recs-compare' ;;
+    refresh-achievements) printf 'data achievements --apply' ;;
+    recompute-achievements) printf 'data achievements --all' ;;
     *) return 1 ;;
   esac
 }
@@ -1964,14 +1988,8 @@ main() {
     llm) cmd_llm "$@" ;;
     ai) cmd_ai "$@" ;;
     daily-sync) cmd_daily_sync "$@" ;;
-    chat-data) cmd_chat_data "$@" ;;
-    playtime-history) cmd_playtime_history "$@" ;;
-    unlock-dates) cmd_unlock_dates "$@" ;;
+    data) cmd_data "$@" ;;
     debug) cmd_debug "$@" ;;
-    refresh-achievements) cmd_refresh_achievements "$@" ;;
-    enrichment) cmd_enrichment "$@" ;;
-    recompute-achievements) cmd_recompute_achievements "$@" ;;
-    recs-compare) cmd_recs_compare "$@" ;;
     secrets) cmd_secrets "$@" ;;
     dev) cmd_dev "$@" ;;
     lan) cmd_lan "$@" ;;
