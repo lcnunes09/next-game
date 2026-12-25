@@ -2914,3 +2914,12 @@ FAKE
   [[ "$output" == *"refresh-achievements <game>"* ]]
   [[ "$output" == *"Example: next-game refresh-achievements"* ]]
 }
+
+@test "the help prints each command's example once" {
+  run "$SCRIPTS/next-game" help
+  [ "$status" -eq 0 ]
+  # help_cmd adds the "Example:" line itself, so none may be repeated by hand.
+  local dupes
+  dupes="$(printf '%s\n' "$output" | sed 's/\x1b\[[0-9;]*m//g' | grep 'Example: next-game' | sort | uniq -d)"
+  [ -z "$dupes" ]
+}
