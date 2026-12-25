@@ -3,6 +3,8 @@
  * Runs exclusively on the Next.js server — API_SECRET_KEY never reaches the browser.
  * All client components call /api/proxy/... instead of FastAPI directly.
  */
+import { promisify } from "node:util"
+import { gzip } from "node:zlib"
 import { NextRequest, NextResponse } from "next/server"
 import { getSession } from "@/lib/auth"
 import { getApiSecretKey } from "@/lib/secret"
@@ -12,6 +14,24 @@ const BACKEND = process.env.BACKEND_URL ?? "http://localhost:8000"
 
 if (!BACKEND) {
   throw new Error("BACKEND_URL is required. Set it in .env.")
+}
+
+const gzipAsync = promisify(gzip)
+
+// Below this a compressed body saves nothing worth the CPU.
+const MIN_COMPRESS_BYTES = 1024
+
+/**
+ * Next.js does not compress what a route handler returns, so a 700 KB library
+ * list reached the browser at full size although the backend had already
+ * shrunk it about 14 times. Level 6 matches the backend's own setting. The
+ * async variant runs on the thread pool, so a large body never blocks the
+ * other requests this single Node process is serving.
+ */
+async function compressForBrowser(request: NextRequest, body: string): Promise<{ body: string | Uint8Array<ArrayBuffer>; gzipped: boolean }> {
+  const accepts = /\bgzip\b/i.test(request.headers.get("accept-encoding") ?? "")
+  if (!accepts || body.length < MIN_COMPRESS_BYTES) return { body, gzipped: false }
+  return { body: new Uint8Array(await gzipAsync(body, { level: 6 })), gzipped: true }
 }
 
 async function proxy(request: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
@@ -52,10 +72,15 @@ async function proxy(request: NextRequest, { params }: { params: Promise<{ path:
       signal: request.signal,
     })
 
-    const data = await upstream.text()
+    const { body: data, gzipped } = await compressForBrowser(request, await upstream.text())
+    const responseHeaders: Record<string, string> = { "Content-Type": "application/json" }
+    if (gzipped) {
+      responseHeaders["Content-Encoding"] = "gzip"
+      responseHeaders["Vary"] = "Accept-Encoding"
+    }
     return new NextResponse(data, {
       status: upstream.status,
-      headers: { "Content-Type": "application/json" },
+      headers: responseHeaders,
     })
   } catch (err) {
     if (request.signal.aborted) {

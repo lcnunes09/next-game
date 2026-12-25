@@ -14,7 +14,7 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 from sqlalchemy import or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 import platforms
 from models import PlatformAccount, User
@@ -237,6 +237,23 @@ def steam_id_for(db: Session, user: User) -> Optional[str]:
     """The user's Steam id, or None if they have not linked Steam."""
     account = get_account(db, user.id, platforms.STEAM)
     return account.platform_user_id if account else None
+
+
+def find_user_for_identity(db: Session, platform: str, platform_user_id: str) -> Optional[User]:
+    """
+    The user behind a platform identity, or None. Read-only, and one query:
+    the user row comes with the account instead of through a second lookup.
+    """
+    account = (
+        db.query(PlatformAccount)
+        .options(joinedload(PlatformAccount.user))
+        .filter(
+            PlatformAccount.platform == platform,
+            PlatformAccount.platform_user_id == platform_user_id,
+        )
+        .first()
+    )
+    return account.user if account is not None else None
 
 
 def user_for_identity(db: Session, platform: str, platform_user_id: str) -> User:
