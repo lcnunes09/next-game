@@ -594,6 +594,10 @@ export interface WrapUpGameRef {
   igdb_cover_url: string | null
   platforms: WrapUpPlatform[]
   lifetime_hours: number
+  /** The figure a ranking card sorts by; falls back to `lifetime_hours` when absent. */
+  hours?: number
+  /** `all_time` until weekly checks cover the whole year, then `year`. */
+  hours_basis?: "all_time" | "year"
 }
 
 export interface WrapUpPlayerType {
@@ -623,6 +627,8 @@ export type WrapUpCard =
       by_month?: (number | null)[]
       /** First snapshot week, ISO date; only when snapshots exist. */
       tracked_since?: string | null
+      /** True when the figure is a floor: play before tracking is not known. */
+      at_least?: boolean
     }>
   | WrapUpCardOf<"games_played", {
       count: number
@@ -645,10 +651,10 @@ export type WrapUpCard =
       platinum: WrapUpGameRef[]
       steam_100: WrapUpGameRef[]
       xbox_100: WrapUpGameRef[]
-      mythic: { status: "needs_data"; count: null }
       total_games: number
-      unlocked: number
-      possible: number
+      /** All-time counts on the games played this year, not unlocks dated in the year. */
+      lifetime_unlocked: number
+      lifetime_possible: number
     }>
   | WrapUpCardOf<"calendar", {
       days: Record<string, number>
@@ -656,7 +662,7 @@ export type WrapUpCard =
       longest_streak: number
       streak_end: string | null
     }>
-  | WrapUpCardOf<"rhythm", { weekday_days: number[]; weekend_share: number; best_weekday: number }>
+  | WrapUpCardOf<"rhythm", { weekday_days: number[]; weekend_share: number; best_weekday: number | null }>
   | WrapUpCardOf<"new_vs_classic", {
       buckets: { label: string; count: number }[]
       new_count: number

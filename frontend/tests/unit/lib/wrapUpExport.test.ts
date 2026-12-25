@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest"
-import { wrapUpFixture } from "../../fixtures/wrapUp"
+import { game, wrapUpFixture } from "../../fixtures/wrapUp"
 import { buildExportPlan, drawExport, exportFileName, EXPORT_SIZES } from "@/lib/wrapUpExport"
 import type { WrapUpCard, WrapUpRead } from "@/types"
 
@@ -35,8 +35,8 @@ describe("buildExportPlan", () => {
 
   it("never shows lifetime hours as hours in the year", () => {
     const plan = buildExportPlan(wrapUpFixture(), "story", null)
-    expect(plan.topGame).toMatchObject({ name: "Hades", hoursLabel: "80 lifetime hours" })
-    expect(plan.topFive[0].hoursLabel).toBe("80h lifetime")
+    expect(plan.topGame).toMatchObject({ name: "Hades", hoursLabel: "80 all-time hours" })
+    expect(plan.topFive[0].hoursLabel).toBe("80h all-time")
     expect(JSON.stringify(plan)).not.toContain("120")
   })
 
@@ -52,6 +52,14 @@ describe("buildExportPlan", () => {
     expect(plan.playerType).toBeNull()
   })
 
+  it("labels ranked hours as this year only when they are counted for the year", () => {
+    const read = withCard(wrapUpFixture(), {
+      id: "top_game",
+      data: { ...game(1, "Hades", 80), hours: 12, hours_basis: "year", genres: [], share_of_hours: 0.5, achievements: null },
+    } as never)
+    expect(buildExportPlan(read, "story", null).topGame).toMatchObject({ hoursLabel: "12 hours this year" })
+  })
+
   it("keeps Mythic out of the completion line", () => {
     const plan = buildExportPlan(wrapUpFixture(), "story", null)
     expect(plan.completion).toBe("2 games finished: 1 platinum · 1 Steam 100%")
@@ -62,7 +70,7 @@ describe("buildExportPlan", () => {
     const g = { game_id: 9, name: "Twice", steam_appid: null, igdb_cover_url: null, platforms: ["steam" as const, "xbox" as const], lifetime_hours: 5 }
     const read = withCard(wrapUpFixture(), {
       id: "completion",
-      data: { platinum: [g], steam_100: [g], xbox_100: [g], mythic: { status: "needs_data", count: null }, total_games: 1, unlocked: 3, possible: 3 },
+      data: { platinum: [g], steam_100: [g], xbox_100: [g], total_games: 1, lifetime_unlocked: 3, lifetime_possible: 3 },
     } as never)
     expect(buildExportPlan(read, "story", null).completion).toBe("1 game finished: 1 platinum · 1 Steam 100% · 1 Xbox 100%")
   })
@@ -176,7 +184,7 @@ describe("drawExport", () => {
     const { ctx, draws } = fakeContext()
     drawExport(ctx, buildExportPlan(read, "story", null))
     const name = draws.find((d) => d.text.startsWith("A really"))!
-    const label = draws.find((d) => d.text.endsWith("h lifetime"))!
+    const label = draws.find((d) => d.text.endsWith("h all-time"))!
     expect(right(name)).toBeLessThan(left(label))
   })
 
