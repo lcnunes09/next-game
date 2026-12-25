@@ -44,11 +44,12 @@ def _group(kind: str, ids: list[str], unlocked_ids: list[str], complete: bool) -
             "isComplete": complete, "completedTime": "2026-10-01T00:00:00Z" if complete else None}
 
 
-def _hub_title(title_id: str, current: int, total: int, **extra) -> dict:
-    title = {"titleId": title_id, "name": "Secret Game", "devices": ["XboxSeries"],
-             "achievement": {"currentAchievements": current, "totalAchievements": total, "currentGamerscore": 10},
-             **extra}
-    return title
+def _hub_title(title_id: str, current: int, total: int, *, mythic: bool | None = None, **extra) -> dict:
+    """`isMythic` sits inside the `achievement` block in Xbox's real reply."""
+    block = {"currentAchievements": current, "totalAchievements": total, "currentGamerscore": 10}
+    if mythic is not None:
+        block["isMythic"] = mythic
+    return {"titleId": title_id, "name": "Secret Game", "devices": ["XboxSeries"], "achievement": block, **extra}
 
 
 class FakeXbox:
@@ -184,6 +185,57 @@ class TestSummariseGame:
     def test_an_unknown_shape_is_unreadable_not_empty(self):
         assert probe.summarise_game({"other": 1}).readable is False
         assert probe.summarise_game(None).readable is False
+
+
+class TestAskedParameters:
+    def test_the_achievements_ask_does_not_filter_to_achievements_still_to_earn(self):
+        # `possibleOnly` hides unlocked achievements, which made every game
+        # look unfinished in the first run of this check.
+        params = probe.game_params("TITLE-777")
+        assert params["titleId"] == "TITLE-777"
+        assert "possibleOnly" not in params
+
+
+class TestHubCrossCheck:
+    def _body(self) -> dict:
+        return {"achievementSummary": {"mythicsUnlocked": 1}, "titles": [
+            _hub_title("A", 5, 5, mythic=True),       # flagged, complete
+            _hub_title("B", 2, 9, mythic=True),       # flagged, not complete
+            _hub_title("C", 4, 4, mythic=False),                    # complete, not flagged
+            _hub_title("D", 0, 6),                      # neither
+        ]}
+
+    def test_it_counts_flagged_and_complete_titles_against_each_other(self):
+        cross = probe.summarise_hub(self._body()).cross
+        assert (cross.flagged, cross.flagged_complete, cross.complete, cross.complete_unflagged) == (2, 1, 2, 1)
+
+    def test_it_reports_the_account_total_when_present(self):
+        assert probe.summarise_hub(self._body()).cross.account_total == 1
+
+    def test_a_missing_account_total_is_none_not_zero(self):
+        assert probe.summarise_hub({"titles": [_hub_title("A", 1, 1)]}).cross.account_total is None
+
+    def test_the_cross_check_line_is_printed_with_counts_only(self):
+        fake = FakeXbox(probe.Reply(200, self._body()))
+        text = "\n".join(_run(fake))
+        assert "flagged isMythic: 2 of 4 titles (1 of them fully unlocked)" in text
+        assert "fully unlocked but not flagged: 1" in text
+        assert "account total mythicsUnlocked: 1" in text
+        assert "Secret Game" not in text
+
+
+class TestGameAgainstHistory:
+    def test_it_prints_the_unlocked_values_seen_and_whether_the_two_replies_agree(self):
+        hub = probe.Reply(200, {"titles": [_hub_title("T1", 2, 3)]})
+        fake = FakeXbox(hub, {"T1": probe.Reply(200, _game_reply(unlocked=2, total=3))})
+        text = "\n".join(_run(fake))
+        assert "values of progressState: Achieved 2, NotStarted 1" in text
+        assert "title history says 2 of 3 unlocked; this reply agrees" in text
+
+    def test_a_disagreement_is_said_plainly(self):
+        hub = probe.Reply(200, {"titles": [_hub_title("T1", 3, 3)]})
+        fake = FakeXbox(hub, {"T1": probe.Reply(200, _game_reply(unlocked=0, total=3))})
+        assert "title history says 3 of 3 unlocked; this reply says 0 (they differ)" in "\n".join(_run(fake))
 
 
 class TestProbe:

@@ -37,10 +37,11 @@ describe("WrapUpCardFrame", () => {
     expect(screen.getByText("20/40")).toBeInTheDocument()
   })
 
-  it("keeps Mythic marked as needing new data", () => {
+  it("says Xbox gives no date for a Mythic and shows no number", () => {
     renderCard("completion")
     expect(screen.getByText("Xbox Mythic")).toBeInTheDocument()
-    expect(screen.getByText(/Needs new data. Not counted yet./)).toBeInTheDocument()
+    expect(screen.getByText(/Xbox gives no date for a Mythic/)).toBeInTheDocument()
+    expect(screen.queryByLabelText("Not counted yet")).not.toBeInTheDocument()
     expect(screen.getByText("Platinum Game")).toBeInTheDocument()
   })
 

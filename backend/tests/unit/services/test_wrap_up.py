@@ -233,7 +233,7 @@ def test_taste_is_no_data_without_genres():
 
 # ── completion ───────────────────────────────────────────────────────────────
 
-def test_completion_lists_platinum_steam_and_xbox_and_marks_mythic_unconfirmed():
+def test_completion_lists_platinum_steam_and_xbox_and_marks_mythic_undated():
     plat = game(1, "Plat", [src("playstation", 60, datetime(YEAR, 1, 1))])
     steam = game(2, "SteamDone", [src("steam", 60, datetime(YEAR, 1, 1), 10, 10)], completed_at=datetime(YEAR, 6, 1))
     xbox = game(3, "XboxDone", [src("xbox", 60, datetime(YEAR, 1, 1), 5, 5)], completed_at=datetime(YEAR, 7, 1))
@@ -247,14 +247,14 @@ def test_completion_lists_platinum_steam_and_xbox_and_marks_mythic_unconfirmed()
     assert [e["name"] for e in data["platinum"]] == ["Plat"]
     assert [e["name"] for e in data["steam_100"]] == ["SteamDone"]
     assert [e["name"] for e in data["xbox_100"]] == ["XboxDone"]
-    assert data["mythic"] == {"status": "needs_data", "count": None}
+    assert data["mythic"] == {"status": "undated", "count": None}
     assert data["total_games"] == 3
 
 
 def test_completion_is_no_data_when_nothing_finished_but_keeps_mythic_marker():
     by_id, _ = cards([game(1)])
     assert by_id["completion"]["status"] == "no_data"
-    assert by_id["completion"]["data"]["mythic"]["status"] == "needs_data"
+    assert by_id["completion"]["data"]["mythic"]["status"] == "undated"
 
 
 def test_completion_totals_unlocks_across_played_games():

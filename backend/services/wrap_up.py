@@ -351,7 +351,7 @@ def _completion(played: list[_Played], year: int) -> dict:
         "platinum": [_ref(p) for p in platinum.values()],
         "steam_100": [_ref(p) for p in steam],
         "xbox_100": [_ref(p) for p in xbox],
-        "mythic": {"status": "needs_data", "count": None},
+        "mythic": {"status": "undated", "count": None},
         "total_games": len(distinct),
         "unlocked": sum(p.achievements[0] for p in played),
         "possible": sum(p.achievements[1] for p in played),
@@ -360,7 +360,7 @@ def _completion(played: list[_Played], year: int) -> dict:
         return _card("completion", "no_data", "No game reached 100% this year.", data)
     return _card(
         "completion", "partial",
-        "Platinum and 100% are dated by the last unlock, or by the stored completion date when no unlock has a date. Xbox Mythic achievements are not read yet.",
+        "Platinum and 100% are dated by the last unlock, or by the stored completion date when no unlock has a date. Xbox reports Mythic achievements without a date, so they are not counted for the year.",
         data,
     )
 

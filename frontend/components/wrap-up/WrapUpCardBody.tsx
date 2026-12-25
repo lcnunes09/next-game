@@ -251,9 +251,8 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
               </div>
             ))}
             <div>
-              <p className="font-orbitron text-3xl text-text-muted" aria-label="Not counted yet">?</p>
               <p className="mb-2 text-xs text-text-muted">Xbox Mythic</p>
-              <p className="text-sm text-text-muted">Needs new data. Not counted yet.</p>
+              <p className="text-sm text-text-muted">Xbox gives no date for a Mythic, so none is counted for this year. A game with every achievement unlocked still shows under Xbox 100%.</p>
             </div>
           </div>
           <p className="text-sm text-text-secondary">

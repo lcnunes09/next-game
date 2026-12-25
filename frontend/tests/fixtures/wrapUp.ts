@@ -28,10 +28,10 @@ export function wrapUpFixture(overrides: Partial<WrapUpRead> = {}): WrapUpRead {
     },
     { id: "taste", status: "partial", note: "Sized by hours.", data: { words: [{ word: "Roguelike", weight: 80 }, { word: "Platformer", weight: 20 }, { word: "Indie", weight: 10 }] } },
     {
-      id: "completion", status: "partial", note: "Mythic not read yet.",
+      id: "completion", status: "partial", note: "Mythic has no date.",
       data: {
         platinum: [game(4, "Platinum Game")], steam_100: [game(5, "Steam Done")], xbox_100: [],
-        mythic: { status: "needs_data", count: null }, total_games: 2, unlocked: 30, possible: 60,
+        mythic: { status: "undated", count: null }, total_games: 2, unlocked: 30, possible: 60,
       },
     },
     { id: "calendar", status: "partial", note: "Dated days only.", data: { days: { "2026-03-01": 2, "2026-03-02": 1 }, play_days: 2, longest_streak: 2, streak_end: "2026-03-02" } },

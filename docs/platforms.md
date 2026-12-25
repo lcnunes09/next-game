@@ -102,6 +102,14 @@ game has by type (`BaseGame` is the original game), how many are complete, and
 how many unlocked achievements count as Mythic. The last line is the
 conclusion:
 
+The cross-check lines count titles carrying `isMythic` against titles whose
+achievements are all unlocked, and show the account total Xbox reports
+(`mythicsUnlocked`). Neither comes with a date, so the year wrap-up does not
+count them: it says so on the card, and games with every achievement unlocked
+still show under Xbox 100%. An earlier version of this check asked Xbox only for
+achievements still to earn, so every game looked unfinished; run it again after
+updating.
+
 - `Xbox sends Mythic data ...`: a Mythic field or a completed original-game
   group came back, so the wrap-up card can count it.
 - `Xbox sends Mythic or group fields, but none of them is set ...`: the fields
