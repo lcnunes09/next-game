@@ -335,7 +335,7 @@ hide_system_tools() {
 @test "down refuses options so volumes cannot be passed through" {
   run "$SCRIPTS/next-game" down -v
   [ "$status" -ne 0 ]
-  [[ "$output" == *"next-game wipe-db"* ]]
+  [[ "$output" == *"next-game backup wipe"* ]]
   [ "$(count_calls 'compose down')" -eq 0 ]
   [ "$(count_calls 'compose down -v')" -eq 0 ]
 }
@@ -368,7 +368,7 @@ hide_system_tools() {
 
 @test "wipe-db takes a backup, then stops on a wrong answer" {
   answer "yes"
-  run "$SCRIPTS/next-game" wipe-db
+  run "$SCRIPTS/next-game" backup wipe
   [ "$status" -eq 1 ]
   [[ "$output" == *"Not confirmed; nothing was changed"* ]]
   [[ "$(backups)" == *pre-wipe.dump ]]
@@ -376,7 +376,7 @@ hide_system_tools() {
 }
 
 @test "wipe-db is refused without a terminal to confirm on" {
-  NG_TTY="$NG_TEST_DIR/no-such-tty" run "$SCRIPTS/next-game" wipe-db
+  NG_TTY="$NG_TEST_DIR/no-such-tty" run "$SCRIPTS/next-game" backup wipe
   [ "$status" -eq 1 ]
   [[ "$output" == *"No terminal"* ]]
   [ "$(grep -c dropdb "$NG_TEST_CALLS")" -eq 0 ]
@@ -385,14 +385,14 @@ hide_system_tools() {
 @test "wipe-db is refused when the backup fails" {
   touch "$NG_TEST_DIR/dump-fails"
   answer "nextgame"
-  run "$SCRIPTS/next-game" wipe-db
+  run "$SCRIPTS/next-game" backup wipe
   [ "$status" -eq 1 ]
   [ "$(grep -c dropdb "$NG_TEST_CALLS")" -eq 0 ]
 }
 
 @test "wipe-db recreates an empty database once the name is typed" {
   answer "nextgame"
-  run "$SCRIPTS/next-game" wipe-db
+  run "$SCRIPTS/next-game" backup wipe
   [ "$status" -eq 0 ]
   dump="$(call_line 'compose exec -T postgres pg_dump')"
   stop="$(call_line 'compose stop frontend backend celery celery-sync celery-beat')"
@@ -404,7 +404,7 @@ hide_system_tools() {
 }
 
 @test "restore refuses a file that does not exist" {
-  run "$SCRIPTS/next-game" restore "$NG_TEST_DIR/missing.dump"
+  run "$SCRIPTS/next-game" backup restore "$NG_TEST_DIR/missing.dump"
   [ "$status" -eq 1 ]
   [[ "$output" == *"No backup file"* ]]
   [ "$(count_calls 'compose exec -T postgres pg_dump -U nextgame -Fc nextgame')" -eq 0 ]
@@ -414,7 +414,7 @@ hide_system_tools() {
   echo "not a dump" > "$NG_TEST_DIR/bad.dump"
   touch "$NG_TEST_DIR/list-fails"
   answer "nextgame"
-  run "$SCRIPTS/next-game" restore "$NG_TEST_DIR/bad.dump"
+  run "$SCRIPTS/next-game" backup restore "$NG_TEST_DIR/bad.dump"
   [ "$status" -eq 1 ]
   [[ "$output" == *"not a readable backup"* ]]
   [ "$(grep -c dropdb "$NG_TEST_CALLS")" -eq 0 ]
@@ -423,7 +423,7 @@ hide_system_tools() {
 @test "restore replaces the database from the file after a backup and confirmation" {
   echo "PGDMP-old" > "$NG_TEST_DIR/old.dump"
   answer "nextgame"
-  run "$SCRIPTS/next-game" restore "$NG_TEST_DIR/old.dump"
+  run "$SCRIPTS/next-game" backup restore "$NG_TEST_DIR/old.dump"
   [ "$status" -eq 0 ]
   [[ "$(backups)" == *pre-restore.dump ]]
   dump="$(call_line 'compose exec -T postgres pg_dump')"
@@ -563,11 +563,11 @@ hide_system_tools() {
 }
 
 @test "status says the daily backup is on after schedule on" {
-  "$SCRIPTS/next-game" schedule on
+  "$SCRIPTS/next-game" backup schedule on
   run "$SCRIPTS/next-game" status
   [ "$status" -eq 0 ]
   [[ "$output" == *"Daily backup: on"* ]]
-  "$SCRIPTS/next-game" schedule off
+  "$SCRIPTS/next-game" backup schedule off
   run "$SCRIPTS/next-game" status
   [[ "$output" == *"Daily backup: off"* ]]
 }
@@ -593,7 +593,7 @@ make_dumps() {
 
 @test "prune keeps the newest N and deletes the older ones" {
   make_dumps 6
-  run "$SCRIPTS/next-game" prune --keep 3
+  run "$SCRIPTS/next-game" backup prune --keep 3
   [ "$status" -eq 0 ]
   [ "$(backups | wc -l)" -eq 3 ]
   [[ "$(backups | head -n 1)" == *nextgame-20260104-030000.dump ]]
@@ -602,7 +602,7 @@ make_dumps() {
 
 @test "prune keeps the newest 5 by default" {
   make_dumps 8
-  run "$SCRIPTS/next-game" prune
+  run "$SCRIPTS/next-game" backup prune
   [ "$status" -eq 0 ]
   [ "$(backups | wc -l)" -eq 5 ]
   [[ "$(backups | head -n 1)" == *nextgame-20260104-030000.dump ]]
@@ -611,7 +611,7 @@ make_dumps() {
 
 @test "prune does nothing when there are no more than N backups" {
   make_dumps 3
-  run "$SCRIPTS/next-game" prune --keep 3
+  run "$SCRIPTS/next-game" backup prune --keep 3
   [ "$status" -eq 0 ]
   [ "$(backups | wc -l)" -eq 3 ]
 }
@@ -619,7 +619,7 @@ make_dumps() {
 @test "prune refuses a keep value that is not a positive number" {
   make_dumps 4
   for bad in 0 -1 abc ""; do
-    run "$SCRIPTS/next-game" prune --keep "$bad"
+    run "$SCRIPTS/next-game" backup prune --keep "$bad"
     [ "$status" -ne 0 ]
   done
   [ "$(backups | wc -l)" -eq 4 ]
@@ -628,7 +628,7 @@ make_dumps() {
 @test "prune never deletes when one of the newest backups does not read back" {
   make_dumps 5
   printf 'BROKEN\n' > "$NG_BACKUP_DIR/nextgame-20260105-030000.dump"
-  run "$SCRIPTS/next-game" prune --keep 2
+  run "$SCRIPTS/next-game" backup prune --keep 2
   [ "$status" -ne 0 ]
   [[ "$output" == *"nothing was deleted"* ]]
   [ "$(backups | wc -l)" -eq 5 ]
@@ -637,7 +637,7 @@ make_dumps() {
 @test "prune keeps an old backup it cannot verify" {
   make_dumps 5
   printf 'BROKEN\n' > "$NG_BACKUP_DIR/nextgame-20260101-030000.dump"
-  run "$SCRIPTS/next-game" prune --keep 2
+  run "$SCRIPTS/next-game" backup prune --keep 2
   [ "$status" -eq 0 ]
   [ -f "$NG_BACKUP_DIR/nextgame-20260101-030000.dump" ]
   [ ! -f "$NG_BACKUP_DIR/nextgame-20260102-030000.dump" ]
@@ -648,7 +648,7 @@ make_dumps() {
   make_dumps 4
   make_dumps 2 pre-wipe
   printf 'PGDMP-fake\n' > "$NG_BACKUP_DIR/nextgame-20251201-030000-pre-restore.dump"
-  run "$SCRIPTS/next-game" prune --keep 1
+  run "$SCRIPTS/next-game" backup prune --keep 1
   [ "$status" -eq 0 ]
   [ "$(backups | grep -c 'pre-wipe\|pre-restore')" -eq 3 ]
 }
@@ -657,7 +657,7 @@ make_dumps() {
   make_dumps 4
   printf 'notes\n' > "$NG_BACKUP_DIR/readme.txt"
   printf 'partial\n' > "$NG_BACKUP_DIR/nextgame-20260101-030000.dump.partial"
-  run "$SCRIPTS/next-game" prune --keep 1
+  run "$SCRIPTS/next-game" backup prune --keep 1
   [ "$status" -eq 0 ]
   [ -f "$NG_BACKUP_DIR/readme.txt" ]
   [ -f "$NG_BACKUP_DIR/nextgame-20260101-030000.dump.partial" ]
@@ -690,24 +690,24 @@ make_dumps() {
 # --- Retention setting ---------------------------------------------------------
 
 @test "retention with no argument shows the default of 5" {
-  run "$SCRIPTS/next-game" retention
+  run "$SCRIPTS/next-game" backup keep
   [ "$status" -eq 0 ]
   [[ "$output" == *"Keeping the newest 5"* ]]
 }
 
 @test "retention N is remembered and used by prune" {
-  run "$SCRIPTS/next-game" retention 3
+  run "$SCRIPTS/next-game" backup keep 3
   [ "$status" -eq 0 ]
-  run "$SCRIPTS/next-game" retention
+  run "$SCRIPTS/next-game" backup keep
   [[ "$output" == *"Keeping the newest 3"* ]]
   make_dumps 6
-  run "$SCRIPTS/next-game" prune
+  run "$SCRIPTS/next-game" backup prune
   [ "$status" -eq 0 ]
   [ "$(backups | wc -l)" -eq 3 ]
 }
 
 @test "a new backup uses the remembered retention" {
-  "$SCRIPTS/next-game" retention 2
+  "$SCRIPTS/next-game" backup keep 2
   make_dumps 4
   run "$SCRIPTS/next-game" backup
   [ "$status" -eq 0 ]
@@ -716,67 +716,67 @@ make_dumps() {
 
 @test "retention refuses a value that is not a positive whole number" {
   for bad in 0 -1 abc 2.5 ""; do
-    run "$SCRIPTS/next-game" retention "$bad"
+    run "$SCRIPTS/next-game" backup keep "$bad"
     [ "$status" -ne 0 ]
   done
-  run "$SCRIPTS/next-game" retention
+  run "$SCRIPTS/next-game" backup keep
   [[ "$output" == *"Keeping the newest 5"* ]]
 }
 
 @test "NG_BACKUP_KEEP overrides the remembered retention" {
-  "$SCRIPTS/next-game" retention 4
+  "$SCRIPTS/next-game" backup keep 4
   make_dumps 6
-  NG_BACKUP_KEEP=2 run "$SCRIPTS/next-game" prune
+  NG_BACKUP_KEEP=2 run "$SCRIPTS/next-game" backup prune
   [ "$(backups | wc -l)" -eq 2 ]
 }
 
 @test "prune --keep overrides the remembered retention for one run" {
-  "$SCRIPTS/next-game" retention 4
+  "$SCRIPTS/next-game" backup keep 4
   make_dumps 6
-  run "$SCRIPTS/next-game" prune --keep 1
+  run "$SCRIPTS/next-game" backup prune --keep 1
   [ "$(backups | wc -l)" -eq 1 ]
 }
 
 # --- Daily backup --------------------------------------------------------------
 
 @test "schedule on adds one hourly cron line and is safe to repeat" {
-  "$SCRIPTS/next-game" schedule on
-  run "$SCRIPTS/next-game" schedule on
+  "$SCRIPTS/next-game" backup schedule on
+  run "$SCRIPTS/next-game" backup schedule on
   [ "$status" -eq 0 ]
   [ "$(grep -c next-game-daily-backup "$NG_TEST_DIR/crontab")" -eq 1 ]
-  grep -q "scripts/next-game\" scheduled-backup" "$NG_TEST_DIR/crontab"
+  grep -q "scripts/next-game\" backup run-scheduled" "$NG_TEST_DIR/crontab"
 }
 
 @test "schedule on keeps the owner's other cron lines" {
   printf '0 5 * * * echo mine\n' > "$NG_TEST_DIR/crontab"
-  "$SCRIPTS/next-game" schedule on
+  "$SCRIPTS/next-game" backup schedule on
   grep -qx '0 5 \* \* \* echo mine' "$NG_TEST_DIR/crontab"
 }
 
 @test "schedule off removes only its own line" {
   printf '0 5 * * * echo mine\n' > "$NG_TEST_DIR/crontab"
-  "$SCRIPTS/next-game" schedule on
-  run "$SCRIPTS/next-game" schedule off
+  "$SCRIPTS/next-game" backup schedule on
+  run "$SCRIPTS/next-game" backup schedule off
   [ "$status" -eq 0 ]
   if grep -q next-game-daily-backup "$NG_TEST_DIR/crontab"; then return 1; fi
   grep -qx '0 5 \* \* \* echo mine' "$NG_TEST_DIR/crontab"
 }
 
 @test "schedule status says whether the daily backup is on" {
-  run "$SCRIPTS/next-game" schedule status
+  run "$SCRIPTS/next-game" backup schedule status
   [[ "$output" == *"off"* ]]
-  "$SCRIPTS/next-game" schedule on
-  run "$SCRIPTS/next-game" schedule status
+  "$SCRIPTS/next-game" backup schedule on
+  run "$SCRIPTS/next-game" backup schedule status
   [[ "$output" == *"on"* ]]
 }
 
 @test "schedule rejects unknown arguments" {
-  run "$SCRIPTS/next-game" schedule sometimes
+  run "$SCRIPTS/next-game" backup schedule sometimes
   [ "$status" -ne 0 ]
 }
 
 @test "scheduled-backup saves a dump labelled daily when none is recent" {
-  run "$SCRIPTS/next-game" scheduled-backup
+  run "$SCRIPTS/next-game" backup run-scheduled
   [ "$status" -eq 0 ]
   [[ "$(backups)" == *-daily.dump ]]
 }
@@ -784,7 +784,7 @@ make_dumps() {
 @test "scheduled-backup skips when a backup is less than 23 hours old" {
   make_dumps 1
   touch -d '2 hours ago' "$NG_BACKUP_DIR"/nextgame-20260101-030000.dump
-  run "$SCRIPTS/next-game" scheduled-backup
+  run "$SCRIPTS/next-game" backup run-scheduled
   [ "$status" -eq 0 ]
   [ "$(backups | wc -l)" -eq 1 ]
   [[ "$output" == *"recent backup"* ]]
@@ -793,14 +793,14 @@ make_dumps() {
 @test "scheduled-backup runs when the newest backup is older than 23 hours" {
   make_dumps 1
   touch -d '2 days ago' "$NG_BACKUP_DIR"/nextgame-20260101-030000.dump
-  run "$SCRIPTS/next-game" scheduled-backup
+  run "$SCRIPTS/next-game" backup run-scheduled
   [ "$status" -eq 0 ]
   [ "$(backups | wc -l)" -eq 2 ]
 }
 
 @test "scheduled-backup does not start Docker when it is not running" {
   touch "$NG_TEST_DIR/docker-down"
-  run "$SCRIPTS/next-game" scheduled-backup
+  run "$SCRIPTS/next-game" backup run-scheduled
   [ "$status" -eq 0 ]
   [ -z "$(backups)" ]
   [[ "$output" == *"Docker is not running"* ]]
@@ -808,7 +808,7 @@ make_dumps() {
 
 @test "scheduled-backup does not start Postgres when the app is stopped" {
   : > "$NG_TEST_DIR/running"
-  run "$SCRIPTS/next-game" scheduled-backup
+  run "$SCRIPTS/next-game" backup run-scheduled
   [ "$status" -eq 0 ]
   [ -z "$(backups)" ]
   if grep -q 'compose up -d --wait postgres' "$NG_TEST_CALLS"; then return 1; fi
@@ -816,46 +816,46 @@ make_dumps() {
 
 @test "scheduled-backup fails loudly when the dump fails" {
   touch "$NG_TEST_DIR/dump-fails"
-  run "$SCRIPTS/next-game" scheduled-backup
+  run "$SCRIPTS/next-game" backup run-scheduled
   [ "$status" -eq 1 ]
 }
 
 # --- Off-machine copy ----------------------------------------------------------
 
 @test "offsite status says when no folder is set" {
-  run "$SCRIPTS/next-game" offsite status
+  run "$SCRIPTS/next-game" backup offsite status
   [ "$status" -eq 0 ]
   [[ "$output" == *"off"* ]]
 }
 
 @test "offsite set remembers the folder and creates it" {
-  run "$SCRIPTS/next-game" offsite set "$NG_TEST_DIR/win/backups"
+  run "$SCRIPTS/next-game" backup offsite on "$NG_TEST_DIR/win/backups"
   [ "$status" -eq 0 ]
   [ -d "$NG_TEST_DIR/win/backups" ]
-  run "$SCRIPTS/next-game" offsite status
+  run "$SCRIPTS/next-game" backup offsite status
   [[ "$output" == *"$NG_TEST_DIR/win/backups"* ]]
 }
 
 @test "offsite set refuses a folder inside the backup folder or a relative path" {
-  run "$SCRIPTS/next-game" offsite set "$NG_BACKUP_DIR/copy"
+  run "$SCRIPTS/next-game" backup offsite on "$NG_BACKUP_DIR/copy"
   [ "$status" -ne 0 ]
-  run "$SCRIPTS/next-game" offsite set relative/dir
+  run "$SCRIPTS/next-game" backup offsite on relative/dir
   [ "$status" -ne 0 ]
 }
 
 @test "offsite off forgets the folder and keeps the copies" {
-  "$SCRIPTS/next-game" offsite set "$NG_TEST_DIR/win"
+  "$SCRIPTS/next-game" backup offsite on "$NG_TEST_DIR/win"
   make_dumps 1
-  "$SCRIPTS/next-game" offsite now
-  run "$SCRIPTS/next-game" offsite off
+  "$SCRIPTS/next-game" backup offsite now
+  run "$SCRIPTS/next-game" backup offsite off
   [ "$status" -eq 0 ]
   [ -f "$NG_TEST_DIR/win/nextgame-20260101-030000.dump" ]
-  run "$SCRIPTS/next-game" offsite status
+  run "$SCRIPTS/next-game" backup offsite status
   [[ "$output" == *"off"* ]]
 }
 
 @test "a new backup is copied to the folder, readable only by the owner" {
-  "$SCRIPTS/next-game" offsite set "$NG_TEST_DIR/win"
+  "$SCRIPTS/next-game" backup offsite on "$NG_TEST_DIR/win"
   run "$SCRIPTS/next-game" backup
   [ "$status" -eq 0 ]
   file="$(backups)"
@@ -865,19 +865,19 @@ make_dumps() {
 
 @test "offsite now copies every backup that is missing and skips the rest" {
   make_dumps 3
-  "$SCRIPTS/next-game" offsite set "$NG_TEST_DIR/win"
+  "$SCRIPTS/next-game" backup offsite on "$NG_TEST_DIR/win"
   printf 'already\n' > "$NG_TEST_DIR/win/nextgame-20260101-030000.dump"
-  run "$SCRIPTS/next-game" offsite now
+  run "$SCRIPTS/next-game" backup offsite now
   [ "$status" -eq 0 ]
   [ "$(find "$NG_TEST_DIR/win" -type f | wc -l)" -eq 3 ]
   [ "$(cat "$NG_TEST_DIR/win/nextgame-20260101-030000.dump")" = "already" ]
 }
 
 @test "pruning never deletes from the off-machine folder" {
-  "$SCRIPTS/next-game" offsite set "$NG_TEST_DIR/win"
+  "$SCRIPTS/next-game" backup offsite on "$NG_TEST_DIR/win"
   make_dumps 5
-  "$SCRIPTS/next-game" offsite now
-  run "$SCRIPTS/next-game" prune --keep 2
+  "$SCRIPTS/next-game" backup offsite now
+  run "$SCRIPTS/next-game" backup prune --keep 2
   [ "$status" -eq 0 ]
   [ "$(backups | wc -l)" -eq 2 ]
   [ "$(find "$NG_TEST_DIR/win" -type f | wc -l)" -eq 5 ]
@@ -903,6 +903,7 @@ script_commands() {
 # command or section.
 help_entry() {
   "$SCRIPTS/next-game" help | awk -v name="$1" '
+    p && /^  [^ ]/ {exit}
     $0 ~ "^  " name "( |$)" {p=1; print; next}
     p && /^      / {print; next}
     p {exit}'
@@ -930,7 +931,7 @@ esc=$'\033'
 
 @test "help warns on every command that deletes or overwrites data" {
   local name
-  for name in wipe-db restore prune retention; do
+  for name in "backup wipe" "backup restore" "backup prune" "backup keep"; do
     [[ "$(help_entry "$name")" == *"WARNING:"* ]] || { echo "no warning for $name"; return 1; }
   done
 }
@@ -944,9 +945,8 @@ esc=$'\033'
 
 @test "help groups the backup commands under their own sections" {
   run "$SCRIPTS/next-game" help
-  [[ "$output" == *$'\nBackups: save and tidy\n'* ]]
-  [[ "$output" == *$'\nBackups: automatic and off-machine\n'* ]]
-  [[ "$output" == *$'\nReplace or delete the database\n'* ]]
+  [[ "$output" == *$'\nBackups (the database'* ]]
+  [[ "$(help_entry "backup offsite")" == *"Example: next-game backup offsite on"* ]]
 }
 
 @test "help has no colors when the output is not a terminal" {
@@ -958,7 +958,7 @@ esc=$'\033'
   NG_COLOR=always run "$SCRIPTS/next-game" help
   [[ "$output" == *"${esc}[36mExample: next-game up --no-llm"* ]]   # examples in cyan
   [[ "$output" == *"${esc}[1;31mWARNING:"* ]]                       # warnings in red
-  [[ "$output" == *"${esc}[1;33mBackups: save and tidy"* ]]         # sections in yellow
+  [[ "$output" == *"${esc}[1;33mBackups (the database"* ]]         # sections in yellow
   [[ "$output" == *"${esc}[32mbackup"* ]]                           # commands in green
 }
 
@@ -1774,7 +1774,7 @@ K2="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="
   echo "PGDMP-old" > "$NG_TEST_DIR/old.dump"
   fingerprint_of "$K2" > "$NG_TEST_DIR/old.dump.keyid"
   answer "nextgame"
-  run "$SCRIPTS/next-game" restore "$NG_TEST_DIR/old.dump"
+  run "$SCRIPTS/next-game" backup restore "$NG_TEST_DIR/old.dump"
   [ "$status" -eq 0 ]
   [[ "$output" == *"needs key $(fingerprint_of "$K2")"* ]]
   [[ "$output" != *"$K1"* && "$output" != *"$K2"* ]]
@@ -1785,7 +1785,7 @@ K2="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="
   echo "PGDMP-old" > "$NG_TEST_DIR/old.dump"
   fingerprint_of "$K1" > "$NG_TEST_DIR/old.dump.keyid"
   answer "nextgame"
-  run "$SCRIPTS/next-game" restore "$NG_TEST_DIR/old.dump"
+  run "$SCRIPTS/next-game" backup restore "$NG_TEST_DIR/old.dump"
   [ "$status" -eq 0 ]
   [[ "$output" != *"needs key"* ]]
 }
@@ -1795,7 +1795,7 @@ K2="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="
   echo "PGDMP-old" > "$NG_TEST_DIR/old.dump"
   fingerprint_of "$K2" > "$NG_TEST_DIR/old.dump.keyid"
   answer "nextgame"
-  run "$SCRIPTS/next-game" restore "$NG_TEST_DIR/old.dump"
+  run "$SCRIPTS/next-game" backup restore "$NG_TEST_DIR/old.dump"
   [[ "$output" != *"needs key"* ]]
 }
 
@@ -1803,7 +1803,7 @@ K2="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="
   write_key "$K1"
   echo "PGDMP-old" > "$NG_TEST_DIR/old.dump"
   answer "nextgame"
-  run "$SCRIPTS/next-game" restore "$NG_TEST_DIR/old.dump"
+  run "$SCRIPTS/next-game" backup restore "$NG_TEST_DIR/old.dump"
   [ "$status" -eq 0 ]
   [[ "$output" != *"needs key"* ]]
 }
@@ -2370,11 +2370,11 @@ assert_signin_help() {
   use_fake_op; write_template; secrets_on
   : > "$NG_TEST_DIR/op-fails"
   : > "$NG_TEST_CALLS"
-  run "$SCRIPTS/next-game" wipe-db
+  run "$SCRIPTS/next-game" backup wipe
   [ "$status" -ne 0 ]
   assert_signin_help
   printf 'x' > "$NG_TEST_DIR/some.dump"
-  run "$SCRIPTS/next-game" restore "$NG_TEST_DIR/some.dump"
+  run "$SCRIPTS/next-game" backup restore "$NG_TEST_DIR/some.dump"
   [ "$status" -ne 0 ]
   assert_signin_help
   run ! grep -qE "dropdb|stop" "$NG_TEST_CALLS"
@@ -3209,4 +3209,72 @@ FAKE
   local dupes
   dupes="$(printf '%s\n' "$output" | sed 's/\x1b\[[0-9;]*m//g' | grep 'Example: next-game' | sort | uniq -d)"
   [ -z "$dupes" ]
+}
+
+# --- The backup group and its old names --------------------------------------
+
+@test "backup now saves a backup, like backup on its own" {
+  run "$SCRIPTS/next-game" backup now
+  [ "$status" -eq 0 ]
+  [ "$(backups | wc -l)" -eq 1 ]
+}
+
+@test "backup refuses a name it does not know and calls nothing" {
+  run "$SCRIPTS/next-game" backup nonsense
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"usage: next-game backup"* ]]
+  [ ! -s "$NG_TEST_CALLS" ]
+}
+
+@test "backup offsite set still works as an old spelling of backup offsite on" {
+  run "$SCRIPTS/next-game" backup offsite set "$NG_TEST_DIR/win/backups"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"backup offsite on <folder>"* ]]
+  run "$SCRIPTS/next-game" backup offsite status
+  [[ "$output" == *"$NG_TEST_DIR/win/backups"* ]]
+}
+
+@test "each old backup name still works and points to the new one" {
+  make_dumps 4
+  run "$SCRIPTS/next-game" prune --keep 2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"now: next-game backup prune"* ]]
+  [ "$(backups | wc -l)" -eq 2 ]
+  run "$SCRIPTS/next-game" retention 3
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"now: next-game backup keep"* ]]
+  run "$SCRIPTS/next-game" offsite status
+  [[ "$output" == *"now: next-game backup offsite"* ]]
+  run "$SCRIPTS/next-game" schedule status
+  [[ "$output" == *"now: next-game backup schedule"* ]]
+}
+
+@test "the old restore and wipe-db names still ask for the database name" {
+  echo "PGDMP-old" > "$NG_TEST_DIR/old.dump"
+  answer "nextgame"
+  run "$SCRIPTS/next-game" restore "$NG_TEST_DIR/old.dump"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"now: next-game backup restore"* ]]
+  answer "nextgame"
+  run "$SCRIPTS/next-game" wipe-db
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"now: next-game backup wipe"* ]]
+}
+
+@test "the old scheduled-backup name that saved cron lines call stays quiet" {
+  run --separate-stderr "$SCRIPTS/next-game" scheduled-backup
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+}
+
+@test "the help shows the backup commands under backup and not under their old names" {
+  run "$SCRIPTS/next-game" help
+  local old
+  for old in prune retention schedule offsite restore wipe-db scheduled-backup; do
+    [[ "$output" != *$'\n'"  $old "* ]] || { echo "old name in help: $old"; return 1; }
+  done
+  local name
+  for name in "backup keep" "backup prune" "backup schedule" "backup run-scheduled" "backup offsite" "backup restore" "backup wipe"; do
+    [[ "$(help_entry "$name" | grep -c "Example: next-game $name")" == 1 ]] || { echo "no single example: $name"; return 1; }
+  done
 }

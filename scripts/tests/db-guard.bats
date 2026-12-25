@@ -115,7 +115,11 @@ allowed() {
 @test "the sanctioned destructive next-game commands are left to the owner" {
   blocked "next-game wipe-db"
   blocked "scripts/next-game restore ~/next-game-backups/x.dump"
+  blocked "next-game backup wipe"
+  blocked "scripts/next-game backup restore ~/next-game-backups/x.dump"
   allowed "next-game backup"
+  allowed "next-game backup now"
+  allowed "next-game backup prune --keep 3"
   allowed "next-game down"
 }
 

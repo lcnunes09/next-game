@@ -103,4 +103,4 @@ If port 3000 is already taken, stop the conflicting program, or change the port 
 
 ## Start over with an empty database
 
-This deletes all your data. Use `next-game wipe-db`: it saves a backup first and asks you to type the database name. `docker compose down -v` does not delete the database, because its volume is external. Details and the other protections: [commands.md](commands.md#protecting-the-database).
+This deletes all your data. Use `next-game backup wipe`: it saves a backup first and asks you to type the database name. `docker compose down -v` does not delete the database, because its volume is external. Details and the other protections: [commands.md](commands.md#protecting-the-database).
