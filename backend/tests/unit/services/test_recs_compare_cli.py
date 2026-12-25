@@ -1,4 +1,4 @@
-"""`next-game recs-compare`: the offline ranker comparison run on a real library
+"""`next-game data recs-compare`: the offline ranker comparison run on a real library
 (specs/enhanced-recommendations.md Phase 6). It reads, compares and reports; it
 must never change the database, and the report must be plain language with no
 game names or ids."""

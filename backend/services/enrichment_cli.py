@@ -1,4 +1,4 @@
-"""`next-game enrichment status|retry`: games whose details never finish loading.
+"""`next-game data enrichment status|retry`: games whose details never finish loading.
 
     python -m services.enrichment_cli status
     python -m services.enrichment_cli retry "<part of a name, or the number status shows>"
@@ -20,7 +20,7 @@ from models import Game
 from services import enrichment_state as es
 from services.rate_limiter import Lane, RateLimitTimeout
 
-USAGE = 'usage: next-game enrichment status | next-game enrichment retry "<game name or number>"'
+USAGE = 'usage: next-game data enrichment status | next-game data enrichment retry "<game name or number>"'
 _LABEL = {"retrying": "retrying", "gave_up": "gave up", "no_match": "no match"}
 
 
@@ -44,7 +44,7 @@ def _status(db: Session) -> tuple[int, list[str]]:
         if r["next_attempt_at"]:
             detail += f", next try after {r['next_attempt_at']:%Y-%m-%d %H:%M} UTC"
         lines.append(f"  {r['id']}  {r['name']}: {detail}")
-    lines.append("Start one over with: next-game enrichment retry <name or number>")
+    lines.append("Start one over with: next-game data enrichment retry <name or number>")
     return 0, lines
 
 
@@ -83,7 +83,7 @@ def _lookup_now(db: Session, game: Game) -> list[str]:
 def _retry(db: Session, query: str) -> tuple[int, list[str]]:
     games = _find(db, query)
     if not games:
-        return 1, [f"No game found for {query!r}. Run `next-game enrichment status` for the list."]
+        return 1, [f"No game found for {query!r}. Run `next-game data enrichment status` for the list."]
     if len(games) > 1:
         shown = games[:10]
         lines = [f"More than one game matches {query!r}; use its number or more of its name:"]

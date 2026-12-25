@@ -3,7 +3,7 @@ on this machine only, with thumbs and "this is wrong" notes, so quality can be
 measured and the golden set can grow (specs/chat-visible-grounding.md, L1).
 
 Rules this module keeps: nothing is stored while the switch is off; everything
-is removed with its thread, by `next-game chat-data delete`, or after the
+is removed with its thread, by `next-game data chat delete`, or after the
 retention period; the export carries no user id, thread id or path; nothing
 here is ever read back into an answer, so a stored note can never override a
 fact the app computed.

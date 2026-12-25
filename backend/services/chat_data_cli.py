@@ -1,11 +1,11 @@
-"""Commands for the chat-learning data, run by `next-game chat-data` inside the
+"""Commands for the chat-learning data, run by `next-game data chat` inside the
 backend container:
 
     python -m services.chat_data_cli status | report | on | off | delete --yes | export
     python -m services.chat_data_cli glossary [delete <word> | clear --yes]
 
 Output is plain lines. `status` prints counts only. `export` prints one JSON
-object per line and nothing else, so `next-game chat-data export` can save it
+object per line and nothing else, so `next-game data chat export` can save it
 to a folder on the computer, outside the repository
 (specs/chat-visible-grounding.md, L1).
 """

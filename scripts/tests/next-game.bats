@@ -2713,10 +2713,10 @@ FAKE
 
 @test "chat-data export saves a file outside the repo and refuses a folder inside it" {
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
-  run "$SCRIPTS/next-game" chat-data export
+  run "$SCRIPTS/next-game" data chat export
   [ "$status" -eq 0 ]
   [ "$(ls "$HOME/next-game-chat-review"/chat-review-*.jsonl | wc -l)" -eq 1 ]
-  run "$SCRIPTS/next-game" chat-data export "$NG_REPO/review"
+  run "$SCRIPTS/next-game" data chat export "$NG_REPO/review"
   [ "$status" -ne 0 ]
   [ ! -e "$NG_REPO/review" ]
 }
@@ -2744,24 +2744,24 @@ FAKE
 }
 
 @test "chat-data report runs the report command in the backend" {
-  run "$SCRIPTS/next-game" chat-data report
+  run "$SCRIPTS/next-game" data chat report
   [ "$status" -eq 0 ]
   grep -q "services.chat_data_cli report" "$NG_TEST_CALLS"
 }
 
 @test "chat-data help lists report with the status example" {
   run "$SCRIPTS/next-game" help
-  [[ "$output" == *"chat-data status|report|on|off"* ]]
+  [[ "$output" == *"data chat status|report|on|off"* ]]
 }
 
 @test "playtime-history status runs the status command in the backend" {
-  run "$SCRIPTS/next-game" playtime-history status
+  run "$SCRIPTS/next-game" data playtime status
   [ "$status" -eq 0 ]
   grep -q "services.playtime_history_cli status" "$NG_TEST_CALLS"
 }
 
 @test "playtime-history with no word shows the status" {
-  run "$SCRIPTS/next-game" playtime-history
+  run "$SCRIPTS/next-game" data playtime
   [ "$status" -eq 0 ]
   grep -q "services.playtime_history_cli status" "$NG_TEST_CALLS"
 }
@@ -2779,23 +2779,23 @@ FAKE
 }
 
 @test "playtime-history rejects an unknown word with its usage" {
-  run "$SCRIPTS/next-game" playtime-history frobnicate
+  run "$SCRIPTS/next-game" data playtime frobnicate
   [ "$status" -ne 0 ]
-  [[ "$output" == *"Usage: next-game playtime-history status|delete"* ]]
+  [[ "$output" == *"Usage: next-game data playtime status|delete"* ]]
 }
 
 @test "playtime-history help has the command and an example" {
   run "$SCRIPTS/next-game" help
-  [[ "$output" == *"playtime-history status|delete"* ]]
-  [[ "$output" == *"Example: next-game playtime-history status"* ]]
+  [[ "$output" == *"data playtime status|delete"* ]]
+  [[ "$output" == *"Example: next-game data playtime status"* ]]
   # The help helper prints the example itself; the text must not add it again.
-  [[ "$(help_entry playtime-history | grep -c 'Example: next-game playtime-history status')" == 1 ]]
-  [[ "$(help_entry playtime-history)" == *"next-game playtime-history delete"* ]]
+  [[ "$(help_entry 'data playtime' | grep -c 'Example: next-game data playtime status')" == 1 ]]
+  [[ "$(help_entry 'data playtime')" == *"next-game data playtime delete"* ]]
 }
 
 @test "recs-compare saves a report outside the repo and prints where it went" {
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
-  run "$SCRIPTS/next-game" recs-compare
+  run "$SCRIPTS/next-game" data recs-compare
   [ "$status" -eq 0 ]
   [ "$(find "$HOME/next-game-recs-reports" -name 'recs-compare-*.txt' | wc -l)" -eq 1 ]
   grep -q "Recommendation ranker comparison" "$HOME/next-game-recs-reports"/recs-compare-*.txt
@@ -2804,10 +2804,10 @@ FAKE
 
 @test "recs-compare takes another folder and refuses one inside the repo" {
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
-  run "$SCRIPTS/next-game" recs-compare "$NG_TEST_DIR/elsewhere"
+  run "$SCRIPTS/next-game" data recs-compare "$NG_TEST_DIR/elsewhere"
   [ "$status" -eq 0 ]
   [ "$(find "$NG_TEST_DIR/elsewhere" -name 'recs-compare-*.txt' | wc -l)" -eq 1 ]
-  run "$SCRIPTS/next-game" recs-compare "$NG_REPO/reports"
+  run "$SCRIPTS/next-game" data recs-compare "$NG_REPO/reports"
   [ "$status" -ne 0 ]
   [ ! -e "$NG_REPO/reports" ]
 }
@@ -2815,17 +2815,17 @@ FAKE
 @test "recs-compare leaves no report behind when the comparison fails" {
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
   : > "$NG_TEST_DIR/recs-compare-fails"
-  run "$SCRIPTS/next-game" recs-compare
+  run "$SCRIPTS/next-game" data recs-compare
   [ "$status" -ne 0 ]
   [ -z "$(ls "$HOME/next-game-recs-reports" 2>/dev/null)" ]
 }
 
 @test "chat-data candidates saves a separate file outside the repo" {
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
-  run "$SCRIPTS/next-game" chat-data candidates
+  run "$SCRIPTS/next-game" data chat candidates
   [ "$status" -eq 0 ]
   ls "$HOME/next-game-chat-review"/chat-review-candidates-*.jsonl
-  run "$SCRIPTS/next-game" chat-data candidates "$NG_REPO/review"
+  run "$SCRIPTS/next-game" data chat candidates "$NG_REPO/review"
   [ "$status" -ne 0 ]
   [ ! -e "$NG_REPO/review" ]
 }
@@ -2833,7 +2833,7 @@ FAKE
 @test "export and candidates refuse a not-yet-existing folder inside the repo" {
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
   for sub in export candidates; do
-    run "$SCRIPTS/next-game" chat-data "$sub" "$NG_REPO/out/sub"
+    run "$SCRIPTS/next-game" data chat "$sub" "$NG_REPO/out/sub"
     [ "$status" -ne 0 ]
     [ ! -e "$NG_REPO/out" ]
   done
@@ -2843,17 +2843,17 @@ FAKE
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME" "$NG_REPO/inside"
   ln -s "$NG_REPO/inside" "$NG_TEST_DIR/link"
   for sub in export candidates; do
-    run "$SCRIPTS/next-game" chat-data "$sub" "$NG_TEST_DIR/link/deeper"
+    run "$SCRIPTS/next-game" data chat "$sub" "$NG_TEST_DIR/link/deeper"
     [ "$status" -ne 0 ]
     [ ! -e "$NG_REPO/inside/deeper" ]
-    run "$SCRIPTS/next-game" chat-data "$sub" "$NG_TEST_DIR/link"
+    run "$SCRIPTS/next-game" data chat "$sub" "$NG_TEST_DIR/link"
     [ "$status" -ne 0 ]
   done
 }
 
 @test "export and candidates accept a new folder outside the repo, even several levels deep" {
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
-  run "$SCRIPTS/next-game" chat-data export "$NG_TEST_DIR/outside/a/b"
+  run "$SCRIPTS/next-game" data chat export "$NG_TEST_DIR/outside/a/b"
   [ "$status" -eq 0 ]
   [ -d "$NG_TEST_DIR/outside/a/b" ]
 }
@@ -2861,7 +2861,7 @@ FAKE
 @test "candidates with nothing to save writes no file and says so" {
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
   : > "$NG_TEST_DIR/no-candidates"
-  run "$SCRIPTS/next-game" chat-data candidates
+  run "$SCRIPTS/next-game" data chat candidates
   [ "$status" -eq 0 ]
   [[ "$output" == *"Nothing to save"* ]]
   [ -z "$(ls "$HOME/next-game-chat-review" 2>/dev/null)" ]
@@ -2869,7 +2869,7 @@ FAKE
 
 @test "a saved candidates file says it holds the player's own words and belongs outside the repo" {
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
-  run "$SCRIPTS/next-game" chat-data candidates
+  run "$SCRIPTS/next-game" data chat candidates
   [ "$status" -eq 0 ]
   [[ "$output" == *"your own words"* ]]
   [[ "$output" == *"outside the repository"* ]]
@@ -2887,8 +2887,8 @@ FAKE
 @test "chat-data help and usage list candidates" {
   run "$SCRIPTS/next-game" help
   [[ "$output" == *"candidates [folder]"* ]]
-  [[ "$output" == *"next-game chat-data candidates"* ]]
-  run "$SCRIPTS/next-game" chat-data nope
+  [[ "$output" == *"next-game data chat candidates"* ]]
+  run "$SCRIPTS/next-game" data chat nope
   [[ "$output" == *"candidates [folder]"* ]]
 }
 
@@ -2896,22 +2896,22 @@ FAKE
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
   ln -s "$NG_REPO" "$NG_TEST_DIR/repo-link"
   for sub in export candidates; do
-    run "$SCRIPTS/next-game" chat-data "$sub" "$NG_TEST_DIR/new/../repo/x"
+    run "$SCRIPTS/next-game" data chat "$sub" "$NG_TEST_DIR/new/../repo/x"
     [ "$status" -ne 0 ]
     [ ! -e "$NG_REPO/x" ]
-    run "$SCRIPTS/next-game" chat-data "$sub" "$NG_TEST_DIR/missing/../repo-link/x"
+    run "$SCRIPTS/next-game" data chat "$sub" "$NG_TEST_DIR/missing/../repo-link/x"
     [ "$status" -ne 0 ]
     [ ! -e "$NG_REPO/x" ]
-    ( cd "$NG_TEST_DIR" && run "$SCRIPTS/next-game" chat-data "$sub" "new/../repo/x" && [ "$status" -ne 0 ] )
+    ( cd "$NG_TEST_DIR" && run "$SCRIPTS/next-game" data chat "$sub" "new/../repo/x" && [ "$status" -ne 0 ] )
     [ ! -e "$NG_REPO/x" ]
-    ( cd "$NG_TEST_DIR" && run "$SCRIPTS/next-game" chat-data "$sub" "new/../../$(basename "$NG_TEST_DIR")/repo/x" && [ "$status" -ne 0 ] )
+    ( cd "$NG_TEST_DIR" && run "$SCRIPTS/next-game" data chat "$sub" "new/../../$(basename "$NG_TEST_DIR")/repo/x" && [ "$status" -ne 0 ] )
     [ ! -e "$NG_REPO/x" ]
   done
 }
 
 @test "a folder with .. that stays outside the repo is refused too, so the rule stays simple" {
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
-  run "$SCRIPTS/next-game" chat-data export "$NG_TEST_DIR/a/../b"
+  run "$SCRIPTS/next-game" data chat export "$NG_TEST_DIR/a/../b"
   [ "$status" -ne 0 ]
   [[ "$output" == *".."* ]]
   [ ! -e "$NG_TEST_DIR/b" ]
@@ -2919,7 +2919,7 @@ FAKE
 
 @test "recs-compare refuses a new folder inside the repo, even several levels deep" {
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
-  run "$SCRIPTS/next-game" recs-compare "$NG_REPO/not/yet/there"
+  run "$SCRIPTS/next-game" data recs-compare "$NG_REPO/not/yet/there"
   [ "$status" -ne 0 ]
   [ ! -e "$NG_REPO/not" ]
 }
@@ -2927,30 +2927,30 @@ FAKE
 @test "recs-compare refuses a symlink that points into the repo" {
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME" "$NG_REPO/inside"
   ln -s "$NG_REPO/inside" "$NG_TEST_DIR/sneaky"
-  run "$SCRIPTS/next-game" recs-compare "$NG_TEST_DIR/sneaky/reports"
+  run "$SCRIPTS/next-game" data recs-compare "$NG_TEST_DIR/sneaky/reports"
   [ "$status" -ne 0 ]
   [ -z "$(find "$NG_REPO/inside" -type f)" ]
 }
 
 @test "recs-compare refuses a folder written with .. that could climb into the repo" {
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
-  run "$SCRIPTS/next-game" recs-compare "$NG_TEST_DIR/a/../b"
+  run "$SCRIPTS/next-game" data recs-compare "$NG_TEST_DIR/a/../b"
   [ "$status" -ne 0 ]
   [ ! -e "$NG_TEST_DIR/b" ]
 }
 
 @test "recs-compare saves into a deep new folder outside the repo" {
   export HOME="$NG_TEST_DIR/home"; mkdir -p "$HOME"
-  run "$SCRIPTS/next-game" recs-compare "$NG_TEST_DIR/deep/new/folder"
+  run "$SCRIPTS/next-game" data recs-compare "$NG_TEST_DIR/deep/new/folder"
   [ "$status" -eq 0 ]
   [ "$(find "$NG_TEST_DIR/deep/new/folder" -name 'recs-compare-*.txt' | wc -l)" -eq 1 ]
 }
 
 @test "chat-data glossary lists, removes one word and clears all after typing clear" {
-  run "$SCRIPTS/next-game" chat-data glossary
+  run "$SCRIPTS/next-game" data chat glossary
   [ "$status" -eq 0 ]
   grep -q "chat_data_cli glossary$" "$NG_TEST_CALLS"
-  run "$SCRIPTS/next-game" chat-data glossary delete binned
+  run "$SCRIPTS/next-game" data chat glossary delete binned
   [ "$status" -eq 0 ]
   grep -q "chat_data_cli glossary delete binned$" "$NG_TEST_CALLS"
   run bash -c "printf 'no\n' | '$SCRIPTS/next-game' chat-data glossary clear"
@@ -2962,62 +2962,62 @@ FAKE
 }
 
 @test "chat-data glossary delete without a word and an unknown subcommand are usage errors" {
-  run "$SCRIPTS/next-game" chat-data glossary delete
+  run "$SCRIPTS/next-game" data chat glossary delete
   [ "$status" -ne 0 ]
   [[ "$output" == *"Usage"* ]]
-  run "$SCRIPTS/next-game" chat-data glossary nonsense
+  run "$SCRIPTS/next-game" data chat glossary nonsense
   [ "$status" -ne 0 ]
 }
 
 @test "the help lists the glossary commands with an example" {
   run "$SCRIPTS/next-game" help
-  [[ "$output" == *"chat-data glossary"* ]]
-  [[ "$output" == *"chat-data glossary delete binned"* ]]
+  [[ "$output" == *"data chat glossary"* ]]
+  [[ "$output" == *"data chat glossary delete binned"* ]]
 }
 
 @test "unlock-dates start asks the backend to start" {
-  run "$SCRIPTS/next-game" unlock-dates start
+  run "$SCRIPTS/next-game" data unlock-dates start
   [ "$status" -eq 0 ]
   grep -q "services.unlock_dates_cli start" "$NG_TEST_CALLS"
 }
 
 @test "unlock-dates start --anytime passes the flag on" {
-  run "$SCRIPTS/next-game" unlock-dates start --anytime
+  run "$SCRIPTS/next-game" data unlock-dates start --anytime
   [ "$status" -eq 0 ]
   grep -q "services.unlock_dates_cli start --anytime" "$NG_TEST_CALLS"
 }
 
 @test "unlock-dates start rejects an unknown flag" {
-  run "$SCRIPTS/next-game" unlock-dates start --fast
+  run "$SCRIPTS/next-game" data unlock-dates start --fast
   [ "$status" -ne 0 ]
-  [[ "$output" == *"Usage: next-game unlock-dates start [--anytime]"* ]]
+  [[ "$output" == *"Usage: next-game data unlock-dates start [--anytime]"* ]]
   ! grep -q "unlock_dates_cli" "$NG_TEST_CALLS"
 }
 
 @test "unlock-dates pause, resume, stop and status each reach the backend" {
   for word in pause resume stop status; do
-    run "$SCRIPTS/next-game" unlock-dates "$word"
+    run "$SCRIPTS/next-game" data unlock-dates "$word"
     [ "$status" -eq 0 ]
     grep -q "services.unlock_dates_cli $word" "$NG_TEST_CALLS"
   done
 }
 
 @test "unlock-dates with no word shows the status" {
-  run "$SCRIPTS/next-game" unlock-dates
+  run "$SCRIPTS/next-game" data unlock-dates
   [ "$status" -eq 0 ]
   grep -q "services.unlock_dates_cli status" "$NG_TEST_CALLS"
 }
 
 @test "unlock-dates rejects an unknown word with its usage" {
-  run "$SCRIPTS/next-game" unlock-dates frobnicate
+  run "$SCRIPTS/next-game" data unlock-dates frobnicate
   [ "$status" -ne 0 ]
-  [[ "$output" == *"Usage: next-game unlock-dates start [--anytime]|pause|resume|stop|status"* ]]
+  [[ "$output" == *"Usage: next-game data unlock-dates start [--anytime]|pause|resume|stop|status"* ]]
 }
 
 @test "unlock-dates help has the command and an example" {
   run "$SCRIPTS/next-game" help
   [[ "$output" == *"unlock-dates start [--anytime]|pause|resume|stop|status"* ]]
-  [[ "$output" == *"Example: next-game unlock-dates start"* ]]
+  [[ "$output" == *"Example: next-game data unlock-dates start"* ]]
 }
 
 @test "debug switch-history runs the probe in the backend" {
@@ -3104,100 +3104,46 @@ FAKE
   done
 }
 
-@test "refresh-achievements passes the game name to the backend as one argument" {
-  run "$SCRIPTS/next-game" refresh-achievements "Portal 2"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"refresh-achievements: Portal 2"* ]]
-  grep -q "services.achievement_refresh Portal 2" "$NG_TEST_CALLS"
-}
-
-@test "refresh-achievements without a game shows its usage and calls nothing" {
-  run "$SCRIPTS/next-game" refresh-achievements
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Usage: next-game refresh-achievements"* ]]
-  ! grep -q "achievement_refresh" "$NG_TEST_CALLS"
-}
-
-@test "refresh-achievements exits with an error when the backend call fails" {
-  touch "$NG_TEST_DIR/refresh-fails"
-  run "$SCRIPTS/next-game" refresh-achievements 2060160
-  [ "$status" -ne 0 ]
-}
-
-@test "the help lists refresh-achievements with an example" {
-  run "$SCRIPTS/next-game" help
-  [[ "$output" == *"refresh-achievements <game>"* ]]
-  [[ "$output" == *"Example: next-game refresh-achievements"* ]]
-}
-
 @test "enrichment status runs the backend command" {
-  run "$SCRIPTS/next-game" enrichment status
+  run "$SCRIPTS/next-game" data enrichment status
   [ "$status" -eq 0 ]
   grep -q "services.enrichment_cli status" "$NG_TEST_CALLS"
 }
 
 @test "enrichment retry passes the game name to the backend as one argument" {
-  run "$SCRIPTS/next-game" enrichment retry "Grand Theft Auto VI"
+  run "$SCRIPTS/next-game" data enrichment retry "Grand Theft Auto VI"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Grand Theft Auto VI"* ]]
   grep -q "services.enrichment_cli retry Grand Theft Auto VI" "$NG_TEST_CALLS"
 }
 
 @test "enrichment retry without a game shows its usage and calls nothing" {
-  run "$SCRIPTS/next-game" enrichment retry
+  run "$SCRIPTS/next-game" data enrichment retry
   [ "$status" -ne 0 ]
-  [[ "$output" == *"Usage: next-game enrichment"* ]]
+  [[ "$output" == *"Usage: next-game data enrichment"* ]]
   run grep -q "enrichment_cli" "$NG_TEST_CALLS"
   [ "$status" -ne 0 ]
 }
 
 @test "enrichment with an unknown word shows its usage and calls nothing" {
-  run "$SCRIPTS/next-game" enrichment wipe
+  run "$SCRIPTS/next-game" data enrichment wipe
   [ "$status" -ne 0 ]
-  [[ "$output" == *"Usage: next-game enrichment"* ]]
+  [[ "$output" == *"Usage: next-game data enrichment"* ]]
   run grep -q "enrichment_cli" "$NG_TEST_CALLS"
   [ "$status" -ne 0 ]
 }
 
 @test "enrichment exits with an error when the backend call fails" {
   touch "$NG_TEST_DIR/enrichment-fails"
-  run "$SCRIPTS/next-game" enrichment status
+  run "$SCRIPTS/next-game" data enrichment status
   [ "$status" -ne 0 ]
 }
 
 @test "the help lists enrichment with an example" {
   run "$SCRIPTS/next-game" help
-  [[ "$output" == *"enrichment status|retry <game>"* ]]
-  [[ "$output" == *"Example: next-game enrichment status"* ]]
-  [[ "$(help_entry enrichment | grep -c 'Example: next-game enrichment status')" == 1 ]]
-}
-
-@test "recompute-achievements without --apply only reports and takes no backup" {
-  run "$SCRIPTS/next-game" recompute-achievements
-  [ "$status" -eq 0 ]
-  grep -q "services.achievement_refresh --recompute-all" "$NG_TEST_CALLS"
-  ! grep -q -- "--apply" "$NG_TEST_CALLS"
-  [ "$(count_calls 'compose exec -T postgres pg_dump')" -eq 0 ]
-}
-
-@test "recompute-achievements --apply takes a backup before it writes" {
-  run "$SCRIPTS/next-game" recompute-achievements --apply
-  [ "$status" -eq 0 ]
-  [ "$(call_line 'compose exec -T postgres pg_dump')" -lt "$(call_line 'compose exec -T backend python -m services.achievement_refresh --recompute-all')" ]
-  grep -q -- "--recompute-all --apply" "$NG_TEST_CALLS"
-}
-
-@test "recompute-achievements refuses an unknown argument and calls nothing" {
-  run "$SCRIPTS/next-game" recompute-achievements --everything
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Usage: next-game recompute-achievements"* ]]
-  ! grep -q "achievement_refresh" "$NG_TEST_CALLS"
-}
-
-@test "the help lists recompute-achievements with an example" {
-  run "$SCRIPTS/next-game" help
-  [[ "$output" == *"recompute-achievements [--apply]"* ]]
-  [[ "$output" == *"Example: next-game recompute-achievements"* ]]
+  [[ "$output" == *"data enrichment status|retry <game>"* ]]
+  [[ "$output" == *"Example: next-game data enrichment status"* ]]
+  [[ "$(help_entry 'data enrichment' | grep -c 'Example: next-game data enrichment status')" == 1 ]]
 }
 
 @test "the help prints each command's example once" {
@@ -3313,4 +3259,130 @@ FAKE
   run "$SCRIPTS/next-game" wipe-db
   [ "$status" -ne 0 ]
   [ "$(grep -c dropdb "$NG_TEST_CALLS")" -eq 0 ]
+}
+
+# --- The data group and the merged achievements command ----------------------
+
+@test "data achievements <game> only checks: no backup, no --apply" {
+  run "$SCRIPTS/next-game" data achievements "Portal 2"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"refresh-achievements: Portal 2"* ]]
+  grep -q "services.achievement_refresh Portal 2" "$NG_TEST_CALLS"
+  ! grep -q -- "--apply" "$NG_TEST_CALLS"
+  [ "$(count_calls 'compose exec -T postgres pg_dump')" -eq 0 ]
+}
+
+@test "data achievements --apply <game> takes a backup before it writes" {
+  run "$SCRIPTS/next-game" data achievements --apply "Portal 2"
+  [ "$status" -eq 0 ]
+  [ "$(call_line 'compose exec -T postgres pg_dump')" -lt "$(call_line 'compose exec -T backend python -m services.achievement_refresh')" ]
+  grep -q -- "services.achievement_refresh --apply Portal 2" "$NG_TEST_CALLS"
+}
+
+@test "data achievements --all only reports and takes no backup" {
+  run "$SCRIPTS/next-game" data achievements --all
+  [ "$status" -eq 0 ]
+  grep -q "services.achievement_refresh --all" "$NG_TEST_CALLS"
+  ! grep -q -- "--apply" "$NG_TEST_CALLS"
+  [ "$(count_calls 'compose exec -T postgres pg_dump')" -eq 0 ]
+}
+
+@test "data achievements --all --apply takes a backup before it writes" {
+  run "$SCRIPTS/next-game" data achievements --all --apply
+  [ "$status" -eq 0 ]
+  [ "$(call_line 'compose exec -T postgres pg_dump')" -lt "$(call_line 'compose exec -T backend python -m services.achievement_refresh')" ]
+  grep -q -- "services.achievement_refresh --all --apply" "$NG_TEST_CALLS"
+}
+
+@test "data achievements refuses bad arguments and calls nothing" {
+  local args
+  for args in "" "--all Portal" "--apply" "--everything"; do
+    : > "$NG_TEST_CALLS"
+    # shellcheck disable=SC2086
+    run "$SCRIPTS/next-game" data achievements $args
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Usage: next-game data achievements"* ]]
+    ! grep -q "achievement_refresh" "$NG_TEST_CALLS"
+    [ "$(count_calls 'compose exec -T postgres pg_dump')" -eq 0 ]
+  done
+}
+
+@test "data achievements joins several words into one game name" {
+  run "$SCRIPTS/next-game" data achievements The Farmer Was Replaced
+  [ "$status" -eq 0 ]
+  grep -q "services.achievement_refresh The Farmer Was Replaced" "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" refresh-achievements The Farmer Was Replaced
+  [ "$status" -eq 0 ]
+  grep -q -- "services.achievement_refresh --apply The Farmer Was Replaced" "$NG_TEST_CALLS"
+}
+
+@test "data achievements exits with an error when the backend call fails" {
+  touch "$NG_TEST_DIR/refresh-fails"
+  run "$SCRIPTS/next-game" data achievements 2060160
+  [ "$status" -ne 0 ]
+}
+
+@test "the old refresh-achievements still writes, after a backup, and points to the new name" {
+  run "$SCRIPTS/next-game" refresh-achievements "Portal 2"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"now: next-game data achievements --apply"* ]]
+  [ "$(call_line 'compose exec -T postgres pg_dump')" -lt "$(call_line 'compose exec -T backend python -m services.achievement_refresh')" ]
+  grep -q -- "services.achievement_refresh --apply Portal 2" "$NG_TEST_CALLS"
+}
+
+@test "the old recompute-achievements still only reports unless --apply is given" {
+  run "$SCRIPTS/next-game" recompute-achievements
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"now: next-game data achievements --all"* ]]
+  grep -q "services.achievement_refresh --all" "$NG_TEST_CALLS"
+  ! grep -q -- "--apply" "$NG_TEST_CALLS"
+  run "$SCRIPTS/next-game" recompute-achievements --apply
+  [ "$status" -eq 0 ]
+  grep -q -- "services.achievement_refresh --all --apply" "$NG_TEST_CALLS"
+}
+
+@test "data with no name or an unknown one lists the groups and calls nothing" {
+  run "$SCRIPTS/next-game" data
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game data chat|playtime|unlock-dates|enrichment|recs-compare|achievements"* ]]
+  run "$SCRIPTS/next-game" data nonsense
+  [ "$status" -ne 0 ]
+  [ ! -s "$NG_TEST_CALLS" ]
+}
+
+@test "each old data name still works and points to the new one" {
+  run "$SCRIPTS/next-game" chat-data status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"now: next-game data chat"* ]]
+  [[ "$output" == *"chat-data: status"* ]]
+  run "$SCRIPTS/next-game" playtime-history status
+  [[ "$output" == *"now: next-game data playtime"* ]]
+  run "$SCRIPTS/next-game" unlock-dates status
+  [[ "$output" == *"now: next-game data unlock-dates"* ]]
+  run "$SCRIPTS/next-game" enrichment status
+  [[ "$output" == *"now: next-game data enrichment"* ]]
+  run "$SCRIPTS/next-game" recs-compare "$NG_TEST_DIR/reports"
+  [[ "$output" == *"now: next-game data recs-compare"* ]]
+}
+
+@test "the help shows the data commands under data, each with one example, and not under their old names" {
+  run "$SCRIPTS/next-game" help
+  local old
+  for old in chat-data playtime-history unlock-dates enrichment recs-compare refresh-achievements recompute-achievements; do
+    [[ "$output" != *$'\n'"  $old "* ]] || { echo "old name in help: $old"; return 1; }
+  done
+  local name
+  for name in "data chat" "data playtime" "data unlock-dates" "data enrichment" "data recs-compare" "data achievements"; do
+    [[ "$(help_entry "$name" | grep -c "Example: next-game $name")" -ge 1 ]] || { echo "no example: $name"; return 1; }
+  done
+}
+
+@test "the data section holds only data commands and the temporary checks have their own section" {
+  run env NO_COLOR=1 "$SCRIPTS/next-game" help
+  local data_section
+  data_section="$(awk '/^Your data/ {p=1; next} p && /^[A-Za-z]/ {exit} p' <<< "$output")"
+  [[ "$data_section" == *"  data enrichment"* ]]
+  [[ "$data_section" == *"  data achievements"* ]]
+  [[ "$data_section" != *"  debug "* ]]
+  [[ "$output" == *$'\nTemporary checks'* ]]
 }

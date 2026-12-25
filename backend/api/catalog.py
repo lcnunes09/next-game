@@ -473,7 +473,7 @@ def retry_enrichment(
     """
     Start one game's IGDB and HowLongToBeat lookups over: forget earlier
     failures and the wait for the next attempt, and mark both lookups as not
-    tried yet. The detail view's Retry button and `next-game enrichment retry`
+    tried yet. The detail view's Retry button and `next-game data enrichment retry`
     use this. It does not look anything up itself; the caller asks the enrich
     endpoint next (the cooldown that would hold that back is cleared here).
     """

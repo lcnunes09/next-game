@@ -1,4 +1,4 @@
-"""`next-game enrichment status|retry`: see which games are stuck loading their
+"""`next-game data enrichment status|retry`: see which games are stuck loading their
 details, and start one over. specs/enrichment-retry.md"""
 from datetime import datetime, timezone
 from unittest.mock import patch

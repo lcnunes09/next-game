@@ -68,7 +68,7 @@ Checked against the sync code (`api/steam.py`, `services/xbox.py`, `services/psn
 | When rows are written | Weekly job only | Weekly job plus after each platform sync | Both | Manual syncs would otherwise leave a week with stale values. Same function either way. |
 | Several copies on one platform | Sum known minutes | Keep one per format | Sum | Physical copies carry no synced minutes, so a sum does not double count in practice. Null when no copy reports minutes. |
 
-**Security and privacy.** The table holds game ids, minutes and dates only: no names, notes or text. It is a normal table, so `next-game backup`, `backup restore` and `backup wipe` already cover it. `next-game playtime-history delete` removes it all. Snapshots never leave the machine and no exported image carries them.
+**Security and privacy.** The table holds game ids, minutes and dates only: no names, notes or text. It is a normal table, so `next-game backup`, `backup restore` and `backup wipe` already cover it. `next-game data playtime delete` removes it all. Snapshots never leave the machine and no exported image carries them.
 
 **Table `playtime_snapshots`**
 
@@ -113,7 +113,7 @@ Unique `(user_id, game_id, platform, week_start)`; index `(user_id, week_start)`
 **Goal**: The owner can see and delete the history.
 
 **Changes**:
-- `backend/services/playtime_history_cli.py` and `scripts/next-game` — `next-game playtime-history status|delete`, with help and an example in the same change.
+- `backend/services/playtime_history_cli.py` and `scripts/next-game` — `next-game data playtime status|delete`, with help and an example in the same change.
 
 **Test plan**: CLI unit tests (counts, `--yes` required to delete, delete removes only snapshots); bats tests for the help text and the typed confirmation.
 
@@ -135,7 +135,7 @@ Unique `(user_id, game_id, platform, week_start)`; index `(user_id, week_start)`
 ### Later phases (proposed, not started, need the owner's go-ahead)
 
 - **Phase 3 — Switch play days (built, owner approved 2026-12-24).** Keep one row per game per day the Switch service reports, with no minutes, so a calendar and streaks can include Switch while hours stay games-only. Changes the Switch import, which today sums the days and drops them.
-- **Phase 4 — One-time achievement-detail backfill** (built, see below). Steam and PlayStation unlock dates are stored only for games fetched on demand or at 100%. `next-game unlock-dates start|pause|resume|stop|status` fetches the rest slowly in the background.
+- **Phase 4 — One-time achievement-detail backfill** (built, see below). Steam and PlayStation unlock dates are stored only for games fetched on demand or at 100%. `next-game data unlock-dates start|pause|resume|stop|status` fetches the rest slowly in the background.
 - **Phase 5 — Xbox rarity.** Store the rarity tier per achievement once a real response shows where it lives.
 
 ---

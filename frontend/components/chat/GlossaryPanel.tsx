@@ -42,7 +42,7 @@ export function GlossaryPanel({
       {!enabled && (
         <p className="rounded-md border border-bg-border bg-bg-surface p-2 text-xs">
           Chat learning is turned off, so saved words are not used and new ones are not saved. Turn it on with{" "}
-          <code>next-game chat-data on</code>.
+          <code>next-game data chat on</code>.
         </p>
       )}
       {entries.length === 0 ? (

@@ -1,6 +1,6 @@
 # Spec: Enhanced Game Recommendation System
 
-> **Status**: `evolving` — Phases 0A–4 and 7–9 shipped; Phase 5 in progress (5a outcome tracking, 5b calibration and 5c outcome-weighted retraining done; 5d UI rename open); Phase 6 (model upgrade evaluation) harness built and runnable with `next-game recs-compare`; not yet run on real data
+> **Status**: `evolving` — Phases 0A–4 and 7–9 shipped; Phase 5 in progress (5a outcome tracking, 5b calibration and 5c outcome-weighted retraining done; 5d UI rename open); Phase 6 (model upgrade evaluation) harness built and runnable with `next-game data recs-compare`; not yet run on real data
 > **Area**: `full-stack`
 > **Last updated**: 2026-12-23
 
@@ -246,8 +246,8 @@ The current TF-IDF recommendation system is functional but lacks depth and trust
 
 **Status**: `in-progress` (2026-12-23) — comparison harness built; not yet run on real data.
 - Built: `recommender/ranker_comparison.py` compares the logistic baseline with scikit-learn's histogram gradient boosting (already a dependency, so no XGBoost added) on a seeded holdout, applying the spec's rule: consider an upgrade only if baseline nDCG@10 < 0.60, recommend it only if the candidate improves nDCG@10 by more than 5%.
-- Built (2026-12-23): the labeling now lives in `hybrid.build_training_examples`, shared by retraining and the comparison, and `next-game recs-compare` runs it on the local library read-only and saves a plain-language report outside the repository (`services/recs_compare_cli.py`).
-- Open: running `next-game recs-compare` on the real library and reading the result, and a decision on XGBoost or LightFM only if the harness shows a gap the built-in boosting cannot close.
+- Built (2026-12-23): the labeling now lives in `hybrid.build_training_examples`, shared by retraining and the comparison, and `next-game data recs-compare` runs it on the local library read-only and saves a plain-language report outside the repository (`services/recs_compare_cli.py`).
+- Open: running `next-game data recs-compare` on the real library and reading the result, and a decision on XGBoost or LightFM only if the harness shows a gap the built-in boosting cannot close.
 
 **Goal**: Evaluate XGBoost or LightFM upgrade if logistic baseline underperforms on offline metrics.
 

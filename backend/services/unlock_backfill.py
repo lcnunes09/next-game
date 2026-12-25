@@ -8,7 +8,7 @@ year wrap-up calendar, streaks and comebacks need dates for the older games
 too, so this walks the rest of the library, a few games at a time.
 
 How it stays gentle:
-- Nothing happens until the owner starts it (`next-game unlock-dates start`).
+- Nothing happens until the owner starts it (`next-game data unlock-dates start`).
 - A scheduler tick runs every ten minutes and fetches at most BATCH_SIZE games,
   only in the quiet hours (QUIET_START to QUIET_END, UTC) unless started with
   --anytime, waiting PAUSE_BETWEEN_GAMES seconds between games.

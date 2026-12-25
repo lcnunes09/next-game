@@ -1,4 +1,4 @@
-"""Commands for the slow unlock-date fetch, run by `next-game unlock-dates`
+"""Commands for the slow unlock-date fetch, run by `next-game data unlock-dates`
 inside the backend container:
 
     python -m services.unlock_dates_cli start [--anytime] | pause | resume | stop | status
