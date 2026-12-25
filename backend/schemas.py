@@ -71,6 +71,22 @@ class GameRead(GameBase):
     # not this user's ownership (see UserGame.platforms for that). Null on
     # rows never re-checked since 0065_game_igdb_platforms existed.
     igdb_platforms: Optional[list[str]] = None
+    # Failed-lookup bookkeeping (services/enrichment_state.py). Read from the
+    # row to work out `enrichment_state` below but kept out of the JSON: the
+    # library list sends hundreds of these, and only the state matters.
+    igdb_attempts: int = Field(default=0, exclude=True)
+    hltb_attempts: int = Field(default=0, exclude=True)
+    igdb_last_error: Optional[str] = Field(default=None, exclude=True)
+    hltb_last_error: Optional[str] = Field(default=None, exclude=True)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def enrichment_state(self) -> Literal["ok", "retrying", "gave_up"]:
+        """`retrying` while a lookup keeps failing and is still pending,
+        `gave_up` once it stopped trying, otherwise `ok`."""
+        from services import enrichment_state
+
+        return enrichment_state.state(self)
 
 
 # ── UserGame ──────────────────────────────────────────────────

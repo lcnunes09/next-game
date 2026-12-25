@@ -15,6 +15,7 @@ The recommender domain is large; it is split by **audience and lifecycle**, not 
 | **`explicit-feedback.md`** | Like/dislike, Insights page, feedback in features. | Change when feedback UX or feedback→ranker wiring changes. |
 | **`master-game-database.md`** | Master catalog ingestion (IGDB batches, Redis progress, Settings UI). | Change when ingestion or master-db API changes. |
 | **`enrichment-rate-limiting.md`** | Cross-process rate limiter (IGDB/HLTB/Steam/SteamSpy) + on-demand enrichment when a game is opened. | Change when adding a new external API call site, or when interactive/background enrichment behavior changes. |
+| **`enrichment-retry.md`** | Retry cap, back-off and stored state for failed IGDB/HowLongToBeat lookups; detail view timeout; `next-game enrichment`. | Change when the enrichment jobs, the on-demand lookup or a game's loading states change. |
 
 **Rule of thumb**
 

@@ -219,6 +219,18 @@ class Game(Base):
     # library that hadn't been reached at all yet.
     reviews_exhausted_at = Column(DateTime, nullable=True)
 
+    # Failed IGDB / HowLongToBeat lookups (a raised error, not a "no match"):
+    # how many in a row, when the next try is allowed, and the exception CLASS
+    # of the last one (never its message). The fifth failure stamps the lookup
+    # as attempted so nothing retries it again by itself. See
+    # services/enrichment_state.py and specs/enrichment-retry.md.
+    igdb_attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    hltb_attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    igdb_next_attempt_at = Column(DateTime, nullable=True)
+    hltb_next_attempt_at = Column(DateTime, nullable=True)
+    igdb_last_error = Column(String(100), nullable=True)
+    hltb_last_error = Column(String(100), nullable=True)
+
     # Enhanced features for recommendation system (Phase 0A)
     steam_tags = Column(ARRAY(String), nullable=True)
     popularity_score = Column(Float, nullable=True)

@@ -13,8 +13,8 @@
  * - Unhide button calls updateUserGame with hidden: false
  * - Rating shows /10 label when a star is clicked
  */
-import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen, waitFor, fireEvent } from "@testing-library/react"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { render, screen, waitFor, fireEvent, act } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { GameDetailModal } from "@/components/GameDetailModal"
 import type { UserGame } from "@/types"
@@ -38,6 +38,7 @@ vi.mock("@/lib/api", () => ({
   apiFetch: vi.fn().mockResolvedValue({}),
   recheckHltb: vi.fn(),
   recheckIgdb: vi.fn(),
+  retryEnrichment: vi.fn(),
   manualHltbMatch: vi.fn(),
   updateSourceFormat: vi.fn(),
   addSource: vi.fn(),
@@ -530,6 +531,111 @@ describe("GameDetailModal", () => {
   it("does not render the dialog when open is false", () => {
     renderModal(makeUserGame(), false)
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+  })
+
+  describe("details that do not finish loading", () => {
+    // A game whose lookups never answer used to sit on grey placeholders
+    // until the modal was closed, however long that took, and never said why.
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    // Library rows say "pending" until both lookups ran.
+    const pending = () => makeUserGame({ details_state: "pending" })
+
+    async function neverAnswering() {
+      const { apiFetch } = await import("@/lib/api")
+      ;(apiFetch as ReturnType<typeof vi.fn>).mockReturnValue(new Promise(() => {}))
+    }
+
+    it("shows the loading placeholders at first, with no note", async () => {
+      await neverAnswering()
+      renderModal(pending())
+      expect(screen.getAllByText("Details loading").length).toBeGreaterThan(0)
+      expect(screen.queryByText(/taking longer than usual/i)).not.toBeInTheDocument()
+    })
+
+    it("after 20 seconds replaces the placeholders with a plain note and a Try again button", async () => {
+      vi.useFakeTimers()
+      await neverAnswering()
+      renderModal(pending())
+
+      await act(async () => {
+        vi.advanceTimersByTime(19_000)
+      })
+      expect(screen.queryByText(/taking longer than usual/i)).not.toBeInTheDocument()
+
+      await act(async () => {
+        vi.advanceTimersByTime(1_500)
+      })
+      expect(screen.getByText(/taking longer than usual/i)).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /try again/i })).toBeInTheDocument()
+      expect(screen.queryByText("Details loading")).not.toBeInTheDocument()
+    })
+
+    it("does not show the note for a game whose details arrive in time", async () => {
+      vi.useFakeTimers()
+      const { apiFetch } = await import("@/lib/api")
+      const settled = {
+        ...makeUserGame().game,
+        igdb_enriched_at: new Date().toISOString(),
+        hltb_enriched_at: new Date().toISOString(),
+      }
+      ;(apiFetch as ReturnType<typeof vi.fn>).mockResolvedValue({ game: settled })
+      renderModal(pending())
+
+      await act(async () => {
+        vi.advanceTimersByTime(30_000)
+      })
+      expect(screen.queryByText(/taking longer than usual/i)).not.toBeInTheDocument()
+    })
+
+    it("stops the placeholders at once when the lookup request itself fails", async () => {
+      const { apiFetch } = await import("@/lib/api")
+      ;(apiFetch as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("network"))
+      renderModal(pending())
+
+      expect(await screen.findByText(/taking longer than usual/i)).toBeInTheDocument()
+    })
+
+    it("says plainly that the app gave up when the game's lookup stopped after repeated failures", async () => {
+      const base = makeUserGame()
+      renderModal(
+        makeUserGame({
+          details_state: "unavailable",
+          game: {
+            ...base.game,
+            genres: [],
+            igdb_enriched_at: new Date().toISOString(),
+            hltb_enriched_at: new Date().toISOString(),
+            enrichment_state: "gave_up",
+          },
+        }),
+      )
+      expect(screen.getByText(/couldn.t load details for this game/i)).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /try again/i })).toBeInTheDocument()
+    })
+
+    it("Try again starts the game over and asks for its details again", async () => {
+      const { apiFetch, retryEnrichment } = await import("@/lib/api")
+      const user = userEvent.setup()
+      const base = makeUserGame()
+      // First ask fails; the second is still waiting for an answer.
+      ;(apiFetch as ReturnType<typeof vi.fn>)
+        .mockRejectedValueOnce(new Error("network"))
+        .mockReturnValue(new Promise(() => {}))
+      ;(retryEnrichment as ReturnType<typeof vi.fn>).mockResolvedValue({
+        game_id: 1,
+        game: { ...base.game, enrichment_state: "ok" },
+      })
+      renderModal(pending())
+
+      await user.click(await screen.findByRole("button", { name: /try again/i }))
+
+      await waitFor(() => expect(retryEnrichment).toHaveBeenCalledWith(1))
+      await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2))
+      expect(screen.queryByText(/taking longer than usual/i)).not.toBeInTheDocument()
+    })
   })
 
   describe("background enrichment trigger", () => {

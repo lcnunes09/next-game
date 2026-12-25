@@ -15,7 +15,7 @@ from database import get_db
 import logging
 
 from models import Game, UserGame
-from services import game_merge, igdb_match, library_cache
+from services import enrichment_state, game_merge, igdb_match, library_cache
 from services.rate_limiter import acquire_async, Lane, RateLimitTimeout
 
 logger = logging.getLogger(__name__)
@@ -385,6 +385,7 @@ def _apply_igdb_match(game: Game, db: Session, igdb_data: dict, confidence: floa
             if value or getattr(game, key, None) in (None, [], ""):
                 setattr(game, key, value)
     game.igdb_enriched_at = datetime.now(timezone.utc)
+    enrichment_state.record_success(game, "igdb")
     owner_ids = (
         [uid for (uid,) in db.query(UserGame.user_id).filter(UserGame.game_id == game.id)]
         if merged
@@ -486,6 +487,7 @@ async def enrich_game(
         game.igdb_match_confidence = confidence
         game.igdb_match_method = method
         game.igdb_enriched_at = datetime.now(timezone.utc)
+        enrichment_state.record_success(game, "igdb")
         db.commit()
         logger.info(
             "IGDB: no confident match for %r (best %.2f)", game.name, confidence
