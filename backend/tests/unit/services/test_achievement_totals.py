@@ -38,7 +38,7 @@ def test_hidden_locked_achievements_that_are_live_are_kept():
     assert len(kept) == 5 and dropped == 0
 
 
-def test_an_unlocked_achievement_missing_from_the_live_list_is_kept():
+def test_an_unlocked_achievement_absent_from_steams_offered_list_is_kept():
     # DLC or a retired achievement the player already earned still counts.
     player = _player(4, 2)
     live = {"A0", "A1", "AL0", "AL1"}  # A2, A3 (unlocked) absent
@@ -46,7 +46,7 @@ def test_an_unlocked_achievement_missing_from_the_live_list_is_kept():
     assert {"A2", "A3"} <= _names(kept) and dropped == 0
 
 
-def test_dlc_achievements_in_the_live_list_are_counted():
+def test_dlc_achievements_that_steam_offers_are_counted():
     player = _player(2, 3) + [{"apiname": "DLC1", "achieved": 0}]
     kept, dropped = earnable_subset(player, _names(player))
     assert len(kept) == 6 and dropped == 0
