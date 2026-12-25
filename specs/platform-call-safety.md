@@ -152,7 +152,7 @@ in `GAP_SECONDS`, `SYNC_CAP`, `DAY_CAP`. Shared: `NG_CALLS_MAX_ATTEMPTS`,
 - Retry-After: honoured up to 15 minutes; a longer value is treated as a pause.
 - Backoff: base 2 s, factor 2, maximum 60 s, full jitter, 3 attempts per call.
 - Pause steps after repeated throttles or 5xx (3 in a row): 1 hour, then 6 hours,
-  then the rest of the local day. The step resets after a clean sync.
+  then until the next UTC midnight (the same boundary the day counts use; Settings shows the time in the owner's local time). The step resets after a clean sync. A test covers a pause crossing midnight.
 - Circuit breaker: opens after 5 failures in 10 minutes, stays open 15 minutes,
   then allows one trial call.
 - Gaps are in seconds, as decimals.
@@ -162,7 +162,7 @@ All "calls" are real outbound HTTP requests, including retries and 404s.
 
 | Service | Gap | Per-sync cap (default / ceiling) | Per-day cap (default / ceiling) | Basis |
 |---|---|---|---|---|
-| Xbox | 3 s | 300 / 600 | 600 / 1,200 | No published limit for this route (unverified). A 3 s gap keeps the app far slower than anything a person's console does. A 300-call run takes about 15 minutes. No Celery time limit is configured today; Phase 3 checks this again. |
+| Xbox | 3 s | 300 / 600 | 600 / 1,200 | No published limit for this route (unverified). A 3 s gap is deliberately cautious. A 300-call run takes about 15 minutes, and a 500-game library (about 1,000 calls) takes about 4 daily runs (about 148 games per run). No Celery time limit is configured today; Phase 3 checks this again. |
 | PlayStation | 3 s (library's own) | 60 / 100 | 200 / 300 | Community-reported ceiling is about 300 per 15 minutes (not confirmed by Sony). Existing app budget of 100 per 15 minutes stays. A daily run is estimated at 15 to 25 calls; the new counter will measure it. |
 | Nintendo | 9 s (existing bucket) | 40 / 80 | 100 / 200 | Unofficial, no published limit. |
 | Steam Web API | 1 s (existing) | 3,000 / 5,000 | 50,000 / 90,000 | Steam's published key quota is 100,000 per day. |
@@ -210,7 +210,9 @@ and ships first, because it fixes the most harmful bug.
 **Goal**: tested `services/call_policy.py` with day and sync counts, caps, pause
 state and settings with ceilings; not yet used by any client.
 **Changes**: `backend/services/call_policy.py`, `backend/config.py`,
-`.env.example`.
+`.env.example`. The database change for resuming is named here: a
+`platform_fetch_log` table (user, service, game, last fetched at) with an Alembic
+migration, written by the clients and read by the resume order.
 **Test plan**: caps stop calls; counts expire; capacity-1 bucket gives a real
 gap; settings above the ceiling are clamped with a warning; Redis down fails
 closed for platform services and degrades for metadata.
@@ -226,7 +228,7 @@ auth rejection never retries; breaker opens, waits, allows one trial, closes.
 **Goal**: a budget stop or a 429 never marks the PSN sign-in failed.
 **Changes**: replace the message-text list with the outcome; narrow the
 catch-all in `services/psn.py` that turns every exception into "code stopped
-working"; new messages in `sync_messages.py`; Settings shows the status.
+working", after a short spike on how PSNAWP reports a 429 and its headers; new messages in `sync_messages.py`; Settings shows the status.
 **Test plan**: budget stop and a 429 leave the account signed in and the daily
 sync on; a real rejected code still marks it failed; an unreadable token maps to
 `sign_in_failed`.
@@ -243,11 +245,11 @@ kept, the next run continues, and every title is eventually covered; no silent
 drops.
 
 ### Phase 4a — PlayStation onto the shared policy
-Spike on how PSNAWP reports a 429. Move the caps to the shared counter, keep
+Move the caps to the shared counter, keep
 the 15-minute budget. **Tests**: one counter only; cap gives `partial`.
 
 ### Phase 4b — Nintendo
-Move to the shared policy and to fail closed. **Tests**: Redis down refuses calls
+Move to the shared policy and to fail closed. The `nintendo_moon` bucket keeps capacity 2 only if a test shows two calls in a row stay within the 9 s average; otherwise it moves to capacity 1. **Tests**: Redis down refuses calls
 (behaviour change); cap gives `partial`; 429 pauses.
 
 ### Phase 4c — Steam
