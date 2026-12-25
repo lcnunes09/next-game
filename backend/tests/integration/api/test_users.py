@@ -65,3 +65,25 @@ class TestDeleteAccount:
 
         remaining = db.query(UserGame).filter(UserGame.user_id == user_id).count()
         assert remaining == 0
+
+
+@pytest.mark.asyncio
+class TestTimeZone:
+    async def test_a_new_account_is_in_utc(self, client: AsyncClient, db):
+        make_user(db, steam_id=STEAM_ID)
+        assert (await client.get("/api/users")).json()["time_zone"] == "UTC"
+
+    async def test_the_zone_can_be_set_and_is_read_back(self, client: AsyncClient, db):
+        make_user(db, steam_id=STEAM_ID)
+        response = await client.put("/api/users/time-zone", json={"time_zone": "America/Sao_Paulo"})
+        assert response.status_code == 200
+        assert response.json()["time_zone"] == "America/Sao_Paulo"
+        assert (await client.get("/api/users")).json()["time_zone"] == "America/Sao_Paulo"
+
+    @pytest.mark.parametrize("bad", ["Mars/Base", "", "../etc/passwd", "UTC+3"])
+    async def test_a_name_that_is_not_a_real_zone_is_refused_and_nothing_changes(self, client: AsyncClient, db, bad):
+        make_user(db, steam_id=STEAM_ID)
+        await client.put("/api/users/time-zone", json={"time_zone": "Europe/Lisbon"})
+        response = await client.put("/api/users/time-zone", json={"time_zone": bad})
+        assert response.status_code == 422
+        assert (await client.get("/api/users")).json()["time_zone"] == "Europe/Lisbon"

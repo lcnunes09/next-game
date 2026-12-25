@@ -18,8 +18,11 @@ import {
   getProfile, updateProfile, type UserProfile,
   getQuestionnaire, submitQuestionnaire, type QuestionnaireQuestion,
   getTastePreview, type TastePreview,
+  getTimeZone, setTimeZone,
 } from "@/lib/api"
 import type { Session } from "@/lib/auth"
+import { TimeZoneCard } from "@/components/settings/TimeZoneCard"
+import { availableTimeZones, deviceTimeZone } from "@/lib/timeZones"
 
 /** Steam account, taste profile + questionnaire, status recalculation, account deletion. */
 export function ProfileTab({ session }: { session: Session | null }) {
@@ -55,6 +58,8 @@ export function ProfileTab({ session }: { session: Session | null }) {
   const [explorationPreference, setExplorationPreference] = useState(35)
   const [savingExploration, setSavingExploration] = useState(false)
 
+  const [timeZone, setTimeZoneValue] = useState<string | null>(null)
+
   // Load the profile + questionnaire definition once a session is available.
   useEffect(() => {
     if (!session?.steamId) return
@@ -80,6 +85,7 @@ export function ProfileTab({ session }: { session: Session | null }) {
     }).catch(() => {})
 
     getTastePreview().then(setTastePreview).catch(() => {})
+    getTimeZone().then(setTimeZoneValue).catch(() => {})
   }, [session?.steamId])
 
   async function handleDeleteAccount() {
@@ -595,6 +601,16 @@ export function ProfileTab({ session }: { session: Session | null }) {
           <Skeleton className="h-24 w-full" />
         )}
       </Card>
+
+      {/* Time zone for the year wrap-up */}
+      {timeZone !== null && (
+        <TimeZoneCard
+          value={timeZone}
+          zones={availableTimeZones()}
+          deviceZone={deviceTimeZone()}
+          onSave={async (zone) => { setTimeZoneValue((await setTimeZone(zone)).time_zone) }}
+        />
+      )}
 
       {/* Game statuses */}
       <Card className="p-6">

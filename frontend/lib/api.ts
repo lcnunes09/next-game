@@ -194,6 +194,19 @@ export function getCurrentUser(): Promise<{ display_name: string | null }> {
   return apiFetch<{ display_name: string | null }>(`/api/users`)
 }
 
+/** The saved time zone, an IANA name; "UTC" until the owner sets one (specs/year-wrap-up-truthful-data.md). */
+export function getTimeZone(): Promise<string> {
+  return apiFetch<{ time_zone: string }>(`/api/users`).then((u) => u.time_zone)
+}
+
+export function setTimeZone(timeZone: string): Promise<{ time_zone: string }> {
+  return apiFetch<{ time_zone: string }>(`/api/users/time-zone`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ time_zone: timeZone }),
+  })
+}
+
 export function deleteAccount(): Promise<void> {
   return apiFetch<void>(`/api/users`, { method: "DELETE" })
 }

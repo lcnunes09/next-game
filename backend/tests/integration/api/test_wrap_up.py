@@ -132,3 +132,25 @@ async def test_hidden_games_snapshots_are_not_counted(client: AsyncClient, db):
     db.commit()
     cards = {c["id"]: c for c in (await client.get("/api/wrap-up")).json()["cards"]}
     assert cards["total_hours"]["status"] == "needs_data"
+
+
+async def test_play_days_use_the_zone_the_owner_saved(client: AsyncClient, db):
+    """Mondays at 01:00 UTC are Sunday evenings in Sao Paulo (specs/year-wrap-up-truthful-data.md)."""
+    user = make_user(db)
+    game = make_game(db, steam_appid=77, name="Night Run")
+    ug = make_user_game(db, user, game, playtime_minutes=60, status="playing")
+    source = make_user_game_source(db, ug, "steam", playtime_minutes=60)
+    for k in range(35):
+        db.add(UserGameAchievement(
+            user_game_source_id=source.id, external_key=f"A{k}", name=f"A{k}",
+            unlocked=True, unlocked_at=datetime(YEAR, 1, 5, 1, 0) + timedelta(weeks=k),
+        ))
+    db.commit()
+
+    def weekdays(body):
+        return {c["id"]: c for c in body["cards"]}["rhythm"]["data"]["weekday_days"]
+
+    assert weekdays((await client.get("/api/wrap-up", params={"year": YEAR})).json())[0] == 35
+    await client.put("/api/users/time-zone", json={"time_zone": "America/Sao_Paulo"})
+    after = weekdays((await client.get("/api/wrap-up", params={"year": YEAR})).json())
+    assert after[0] == 0 and after[6] == 35
