@@ -1,6 +1,6 @@
 # Spec: Year wrap-up, truthful data
 
-> **Status**: `draft` (waiting for the owner's decisions in section 5)
+> **Status**: `approved` (owner decisions recorded 2026-12-25, section 5)
 > **Area**: `full-stack`
 > **Last updated**: 2026-12-25
 
@@ -32,7 +32,12 @@ An audit of the twelve cards and the player types against the stored data found 
 ### Nice-to-have
 - [ ] Achievements per month and a most active month chart.
 - [ ] Snapshot `last_played` counted as evidence so a past year stays correct.
-- [ ] Play-change log and scheduled Xbox and PlayStation syncs (owner decision).
+
+
+### Also approved (owner, 2026-12-25)
+- [ ] A play-change log: on each sync, one row per game and platform whose lifetime minutes grew (user, game, platform, date observed, minutes gained, days since the last check). Ids, minutes and dates only; no back-fill; removable with the existing `playtime-history delete`; part of backups; Switch records no minutes. A day counts as a play day only when the gap since the last check is 2 days or less; otherwise it is "played between X and Y".
+- [ ] Daily scheduled Xbox and PlayStation syncs, inside the existing PlayStation request budget and off during quiet hours.
+- [ ] A time zone setting. Days and weekdays are computed in the owner's zone from stored timestamps (unlock and last-played times); Switch play days are already dates and stay as they are. Default UTC until set.
 
 ### Out of scope
 - Time of play. No platform API in use provides it.
@@ -69,22 +74,26 @@ Changes listed in section 2.
 ### Phase 4 — Hours for the year
 Remove the 2026 headline, use Steam's two-week figure for its first snapshot, read snapshot `last_played`, stop the Steam fallback day.
 
-### Phase 5 — Optional new data
-Play-change log, scheduled syncs, Xbox rarity probe, achievements per month. Each needs the owner's approval first.
+### Phase 5 — New data (approved)
+Play-change log, daily Xbox and PlayStation syncs, time zone setting. Hours by month then come from the log and snapshots; the wrap-up reads both and labels the basis.
+
+### Phase 6 — Optional
+Xbox rarity probe (prints field names and a count only, then the Mythic card returns if the data is real), achievements per month, most active month.
 
 **Test plan**: tests first. Unit tests per builder for below floor, at floor and full coverage; badge text from numbers; frontend tests for bar height, badge and floor lines; bats for the new command's help.
 
 ---
 
-## 5. Open questions
+## 5. Decisions (owner, 2026-12-25)
 
-- [ ] Hours for 2026: no headline number (recommended) or all-time hours labelled?
-- [ ] Top game for 2026: all-time hours labelled (recommended) or most days with a sign of play?
-- [ ] Approve the play-change log? Allow daily Xbox and PlayStation syncs?
-- [ ] A time zone setting for days and weekdays instead of midnight UTC?
-- [ ] Night Owl: drop (recommended) or replace with an achievements-by-hour card?
-- [ ] Mythic: drop from the card until a real response has been checked?
-- [ ] Are the sample floors acceptable?
+- Hours for 2026: no "hours this year" headline; the card says tracking began on 24 December. Decided yes.
+- Top game and top ten: labelled all-time hours for 2026; ranked by year hours from 2027. Decided yes.
+- Play-change log: approved.
+- Night Owl dropped; Mythic dropped from the card until the probe answers. Decided yes.
+- Badge computed from coverage ("12 of 14 games"), charts only with enough data; the sample floors in section 3 stand as the starting values, to tune on a real year. Decided yes.
+- Daily Xbox and PlayStation syncs: approved. Time zone setting: approved.
+
+Still open: the shorter wording for "dated sign of play" in pages and images (builder uses "days with a sign of play").
 
 ---
 
@@ -93,3 +102,4 @@ Play-change log, scheduled syncs, Xbox rarity probe, achievements per month. Eac
 | Date | Change | Author |
 |---|---|---|
 | 2026-12-25 | Initial draft from the data audit | Claude |
+| 2026-12-25 | Owner decisions recorded, play-change log, daily syncs and time zone added, approved | Claude |
