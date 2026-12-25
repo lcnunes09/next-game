@@ -17,9 +17,9 @@ An audit of the twelve cards and the player types against the stored data found 
 ## 2. Requirements
 
 ### Must-have
-- [ ] Each card reports `basis` (`measured`, `dated_evidence`, `lifetime`, `none`), `covered`, `total` and `floor`; the badge text is computed from them, never a fixed word. "Complete" appears only for a `measured` card with at least 90% coverage.
+- [x] Each card reports `basis` (`measured`, `dated_evidence`, `lifetime`, `none`), `covered`, `total` and `floor`; the badge text is computed from them, never a fixed word. "Complete" appears only for a `measured` card with at least 90% coverage.
 - [ ] A card below its sample floor shows a plain "not enough data yet" line, not a chart.
-- [ ] Every card has a one-line "how this is counted" text, also used in exported images.
+- [x] Every card has a one-line "how this is counted" text, also used in exported images.
 - [ ] Lifetime hours are labelled "all-time". No card says "this year" for a lifetime number, including the achievement totals on the completion card.
 - [ ] No hours-in-the-year headline for a year without snapshot coverage; the card says when tracking began.
 - [ ] Calendar and rhythm are named for what they measure ("days with a sign of play"), shown only with enough evidence days, and never claim time of day.
@@ -27,7 +27,7 @@ An audit of the twelve cards and the player types against the stored data found 
 - [ ] Bars render with a visible height whenever the value is above zero (test checks rendered height).
 - [x] The Steam "recently played" fallback no longer writes the sync day as a last-played day.
 - [ ] A "tie" in best weekday says no day stands out.
-- [ ] Any new command of the command line tool is in `next-game help` with an example.
+- [x] Any new command of the command line tool is in `next-game help` with an example.
 
 ### Nice-to-have
 - [ ] Achievements per month and a most active month chart.
@@ -66,7 +66,7 @@ Sample floors: bar charts 5 items; ratings average 3 ratings; calendar 20 eviden
 Empty bars (with a rendered-height test), the weekday tie, relabelling lifetime numbers, removing the Mythic row and the time-of-day note.
 
 ### Phase 2 — Coverage and the badge
-Envelope fields, computed badge, floors, "how this is counted" lines, and a read-only `next-game wrap-up-coverage` command that prints counts only (with help and an example).
+Envelope fields, computed badge, floors, "how this is counted" lines, and a read-only `next-game data wrap-up-coverage [year]` command that prints counts only (with help and an example).
 
 ### Phase 3 — Player types
 Changes listed in section 2.
@@ -103,4 +103,5 @@ Still open: the shorter wording for "dated sign of play" in pages and images (bu
 |---|---|---|
 | 2026-12-25 | Initial draft from the data audit | Claude |
 | 2026-12-25 | Owner decisions recorded, play-change log, daily syncs and time zone added, approved | Claude |
+| 2026-12-25 | Phase 2 finished: `basis`, `floor` (`need`/`have`) and `how_counted` on every card; `covered` and `total` stay inside `coverage`; the command lives in the `data` group | Claude |
 | 2026-12-25 | Time zone setting built; its scope (play days only) written down | Claude |

@@ -100,6 +100,109 @@ class TestIGDBQuery:
 
 
 @pytest.mark.asyncio
+class TestIGDBQueryFailures:
+    """A real IGDB failure must be distinguishable from "no matches"."""
+
+    async def test_refreshes_the_token_and_retries_once_on_401(self):
+        """IGDB can revoke a token before its stated expiry; the cached one
+        then 401s on every call until the process restarts."""
+        from api.igdb import igdb_query, IGDB_API_BASE, _token_cache
+
+        _token_cache.update({"token": "stale", "expires_at": 9e12})
+        with respx.mock:
+            route = respx.post(f"{IGDB_API_BASE}/games").mock(side_effect=[
+                httpx.Response(401),
+                httpx.Response(200, json=[{"id": 1, "name": "Phantasy Star"}]),
+            ])
+            with patch("api.igdb.acquire_async"), patch(
+                "api.igdb.get_igdb_token", side_effect=["stale", "fresh"]
+            ):
+                results = await igdb_query("games", "fields id;", strict=True)
+
+        assert results == [{"id": 1, "name": "Phantasy Star"}]
+        assert route.call_count == 2
+        assert _token_cache["token"] is None  # stale token was dropped
+
+    @pytest.mark.parametrize("status", [401, 429, 500])
+    async def test_strict_mode_raises_instead_of_returning_empty(self, status):
+        from api.igdb import igdb_query, IgdbUnavailable, IGDB_API_BASE
+
+        with respx.mock:
+            respx.post(f"{IGDB_API_BASE}/games").mock(return_value=httpx.Response(status))
+            with patch("api.igdb.acquire_async"), patch("api.igdb.get_igdb_token", return_value="t"):
+                with pytest.raises(IgdbUnavailable):
+                    await igdb_query("games", "fields id;", strict=True)
+
+    async def test_strict_mode_wraps_network_errors(self):
+        from api.igdb import igdb_query, IgdbUnavailable, IGDB_API_BASE
+
+        with respx.mock:
+            respx.post(f"{IGDB_API_BASE}/games").mock(side_effect=httpx.ConnectError("down"))
+            with patch("api.igdb.acquire_async"), patch("api.igdb.get_igdb_token", return_value="t"):
+                with pytest.raises(IgdbUnavailable):
+                    await igdb_query("games", "fields id;", strict=True)
+
+    async def test_strict_mode_wraps_token_failures(self):
+        from api.igdb import igdb_query, IgdbUnavailable
+
+        request = httpx.Request("POST", "https://id.twitch.tv/oauth2/token")
+        err = httpx.HTTPStatusError("bad", request=request, response=httpx.Response(403, request=request))
+        with patch("api.igdb.get_igdb_token", side_effect=err):
+            with pytest.raises(IgdbUnavailable):
+                await igdb_query("games", "fields id;", strict=True)
+
+    async def test_default_mode_still_raises_network_errors(self):
+        """Unchanged behaviour: enrichment relies on the exception to record a
+        failure with back-off instead of marking the game "no match"."""
+        from api.igdb import igdb_query, IGDB_API_BASE
+
+        with respx.mock:
+            respx.post(f"{IGDB_API_BASE}/games").mock(side_effect=httpx.ConnectError("down"))
+            with patch("api.igdb.acquire_async"), patch("api.igdb.get_igdb_token", return_value="t"):
+                with pytest.raises(httpx.ConnectError):
+                    await igdb_query("games", "fields id;")
+
+    async def test_default_mode_still_raises_token_failures(self):
+        from api.igdb import igdb_query
+
+        request = httpx.Request("POST", "https://id.twitch.tv/oauth2/token")
+        err = httpx.HTTPStatusError("bad", request=request, response=httpx.Response(403, request=request))
+        with patch("api.igdb.get_igdb_token", side_effect=err):
+            with pytest.raises(httpx.HTTPStatusError):
+                await igdb_query("games", "fields id;")
+
+    async def test_unavailable_message_never_contains_the_client_secret(self):
+        from api.igdb import igdb_query, IgdbUnavailable
+
+        url = "https://id.twitch.tv/oauth2/token?client_id=abc&client_secret=TOPSECRET"
+        request = httpx.Request("POST", url)
+        err = httpx.HTTPStatusError(f"403 for url {url}", request=request, response=httpx.Response(403, request=request))
+        with patch("api.igdb.get_igdb_token", side_effect=err):
+            with pytest.raises(IgdbUnavailable) as info:
+                await igdb_query("games", "fields id;", strict=True)
+
+        assert "TOPSECRET" not in str(info.value)
+        assert info.value.__cause__ is None
+
+    async def test_default_mode_still_returns_empty_so_background_jobs_keep_going(self):
+        from api.igdb import igdb_query, IGDB_API_BASE
+
+        with respx.mock:
+            respx.post(f"{IGDB_API_BASE}/games").mock(return_value=httpx.Response(500))
+            with patch("api.igdb.acquire_async"), patch("api.igdb.get_igdb_token", return_value="t"):
+                assert await igdb_query("games", "fields id;") == []
+
+    async def test_search_candidates_passes_strict_to_both_queries(self):
+        from api.igdb import search_igdb_candidates
+
+        with patch("api.igdb.igdb_query", return_value=[]) as mock_query:
+            await search_igdb_candidates("Phantasy Star", strict=True)
+
+        assert mock_query.call_count == 2
+        assert all(c.kwargs["strict"] is True for c in mock_query.call_args_list)
+
+
+@pytest.mark.asyncio
 class TestFindIGDBIDBySteam:
     async def test_finds_igdb_id_for_steam_appid(self):
         from api.igdb import find_igdb_id_by_steam

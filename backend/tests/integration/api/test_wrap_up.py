@@ -134,6 +134,25 @@ async def test_hidden_games_snapshots_are_not_counted(client: AsyncClient, db):
     assert cards["total_hours"]["status"] == "needs_data"
 
 
+async def test_cards_carry_coverage_basis_floor_and_how_counted(client: AsyncClient, db):
+    user = make_user(db)
+    _played_game(db, user, "Portal 2", 620, genres=["Puzzle"], release_year=2011)
+    cards = {c["id"]: c for c in (await client.get("/api/wrap-up")).json()["cards"]}
+    for card in cards.values():
+        assert card["basis"] in {"measured", "dated_evidence", "lifetime", "none"}
+        assert card["how_counted"]
+        assert "floor" in card
+    assert cards["taste"]["floor"] == {"need": 8, "have": 1}
+    assert cards["games_played"]["basis"] == "dated_evidence"
+
+
+async def test_a_card_with_coverage_keeps_it_in_the_response(client: AsyncClient, db):
+    user = make_user(db)
+    for i in range(5):
+        _played_game(db, user, f"G{i}", 700 + i, release_year=2001)
+    cards = {c["id"]: c for c in (await client.get("/api/wrap-up")).json()["cards"]}
+    assert cards["new_vs_classic"]["coverage"]["text"] == "5 of 5 games have a release year"
+
 async def test_play_days_use_the_zone_the_owner_saved(client: AsyncClient, db):
     """Mondays at 01:00 UTC are Sunday evenings in Sao Paulo (specs/year-wrap-up-truthful-data.md)."""
     user = make_user(db)
