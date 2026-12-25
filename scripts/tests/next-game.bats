@@ -71,6 +71,9 @@ case "$*" in
   # The Switch history probe prints its summary lines.
   "compose exec -T backend python -m services.switch_history_probe"*)
     echo "switch-history-probe ran" ;;
+  # The Xbox Mythic probe prints its summary lines.
+  "compose exec -T backend python -m services.xbox_mythic_probe"*)
+    echo "xbox-mythic-probe ran" ;;
   # The slow unlock-date fetch commands.
   "compose exec -T backend python -m services.unlock_dates_cli "*)
     echo "unlock-dates: ${*: -1}" ;;
@@ -2887,6 +2890,27 @@ FAKE
   [[ "$output" == *"switch-history-probe"* ]]
   [[ "$output" == *"Example: next-game switch-history-probe"* ]]
   [[ "$(help_entry switch-history-probe | grep -c 'Example: next-game switch-history-probe')" == 1 ]]
+}
+
+@test "xbox-mythic-probe runs the probe in the backend" {
+  run "$SCRIPTS/next-game" xbox-mythic-probe
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"xbox-mythic-probe ran"* ]]
+  grep -q "services.xbox_mythic_probe" "$NG_TEST_CALLS"
+}
+
+@test "xbox-mythic-probe takes no arguments" {
+  run "$SCRIPTS/next-game" xbox-mythic-probe now
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game xbox-mythic-probe"* ]]
+  run grep -q "xbox_mythic_probe" "$NG_TEST_CALLS"
+  [ "$status" -ne 0 ]
+}
+
+@test "xbox-mythic-probe help has the command and an example" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"xbox-mythic-probe"* ]]
+  [[ "$(help_entry xbox-mythic-probe | grep -c 'Example: next-game xbox-mythic-probe')" == 1 ]]
 }
 
 @test "refresh-achievements passes the game name to the backend as one argument" {

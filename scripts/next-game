@@ -445,6 +445,17 @@ usage() {
     "keeps nothing. It prints, per date or month, whether Nintendo answered and" \
     "how many games and minutes it holds: no game names, ids or sign-in details." \
     "It ends with one conclusion line. Needs the app running and the Switch linked."
+  help_section "Xbox Mythic check"
+  help_cmd "xbox-mythic-probe" "xbox-mythic-probe" \
+    "Ask Xbox what it tells this app about Mythic Achievements, so the year wrap-up" \
+    "card can count them. It reads the title history and the achievements of up to" \
+    "five of your most finished games (using the newer achievements version that has" \
+    "achievement groups), pausing between asks. It prints only field names and counts:" \
+    "which fields a record has, how often any tier, rarity or Mythic field holds each" \
+    "value, and how many unlocked achievements carry a Mythic. No game or achievement" \
+    "names, ids, gamertag or sign-in details. It keeps nothing except the refreshed" \
+    "Xbox sign-in that Microsoft hands back, as every sync does." \
+    "Needs the app running and Xbox linked."
   help_section "Unlock dates"
   help_cmd "unlock-dates start [--anytime]|pause|resume|stop|status" "unlock-dates status" \
     "Steam and PlayStation keep the date of each achievement or trophy only for games" \
@@ -849,6 +860,12 @@ cmd_playtime_history() {
 cmd_switch_history_probe() {
   [ $# -eq 0 ] || die "Usage: next-game switch-history-probe"
   compose exec -T backend python -m services.switch_history_probe || die "Could not run the check. Is the app running? Try: next-game up"
+}
+
+# next-game xbox-mythic-probe
+cmd_xbox_mythic_probe() {
+  [ $# -eq 0 ] || die "Usage: next-game xbox-mythic-probe"
+  compose exec -T backend python -m services.xbox_mythic_probe || die "Could not run the check. Is the app running? Try: next-game up"
 }
 
 run_unlock_dates_cli() { compose exec -T backend python -m services.unlock_dates_cli "$@"; }
@@ -1750,6 +1767,7 @@ main() {
     playtime-history) cmd_playtime_history "$@" ;;
     unlock-dates) cmd_unlock_dates "$@" ;;
     switch-history-probe) cmd_switch_history_probe "$@" ;;
+    xbox-mythic-probe) cmd_xbox_mythic_probe "$@" ;;
     refresh-achievements) cmd_refresh_achievements "$@" ;;
     recs-compare) cmd_recs_compare "$@" ;;
     secrets) cmd_secrets "$@" ;;
