@@ -46,6 +46,8 @@ export interface Game {
   steam_tags: string[] | null
   /** IGDB's own "where can I get this" — catalog-wide platform availability, not this user's ownership (see UserGame.platforms for that). Null on rows never re-checked since this field existed. */
   igdb_platforms?: string[] | null
+  /** `retrying` while a details lookup keeps failing, `gave_up` once the app stopped trying it; absent or `ok` otherwise. */
+  enrichment_state?: "ok" | "retrying" | "gave_up"
 }
 
 /** One live IGDB search hit — not yet a catalog Game, just a pick candidate. */

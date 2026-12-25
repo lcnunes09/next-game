@@ -635,6 +635,10 @@ export const recheckIgdb = (gameId: number): Promise<{ status: string; game_id: 
   return apiFetch(`/api/catalog/recheck-igdb/${gameId}`, { method: "POST" })
 }
 
+/** Starts one game's details lookups over (forgets earlier failures). Returns the reset game; ask for its details again afterwards. */
+export const retryEnrichment = (gameId: number): Promise<{ game_id: number; game: Game }> =>
+  apiFetch(`/api/catalog/retry-enrichment/${gameId}`, { method: "POST" })
+
 export const manualHltbMatch = (gameId: number, url: string): Promise<{ game: Game }> =>
   apiFetch(`/api/catalog/manual-hltb-match/${gameId}`, {
     method: "POST",
