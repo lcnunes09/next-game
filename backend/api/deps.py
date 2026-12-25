@@ -53,6 +53,12 @@ def current_user(
             detail=f"Unknown platform {platform!r}",
         )
 
+    # Nearly every request is from someone already known: one read, and no
+    # write transaction or refresh to pay for on each call.
+    user = sync_state.find_user_for_identity(db, platform, platform_user_id)
+    if user is not None:
+        return user
+
     user = sync_state.user_for_identity(db, platform, platform_user_id)
     db.commit()
     db.refresh(user)
