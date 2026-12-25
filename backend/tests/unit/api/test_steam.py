@@ -254,6 +254,20 @@ class TestUpsertUserGame:
         ug = await upsert_user_game(db, user, game, steam_game, achievements)
         assert ug.last_played is not None
 
+    async def test_recent_fallback_does_not_write_the_sync_day_as_last_played(self, db):
+        """A game found only by GetRecentlyPlayedGames has no real last-played
+        time, so the sync day must not be stored as one
+        (specs/year-wrap-up-truthful-data.md, Steam fallback item)."""
+        user = make_user(db)
+        game = make_game(db, steam_appid=570)
+        steam_game = {"appid": 570, "playtime_forever": 60, "playtime_2weeks": 30, "_from_recent_api": True}
+        achievements = {"total": 0, "unlocked": 0, "score": 0.0}
+
+        ug = await upsert_user_game(db, user, game, steam_game, achievements)
+        assert ug.last_played is None
+        assert ug.sources[0].last_played is None
+        assert ug.sources[0].platform_extra["playtime_2weeks"] == 30
+
     async def test_preserves_achievements_when_none(self, db):
         """API failure / ambiguous Steam response must not zero out existing stats.
 
