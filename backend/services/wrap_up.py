@@ -81,6 +81,8 @@ class GameRow:
     steam_tags: list[str] = field(default_factory=list)
     release_year: Optional[int] = None
     status: str = "backlog"
+    #: True only when the owner set the status by hand; sync-set statuses stay False.
+    status_locked: bool = False
     personal_rating: Optional[int] = None
     completed_at: Optional[datetime] = None
     achievement_count: int = 0
@@ -398,7 +400,7 @@ def _total_hours(
             data.update(_months(growth, shown, unplaced, log_since))
             note += (
                 f" Months with a bar are counted from the play log and weekly checks and are at least what you played;"
-                " the first month may be partial, months follow your time zone ({zone}), and months without a bar are not counted."
+                f" the first month may be partial, months follow your time zone ({zone}), and months without a bar are not counted."
             )
         return _card("total_hours", "needs_data", note, data)
     return _card(
@@ -750,8 +752,11 @@ def _player_type(
         return _card("player_type", "no_data", "No games played this year yet.")
 
     count = len(played)
-    finished = sum(1 for p in played if p.row.status == "played")
-    abandoned = sum(1 for p in played if p.row.status == "abandoned")
+    # Only statuses the owner set by hand count as "marked": sync sets Played itself from 100%
+    # achievements, so an unlocked row says nothing about the owner's choice
+    # (specs/year-wrap-up-truthful-data.md, Phase 3).
+    finished = sum(1 for p in played if p.row.status == "played" and p.row.status_locked)
+    abandoned = sum(1 for p in played if p.row.status == "abandoned" and p.row.status_locked)
     with_year = [p for p in played if p.row.release_year]
     new_games = sum(1 for p in with_year if p.row.release_year >= year)
     pct = lambda x: f"{round(x * 100)}%"  # noqa: E731
@@ -953,6 +958,7 @@ def load_rows(db: Session, user: User, year: int) -> tuple[list[GameRow], list[E
             steam_tags=list(ug.game.steam_tags or []),
             release_year=ug.game.release_year,
             status=ug.status or "backlog",
+            status_locked=bool(ug.status_locked),
             personal_rating=ug.personal_rating,
             completed_at=ug.completed_at,
             achievement_count=ug.achievement_count or 0,

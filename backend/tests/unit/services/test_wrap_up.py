@@ -28,7 +28,7 @@ def game(gid, name="Game", sources=None, **kw):
     defaults = dict(
         steam_appid=None, igdb_cover_url=None, genres=[], steam_tags=[],
         release_year=None, status="playing", personal_rating=None,
-        completed_at=None, achievement_count=0, achievement_unlocked=0,
+        completed_at=None, achievement_count=0, achievement_unlocked=0, status_locked=False,
     )
     defaults.update(kw)
     return GameRow(
@@ -540,10 +540,10 @@ def test_deep_diver_needs_the_years_hours_not_lifetime_hours():
 
 
 def test_status_based_types_say_the_status_was_set_by_hand():
-    games = [game(i, f"G{i}", status="played") for i in range(1, 7)]
+    games = [game(i, f"G{i}", status="played", status_locked=True) for i in range(1, 7)]
     t = next(t for t in [cards(games)[0]["player_type"]["data"]["type"]] if t["key"] == "finisher")
     assert "marked" in t["why"]
-    dropped = [game(i, f"D{i}", status="abandoned") for i in range(1, 6)]
+    dropped = [game(i, f"D{i}", status="abandoned", status_locked=True) for i in range(1, 6)]
     by_id, _ = cards(dropped)
     why = next(t["why"] for t in [by_id["player_type"]["data"]["type"], *by_id["player_type"]["data"]["also"]]
                if t["key"] == "sampler")
@@ -1146,3 +1146,39 @@ def test_how_counted_names_the_time_zone_the_days_are_cut_in():
     by_id = {c["id"]: c for c in result["cards"]}
     assert "midnight in Europe/Lisbon" in by_id["calendar"]["how_counted"]
     assert "midnight in Europe/Lisbon" in by_id["rhythm"]["how_counted"]
+
+
+# ── statuses the app set itself are not "marked" (specs/year-wrap-up-truthful-data.md, Phase 3) ──
+
+def test_auto_set_played_status_does_not_make_a_finisher():
+    # Sync sets Played from 100% achievements; the owner never chose it.
+    games = [game(i, f"G{i}", status="played", status_locked=False) for i in range(1, 8)]
+    by_id, _ = cards(games)
+    data = by_id["player_type"]["data"]
+    assert "finisher" not in {t["key"] for t in [data["type"], *data["also"]]}
+
+
+def test_only_hand_set_statuses_are_counted_in_the_finisher_reason():
+    by_hand = [game(i, f"H{i}", status="played", status_locked=True) for i in range(1, 6)]
+    auto = [game(i, f"A{i}", status="played", status_locked=False) for i in range(6, 12)]
+    data = cards(by_hand + auto)[0]["player_type"]["data"]
+    finisher = next(t for t in [data["type"], *data["also"]] if t["key"] == "finisher")
+    assert "marked 5 games finished" in finisher["why"]
+
+
+def test_auto_set_dropped_status_does_not_make_a_sampler():
+    games = [game(i, f"D{i}", status="abandoned", status_locked=False) for i in range(1, 6)]
+    data = cards(games)[0]["player_type"]["data"]
+    assert "sampler" not in {t["key"] for t in [data["type"], *data["also"]]}
+
+
+def test_the_total_hours_note_names_the_zone_instead_of_a_placeholder():
+    note = cards([game(1)], changes=[chg(1, date(YEAR, 12, 24), 90)])[0]["total_hours"]["note"]
+    assert "months follow your time zone (UTC)" in note
+    assert "{" not in note
+
+
+def test_no_card_note_keeps_an_unfilled_placeholder():
+    rows = [chg(1, date(YEAR, 12, 24), 90)]
+    for card in cards([game(1)], evidence_days(35, step=2), changes=rows)[0].values():
+        assert "{" not in card["note"], card["id"]
