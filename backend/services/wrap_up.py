@@ -236,7 +236,10 @@ def _first_check_gain(row: SnapshotRow, year: int) -> Optional[int]:
     platform glitch and counts nothing (specs/year-wrap-up-truthful-data.md).
     """
     two_weeks, lifetime = row.playtime_2weeks, row.playtime_minutes
-    if row.week_start.year != year or not two_weeks or lifetime is None or two_weeks > lifetime:
+    # The 14 days end at the check, which is on or after the week's Monday, so a
+    # window that starts inside the year needs the Monday itself 14 days into it.
+    if (row.week_start - timedelta(days=14)).year != year or row.week_start.year != year \
+            or not two_weeks or lifetime is None or two_weeks > lifetime:
         return None
     return two_weeks
 

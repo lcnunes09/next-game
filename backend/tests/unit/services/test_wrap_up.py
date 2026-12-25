@@ -890,16 +890,24 @@ def snap2(gid, week, minutes, two_weeks=None, last_played=None, platform="steam"
 
 
 def test_a_first_steam_snapshot_counts_its_two_week_minutes():
-    snaps = [snap2(1, date(YEAR, 1, 5), 5000, two_weeks=120), snap2(1, date(YEAR, 1, 12), 5060)]
-    data = cards([game(1)], snapshots=snaps)[0]["total_hours"]["data"]
+    snaps = [snap(2, date(YEAR, 1, 5), 0), snap(2, date(YEAR, 1, 12), 0),
+             snap2(1, date(YEAR, 2, 2), 5000, two_weeks=120), snap2(1, date(YEAR, 2, 9), 5060)]
+    data = cards([game(1), game(2)], snapshots=snaps)[0]["total_hours"]["data"]
     assert data["hours"] == 3.0
-    assert data["by_month"][0] == 3.0
+    assert data["by_month"][1] == 3.0
+
+
+def test_a_first_check_in_early_january_leaves_out_its_two_week_minutes():
+    """Its 14 days can reach back into the previous year, which this year must not count."""
+    snaps = [snap2(1, date(YEAR, 1, 5), 5000, two_weeks=120), snap2(1, date(YEAR, 1, 12), 5060)]
+    assert cards([game(1)], snapshots=snaps)[0]["total_hours"]["data"]["hours"] == 1.0
 
 
 def test_the_two_week_figure_is_ignored_after_the_first_snapshot_and_when_it_exceeds_lifetime():
-    later = [snap2(1, date(YEAR, 1, 5), 5000), snap2(1, date(YEAR, 1, 12), 5060, two_weeks=600)]
+    cover = [snap(9, date(YEAR, 1, 5), 0), snap(9, date(YEAR, 1, 12), 0)]
+    later = cover + [snap2(1, date(YEAR, 2, 2), 5000), snap2(1, date(YEAR, 2, 9), 5060, two_weeks=600)]
     assert cards([game(1)], snapshots=later)[0]["total_hours"]["data"]["hours"] == 1.0
-    impossible = [snap2(2, date(YEAR, 1, 5), 100, two_weeks=500), snap2(2, date(YEAR, 1, 12), 100)]
+    impossible = cover + [snap2(2, date(YEAR, 2, 2), 100, two_weeks=500), snap2(2, date(YEAR, 2, 9), 100)]
     assert cards([game(2)], snapshots=impossible)[0]["total_hours"]["data"]["hours"] == 0.0
 
 
