@@ -17,6 +17,7 @@ The recommender domain is large; it is split by **audience and lifecycle**, not 
 | **`enrichment-rate-limiting.md`** | Cross-process rate limiter (IGDB/HLTB/Steam/SteamSpy) + on-demand enrichment when a game is opened. | Change when adding a new external API call site, or when interactive/background enrichment behavior changes. |
 | **`platform-call-safety.md`** | One outbound-call policy for every platform and metadata client: pacing, daily caps, 429/Retry-After, breaker, distinct sync outcomes, usage visibility. | Change when adding a new external service or changing a limit. |
 | **`enrichment-retry.md`** | Retry cap, back-off and stored state for failed IGDB/HowLongToBeat lookups; detail view timeout; `next-game data enrichment`. | Change when the enrichment jobs, the on-demand lookup or a game's loading states change. |
+| **`chat-knows-you.md`** | Chat answers about a named game or series from structured facts: series entries, ownership, where to get each, honest taste fit, profile card with coverage floors, bounded online lookups. | Change when the chat's game-lookup, profile card or outside-lookup rules change. |
 
 **Rule of thumb**
 
