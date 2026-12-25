@@ -20,13 +20,14 @@ import {
   enrichCatalogGame,
   getMasterDbStatus,
   addCatalogGame,
-  searchIgdb,
   addCatalogGameFromIgdb,
   addToWishlist,
   removeFromWishlist,
   type MasterDbStatus,
 } from "@/lib/api"
 import { dedupeCatalogGames } from "@/lib/catalog"
+import { useIgdbSearch } from "@/lib/hooks/useIgdbSearch"
+import { IgdbSearchNotice } from "@/components/IgdbSearchNotice"
 import type { UserGame, IgdbSearchResult } from "@/types"
 
 // 1195 lines, only ever needed after a click — code-split it out of this
@@ -126,13 +127,16 @@ export default function CatalogPage() {
   // Search-as-you-type against IGDB — the primary "add a game" path.
   const [addGameQuery, setAddGameQuery] = useState("")
   const [debouncedAddGameQuery, setDebouncedAddGameQuery] = useState("")
-  const [igdbResults, setIgdbResults] = useState<IgdbSearchResult[]>([])
+  const {
+    results: igdbResults,
+    searching: searchingIgdb,
+    error: igdbSearchFailed,
+  } = useIgdbSearch(debouncedAddGameQuery)
   // igdb_id -> catalog game id, present once a search result has been
   // wishlisted this session — an IgdbSearchResult has no catalog id (and no
   // is_wishlisted flag) until addCatalogGameFromIgdb() creates the row, so
   // this can't be derived from the result itself and needs its own state.
   const [igdbWishlisted, setIgdbWishlisted] = useState<Record<number, number>>({})
-  const [searchingIgdb, setSearchingIgdb] = useState(false)
   // Which result (by igdb_id) is mid-request — disables both its buttons
   // without disabling every other result in the list.
   const [resolvingIgdbId, setResolvingIgdbId] = useState<number | null>(null)
@@ -193,30 +197,6 @@ export default function CatalogPage() {
     const timer = setTimeout(() => setDebouncedAddGameQuery(addGameQuery), 400)
     return () => clearTimeout(timer)
   }, [addGameQuery])
-
-  useEffect(() => {
-    const query = debouncedAddGameQuery.trim()
-    if (query.length < 2) {
-      setIgdbResults([])
-      setSearchingIgdb(false)
-      return
-    }
-    let cancelled = false
-    setSearchingIgdb(true)
-    searchIgdb(query)
-      .then((results) => {
-        if (!cancelled) setIgdbResults(results)
-      })
-      .catch(() => {
-        if (!cancelled) setIgdbResults([])
-      })
-      .finally(() => {
-        if (!cancelled) setSearchingIgdb(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [debouncedAddGameQuery])
 
   // Poll for HLTB enrichment completion
   useEffect(() => {
@@ -415,7 +395,6 @@ export default function CatalogPage() {
     setShowAddGame(false)
     setAddGameQuery("")
     setDebouncedAddGameQuery("")
-    setIgdbResults([])
     setShowSteamLinkFallback(false)
     setAddGameUrl("")
   }
@@ -715,7 +694,7 @@ export default function CatalogPage() {
                     )}
 
                     {!searchingIgdb && debouncedAddGameQuery.trim().length >= 2 && igdbResults.length === 0 && (
-                      <p className="py-3 text-center text-xs text-text-muted">Nothing found on IGDB either</p>
+                      <IgdbSearchNotice error={igdbSearchFailed} />
                     )}
 
                     <div className="mt-3 flex items-center justify-between border-t border-bg-border pt-2">

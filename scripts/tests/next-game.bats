@@ -79,6 +79,9 @@ case "$*" in
   # The Xbox Mythic probe prints its summary lines.
   "compose exec -T backend python -m services.xbox_mythic_probe"*)
     echo "xbox-mythic-probe ran" ;;
+  # The wrap-up coverage report prints counts only.
+  "compose exec -T backend python -m services.wrap_up_coverage_cli"*)
+    echo "wrap-up-coverage: ${*:6}" ;;
   # The slow unlock-date fetch commands.
   "compose exec -T backend python -m services.unlock_dates_cli "*)
     echo "unlock-dates: ${*: -1}" ;;
@@ -2791,6 +2794,55 @@ FAKE
   # The help helper prints the example itself; the text must not add it again.
   [[ "$(help_entry 'data playtime' | grep -c 'Example: next-game data playtime status')" == 1 ]]
   [[ "$(help_entry 'data playtime')" == *"next-game data playtime delete"* ]]
+}
+
+@test "wrap-up-coverage runs the report in the backend" {
+  run "$SCRIPTS/next-game" data wrap-up-coverage
+  [ "$status" -eq 0 ]
+  grep -q "services.wrap_up_coverage_cli" "$NG_TEST_CALLS"
+}
+
+@test "wrap-up-coverage passes a year to the report" {
+  run "$SCRIPTS/next-game" data wrap-up-coverage 2026
+  [ "$status" -eq 0 ]
+  grep -q "services.wrap_up_coverage_cli 2026" "$NG_TEST_CALLS"
+}
+
+@test "wrap-up-coverage rejects a year that is not four digits, and extra words" {
+  run "$SCRIPTS/next-game" data wrap-up-coverage abc
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game data wrap-up-coverage [year]"* ]]
+  run "$SCRIPTS/next-game" data wrap-up-coverage 2026 2025
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Usage: next-game data wrap-up-coverage [year]"* ]]
+}
+
+@test "wrap-up-coverage refuses a year outside the app's range without calling the backend" {
+  run "$SCRIPTS/next-game" data wrap-up-coverage 2099
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"a year from 2000 to this year"* ]]
+  [[ "$output" != *"Is the app running"* ]]
+  run "$SCRIPTS/next-game" data wrap-up-coverage 1999
+  [ "$status" -ne 0 ]
+  ! grep -q "wrap_up_coverage_cli" "$NG_TEST_CALLS"
+}
+
+@test "wrap-up-coverage changes nothing: no backup, no restart" {
+  run "$SCRIPTS/next-game" data wrap-up-coverage
+  ! grep -q "pg_dump\|restart\|down" "$NG_TEST_CALLS"
+}
+
+@test "wrap-up-coverage help has the command and one example" {
+  run "$SCRIPTS/next-game" help
+  [[ "$output" == *"data wrap-up-coverage [year]"* ]]
+  [[ "$(help_entry 'data wrap-up-coverage')" == *"Example: next-game data wrap-up-coverage"* ]]
+  [[ "$(help_entry 'data wrap-up-coverage' | grep -c 'Example: next-game data wrap-up-coverage')" == 1 ]]
+}
+
+@test "data with no word lists wrap-up-coverage in its usage" {
+  run "$SCRIPTS/next-game" data
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"wrap-up-coverage"* ]]
 }
 
 @test "recs-compare saves a report outside the repo and prints where it went" {

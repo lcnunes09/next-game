@@ -72,5 +72,6 @@ export function wrapUpFixture(overrides: Partial<WrapUpRead> = {}): WrapUpRead {
       },
     },
   ]
-  return { year: 2026, platforms: ["playstation", "xbox", "steam", "nintendo"], has_activity: true, cards, ...overrides }
+  const counted = cards.map((card) => ({ ...card, how_counted: `How ${card.id} is counted.` }) as WrapUpCard)
+  return { year: 2026, platforms: ["playstation", "xbox", "steam", "nintendo"], has_activity: true, cards: counted, ...overrides }
 }

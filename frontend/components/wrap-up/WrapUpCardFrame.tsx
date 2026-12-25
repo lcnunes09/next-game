@@ -37,6 +37,11 @@ function WrapUpCardFrameImpl({
       </header>
       <WrapUpCardBody card={card} year={year} />
       {(card.status === "partial" || card.coverage) && <p className="mt-4 text-xs text-text-muted">{card.note}</p>}
+      {card.how_counted && (
+        <p data-how-counted className="mt-2 text-xs text-text-muted">
+          How this is counted: {card.how_counted}
+        </p>
+      )}
     </article>
   )
 }

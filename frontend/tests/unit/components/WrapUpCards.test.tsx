@@ -20,6 +20,22 @@ describe("WrapUpCardFrame", () => {
     expect(screen.getByText(label)).toBeInTheDocument()
   })
 
+  it("shows how every card is counted, one line under it, even when it is complete", () => {
+    renderCard("new_vs_classic")
+    expect(screen.getByText(/How new_vs_classic is counted\./)).toBeInTheDocument()
+  })
+
+  it("shows the how-counted line on a card with no data too", () => {
+    renderCard("ratings")
+    expect(screen.getByText(/How ratings is counted\./)).toBeInTheDocument()
+  })
+
+  it("shows no empty line when the backend sent no how-counted text", () => {
+    const card = { ...cardById("games_played"), how_counted: undefined } as WrapUpCard
+    const { container } = render(<WrapUpCardFrame card={card} position={1} year={2026} />)
+    expect(container.querySelectorAll("p[data-how-counted]")).toHaveLength(0)
+  })
+
   it("never shows fake year hours when hours need snapshots", () => {
     renderCard("total_hours")
     expect(screen.getByText(/not counted yet/)).toBeInTheDocument()
